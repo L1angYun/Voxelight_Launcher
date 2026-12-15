@@ -73,16 +73,16 @@
     "unknown": "Desconocida"
   },
   "progress": {
-    "files": "{{completed}} / {{total}} archivos",
-    "completedUnknown": "{{completed}} archivos, total desconocido",
+    "files": "Archivos: {{completed}} / {{total}}",
+    "completedUnknown": "Archivos: {{completed}} (total desconocido)",
     "byteLabel": "{{completed}} de {{total}}",
     "byteLabelUnknown": "{{completed}} descargados, tamaño total desconocido",
     "bytesCompleted": "{{completed}} descargados",
     "sizePending": "Tamaño pendiente",
-    "percent": "{{percent}}%",
+    "percent": "{{percent}} %",
     "rate": "{{rate}}/s",
-    "leftSeconds": "Quedan {{seconds}} s",
-    "leftMinutes": "Quedan {{minutes}} min",
+    "leftSeconds": "Fin en {{seconds}} s",
+    "leftMinutes": "Fin en {{minutes}} min",
     "unknownShort": "total desconocido"
   },
   "empty": {
@@ -126,8 +126,8 @@
   "refresh": "Actualizar",
   "retryFailed": "Reintentar fallidas",
   "clearUnfinished": "Borrar historial",
-  "retryFailedNotice_one": "Se puso {{count}} tarea en cola; {{skipped}} omitidas.",
-  "retryFailedNotice_other": "Se pusieron {{count}} tareas en cola; {{skipped}} omitidas.",
+  "retryFailedNotice_one": "En cola: {{count}}. Omitidas: {{skipped}}.",
+  "retryFailedNotice_other": "En cola: {{count}}. Omitidas: {{skipped}}.",
   "clearTitle_one": "¿Borrar 1 descarga del historial? Los archivos descargados se conservan.",
   "clearTitle_other": "¿Borrar {{count}} descargas del historial? Los archivos descargados se conservan.",
   "clearConfirmTitle": "¿Borrar el historial de descargas?",

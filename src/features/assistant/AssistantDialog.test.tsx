@@ -436,14 +436,14 @@ describe("AssistantDialog", () => {
     const boxes = [...card.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     expect(boxes).toHaveLength(3);
     expect(boxes.every((box) => !box.checked)).toBe(true);
-    expect(buttonByText("Run allowed").disabled).toBe(true);
+    expect(buttonByText("Run selected").disabled).toBe(true);
 
     const saveBox = card.querySelector<HTMLInputElement>('[data-call-id="c_save"] input[type="checkbox"]')!;
     await act(async () => saveBox.click());
     expect(saveBox.checked).toBe(true);
-    expect(buttonByText("Run allowed").disabled).toBe(false);
+    expect(buttonByText("Run selected").disabled).toBe(false);
 
-    await act(async () => buttonByText("Run allowed").click());
+    await act(async () => buttonByText("Run selected").click());
     expect(commandMock).toHaveBeenLastCalledWith("assistant_chat", {
       request: expect.objectContaining({
         approvedCallIds: ["c_save"],
@@ -671,9 +671,9 @@ describe("AssistantDialog", () => {
     await renderDialog();
     const alert = () => document.querySelector('[role="alert"]')?.textContent ?? "";
     await askStarter();
-    expect(alert()).toContain("Out of balance: top up at the service and try again. The service said: Insufficient Balance");
+    expect(alert()).toContain("Insufficient credit. Add funds with your provider and try again. The service said: Insufficient Balance");
     await act(async () => { buttonByText("Retry").click(); await Promise.resolve(); });
-    expect(alert()).toContain("The reply could not be read; this address may not be OpenAI-compatible.");
+    expect(alert()).toContain("Couldn’t read the response. This address may not support the OpenAI-compatible API format.");
     expect(alert()).not.toContain("missing choices");
     await act(async () => { buttonByText("Retry").click(); await Promise.resolve(); });
     expect(alert()).toContain("returned an error");

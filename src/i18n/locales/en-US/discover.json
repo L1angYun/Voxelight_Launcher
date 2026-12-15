@@ -1,15 +1,15 @@
 {
   "title": "Discover",
-  "subtitle": "Find mods, packs, shaders and resource packs for your instances.",
+  "subtitle": "Find mods, modpacks, shaders, and resource packs for your instances.",
   "search": "Search resources",
   "searchPlaceholder": "Search mods, resource packs, shaders, or modpacks…",
   "source": "Source",
   "sourceMissing": "Add a CurseForge API key in Settings to search CurseForge.",
-  "vanillaNotice": "No mod loader. Mods need Fabric, Forge or NeoForge.",
+  "vanillaNotice": "No mod loader. To use mods, install a loader like Fabric, Forge, NeoForge, or Quilt.",
   "vanillaEmpty": {
     "title": "This instance has no mod loader",
-    "description": "Mods need Fabric, Forge or NeoForge. Browse all mods, or pick an instance that has a loader.",
-    "descriptionBound": "Mods need Fabric, Forge or NeoForge. A vanilla instance can take resource packs.",
+    "description": "Mods need a mod loader like Fabric, Forge, NeoForge, or Quilt. Browse all mods or pick an instance with a loader.",
+    "descriptionBound": "Mods need a mod loader like Fabric, Forge, NeoForge, or Quilt. Vanilla instances can still use resource packs.",
     "browseAll": "Browse all mods"
   },
   "openSettings": "Open settings",
@@ -34,7 +34,7 @@
   "details": "View details",
   "install": "Install",
   "installLatest": "Install latest compatible",
-  "installLatestInto": "Install latest compatible into {{name}}",
+  "installLatestInto": "Install the latest compatible version in {{name}}",
   "chooseAnotherInstance": "Choose another instance",
   "noCompatibleVersion": "No compatible version",
   "newInstance": "New instance",
@@ -44,7 +44,7 @@
   "addNamed": "Add {{name}} to {{target}}",
   "installing": "Installing…",
   "installWaiting": "Another project is being installed. Install this one when it finishes.",
-  "noVersionFor": "No {{version}} version",
+  "noVersionFor": "No file for {{version}}",
   "installVersion": "Install version {{version}}",
   "installVersionNotice": "Installing a different version may replace the installed version. Required dependencies are resolved separately.",
   "noResults": "No resources found",
@@ -117,7 +117,7 @@
     "recommended": "Recommended",
     "summary": "Install {{loader}} {{loaderVersion}} and Minecraft {{gameVersion}}, then {{title}} and its required dependencies.",
     "noLoaderVersions": "No loader versions are available for this game version. Choose another game version.",
-    "shaderWarning": "Shaders need a compatible rendering loader such as Iris or OptiFine. Install it separately; Iris will not be installed automatically.",
+    "shaderWarning": "Shader packs need a shader loader such as Iris or OptiFine. Install it separately. Iris isn’t installed automatically.",
     "creating": "Creating the instance and installing the resource…",
     "downloads": "View in Downloads",
     "cancel": "Cancel installation",
@@ -143,11 +143,11 @@
       "metadataMissing": "Version information is unavailable"
     },
     "unsupported": {
-      "datapack": "Datapacks belong in a world's datapacks folder and are not supported yet",
+      "datapack": "Discover can’t install data packs. Import them from the Worlds tab of an instance.",
       "noSupportedLoader": "This project has no Fabric, NeoForge, Forge, or Quilt versions",
       "noVersions": "No downloadable versions",
       "noPinnedCreationLoader": "This file does not support a loader available for new instances.",
-      "noReleaseVersions": "This project has no installable release game version.",
+      "noReleaseVersions": "No compatible Minecraft release is available for this project.",
       "manifestUnavailable": "The game version manifest is temporarily unavailable, so a new instance cannot be suggested."
     }
   },

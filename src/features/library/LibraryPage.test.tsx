@@ -814,7 +814,7 @@ describe("library and instance details", () => {
 
   it.each([
     ["回滚", "rollback_resource_update", { status: "committed", canRecover: false }, { tone: "danger" }],
-    ["恢复中断事务", "recover_resource_update", { status: "rollingBack", canRecover: true }, undefined],
+    ["恢复中断操作", "recover_resource_update", { status: "rollingBack", canRecover: true }, undefined],
   ])("clears the CurseForge notices when %s empties the update list", async (action, commandName, state, details) => {
     const entry = { updateId: "fixture-entry", name: "资源更新", createdAt: "2026-11-16", projects: [], ...state };
     const confirm = confirmMock.mockResolvedValueOnce(false).mockResolvedValue(true);
@@ -982,7 +982,7 @@ describe("library and instance details", () => {
       expect(commandMock).toHaveBeenCalledWith("list_resource_update_history", args);
       expect(commandMock.mock.calls.some(([name]) => name === "recover_resource_update")).toBe(false);
       expect(find("回滚")).toBeUndefined();
-      const restore = find("恢复中断事务");
+      const restore = find("恢复中断操作");
       expect(restore).toBeDefined();
       await act(async () => restore!.click());
       expect(commandMock.mock.calls.some(([name]) => name === "recover_resource_update")).toBe(false);
@@ -990,9 +990,9 @@ describe("library and instance details", () => {
       expect(commandMock).toHaveBeenCalledWith("recover_resource_update", { ...args, updateId: pending.updateId });
       expect(commandMock.mock.calls.filter(([name]) => name === "list_resource_update_history")).toHaveLength(6);
       expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(6);
-      expect(container.textContent).toContain("已恢复中断的资源事务");
+      expect(container.textContent).toContain("已恢复中断的资源操作");
       expect(container.textContent).toContain("已回滚");
-      expect(find("恢复中断事务")).toBeUndefined();
+      expect(find("恢复中断操作")).toBeUndefined();
     } finally {
       confirm.mockRestore();
     }
@@ -1011,10 +1011,10 @@ describe("library and instance details", () => {
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
       await clickContentMenu("更新历史");
       expect(find("回滚")).toBeUndefined();
-      expect(find("恢复中断事务")).toBeDefined();
-      await act(async () => find("恢复中断事务")!.click());
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain("请保留现有资源副本");
-      expect(find("恢复中断事务")?.disabled).toBe(false);
+      expect(find("恢复中断操作")).toBeDefined();
+      await act(async () => find("恢复中断操作")!.click());
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("请保留现有副本");
+      expect(find("恢复中断操作")?.disabled).toBe(false);
       expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(3);
     } finally {
       confirm.mockRestore();
@@ -1024,7 +1024,7 @@ describe("library and instance details", () => {
   it("formats a long playtime once, in hours and minutes, in the overview", async () => {
     const played = { ...instance, totalPlayTime: 46800 };
     await render(createElement(InstanceOverview, { instance: played, onChanged: vi.fn(async () => {}) }));
-    expect(container.textContent).toContain("13 小时 0 分");
+    expect(container.textContent).toContain("13 小时 0 分");
     expect(container.textContent).not.toContain("780 分钟");
   });
 

@@ -31,7 +31,7 @@
   "welcome": {
     "title": "Install Voxelight Launcher",
     "version": "Version {{version}}",
-    "summary": "An open-source Minecraft Java Edition launcher for Windows. Manage isolated instances, mod loaders, worlds, and downloads in one calm space.",
+    "summary": "An open-source launcher for Minecraft: Java Edition on Windows. Manage isolated instances, mod loaders, worlds, and downloads in one place.",
     "perUserNote": "Installs for your Windows account only. No administrator rights are required, and your Minecraft game files stay separate.",
     "licenseLead": "Licensed under GNU GPL-3.0-only. You do not need to accept a license agreement to install.",
     "updateNotice": "An existing installation ({{installed}}) was found and will be updated to {{target}}.",
@@ -106,7 +106,7 @@
     "description": "Voxelight Launcher {{version}} has been installed to your chosen folder.",
     "installedAt": "Installed in {{path}}",
     "launchingNote": "Voxelight Launcher is starting now.",
-    "launchFailed": "Could not start Voxelight Launcher automatically. You can try the Launch button or open it from the Start menu.",
+    "launchFailed": "Couldn’t start Voxelight automatically. Select “Launch Voxelight” to try again or open it from the Start menu.",
     "launchBlockedElevated": "Setup is running as administrator. To start Voxelight with your normal user rights, close Setup and open Voxelight Launcher from the Start menu."
   },
   "error": {
@@ -120,12 +120,12 @@
     "detailCode": "Code: {{value}}",
     "detailNone": "none",
     "reasons": {
-      "nsisExit1": "Installation was cancelled or stopped before completing (exit code 1). Close any running copy of Voxelight Launcher and try again.",
+      "nsisExit1": "Installation was canceled or stopped before completing (exit code 1). Close any running copy of Voxelight Launcher and try again.",
       "nsisExit2": "The installer stopped early (exit code 2). Make sure Voxelight Launcher is closed, the folder is writable, and no newer version is installed.",
       "nsisExit5": "Windows denied write access to the chosen folder (exit code 5). Choose a writable per-user folder and try again.",
       "nsisExit112": "The target drive ran out of free space during installation (exit code 112). Free up space or pick another drive.",
-      "nsisExit1223": "The installation was cancelled before it finished (exit code 1223).",
-      "nsisExit1602": "Removing the previous installation was cancelled (exit code 1602).",
+      "nsisExit1223": "The installation was canceled before it finished (exit code 1223).",
+      "nsisExit1602": "Removing the previous installation was canceled (exit code 1602).",
       "nsisExit1618": "Another Windows installer is already running (exit code 1618). Wait for it to finish and retry.",
       "nsisExitOther": "The installer exited unexpectedly with code {{code}}.",
       "hashMismatch": "The embedded installer package failed its SHA-256 integrity check. Download Voxelight Setup again from the official release page.",

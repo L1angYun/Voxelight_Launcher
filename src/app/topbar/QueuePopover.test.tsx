@@ -204,7 +204,7 @@ describe("QueuePopover", () => {
     ];
     await render(failed, model([], failed));
     expect(dialog()?.textContent).toContain("Aurora.jar already exists");
-    expect(dialog()?.textContent).toContain("The task did not complete");
+    expect(dialog()?.textContent).toContain("The task failed");
     expect(dialog()?.textContent).not.toMatch(/[一-鿿]/);
   });
 

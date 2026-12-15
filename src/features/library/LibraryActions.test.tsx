@@ -250,12 +250,12 @@ describe("interrupted restores and modpack updates", () => {
     });
     confirmMock.mockResolvedValueOnce(false);
     await render();
-    expect(notice()?.textContent).toContain('The modpack update of "Parked" was interrupted.');
+    expect(notice()?.textContent).toContain('The modpack update of “Parked” was interrupted.');
     expect(notice()?.textContent).toContain("It is missing from the library until you recover it.");
     await click(button("Recover"));
     expect(calls("recover_instance_restore")).toEqual([]);
     await click(button("Recover"));
-    expect(confirmMock.mock.calls[1][0]).toContain('Undo the interrupted modpack update of "Parked"');
+    expect(confirmMock.mock.calls[1][0]).toContain('Undo the interrupted modpack update of “Parked”');
     expect(calls("recover_instance_restore")).toEqual([{ instanceId: "parked" }]);
     expect(launcher.reload).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.waitFor(() => expect(notice()).toBeNull()); });

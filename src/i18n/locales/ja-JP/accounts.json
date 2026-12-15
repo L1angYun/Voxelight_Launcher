@@ -22,7 +22,7 @@
     "onlineSkinUrl": "オンラインスキン URL",
     "importLocalPng": "ローカル PNG をインポート"
   },
-  "credentialNotice": "ログイントークンはシステム暗号化資格情報にのみ保存されます。ローカルプレビュー用ファイルがこのページからアップロードされることはありません。",
+  "credentialNotice": "ログイントークンは Windows が暗号化して保存します。ローカルのスキンはプレビューするだけではアップロードされません。",
   "method": {
     "microsoft": "Microsoft",
     "offline": "オフライン",
@@ -40,14 +40,14 @@
     "refresh": "{{name}} のセッションを更新",
     "remove": "{{name}} を削除",
     "retryAppearance": "外観を再取得",
-    "retryDefault": "デフォルトキャラクターを再試行",
+    "retryDefault": "デフォルトキャラクターを再取得",
     "signInAgain": "もう一度サインイン"
   },
   "confirmRemoveTitle": "{{name}} を削除しますか？",
   "confirmRemoveAction": "削除",
   "empty": {
     "title": "アカウントがまだありません",
-    "description": "オフラインプレイヤーを追加するか、サインインしてオンライン外観を管理しましょう。"
+    "description": "オフラインプレイヤーを追加するか、サインインしてスキンやマントを管理しましょう。"
   },
   "microsoft": {
     "description": "Microsoft 公式ページで認証を行います。ランチャーが Microsoft のパスワードを取得することはありません。",
@@ -62,7 +62,7 @@
     "start": "Microsoft ログインを開始",
     "deviceInstruction": "Microsoft 公式ページで次のコードを入力してください：",
     "openVerification": "Microsoft 認証ページを開く",
-    "waiting": "認証を待機しています。残り {{minutes}}:{{seconds}}。{{interval}} 秒ごとに確認します。",
+    "waiting": "認証を待機しています。残り {{minutes}}:{{seconds}}。{{interval}} 秒ごとに確認します。",
     "waitingStatus": "認証を待機しています。",
     "expiresSoon": "コードの有効期限は残り 1 分未満です。",
     "cancel": "認証をキャンセル",
@@ -74,7 +74,7 @@
     }
   },
   "offline": {
-    "description": "ローカルプレイやオフライン認証を許可するサーバーで使用します。オンラインモードのサーバーでは正規アカウントが必要です。",
+    "description": "シングルプレイや、オフラインアカウントでの参加を許可しているサーバーで使えます。オンラインモードのサーバーでは正規アカウントが必要です。",
     "name": "プレイヤー名",
     "namePlaceholder": "3〜16 文字の半角英数字またはアンダースコア",
     "submit": "オフラインアカウントを追加"
@@ -101,7 +101,7 @@
     "cape": "マント",
     "noCape": "なし",
     "noCapes": "このアカウントで利用できるマントはありません。",
-    "authlibReadonly": "ここでは外観は読み取り専用です。スキンの変更はご利用の Authlib サービスで行ってください。"
+    "authlibReadonly": "ここでは外観の確認のみできます。スキンの変更はご利用の Authlib サービスで行ってください。"
   },
   "preview": {
     "source": "プレビュー元",
@@ -122,15 +122,15 @@
     "autoRotate": "自動回転",
     "lighting": "ステージ照明",
     "reducedMotion": "システムの「視覚効果を減らす」設定が有効なため、自動アニメーションと回転を一時停止しています。手動での視点操作は引き続き利用できます。",
-    "urlSource": "オンライン URL スキン"
+    "urlSource": "URL のスキン"
   },
   "lighting": {
     "celadon": "天青",
     "glaze": "瑠璃",
     "hearth": "焚き火",
-    "celadonLong": "天青の朝光",
-    "glazeLong": "瑠璃の冷光",
-    "hearthLong": "焚き火の暖金"
+    "celadonLong": "夜明けのような淡い青緑の光",
+    "glazeLong": "瑠璃色の涼しげな光",
+    "hearthLong": "焚き火のような暖かな琥珀色"
   },
   "model": {
     "auto": "自動",
@@ -145,7 +145,7 @@
   },
   "default": {
     "title": "デフォルトプレビューキャラクター",
-    "description": "アカウント外観やローカル画像が表示されていない場合のみ使用されます。Steve と Alex は検証済みゲームクライアントから取得されます。",
+    "description": "アカウントのキャラクターやローカル画像を表示していない場合にのみ使用します。Steve と Alex は検証済みのゲームクライアントから取得します。",
     "sourceVersion": "取得元：検証済み Minecraft {{version}} クライアント。",
     "fallback": "選択したデフォルトキャラクターを利用できません。再試行するかローカルプレビューをインポートしてください。",
     "steve": {
@@ -162,8 +162,8 @@
     "clientIdSaved": "Client ID を保存しました。Microsoft ログインを開始できます。",
     "builtinRestored": "内蔵 Microsoft アプリに戻しました。",
     "loginCancelled": "認証をキャンセルしました。",
-    "skinUpdated": "Microsoft スキンを更新しました。",
-    "skinReset": "Microsoft スキンをデフォルトに戻しました。",
+    "skinUpdated": "Microsoft アカウントのスキンを更新しました。",
+    "skinReset": "Microsoft アカウントのスキンをデフォルトに戻しました。",
     "capeShown": "マントを変更しました。",
     "capeHidden": "マントを非表示にしました。",
     "defaultSaved": "デフォルトプレビューキャラクターを保存しました。",
@@ -171,11 +171,11 @@
   },
   "errors": {
     "preview": {
-      "fileInvalid": "ローカルプレビューには 16 MB 未満の PNG スキンを選択してください。",
+      "fileInvalid": "ローカルプレビューには 16 MiB 以下の PNG スキンを選んでください。",
       "urlInvalid": "http:// または https:// で始まる完全な PNG スキン URL を入力してください。"
     },
     "auth": {
-      "sessionChanged": "このアカウントは削除されたか再サインインされました。現在のアカウントを選択し直して再試行してください。",
+      "sessionChanged": "このアカウントは削除されたか、再度サインインしたため情報が変わりました。現在のアカウントを選び直してから再試行してください。",
       "credentialCleanupPending": "アカウントは削除されましたが、保存された認証情報を消去できませんでした。次回起動時に再試行します。",
       "credentialRecoveryFailed": "保存された認証情報を復元できませんでした。もう一度サインインしてください。",
       "profileUnavailable": "このアカウントの外観を読み込めませんでした。セッションを確認して再試行してください。",
@@ -202,7 +202,7 @@
       "serverInvalid": "認証情報・クエリ・フラグメントを含まない最終的な HTTPS Authlib API ルート URL を入力してください。"
     },
     "skin": {
-      "fileInvalid": "1 MB 以下の有効な 64×64 または 64×32 PNG スキンを選択してください。高解像度テクスチャはローカルプレビュー専用です。",
+      "fileInvalid": "1 MiB 以下の有効な 64×64 または 64×32 PNG スキンを選択してください。高解像度テクスチャはローカルプレビュー専用です。",
       "modelInvalid": "アップロードするスキンにはクラシックまたはスリムを選択してください。"
     }
   }

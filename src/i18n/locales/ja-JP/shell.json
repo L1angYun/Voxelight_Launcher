@@ -27,7 +27,7 @@
     "manage": "アカウントとスキンを管理"
   },
   "topbar": {
-    "search": "ランチャーを検索",
+    "search": "ランチャー内検索",
     "searchHint": "検索またはコマンドを実行",
     "currentInstance": "現在のインスタンス",
     "downloadsActive": "ダウンロード、{{count}} 件進行中",
@@ -68,7 +68,7 @@
       "assistant": "Lumen を開く",
       "search": "ページ内の検索欄にフォーカス",
       "help": "キーボードショートカットを表示",
-      "taskLayer": "タスクレイヤーを表示"
+      "taskLayer": "ダウンロードキュー"
     },
     "keys": {
       "ctrl": "Ctrl",
@@ -79,7 +79,7 @@
     }
   },
   "scenic": {
-    "enter": "シーニック表示",
+    "enter": "背景だけを表示",
     "exit": "Esc キーまたはクリックで戻る"
   },
   "palette": {
@@ -115,42 +115,42 @@
     "showAgain": "初回セットアップを開く",
     "oobe": {
       "welcome": {
-        "title": "Voxelight の空間を整えましょう",
-        "body": "言語、テーマ、リアルタイム 3D ワールドのスタイルを選択してください。変更はカードの背後に即座にプレビューされます。",
+        "title": "Voxelight を自分好みに設定",
+        "body": "言語、テーマ、動く 3D ワールドのスタイルを選んでください。変更は背景にすぐ反映されます。",
         "short": "外観"
       },
       "account": {
         "title": "プレイヤー設定",
-        "body": "オフラインプレイヤーを追加すればすぐに遊べます。Microsoft アカウントや Authlib サーバーへのログインも、ここからそのまま行えます。",
+        "body": "オフラインプレイヤーを追加するか、ここで Microsoft または Authlib のアカウントでログインできます。",
         "existing": "準備済みのプレイヤー",
         "none": "プレイヤーがまだ追加されていません。",
-        "offlineLabel": "クイックオフラインプレイヤー",
-        "offlinePlaceholder": "3〜16 文字の英数字または _",
+        "offlineLabel": "オフラインプレイヤー名",
+        "offlinePlaceholder": "半角英数字または _ で 3〜16 文字",
         "addOffline": "プレイヤーを追加",
         "added": "オフラインプレイヤー「{{name}}」を追加しました。",
         "invalidName": "3〜16 文字の半角英数字またはアンダースコアを入力してください。",
         "short": "プレイヤー",
         "more": "ほか {{count}} 人",
         "signInTitle": "Microsoft または Authlib アカウント",
-        "signInBody": "ログインすると公式サーバーに入れて、自分のスキンも使えます。",
+        "signInBody": "ログインすると、自分のスキンを使って、そのアカウントに対応したサーバーで遊べます。",
         "signIn": "ログイン"
       },
       "environment": {
         "title": "実行環境とダウンロード",
-        "body": "ダウンロード元を選びます。Java、メモリ、ネットワークは自動で確認します。",
+        "body": "ダウンロードソースを選んでください。Java、メモリ、プロキシ設定は自動で確認します。",
         "javaTitle": "Java ランタイム",
         "javaChecking": "インストール済みのランタイムを確認しています…",
         "javaFound": "{{count}} 件の Java ランタイムを検出しました（最新：Java {{major}}）。",
         "javaNone": "ローカルの Java が見つかりませんでした。Voxelight がゲームに合う公式ランタイムを自動で準備できます。",
         "redetect": "再スキャン",
         "memoryTitle": "メモリ割り当て",
-        "memorySummary": "システム RAM {{total}} GiB を検出しました。自動推奨：{{recommended}} MB。",
-        "memoryAuto": "メモリ自動割り当てが有効です。システムの RAM に合わせて自動調整されます。",
+        "memorySummary": "システムの RAM は {{total}} GiB です。推奨割り当て量は {{recommended}} MB です。",
+        "memoryAuto": "システムのメモリ容量を取得できると、ここに推奨の割り当て量が表示されます。",
         "proxyTitle": "ネットワークプロキシ",
         "proxySystem": "Windows システムプロキシに従います（{{url}}）。",
         "proxyLocalFound": "ローカルプロキシ {{url}}（{{label}}）を検出しました。",
         "proxyCustom": "カスタムプロキシ {{url}} を使用します。",
-        "proxyDirect": "システムプロキシに従います（有効なプロキシなし・直接接続）。",
+        "proxyDirect": "システム設定に従います。プロキシが無効のため直接接続します。",
         "proxyUse": "このプロキシを使用",
         "proxyApplied": "選択済み",
         "gameDir": "ゲームディレクトリ：",
@@ -160,38 +160,38 @@
           "bmclapi": "BMCLAPI"
         },
         "short": "環境",
-        "proxyChecking": "ネットワークを確認しています…",
+        "proxyChecking": "プロキシを確認しています…",
         "sourceHints": {
-          "official": "Mojang の公式サーバーです。",
-          "auto": "両方の速度を測り、速い方から使います。もう一方は予備として残ります。",
-          "bmclapi": "中国本土のミラーです。中国本土では通常こちらが速くなります。"
+          "official": "ゲームと MODローダーは公式配信元からのみ取得します。",
+          "auto": "通常は公式を優先し、応答がない場合や BMCLAPI の方が明らかに速い場合は BMCLAPI を優先します。失敗時はもう一方を試します。",
+          "bmclapi": "中国本土では、このコミュニティミラーの方が速い場合があります。"
         }
       },
       "lumen": {
-        "title": "任意のアシスタント Lumen を紹介します",
-        "body": "Lumen は Voxelight の任意の AI アシスタントです。クラッシュやダウンロード、インスタンスの問題を理解する手助けをします。設定しなくてもゲームは問題なく遊べます。",
-        "ownKey": "AI プロバイダーの API キーはご自身で用意します。",
+        "title": "AI アシスタント Lumen（任意）",
+        "body": "Lumen は Voxelight の AI アシスタントです。クラッシュの原因やダウンロード、インスタンスについて質問できます。Lumen を設定しなくてもゲームを楽しめます。",
+        "ownKey": "外部の AI サービスを使う場合は、ご自身の API キーが必要です。",
         "readOnly": "既定では、Lumen は読み取り専用です。",
         "asksFirst": "どの変更に事前の確認が必要かは、選択した権限レベルによって決まります。",
         "setUp": "今すぐ設定",
         "short": "Lumen",
         "services": "DeepSeek、Qwen、Kimi、OpenAI、Claude、Gemini などに対応し、Coding Plan などのプランや、この PC 上のモデルも使えます。",
-        "openAnyTime": "トップバーからいつでも開けます。ショートカットは"
+        "openAnyTime": "設定後はトップバーから Lumen を開けます。ショートカット："
       },
       "ready": {
         "title": "すべての準備が整いました",
-        "body": "Voxelight の 5 つの目的地と 3 つのバー入口はこちらにまとまっています。この初回セットアップは F1 キーでいつでも開き直せます。",
+        "body": "主な画面とトップバーの使い方を紹介します。初回セットアップは F1 キーでヘルプを開き、そこから再度開けます。",
         "short": "完了",
-        "installTitle": "次へ：バージョンをインストール",
-        "installBody": "Minecraft のバージョンを選ぶと、必要な Java と一緒にダウンロードします。",
-        "install": "バージョンをインストール"
+        "installTitle": "次へ：インスタンスを作成",
+        "installBody": "新しいインスタンスで使う Minecraft のバージョンを選びます。必要に応じて Java もダウンロードできます。",
+        "install": "インスタンスを作成"
       }
     },
     "destinations": "移動先",
     "barLayers": "バーのショートカット",
     "steps": {
       "home": {
-        "body": "起動ドック、最近のインスタンス、ライブワールド。"
+        "body": "最近遊んだインスタンスを起動できます。背景のワールドも動きます。"
       },
       "library": {
         "body": "インスタンスとバージョンを管理します。"
@@ -200,19 +200,19 @@
         "body": "MOD や MODパックなどを探せます。"
       },
       "multiplayer": {
-        "body": "サーバー、LAN ワールド、ネットワーク診断。"
+        "body": "サーバーや LAN ワールドを探したり、ネットワークを診断したりできます。"
       },
       "settings": {
         "body": "Java、メモリ、外観を調整します。"
       },
       "search": {
-        "body": "Ctrl K で検索またはコマンド実行。"
+        "body": "Ctrl+K で検索やコマンドを実行できます。"
       },
       "downloads": {
         "body": "ダウンロードの進捗と履歴を確認できます。"
       },
       "accounts": {
-        "body": "アカウント、スキン、スキンワークショップ。"
+        "body": "アカウントの管理やスキンの編集ができます。"
       }
     }
   },
@@ -255,7 +255,7 @@
     "proxy.tls": "TLS 検証に失敗しました。プロキシのプロトコルと証明書が正しいか確認してください。",
     "proxy.timeout": "プロキシへの接続がタイムアウトしました。",
     "proxy.saveEndpointFirst": "認証情報を変更する前に、まずプロキシアドレスを保存してください。",
-    "auth.sessionChanged": "このアカウントは削除されたか再サインインされました。現在のアカウントを選択し直して再試行してください。",
+    "auth.sessionChanged": "このアカウントは削除されたか、再度サインインしたため情報が変わりました。現在のアカウントを選び直してから再試行してください。",
     "resource.loaderRequired": "この導入先には MODローダーが必要です。互換性のあるインスタンスを選ぶか、新しく作成してください。",
     "resource.noCompatibleVersion": "このプロジェクトには、選択したゲームバージョンとローダーに対応するバージョンがありません。別のインスタンスを選択してください。",
     "resource.versionMissing": "先に Minecraft をインストールするか、互換性のあるインスタンスを作成してください。",
@@ -270,18 +270,18 @@
     "discover.modrinthFailed": "Modrinth がリクエストを完了できませんでした。再試行してください。",
     "discover.curseforgeUnreachable": "CurseForge に接続できません。ネットワークを確認して再試行してください。",
     "discover.curseforgeRateLimited": "CurseForge へのリクエストが多すぎます。しばらくしてから再試行してください。",
-    "discover.curseforgeRefused": "CurseForge がリクエストを拒否しました。自分の API Key と権限を確認してください。",
+    "discover.curseforgeRefused": "CurseForge がリクエストを拒否しました。ご自身の API キーと権限を確認してください。",
     "discover.curseforgeFailed": "CurseForge がリクエストを完了できませんでした。再試行してください。",
     "resource.loaderUnavailable": "このゲームバージョンで利用できるローダーバージョンがありません。別のゲームバージョンを選択してください。",
     "resource.manualDownload": "ランチャーはこの CurseForge ファイルをダウンロードできません。CurseForge のページから手動でダウンロードし、リソースフォルダーに入れてください。",
     "resource.dependencyIncompatible": "インスタンスで互換性のないプロジェクト {{project}} が有効になっています。先に無効化してから、このリソースをインストールしてください。ファイルは変更されていません。",
     "resource.dependencyLimit": "必須の依存関係グラフが大きすぎるか階層が深すぎるため、安全にインストールできません。ファイルは変更されていません。",
     "resource.dependencyCycle": "必須の依存関係に循環（{{project}} を含む）があるため、インストールを続行できません。ファイルは変更されていません。",
-    "resource.dependencyUnavailable": "必須の依存関係「{{name}}」には、このゲームバージョンとローダーに対応するファイルがないか、検証できませんでした。ファイルは変更されていません。",
-    "resource.dependencyConflict": "必須の依存関係でバージョンまたはファイル名が競合しているため、安全にインストールできません。ファイルは変更されていません。",
-    "resource.dependencyInvalid": "必須の依存関係を検証できないか、このクライアントインスタンスに対応していません。ファイルは変更されていません。",
+    "resource.dependencyUnavailable": "前提リソース「{{name}}」には、このゲームバージョンとローダーに対応するファイルがないか、検証できませんでした。ファイルは変更されていません。",
+    "resource.dependencyConflict": "前提リソースでバージョンまたはファイル名が競合しているため、安全にインストールできません。ファイルは変更されていません。",
+    "resource.dependencyInvalid": "前提リソースを検証できないか、このクライアントインスタンスに対応していません。ファイルは変更されていません。",
     "resource.dependencyInstallFirst": "このリソースには別カテゴリの「{{name}}」が必要です。先に「{{name}}」をこのインスタンスへインストールしてから再試行してください。ファイルは変更されていません。",
-    "resource.dependencyManualDownload": "必須の依存関係「{{name}}」（{{file}}）を自動ダウンロードできません。作者がランチャーによるダウンロードを許可していないか、CurseForge がダウンロード URL を提供していません。{{url}} から {{file}} を手動でダウンロードし、インスタンスの {{folder}} フォルダーに配置してから再試行してください。ファイルは変更されていません。",
+    "resource.dependencyManualDownload": "前提リソース「{{name}}」（{{file}}）を自動ダウンロードできません。作者がランチャーによるダウンロードを許可していないか、CurseForge がダウンロード URL を提供していません。{{url}} から {{file}} を手動でダウンロードし、インスタンスの {{folder}} フォルダーに配置してから再試行してください。ファイルは変更されていません。",
     "loader.optifineInvalid": "選択したファイルは有効な OptiFine インストーラー JAR ではありません。",
     "loader.optifineVersionMismatch": "選択した OptiFine インストーラーは Minecraft {{installer}} 用ですが、対象バージョンは {{expected}} です。",
     "loader.buildUnsupported": "この Forge バージョンは Voxelight ではインストールできません。別のバージョンを選択してください。",
@@ -289,26 +289,26 @@
     "loader.switchBackupFailed": "インスタンスをバックアップできなかったため、ローダーは変更していません。インスタンスは変更されていません。",
     "loader.switchBackupLinks": "インスタンスをバックアップできませんでした。シンボリックリンク、ディレクトリジャンクション、その他の特殊なファイル（リンクされた saves や mods フォルダーなど）が含まれています。ローダーは変更されていません。",
     "loader.switchBackupTooManyFiles": "インスタンスをバックアップできませんでした。ファイルが 100,000 個を超えているか、フォルダーの階層が 64 段を超えています。ローダーは変更されていません。",
-    "loader.switchBackupTooLarge": "インスタンスをバックアップできませんでした。サイズが 32 GiB を超えています。ローダーは変更されていません。",
-    "loader.switchBackupNoSpace": "インスタンスをバックアップできませんでした。ランチャーのバックアップを保存するドライブの空き容量は {{available}} MB ですが、約 {{needed}} MB 必要です。ローダーは変更されていません。",
+    "loader.switchBackupTooLarge": "インスタンスをバックアップできませんでした。サイズが 32 GiB を超えています。ローダーは変更されていません。",
+    "loader.switchBackupNoSpace": "インスタンスをバックアップできませんでした。ランチャーのバックアップを保存するドライブの空き容量は {{available}} MB ですが、約 {{needed}} MB 必要です。ローダーは変更されていません。",
     "loader.switchBackupChanged": "バックアップ中にインスタンスのファイルが変更されたため、バックアップできませんでした。これらのファイルを使っているプログラムを閉じてから再試行してください。ローダーは変更されていません。",
     "loader.switchRollbackFailed": "ローダーを変更できず、インスタンスの元のバージョンプロファイルも復元できませんでした。起動する前にインスタンスを確認してください。",
     "loader.switchRollbackFailedBackup": "ローダーを変更できず、インスタンスの元のバージョンプロファイルも復元できませんでした。変更前のバックアップは残してあります：{{path}}",
     "instance.baseVersionUnknown": "このインスタンスのベース Minecraft バージョンを特定できません。対応するバージョンプロファイルが存在するか確認してください。",
-    "gameFolder.notFound": "そのゲームフォルダーはリストにありません。設定で追加し直してください。",
+    "gameFolder.notFound": "このゲームフォルダーは一覧にありません。ライブラリでもう一度追加してください。",
     "gameFolder.unsupported": "このフォルダーには versions ディレクトリがなく、空でもないため、ゲームフォルダーとして追加できません。",
     "gameFolder.unavailable": "ゲームフォルダーを開けませんでした：{{reason}}",
     "instance.sharedRootRequired": "このインスタンスはゲームフォルダーとゲームディレクトリを共有しています。バックアップ、復元、エクスポート、ローダーの切り替え、MODパックの更新には専用のゲームディレクトリが必要です。先にこのインスタンスへ割り当ててください。",
     "instance.deleteConfirmRequired": "インスタンスフォルダーを削除するには明示的な確認が必要です。",
     "instance.folderUnsafe": "このフォルダーはランチャーが管理するインスタンスフォルダーではないため、削除されませんでした。",
-    "instance.folderNameInvalid": "表示可能な文字を 1～64 文字にしてください。漢字や仮名だけの場合は 51 文字までです。予約名、パス区切り文字、コロン、セミコロンは使えません。末尾にドットや空白は使えません。",
+    "instance.folderNameInvalid": "表示できる文字を 1～64 文字（UTF-8 で最大 155 バイト）入力してください。予約名、パスの区切り文字、コロン、セミコロンは使えません。末尾にピリオドや空白は使えません。",
     "instance.folderNameTaken": "この名前のインスタンスフォルダーはゲームフォルダーにすでに存在します。別の名前を選んでください。",
     "instance.createUnsupportedLoader": "インスタンスの作成にはこのローダーを使用できません。代わりにインストーラーをインポートしてください。",
     "instance.isolationUnsupported": "ゲームディレクトリを切り替えられるのは、標準のバージョンフォルダー形式のインスタンスだけです。",
     "instance.isolationCopyOnly": "ワールドをコピーできるのは、専用ゲームディレクトリへ切り替えるときだけです。",
     "instance.convertUnsupported": "変換できるのは、ランチャーが管理するインスタンスフォルダーだけです。",
     "instance.convertNotNeeded": "このインスタンスはすでに標準のバージョンフォルダーです。",
-    "instance.conversionNotPending": "復旧が必要な中断されたインスタンス変換はありません。",
+    "instance.conversionNotPending": "復旧が必要なインスタンス変換はありません。",
     "server.importArgsFileMismatch": "選択した引数ファイルはインポートしたサーバー内容に含まれていません。",
     "resource.manifestUnavailable": "Minecraft のバージョン一覧を読み込めませんでした。ネットワーク接続を確認して再試行してください。",
     "version.loaderReinstall": "{{id}} のバージョンプロファイルが破損しています。ランチャーで同じゲームバージョンとローダーを再インストールしてください。ワールドや MOD は置き換えられません。",
@@ -345,11 +345,11 @@
     "instance.required": "先にインスタンスを選択してください。",
     "game.notRunning": "現在の選択に一致する実行中のゲームはありません。",
     "game.stopBusy": "このゲームの停止リクエストはすでに処理中です。",
-    "game.stopFailed": "ゲームの停止を確認できませんでした。別のセッションを開始する前にゲームウィンドウを確認してください。",
-    "launch.gameRecordFailed": "ゲームを停止しました。追跡に必要な記録を保存できませんでした。ディスクの空き容量と権限を確認してから、もう一度起動してください。",
-    "launch.classpathSeparator": "パスにセミコロン（;）があると Java はゲームを起動できません。フォルダーの名前か場所を変えてから起動してください: {{path}}",
+    "game.stopFailed": "ゲームが終了したかどうか確認できませんでした。もう一度起動する前にゲームウィンドウを確認してください。",
+    "launch.gameRecordFailed": "ゲームのプロセス情報を保存できなかったため、ゲームを停止しました。ディスクの空き容量と書き込み権限を確認してから、もう一度起動してください。",
+    "launch.classpathSeparator": "パスにセミコロン（;）があると Java はゲームを起動できません。フォルダーの名前か場所を変えてから起動してください：{{path}}",
     "java.requires64Bit": "ゲームには 64 ビット版の Java が必要です。64 ビット版を選択するか、Java のパスを空にして自動選択を有効にしてください。",
-    "java.heap32Bit": "この Java は 32 ビット版で、最大 {{limitMb}} MB までしか使えません。64 ビット版の Java を選ぶか、最大メモリを下げてください。",
+    "java.heap32Bit": "この Java は 32 ビット版で、最大 {{limitMb}} MB までしか使えません。64 ビット版の Java を選ぶか、最大メモリを下げてください。",
     "java.missing": "このバージョンには Java {{java}} が必要ですが、見つかりませんでした。「設定 → Java」で「Java を自動で準備」をオンにするか、64 ビット版の Java {{java}} をインストールしてください。",
     "java.wrongVersion": "このバージョンには Java {{java}} が必要ですが、「設定 → Java」では Java {{selected}} が選ばれています。そこの Java のパスを空にすると自動で選択されます。",
     "java.instanceWrongVersion": "このバージョンには Java {{java}} が必要ですが、このインスタンスでは Java {{selected}} が選ばれています。インスタンス設定の Java のパスを空にすると自動で選択されます。",
@@ -358,22 +358,22 @@
     "server.stillRunning": "以前のランチャーセッションで起動したサーバーがまだ動作しています（プロセス {{pid}}）。停止するには「サーバー設定」で「強制停止」を選んでください。",
     "server.forceStopOnly": "ランチャーからこのサーバーのコンソールを操作できないため、「強制停止」のみ使用できます。前回の自動保存以降にワールドに加えた変更のうち、未保存のものは失われる可能性があります。",
     "server.forceStopFailed": "Voxelight はサーバープロセスとその子プロセスを停止できませんでした。サーバーがまだ動作しているか確認してから、もう一度お試しください。",
-    "server.processUnverified": "このサーバーが以前のセッションでまだ動いているか確認できません。もう一度お試しください。変わらない場合は Windows を再起動してください。",
-    "server.consoleTimeout": "サーバーが時間内にコマンドを受け取りませんでした。停止している可能性があります。少し待つか、強制停止してください。",
+    "server.processUnverified": "以前起動したサーバーがまだ動作しているか確認できません。もう一度お試しください。問題が解決しない場合は Windows を再起動してください。",
+    "server.consoleTimeout": "サーバーが時間内にコマンドを受け取りませんでした。応答しなくなっている可能性があります。少し待つか、強制停止してください。",
     "server.settingsNotRestored": "設定は保存されず、server.properties も元に戻せませんでした。サーバーを起動する前にこのファイルを確認してください。",
     "versions.unavailable": "バージョン一覧を取得できません。",
     "desktop.required": "この操作にはデスクトップ版アプリが必要です。",
     "renderer.unavailable": "3D プレビューを利用できません。グラフィックスドライバーとハードウェアアクセラレーションを確認してください。",
     "skin.loadFailed": "スキンを読み込めませんでした。再試行してください。",
     "cape.loadFailed": "マントを読み込めませんでした。再試行してください。",
-    "resource.recoveryRequired": "中断されたリソーストランザクションが検出されました。続行する前に更新履歴から復旧してください。",
+    "resource.recoveryRequired": "リソースの変更が中断されました。続行する前に更新履歴から復旧してください。",
     "resource.historyUnreadable": "{{path}} の更新記録を読み取れないため、変更できません。フォルダーを確認して再試行してください。",
     "resource.planChanged": "更新の準備中にインストール済みのファイルが変更されました。もう一度更新を確認してください。",
     "resource.notNewer": "選択したバージョンの公開日時がインストール済みのものより新しいことを確認できません。インストールするには手動でバージョンを選択してください。",
-    "resource.recoveryConflict": "リソースのコピーを検証できなかったため、ファイルは上書きされませんでした。既存のコピーを保持したままトランザクション履歴を確認してください。",
-    "resource.recoveryRunning": "リソーストランザクションを復旧する前に、このディレクトリを使用しているゲームを終了してください。",
-    "resource.recoveryIncomplete": "復旧が完了しませんでした。リソースがトランザクション用バックアップへ移動している可能性があります。使用中のプログラムを閉じてから履歴より再試行してください。",
-    "resource.recoveryNotNeeded": "このトランザクションは復旧不要です。更新履歴を更新してください。",
+    "resource.recoveryConflict": "リソースのコピーを検証できなかったため、ファイルは上書きされませんでした。既存のコピーを保持したまま更新履歴を確認してください。",
+    "resource.recoveryRunning": "リソースの変更を復旧する前に、このディレクトリを使用中のゲームを終了してください。",
+    "resource.recoveryIncomplete": "復旧が完了しませんでした。リソースがバックアップフォルダーに移動された可能性があります。ファイルを使用中のプログラムを閉じて、更新履歴からもう一度お試しください。",
+    "resource.recoveryNotNeeded": "このリソースは復旧不要です。更新履歴を再読み込みしてください。",
     "backup.restoreRecoveryRequired": "バックアップの復元が完了しませんでした。一覧に表示されたディレクトリを保持したまま、復旧操作を実行してコピーを再検証してください。",
     "backup.restoreRolledBack": "バックアップの復元を完了できなかったため、元のディレクトリを復元しました。",
     "backup.filesChanged": "インスタンスのファイルがまだ変更されていたため、バックアップを完了できませんでした。ゲームや付属のプログラムがまだ終了処理中の可能性があります。数秒待ってから再試行してください。",
@@ -382,18 +382,18 @@
     "storage.pathAuthorizationRequired": "続行する前に、システムダイアログでこのパスを選択または許可してください。",
     "storage.folderUnavailable": "登録されたディレクトリをランチャーから開けませんでした。",
     "instance.exportPreviewChanged": "確認後にファイルが変更されました。エクスポート前に更新された一覧を再確認してください。",
-    "instance.exportSizeLimit": "エクスポートするデータは約 {{size}} MiB で、インポートの上限 {{limit}} を超えています。ワールドを除いて再度エクスポートしてください。",
+    "instance.exportSizeLimit": "エクスポートするデータは約 {{size}} MiB で、インポートの上限 {{limit}} を超えています。ワールドを除いて再度エクスポートしてください。",
     "modpack.unmanaged": "このインスタンスはランチャーからオンラインでインストールされた MODパックではないため、更新できません。",
     "modpack.planChanged": "プラン表示後にファイルが変更されたため、更新プランを再生成しました。適用前に確認してください。",
-    "modpack.notNewer": "選択したバージョンはインストール済みバージョンより新しくありません。更新によるダウングレードはできません。",
+    "modpack.notNewer": "選んだバージョンはインストール済みのものと同じか、それより古いものです。更新するには新しいバージョンを選んでください。",
     "modpack.versionMismatch": "選択したバージョンはこの MODパックに属していません。",
     "modpack.dependencyDrift": "このインスタンスの Minecraft バージョンまたはローダーが MODパックの記録と一致しないため、更新プランを作成できません。",
     "modpack.conflictChoiceInvalid": "競合の選択に更新プラン外のファイルが含まれています。",
     "modpack.stageMismatch": "更新用コピーがプランと一致しなかったため更新を停止しました。インスタンスは変更されていません。",
     "modpack.notMrpack": "選択したバージョンは標準の .mrpack ファイルではありません。",
     "modpack.missingGameVersion": "プロファイルにゲームのバージョンが指定されていません。",
-    "modpack.conflictingLoaders": "プロファイルに互換性のない Mod ローダーが複数指定されています。",
-    "modpack.unsupportedMmcFormat": "この MultiMC / Prism パックは、Voxelight がまだ読み込めない形式のバージョンです。最新の Prism Launcher でエクスポートし直すか、.mrpack または CurseForge の .zip でインポートしてください。",
+    "modpack.conflictingLoaders": "プロファイルに互換性のない MODローダーが複数指定されています。",
+    "modpack.unsupportedMmcFormat": "この MultiMC または Prism の MODパックは、Voxelight が対応していない形式です。最新の Prism Launcher でエクスポートし直すか、.mrpack または CurseForge の .zip 形式でインポートしてください。",
     "modpack.manualDownload": "以下のファイルは作者が他アプリからのダウンロードを許可していないため、変更せずに中断しました。各ページから手動でダウンロードしてください：{{files}}",
     "modpack.manualDownloadRequired": "更新に必要な一部のファイルは、作者の意向によりランチャーから自動ダウンロードできません。先に手動で配置してください。インスタンスは変更されていません。",
     "modpack.packNotDownloadable": "CurseForge の制限によりこの MODパックバージョンをランチャーからダウンロードできないため、オンライン更新できません。インスタンスは変更されていません。MODパックのページからダウンロードし、新規インスタンスとしてインポートしてください。",
@@ -449,16 +449,16 @@
     "launcherSource.requiresVersion": "他のランチャーに Minecraft のバージョンが保存されていません。インポート前に入力してください。",
     "launcherSource.requiresLoader": "他のランチャーにローダーまたはそのバージョンが保存されていません。ローダーを選び、バージョンを入力してからインポートしてください。",
     "launcherSource.changed": "コピー中に取り込み元のファイルが変更されました。インポートを中止し、元のインスタンスは変更していません。",
-    "launcherSource.links": "取り込み元のゲームデータ位置にリンクがあるため、リンク先をたどりませんでした。",
+    "launcherSource.links": "取り込み元のゲームデータにリンクが含まれているため、リンク先をたどりませんでした。",
     "launcherSource.notAnInstance": "このフォルダーはゲームフォルダーであり、インポートできるインスタンスではありません。",
     "launcherSource.tooMany": "インスタンスのファイルまたはフォルダーが多すぎるため、安全にコピーできません。",
-    "launcherSource.noSpace": "コピーに必要な空き容量が足りません。約 {{needed}} MB 必要で、{{available}} MB 利用できます。",
-    "launcherSource.tooLarge": "インスタンスが大きすぎるため、安全にコピーできません（約 {{size}} MB）。",
+    "launcherSource.noSpace": "コピーに必要な空き容量が足りません。約 {{needed}} MB 必要で、{{available}} MB 利用できます。",
+    "launcherSource.tooLarge": "インスタンスが大きすぎるため、安全にコピーできません（約 {{size}} MB）。",
     "launcherSource.invalidProfile": "プロファイルを読み取れません。設定ファイルを確認して再試行してください。",
-    "launcherSource.unavailable": "取り込み元インスタンスのファイルを読み取れません: {{reason}}",
-    "launcherSource.dismissFailed": "この候補を非表示にできません: {{reason}}",
-    "launcherSource.keptStage": "インポートを公開できませんでした。完全なステージングコピーを {{path}} に保持しました: {{reason}}",
-    "launcherSource.keptFiles": "インスタンスのファイルはコピーしましたが、インスタンスを登録できませんでした。{{path}} に保持しました: {{reason}}"
+    "launcherSource.unavailable": "取り込み元のインスタンスのファイルを読み取れません：{{reason}}",
+    "launcherSource.dismissFailed": "この候補を非表示にできません：{{reason}}",
+    "launcherSource.keptStage": "インポートを完了できませんでした。作業用のコピーはすべて {{path}} に残っています：{{reason}}",
+    "launcherSource.keptFiles": "インスタンスのファイルはコピーしましたが、インスタンスを登録できませんでした。{{path}} に保持しました：{{reason}}"
   },
   "errorReasons": {
     "recycle": {
@@ -517,7 +517,7 @@
       "read_managed_server_logs": "管理サーバーログを読み取る",
       "check_network_environment": "ネットワーク環境を確認",
       "detect_local_proxies": "ローカルプロキシを検出",
-      "toggle_instance_resource": "インスタンスリソースを切り替え",
+      "toggle_instance_resource": "インスタンスのリソース切り替え",
       "toggle_world_datapack": "ワールドのデータパックを切り替え",
       "create_instance": "インスタンスを作成",
       "update_instance_notes": "インスタンスのメモを更新",
@@ -536,7 +536,7 @@
       "stop_managed_server": "管理サーバーを停止"
     },
     "toolDescriptions": {
-      "toggle_instance_resource": "停止中のインスタンスで MOD、リソースパック、シェーダーを有効または無効にします。",
+      "toggle_instance_resource": "停止中のインスタンスで MOD、リソースパック、シェーダーパックを有効または無効にします。",
       "toggle_world_datapack": "停止中のインスタンスのワールドでデータパックを有効または無効にします。",
       "create_instance": "インストール済みの Minecraft バージョンから新しいインスタンスを作成します。",
       "update_instance_notes": "インスタンスのメモまたはカテゴリを変更します。",
@@ -545,18 +545,18 @@
       "clone_instance": "停止中のインスタンスを新しい名前の新規インスタンスとして複製します。",
       "change_instance_loader": "自動バックアップの後、停止中のインスタンスを別の MODローダーに切り替えます。",
       "install_minecraft_version": "公式の Minecraft バージョンをダウンロードしてインストールします。",
-      "install_modrinth_resource": "Modrinth の MOD、リソースパック、シェーダーを必須の依存関係とともにインストールします。",
+      "install_modrinth_resource": "Modrinth の MOD、リソースパック、シェーダーパックを、前提MOD などの必要なファイルと一緒にインストールします。",
       "launch_instance": "選択中のプレイヤーアカウントでインスタンスを起動します。",
       "stop_running_game": "Voxelight が管理する実行中のゲームに正常終了を要求します。",
-      "retry_failed_downloads": "再試行できる失敗したダウンロードを再試行キューに追加します。",
+      "retry_failed_downloads": "失敗したダウンロードのうち、再試行できるものをキューに追加します。",
       "clear_unfinished_downloads": "失敗またはキャンセルされたダウンロード履歴と未使用の部分ファイルを削除します。",
       "save_multiplayer_server": "インスタンスのサーバー一覧にマルチプレイサーバーを追加します。",
       "start_managed_server": "EULA に同意済みのローカル管理サーバーを起動します。",
       "stop_managed_server": "実行中のローカル管理サーバーを正常に停止します。"
     },
-    "emptyReady": "ランチャー構成について Lumen に質問するか、下の定型プロンプトを選んでください。",
+    "emptyReady": "ランチャーの設定について Lumen に質問するか、下の質問例を選んでください。",
     "newSession": "Lumen の接続先サービスが変わったため、新しい会話を開始しました。以前の会話は新しいサービスに送信されていません。",
-    "emptyUnconfigured": "Lumen を有効にするには、「設定 → Lumen & MCP」でプロバイダー、モデル、API キー（またはローカルループバックエンドポイント）を設定してください。",
+    "emptyUnconfigured": "「設定 → Lumen & MCP」でサービスとモデルを選び、API キーを入力してください。ループバックアドレスを使う場合はキーを省略できます。",
     "prompts": {
       "instances": "インスタンスとインストール済みバージョンを要約してください。",
       "resources": "メモリ設定と最近のダウンロードタスクを確認してください。",
@@ -576,10 +576,10 @@
       "error": "失敗"
     },
     "approvalTitle": "Lumen の操作を承認",
-    "approvalDescription": "制御モードでは、Lumen がランチャーの状態を変更する前に必ずあなたの確認が必要です。",
+    "approvalDescription": "制御モードでは、Lumen がランチャーに変更を加える前に必ず確認を求めます。",
     "approveAction": "承認して実行",
     "denyAction": "拒否",
-    "approvalDescriptionFullAccess": "フルアクセスでも、これらの操作は先に確認します。先に詳細を確認してください。",
+    "approvalDescriptionFullAccess": "フルアクセスでも、これらの操作には事前の確認が必要です。詳細をご確認ください。",
     "approvalReason": {
       "alwaysAsk": "この種類の操作は常に先に確認します。",
       "limit": "Lumen はこのメッセージで既に複数の変更を行ったため、以降の変更は先に確認します。"
@@ -602,13 +602,13 @@
       "fileName": "ファイル",
       "memoryMode": "メモリモード",
       "maxMemory": "最大メモリ",
-      "minMemory": "最小メモリ",
-      "clearMinMemory": "最小メモリを解除",
+      "minMemory": "初期メモリ",
+      "clearMinMemory": "初期メモリを解除",
       "screenWidth": "ウィンドウの幅",
       "screenHeight": "ウィンドウの高さ",
       "gameProxyMode": "ゲームのネットワークプロキシ",
       "resetRuntime": "メモリ・Java・JVM 引数・ウィンドウサイズ・プロキシをリセット",
-      "retryCount": "再試行する失敗タスク",
+      "retryCount": "再試行するタスク数",
       "retryTask": "再試行"
     },
     "approvalUnresolved": "一部の詳細を確認できませんでした。承認する前に技術的な詳細を確認してください。",
@@ -620,7 +620,7 @@
     "approvalDenyAll": "すべて拒否",
     "inputLabel": "Lumen へのメッセージ",
     "inputPlaceholder": "インスタンス、クラッシュログ、MOD、ダウンロード、サーバーについて Lumen に質問…",
-    "inputUnconfiguredPlaceholder": "先に「設定 → Lumen & MCP」でモデルと API キーを設定してください…",
+    "inputUnconfiguredPlaceholder": "先に「設定 → Lumen & MCP」でモデルと接続先を設定してください…",
     "clear": "クリア",
     "send": "送信",
     "wake": {
@@ -631,7 +631,7 @@
       "logPrompt": "{{target}} のクラッシュ診断と直近のエラーログを確認し、原因を要約して次の対処手順を提案してください。",
       "askDownloads": "Lumen に失敗原因を相談",
       "downloadsReason": "失敗したダウンロードタスク {{count}} 件を調査しています。",
-      "downloadsPrompt": "失敗したダウンロードタスクが {{count}} 件あります。ダウンロードタスク一覧とダウンロードソース設定を確認し、失敗の原因と再試行またはソース切り替えの提案をしてください。",
+      "downloadsPrompt": "ダウンロードが {{count}} 件失敗しました。タスク一覧とダウンロードソースの設定を調べて、原因を教えてください。再試行とダウンロードソースの変更のどちらがおすすめですか？",
       "askNetwork": "Lumen に NAT 対策を相談",
       "networkReason": "NAT と直接接続の到達性を確認しています。",
       "networkPrompt": "ネットワーク環境診断で {{natType}} / 直接接続の制限が検出されました。診断結果を確認のうえ、Minecraft マルチプレイのホストや参加に実用的な方法を提案してください。"
@@ -645,13 +645,13 @@
       "forbidden": "権限がありません。このキーではサービスを使えないか、お住まいの地域に対応していません。",
       "balance": "残高が足りません。サービス側でチャージしてから再試行してください。",
       "rateLimited": "リクエストが多すぎます。少し待ってから再試行してください。",
-      "model": "サービスがこのモデル名を認識しません。一覧から選んでください。",
+      "model": "このモデル名がサービスに見つかりません。名前を確認するか、一覧があればそこから選んでください。",
       "tools": "このモデルはツールを使えません。Lumen にはツールを使えるモデルが必要です。",
       "server": "サービス側でエラーが起きました（{{status}}）。しばらくしてから再試行してください。",
       "badRequest": "サービスがリクエストを拒否しました（{{status}}）。",
       "timeout": "接続がタイムアウトしました。ネットワークかプロキシ設定を確認してください。",
       "network": "このアドレスに接続できません。ネットワーク、プロキシ、アドレスを確認してください。",
-      "invalidResponse": "応答を読み取れませんでした。このアドレスは {{style}} ではない可能性があります。",
+      "invalidResponse": "応答を読み取れませんでした。このアドレスが「{{style}}」形式に対応しているか確認してください。",
       "unknown": "リクエストに失敗しました。"
     },
     "failureSaid": "サービスからの応答：{{message}}",

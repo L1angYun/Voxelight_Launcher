@@ -450,7 +450,7 @@ describe("settings shell", () => {
     expect(idle.querySelector('[role="status"]')?.textContent).toBe("");
     expect([...container.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Save settings")).toBe(false);
     expect(container.textContent).toContain("Launcher defaults. Each instance can override them.");
-    expect(container.textContent).toContain("Create an instance to override these per game.");
+    expect(container.textContent).toContain("Create an instance to override these settings for it.");
   });
 
   it("groups search results by section and jumps to the setting with a 1.5 second ring", async () => {
@@ -489,7 +489,7 @@ describe("settings shell", () => {
     const onOpenInstance = vi.fn();
     const onBack = vi.fn();
     await render({ onOpenInstance, fromInstance: "Fixture World", onBackToInstance: onBack });
-    expect(container.textContent).not.toContain("Create an instance to override these per game.");
+    expect(container.textContent).not.toContain("Create an instance to override these settings for it.");
     const link = container.querySelector<HTMLButtonElement>(".vx-settings-header-actions .vx-button")!;
     expect(link.textContent).toBe("Open Fixture World settings");
     expect(link.classList.contains("vx-button--ghost")).toBe(true);
@@ -590,7 +590,7 @@ describe("settings shell", () => {
     expect(javaGroups[1].querySelector("h3")?.textContent).toBe("Memory");
     expect(javaGroups[1].querySelector('[data-settings-target="java-memory-mode"] > span')?.textContent).toBe("Memory allocation");
     await settle();
-    expect(javaGroups[1].querySelector(".vx-action-row")?.textContent).toContain("recommended: 4096 MB");
+    expect(javaGroups[1].querySelector(".vx-action-row")?.textContent).toContain("recommended: 4096 MB");
 
     await click("Downloads");
     const downloadGroups = [...container.querySelectorAll<HTMLElement>(".vx-settings-section .vx-settings-group")];
@@ -1122,12 +1122,12 @@ describe("credentials and section guards", () => {
     const billing = () => container.querySelector<HTMLElement>('[data-settings-target="assistant-billing"]')!;
     const option = (name: string) => [...billing().querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === name)!;
     expect(option("Pay as you go").getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("billed by use and never draws on a plan");
+    expect(container.textContent).toContain("billed by usage and don’t count toward your plan’s quota");
     await act(async () => option("Kimi Code").click());
     expect(inputValue("API address")).toBe("https://api.kimi.com/coding/v1");
     expect(inputValue("Model")).toBe("kimi-for-coding");
     expect(option("Kimi Code").getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("Kimi Code uses its own address and draws on the plan's quota");
+    expect(container.textContent).toContain("Requests to the dedicated Kimi Code address count toward your plan’s quota");
     // Someone on a plan most likely wants the next service's plan too.
     await select("Service", "zhipu");
     expect(inputValue("API address")).toBe("https://open.bigmodel.cn/api/coding/paas/v4");
@@ -1168,7 +1168,7 @@ describe("credentials and section guards", () => {
     await wait(500);
     await settle();
     expect(commandMock).toHaveBeenCalledWith("list_assistant_models", { provider: "openai", baseUrl: "https://api.deepseek.com" });
-    expect(container.textContent).toContain("The service offers 2 models");
+    expect(container.textContent).toContain("Available models: 2");
     await click("Show the model list");
     const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent?.includes("deepseek-v4-pro"));
     expect(option).toBeDefined();
@@ -1212,7 +1212,7 @@ describe("credentials and section guards", () => {
     await click("Lumen & MCP");
     await wait(500);
     await settle();
-    expect(container.textContent).toContain("The service offers no model list; type the model name.");
+    expect(container.textContent).toContain("This service doesn’t provide a model list. Enter the model name");
     expect(container.textContent).not.toContain("No AI API at this address");
   });
 
@@ -1241,20 +1241,20 @@ describe("credentials and section guards", () => {
     expect(commandMock).toHaveBeenCalledWith("test_assistant_connection", { provider: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-flash" });
     const result = () => container.querySelector('[data-settings-target="assistant-test"] [role="status"]')?.textContent ?? "";
     expect(result()).toContain("Connected");
-    expect(result()).toContain("deepseek-flash can use tools; the reply took 412 ms.");
+    expect(result()).toContain("deepseek-flash responded in 412 ms.");
 
     connectionReport = { ok: false, endpoint: "https://api.deepseek.com", model: "deepseek-flash", answeredModel: null, latencyMs: 90, listed: null, tools: false,
       failure: { kind: "balance", status: 402, message: "Insufficient Balance (request_id: 9c1e-04)" } };
     await click("Test connection");
     await settle();
-    expect(result()).toContain("Out of balance: top up at the service and try again.");
+    expect(result()).toContain("Insufficient credit. Add funds with your provider and try again.");
     expect(result()).toContain("The service said: Insufficient Balance");
     expect(result()).not.toContain("request_id");
 
     // A result belongs to the model it was made for.
     await fill("Model", "deepseek-v4-pro");
-    expect(result()).not.toContain("Out of balance");
-    expect(result()).toContain("Sends one tiny request");
+    expect(result()).not.toContain("Insufficient credit");
+    expect(result()).toContain("The test requests the model list");
   });
 
   it("names the Client ID field in the interface language", async () => {

@@ -252,7 +252,7 @@ describe("FirstRunTour", () => {
     await click(tourButton("Next"));
     expect(tour()?.textContent).toContain("Step 4 of 5");
     expect(tour()?.textContent).toContain("Lumen");
-    expect(tour()?.textContent).toContain("You bring your own API key");
+    expect(tour()?.textContent).toContain("Use your provider’s API key");
     expect(tour()?.textContent).toContain("read-only by default");
     expect(tour()?.textContent).toContain("The access level you choose determines which changes need your confirmation.");
     await click(tourButton("Next"));
@@ -285,7 +285,7 @@ describe("FirstRunTour", () => {
     expect.soft(tour()?.textContent).toContain("Checking for installed runtimes…");
     expect.soft(tour()?.textContent).not.toContain("No local Java");
     await act(async () => finishJava());
-    expect(tour()?.textContent).toContain("Found 1 Java runtime(s) (up to Java 21)");
+    expect(tour()?.textContent).toContain("Java runtimes found: 1 (up to Java 21)");
     expect(tourButton("Re-scan").disabled).toBe(false);
   });
 
@@ -352,7 +352,7 @@ describe("FirstRunTour", () => {
     for (let step = 1; step < 5; step += 1) await click(tourButton("Next"));
     expect(tour()!.querySelector(".vx-oobe__chips")).toBeNull();
 
-    await click(tourButton("Install a version"));
+    await click(tourButton("Create instance"));
     expect(onInstallVersion).toHaveBeenCalledTimes(1);
     expect(tour()).toBeNull();
     expect(stub.setTourCompleted).toHaveBeenCalledWith(true);
@@ -363,7 +363,7 @@ describe("FirstRunTour", () => {
     stub.data = { ...stub.data!, instances: [{ id: "a", name: "Aurora", versionId: "1.21.4" } as never] };
     await render(createElement(FirstRunTour, { onInstallVersion: vi.fn() }));
     for (let step = 1; step < 5; step += 1) await click(tourButton("Next"));
-    expect(() => tourButton("Install a version")).toThrow();
+    expect(() => tourButton("Create instance")).toThrow();
     expect(tour()!.querySelector(".vx-oobe__chips")).not.toBeNull();
   });
 
@@ -667,7 +667,7 @@ describe("FirstRunTour", () => {
       await click(tourButton("Add player"));
       return tour()!.querySelector('[role="alert"]')?.textContent;
     };
-    expect(await submit("!")).toContain("Enter 3–16");
+    expect(await submit("!")).toContain("Use 3–16 characters");
     vi.mocked(command).mockRejectedValueOnce({ code: "auth.offlineAccountExists" });
     expect(await submit("Aurora")).toContain("This offline account already exists. Choose it from the account list.");
   });
@@ -679,7 +679,7 @@ describe("FirstRunTour", () => {
     const live = card.querySelector<HTMLElement>('[role="status"][aria-live="polite"]');
     expect(live).not.toBeNull();
     expect(live?.textContent).toContain("Step 1 of 5");
-    expect(live?.textContent).toContain("Shape your Voxelight space");
+    expect(live?.textContent).toContain("Make Voxelight your own");
     expect(card.getAttribute("aria-describedby")).toBe(card.querySelector(".vx-tour__body")?.id);
 
     await click(tourButton("Next"));

@@ -1,6 +1,6 @@
 {
   "title": "플레이어",
-  "subtitle": "계정 및 스킨 작업실.",
+  "subtitle": "계정 관리 및 스킨 작업실",
   "listTitle": "계정",
   "addAccount": "계정 추가",
   "addShort": "추가",
@@ -22,7 +22,7 @@
     "onlineSkinUrl": "온라인 스킨 URL",
     "importLocalPng": "로컬 PNG 가져오기"
   },
-  "credentialNotice": "로그인 토큰은 시스템 암호화 자격 증명에 보관됩니다. 로컬 미리보기 파일은 이 페이지에서 업로드되지 않습니다.",
+  "credentialNotice": "Windows에서 로그인 토큰을 암호화해 저장합니다. 로컬 스킨은 미리 보기만 해서는 업로드되지 않습니다.",
   "method": {
     "microsoft": "Microsoft",
     "offline": "오프라인",
@@ -39,15 +39,15 @@
     "select": "{{name}} 선택",
     "refresh": "{{name}} 세션 새로 고침",
     "remove": "{{name}} 제거",
-    "retryAppearance": "외형 다시 시도",
-    "retryDefault": "기본 캐릭터 다시 시도",
+    "retryAppearance": "외형 다시 불러오기",
+    "retryDefault": "기본 캐릭터 불러오기",
     "signInAgain": "다시 로그인"
   },
   "confirmRemoveTitle": "{{name}} 계정을 제거할까요?",
   "confirmRemoveAction": "제거",
   "empty": {
     "title": "아직 계정이 없습니다",
-    "description": "오프라인 플레이어를 추가하거나 로그인하여 온라인 외형을 관리하세요."
+    "description": "오프라인 플레이어를 추가하거나 로그인해서 스킨과 망토를 관리하세요."
   },
   "microsoft": {
     "description": "Microsoft 공식 페이지에서 인증합니다. 런처는 Microsoft 비밀번호를 수집하지 않습니다.",
@@ -101,7 +101,7 @@
     "cape": "망토",
     "noCape": "없음",
     "noCapes": "이 계정에서 사용할 수 있는 망토가 없습니다.",
-    "authlibReadonly": "여기에서는 외형을 읽기 전용으로만 볼 수 있습니다. 이 플레이어의 스킨은 해당 Authlib 서비스에서 관리하세요."
+    "authlibReadonly": "여기서는 외형 확인만 가능합니다. 스킨은 해당 Authlib 서비스에서 변경하세요."
   },
   "preview": {
     "source": "미리보기 소스",
@@ -112,7 +112,7 @@
     "loading": "외형 불러오는 중…",
     "noAccountSkin": "사용 가능한 계정 스킨이 없습니다",
     "localNotice": "로컬 미리보기 전용이며 계정을 변경하지 않습니다.",
-    "accountNotice": "온라인 계정 소스입니다. 아래 변경은 명시적으로 작업해야 적용됩니다.",
+    "accountNotice": "온라인 계정의 캐릭터를 표시하고 있습니다. 아래에서 직접 변경해야 계정에 반영됩니다.",
     "import": "PNG 가져오기",
     "resetView": "시점 초기화",
     "restoreDefault": "기본 미리보기 복원",
@@ -122,15 +122,15 @@
     "autoRotate": "자동 회전",
     "lighting": "무대 조명",
     "reducedMotion": "동작 줄이기가 활성화되어 자동 애니메이션과 회전이 일시정지되었습니다. 수동 카메라 조작은 계속 사용할 수 있습니다.",
-    "urlSource": "온라인 URL 스킨"
+    "urlSource": "URL 스킨"
   },
   "lighting": {
     "celadon": "청자",
     "glaze": "유리",
     "hearth": "모닥불",
-    "celadonLong": "청자 아침빛",
-    "glazeLong": "유리 한색",
-    "hearthLong": "모닥불 난금"
+    "celadonLong": "청자빛 아침 햇살",
+    "glazeLong": "유리처럼 차가운 빛",
+    "hearthLong": "모닥불처럼 따뜻한 호박빛"
   },
   "model": {
     "auto": "자동",
@@ -145,7 +145,7 @@
   },
   "default": {
     "title": "기본 미리보기 캐릭터",
-    "description": "계정 외형이나 로컬 가져오기가 없을 때만 사용됩니다. Steve와 Alex는 검증된 게임 클라이언트에서 가져옵니다.",
+    "description": "계정 캐릭터나 직접 가져온 이미지가 표시되지 않을 때만 사용됩니다. Steve와 Alex는 검증된 게임 클라이언트에서 가져옵니다.",
     "sourceVersion": "출처: 검증된 Minecraft {{version}} 클라이언트.",
     "fallback": "선택한 기본 캐릭터를 사용할 수 없습니다. 다시 시도하거나 로컬 미리보기를 가져오세요.",
     "steve": {
@@ -162,8 +162,8 @@
     "clientIdSaved": "Client ID가 저장되었습니다. Microsoft 로그인을 시작할 수 있습니다.",
     "builtinRestored": "내장 Microsoft 앱으로 복원했습니다.",
     "loginCancelled": "인증이 취소되었습니다.",
-    "skinUpdated": "Microsoft 스킨이 업데이트되었습니다.",
-    "skinReset": "Microsoft 스킨이 기본값으로 초기화되었습니다.",
+    "skinUpdated": "Microsoft 계정의 스킨이 업데이트되었습니다.",
+    "skinReset": "Microsoft 계정의 스킨이 기본값으로 초기화되었습니다.",
     "capeShown": "망토가 변경되었습니다.",
     "capeHidden": "망토가 숨겨졌습니다.",
     "defaultSaved": "기본 미리보기 캐릭터가 저장되었습니다.",
@@ -171,7 +171,7 @@
   },
   "errors": {
     "preview": {
-      "fileInvalid": "로컬 미리보기용으로 16 MB 미만의 PNG 스킨을 선택하세요.",
+      "fileInvalid": "로컬 미리보기에는 16 MiB 이하의 PNG 스킨을 선택하세요.",
       "urlInvalid": "완전한 http:// 또는 https:// PNG 스킨 URL을 입력하세요."
     },
     "auth": {
@@ -183,7 +183,7 @@
       "invalidResponse": "인증 서비스에서 불완전한 응답을 반환했습니다. 계정이 추가되지 않았으니 다시 시도하세요.",
       "clientIdRequired": "먼저 이 프로젝트의 Microsoft Client ID를 입력하고 저장하세요.",
       "clientRejected": "Microsoft에서 이 앱의 Client ID를 거부했습니다. 앱 등록에서 퍼블릭 클라이언트 흐름과 개인 Microsoft 계정을 허용한 뒤 다시 시도하세요.",
-      "appNotApproved": "Microsoft 로그인은 성공했지만 이 앱이 아직 Mojang의 Minecraft API 심사를 통과하지 못했습니다(Invalid app registration). Minecraft Java API 심사를 제출하거나 승인된 Client ID를 사용하세요.",
+      "appNotApproved": "Microsoft 로그인은 성공했지만 이 앱이 아직 Mojang의 Minecraft API 심사를 통과하지 못했습니다(Invalid app registration). Minecraft Java API 심사를 신청하거나 승인된 Client ID를 사용하세요.",
       "rateLimited": "인증 요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
       "gameNotOwned": "이 계정의 Minecraft: Java Edition 이용 권한을 확인할 수 없습니다. 구매 내역이나 Game Pass 구독을 확인하세요.",
       "grantExpired": "로그인 승인이 만료되었거나 다시 확인해야 합니다. 다시 로그인하세요.",
@@ -202,7 +202,7 @@
       "serverInvalid": "자격 증명, 쿼리 매개변수 또는 프래그먼트가 없는 최종 HTTPS Authlib API 루트 주소를 입력하세요."
     },
     "skin": {
-      "fileInvalid": "1 MB 이하의 유효한 64×64 또는 64×32 PNG 스킨을 선택하세요. 고해상도 텍스처는 로컬 미리보기 전용입니다.",
+      "fileInvalid": "1 MiB 이하의 유효한 64×64 또는 64×32 PNG 스킨을 선택하세요. 고해상도 텍스처는 로컬 미리보기 전용입니다.",
       "modelInvalid": "업로드할 스킨의 모델로 클래식 또는 슬림을 선택하세요."
     }
   }

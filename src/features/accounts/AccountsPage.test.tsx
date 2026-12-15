@@ -656,7 +656,7 @@ describe("players page", () => {
   it("keeps account feedback in the rail and appearance feedback in the controls", async () => {
     commandMock.mockImplementationOnce(async () => { throw { code: "auth.credentialsRejected", params: {} }; });
     await render();
-    await click("Refresh CyanFixture session");
+    await click("Refresh CyanFixture’s session");
     const rail = container.querySelector<HTMLElement>(".vx-account-list")!;
     expect(rail.querySelector("[role=alert]")?.textContent).toContain("username, password, or session was rejected");
     expect(rail.querySelector(".vx-account-row[data-status='sessionUnverified']")).not.toBeNull();
@@ -675,7 +675,7 @@ describe("login dialog", () => {
   it("keeps every login action in the footer and none in the body", async () => {
     const dialog = await openLogin();
     const footer = dialog.querySelector(".vx-dialog__footer")!;
-    expect(footer.querySelector(".vx-button--primary")?.textContent).toBe("Start Microsoft login");
+    expect(footer.querySelector(".vx-button--primary")?.textContent).toBe("Sign in with Microsoft");
     expect(dialog.querySelector(".vx-dialog__body .vx-button--primary")).toBeNull();
     await click("Offline");
     expect(dialog.querySelector(".vx-dialog__footer .vx-button--primary")?.textContent).toBe("Add offline account");
@@ -701,7 +701,7 @@ describe("login dialog", () => {
     setMicrosoftClient(false, "");
     const dialog = await openLogin();
     expect(dialog.querySelector('input[aria-label="Microsoft Client ID for this project"]')).not.toBeNull();
-    expect(button("Start Microsoft login").disabled).toBe(true);
+    expect(button("Sign in with Microsoft").disabled).toBe(true);
     expect(dialog.textContent).toContain("Register your own public client app");
     expect(dialog.querySelector("details")).toBeNull();
     expect(dialog.querySelector(".vx-dialog__footer .vx-button--secondary")?.textContent).toBe("Save Client ID");
@@ -717,9 +717,9 @@ describe("login dialog", () => {
     expect(details?.querySelector<HTMLInputElement>("input")?.value).toBe("");
     expect(dialog.textContent).toContain("Using the built-in Microsoft app.");
     expect(dialog.textContent).not.toContain("Register your own public client app");
-    expect(button("Start Microsoft login").disabled).toBe(false);
+    expect(button("Sign in with Microsoft").disabled).toBe(false);
     vi.useFakeTimers();
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     expect(commandMock).toHaveBeenCalledWith("begin_microsoft_login");
     expect(commandMock).not.toHaveBeenCalledWith("save_config", expect.anything());
     expect(commandMock.mock.calls.filter(([name]) => name === "begin_microsoft_login")).toHaveLength(1);
@@ -748,7 +748,7 @@ describe("login dialog", () => {
     expect(dialog.textContent).toContain("Using your saved custom Microsoft Client ID.");
     expect(button("Restore built-in app").disabled).toBe(false);
     vi.useFakeTimers();
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     expect(commandMock.mock.calls[0]).toEqual(["save_config", { config: expect.objectContaining({ microsoftClientId: "" }) }]);
     expect(commandMock.mock.calls[1]?.[0]).toBe("begin_microsoft_login");
   });
@@ -760,7 +760,7 @@ describe("login dialog", () => {
     await act(async () => { details.open = true; });
     await fill("Custom Microsoft Client ID (optional)", "22222222-2222-2222-2222-222222222222");
     vi.useFakeTimers();
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     expect(commandMock.mock.calls[0]).toEqual(["save_config", {
       config: expect.objectContaining({ microsoftClientId: "22222222-2222-2222-2222-222222222222" }),
     }]);
@@ -785,7 +785,7 @@ describe("login dialog", () => {
     let complete!: (value: typeof device) => void;
     commandMock.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
     vi.useFakeTimers();
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     expect(button("Restore built-in app").disabled).toBe(true);
     expect(button("Save Client ID").disabled).toBe(true);
     expect(dialog.querySelector<HTMLInputElement>('input[aria-label="Custom Microsoft Client ID (optional)"]')?.disabled).toBe(true);
@@ -811,19 +811,19 @@ describe("login dialog", () => {
     ["zh-CN", "auth.clientRejected", "允许公共客户端流"],
     ["zh-CN", "auth.appNotApproved", "Microsoft 账号已登录成功，但此应用尚未通过 Mojang 的 Minecraft API 审核"],
     ["zh-CN", "auth.rateLimited", "认证请求过于频繁"],
-    ["zh-CN", "auth.minecraftExchangeFailed", "Minecraft 登录交换失败"],
+    ["zh-CN", "auth.minecraftExchangeFailed", "未能完成 Minecraft 登录"],
     ["zh-CN", "auth.xboxFailed", "Xbox 认证失败"],
   ] as const)("localizes %s Microsoft login error %s", async (language, code, message) => {
     await render(language); await click(language === "zh-CN" ? "添加账号" : "Add account");
     commandMock.mockRejectedValueOnce({ code });
-    await click(language === "zh-CN" ? "开始 Microsoft 登录" : "Start Microsoft login");
+    await click(language === "zh-CN" ? "使用 Microsoft 登录" : "Sign in with Microsoft");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(message);
     expect(container.querySelector('[role="alert"]')?.textContent).not.toContain("Something went wrong");
   });
 
   it("does not cancel a device flow when arrow keys move login-tab focus", async () => {
     await openLogin(); vi.useFakeTimers();
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     const microsoftTab = button("Microsoft"), offlineTab = button("Offline");
     microsoftTab.focus(); commandMock.mockClear();
     await act(async () => microsoftTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })));
@@ -867,7 +867,7 @@ describe("login dialog", () => {
   it("cancels the active Microsoft device session without polling or adding an account", async () => {
     await openLogin();
     vi.useFakeTimers();
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     expect(container.textContent).toContain("TEST-CODE");
     await click("Cancel authorization");
     expect(commandMock).toHaveBeenCalledWith("cancel_auth_login", { sessionId: device.sessionId });
@@ -960,7 +960,7 @@ describe("login dialog", () => {
     // Changing the method gives this attempt up; its late list must not close the next one.
     await click("Microsoft");
     vi.useFakeTimers();
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     expect(container.textContent).toContain("TEST-CODE");
     commandMock.mockClear();
     await act(async () => lists[0]());
@@ -974,7 +974,7 @@ describe("login dialog", () => {
     vi.useFakeTimers();
     commandMock.mockImplementation(async (name) => name === "begin_microsoft_login" ? { ...device, expiresIn: 90 }
       : { status: "pending", retryAfterSeconds: 5, account: null });
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     const live = () => [...container.querySelectorAll(".vx-account-device [role=status]")].map((node) => node.textContent);
     const timer = container.querySelector(".vx-account-device [role=timer]")!;
     expect(timer.textContent).toContain("1:30");
@@ -1018,7 +1018,7 @@ describe("account list actions", () => {
     await render();
     await click("Select AmberFixture");
     expect(commandMock).toHaveBeenCalledWith("select_account", { accountId: authlib.id });
-    await click("Refresh CyanFixture session");
+    await click("Refresh CyanFixture’s session");
     expect(commandMock).toHaveBeenCalledWith("refresh_account", { accountId: microsoft.id });
     await click("Remove AmberFixture");
     expect(confirmMock).toHaveBeenCalledWith("Remove AmberFixture", expect.objectContaining({
@@ -1074,7 +1074,7 @@ describe("account list actions", () => {
       throw { code: "auth.credentialsRejected", params: {} };
     });
     await render();
-    await click("Refresh CyanFixture session");
+    await click("Refresh CyanFixture’s session");
     const row = container.querySelector<HTMLElement>('.vx-account-row[data-status="sessionUnverified"]');
     const warning = row?.querySelector<HTMLElement>(".vx-account-row__warning");
     expect(warning?.textContent).toBe("Session not verified");
@@ -1082,7 +1082,7 @@ describe("account list actions", () => {
     expect(row?.querySelector(".vx-account-choice")?.getAttribute("aria-describedby")).toBe(warning?.id);
     expect(row?.querySelectorAll(".vx-account-row__meta")).toHaveLength(1);
 
-    await click("Refresh CyanFixture session");
+    await click("Refresh CyanFixture’s session");
     expect(container.querySelector(".vx-account-row[data-status]")).toBeNull();
     expect(container.textContent).toContain("Microsoft");
   });
@@ -1097,7 +1097,7 @@ describe("account list actions", () => {
     setAccounts([player]);
     commandMock.mockRejectedValueOnce({ code: "auth.credentialsRejected" });
     await render();
-    await click("Refresh Aurora session");
+    await click("Refresh Aurora’s session");
     expect(container.querySelector(".vx-account-row[data-status]")).not.toBeNull();
     act(() => renewed?.(player.id));
     expect(container.querySelector(".vx-account-row[data-status]")).toBeNull();
@@ -1113,14 +1113,14 @@ describe("account list actions", () => {
     const rowOf = (name: string) => [...container.querySelectorAll<HTMLElement>(".vx-account-row")]
       .find((row) => row.textContent?.includes(name));
     await render();
-    await click("Refresh CyanFixture session");
-    await click("Refresh AmberFixture session");
+    await click("Refresh CyanFixture’s session");
+    await click("Refresh AmberFixture’s session");
     expect(rowOf("CyanFixture")?.dataset.status).toBe("sessionUnverified");
     expect(rowOf("AmberFixture")?.dataset.status).toBe("sessionUnverified");
 
     await click("Add account");
     vi.useFakeTimers();
-    await click("Start Microsoft login");
+    await click("Sign in with Microsoft");
     await act(async () => vi.advanceTimersByTimeAsync(device.interval * 1000));
     expect(commandMock).toHaveBeenCalledWith("poll_microsoft_login", { sessionId: device.sessionId });
     expect(mockLauncher.reload).toHaveBeenCalledTimes(1);
@@ -1147,7 +1147,7 @@ describe("account list actions", () => {
       throw { code: "auth.rateLimited", params: {} };
     });
     await render();
-    await click("Refresh CyanFixture session");
+    await click("Refresh CyanFixture’s session");
     expect(container.querySelector("[role=alert]")?.textContent).toContain("Too many authentication requests");
     expect(container.querySelector(".vx-account-row[data-status]")).toBeNull();
   });

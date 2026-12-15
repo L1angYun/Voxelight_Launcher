@@ -49,7 +49,7 @@
     "sectionWaitingForSave": "Your changes are still being saved. The section will switch when the save finishes.",
     "installDescription": "Installing the update closes the launcher. Save your changes first, or discard them.",
     "installStay": "Not now",
-    "installWaitingForSave": "Changes are still being saved. The update is installed when they are saved."
+    "installWaitingForSave": "Saving your changes. The update will install automatically when saving finishes."
   },
   "a11y": {
     "dismissNotification": "Dismiss notification",
@@ -59,7 +59,7 @@
   },
   "errorPanel": {
     "pageTitle": "This page couldn't be shown",
-    "pageDescription": "Something went wrong while showing it. Try again; if it keeps happening, copy the error details and report them.",
+    "pageDescription": "Try again. If the problem continues, copy the error details and include them in your report.",
     "details": "Technical details",
     "copy": "Copy error details",
     "copied": "Copied",

@@ -5,7 +5,7 @@
     "mode": "内存分配",
     "auto": "自动分配",
     "manual": "手动分配",
-    "overview": "系统内存：{{total}} GiB；可用：{{available}} GiB；建议分配：{{recommended}} MB（按 64 位 Java 估算）。",
+    "overview": "系统内存：{{total}} GiB；可用：{{available}} GiB；建议分配：{{recommended}} MB（按 64 位 Java 估算）。",
     "stale": "这是上次读取的结果，刚才没能重新读取。",
     "unavailable": "无法读取系统内存信息。",
     "refresh": "刷新内存"
@@ -18,7 +18,7 @@
   "autoSaveIdle": "更改会自动保存",
   "saveFailed": "无法保存此更改，你的修改仍在这里。",
   "refreshFailed": "更改已保存，但启动器没能刷新。",
-  "noInstanceScope": "创建实例后即可按游戏覆盖这些设置。",
+  "noInstanceScope": "创建实例后，可为每个实例单独调整这些设置。",
   "openInstance": "打开 {{name}} 的设置",
   "instanceSettings": "实例设置",
   "overrides": "覆盖默认值的实例",
@@ -54,12 +54,12 @@
   },
   "search": {
     "label": "搜索设置",
-    "placeholder": "搜索设置，例如 内存",
+    "placeholder": "搜索设置，例如“内存”",
     "noMatch": "没有匹配的设置。",
     "results": "匹配的设置",
     "resultCount": "{{count}} 个匹配设置",
     "keywords": {
-      "microsoftAccount": "微软账号",
+      "microsoftAccount": "Microsoft 账号",
       "clientIdOptional": "Microsoft Client ID（可选）",
       "apiKey": "API 密钥",
       "curseforge": "CurseForge 密钥",
@@ -108,7 +108,7 @@
       "llmProvider": "大模型提供商",
       "modelName": "模型名称",
       "permissionTier": "工具权限",
-      "proactiveWake": "崩溃主动唤醒诊断",
+      "proactiveWake": "游戏崩溃 异常退出 自动唤醒 诊断",
       "factoryReset": "恢复出厂初始状态",
       "importLauncher": "导入、其他启动器、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge",
       "codingPlan": "Coding Plan Token Plan 编程套餐 订阅 包月"
@@ -124,7 +124,7 @@
     "clientIdBuiltinPlaceholder": "留空以使用内置应用",
     "builtinActive": "此构建包含内置 Microsoft 应用，留空即可使用。",
     "curseforgeKey": "CurseForge API Key",
-    "keySeparateHint": "此密钥单独加密保存，不受页面「保存设置」影响。",
+    "keySeparateHint": "点击“保存密钥”后，启动器会单独加密保存此密钥。",
     "keyPlaceholder": "填写自己的 API Key",
     "curseforgeBuiltinPlaceholder": "留空使用内置密钥",
     "keyConfiguredPlaceholder": "已加密保存，留空不修改",
@@ -230,7 +230,7 @@
     "choose": "选择背景图片",
     "reset": "恢复默认背景",
     "ambientEnabled": "环境光",
-    "ambientDescription": "在所有页面底层流动低饱和柔光，让液态玻璃呈现真实折射。精简与减弱动效模式保持静态色彩。",
+    "ambientDescription": "柔和的低饱和度背景光会缓慢流动，在玻璃界面上呈现折射效果。使用精简特效或开启“减少动态效果”时，背景光保持静止。",
     "ambientDaylight": "本地日光与实例色温",
     "ambientDaylightDescription": "按本地时段与当前实例温和微调环境光色温，不改变已选主题。",
     "daylightStatus": "当前时段：{{phase}}",
@@ -244,11 +244,11 @@
     "blur": "背景模糊",
     "dim": "背景压暗",
     "drift": "背景慢漂移",
-    "driftDescription": "仅在完全特效且未开启减弱动效时缓慢移动背景图。",
+    "driftDescription": "仅在启用完全特效且未开启“减少动态效果”时缓慢移动背景图。",
     "world": "背景图上显示 3D 世界",
     "worldDescription": "在背景图前继续显示 3D 世界。",
     "percent": "{{value}}%",
-    "blurPixels": "{{value}} px"
+    "blurPixels": "{{value}} px"
   },
   "gameDescription": "新实例的启动默认值。",
   "game": {
@@ -288,7 +288,7 @@
     "verdictMs": "{{ms}} 毫秒",
     "verdictInconclusive": "两个源都没有响应。暂时官方优先；一分钟后再次获取版本列表时会重新测量。"
   },
-  "aboutDescription": "版本、许可、源代码与本地数据行为。",
+  "aboutDescription": "版本、许可、源代码和本地数据的处理方式。",
   "about": {
     "version": "版本",
     "license": "许可",
@@ -358,7 +358,7 @@
     "backgroundUpdated": "背景已更新。",
     "backgroundCleared": "已恢复默认背景。",
     "javaDetected": "发现 {{count}} 个 Java 环境。",
-    "javaNotFound": "没有找到 Java，请安装后指定路径。",
+    "javaNotFound": "未找到 Java。请安装 Java，或手动指定现有的 Java 路径。",
     "assistantKeySaved": "Lumen API Key 已加密保存。",
     "assistantKeyCleared": "已清除保存的 Lumen API Key。",
     "launcherReset": "启动器已还原为初始状态，你的 Minecraft 游戏文件未被删除。请重新启动启动器，使登录与网络客户端也应用还原后的设置。",
@@ -369,9 +369,9 @@
     "launcherImported": "已从其他启动器导入实例。"
   },
   "assistant": {
-    "description": "使用你自己的 AI API Key 配置 Lumen，或通过仅限本机的 MCP 服务开放启动器工具。在完成配置之前，Lumen 不会出现在启动器的任何其他位置。",
+    "description": "设置好 Lumen 后即可对话。你也可以通过仅限本机访问的 MCP 服务开放启动器工具。",
     "providerTitle": "Lumen 服务商与密钥",
-    "providerDescription": "仅在你主动与 Lumen 对话，或开启崩溃自动唤醒并触发异常退出时，直接向你配置的接口地址发包。",
+    "providerDescription": "对话、自动获取模型列表或手动测试连接时，Lumen 会直接向你设置的 API 地址发送请求。开启崩溃时自动唤醒后，游戏异常退出也可能触发请求。",
     "provider": "接口格式",
     "providers": {
       "openai": "OpenAI 兼容接口",
@@ -394,13 +394,13 @@
       "fullAccess": "完全访问"
     },
     "permissionHints": {
-      "readOnly": "只查看实例、版本、模组、世界存档、日志、崩溃诊断、下载任务、Java、网络环境和托管服务端，不修改任何内容。",
+      "readOnly": "只查看实例、版本、模组、世界、日志、崩溃诊断、下载任务、Java、网络环境和托管服务端，不修改任何内容。",
       "controlled": "只读工具自动执行；Lumen 执行写入操作前会逐项请求你的确认；外部 MCP 客户端仍保持只读。",
-      "fullAccess": "Lumen 无需询问即可执行精选启动器工具；但安装模组或资源包、更换加载器、启动服务端、保存服务器和加入服务器仍会先询问你，单条消息内更改较多时也会先询问。通过认证的本机 MCP 客户端可执行全部精选工具。"
+      "fullAccess": "每条消息中，Lumen 最多可不经确认执行 3 项更改。安装模组、资源包或光影包、更换加载器、重试失败的下载、启动服务端、保存或加入服务器前，都会先询问你。已认证的本机 MCP 客户端可使用全部已开放的工具。"
     },
     "toolSummary": "已开放精选工具集：共 {{total}} 项启动器工具（{{readOnly}} 项只读、{{controlled}} 项受控写入）。绝不暴露任意 Shell 命令、越界路径或任何密钥读取。",
-    "proactive": "游戏异常崩溃时主动唤醒 Lumen",
-    "proactiveDescription": "仅在已配置 Lumen 时生效：当游戏非正常退出时自动带崩溃上下文唤醒 Lumen，并在日志报错、下载失败和受限 NAT 场景提供快捷求助入口。",
+    "proactive": "游戏崩溃时自动唤醒 Lumen",
+    "proactiveDescription": "设置好 Lumen 后，游戏异常退出时会自动打开 Lumen。如果没有正在处理的请求或待确认的操作，Lumen 会自动向所选服务发送只读诊断请求，否则会将问题填入输入框。",
     "openDialog": "打开 Lumen（{{shortcut}}）",
     "ready": "就绪",
     "mcpTitle": "本地 MCP 服务",
@@ -426,7 +426,7 @@
       "stepfun": "阶跃星辰",
       "qianfan": "百度千帆",
       "openai": "OpenAI",
-      "anthropic": "Anthropic (Claude)",
+      "anthropic": "Anthropic（Claude）",
       "gemini": "Google Gemini",
       "xai": "xAI（Grok）",
       "mistral": "Mistral AI",
@@ -453,9 +453,9 @@
     "test": {
       "button": "测试连接",
       "running": "正在测试…",
-      "hint": "发一个很小的请求，检查地址、密钥和模型能不能用。",
+      "hint": "先请求模型列表，再发送一条简短消息测试连接。",
       "ok": "连接正常",
-      "okDetail": "{{model}} 可以调用工具，用时 {{ms}} ms。",
+      "okDetail": "{{model}} 的响应时间为 {{ms}} 毫秒。",
       "notListed": "这个模型不在服务商的列表里，但请求成功了。"
     },
     "vendorGroups": {
@@ -466,8 +466,8 @@
     },
     "billing": "计费方式",
     "billingUsage": "按量付费",
-    "billingPlanHint": "{{plan}} 走专属地址，用量从套餐额度里扣。有的服务商给套餐单独发密钥，请用套餐页面里的那个。",
-    "billingUsageHint": "按量付费的地址按用量扣费，不会用到套餐额度。",
+    "billingPlanHint": "{{plan}} 使用专用 API 地址，调用会扣减套餐额度。如果服务商为套餐单独提供密钥，请使用套餐页面上的密钥。",
+    "billingUsageHint": "使用此地址时按实际用量计费，不扣减套餐额度。",
     "vendorWithPlan": "{{host}}，另有 {{plan}}"
   },
   "errors": {
@@ -478,8 +478,8 @@
       "invalidPort": "请输入 1 到 65535 之间的代理端口。",
       "invalidGameMode": "请选择游戏代理模式。",
       "invalidCredentials": "无法保存或读取代理凭据。请检查用户名和密码，或重新输入。",
-      "tlsInheritance": "Java 只能继承 HTTP 代理。请改用 http:// 代理，或选择「跟随系统」「关闭」。",
-      "tlsInheritanceInstances": "这些实例设为继承启动器代理，而 Java 不能继承 https:// 代理：{{instances}}。请先把它们改为「关闭」或「跟随系统」，或改用 http:// 代理。",
+      "tlsInheritance": "Java 只能继承 HTTP 代理。请改用 http:// 代理，或选择“跟随系统”或“关闭”。",
+      "tlsInheritanceInstances": "这些实例设为继承启动器代理，而 Java 不能继承 https:// 代理：{{instances}}。请先把它们改为“关闭”或“跟随系统”，或改用 http:// 代理。",
       "authentication": "代理要求有效的凭据。请保存代理凭据后重试。",
       "connection": "无法通过此代理连接。请检查代理主机和端口。",
       "tls": "TLS 验证失败。请检查代理协议和证书。",
@@ -487,20 +487,20 @@
       "saveEndpointFirst": "请先保存代理地址，再修改凭据。"
     },
     "config": {
-      "backgroundInvalid": "请选择有效且不超过 12 MB 的 PNG、JPEG 或 WebP 背景图片。",
+      "backgroundInvalid": "请选择有效且不超过 12 MiB 的 PNG、JPEG 或 WebP 背景图片。",
       "presetInvalid": "请选择本启动器导出的有效配置预设。",
       "busy": "请等待当前安装或启动准备完成后再修改设置。",
       "gameDirectory": "游戏目录必须是绝对路径。",
       "memoryMode": "请选择自动或手动内存分配。",
-      "minMemoryRange": "初始内存需要在 256–65536 MB 之间。",
+      "minMemoryRange": "初始内存需要在 256–65536 MB 之间。",
       "minMemoryAboveMax": "初始内存不能大于最大内存。请调低初始内存，或调高最大内存。",
       "heapArguments": "请在内存设置里调整内存，并从自定义 JVM 参数中删除 -Xms、-Xmx 或 -XX:…HeapSize 参数。",
       "invalid": "部分设置无效，请检查输入后重试。"
     },
     "assistant": {
-      "apiKeyRequired": "请先在「设置 → Lumen 与 MCP」中保存你自己的 AI API Key。",
-      "modelRequired": "请先在「设置 → Lumen 与 MCP」中填写模型名称。",
-      "invalidBaseUrl": "Lumen API 基础地址必须使用 HTTPS，或本机回环 HTTP（127.0.0.1 / localhost）。",
+      "apiKeyRequired": "请先在“设置 → Lumen 与 MCP”中保存你自己的 API Key。",
+      "modelRequired": "请先在“设置 → Lumen 与 MCP”中填写模型名称。",
+      "invalidBaseUrl": "Lumen API 地址必须使用 HTTPS。本机回环地址（如 127.0.0.1 或 localhost）也可使用 HTTP。",
       "providerError": "所配置的 AI 服务返回了错误。",
       "emptyMessage": "发送前请输入消息内容。",
       "mcpPortUnavailable": "端口 {{port}} 已被占用或被 Windows 保留。请换一个 MCP 端口后重新启动。",

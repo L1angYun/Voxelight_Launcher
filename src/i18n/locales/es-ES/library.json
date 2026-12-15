@@ -33,7 +33,7 @@
                       "noBackups":  "Todavía no hay copias de seguridad",
                       "launcherDefault":  "Valor del iniciador",
                       "launcherDefaultValue":  "{{value}}, valor del iniciador",
-                      "gbValue":  "{{value}} GB",
+                      "gbValue":  "{{value}} GB",
                       "worldsSearch":  "Buscar mundos",
                       "worldsSearchPlaceholder":  "Nombre del mundo o carpeta",
                       "worldActions":  "Acciones para {{name}}",
@@ -66,7 +66,7 @@
                       "updateAvailable_other":  "{{count}} actualizaciones"
                   },
     "installStarted":  "Instalando {{name}}. Puedes seguir el progreso en Descargas.",
-    "showMore":  "Mostrar {{count}} más (quedan {{remaining}})",
+    "showMore":  "Mostrar {{count}} más (restantes: {{remaining}})",
     "search":  "Buscar instancias",
     "searchPlaceholder":  "Buscar por nombre, versión o cargador",
     "sort":  "Ordenar",
@@ -89,18 +89,18 @@
     "isolation":  "Directorio del juego",
     "isolatedDirectory":  "Directorio del juego dedicado",
     "sharedDirectory":  "Compartido con otras instancias",
-    "isolationExplain":  "«{{name}}» usa el directorio del juego compartido. Si cambias a uno propio, se conservarán las partidas y los mods que ya estén en la carpeta de la versión. Puedes copiar los mundos compartidos sin sobrescribir los existentes. Los mods compartidos no se copian.",
-    "isolationDedicatedExplain":  "«{{name}}» ya tiene su propio directorio del juego. Las partidas y los mods se quedan donde están. Puedes mantener este directorio tal como está, copiar los mundos compartidos sin sobrescribir los existentes o cambiar al directorio compartido.",
-    "isolationShareConfirm":  "¿Dejar de usar el directorio del juego dedicado de «{{name}}»? Sus partidas guardadas y mods actuales permanecerán en la carpeta de versión, y la instancia usará el directorio del juego compartido a partir de ahora.",
+    "isolationExplain":  "«{{name}}» usa el directorio del juego compartido. Si cambias a uno propio, se conservarán los mundos y los mods que ya estén en la carpeta de la versión. Puedes copiar los mundos compartidos sin sobrescribir los existentes. Los mods compartidos no se copian.",
+    "isolationDedicatedExplain":  "«{{name}}» ya tiene su propio directorio del juego. Los mundos y los mods se quedan donde están. Puedes mantener este directorio tal como está, copiar los mundos compartidos sin sobrescribir los existentes o cambiar al directorio compartido.",
+    "isolationShareConfirm":  "¿Dejar de usar el directorio del juego dedicado de «{{name}}»? Sus mundos y mods actuales permanecerán en la carpeta de versión, y la instancia usará el directorio del juego compartido a partir de ahora.",
     "lastPlayed":  "Última partida",
-    "neverPlayed":  "Nunca jugada",
+    "neverPlayed":  "Nunca",
     "playtime":  "Tiempo jugado",
-    "minutes":  "{{count}} min",
-    "playtimeHoursMinutes":  "{{hours}} h {{minutes}} min",
+    "minutes":  "{{count}} min",
+    "playtimeHoursMinutes":  "{{hours}} h {{minutes}} min",
     "weeks":  {
                   "summary":  "{{recent}} de juego en las últimas 8 semanas",
                   "caption":  "Últimas 8 semanas",
-                  "legend":  "Cada columna son siete días y la última termina hoy; cuanto más alta, más se jugó.",
+                  "legend":  "Cada columna representa siete días y la última termina hoy. Cuanto más alta sea, más tiempo has jugado.",
                   "byWeek":  "Por semana, de la más antigua a la más reciente: {{list}}",
                   "separator":  ", "
               },
@@ -135,7 +135,7 @@
     "shaders":  "Shaders",
     "importResources":  "Importar recursos",
     "checkUpdates":  "Buscar actualizaciones",
-    "recoverTransaction": "Recuperar transacción interrumpida",
+    "recoverTransaction": "Recuperar operación interrumpida",
     "rollbackConfirm": "¿Revertir «{{name}}»? El núcleo verificará su historial y rechazará la reversión si el directorio cambió.",
     "updates": "Actualizaciones",
     "historyStatus": {"committed":"Aplicada","rolledBack":"Revertida","rollingBack":"Revirtiendo","staged":"Preparada","failed":"Fallida","committing":"Interrumpida al aplicar","recoveryRequired":"Requiere recuperación","recovered":"Recuperada"},
@@ -153,7 +153,7 @@
     "enabled":  "Activado",
     "disabled":  "Desactivado",
     "resourceSearch":  "Buscar archivos",
-    "resourceSearchPlaceholder":  "Nombre, archivo o autor",
+    "resourceSearchPlaceholder":  "Nombre, archivo, ID o autor",
     "resourceNoMatch":  "Ningún archivo coincide con la búsqueda o el filtro.",
     "source": {"modrinth": "Modrinth", "curseforge": "CurseForge"},
     "selectedCount_one":  "{{count}} archivo seleccionado",
@@ -223,7 +223,7 @@
     "unsavedChanges":  "Cambios sin guardar",
     "discardChanges":  "Descartar cambios",
     "loaderChange":  {
-                         "confirm":  "¿Cambiar el cargador de «{{name}}» a {{loader}}? Antes se crea una copia de seguridad de esta instancia. Si abres un mundo con un cargador distinto, los bloques, objetos, entidades e inventarios añadidos por mods se perderán de forma permanente. Si vuelves al cargador anterior antes de abrirlo, no se pierde nada.",
+                         "confirm":  "¿Cambiar el cargador de «{{name}}» a {{loader}}? Antes se crea una copia de seguridad de esta instancia. Si abres un mundo con un cargador distinto, los bloques, objetos, entidades e inventarios añadidos por mods podrían perderse de forma permanente. Si vuelves al cargador anterior antes de abrirlo, no se pierde nada.",
                          "skipBackupConfirm":  "{{reason}}\n\n¿Cambiar el cargador sin copia de seguridad? Si abres un mundo con un cargador distinto, los bloques, objetos, entidades e inventarios añadidos por mods pueden perderse de forma permanente, y no habrá copia de seguridad para restaurarlos."
                      },
     "createModes":  "Método de creación",
@@ -231,7 +231,7 @@
     "importMode":  "Importar modpack",
     "createDescription":  "Descarga y verifica archivos para crear un entorno de juego aislado.",
     "importDescription":  "Crea una instancia a partir de un archivo de modpack; el nombre se toma del modpack de forma predeterminada.",
-    "createFolderSwitches":  "La carpeta de juego activa cambiará a {{name}} después de crear.",
+    "createFolderSwitches":  "Al crear la instancia, «{{name}}» pasará a ser la carpeta de juego activa.",
     "createDropHere":  "Suelta un .mrpack o .zip aquí",
     "createChooseFile":  "Elegir archivo",
     "createNoFile":  "Ningún archivo elegido",
@@ -310,7 +310,7 @@
                                        "droppedIntents":  "Estos archivos se desactivaron o eliminaron antes, pero la nueva versión ya no los incluye:",
                                        "kept":  "La nueva versión no cambia estos archivos, por lo que se conservan tus modificaciones:",
                                        "optionalRemoved":  "Estos archivos son opcionales en la nueva versión y se eliminarán porque los archivos opcionales no están incluidos. Marca «Incluir archivos opcionales» y vuelve a mostrar el plan para conservarlos:",
-                                       "skipped":  "Se omiten intencionadamente {{count}} rutas (mundos, registros, capturas y archivos del iniciador).",
+                                       "skipped":  "Rutas omitidas: {{count}} (mundos, registros, capturas y archivos del iniciador).",
                                        "conflicts":  "Conflictos",
                                        "conflictHint":  "En caso de conflicto se conserva tu archivo, salvo que elijas usar la nueva versión.",
                                        "conflictReason":  {
@@ -351,7 +351,7 @@
                    "loaderChanged":  "Cargador de la instancia actualizado.",
                    "loaderChangedBackup":  "Cargador de la instancia actualizado; antes se guardó una copia de seguridad de la instancia.",
                    "runtimeReset":  "Entorno global restaurado.",
-                   "resourceRecovered":  "Se recuperó la transacción de recursos interrumpida."
+                   "resourceRecovered":  "Se recuperó la operación interrumpida con los recursos."
                },
     "instance":  {
                      "tab":  {
@@ -373,7 +373,7 @@
                           "unreadable":  "{{file}}: no se pudo leer esta copia de seguridad."
                       },
     "backupInterrupted":  "La restauración de copia de seguridad anterior se interrumpió. Recupérala antes de seleccionar otra copia.",
-    "interruptedReadFailed":  "No se pudieron comprobar las restauraciones ni las actualizaciones de paquetes de mods interrumpidas.",
+    "interruptedReadFailed":  "No se pudo comprobar si se había interrumpido la restauración de una copia de seguridad o la actualización de un modpack.",
     "interruptedBackup":  "Se interrumpió la restauración de una copia de seguridad de «{{name}}».",
     "interruptedPackUpdate":  "Se interrumpió la actualización del modpack de «{{name}}».",
     "interruptedMissing":  "No aparecerá en la biblioteca hasta que la recuperes. No muevas sus archivos.",
@@ -434,7 +434,7 @@
                       "mods":  {
                                    "title":  "Dependencias o versiones de mods incompatibles",
                                    "reason":  "El cargador informó de dependencias faltantes o mods incompatibles.",
-                                   "firstSuggestion":  "Comprueba las versiones de Minecraft y del cargador de los mods instalados.",
+                                   "firstSuggestion":  "Comprueba si los mods instalados son compatibles con las versiones de Minecraft y del cargador.",
                                    "secondSuggestion":  "Instala las dependencias obligatorias o desactiva los mods añadidos recientemente e inténtalo de nuevo."
                                },
                       "graphics":  {
@@ -451,7 +451,7 @@
                                     },
                       "unknown":  {
                                       "title":  "Revisa el registro para más detalles",
-                                      "reason":  "No coincidió ningún fallo habitual. El extracto del registro está disponible abajo.",
+                                      "reason":  "No se ha identificado ninguna causa habitual del fallo. Más abajo encontrarás un extracto del registro.",
                                       "firstSuggestion":  "Busca Caused by y ERROR cerca del final del registro.",
                                       "secondSuggestion":  "Haz una copia de seguridad de la instancia, desactiva el contenido añadido recientemente e inténtalo de nuevo."
                                   },
@@ -519,7 +519,7 @@
                   "running":  "En marcha",
                   "attention":  "Atención",
                   "recent":  "Recientes",
-                  "hidden":  "Ocultos"
+                  "hidden":  "Ocultas"
               },
     "group":  {
                   "label":  "Grupo",
@@ -527,14 +527,14 @@
                   "loader":  "Cargador",
                   "none":  "Ninguno",
                   "heading":  {
-                                  "favorites":  "Favoritos",
+                                  "favorites":  "Favoritas",
                                   "fabric":  "Fabric",
                                   "forge":  "Forge",
                                   "neoforge":  "NeoForge",
                                   "quilt":  "Quilt",
                                   "optifine":  "OptiFine",
                                   "regular":  "Normales",
-                                  "lessUsed":  "Poco usados",
+                                  "lessUsed":  "Poco usadas",
                                   "aprilFools":  "Bromas de abril",
                                   "problems":  "Con problemas",
                                   "other":  "Otro cargador"
@@ -542,7 +542,7 @@
               },
     "pclVersion":  {
                        "release":  "Estable",
-                       "snapshot":  "Instantánea",
+                       "snapshot":  "Snapshot",
                        "old":  "Alpha y beta antiguas",
                        "aprilFools":  "Bromas de abril"
                    },
@@ -569,7 +569,7 @@
                          "remove":  "Quitar de la lista",
                          "lastBlocked":  "No se puede quitar la última carpeta de juego."
                      },
-    "switchBlocked":  "Una descarga se está instalando en esta carpeta. Cambia de carpeta cuando termine.",
+    "switchBlocked":  "Hay una instalación en curso en esta carpeta. Espera a que termine para cambiar de carpeta.",
     "loading":  "Cargando instancias",
     "select":  "Seleccionar varias",
     "selectHint":  "Selecciona instancias para comparar, ocultar o mover a la papelera",
@@ -594,7 +594,7 @@
     "compare":  {
                     "action":  "Comparar",
                     "title":  "Comparar instancias",
-                    "description":  "Alinea dos o tres instancias frente a una referencia fijada para detectar diferencias.",
+                    "description":  "Compara dos o tres instancias. Elige una como referencia para ver en qué se diferencian.",
                     "selectHint":  "Selecciona entre 2 y 3 instancias para comparar.",
                     "pinBaseline":  "Fijar referencia",
                     "baseline":  "Referencia",
@@ -646,7 +646,7 @@
                             "detectedRuntime":  "Minecraft {{version}}, {{loader}}",
                             "instanceName":  "Nombre de la instancia",
                             "usedInPlace":  "Añadirla no copia ni mueve ningún archivo.",
-                            "copyExplain":  "Solo se copian mods, config, paquetes de recursos, sombreadores, mundos, options.txt y servers.dat. La instancia del otro iniciador nunca se modifica.",
+                            "copyExplain":  "Solo se copian mods, config, paquetes de recursos, shaders, mundos, options.txt y servers.dat. La instancia del otro iniciador nunca se modifica.",
                             "confirmImport":  "¿Importar «{{name}}» desde {{launcher}} como una nueva instancia aislada? La instancia de origen solo se lee y no cambia.",
                             "confirmImportTitle":  "¿Importar esta instancia?",
                             "imported":  "Se importó «{{name}}»",

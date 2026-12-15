@@ -33,7 +33,7 @@
                       "noBackups":  "아직 백업이 없습니다",
                       "launcherDefault":  "런처 기본값",
                       "launcherDefaultValue":  "{{value}}, 런처 기본값",
-                      "gbValue":  "{{value}} GB",
+                      "gbValue":  "{{value}} GB",
                       "worldsSearch":  "월드 검색",
                       "worldsSearchPlaceholder":  "월드 이름 또는 폴더",
                       "worldActions":  "{{name}} 작업",
@@ -89,9 +89,9 @@
     "isolation":  "게임 디렉터리",
     "isolatedDirectory":  "전용 게임 디렉터리",
     "sharedDirectory":  "다른 인스턴스와 공유",
-    "isolationExplain":  "\"{{name}}\" 인스턴스는 현재 공유 게임 디렉터리를 사용합니다. 전용 디렉터리로 전환해도 버전 폴더에 있는 저장 파일과 모드는 그대로 유지됩니다. 기존 월드를 덮어쓰지 않고 공유 월드를 복사할 수 있습니다. 공유 모드는 복사되지 않습니다.",
-    "isolationDedicatedExplain":  "\"{{name}}\" 인스턴스는 이미 전용 게임 디렉터리를 사용합니다. 기존 저장 파일과 모드는 원래 위치에 그대로 남습니다. 전용 디렉터리를 그대로 사용하거나, 기존 월드를 덮어쓰지 않고 공유 월드를 복사하거나, 공유 디렉터리로 전환할 수 있습니다.",
-    "isolationShareConfirm":  "\"{{name}}\" 인스턴스의 전용 게임 디렉터리 사용을 중지할까요? 현재 저장 파일과 모드는 버전 폴더에 남아 있으며, 이제부터 인스턴스가 공유 게임 디렉터리를 사용합니다.",
+    "isolationExplain":  "\"{{name}}\" 인스턴스는 현재 공유 게임 디렉터리를 사용합니다. 전용 디렉터리로 전환해도 버전 폴더에 있는 월드 저장 파일과 모드는 그대로 유지됩니다. 기존 월드를 덮어쓰지 않고 공유 월드를 복사할 수 있습니다. 공유 모드는 복사되지 않습니다.",
+    "isolationDedicatedExplain":  "\"{{name}}\" 인스턴스는 이미 전용 게임 디렉터리를 사용합니다. 기존 월드 저장 파일과 모드는 원래 위치에 그대로 남습니다. 전용 디렉터리를 그대로 사용하거나, 기존 월드를 덮어쓰지 않고 공유 월드를 복사하거나, 공유 디렉터리로 전환할 수 있습니다.",
+    "isolationShareConfirm":  "\"{{name}}\" 인스턴스의 전용 게임 디렉터리 사용을 중지할까요? 현재 월드 저장 파일과 모드는 버전 폴더에 남아 있으며, 이제부터 인스턴스가 공유 게임 디렉터리를 사용합니다.",
     "lastPlayed":  "마지막 플레이",
     "neverPlayed":  "플레이 기록 없음",
     "playtime":  "플레이 시간",
@@ -135,12 +135,12 @@
     "shaders":  "셰이더",
     "importResources":  "리소스 가져오기",
     "checkUpdates":  "업데이트 확인",
-    "recoverTransaction": "중단된 트랜잭션 복구",
+    "recoverTransaction": "중단된 변경 복구",
     "rollbackConfirm": "\"{{name}}\" 작업을 롤백할까요? 코어가 기록을 검증하며 디렉터리가 이후 변경된 경우 롤백을 거부합니다.",
     "updates": "업데이트",
     "historyStatus": {"committed":"적용됨","rolledBack":"롤백됨","rollingBack":"롤백 중","staged":"준비됨","failed":"실패","committing":"적용 중 중단됨","recoveryRequired":"복구 필요","recovered":"복구됨"},
     "noHistory": "업데이트 기록이 없습니다",
-    "recoverTransactionConfirm": "\"{{name}}\" 트랜잭션을 복구할까요? 런처가 리소스 사본을 먼저 검증하며 안전하지 않다고 판단되면 파일을 그대로 유지합니다.",
+    "recoverTransactionConfirm": "“{{name}}” 변경 사항을 복구할까요? 런처가 먼저 리소스 사본을 확인합니다. 안전하게 복구할 수 없으면 파일을 그대로 둡니다.",
     "rollback": "롤백",
     "noUpdates": "사용 가능한 업데이트가 없습니다",
     "files": "파일",
@@ -219,9 +219,9 @@
     "windowHeight":  "게임 창 높이",
     "chooseJava":  "Java 선택",
     "unsavedChanges":  "저장하지 않은 변경 사항",
-    "discardChanges":  "변경 취소",
+    "discardChanges":  "변경 버리기",
     "loaderChange":  {
-                         "confirm":  "\"{{name}}\" 인스턴스의 로더를 {{loader}}(으)로 변경할까요? 변경 전에 이 인스턴스를 자동으로 백업합니다. 다른 로더로 월드를 열면 모드가 추가한 블록, 아이템, 엔티티, 인벤토리가 영구적으로 사라집니다. 열기 전에 원래 로더로 되돌리면 손실되지 않습니다.",
+                         "confirm":  "\"{{name}}\" 인스턴스의 로더를 {{loader}}(으)로 변경할까요? 변경 전에 이 인스턴스를 자동으로 백업합니다. 다른 로더로 월드를 열면 모드가 추가한 블록, 아이템, 엔티티, 인벤토리가 영구적으로 사라질 수 있습니다. 열기 전에 원래 로더로 되돌리면 손실되지 않습니다.",
                          "skipBackupConfirm":  "{{reason}}\n\n백업 없이 로더를 변경할까요? 다른 로더로 월드를 열면 모드가 추가한 블록, 아이템, 엔티티, 인벤토리가 영구적으로 사라질 수 있으며, 복원할 백업도 없습니다."
                      },
     "createModes":  "생성 방식",
@@ -248,9 +248,9 @@
     "versionSort":  "정렬",
     "versionSorts":  {
                          "newest":  "최신순",
-                         "oldest":  "오래된순",
-                         "versionDesc":  "버전 높은순",
-                         "versionAsc":  "버전 낮은순"
+                         "oldest":  "오래된 순",
+                         "versionDesc":  "높은 버전순",
+                         "versionAsc":  "낮은 버전순"
                      },
     "versionInstalled":  "설치됨",
     "versionNoMatch":  "검색과 일치하는 버전이 없습니다.",
@@ -278,7 +278,7 @@
     "modpackUpdate":  {
                           "title":  "모드팩 업데이트",
                           "upToDate":  "이 모드팩은 최신 상태입니다(버전 {{version}}).",
-                          "currentMissingChoose":  "설치된 버전이 플랫폼 목록에 없어 이 모드팩의 모든 버전이 표시됩니다. 이전 버전도 차단되지 않으므로 신중하게 선택하세요.",
+                          "currentMissingChoose":  "설치된 버전이 배포처 목록에 없어 이 모드팩의 모든 버전을 표시합니다. 이전 버전도 선택할 수 있으니 주의하세요.",
                           "unmanaged":  {
                                             "noLock":  "이 인스턴스에는 온라인 모드팩 잠금 파일이 없어 업데이트할 수 없습니다. 업데이트를 사용하려면 탐색 페이지에서 모드팩을 다시 설치하세요.",
                                             "legacyLock":  "이 인스턴스는 이전 형식의 모드팩 잠금 파일을 사용하므로 업데이트할 수 없습니다. 업데이트를 사용하려면 탐색 페이지에서 모드팩을 다시 설치하세요.",
@@ -310,7 +310,7 @@
                                        "optionalRemoved":  "아래 파일들은 새 버전에서 선택 항목이며 선택 파일 포함이 꺼져 있어 제거됩니다. 유지하려면 \"선택 파일 포함\"을 선택하고 계획을 다시 확인하세요:",
                                        "skipped":  "{{count}}개 경로는 의도적으로 건너뜁니다(월드, 로그, 스크린샷, 런처 파일).",
                                        "conflicts":  "충돌",
-                                       "conflictHint":  "새 버전을 선택하지 않는 한 충돌 파일은 사용자의 파일을 유지합니다.",
+                                       "conflictHint":  "파일이 충돌하면 “새 버전 사용”을 선택하지 않는 한 기존 파일을 유지합니다.",
                                        "conflictReason":  {
                                                               "userModified":  "사용자가 수정한 파일입니다.",
                                                               "userDeleted":  "사용자가 삭제한 파일입니다.",
@@ -348,7 +348,7 @@
                    "loaderChanged":  "인스턴스 로더가 변경되었습니다.",
                    "loaderChangedBackup":  "인스턴스 로더를 변경했습니다. 변경 전 인스턴스는 자동으로 백업되었습니다.",
                    "runtimeReset":  "전역 런타임으로 복원되었습니다.",
-                   "resourceRecovered":  "중단된 리소스 트랜잭션이 복구되었습니다."
+                   "resourceRecovered":  "중단된 리소스 변경 사항을 복구했습니다."
                },
     "instance":  {
                      "tab":  {
@@ -430,9 +430,9 @@
                                },
                       "mods":  {
                                    "title":  "모드 종속성 또는 버전 충돌",
-                                   "reason":  "로더가 누락된 종속성 또는 호환되지 않는 모드를 보고했습니다.",
+                                   "reason":  "로더가 누락된 선행 모드 또는 호환되지 않는 모드를 보고했습니다.",
                                    "firstSuggestion":  "설치된 모드의 Minecraft 및 로더 버전을 확인하세요.",
-                                   "secondSuggestion":  "필수 종속성을 설치하거나 최근에 추가한 모드를 비활성화한 뒤 다시 시도하세요."
+                                   "secondSuggestion":  "선행 모드를 설치하거나 최근에 추가한 모드를 비활성화한 뒤 다시 시도하세요."
                                },
                       "graphics":  {
                                        "title":  "그래픽 초기화 실패",
@@ -454,7 +454,7 @@
                                   },
                       "empty":  {
                                     "title":  "아직 로그가 없습니다",
-                                    "reason":  "이 게임 디렉터리에 로그나 충돌 보고서가 없습니다.",
+                                    "reason":  "이 게임 디렉터리에 로그나 크래시 보고서가 없습니다.",
                                     "firstSuggestion":  "게임을 한 번 실행한 뒤 이곳으로 돌아와 로그를 분석하세요."
                                 }
                   },
@@ -565,10 +565,10 @@
                          "remove":  "목록에서 제거",
                          "lastBlocked":  "마지막 게임 폴더는 제거할 수 없습니다."
                      },
-    "switchBlocked":  "이 폴더에 다운로드를 설치하는 중입니다. 완료된 후 폴더를 전환하세요.",
+    "switchBlocked":  "이 폴더에 다운로드한 파일을 설치하는 중입니다. 설치가 끝나면 폴더를 전환하세요.",
     "loading":  "인스턴스 불러오는 중",
     "select":  "여러 개 선택",
-    "selectHint":  "비교, 숨기기 또는 휴지통 이동할 인스턴스 선택",
+    "selectHint":  "비교하거나 숨기거나 휴지통으로 이동할 인스턴스 선택",
     "selectInstance":  "{{name}} 선택",
     "selected":  "{{count}}개 선택됨",
     "hide":  "숨기기",
@@ -611,19 +611,19 @@
     "deleteDependants":  "다음 인스턴스가 이 버전 폴더를 상속하므로 삭제하면 실행할 수 없게 됩니다:",
     "deletePermanently":  "영구 삭제",
     "moveToRecycleBin":  "휴지통으로 이동",
-    "deleteRecycleHint":  "버전 폴더는 Windows 휴지통으로 이동하며 거기서 복원할 수 있습니다. 실행기 설정과 기록은 제거됩니다.",
+    "deleteRecycleHint":  "버전 폴더는 Windows 휴지통으로 이동하며 거기서 복원할 수 있습니다. 이 인스턴스의 런처 설정과 등록 정보는 삭제됩니다.",
     "deleteRecycleUnavailable":  "이 위치에는 사용할 수 있는 휴지통이 없습니다. 완전히 삭제하려는 경우에만 아래의 “영구 삭제”를 사용하세요.",
     "deletePermanentConfirm":  "\"{{name}}\" 및 해당 버전 폴더를 영구 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
     "isolationChoiceTitle":  "\"{{name}}\"에 전용 게임 디렉터리를 만들까요?",
-    "isolationChoiceCopy":  "격리하고 월드 복사",
-    "isolationChoiceEmpty":  "격리하고 복사하지 않음",
+    "isolationChoiceCopy":  "분리 후 월드 복사",
+    "isolationChoiceEmpty":  "복사 없이 분리",
     "isolationChoiceKeep":  "전용 디렉터리 유지",
     "isolationCopySharedWorlds":  "공유 월드 복사",
     "instanceIssue":  {
-                          "baseMissing":  "상위 버전 또는 해당 클라이언트 파일이 없습니다. 실행기에서 상위 버전을 다시 설치하세요.",
+                          "baseMissing":  "상위 버전 또는 해당 클라이언트 파일이 없습니다. 런처에서 상위 버전을 다시 설치하세요.",
                           "clientJarMissing":  "이 버전의 클라이언트 JAR이 없습니다. 이 버전을 다시 설치하세요.",
                           "invalidMainClass":  "버전 프로필의 기본 클래스가 올바르지 않습니다. 이 버전을 다시 설치하세요.",
-                          "loaderDamaged":  "로더 프로필이 손상되었습니다. 실행기에서 같은 로더를 다시 설치하세요.",
+                          "loaderDamaged":  "로더 프로필이 손상되었습니다. 런처에서 같은 로더를 다시 설치하세요.",
                           "metadataInvalid":  "버전 프로필을 읽거나 확인할 수 없습니다. 이 버전을 다시 설치하세요."
                       },
     "launcherSources":  {
@@ -640,7 +640,7 @@
                             "detectedRuntime":  "Minecraft {{version}}, {{loader}}",
                             "instanceName":  "인스턴스 이름",
                             "usedInPlace":  "추가해도 파일을 복사하거나 이동하지 않습니다.",
-                            "copyExplain":  "mods, config, 리소스 팩, 셰이더 팩, 저장 세계, options.txt, servers.dat만 복사합니다. 다른 런처의 인스턴스는 변경되지 않습니다.",
+                            "copyExplain":  "mods, config, 리소스 팩, 셰이더 팩, 월드 저장 파일, options.txt, servers.dat만 복사합니다. 다른 런처의 인스턴스는 변경되지 않습니다.",
                             "confirmImport":  "{{launcher}}의 \"{{name}}\"을(를) 새 독립 인스턴스로 가져올까요? 원본 인스턴스는 읽기만 하며 변경되지 않습니다.",
                             "confirmImportTitle":  "이 인스턴스를 가져올까요?",
                             "imported":  "\"{{name}}\"을(를) 가져왔습니다",

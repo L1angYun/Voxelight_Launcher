@@ -129,7 +129,7 @@ describe("window chrome navigation track", () => {
     await render("en-US");
     await act(async () => closeButton().click());
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0][0]).toContain('"Aurora Realm" is still running.');
+    expect(confirm.mock.calls[0][0]).toContain('“Aurora Realm” is still running.');
     expect(desktopWindow.close).not.toHaveBeenCalled();
     confirm.mockResolvedValueOnce(true);
     await act(async () => closeButton().click());

@@ -31,16 +31,16 @@
   "welcome": {
     "title": "安装 Voxelight Launcher",
     "version": "版本 {{version}}",
-    "summary": "面向 Windows 的开源 Minecraft: Java 版启动器，在一个安静整洁的界面里管理独立实例、模组加载器、世界存档与下载任务。",
+    "summary": "Voxelight 是一款适用于 Windows 的开源 Minecraft Java 版启动器，可管理独立实例、模组加载器、世界和下载任务。",
     "perUserNote": "仅为当前 Windows 用户安装，无需管理员权限，你的 Minecraft 游戏文件会保持独立。",
     "licenseLead": "本软件采用 GNU GPL-3.0-only 许可，安装无需同意任何附加协议。",
     "updateNotice": "检测到已安装版本 {{installed}}，本次将更新至 {{target}}。",
     "reinstallNotice": "此电脑已安装版本 {{version}}。",
-    "downgradeNotice": "检测到已安装更新版本 {{installed}}，此安装程序不会执行降级。"
+    "downgradeNotice": "已安装较新的版本 {{installed}}，此安装程序不会将其降级。"
   },
   "location": {
     "title": "安装位置",
-    "description": "为 Voxelight Launcher 选择一个当前用户可写的文件夹。游戏目录与存档不会被改动。",
+    "description": "请为 Voxelight Launcher 选择仅供当前用户使用且可写入的文件夹。安装不会改动游戏目录和存档。",
     "fieldLabel": "目标文件夹",
     "placeholder": "选择本地磁盘上的文件夹",
     "spaceSummary": "需要约 {{required}}，此磁盘可用 {{available}}",
@@ -62,11 +62,11 @@
     "notAbsolute": "请输入完整的本地磁盘路径，例如 C:\\Users\\User\\AppData\\Local\\Voxelight Launcher。",
     "driveRoot": "请选择子文件夹，不要直接安装到磁盘根目录。",
     "protectedLocation": "请选择 Windows 与 Program Files 目录之外的用户文件夹。",
-    "sharedLocation": "请选择仅属于当前账户的文件夹。不允许使用 ProgramData、公用文件夹或磁盘根目录等共享位置。",
+    "sharedLocation": "请选择仅属于当前账号的文件夹。不允许使用 ProgramData、公用文件夹或磁盘根目录等共享位置。",
     "reparsePoint": "所选路径经过符号链接或目录联接，安装程序不允许此类路径。",
     "isFile": "该路径已存在同名文件，请选择文件夹。",
     "driveMissing": "所选磁盘或上级目录不存在。",
-    "notWritable": "当前账户没有写入此文件夹的权限。",
+    "notWritable": "当前账号没有写入此文件夹的权限。",
     "insufficientSpace": "该磁盘剩余空间不足，需要 {{required}}，当前仅剩 {{available}}。"
   },
   "options": {
@@ -91,7 +91,7 @@
     "phases": {
       "extract": "解压校验",
       "install": "写入文件",
-      "verify": "校验完成"
+      "verify": "校验文件"
     },
     "status": {
       "extract": "正在校验并提取安装组件…",
@@ -132,7 +132,7 @@
       "extractFailed": "无法将安装组件提取到临时文件夹。请检查可用磁盘空间与安全软件拦截情况。",
       "spawnFailed": "无法启动 Windows 安装引擎，请检查安全软件设置后重试。",
       "verifyFailed": "安装引擎已退出，但目标目录中未找到 voxelight-launcher.exe。",
-      "downgradeBlocked": "检测到已安装更新版本的 Voxelight Launcher，已拒绝降级覆盖。",
+      "downgradeBlocked": "已安装较新版本的 Voxelight Launcher，无法降级。",
       "alreadyInstalling": "当前已有安装任务正在运行。",
       "launcherRunning": "Voxelight Launcher 仍在运行。关闭 Voxelight 后重试。"
     }

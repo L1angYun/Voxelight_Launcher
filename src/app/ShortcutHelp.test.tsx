@@ -96,7 +96,7 @@ describe("ShortcutHelp", () => {
       "Go to Downloads", "Go to Players",
     ]);
     expect(rows(general).map((row) => row.querySelector("dt")?.textContent)).toEqual([
-      "Open command palette", "Open Lumen", "Show the task layer", "Focus the page search", "Show keyboard shortcuts",
+      "Open command palette", "Open Lumen", "Show download queue", "Focus the page search", "Show keyboard shortcuts",
     ]);
   });
 
@@ -130,7 +130,7 @@ describe("ShortcutHelp", () => {
     expect(showAgain?.disabled).toBe(true);
     let general = rows(group(dialog, "general")!);
     expect(general.map((row) => row.querySelector("dt")?.textContent)).toEqual([
-      "Show the task layer", "Focus the page search", "Show keyboard shortcuts",
+      "Show download queue", "Focus the page search", "Show keyboard shortcuts",
     ]);
     expect(combos(general[0])).toEqual(["Ctrl+J"]);
 

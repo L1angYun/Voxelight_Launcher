@@ -1,11 +1,11 @@
 {
   "title": "角色",
-  "subtitle": "帳號與造型工坊。",
+  "subtitle": "帳號與外觀工坊。",
   "listTitle": "帳號",
   "addAccount": "新增帳號",
   "addShort": "新增",
   "noSelection": "未選擇帳號",
-  "previewLocally": "無需登入即可在本機預覽造型。",
+  "previewLocally": "無需登入即可在本機預覽外觀。",
   "status": {
     "profileUnavailable": "外觀暫時無法使用",
     "sessionUnverified": "工作階段未驗證"
@@ -19,17 +19,17 @@
     "authlibApiUrl": "認證服務 API 網址",
     "usernameOrEmail": "使用者名稱或電子郵件",
     "password": "密碼",
-    "onlineSkinUrl": "線上造型 URL",
+    "onlineSkinUrl": "線上外觀 URL",
     "importLocalPng": "匯入本機 PNG"
   },
-  "credentialNotice": "登入權杖僅儲存在系統加密認證中，本機預覽檔案不會因此頁操作而上傳。",
+  "credentialNotice": "Windows 會加密儲存登入權杖。在本機預覽外觀時不會上傳檔案，你可以另行上傳。",
   "method": {
     "microsoft": "Microsoft",
     "offline": "離線帳號",
     "authlib": "第三方認證"
   },
   "type": {
-    "microsoft": "Microsoft 正版",
+    "microsoft": "Microsoft",
     "authlib": "第三方認證",
     "offline": "離線帳號",
     "unknown": "帳號"
@@ -59,10 +59,10 @@
     "customActive": "正在使用已儲存的自訂 Microsoft Client ID。",
     "useBuiltin": "還原內建",
     "saveClientId": "儲存 Client ID",
-    "start": "開始 Microsoft 登入",
+    "start": "使用 Microsoft 登入",
     "deviceInstruction": "在 Microsoft 官方頁面輸入以下代碼：",
     "openVerification": "開啟 Microsoft 授權頁面",
-    "waiting": "正在等待授權，剩餘 {{minutes}}:{{seconds}}，每 {{interval}} 秒檢查一次。",
+    "waiting": "正在等待授權，剩餘 {{minutes}}:{{seconds}}，每 {{interval}} 秒檢查一次。",
     "waitingStatus": "正在等待授權。",
     "expiresSoon": "代碼將在一分鐘內過期。",
     "cancel": "取消此次授權",
@@ -74,7 +74,7 @@
     }
   },
   "offline": {
-    "description": "用於本機遊戲及允許離線身分的伺服器；正版驗證伺服器仍需要擁有遊戲的帳號。",
+    "description": "用於本機遊戲及允許離線身分的伺服器；啟用線上驗證的伺服器仍需要擁有遊戲的帳號。",
     "name": "角色名稱",
     "namePlaceholder": "3–16 位英文字母、數字或底線",
     "submit": "新增離線帳號"
@@ -91,17 +91,17 @@
   "appearance": {
     "title": "外觀",
     "refresh": "重新整理外觀",
-    "customSkin": "自訂造型",
-    "defaultSkin": "預設造型",
-    "uploadModel": "上傳造型的模型",
-    "upload": "上傳正版造型",
-    "droppedSkinReady": "已拖入造型預覽：{{name}}",
+    "customSkin": "自訂外觀",
+    "defaultSkin": "預設外觀",
+    "uploadModel": "外觀模型",
+    "upload": "上傳外觀",
+    "droppedSkinReady": "已拖入外觀預覽：{{name}}",
     "uploadDroppedSkin": "上傳至 Microsoft 帳號",
-    "reset": "還原預設造型",
-    "cape": "正版披風",
+    "reset": "還原預設外觀",
+    "cape": "披風",
     "noCape": "無",
     "noCapes": "此帳號沒有可用披風。",
-    "authlibReadonly": "此處僅顯示第三方角色外觀，修改造型請前往對應認證服務。"
+    "authlibReadonly": "此處僅顯示第三方角色外觀，請前往對應認證服務修改。"
   },
   "preview": {
     "source": "預覽來源",
@@ -110,7 +110,7 @@
     "canvasLabel": "可互動的 Minecraft 角色預覽",
     "unavailable": "3D 預覽暫時無法使用，請重試或更換預覽來源。",
     "loading": "正在讀取外觀…",
-    "noAccountSkin": "尚未取得目前帳號的造型",
+    "noAccountSkin": "尚未取得目前帳號的外觀",
     "localNotice": "僅供本機預覽，不會修改帳號外觀。",
     "accountNotice": "來自線上帳號，只有明確執行操作才會變更。",
     "import": "匯入 PNG",
@@ -122,7 +122,7 @@
     "autoRotate": "自動旋轉",
     "lighting": "展台布光",
     "reducedMotion": "已遵循系統「減少動態效果」設定，自動動畫與旋轉已暫停，仍可手動調整視角。",
-    "urlSource": "線上 URL 造型"
+    "urlSource": "來自網址的外觀"
   },
   "lighting": {
     "celadon": "天青",
@@ -162,8 +162,8 @@
     "clientIdSaved": "Client ID 已儲存，可以開始 Microsoft 登入。",
     "builtinRestored": "已還原使用內建 Microsoft 應用程式。",
     "loginCancelled": "登入已取消。",
-    "skinUpdated": "正版造型已更新。",
-    "skinReset": "已還原預設正版造型。",
+    "skinUpdated": "Microsoft 帳號的外觀已更新。",
+    "skinReset": "Microsoft 帳號已還原預設外觀。",
     "capeShown": "披風已切換。",
     "capeHidden": "披風已隱藏。",
     "defaultSaved": "預設預覽角色已儲存。",
@@ -171,8 +171,8 @@
   },
   "errors": {
     "preview": {
-      "fileInvalid": "請選擇小於 16 MB 的 PNG 本機預覽造型。",
-      "urlInvalid": "請輸入完整的 http:// 或 https:// PNG 造型網址。"
+      "fileInvalid": "請選擇不超過 16 MiB 的 PNG 外觀檔案進行本機預覽。",
+      "urlInvalid": "請輸入完整的 http:// 或 https:// PNG 外觀檔案的網址。"
     },
     "auth": {
       "sessionChanged": "此帳號已被移除或重新登入。請重新選擇帳號後再試。",
@@ -192,18 +192,18 @@
       "xboxAgeCheck": "Xbox 需要驗證你的年齡或成人身分，請前往 Xbox 官網完成驗證。",
       "xboxFamilyRequired": "此兒童帳號需要加入 Microsoft 家庭群組，並取得家長或監護人的許可。",
       "offlineAccountExists": "此離線帳號已存在，請從帳號清單中選取。",
-      "minecraftExchangeFailed": "Minecraft 登入交換失敗，請稍後重試，或使用另一個已獲准的 Client ID。",
+      "minecraftExchangeFailed": "無法完成 Minecraft 登入。請稍後再試，或使用其他已獲准的 Client ID。",
       "xboxFailed": "Xbox 認證失敗，請檢查 Xbox 帳號設定後重試。",
       "offlineNameInvalid": "角色名稱須為 3–16 位英文字母、數字或底線。",
       "credentialsRequired": "請輸入第三方認證服務的使用者名稱和密碼。",
-      "microsoftRequired": "此操作僅適用於 Microsoft 正版帳號。",
+      "microsoftRequired": "此操作僅適用於 Microsoft 帳號。",
       "sessionExpired": "登入工作階段已過期或取消，請重新開始。",
       "credentialsRejected": "使用者名稱、密碼或工作階段未通過驗證，請檢查後重試。",
       "serverInvalid": "請輸入最終的 HTTPS 認證 API 根網址，不要包含認證資訊、查詢參數或片段。"
     },
     "skin": {
-      "fileInvalid": "請選擇有效且不超過 1 MB 的 64×64 或 64×32 PNG 造型，高解析度材質僅供本機預覽。",
-      "modelInvalid": "上傳造型時請選擇經典或纖細模型。"
+      "fileInvalid": "請選擇有效且不超過 1 MiB 的 64×64 或 64×32 PNG 外觀檔案，高解析度材質僅供本機預覽。",
+      "modelInvalid": "上傳外觀時請選擇經典或纖細模型。"
     }
   }
 }

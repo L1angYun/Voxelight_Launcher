@@ -32,11 +32,11 @@ it("keeps the last reading and its own retry when a refresh fails", async () => 
   await render();
   commandMock.mockRejectedValueOnce(new Error("busy"));
   await refresh();
-  expect(container.textContent).toContain("System RAM: 16 GiB");
+  expect(container.textContent).toContain("System RAM: 16 GiB");
   expect(container.textContent).toContain("last reading");
   commandMock.mockResolvedValueOnce({ totalMb: 16384, availableMb: 8192, recommendedMb: 4096 });
   await refresh();
-  expect(container.textContent).toContain("available: 8 GiB");
+  expect(container.textContent).toContain("available: 8 GiB");
   expect(container.textContent).not.toContain("last reading");
 });
 
@@ -46,5 +46,5 @@ it("says when the memory cannot be read at all, and can ask again", async () => 
   expect(container.textContent).toContain("could not be read");
   commandMock.mockResolvedValueOnce({ totalMb: 16384, availableMb: 8192, recommendedMb: 4096 });
   await refresh();
-  expect(container.textContent).toContain("System RAM: 16 GiB");
+  expect(container.textContent).toContain("System RAM: 16 GiB");
 });

@@ -369,7 +369,7 @@ describe("download task center", () => {
     const statuses = ["running", "queued", "paused", "interrupted", "completed", "failed", "cancelled"];
     currentTasks = statuses.map((status, index) => task({ id: `task-${status}`, status }));
     await render();
-    for (const label of ["Downloading", "Queued", "Paused", "Interrupted", "Completed", "Failed", "Cancelled"]) {
+    for (const label of ["Downloading files", "Queued", "Paused", "Interrupted", "Completed", "Failed", "Canceled"]) {
       expect(container.textContent).toContain(label);
     }
     expect(container.textContent).toContain("Game installation");
@@ -395,7 +395,7 @@ describe("download task center", () => {
     expect(aggregateProgress?.getAttribute("aria-valuenow")).toBe("1024");
     expect(aggregateProgress?.getAttribute("aria-valuemax")).toBe("2048");
     const unknown = article("unknown");
-    expect(unknown.textContent).toContain("12 files, total unknown");
+    expect(unknown.textContent).toContain("Files: 12, total unknown");
     expect(unknown.textContent).not.toContain("%");
     expect(unknown.textContent).toContain("Size pending");
     const unknownProgress = unknown.querySelector(".vx-lattice-progress[role=progressbar]");
@@ -514,10 +514,10 @@ describe("download task center", () => {
     await render();
     const row = article("mystery");
     const stage = row.querySelector(".vx-task-row__stage")!;
-    expect(stage.textContent).toContain("Downloading");
+    expect(stage.textContent).toContain("In progress");
     expect(stage.textContent).not.toContain("Unknown stage");
     // The visible line is already the status, so it is not announced twice.
-    expect(Array.from(row.querySelectorAll(".vx-task-row__stage .sr-only")).every(node => !node.textContent?.includes("Downloading"))).toBe(true);
+    expect(Array.from(row.querySelectorAll(".vx-task-row__stage .sr-only")).every(node => !node.textContent?.includes("In progress"))).toBe(true);
   });
 
   it("shows a paused task's paused status instead of its stale downloading stage", async () => {
@@ -542,7 +542,7 @@ describe("download task center", () => {
     await act(async () => button(article("active"), "Cancel").click());
     expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "active" });
     expect(commandMock).not.toHaveBeenCalledWith("cancel_download_task", { taskId: null });
-    expect(article("next").textContent).toContain("Downloading");
+    expect(article("next").textContent).toContain("In progress");
   });
 
   it("retries only recoverable installation history and refreshes the shared list", async () => {
@@ -574,10 +574,10 @@ describe("download task center", () => {
     currentTasks = [snapshot(8192, 1024, 3)];
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
     expect(article("reuse").textContent).toContain("512 B/s");
-    expect(article("reuse").textContent).toContain("8s");
+    expect(article("reuse").textContent).toContain("8 s");
     currentTasks = [{ ...snapshot(8192, 2048, 5), remainingBytes: 6144 }];
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
-    expect(article("reuse").textContent).toContain("12s");
+    expect(article("reuse").textContent).toContain("12 s");
   });
 
   it("derives rate only from two real byte snapshots", async () => {
@@ -671,7 +671,7 @@ describe("download task center", () => {
     const attention = container.querySelector(".vx-downloads-attention")!;
     expect(attention.querySelector(".vx-section-heading__title")?.textContent).toBe("Needs attention");
     expect(attention.querySelectorAll(".vx-downloads-attention__row")).toHaveLength(2);
-    expect(attention.textContent).toContain("The task did not complete");
+    expect(attention.textContent).toContain("The task failed");
     expect(attention.textContent).toContain("The launcher closed before this task finished.");
     expect(button(attention.querySelector('[data-attention-task-id="failed"]')!, "Retry")).not.toBeNull();
     expect(queryButton(attention.querySelector('[data-attention-task-id="interrupted"]')!, "Retry")).toBeNull();
@@ -681,7 +681,7 @@ describe("download task center", () => {
 
   it.each([
     ["SHA-1 mismatch for sodium.jar", "SHA-1 mismatch for sodium.jar"],
-    ["读写失败", "The task did not complete"],
+    ["读写失败", "The task failed"],
   ])("says why a task failed, in a text the reader can read (%s)", async (error, shown) => {
     currentTasks = [task({ id: "failed", status: "failed", stage: "failed", error })];
     await render();

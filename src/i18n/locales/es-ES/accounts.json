@@ -7,7 +7,7 @@
   "noSelection": "Ninguna cuenta seleccionada",
   "previewLocally": "Previsualiza una skin localmente sin iniciar sesión.",
   "status": {
-    "profileUnavailable": "Apariencia no disponible",
+    "profileUnavailable": "Skin no disponible",
     "sessionUnverified": "Sesión no verificada"
   },
   "loginTitle": "Añadir cuenta",
@@ -22,7 +22,7 @@
     "onlineSkinUrl": "URL de skin en línea",
     "importLocalPng": "Importar PNG local"
   },
-  "credentialNotice": "Los tokens de inicio de sesión se guardan en credenciales cifradas por el sistema. Esta página nunca sube archivos de vista previa local.",
+  "credentialNotice": "Windows cifra los tokens de inicio de sesión guardados. La vista previa de una skin local no la sube al servidor. Puedes subirla por separado.",
   "method": {
     "microsoft": "Microsoft",
     "offline": "Sin conexión",
@@ -39,18 +39,18 @@
     "select": "Seleccionar a {{name}}",
     "refresh": "Actualizar sesión de {{name}}",
     "remove": "Quitar a {{name}}",
-    "retryAppearance": "Reintentar apariencia",
-    "retryDefault": "Reintentar personaje predeterminado",
+    "retryAppearance": "Recargar skin",
+    "retryDefault": "Recargar personaje predeterminado",
     "signInAgain": "Entrar de nuevo"
   },
   "confirmRemoveTitle": "¿Quitar la cuenta {{name}}?",
   "confirmRemoveAction": "Quitar",
   "empty": {
     "title": "Aún no hay cuentas",
-    "description": "Añade un jugador sin conexión o inicia sesión para gestionar tu apariencia en línea."
+    "description": "Añade un jugador sin conexión o inicia sesión para gestionar tu skin en línea."
   },
   "microsoft": {
-    "description": "Autoriza en la página oficial de Microsoft. El iniciador no recopila tu contraseña de Microsoft.",
+    "description": "Autoriza el acceso en la página oficial de Microsoft. El iniciador no recopila tu contraseña de Microsoft.",
     "clientId": "Client ID de Microsoft para este proyecto",
     "clientIdHelp": "Registra tu propia aplicación cliente pública, activa el flujo de código de dispositivo para cuentas personales y confirma el acceso a Xbox/Minecraft. No tomes prestado el Client ID de otro iniciador.",
     "builtinActive": "Usando la aplicación integrada de Microsoft.",
@@ -62,21 +62,21 @@
     "start": "Iniciar sesión con Microsoft",
     "deviceInstruction": "Introduce este código en la página oficial de Microsoft:",
     "openVerification": "Abrir autorización de Microsoft",
-    "waiting": "Esperando autorización. Quedan {{minutes}}:{{seconds}}; se consulta cada {{interval}} s.",
+    "waiting": "Esperando autorización. Quedan {{minutes}}:{{seconds}}; se consulta cada {{interval}} s.",
     "waitingStatus": "Esperando autorización.",
     "expiresSoon": "El código caduca en menos de un minuto.",
     "cancel": "Cancelar autorización",
     "copyCode": "Copiar",
     "steps": {
       "app": "Elige la aplicación con la que iniciar sesión; la aplicación integrada no necesita configuración.",
-      "code": "Inicia el inicio de sesión y copia el código de un solo uso.",
+      "code": "Pulsa «Iniciar sesión con Microsoft» y copia el código de un solo uso.",
       "approve": "Aprueba el código en la página de Microsoft; la cuenta se añadirá automáticamente."
     }
   },
   "offline": {
     "description": "Úsalo en partidas locales y servidores que permitan identidades sin conexión. Los servidores en modo en línea siguen requiriendo una cuenta con licencia.",
     "name": "Nombre del jugador",
-    "namePlaceholder": "De 3 a 16 letras, números o guiones bajos",
+    "namePlaceholder": "3–16 (A–Z, a–z, 0–9, _)",
     "submit": "Añadir cuenta sin conexión"
   },
   "authlib": {
@@ -89,28 +89,28 @@
     "cancelProfile": "Cancelar selección de jugador"
   },
   "appearance": {
-    "title": "Apariencia",
-    "refresh": "Actualizar apariencia",
+    "title": "Skin y capa",
+    "refresh": "Actualizar skin y capa",
     "customSkin": "Skin personalizada",
     "defaultSkin": "Skin predeterminada",
     "uploadModel": "Modelo de skin",
     "upload": "Subir skin",
-    "droppedSkinReady": "Vista previa de skin soltada: {{name}}",
+    "droppedSkinReady": "Vista previa de la skin: {{name}}",
     "uploadDroppedSkin": "Subir a cuenta de Microsoft",
     "reset": "Restablecer skin",
     "cape": "Capa",
     "noCape": "Ninguna",
     "noCapes": "No hay capas disponibles para esta cuenta.",
-    "authlibReadonly": "La apariencia es de solo lectura aquí. Gestiona la skin de este jugador en su servicio de Authlib."
+    "authlibReadonly": "La skin es de solo lectura aquí. Gestiónala en el servicio de Authlib de este jugador."
   },
   "preview": {
     "source": "Fuente de vista previa",
-    "account": "Apariencia de la cuenta",
+    "account": "Skin de la cuenta",
     "local": "Vista previa local",
     "canvasLabel": "Vista previa interactiva del personaje de Minecraft",
     "unavailable": "La vista previa 3D no está disponible. Reintenta o usa otra fuente de vista previa.",
-    "loading": "Cargando apariencia…",
-    "noAccountSkin": "No hay ninguna skin de cuenta disponible",
+    "loading": "Cargando skin…",
+    "noAccountSkin": "No hay ninguna skin disponible para esta cuenta",
     "localNotice": "Solo es una vista previa local; no modifica tu cuenta.",
     "accountNotice": "Se muestra desde tu cuenta en línea. Los cambios de abajo requieren una acción explícita.",
     "import": "Importar PNG",
@@ -145,7 +145,7 @@
   },
   "default": {
     "title": "Personaje predeterminado",
-    "description": "Solo se usa cuando no se muestra ninguna apariencia de cuenta ni importación local. Steve y Alex provienen de un cliente de juego verificado.",
+    "description": "Solo se usa cuando no se muestra ninguna skin de cuenta ni importación local. Steve y Alex provienen de un cliente de juego verificado.",
     "sourceVersion": "Origen: cliente verificado de Minecraft {{version}}.",
     "fallback": "El personaje predeterminado seleccionado no está disponible. Reintenta o importa una vista previa local.",
     "steve": {
@@ -171,14 +171,14 @@
   },
   "errors": {
     "preview": {
-      "fileInvalid": "Elige una skin PNG de menos de 16 MB para la vista previa local.",
+      "fileInvalid": "Para la vista previa local, elige una skin en PNG de hasta 16 MiB.",
       "urlInvalid": "Introduce una URL completa http:// o https:// de una skin PNG."
     },
     "auth": {
       "sessionChanged": "Esta cuenta se eliminó o volvió a iniciar sesión. Selecciona la cuenta actual y reintenta.",
       "credentialCleanupPending": "Se eliminó la cuenta, pero no se pudieron borrar sus credenciales guardadas. El iniciador lo reintentará al reiniciarse.",
       "credentialRecoveryFailed": "El iniciador no pudo restaurar las credenciales guardadas. Inicia sesión de nuevo.",
-      "profileUnavailable": "No pudimos cargar la apariencia de esta cuenta. Comprueba la sesión y reintenta.",
+      "profileUnavailable": "No pudimos cargar la skin de esta cuenta. Comprueba la sesión y reintenta.",
       "deviceExpired": "El código de dispositivo caducó. Vuelve a iniciar sesión con Microsoft.",
       "invalidResponse": "El servicio de autenticación devolvió una respuesta incompleta. No se añadió ninguna cuenta; inténtalo de nuevo.",
       "clientIdRequired": "Introduce y guarda primero el Client ID de Microsoft de este proyecto.",
@@ -194,7 +194,7 @@
       "offlineAccountExists": "Esta cuenta sin conexión ya existe. Elígela en la lista de cuentas.",
       "minecraftExchangeFailed": "Minecraft no pudo completar el inicio de sesión. Inténtalo más tarde o usa otro Client ID aprobado.",
       "xboxFailed": "Falló la autenticación de Xbox. Comprueba la configuración de tu cuenta de Xbox e inténtalo de nuevo.",
-      "offlineNameInvalid": "Usa de 3 a 16 letras, números o guiones bajos para el nombre del jugador.",
+      "offlineNameInvalid": "Usa de 3 a 16 caracteres. Solo se admiten A–Z, a–z, 0–9 y el guion bajo (_).",
       "credentialsRequired": "Introduce el usuario y la contraseña de Authlib.",
       "microsoftRequired": "Esta acción solo está disponible para cuentas de Microsoft.",
       "sessionExpired": "Esta sesión de inicio caducó o fue cancelada. Empieza de nuevo.",
@@ -202,8 +202,8 @@
       "serverInvalid": "Introduce la URL raíz HTTPS final de la API de Authlib sin credenciales, parámetros de consulta ni fragmentos."
     },
     "skin": {
-      "fileInvalid": "Elige una skin PNG válida de 64×64 o 64×32 de hasta 1 MB. Las texturas de alta resolución son solo para vista previa local.",
-      "modelInvalid": "Elige Clásico o Delgado para la skin subida."
+      "fileInvalid": "Elige una skin PNG válida de 64×64 o 64×32 de hasta 1 MiB. Las texturas de alta resolución son solo para vista previa local.",
+      "modelInvalid": "Elige «Clásico» o «Delgado» para la skin que vas a subir."
     }
   }
 }

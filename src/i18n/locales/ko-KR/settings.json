@@ -3,9 +3,9 @@
     "initial": "초기 메모리(MB)",
     "initialHint": "비워 두면 Java가 자동으로 선택합니다. 자동 할당은 필요 시 이 값을 낮출 수 있습니다.",
     "mode": "메모리 할당",
-    "auto": "자동 메모리",
-    "manual": "수동 메모리",
-    "overview": "시스템 RAM: {{total}} GiB, 사용 가능: {{available}} GiB, 권장량: {{recommended}} MB(64비트 Java 기준).",
+    "auto": "자동",
+    "manual": "수동",
+    "overview": "시스템 RAM: {{total}} GiB, 사용 가능: {{available}} GiB, 권장량: {{recommended}} MB(64비트 Java 기준).",
     "stale": "마지막으로 읽은 값입니다. 다시 읽지 못했습니다.",
     "unavailable": "시스템 메모리 정보를 읽을 수 없습니다.",
     "refresh": "메모리 새로 고침"
@@ -103,12 +103,12 @@
       "updateChannel": "업데이트 채널",
       "betaChannel": "베타 beta 프리릴리스 테스트 버전",
       "updateCheck": "업데이트 확인",
-      "aiAssistant": "Lumen AI 어시스턴트",
+      "aiAssistant": "Lumen AI 도우미 어시스턴트",
       "mcpServer": "MCP 서버",
       "llmProvider": "LLM 제공자",
       "modelName": "모델 이름",
       "permissionTier": "도구 권한",
-      "proactiveWake": "충돌 시 자동 진단 호출",
+      "proactiveWake": "충돌 크래시 자동 진단 호출",
       "factoryReset": "초기 상태 복원",
       "importLauncher": "가져오기, 다른 런처, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge",
       "codingPlan": "Coding Plan Token Plan 구독 요금제"
@@ -124,7 +124,7 @@
     "clientIdBuiltinPlaceholder": "내장 앱을 사용하려면 비워 두세요",
     "builtinActive": "내장 Microsoft 앱을 사용할 수 있습니다. 그대로 사용하려면 이 칸을 비워 두세요.",
     "curseforgeKey": "CurseForge API 키",
-    "keySeparateHint": "이 키는 별도로 암호화되어 저장되며, 설정 저장 버튼의 영향을 받지 않습니다.",
+    "keySeparateHint": "‘키 저장’을 선택하면 이 키가 별도로 암호화되어 저장됩니다.",
     "keyPlaceholder": "본인의 API 키 입력",
     "curseforgeBuiltinPlaceholder": "내장 키를 사용하려면 비워 두세요",
     "keyConfiguredPlaceholder": "암호화된 키 저장됨(유지하려면 비워 두세요)",
@@ -231,7 +231,7 @@
     "reset": "배경 초기화",
     "ambientEnabled": "주변광",
     "ambientDescription": "모든 페이지 뒤로 낮은 채도의 부드러운 빛이 흘러 리퀴드 글라스의 굴절 효과를 살립니다. 간소화 효과 및 동작 줄이기 모드에서는 정적 색상으로 유지됩니다.",
-    "ambientDaylight": "로컬 일광 및 인스턴스 색조",
+    "ambientDaylight": "시간대와 인스턴스별 색조",
     "ambientDaylightDescription": "선택한 테마를 바꾸지 않고 현지 시간대와 현재 인스턴스에 따라 주변광 색온도를 부드럽게 조정합니다.",
     "daylightStatus": "현재 시간대: {{phase}}",
     "daylightPhases": {
@@ -248,7 +248,7 @@
     "world": "이미지 위에 월드 표시",
     "worldDescription": "배경 이미지 앞에서 3D 월드를 계속 표시합니다.",
     "percent": "{{value}}%",
-    "blurPixels": "{{value}} px"
+    "blurPixels": "{{value}} px"
   },
   "gameDescription": "새 인스턴스의 실행 기본값입니다.",
   "game": {
@@ -269,7 +269,7 @@
     "results": "감지된 Java 런타임",
     "autoDescription": "필요 시 일치하는 공식 런타임을 자동으로 다운로드하고 검증합니다."
   },
-  "downloadDescription": "공식 다운로드, 미러 및 작업 처리량을 관리합니다.",
+  "downloadDescription": "공식 배포처와 미러 사용 방식, 동시 다운로드 수와 속도 제한을 설정합니다.",
   "downloadSource": {
     "title": "소스 및 속도",
     "official": "공식 소스만 사용",
@@ -285,10 +285,10 @@
     "verdictOfficial": "이번 세션: 공식 우선(공식 {{official}}, BMCLAPI {{mirror}}).",
     "verdictMirror": "이번 세션: BMCLAPI 우선(공식 {{official}}, BMCLAPI {{mirror}}).",
     "verdictUnreachable": "응답 없음",
-    "verdictMs": "{{ms}} ms",
+    "verdictMs": "{{ms}} ms",
     "verdictInconclusive": "두 소스 모두 응답하지 않았습니다. 우선 공식 소스를 사용하며 1분 뒤 버전 목록을 다시 가져올 때 재측정합니다."
   },
-  "aboutDescription": "버전, 라이선스, 소스 코드 및 로컬 데이터 동작을 확인합니다.",
+  "aboutDescription": "버전, 라이선스, 소스 코드 및 로컬 데이터 처리 방식을 확인할 수 있습니다.",
   "about": {
     "version": "버전",
     "license": "라이선스",
@@ -345,7 +345,7 @@
     "javaNoCredentials": "프록시 자격 증명은 게임이나 설치 프로그램에 전달되지 않습니다."
   },
   "notice": {
-    "proxyConnected": "연결 성공({{latencyMs}} ms).",
+    "proxyConnected": "연결 성공({{latencyMs}} ms).",
     "proxyDetected": "로컬 또는 시스템 프록시 {{count}}개가 감지되었습니다.",
     "proxyNoneDetected": "활성 시스템 또는 로컬 프록시가 감지되지 않았습니다.",
     "proxyCredentialsSaved": "프록시 자격 증명이 저장되었습니다.",
@@ -369,9 +369,9 @@
     "launcherImported": "다른 런처에서 인스턴스를 가져왔습니다."
   },
   "assistant": {
-    "description": "본인의 AI API 키로 Lumen을 구성하거나 localhost 전용 MCP 서버를 통해 런처 도구를 노출합니다. 구성하기 전까지 Lumen은 다른 모든 곳에서 완전히 숨겨집니다.",
-    "providerTitle": "Lumen AI 제공자 및 키",
-    "providerDescription": "Lumen과 대화할 때나 충돌 시 자동 호출(선택 사항)이 실행될 때 설정한 엔드포인트로 직접 요청을 보냅니다.",
+    "description": "Lumen에서 사용할 서비스를 설정하면 런처에서 Lumen을 열 수 있습니다. 이 PC에서만 접속할 수 있는 MCP 서버로 런처 도구를 제공할 수도 있습니다.",
+    "providerTitle": "Lumen 서비스 및 API 키",
+    "providerDescription": "모델 목록을 자동으로 가져오거나 연결을 테스트하거나 채팅할 때 선택한 서비스에 요청을 보냅니다. 자동 분석을 켜면 게임이 비정상적으로 종료될 때도 요청을 보낼 수 있습니다.",
     "provider": "API 형식",
     "providers": {
       "openai": "OpenAI 호환",
@@ -390,17 +390,17 @@
     "permission": "도구 권한",
     "permissions": {
       "readOnly": "읽기 전용",
-      "controlled": "제어됨",
+      "controlled": "변경 전 확인",
       "fullAccess": "전체 권한"
     },
     "permissionHints": {
-      "readOnly": "아무것도 변경하지 않고 인스턴스, 버전, 모드, 월드, 로그, 충돌 진단, 다운로드, Java 런타임, 네트워크 진단 및 관리 서버를 조회만 합니다.",
+      "readOnly": "아무것도 변경하지 않고 인스턴스, 버전, 모드, 월드, 로그, 크래시 진단, 다운로드, Java 런타임, 네트워크 진단 및 관리 서버를 조회만 합니다.",
       "controlled": "읽기 전용 도구는 즉시 실행됩니다. Lumen의 쓰기 작업은 항상 사용자 확인을 요청하며 외부 MCP 클라이언트는 읽기 전용으로 유지됩니다.",
-      "fullAccess": "Lumen은 엄선된 런처 도구를 확인 없이 실행합니다. 단, 모드나 팩 설치, 로더 변경, 서버 시작, 서버 저장, 서버 접속은 여전히 먼저 확인하며, 한 메시지에서 변경이 많을 때도 확인합니다. 인증된 로컬 MCP 클라이언트는 엄선된 모든 도구를 실행할 수 있습니다."
+      "fullAccess": "Lumen은 메시지당 최대 3건까지 확인 없이 변경할 수 있습니다. 모드나 팩 설치, 로더 변경, 실패한 다운로드 재시도, 서버 시작, 저장, 접속 전에는 항상 확인을 요청합니다. 인증된 로컬 MCP 클라이언트는 제공되는 모든 런처 도구를 사용할 수 있습니다."
     },
-    "toolSummary": "엄선된 도구 모음: 런처 도구 총 {{total}}개(읽기 전용 {{readOnly}}개, 제어된 쓰기 {{controlled}}개). 임의의 셸 명령, 런처 디렉터리 외부 경로 및 비밀 키 읽기는 절대 노출되지 않습니다.",
-    "proactive": "게임 충돌 시 Lumen 자동 호출",
-    "proactiveDescription": "Lumen이 구성되어 있을 때 게임이 비정상 종료되면 충돌 컨텍스트와 함께 자동으로 열고 오류 발생 시 상황별 도움말 바로가기를 표시합니다.",
+    "toolSummary": "런처 도구는 총 {{total}}개입니다(읽기 전용 {{readOnly}}개, 권한에 따라 쓰기 가능 {{controlled}}개). 임의의 셸 명령을 실행하거나 런처 디렉터리 외부에 접근하거나 비밀 정보를 읽을 수 없습니다.",
+    "proactive": "크래시 시 Lumen 자동 호출",
+    "proactiveDescription": "게임이 비정상적으로 종료되면 Lumen이 열리고 원인 분석을 위해 선택한 서비스에 읽기 전용 요청을 자동으로 보낼 수 있습니다.",
     "openDialog": "Lumen 열기 ({{shortcut}})",
     "ready": "준비됨",
     "mcpTitle": "로컬 MCP 서버",
@@ -453,9 +453,9 @@
     "test": {
       "button": "연결 테스트",
       "running": "테스트 중…",
-      "hint": "아주 작은 요청 하나로 주소, 키, 모델을 확인합니다.",
+      "hint": "모델 목록을 요청한 다음 짧은 메시지를 보내 연결을 확인합니다.",
       "ok": "연결됨",
-      "okDetail": "{{model}}에서 도구를 쓸 수 있습니다. 응답 시간 {{ms}} ms.",
+      "okDetail": "{{model}} 응답 시간: {{ms}} ms",
       "notListed": "이 모델은 서비스 목록에 없지만 요청은 성공했습니다."
     },
     "vendorGroups": {
@@ -466,8 +466,8 @@
     },
     "billing": "과금 방식",
     "billingUsage": "종량제",
-    "billingPlanHint": "{{plan}}은(는) 전용 주소를 쓰고 요금제 한도에서 차감됩니다. 요금제용 키를 따로 발급하는 서비스도 있으니 요금제 페이지의 키를 사용하세요.",
-    "billingUsageHint": "종량제 주소는 사용한 만큼 과금되며 요금제 한도를 쓰지 않습니다.",
+    "billingPlanHint": "{{plan}} 전용 주소를 사용하면 요금제의 기본 제공량에서 사용량이 차감됩니다. 요금제 전용 키가 따로 있다면 요금제 페이지에 표시된 키를 사용하세요.",
+    "billingUsageHint": "종량제 주소로 보낸 요청은 사용량에 따라 과금되며 요금제의 기본 제공량은 차감되지 않습니다.",
     "vendorWithPlan": "{{host}}, {{plan}}도 있음"
   },
   "errors": {
@@ -487,12 +487,12 @@
       "saveEndpointFirst": "자격 증명을 변경하기 전에 먼저 프록시 주소를 저장하세요."
     },
     "config": {
-      "backgroundInvalid": "12 MB 이하의 유효한 PNG, JPEG 또는 WebP 배경 이미지를 선택하세요.",
+      "backgroundInvalid": "12 MiB 이하의 유효한 PNG, JPEG 또는 WebP 배경 이미지를 선택하세요.",
       "presetInvalid": "이 런처에서 내보낸 유효한 프리셋을 선택하세요.",
       "busy": "설정을 변경하기 전에 진행 중인 설치 또는 실행 준비가 끝날 때까지 기다리세요.",
       "gameDirectory": "게임 디렉터리는 절대 경로여야 합니다.",
       "memoryMode": "자동 또는 수동 메모리를 선택하세요.",
-      "minMemoryRange": "초기 메모리는 256에서 65536 MB 사이여야 합니다.",
+      "minMemoryRange": "초기 메모리는 256에서 65536 MB 사이여야 합니다.",
       "minMemoryAboveMax": "초기 메모리는 최대 메모리를 초과할 수 없습니다. 초기 메모리를 낮추거나 최대 메모리를 높이세요.",
       "heapArguments": "메모리는 메모리 항목에서 설정하고 사용자 지정 JVM 인수에서 -Xms, -Xmx 또는 -XX:…HeapSize를 제거하세요.",
       "invalid": "일부 설정이 유효하지 않습니다. 강조 표시된 값을 확인하고 다시 시도하세요."

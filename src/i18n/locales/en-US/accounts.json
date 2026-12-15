@@ -22,7 +22,7 @@
     "onlineSkinUrl": "Online skin URL",
     "importLocalPng": "Import local PNG"
   },
-  "credentialNotice": "Login tokens stay in system-encrypted credentials. Local preview files are never uploaded by this page.",
+  "credentialNotice": "Windows encrypts your saved sign-in tokens. Previewing a local skin doesn’t upload it. You can upload it separately.",
   "method": {
     "microsoft": "Microsoft",
     "offline": "Offline",
@@ -37,7 +37,7 @@
   "actions": {
     "current": "Current {{name}}",
     "select": "Select {{name}}",
-    "refresh": "Refresh {{name}} session",
+    "refresh": "Refresh {{name}}’s session",
     "remove": "Remove {{name}}",
     "retryAppearance": "Retry appearance",
     "retryDefault": "Retry default character",
@@ -50,7 +50,7 @@
     "description": "Add an offline player or sign in to manage an online appearance."
   },
   "microsoft": {
-    "description": "Authorize in Microsoft's official page. The launcher does not collect your Microsoft password.",
+    "description": "Sign in on Microsoft’s website. Voxelight doesn’t collect your Microsoft password.",
     "clientId": "Microsoft Client ID for this project",
     "clientIdHelp": "Register your own public client app, enable device-code flow for personal accounts, and confirm Xbox/Minecraft access. Do not borrow another launcher's Client ID.",
     "builtinActive": "Using the built-in Microsoft app.",
@@ -59,10 +59,10 @@
     "customActive": "Using your saved custom Microsoft Client ID.",
     "useBuiltin": "Restore built-in app",
     "saveClientId": "Save Client ID",
-    "start": "Start Microsoft login",
+    "start": "Sign in with Microsoft",
     "deviceInstruction": "Enter this code on Microsoft's official page:",
-    "openVerification": "Open Microsoft authorization",
-    "waiting": "Waiting for authorization. {{minutes}}:{{seconds}} remaining; polling every {{interval}}s.",
+    "openVerification": "Open Microsoft sign-in page",
+    "waiting": "Waiting for authorization. {{minutes}}:{{seconds}} remaining. Checking every {{interval}} s.",
     "waitingStatus": "Waiting for authorization.",
     "expiresSoon": "The code expires in less than a minute.",
     "cancel": "Cancel authorization",
@@ -76,7 +76,7 @@
   "offline": {
     "description": "Use local games and servers that allow offline identities. Online-mode servers still require a licensed account.",
     "name": "Player name",
-    "namePlaceholder": "3–16 letters, numbers, or underscores",
+    "namePlaceholder": "3–16 (A–Z, a–z, 0–9, _)",
     "submit": "Add offline account"
   },
   "authlib": {
@@ -122,7 +122,7 @@
     "autoRotate": "Auto-rotate",
     "lighting": "Stage lighting",
     "reducedMotion": "Reduced motion is enabled. Automatic animation and rotation are paused; manual camera controls remain available.",
-    "urlSource": "Online URL skin"
+    "urlSource": "Skin from URL"
   },
   "lighting": {
     "celadon": "Celadon",
@@ -159,9 +159,9 @@
   },
   "notice": {
     "sessionRefreshed": "{{name}}'s session was refreshed.",
-    "clientIdSaved": "Client ID saved. You can start Microsoft login.",
+    "clientIdSaved": "Client ID saved. You can now sign in with Microsoft.",
     "builtinRestored": "Restored the built-in Microsoft app.",
-    "loginCancelled": "Authorization cancelled.",
+    "loginCancelled": "Authorization canceled.",
     "skinUpdated": "Microsoft skin updated.",
     "skinReset": "Microsoft skin reset to default.",
     "capeShown": "Cape changed.",
@@ -171,7 +171,7 @@
   },
   "errors": {
     "preview": {
-      "fileInvalid": "Choose a PNG skin smaller than 16 MB for local preview.",
+      "fileInvalid": "Choose a PNG skin up to 16 MiB for the local preview.",
       "urlInvalid": "Enter a complete http:// or https:// PNG skin URL."
     },
     "auth": {
@@ -179,7 +179,7 @@
       "credentialCleanupPending": "The account was removed, but its saved credentials could not be cleared. The Launcher will retry when it restarts.",
       "credentialRecoveryFailed": "The Launcher could not restore the saved credentials. Sign in again.",
       "profileUnavailable": "We couldn't load this account's appearance. Check the session and retry.",
-      "deviceExpired": "The device code expired. Start Microsoft login again.",
+      "deviceExpired": "The code expired. Sign in with Microsoft again.",
       "invalidResponse": "The authentication service returned an incomplete response. No account was added; try again.",
       "clientIdRequired": "Enter and save this project's Microsoft Client ID first.",
       "clientRejected": "Microsoft rejected this app's Client ID. Enable public client flows and personal Microsoft accounts in the app registration, then try again.",
@@ -194,15 +194,15 @@
       "offlineAccountExists": "This offline account already exists. Choose it from the account list.",
       "minecraftExchangeFailed": "Minecraft could not complete sign-in. Try again later or use another approved Client ID.",
       "xboxFailed": "Xbox authentication failed. Check your Xbox account setup and try again.",
-      "offlineNameInvalid": "Use 3–16 letters, numbers, or underscores for the player name.",
+      "offlineNameInvalid": "Use 3–16 characters from A–Z, a–z, 0–9, and _.",
       "credentialsRequired": "Enter the Authlib username and password.",
       "microsoftRequired": "This action is available only for Microsoft accounts.",
-      "sessionExpired": "This login session expired or was cancelled. Start again.",
+      "sessionExpired": "This login session expired or was canceled. Start again.",
       "credentialsRejected": "The username, password, or session was rejected. Check them and try again.",
       "serverInvalid": "Enter the final HTTPS Authlib API root without credentials, query parameters, or fragments."
     },
     "skin": {
-      "fileInvalid": "Choose a valid 64×64 or 64×32 PNG skin no larger than 1 MB. High-resolution textures are for local preview only.",
+      "fileInvalid": "Choose a valid 64×64 or 64×32 PNG skin no larger than 1 MiB. High-resolution textures are for local preview only.",
       "modelInvalid": "Choose Classic or Slim for the uploaded skin."
     }
   }

@@ -5,23 +5,23 @@
     "mode": "Asignación de memoria",
     "auto": "Memoria automática",
     "manual": "Memoria manual",
-    "overview": "RAM del sistema: {{total}} GiB; disponible: {{available}} GiB; recomendada: {{recommended}} MB (suponiendo Java de 64 bits).",
+    "overview": "RAM del sistema: {{total}} GiB; disponible: {{available}} GiB; recomendada: {{recommended}} MB (suponiendo Java de 64 bits).",
     "stale": "Es la última lectura; no se pudo volver a leer la memoria.",
     "unavailable": "No se pudo leer la memoria del sistema.",
     "refresh": "Actualizar memoria"
   },
   "title": "Ajustes",
-  "subtitle": "Valores predeterminados del iniciador. Cada instancia puede anularlos.",
+  "subtitle": "Estos ajustes se aplican de forma predeterminada. Puedes cambiarlos para cada instancia.",
   "saving": "Guardando…",
   "saved": "Guardado",
   "notSaved": "No guardado",
   "autoSaveIdle": "Los cambios se guardan automáticamente",
   "saveFailed": "No se pudo guardar este cambio. Tu edición sigue aquí.",
-  "refreshFailed": "El cambio se guardó, pero el lanzador no pudo actualizarse.",
-  "noInstanceScope": "Crea una instancia para anular estos ajustes por juego.",
+  "refreshFailed": "Se guardó el cambio, pero no se pudieron actualizar los datos del lanzador.",
+  "noInstanceScope": "Crea una instancia para personalizar estos ajustes.",
   "openInstance": "Abrir los ajustes de {{name}}",
   "instanceSettings": "Ajustes de la instancia",
-  "overrides": "Instancias con anulaciones",
+  "overrides": "Instancias con ajustes propios",
   "noOverrides": "Todas las instancias usan los valores predeterminados.",
   "manageInLibrary": "Gestionar",
   "fromInstance": "Desde {{name}}",
@@ -64,7 +64,7 @@
       "clientIdOptional": "Client ID de Microsoft (opcional)",
       "apiKey": "Clave de API",
       "curseforge": "Clave de CurseForge",
-      "preset": "Preajuste de ajustes",
+      "preset": "Preajuste de configuración",
       "backup": "Copia de seguridad de ajustes",
       "darkMode": "Modo oscuro o modo claro",
       "themeMode": "Modo de tema",
@@ -88,8 +88,8 @@
       "initialHeap": "Heap inicial",
       "jvmOptions": "Opciones de JVM",
       "javaOptions": "Opciones de Java",
-      "runtimeDownload": "Descarga de entorno",
-      "mirror": "Réplica",
+      "runtimeDownload": "Descarga del entorno de Java",
+      "mirror": "Espejo",
       "official": "Fuente oficial",
       "parallelDownloads": "Descargas simultáneas",
       "speedLimit": "Límite de velocidad",
@@ -109,7 +109,7 @@
       "llmProvider": "Proveedor de LLM",
       "modelName": "Nombre del modelo",
       "permissionTier": "Permisos de herramientas",
-      "proactiveWake": "Activación proactiva diagnóstico de fallos",
+      "proactiveWake": "Activación automática, cierre inesperado, diagnóstico de fallos",
       "factoryReset": "Restablecer estado inicial de fábrica",
       "importLauncher": "importar, otro iniciador, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge",
       "codingPlan": "Coding Plan Token Plan suscripción plan"
@@ -125,7 +125,7 @@
     "clientIdBuiltinPlaceholder": "Déjalo vacío para usar la aplicación integrada",
     "builtinActive": "Hay una aplicación integrada de Microsoft disponible. Deja este campo vacío para usarla.",
     "curseforgeKey": "Clave de API de CurseForge",
-    "keySeparateHint": "Esta clave se cifra y guarda por separado; no la afecta el botón Guardar ajustes.",
+    "keySeparateHint": "Pulsa «Guardar clave» para cifrar y guardar esta clave por separado.",
     "keyPlaceholder": "Introduce tu propia clave de API",
     "curseforgeBuiltinPlaceholder": "Déjalo vacío para usar la clave integrada",
     "keyConfiguredPlaceholder": "Clave cifrada guardada; déjalo vacío para conservarla",
@@ -224,7 +224,7 @@
       "yanyuhui": "Gris golondrina"
     }
   },
-  "soundDescription": "Desactivado por defecto. Solo se usa en transiciones importantes.",
+  "soundDescription": "Desactivados por defecto. Solo se usan en las transiciones importantes.",
   "background": {
     "title": "Fondo y luz ambiental",
     "description": "Muestra una luz ambiental suave detrás de cada página y elige opcionalmente una imagen local PNG, JPEG o WebP como fondo de página completa con contraste estable.",
@@ -232,7 +232,7 @@
     "reset": "Restablecer fondo",
     "ambientEnabled": "Luz ambiental",
     "ambientDescription": "Campos de color suaves fluyen detrás de cada página para que el vidrio líquido refracte de forma visible. El modo ligero y el movimiento reducido mantienen el color fijo.",
-    "ambientDaylight": "Luz diurna local y matiz de instancia",
+    "ambientDaylight": "Luz según la hora y color de la instancia",
     "ambientDaylightDescription": "Ajusta suavemente la calidez ambiental según la hora local y la instancia activa sin cambiar tu tema.",
     "daylightStatus": "Fase actual: {{phase}}",
     "daylightPhases": {
@@ -248,8 +248,8 @@
     "driftDescription": "Desplaza suavemente la imagen de fondo con efectos completos cuando el movimiento reducido está desactivado.",
     "world": "Mundo sobre la imagen",
     "worldDescription": "Mantiene el mundo 3D en movimiento delante de la imagen de fondo.",
-    "percent": "{{value}}%",
-    "blurPixels": "{{value}} px"
+    "percent": "{{value}} %",
+    "blurPixels": "{{value}} px"
   },
   "gameDescription": "Valores de inicio predeterminados para instancias nuevas.",
   "game": {
@@ -270,7 +270,7 @@
     "results": "Entornos Java detectados",
     "autoDescription": "Descarga y verifica el entorno oficial correspondiente cuando sea necesario."
   },
-  "downloadDescription": "Controla las descargas oficiales, las réplicas y el rendimiento de las tareas.",
+  "downloadDescription": "Controla las descargas oficiales, los espejos y el rendimiento de las tareas.",
   "downloadSource": {
     "title": "Origen y velocidad",
     "official": "Solo oficial",
@@ -279,17 +279,17 @@
     "officialDescription": "Usa los servidores oficiales para los archivos del juego, cargadores y metadatos. La verificación de archivos sigue activa.",
     "autoDescription": "Mide la fuente oficial y BMCLAPI la primera vez que esta sesión obtiene la lista de versiones o un archivo. La oficial va primero salvo que no responda o sea claramente más lenta; la otra queda como respaldo. El resultado dura solo esta sesión. Nunca se guarda en tus ajustes ni se envía; se escribe una línea de resumen en el registro local del iniciador.",
     "bmclapiDescription": "Prueba primero con BMCLAPI para los archivos compatibles del juego y del cargador, y recurre a las direcciones oficiales si falla.",
-    "mirrorNotice": "BMCLAPI es una réplica comunitaria, no un servicio oficial de Mojang. Un hash de manifiesto garantiza la coherencia del archivo, no un aval oficial independiente.",
+    "mirrorNotice": "BMCLAPI es un espejo comunitario, no un servicio oficial de Mojang. Un hash de manifiesto garantiza la coherencia del archivo, no un aval oficial independiente.",
     "mirrorLink": "Más información sobre BMCLAPI",
-    "scopeNotice": "Forge, NeoForge, Fabric y authlib-injector tienen cobertura parcial en la réplica. Las sumas de comprobación del instalador siguen proviniendo de sus editores oficiales. Quilt, Modrinth y CurseForge no cambian.",
+    "scopeNotice": "Forge, NeoForge, Fabric y authlib-injector tienen cobertura parcial en el espejo. Las sumas de comprobación del instalador siguen proviniendo de sus editores oficiales. Quilt, Modrinth y CurseForge no cambian.",
     "verdictPending": "Aún no se ha medido en esta sesión. Ambas fuentes se miden la primera vez que se obtiene la lista de versiones o un archivo.",
     "verdictOfficial": "Esta sesión: oficial primero (oficial {{official}}, BMCLAPI {{mirror}}).",
     "verdictMirror": "Esta sesión: BMCLAPI primero (oficial {{official}}, BMCLAPI {{mirror}}).",
     "verdictUnreachable": "sin respuesta",
-    "verdictMs": "{{ms}} ms",
+    "verdictMs": "{{ms}} ms",
     "verdictInconclusive": "Ninguna fuente respondió. Por ahora va primero la oficial; ambas volverán a medirse tras un minuto la próxima vez que se obtenga la lista de versiones."
   },
-  "aboutDescription": "Versión, licencia, código fuente y comportamiento de los datos locales.",
+  "aboutDescription": "Versión, licencia, código fuente y almacenamiento de datos locales.",
   "about": {
     "version": "Versión",
     "license": "Licencia",
@@ -346,7 +346,7 @@
     "javaNoCredentials": "Las credenciales del proxy no se pasan al juego ni a los instaladores."
   },
   "notice": {
-    "proxyConnected": "Conexión correcta ({{latencyMs}} ms).",
+    "proxyConnected": "Conexión correcta ({{latencyMs}} ms).",
     "proxyDetected_one": "Se detectó {{count}} proxy local o del sistema.",
     "proxyDetected_other": "Se detectaron {{count}} proxies locales o del sistema.",
     "proxyNoneDetected": "No se detectó ningún proxy local ni del sistema activo.",
@@ -372,9 +372,9 @@
     "launcherImported": "Instancia importada desde otro iniciador."
   },
   "assistant": {
-    "description": "Configura Lumen con tu propia clave de API de IA o expón las herramientas del iniciador mediante un servidor MCP solo en localhost. Mientras no se configure, Lumen permanece completamente oculto en el resto de la app.",
+    "description": "Conecta Lumen a un servicio de IA o comparte las herramientas del iniciador mediante un servidor MCP accesible solo desde este equipo. El chat estará disponible cuando configures Lumen.",
     "providerTitle": "Proveedor de IA y clave de Lumen",
-    "providerDescription": "Las solicitudes se envían directamente al punto de conexión configurado cuando hablas con Lumen o cuando Lumen se abre proactivamente ante fallos.",
+    "providerDescription": "Voxelight contacta directamente con el servicio para obtener la lista de modelos automáticamente, probar la conexión cuando lo pidas y enviar tus mensajes. Si activas el análisis automático, Lumen también puede enviar una solicitud cuando el juego se cierre inesperadamente.",
     "provider": "Formato de API",
     "providers": {
       "openai": "Compatible con OpenAI",
@@ -385,7 +385,7 @@
     "baseUrl": "Dirección de la API",
     "baseUrlHint": "Se rellena al elegir un servicio; normalmente no hay que cambiarla. Las direcciones remotas deben usar HTTPS; los servicios de este equipo (como Ollama o LM Studio) pueden usar http://127.0.0.1 o http://localhost.",
     "apiKey": "Clave de API de Lumen",
-    "apiKeyPlaceholder": "Introduce tu propia clave de API (opcional para servidores locales en loopback)",
+    "apiKeyPlaceholder": "Introduce tu clave de API (opcional en localhost o 127.0.0.1)",
     "apiKeyHint": "Cifrada con Windows DPAPI para tu usuario de Windows y nunca incluida al exportar preajustes.",
     "apiKeyElsewhere": "La clave guardada es de {{endpoint}} y no se envía a ninguna otra dirección. Introduce la clave del servicio indicado arriba.",
     "apiKeyUnconfirmed": "Una versión anterior guardó esta clave sin la dirección a la que pertenece, por lo que Lumen está desactivado. Confírmala para enviarla solo a {{endpoint}}, o bórrala.",
@@ -393,17 +393,17 @@
     "permission": "Permisos de herramientas",
     "permissions": {
       "readOnly": "Solo lectura",
-      "controlled": "Controlado",
+      "controlled": "Pedir permiso",
       "fullAccess": "Acceso completo"
     },
     "permissionHints": {
       "readOnly": "Inspecciona instancias, versiones, mods, mundos, registros, diagnósticos de fallos, descargas, entornos de Java, diagnósticos de red y servidores gestionados sin modificar nada.",
-      "controlled": "Las herramientas de solo lectura se ejecutan al instante. Las acciones de escritura en Lumen siempre piden confirmación; los clientes MCP externos siguen siendo de solo lectura.",
-      "fullAccess": "Lumen ejecuta las herramientas del iniciador sin preguntar, pero instalar mods o paquetes, cambiar el cargador, iniciar o guardar servidores y unirse a un servidor siguen pidiendo confirmación, igual que los cambios que superan unos pocos por mensaje. Los clientes MCP locales autenticados pueden ejecutar todas las herramientas seleccionadas."
+      "controlled": "Las herramientas de solo lectura se ejecutan al instante. Lumen siempre te pide confirmación antes de hacer cambios. Los clientes MCP externos solo pueden consultar datos.",
+      "fullAccess": "Lumen puede hacer hasta tres cambios por mensaje sin preguntar. Siempre pide confirmación para instalar mods, paquetes de recursos o shaders, cambiar de cargador, reintentar descargas fallidas, iniciar o guardar servidores y conectarse a ellos. Los clientes MCP locales autenticados pueden usar todas las herramientas disponibles del iniciador."
     },
     "toolSummary": "Conjunto de herramientas seleccionado: {{total}} herramientas del iniciador ({{readOnly}} de solo lectura, {{controlled}} de escritura controlada). Nunca se exponen comandos arbitrarios de consola, rutas externas al iniciador ni lectura de secretos.",
-    "proactive": "Activar Lumen proactivamente ante fallos del juego",
-    "proactiveDescription": "Cuando Lumen esté configurado, se abrirá automáticamente con el contexto del fallo si un juego se cierra de forma anómala, y mostrará accesos rápidos de ayuda ante errores.",
+    "proactive": "Abrir Lumen tras un cierre inesperado",
+    "proactiveDescription": "Si el juego se cierra de forma inesperada, Lumen puede abrirse y enviar automáticamente una solicitud de solo lectura al servicio elegido para analizar el fallo.",
     "openDialog": "Abrir Lumen ({{shortcut}})",
     "ready": "Listo",
     "mcpTitle": "Servidor MCP local",
@@ -446,7 +446,7 @@
     "models": {
       "needKey": "Al guardar la clave se obtiene la lista de modelos del servicio.",
       "loading": "Obteniendo la lista de modelos…",
-      "ready": "El servicio ofrece {{count}} modelos; abre la lista con la flecha del campo.",
+      "ready": "Modelos disponibles: {{count}}. Abre la lista con la flecha del campo.",
       "empty": "El servicio devolvió una lista vacía; escribe el nombre del modelo.",
       "failed": "No se obtuvo la lista: {{reason}} También puedes escribir el nombre del modelo.",
       "refresh": "Actualizar",
@@ -456,9 +456,9 @@
     "test": {
       "button": "Probar conexión",
       "running": "Probando…",
-      "hint": "Envía una petición mínima para comprobar la dirección, la clave y el modelo.",
+      "hint": "La prueba solicita la lista de modelos y luego envía un mensaje breve para comprobar la conexión.",
       "ok": "Conexión correcta",
-      "okDetail": "{{model}} puede usar herramientas; respondió en {{ms}} ms.",
+      "okDetail": "Tiempo de respuesta de {{model}}: {{ms}} ms.",
       "notListed": "El modelo no figura en la lista del servicio, pero la petición funcionó."
     },
     "vendorGroups": {
@@ -469,8 +469,8 @@
     },
     "billing": "Facturación",
     "billingUsage": "Pago por uso",
-    "billingPlanHint": "{{plan}} usa su propia dirección y descuenta del cupo del plan. Algunos servicios dan una clave aparte para el plan; usa la de la página del plan.",
-    "billingUsageHint": "La dirección de pago por uso cobra lo que usas y nunca descuenta de un plan.",
+    "billingPlanHint": "Las solicitudes a la dirección de {{plan}} consumen parte de la cuota del plan. Si el servicio proporciona una clave específica para el plan, usa la que aparece en la página del plan.",
+    "billingUsageHint": "Las solicitudes a esta dirección se facturan por uso y no consumen la cuota de ningún plan.",
     "vendorWithPlan": "{{host}}, también {{plan}}"
   },
   "errors": {
@@ -481,8 +481,8 @@
       "invalidPort": "Introduce un puerto de proxy entre 1 y 65535.",
       "invalidGameMode": "Elige un modo de proxy para el juego.",
       "invalidCredentials": "No se pudieron guardar ni leer las credenciales del proxy. Comprueba el usuario y la contraseña o vuelve a introducirlos.",
-      "tlsInheritance": "Java solo puede heredar un proxy HTTP. Usa un proxy http://, Seguir al sistema o Desactivado.",
-      "tlsInheritanceInstances": "Estas instancias heredan el proxy del iniciador, y Java no puede heredar un proxy https://: {{instances}}. Cámbialas primero a Desactivado o Seguir al sistema, o usa un proxy http://.",
+      "tlsInheritance": "Java solo puede heredar un proxy HTTP. Usa un proxy http:// o elige «Seguir al sistema» o «Desactivado».",
+      "tlsInheritanceInstances": "Estas instancias heredan el proxy del iniciador y Java no puede heredar un proxy https://: {{instances}}. Elige primero «Desactivado» o «Seguir al sistema» para ellas o usa un proxy http://.",
       "authentication": "El proxy requiere credenciales válidas. Guárdalas e inténtalo de nuevo.",
       "connection": "No se pudo conectar mediante este proxy. Comprueba el host y el puerto.",
       "tls": "Falló la verificación TLS. Comprueba que el protocolo y los certificados del proxy sean correctos.",
@@ -490,12 +490,12 @@
       "saveEndpointFirst": "Guarda la dirección del proxy antes de cambiar las credenciales."
     },
     "config": {
-      "backgroundInvalid": "Elige un fondo PNG, JPEG o WebP válido de hasta 12 MB.",
+      "backgroundInvalid": "Elige un fondo PNG, JPEG o WebP válido de hasta 12 MiB.",
       "presetInvalid": "Elige un preajuste válido exportado por este iniciador.",
       "busy": "Espera a que finalice la instalación o preparación actual antes de cambiar los ajustes.",
       "gameDirectory": "El directorio del juego debe ser una ruta absoluta.",
       "memoryMode": "Elige memoria automática o manual.",
-      "minMemoryRange": "La memoria inicial debe estar entre 256 y 65536 MB.",
+      "minMemoryRange": "La memoria inicial debe estar entre 256 y 65536 MB.",
       "minMemoryAboveMax": "La memoria inicial no puede superar la memoria máxima. Reduce la inicial o aumenta la máxima.",
       "heapArguments": "Ajusta la memoria en los campos de memoria y elimina -Xms, -Xmx o -XX:…HeapSize de los argumentos personalizados de JVM.",
       "invalid": "Algunos ajustes no son válidos. Revisa los valores resaltados e inténtalo de nuevo."
@@ -516,7 +516,7 @@
     "checkOnStartup": "Buscar actualizaciones al iniciar",
     "checkOnStartupTip": "Usa el canal y la fuente seleccionados al iniciar para buscar actualizaciones. También puedes comprobarlo en cualquier momento.",
     "channel": "Canal de actualización",
-    "channelTip": "Estable recibe solo versiones oficiales. Beta también incluye prelanzamientos (beta / rc) y nunca degrada la versión.",
+    "channelTip": "El canal «Estable» solo ofrece versiones oficiales. «Beta» incluye también versiones preliminares (beta y RC). Nunca se instala una versión anterior al actualizar.",
     "channels": {
       "stable": "Estable",
       "beta": "Beta (prelanzamiento)"
@@ -560,7 +560,7 @@
       "failed": "No se pudieron buscar actualizaciones. Inténtalo de nuevo o elige otra fuente de actualización.",
       "rateLimited": "La fuente de actualización está limitando las solicitudes de esta red y no se pudo leer la información alternativa. Inténtalo más tarde o elige otra fuente de actualización.",
       "timedOut": "Se agotó el tiempo al buscar actualizaciones. Inténtalo de nuevo o elige otra fuente.",
-      "downloading": "Descargando instalador… {{percent}}%",
+      "downloading": "Descargando instalador… {{percent}} %",
       "preparing": "Instalador verificado. Preparando actualización…",
       "cancelled": "Actualización cancelada.",
       "downloadFailed": "No se pudo descargar ni verificar el instalador. Inténtalo de nuevo o descárgalo desde la página de lanzamientos.",

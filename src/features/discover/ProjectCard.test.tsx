@@ -201,7 +201,7 @@ it("states when the project has no version for the target", async () => {
   await render(false, { ...project, versions: ["1.20.6"] }, "1.21.1");
   const badge = container.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
   expect(badge.dataset.compatible).toBe("false");
-  expect(badge.textContent).toBe("No 1.21.1 version");
+  expect(badge.textContent).toBe("No file for 1.21.1");
   expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("unknown");
 });
 

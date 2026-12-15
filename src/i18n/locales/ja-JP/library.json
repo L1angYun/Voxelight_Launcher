@@ -20,7 +20,7 @@
                       "stopToEdit":  "実行設定を変更するにはゲームを停止してください。",
                       "reset":  "ランチャーの既定値に戻す",
                       "identity":  "基本情報",
-                      "runtime":  "実行",
+                      "runtime":  "実行環境",
                       "window":  "ゲームウィンドウ",
                       "launch":  "起動",
                       "maintenance":  "メンテナンス",
@@ -33,7 +33,7 @@
                       "noBackups":  "バックアップはまだありません",
                       "launcherDefault":  "ランチャーの既定値",
                       "launcherDefaultValue":  "{{value}}（ランチャーの既定値）",
-                      "gbValue":  "{{value}} GB",
+                      "gbValue":  "{{value}} GB",
                       "worldsSearch":  "ワールドを検索",
                       "worldsSearchPlaceholder":  "ワールド名またはフォルダー",
                       "worldActions":  "{{name}} の操作",
@@ -95,12 +95,12 @@
     "lastPlayed":  "最終プレイ",
     "neverPlayed":  "未プレイ",
     "playtime":  "プレイ時間",
-    "minutes":  "{{count}} 分",
-    "playtimeHoursMinutes":  "{{hours}} 時間 {{minutes}} 分",
+    "minutes":  "{{count}} 分",
+    "playtimeHoursMinutes":  "{{hours}} 時間 {{minutes}} 分",
     "weeks":  {
                   "summary":  "過去 8 週間のプレイ時間：{{recent}}",
                   "caption":  "過去 8 週間",
-                  "legend":  "柱 1 本が 7 日間で、いちばん右が直近の 7 日間です。高いほど長く遊んでいます。",
+                  "legend":  "棒 1 本が 7 日分で、右端が今日までの 7 日間です。棒が高いほどプレイ時間が長くなります。",
                   "byWeek":  "週ごとのプレイ時間（古い順）：{{list}}",
                   "separator":  "、"
               },
@@ -110,9 +110,9 @@
     "gameFolder": "ゲームフォルダー",
     "convertConfirm": "「{{name}}」を標準の versions/\u003cname\u003e/ フォルダーに変換しますか？先にバックアップを作成してから、ゲームデータを移動します。",
     "logExcerpt": "認証情報をマスクしたログ抜粋を表示",
-    "remove":  "インスタンスを削除",
+    "remove":  "ライブラリから外す",
     "manageInstance":  "インスタンス {{name}} を管理",
-    "removeConfirm":  "インスタンス「{{name}}」をライブラリから削除しますか？ファイル自体は保持されます。",
+    "removeConfirm":  "インスタンス「{{name}}」をライブラリから外しますか？ファイルはそのまま残ります。",
     "deleteFiles":  "インスタンスフォルダーを削除",
     "deleteConfirm":  "「{{name}}」とそのバージョンフォルダーを削除しますか？中のワールド、MOD、設定も削除されます。",
     "backups":  "バックアップと復元",
@@ -127,7 +127,7 @@
     "includeConfigs":  "設定とスクリプト",
     "includeResourcePacks":  "リソースパック",
     "includeShaderPacks":  "シェーダーパック",
-    "includeSaves":  "ワールドセーブを含める",
+    "includeSaves":  "セーブデータを含める",
     "includeOwnedAssets":  "未マッピングのリソースを共有する権限があることを確認しました",
     "resourceKind":  "リソースの種類",
     "resourcepacks":  "リソースパック",
@@ -135,7 +135,7 @@
     "shaders":  "シェーダー",
     "importResources":  "リソースをインポート",
     "checkUpdates":  "更新を確認",
-    "recoverTransaction": "中断されたトランザクションを復旧",
+    "recoverTransaction": "中断された変更を復旧",
     "rollbackConfirm": "「{{name}}」をロールバックしますか？コアが履歴を検証し、その後にディレクトリが変更されている場合はロールバックを拒否します。",
     "updates": "更新",
     "historyStatus": {"committed":"適用済み","rolledBack":"ロールバック済み","rollingBack":"ロールバック中","staged":"準備済み","failed":"失敗","committing":"適用中に中断","recoveryRequired":"復旧が必要","recovered":"復旧済み"},
@@ -161,7 +161,7 @@
     "batchDisable":  "無効化",
     "batchDelete":  "削除",
     "batchCompleted":  {"removed": "インスタンスから {{names}} を取り除きました。", "imported": "{{names}} をインポートしました。"},
-    "batchUnfinished":  "{{total}} 件中 {{done}} 件が完了しました。変更されていないファイル: {{names}}。",
+    "batchUnfinished":  "{{total}} 件中 {{done}} 件が完了しました。変更されていないファイル：{{names}}。",
     "deleteFileConfirm":  "「{{name}}」をディスクから完全に削除しますか？この操作は元に戻せません。",
     "batchDeleteConfirm":  "選択した {{count}} 件のファイルをディスクから完全に削除しますか？この操作は元に戻せません。",
     "batchClear":  "選択を解除",
@@ -196,9 +196,9 @@
     "gameLogSearch":  "ゲームログを検索",
     "gameLogSearchPlaceholder":  "メッセージやスレッド",
     "gameLogLevelFilter":  "ログレベル",
-    "gameLogFilterAll":  "すべて ({{count}})",
-    "gameLogFilterErrors":  "エラー ({{count}})",
-    "gameLogFilterWarnings":  "警告 ({{count}})",
+    "gameLogFilterAll":  "すべて（{{count}}）",
+    "gameLogFilterErrors":  "エラー（{{count}}）",
+    "gameLogFilterWarnings":  "警告（{{count}}）",
     "gameLogNoMatch":  "検索またはフィルターに一致するログ行がありません。",
     "gameLogEmptyDescription":  "このインスタンスを一度起動すると logs/latest.log が生成されます。",
     "gameLogLevel":  {
@@ -221,7 +221,7 @@
     "unsavedChanges":  "未保存の変更があります",
     "discardChanges":  "変更を破棄",
     "loaderChange":  {
-                         "confirm":  "「{{name}}」のローダーを {{loader}} に変更しますか？変更前にこのインスタンスを自動でバックアップします。別のローダーでワールドを開くと、MOD が追加したブロック・アイテム・エンティティ・インベントリが完全に失われます。開く前に元のローダーへ戻せば失われません。",
+                         "confirm":  "「{{name}}」のローダーを {{loader}} に変更しますか？変更前にこのインスタンスを自動でバックアップします。別のローダーでワールドを開くと、MOD が追加したブロック、アイテム、エンティティ、インベントリが完全に失われることがあります。開く前に元のローダーへ戻せば失われません。",
                          "skipBackupConfirm":  "{{reason}}\n\nバックアップなしでローダーを変更しますか？別のローダーでワールドを開くと、MOD が追加したブロック・アイテム・エンティティ・インベントリが完全に失われることがあり、復元できるバックアップもありません。"
                      },
     "createModes":  "作成方法",
@@ -278,11 +278,11 @@
     "modpackUpdate":  {
                           "title":  "MODパック更新",
                           "upToDate":  "この MODパックは最新です（バージョン {{version}}）。",
-                          "currentMissingChoose":  "インストール済みバージョンが配信元に存在しないため、このパックの全バージョンを表示しています。古いバージョンも拒否されないため慎重に選択してください。",
+                          "currentMissingChoose":  "インストール済みのバージョンが配信元の一覧にないため、この MODパックの全バージョンを表示しています。古いバージョンも選べるのでご注意ください。",
                           "unmanaged":  {
                                             "noLock":  "このインスタンスにはオンライン MODパックのロックファイルがないため更新できません。更新を有効にするには「探索」からパックを再インストールしてください。",
-                                            "legacyLock":  "このインスタンスは旧形式の MODパックロックを使用しているため更新できません。更新を有効にするには「探索」からパックを再インストールしてください。",
-                                            "noSource":  "このインスタンスの MODパックロックにオンライン配信元が記録されていないため更新できません。更新を有効にするには「探索」からパックを再インストールしてください。",
+                                            "legacyLock":  "このインスタンスは旧形式の MODパックのロックファイルを使用しているため更新できません。更新を有効にするには「探索」からパックを再インストールしてください。",
+                                            "noSource":  "このインスタンスの MODパックのロックファイルにオンライン配信元が記録されていないため更新できません。更新を有効にするには「探索」からパックを再インストールしてください。",
                                             "invalidLock":  "このインスタンスの MODパックロックファイルを読み込めないため更新できません。"
                                         },
                           "versionToInstall":  "更新先の MODパックバージョン",
@@ -310,7 +310,7 @@
                                        "optionalRemoved":  "以下のファイルは新バージョンでは任意扱いとなっており、任意ファイルを含めない設定のため削除されます。残したい場合は「任意ファイルを含める」にチェックを入れて再度プランを表示してください：",
                                        "skipped":  "{{count}} 件のパスは意図的に除外されています（セーブデータ、ログ、スクリーンショット、ランチャーファイル）。",
                                        "conflicts":  "競合",
-                                       "conflictHint":  "競合ファイルは、「新バージョンを使用」を選ばない限り現在のファイルが保持されます。",
+                                       "conflictHint":  "ファイルが競合した場合は、「新バージョンを使用」を選ばない限り現在のファイルを残します。",
                                        "conflictReason":  {
                                                               "userModified":  "あなたがこのファイルを変更しました。",
                                                               "userDeleted":  "あなたがこのファイルを削除しました。",
@@ -333,7 +333,7 @@
                    "exportComplete":  "エクスポートが完了しました。",
                    "resourceToggled":  "リソースの状態を更新しました。",
                    "resourceDeleted":  "{{count}} 件のリソースをディスクから完全に削除しました。",
-                   "resourceUpdated":  "リソースと必須の依存関係を更新しました。",
+                   "resourceUpdated":  "リソースと前提リソースを更新しました。",
                    "resourceRolledBack":  "ロールバックが完了しました。",
                    "resourceImported":  "リソースをインポートしました。",
                    "resourceImportedOthersSkipped":  "リソースをインポートしました。ほかの種類のファイル {{count}} 件は対象外です。",
@@ -348,7 +348,7 @@
                    "loaderChanged":  "インスタンスのローダーを更新しました。",
                    "loaderChangedBackup":  "インスタンスのローダーを変更しました。変更前のインスタンスは自動でバックアップされています。",
                    "runtimeReset":  "グローバル実行環境に戻しました。",
-                   "resourceRecovered":  "中断されたリソーストランザクションを復旧しました。"
+                   "resourceRecovered":  "中断されたリソースの変更を復旧しました。"
                },
     "instance":  {
                      "tab":  {
@@ -370,7 +370,7 @@
                           "unreadable":  "{{file}}：このバックアップを読み込めませんでした。"
                       },
     "backupInterrupted":  "前回のバックアップ復元が中断されました。別のバックアップを選択する前に復旧してください。",
-    "interruptedReadFailed":  "中断された復元や Mod パックの更新を確認できませんでした。",
+    "interruptedReadFailed":  "中断された復元や MODパックの更新を確認できませんでした。",
     "interruptedBackup":  "「{{name}}」のバックアップ復元が中断されました。",
     "interruptedPackUpdate":  "「{{name}}」の MODパック更新が中断されました。",
     "interruptedMissing":  "復旧するまでライブラリには表示されません。ファイルは移動しないでください。",
@@ -390,7 +390,7 @@
                          "excluded":  "除外されるファイル（{{count}}）",
                          "reason":  {
                                         "notSelected":  "未選択",
-                                        "credentialName":  "認証情報ファイルのおそれ",
+                                        "credentialName":  "認証情報を含む可能性あり",
                                         "unmappedJar":  "未マッピングの JAR",
                                         "unmapped":  "許可されたダウンロード参照なし"
                                     }
@@ -430,15 +430,15 @@
                                },
                       "mods":  {
                                    "title":  "MOD の依存関係またはバージョンの不一致",
-                                   "reason":  "ローダーが依存関係の不足または非互換の MOD を報告しました。",
+                                   "reason":  "ローダーが前提MOD の不足または非互換の MOD を報告しました。",
                                    "firstSuggestion":  "インストール済み MOD の対応 Minecraft バージョンおよびローダーを確認してください。",
-                                   "secondSuggestion":  "必須の依存 MOD をインストールするか、最近追加した MOD を無効化して再試行してください。"
+                                   "secondSuggestion":  "前提MOD をインストールするか、最近追加した MOD を無効化して再試行してください。"
                                },
                       "graphics":  {
                                        "title":  "グラフィックスの初期化に失敗",
                                        "reason":  "ゲームが必要なグラフィックスコンテキストを作成できませんでした。",
                                        "firstSuggestion":  "グラフィックスドライバーを更新し、OpenGL の対応状況を確認してください。",
-                                       "secondSuggestion":  "ノート PC の場合、Java に外部 GPU（専用グラフィックス）を割り当ててみてください。"
+                                       "secondSuggestion":  "ノート PC では、Java に専用 GPU を割り当ててみてください。"
                                    },
                       "directory":  {
                                         "title":  "ゲームディレクトリへのアクセスに失敗",
@@ -459,7 +459,7 @@
                                 }
                   },
     "preflight":  {
-                      "title":  "起動プリフライト",
+                      "title":  "起動前の確認",
                       "files":  "インスタンスファイル",
                       "account":  "アカウント",
                       "java":  "Java",
@@ -563,17 +563,17 @@
                          "keep":  "設定を残す",
                          "removeSettings":  "Voxelight の設定を削除",
                          "remove":  "リストから外す",
-                         "lastBlocked":  "最後のゲームフォルダーは削除できません。"
+                         "lastBlocked":  "最後のゲームフォルダーはリストから外せません。"
                      },
-    "switchBlocked":  "このフォルダーにダウンロードをインストール中です。完了してから切り替えてください。",
+    "switchBlocked":  "このフォルダーにダウンロードしたファイルをインストール中です。完了してから切り替えてください。",
     "loading":  "インスタンスを読み込み中",
     "select":  "複数選択",
-    "selectHint":  "比較、非表示、ゴミ箱への移動のためにインスタンスを選択",
+    "selectHint":  "比較、非表示、ごみ箱への移動のためにインスタンスを選択",
     "selectInstance":  "{{name}} を選択",
     "selected":  "{{count}} 個を選択中",
     "hide":  "非表示",
-    "recycle":  "ゴミ箱に移動",
-    "recycleTitle":  "{{count}} 個のインスタンスをゴミ箱に移動しますか？",
+    "recycle":  "ごみ箱に移動",
+    "recycleTitle":  "{{count}} 個のインスタンスをごみ箱に移動しますか？",
     "play":  "プレイ",
     "stop":  "停止",
     "logs":  "ログ",
@@ -588,8 +588,8 @@
     "compare":  {
                     "action":  "比較",
                     "title":  "インスタンス比較",
-                    "description":  "基準インスタンスを固定し、2〜3個のインスタンスの設定差を並べて確認します。",
-                    "selectHint":  "比較するインスタンスを2〜3個選択してください。",
+                    "description":  "基準インスタンスを固定し、2〜3 個のインスタンスの設定差を並べて確認します。",
+                    "selectHint":  "比較するインスタンスを 2〜3 個選択してください。",
                     "pinBaseline":  "基準に固定",
                     "baseline":  "基準",
                     "differs":  "基準と異なります",
@@ -611,12 +611,12 @@
     "deleteDependants":  "次のインスタンスがこのバージョンフォルダーを継承しているため、削除すると起動できなくなります：",
     "deletePermanently":  "完全に削除",
     "moveToRecycleBin":  "ごみ箱へ移動",
-    "deleteRecycleHint":  "バージョンフォルダーは Windows のごみ箱へ移動し、そこから復元できます。ランチャーの設定と記録は削除されます。",
+    "deleteRecycleHint":  "バージョンフォルダーは Windows のごみ箱へ移動し、そこから復元できます。このインスタンスの設定と登録情報はランチャーから削除されます。",
     "deleteRecycleUnavailable":  "この場所には使用できるごみ箱がありません。完全に削除したい場合のみ、下の「完全に削除」を使用してください。",
     "deletePermanentConfirm":  "「{{name}}」とそのバージョンフォルダーを完全に削除しますか？この操作は元に戻せません。",
     "isolationChoiceTitle":  "「{{name}}」に専用のゲームディレクトリを用意しますか？",
-    "isolationChoiceCopy":  "隔離してワールドをコピー",
-    "isolationChoiceEmpty":  "隔離してコピーしない",
+    "isolationChoiceCopy":  "分離してワールドをコピー",
+    "isolationChoiceEmpty":  "コピーせずに分離",
     "isolationChoiceKeep":  "専用ディレクトリをそのまま使う",
     "isolationCopySharedWorlds":  "共有ワールドをコピー",
     "instanceIssue":  {
@@ -640,12 +640,12 @@
                             "detectedRuntime":  "Minecraft {{version}}、{{loader}}",
                             "instanceName":  "インスタンス名",
                             "usedInPlace":  "追加してもファイルはコピーも移動もされません。",
-                            "copyExplain":  "コピーするのは mods、config、リソースパック、シェーダーパック、セーブ、options.txt、servers.dat だけです。他のランチャーのインスタンスは変更されません。",
+                            "copyExplain":  "コピーするのは mods、config、リソースパック、シェーダーパック、セーブデータ、options.txt、servers.dat だけです。他のランチャーのインスタンスは変更されません。",
                             "confirmImport":  "{{launcher}} の「{{name}}」を新しい独立したインスタンスとしてインポートしますか？元のインスタンスは読み取るだけで変更されません。",
                             "confirmImportTitle":  "このインスタンスをインポートしますか？",
                             "imported":  "「{{name}}」をインポートしました",
                             "minecraftVersionLabel":  "Minecraft バージョン",
-                            "minecraftVersionPlaceholder":  "例: 1.21.1",
+                            "minecraftVersionPlaceholder":  "例：1.21.1",
                             "loaderLabel":  "ローダー",
                             "loaderVersionLabel":  "ローダーのバージョン",
                             "loaderVersionPlaceholder":  "他のランチャーに表示されているローダーのバージョン",
@@ -683,8 +683,8 @@
                             "alreadyListed":  "このフォルダーはすでにゲームフォルダー一覧にあります。",
                             "activeFolder":  "これは現在使用中のゲームフォルダーです。",
                             "confirmImportManual":  "「{{name}}」を Minecraft {{version}}（{{loader}}）としてインポートしますか？元のインスタンスは読み取るだけで変更されません。",
-                            "versionFolders_other":  "バージョンフォルダー数: {{count}}",
-                            "gameFolderExplain_other":  "バージョンフォルダー数: {{count}}。このフォルダーはそのまま使われ、ファイルは元の場所に残ります。",
+                            "versionFolders_other":  "バージョンフォルダー数：{{count}}",
+                            "gameFolderExplain_other":  "バージョンフォルダー数：{{count}}。このフォルダーはそのまま使われ、ファイルは元の場所に残ります。",
                             "importedFiles_other":  "{{count}} 個のファイル（{{size}}）をコピーしました。",
                             "launcherNames":  {
                                                   "prism":  "Prism Launcher",

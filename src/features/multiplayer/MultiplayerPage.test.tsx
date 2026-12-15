@@ -486,7 +486,7 @@ describe("multiplayer", () => {
     expect(row.querySelector(".vx-server-unchecked button")).toBeNull();
     await click("Check status", row);
     expect(row.textContent).toContain("Online");
-    expect(row.textContent).toContain("42 ms");
+    expect(row.textContent).toContain("42 ms");
     expect(stateLabel.textContent).toBe("Online");
     // The probe stayed in the same header action row across the state change.
     expect(row.querySelector(".vx-server-row__actions")?.textContent).toContain("Check status");
@@ -520,16 +520,16 @@ describe("multiplayer", () => {
     const rail = container.querySelector<HTMLButtonElement>(".vx-server-rail .vx-rail-list__button")!;
     // An unchecked row shows no number and reserves no room for one.
     expect(rail.querySelector(".vx-server-rail__latency")).toBeNull();
-    expect(rail.textContent).not.toContain("42 ms");
+    expect(rail.textContent).not.toContain("42 ms");
     const radar = container.querySelector<HTMLElement>(".vx-latency-radar")!;
     expect(radar.dataset.state).toBe("idle");
 
     await click("Check status", container.querySelector('[data-server-address="play.example.invalid:25565"]')!);
-    expect(rail.textContent).toContain("42 ms");
+    expect(rail.textContent).toContain("42 ms");
     expect(rail.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("good");
     expect(radar.dataset.state).toBe("active");
     expect(radar.textContent).toContain("Fixture server");
-    expect(radar.textContent).toContain("42 ms");
+    expect(radar.textContent).toContain("42 ms");
     expect(radar.querySelector('.vx-latency-radar__dot[data-state="good"]')).not.toBeNull();
 
     const nodes = radar.querySelectorAll<HTMLButtonElement>("button.vx-latency-radar__node");
@@ -666,11 +666,11 @@ describe("multiplayer", () => {
     await render();
     // A version-only choice without a visible record has no servers.dat to show.
     expect(commandMock).not.toHaveBeenCalledWith("list_servers", expect.anything());
-    expect(container.textContent).toContain("Choose a game environment to see servers and LAN worlds.");
+    expect(container.textContent).toContain("Choose an instance to see servers and LAN worlds.");
 
-    const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Game environment"]')!;
+    const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Instance"]')!;
     await act(async () => trigger.click());
-    const options = [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Game environment"] [role="option"]')]
+    const options = [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Instance"] [role="option"]')]
       .map((option) => option.textContent ?? "");
     expect(options.some((text) => text.includes("Survival world"))).toBe(true);
     // The closed control and the list show the clean game version, never the
@@ -679,13 +679,13 @@ describe("multiplayer", () => {
     expect(options.every((text) => !text.includes("fabric-loader"))).toBe(true);
     expect(options.some((text) => text.includes("hidden-parent"))).toBe(false);
     await act(async () => trigger.click());
-    await chooseSelect("Game environment", "Survival world");
+    await chooseSelect("Instance", "Survival world");
     expect(mockLauncher.selectInstance).toHaveBeenCalledWith("version-fabric-loader-0.16.9-1.21.1");
   });
 
   it("shows an honest empty result after LAN discovery", async () => {
     await render();
-    await click("Discover LAN");
+    await click("Search LAN");
     expect(commandMock).toHaveBeenCalledWith("discover_lan");
     expect(container.textContent).toContain("No LAN worlds found");
   });
@@ -696,7 +696,7 @@ describe("multiplayer", () => {
     commandMock.mockImplementation(async (name, args) => name === "discover_lan"
       ? [{ motd: "Alice's world", address: "192.168.1.25:54321", port: 54321 }]
       : normal(name, args));
-    await click("Discover LAN");
+    await click("Search LAN");
     const row = container.querySelector(".vx-lan-row")!;
     const join = row.querySelector("button")!;
     expect(join.getAttribute("aria-label")).toBe("Join Alice's world");
@@ -712,7 +712,7 @@ describe("multiplayer", () => {
     await click("Check status", detail);
     const row = container.querySelector<HTMLButtonElement>(".vx-server-rail .vx-rail-list__button")!;
     const title = row.querySelector(".vx-rail-list__title")!;
-    expect(title.querySelector(".vx-server-rail__latency")?.textContent).toBe("42 ms");
+    expect(title.querySelector(".vx-server-rail__latency")?.textContent).toBe("42 ms");
     expect(row.querySelector(".vx-rail-list__meta")?.querySelector(".vx-server-rail__latency")).toBeNull();
     expect(row.querySelector(".vx-rail-list__meta")?.textContent).toBe("play.example.invalid:25565");
   });

@@ -53,7 +53,7 @@
       "complete": "Complete",
       "paused": "Paused",
       "failed": "Failed",
-      "cancelled": "Cancelled",
+      "cancelled": "Canceled",
       "interrupted": "Interrupted",
       "unknown": "Unknown stage",
       "server-jar": "Verifying the server JAR",
@@ -63,32 +63,32 @@
   },
   "status": {
     "queued": "Queued",
-    "running": "Downloading",
+    "running": "In progress",
     "paused": "Paused",
     "interrupted": "Interrupted",
     "completed": "Completed",
     "failed": "Failed",
-    "cancelled": "Cancelled",
+    "cancelled": "Canceled",
     "unknown": "Unknown"
   },
   "progress": {
     "files": "{{completed}} / {{total}} files",
-    "completedUnknown": "{{completed}} files, total unknown",
+    "completedUnknown": "Files: {{completed}}, total unknown",
     "byteLabel": "{{completed}} of {{total}}",
     "byteLabelUnknown": "{{completed}} downloaded, total size unknown",
     "bytesCompleted": "{{completed}} downloaded",
     "sizePending": "Size pending",
     "percent": "{{percent}}%",
     "rate": "{{rate}}/s",
-    "leftSeconds": "{{seconds}}s left",
-    "leftMinutes": "{{minutes}} min left",
+    "leftSeconds": "{{seconds}} s left",
+    "leftMinutes": "{{minutes}} min left",
     "unknownShort": "unknown total"
   },
   "empty": {
     "title": "Nothing is downloading",
     "description": "Content you install from Discover or the Library appears here.",
     "activeTitle": "No active tasks",
-    "activeDescription": "Queued downloads will appear here with their real byte progress.",
+    "activeDescription": "Track queued and active downloads here.",
     "historyTitle": "No task history",
     "historyDescription": "Completed and recoverable tasks will stay here.",
     "filteredTitle": "No matching tasks",
@@ -97,7 +97,7 @@
     "installGame": "Install a game version"
   },
   "errors": {
-    "taskFailed": "The task did not complete. Retry when available, or return to its source.",
+    "taskFailed": "The task failed. Retry here if possible, or try again from the page where you started it.",
     "download": {
       "notFound": "This task no longer exists. Refresh and try again.",
       "retryUnsupported": "Return to the content, modpack, or backup page to run this task again. Verified files will be reused.",

@@ -1,15 +1,15 @@
 {
   "title": "멀티플레이",
-  "subtitle": "서버에 접속하거나 로컬 서버 프로세스를 관리합니다.",
+  "subtitle": "서버에 접속하거나 이 PC의 서버를 관리합니다.",
   "views": "멀티플레이 보기",
   "tab": {
     "servers": "서버",
     "managed": "관리 서버",
     "network": "네트워크 검사"
   },
-  "environment": "게임 환경",
+  "environment": "인스턴스",
   "chooseEnvironment": "인스턴스 선택",
-  "noEnvironment": "게임 환경을 선택하면 서버와 LAN 월드가 표시됩니다.",
+  "noEnvironment": "인스턴스를 선택하면 서버와 LAN 월드가 표시됩니다.",
   "refresh": "새로 고침",
   "addServer": "서버 추가",
   "addTitle": "서버 추가",
@@ -17,7 +17,7 @@
   "editServer": "서버 편집",
   "savedServers": "저장된 서버",
   "listUnavailable": "저장된 서버를 읽지 못했습니다",
-  "more": "서버 추가 작업",
+  "more": "서버 작업 더 보기",
   "checkHint": "서버를 확인하면 지연 시간과 플레이어가 표시됩니다",
   "offlineHint": "서버가 응답하지 않았습니다. 주소를 확인한 뒤 다시 시도하세요.",
   "noMotd": "서버에서 설명을 제공하지 않았습니다.",
@@ -32,7 +32,7 @@
   "join": "접속",
   "joinWorldNamed": "{{name}} 접속",
   "players": "{{online}} / {{max}}명",
-  "latency": "{{value}} ms",
+  "latency": "{{value}} ms",
   "radarTitle": "지연 시간 개요",
   "radarIdleHint": "서버 상태를 확인해 지연 시간을 측정하세요",
   "nodeOffline": "오프라인",
@@ -44,11 +44,11 @@
   },
   "emptyServers": {
     "title": "저장된 서버가 없습니다",
-    "description": "서버 주소를 저장하면 접속 인원을 확인하고 클릭 한 번으로 참가할 수 있습니다."
+    "description": "서버 주소를 저장하면 현재 인원을 확인하고 한 번의 클릭으로 접속할 수 있습니다."
   },
   "lanTitle": "LAN 월드",
   "discoverLan": "LAN 검색",
-  "lanHint": "친구가 게임에서 월드를 LAN에 열도록 한 뒤 이 네트워크를 검색하세요.",
+  "lanHint": "친구에게 게임에서 ‘LAN 서버 열기’를 선택해 달라고 한 뒤 이 네트워크를 검색하세요.",
   "lanEmpty": "이 네트워크에서 LAN 월드를 찾지 못했습니다.",
   "managedList": "관리 서버 목록",
   "managedRailTitle": "관리 서버",
@@ -74,7 +74,7 @@
   "importArgsFileLabel": "인수 파일로 실행: {{path}}",
   "importVersion": "Minecraft 버전",
   "importVersionHint": "Java 선택에 사용됩니다.",
-  "importFolderHint": "Spigot, Paper, Purpur, Fabric 서버와 Forge run.bat 폴더를 가져올 수 있습니다.",
+  "importFolderHint": "Spigot, Paper, Purpur, Fabric 서버 폴더와 win_args.txt가 있는 Forge 또는 NeoForge 서버 폴더를 가져올 수 있습니다.",
   "importEulaNote": "Minecraft EULA는 계속 적용됩니다. 시작하기 전에 서버 패널에서 동의하세요.",
   "importWarning": "Voxelight는 타사 서버 파일을 검증할 수 없습니다. 파일 출처는 사용자 본인이 책임져야 합니다.",
   "importUnsupported": {
@@ -122,8 +122,8 @@
   "playerNamePlaceholder": "예: Steve",
   "managePlayer": "플레이어 관리",
   "playerActions": {
-    "whitelist add": "화이트리스트 추가",
-    "whitelist remove": "화이트리스트 제거",
+    "whitelist add": "화이트리스트에 추가",
+    "whitelist remove": "화이트리스트에서 제거",
     "op": "관리자 권한 부여",
     "deop": "관리자 권한 해제",
     "ban": "플레이어 차단",
@@ -160,7 +160,7 @@
     "hard": "어려움"
   },
   "notice": {
-    "serverSaved": "서버가 게임 목록에 저장되었습니다.",
+    "serverSaved": "게임 내 서버 목록에 저장했습니다.",
     "serverRemoved": "서버가 제거되었습니다. 이전 목록은 백업되었습니다.",
     "serverCreated": "서버가 설치되었습니다. 시작하기 전에 EULA를 확인하고 동의하세요.",
     "serverImported": "서버를 가져왔습니다. 시작하기 전에 EULA를 확인하고 동의하세요.",
@@ -185,7 +185,7 @@
     "reachabilityTitle": "연결 가능성",
     "natTypeLabel": "NAT 유형",
     "stunLabel": "STUN",
-    "mirrorLabel": "미러",
+    "mirrorLabel": "공인 IP 일치",
     "proxyLabel": "프록시",
     "stunReplies": "STUN 호스트 {{total}}개 중 {{count}}개가 응답했습니다",
     "stunNone": "응답한 STUN 호스트가 없습니다",
@@ -270,13 +270,13 @@
       "importNotJar": "이 파일은 유효한 JAR 파일이 아닙니다.",
       "importOwnData": "런처 자체의 데이터 폴더 또는 그 하위 폴더입니다. 서버 폴더를 선택하세요.",
       "importLinks": "서버 폴더에 링크, 정션 또는 특수 파일이 포함되어 있어 가져올 수 없습니다.",
-      "importTooLarge": "이 서버는 런처가 가져올 수 있는 한도(파일 100,000개, 32 GiB, 폴더 깊이 64단계 또는 2 GiB 초과 JAR)를 초과합니다.",
+      "importTooLarge": "이 서버는 런처가 가져올 수 있는 한도(파일 100,000개, 32 GiB, 폴더 깊이 64단계 또는 2 GiB 초과 JAR)를 초과합니다.",
       "importChanged": "복사하는 동안 일부 서버 파일이 변경되었거나 읽을 수 없었습니다. 서버가 실행 중이라면 중지한 뒤 다시 가져오세요.",
       "importedJarMissing": "가져온 서버 폴더에서 서버 JAR을 찾을 수 없습니다. 서버를 다시 가져오세요.",
       "importedArgsMissing": "가져온 서버 폴더에서 win_args.txt 인수 파일을 찾을 수 없습니다. 서버를 다시 가져오세요.",
       "importedRecordInvalid": "가져온 서버의 기록이 손상되었습니다. 서버를 다시 가져오세요.",
       "importNeedsFolder": "이 JAR은 단독으로 실행할 수 없습니다. 설치된 폴더의 라이브러리와 서버 파일이 필요하므로 해당 폴더를 대신 가져오세요.",
-      "importPropertiesText": "서버의 server.properties가 UTF-8 텍스트가 아니거나 1 MiB를 초과하거나 읽을 수 없습니다. UTF-8로 저장한 뒤 다시 가져오세요.",
+      "importPropertiesText": "서버의 server.properties가 UTF-8 텍스트가 아니거나 1 MiB를 초과하거나 읽을 수 없습니다. UTF-8로 저장한 뒤 다시 가져오세요.",
       "importJarName": "이 이름의 JAR은 실행할 수 없습니다. .jar로 끝나야 하며 @ 또는 -로 시작하거나 Windows 예약 이름이면 안 됩니다. 이름을 바꾼 뒤 다시 가져오세요."
     }
   }

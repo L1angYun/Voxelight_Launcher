@@ -278,7 +278,7 @@ describe("Settings → About → Updates", () => {
     handlers.install_launcher_update_and_exit = vi.fn();
     await act(async () => finish({ version: "0.7.0", fileName: "x", size: 2048 }));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(status()).toBe("Update cancelled.");
+    expect(status()).toBe("Update canceled.");
     expect(handlers.install_launcher_update_and_exit).not.toHaveBeenCalled();
     expect(button("Download and update")?.disabled).toBe(false);
   });

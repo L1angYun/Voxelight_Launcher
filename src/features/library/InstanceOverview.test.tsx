@@ -140,7 +140,7 @@ describe("instance overview", () => {
     const recent = rows.find((cell) => cell.querySelector(".vx-play-weeks"))!;
     // The chart is captioned: what span it covers, and the play time in it.
     expect(recent.querySelector("dt")?.textContent).toBe("Last 8 weeks");
-    expect([...recent.querySelectorAll("dd")].map((value) => value.textContent)).toEqual(["1 h 0 min", ""]);
+    expect([...recent.querySelectorAll("dd")].map((value) => value.textContent)).toEqual(["1 h 0 min", ""]);
     expect(recent.querySelector("dd.vx-overview__weeks > .vx-play-weeks")!.getAttribute("aria-label")).toMatch(/^By week, oldest first: /);
     expect(rows.at(-1)).toBe(recent);
     expect(rows.at(-2)?.querySelector("dt")?.textContent).toBe("Playtime");

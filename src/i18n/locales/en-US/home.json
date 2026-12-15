@@ -33,7 +33,7 @@
   "logs": "Logs",
   "cancelPreparation": "Cancel preparation",
   "files": "{{completed}} / {{total}} files",
-  "filesChecked": "{{completed}} files checked",
+  "filesChecked": "Files checked: {{completed}}",
   "progress": "Preparation progress",
   "stages": {
     "queued": "Waiting to prepare",
@@ -56,7 +56,7 @@
   "defaultPreviewUnavailable": "Default preview unavailable",
   "defaultPreviewEmpty": "No default character preview is available",
   "previewEmpty": "No account skin is available",
-  "retryAppearance": "Retry account appearance",
+  "retryAppearance": "Reload appearance",
   "retryDefaultPreview": "Retry default preview",
   "animationMode": "Animation mode",
   "anim.idle": "Idle",
@@ -65,12 +65,12 @@
   "anotherRunning": "Another instance is running",
   "show": "Show",
   "crashed": "Game crashed (code {{code}})",
-  "crashBody": "The first error is in the log. Copy it if you want help.",
+  "crashBody": "Check the game log for details or copy it to ask for help.",
   "crashPrompt": "{{name}} crashed with exit code {{code}}. Explain the likely cause and the safest fix from the log.",
   "openCrashReport": "Open crash report",
   "copyLog": "Copy log",
   "logCopied": "Log copied.",
-  "askLumen": "Ask Lumen to analyse",
+  "askLumen": "Ask Lumen to analyze",
   "exited": "Game exited (code {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

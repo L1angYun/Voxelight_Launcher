@@ -117,9 +117,9 @@ describe("instance settings inheritance and save bar", () => {
       .map(element => element.textContent);
     expect(summary()).toEqual(["Using launcher defaults"]);
     await act(async () => buttons().find(button => button.textContent === "Custom")!.click());
-    expect(summary()).toEqual(["1 setting customised"]);
+    expect(summary()).toEqual(["1 setting customized"]);
     await change(input("instance-java"), "custom-java");
-    expect(summary()).toEqual(["2 settings customised"]);
+    expect(summary()).toEqual(["2 settings customized"]);
   });
 
   it("shows the bar only while dirty and resets when the edit is undone", async () => {
@@ -139,7 +139,7 @@ describe("instance settings inheritance and save bar", () => {
     const custom = buttons().find((button) => button.textContent === "Custom")!;
     await act(async () => custom.click());
     const runtime = [...container.querySelectorAll<HTMLElement>(".vx-settings-group")][1];
-    expect(runtime.querySelector(".vx-badge")?.textContent).toBe("Customised");
+    expect(runtime.querySelector(".vx-badge")?.textContent).toBe("Customized");
     expect([...runtime.querySelectorAll<HTMLButtonElement>("button")].some((button) => button.textContent === "Reset to launcher default")).toBe(true);
     await change(input("instance-memory"), "6144");
     await change(input("instance-name"), "Fixture edited");
@@ -307,7 +307,7 @@ describe("instance settings inheritance and save bar", () => {
 
   it("uses the launcher values as placeholders rather than as instance overrides", async () => {
     await render();
-    expect(input("instance-min-memory").getAttribute("placeholder")).toBe("2 GB, launcher default");
+    expect(input("instance-min-memory").getAttribute("placeholder")).toBe("2 GB, launcher default");
     expect(input("instance-java").getAttribute("placeholder")).toBe("C:\\Java\\bin\\java.exe");
     expect(input("instance-width").getAttribute("placeholder")).toBe("1280, launcher default");
   });

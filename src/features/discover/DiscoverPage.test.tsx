@@ -705,7 +705,7 @@ describe("DiscoverPage", () => {
     expect(description.closest(".vx-project-details__description-block")!
       .compareDocumentPosition(versionSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const install = [...drawer.querySelectorAll<HTMLButtonElement>(".vx-dialog__footer button")]
-      .find((button) => button.getAttribute("aria-label") === "安装最新兼容版到合成测试世界")!;
+      .find((button) => button.getAttribute("aria-label") === "安装最新兼容版到“合成测试世界”")!;
     expect(install.disabled).toBe(true);
     await act(async () => resolveDetails({ ...details, dependencies: [
       { projectId: "P7dR8mSH", kind: "required", name: "Fabric API" },
@@ -889,7 +889,7 @@ describe("DiscoverPage", () => {
     searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.20.1", "1.19.4"] }]));
     await render(true, "en-US");
     const badge = container.querySelector('[data-project-id="sodium"] .vx-project-card__compatibility')!;
-    expect(badge.textContent).toContain("No 1.21.1 version");
+    expect(badge.textContent).toContain("No file for 1.21.1");
     expect(badge.getAttribute("data-compatible")).toBe("false");
     expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("unknown");
   });
@@ -1456,7 +1456,7 @@ describe("resource target installation", () => {
     const action = drawer.querySelector<HTMLButtonElement>('.vx-dialog__footer button[data-variant="primary"]')!;
     expect(action.textContent).toBe("Install latest compatible");
     // The accessible name starts with the visible label (WCAG 2.5.3) and still names the target.
-    expect(action.getAttribute("aria-label")).toBe("Install latest compatible into 合成测试世界");
+    expect(action.getAttribute("aria-label")).toBe("Install the latest compatible version in 合成测试世界");
   });
   it("explains a manual-only CurseForge file instead of installing it into the selected compatible instance", async () => {
     resourcePlan = { ...plan(), manualOnly: true, manualDownload };
@@ -1478,7 +1478,7 @@ describe("resource target installation", () => {
     expect(note.textContent).toContain("需要手动下载");
     expect(note.textContent).toContain("作者不允许其他应用下载此文件。");
     expect(note.textContent).toContain("文件：Sodium 0.6.0（sodium-fabric-0.6.0.jar）");
-    expect(note.textContent).toContain("然后放入「合成测试世界」的 mods 文件夹。");
+    expect(note.textContent).toContain("然后放入“合成测试世界”的 mods 文件夹。");
     // Only the manual section: no target picker, creation form or install action.
     expect(dialog.querySelector('[role="radiogroup"]')).toBeNull();
     expect(dialog.querySelector('input[name="resource-instance-name"]')).toBeNull();
@@ -1529,7 +1529,7 @@ describe("resource target installation", () => {
     const note = dialog.querySelector('[role="note"]')!.textContent;
     expect(note).toContain(text);
     expect(note).toContain("文件：fixture-pack.zip");
-    expect(note).toContain(`然后放入要使用它的实例的 ${folder} 文件夹。`);
+    expect(note).toContain(`再将它放入目标实例的 ${folder} 文件夹。`);
     expect(dialog.textContent).not.toContain("mods 文件夹");
     expect(dialog.textContent).not.toContain("该实例");
     expect(dialog.textContent).not.toContain("此 CurseForge 文件需要额外前置资源");
@@ -1588,7 +1588,7 @@ describe("resource target installation", () => {
   it("shows unsupported datapacks with an external page and no create action", async () => {
     resourcePlan = { ...plan(false), unsupportedReason: "datapack" };
     await render(); await installCard();
-    expect(container.querySelector('.vx-install-target')?.textContent).toContain("数据包需安装到存档 datapacks 目录，暂不支持");
+    expect(container.querySelector('.vx-install-target')?.textContent).toContain("“探索”暂不支持直接安装数据包。请在实例的“世界”页为目标世界导入数据包。");
     expect(dialogButton("创建并安装")).toBeUndefined();
     expect(dialogButton("打开项目页面")).toBeDefined();
     await act(async () => dialogButton("打开项目页面").click());

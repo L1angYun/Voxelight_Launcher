@@ -3,9 +3,9 @@
     "initial": "初期メモリ（MB）",
     "initialHint": "空欄にすると Java が自動選択します。自動割り当て時は必要に応じてこの値が下げられることがあります。",
     "mode": "メモリ割り当て",
-    "auto": "自動メモリ",
-    "manual": "手動メモリ",
-    "overview": "システム RAM：{{total}} GiB、空き：{{available}} GiB、推奨：{{recommended}} MB（64 ビット版 Java を想定）。",
+    "auto": "自動",
+    "manual": "手動",
+    "overview": "システム RAM：{{total}} GiB、空き：{{available}} GiB、推奨：{{recommended}} MB（64 ビット版 Java を想定）。",
     "stale": "前回の値です。もう一度読み取ることができませんでした。",
     "unavailable": "システムメモリの情報を読み取れませんでした。",
     "refresh": "メモリ情報を更新"
@@ -17,7 +17,7 @@
   "notSaved": "保存されていません",
   "autoSaveIdle": "変更は自動的に保存されます",
   "saveFailed": "この変更を保存できませんでした。編集内容は残っています。",
-  "refreshFailed": "変更は保存されましたが、ランチャーを更新できませんでした。",
+  "refreshFailed": "変更は保存されましたが、ランチャーの表示を更新できませんでした。",
   "noInstanceScope": "インスタンスを作成すると、ゲームごとに上書きできます。",
   "openInstance": "{{name}} の設定を開く",
   "instanceSettings": "インスタンス設定",
@@ -124,7 +124,7 @@
     "clientIdBuiltinPlaceholder": "空欄で内蔵アプリを使用",
     "builtinActive": "内蔵 Microsoft アプリが利用可能です。空欄のままにすると使用されます。",
     "curseforgeKey": "CurseForge API キー",
-    "keySeparateHint": "このキーは個別に暗号化して保存されます。ページの「設定を保存」は影響しません。",
+    "keySeparateHint": "「キーを保存」を選ぶと、このキーは個別に暗号化して保存されます。",
     "keyPlaceholder": "ご自身の API キーを入力",
     "curseforgeBuiltinPlaceholder": "空欄で内蔵キーを使用",
     "keyConfiguredPlaceholder": "暗号化キーを保存済み（空欄で現状維持）",
@@ -231,9 +231,9 @@
     "reset": "背景をリセット",
     "ambientEnabled": "環境光",
     "ambientDescription": "すべてのページの背面に低彩度の柔らかな光を流し、リキッドグラスの自然な屈折を表現します。ライトエフェクトやモーション低減が有効な場合は静止表示になります。",
-    "ambientDaylight": "ローカル日光とインスタンス色温度",
-    "ambientDaylightDescription": "現地時間の時間帯と選択中インスタンスに応じて、選択テーマを変えずに環境光の色味を穏やかに調整します。",
-    "daylightStatus": "現在の時間帯: {{phase}}",
+    "ambientDaylight": "時間帯とインスタンスの色調",
+    "ambientDaylightDescription": "テーマはそのままで、現地の時間帯と選択中のインスタンスに合わせて環境光の色味を少しずつ調整します。",
+    "daylightStatus": "現在の時間帯：{{phase}}",
     "daylightPhases": {
       "dawn": "早朝",
       "noon": "昼",
@@ -248,7 +248,7 @@
     "world": "画像の上にワールドを表示",
     "worldDescription": "背景画像の手前で 3D ワールドを動かし続けます。",
     "percent": "{{value}}%",
-    "blurPixels": "{{value}} px"
+    "blurPixels": "{{value}} px"
   },
   "gameDescription": "新しいインスタンスの起動既定値です。",
   "game": {
@@ -269,7 +269,7 @@
     "results": "検出された Java ランタイム",
     "autoDescription": "必要に応じて適合する公式ランタイムを検証付きでダウンロードします。"
   },
-  "downloadDescription": "公式ダウンロード、ミラー、同時接続数を管理します。",
+  "downloadDescription": "公式配信元やミラーの使い方、同時ダウンロード数、速度上限を設定します。",
   "downloadSource": {
     "title": "ソースと速度",
     "official": "公式のみ",
@@ -277,18 +277,18 @@
     "bmclapi": "BMCLAPI 優先",
     "officialDescription": "ゲームファイル、ローダーファイル、メタデータをすべて公式配信元から取得します。ファイル検証も通常どおり行われます。",
     "autoDescription": "このセッションで最初にバージョン一覧またはファイルを取得する際、公式ソースと BMCLAPI を計測します。公式が応答しないか明らかに遅い場合を除き公式を優先し、もう一方をフォールバックとして保持します。結果はこのセッション中のみ有効で設定保存や送信はされず、ローカルログに 1 行だけ記録されます。",
-    "bmclapiDescription": "対応するゲーム・ローダーファイルでは BMCLAPI を優先し、失敗時は公式アドレスへフォールバックします。",
-    "mirrorNotice": "BMCLAPI はコミュニティミラーであり、Mojang 公式サービスではありません。マニフェストハッシュはファイルの一致を証明しますが、公式の独自承認を意味するものではありません。",
+    "bmclapiDescription": "対応するゲームやローダーのファイルは BMCLAPI から優先してダウンロードし、失敗した場合は公式配信元を使います。",
+    "mirrorNotice": "BMCLAPI はコミュニティが運営するミラーで、Mojang の公式サービスではありません。マニフェストのハッシュ値で確認できるのはファイルの一致であり、Mojang の承認を示すものではありません。",
     "mirrorLink": "BMCLAPI について読む",
     "scopeNotice": "Forge、NeoForge、Fabric、authlib-injector は一部ファイルのみミラー対応です。インストーラーのチェックサムは公式配信元から取得されます。Quilt、Modrinth、CurseForge は変更されません。",
     "verdictPending": "このセッションでは未計測です。最初にバージョン一覧またはファイルを取得したタイミングで両ソースを計測します。",
     "verdictOfficial": "今回のセッション：公式優先（公式 {{official}}、BMCLAPI {{mirror}}）。",
     "verdictMirror": "今回のセッション：BMCLAPI 優先（公式 {{official}}、BMCLAPI {{mirror}}）。",
     "verdictUnreachable": "応答なし",
-    "verdictMs": "{{ms}} ms",
+    "verdictMs": "{{ms}} ms",
     "verdictInconclusive": "どちらのソースからも応答がありませんでした。暫定的に公式を優先し、1 分後に次回バージョン一覧を取得した際に再計測します。"
   },
-  "aboutDescription": "バージョン、ライセンス、ソースコード、ローカルデータの挙動を確認します。",
+  "aboutDescription": "バージョン、ライセンス、ソースコード、ローカルデータの扱いを確認できます。",
   "about": {
     "version": "バージョン",
     "license": "ライセンス",
@@ -345,7 +345,7 @@
     "javaNoCredentials": "プロキシ認証情報はゲームやインストーラーには渡されません。"
   },
   "notice": {
-    "proxyConnected": "接続に成功しました（{{latencyMs}} ms）。",
+    "proxyConnected": "接続に成功しました（{{latencyMs}} ms）。",
     "proxyDetected": "{{count}} 件のローカルまたはシステムプロキシを検出しました。",
     "proxyNoneDetected": "有効なシステムまたはローカルプロキシは検出されませんでした。",
     "proxyCredentialsSaved": "プロキシ認証情報を保存しました。",
@@ -369,9 +369,9 @@
     "launcherImported": "他のランチャーからインスタンスをインポートしました。"
   },
   "assistant": {
-    "description": "ご自身の AI API キーで Lumen を設定するか、ローカルホスト限定の MCP サーバーとしてランチャーツールを公開します。設定するまで Lumen は他の画面には一切表示されません。",
-    "providerTitle": "Lumen AI プロバイダーとキー",
-    "providerDescription": "Lumen に話しかけたとき、またはオプションのクラッシュ時自動起動が発生したときにのみ、設定したエンドポイントへ直接リクエストを送信します。",
+    "description": "Lumen の接続先と API キーを設定できます。設定が完了すると、ランチャーから Lumen を呼び出せます。ローカルホスト限定の MCP サーバーでランチャーのツールを提供することもできます。",
+    "providerTitle": "Lumen の AI サービスとキー",
+    "providerDescription": "モデル一覧の自動取得、接続テスト、チャットの際に、選択したサービスに直接リクエストを送ります。自動分析を有効にすると、クラッシュ時にも送信することがあります。",
     "provider": "API 形式",
     "providers": {
       "openai": "OpenAI 互換",
@@ -380,10 +380,10 @@
     "model": "モデル",
     "modelPlaceholder": "一覧から選ぶか、名前を入力",
     "baseUrl": "API アドレス",
-    "baseUrlHint": "サービスを選ぶと自動で入力され、通常は変更不要です。リモートのアドレスには HTTPS が必要です。このPC上のサービス（Ollama、LM Studio など）は http://127.0.0.1 または http://localhost を使えます。",
+    "baseUrlHint": "サービスを選ぶと自動入力されます。通常は変更不要です。外部のサービスには HTTPS が必要です。この PC で動作するサービス（Ollama、LM Studio など）には http://127.0.0.1 または http://localhost も使えます。",
     "apiKey": "Lumen API キー",
     "apiKeyPlaceholder": "ご自身の API キーを入力（ローカルループバック接続時は任意）",
-    "apiKeyHint": "現在の Windows ユーザー向けに Windows DPAPI で暗号化保存され、プリセットにはエクスポートされません。",
+    "apiKeyHint": "現在の Windows ユーザーのキーを DPAPI で暗号化して保存します。プリセットにはエクスポートされません。",
     "apiKeyElsewhere": "保存済みのキーは {{endpoint}} 用で、ほかのアドレスには送信されません。上のサービスのキーを入力してください。",
     "apiKeyUnconfirmed": "このキーは以前のバージョンが送信先を記録せずに保存したため、Lumen は無効になっています。確認すると {{endpoint}} にのみ送信されます。不要な場合は消去してください。",
     "apiKeyConfirm": "このアドレスで使用",
@@ -395,12 +395,12 @@
     },
     "permissionHints": {
       "readOnly": "何も変更せずに、インスタンス、バージョン、MOD、ワールド、ログ、クラッシュ診断、ダウンロード、Java ランタイム、ネットワーク診断、管理サーバーを参照します。",
-      "controlled": "読み取り専用ツールは即座に実行されます。Lumen での書き込み操作は常にあなたの確認を求め、外部 MCP クライアントは読み取り専用に保たれます。",
-      "fullAccess": "Lumen は厳選されたランチャーツールを確認なしで実行します。ただし MOD やパックのインストール、ローダーの変更、サーバーの起動、サーバーの保存、サーバーへの参加は引き続き先に確認し、1 つのメッセージで変更が多い場合も確認します。認証済みローカル MCP クライアントは厳選されたすべてのツールを実行できます。"
+      "controlled": "読み取り専用のツールはすぐに実行されます。Lumen は書き込み操作の前に必ず確認を求めます。外部の MCP クライアントは読み取り専用です。",
+      "fullAccess": "Lumen はメッセージごとに最大 3 件の変更を確認なしで実行できます。MOD やパックのインストール、ローダーの変更、失敗したダウンロードの再試行、サーバーの起動、保存、参加には必ず確認が必要です。認証済みのローカル MCP クライアントは、提供されているランチャーツールをすべて使えます。"
     },
-    "toolSummary": "厳選ツールセット：全 {{total}} ツール（読み取り専用 {{readOnly}}、制御書き込み {{controlled}}）。任意のシェルコマンド実行、ランチャー管理外パスへのアクセス、シークレット読み取りは一切公開されません。",
+    "toolSummary": "ランチャーツールは全 {{total}} 件です（読み取り専用 {{readOnly}} 件、権限に応じて書き込み可能 {{controlled}} 件）。任意のシェルコマンドの実行、ランチャーのディレクトリ外へのアクセス、機密情報の読み取りはできません。",
     "proactive": "ゲームクラッシュ時に Lumen を自動起動",
-    "proactiveDescription": "Lumen 設定済みの場合、ゲームが異常終了するとクラッシュ情報付きで自動的に Lumen を開き、エラー箇所にヘルプショートカットを表示します。",
+    "proactiveDescription": "ゲームが異常終了すると、Lumen が開き、原因を調べるために選択したサービスに読み取り専用のリクエストを自動で送信することがあります。",
     "openDialog": "Lumen を開く（{{shortcut}}）",
     "ready": "準備完了",
     "mcpTitle": "ローカル MCP サーバー",
@@ -426,7 +426,7 @@
       "stepfun": "StepFun",
       "qianfan": "Baidu Qianfan",
       "openai": "OpenAI",
-      "anthropic": "Anthropic (Claude)",
+      "anthropic": "Anthropic（Claude）",
       "gemini": "Google Gemini",
       "xai": "xAI（Grok）",
       "mistral": "Mistral AI",
@@ -436,7 +436,7 @@
       "lmstudio": "LM Studio",
       "custom": "カスタム"
     },
-    "vendorLocal": "このPC上（{{host}}）",
+    "vendorLocal": "この PC 上（{{host}}）",
     "vendorCustom": "API 形式とアドレスを自分で入力",
     "modelExample": "例：{{model}}",
     "modelList": "モデル一覧を表示",
@@ -453,9 +453,9 @@
     "test": {
       "button": "接続をテスト",
       "running": "テスト中…",
-      "hint": "ごく小さなリクエストを1回送り、アドレス、キー、モデルを確認します。",
+      "hint": "モデル一覧をリクエストしてから、短いメッセージを送って接続を確認します。",
       "ok": "接続できました",
-      "okDetail": "{{model}} はツールを使えます。応答時間 {{ms}} ms。",
+      "okDetail": "{{model}} の応答時間は {{ms}} ミリ秒です。",
       "notListed": "このモデルはサービスの一覧にありませんが、リクエストは成功しました。"
     },
     "vendorGroups": {
@@ -466,8 +466,8 @@
     },
     "billing": "課金方式",
     "billingUsage": "従量課金",
-    "billingPlanHint": "{{plan}} は専用のアドレスを使い、プランの枠から差し引かれます。プラン用に別のキーを発行するサービスもあるので、プランのページにあるキーを使ってください。",
-    "billingUsageHint": "従量課金のアドレスは使った分だけ課金され、プランの枠は使いません。",
+    "billingPlanHint": "{{plan}} の専用アドレスを使うと、利用した分がプランの利用枠から差し引かれます。プラン専用のキーを発行するサービスもあるため、プランのページにあるキーを使ってください。",
+    "billingUsageHint": "従量課金用のアドレスでは、使った分だけ料金がかかります。プランの利用枠は消費しません。",
     "vendorWithPlan": "{{host}}、{{plan}} もあり"
   },
   "errors": {
@@ -487,12 +487,12 @@
       "saveEndpointFirst": "認証情報を変更する前に、まずプロキシアドレスを保存してください。"
     },
     "config": {
-      "backgroundInvalid": "12 MB 以下の有効な PNG、JPEG、または WebP 背景画像を選択してください。",
+      "backgroundInvalid": "12 MiB 以下の有効な PNG、JPEG、または WebP 背景画像を選択してください。",
       "presetInvalid": "このランチャーでエクスポートされた有効なプリセットを選択してください。",
       "busy": "設定を変更する前に、進行中のインストールまたは起動準備が完了するまでお待ちください。",
       "gameDirectory": "ゲームディレクトリには絶対パスを指定してください。",
       "memoryMode": "自動または手動のメモリ割り当てを選択してください。",
-      "minMemoryRange": "初期メモリは 256〜65536 MB の範囲で指定してください。",
+      "minMemoryRange": "初期メモリは 256〜65536 MB の範囲で指定してください。",
       "minMemoryAboveMax": "初期メモリは最大メモリを超えることができません。初期メモリを下げるか最大メモリを上げてください。",
       "heapArguments": "メモリはメモリ設定欄で指定し、カスタム JVM 引数から -Xms、-Xmx、または -XX:…HeapSize を削除してください。",
       "invalid": "無効な設定があります。強調表示された項目を確認して再試行してください。"
@@ -516,10 +516,10 @@
     "channelTip": "安定版は正式リリースのみを受け取ります。ベータ版では beta / rc などのプレリリースも含まれ、ダウングレードは行われません。",
     "channels": {
       "stable": "安定版",
-      "beta": "ベータ版（Beta）"
+      "beta": "ベータ版（RC 含む）"
     },
     "source": "更新ソース",
-    "sourceTip": "更新の確認・ダウンロード元を選択します。「自動」は GitHub と Gitee を併用します。",
+    "sourceTip": "更新の確認にも使うダウンロードソースを選択します。「自動」は GitHub と Gitee を併用します。",
     "sources": {
       "auto": "自動",
       "github": "GitHub",

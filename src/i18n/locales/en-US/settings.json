@@ -5,8 +5,8 @@
     "mode": "Memory allocation",
     "auto": "Automatic memory",
     "manual": "Manual memory",
-    "overview": "System RAM: {{total}} GiB; available: {{available}} GiB; recommended: {{recommended}} MB (assumes 64-bit Java).",
-    "stale": "This is the last reading; the memory could not be read again.",
+    "overview": "System RAM: {{total}} GiB; available: {{available}} GiB; recommended: {{recommended}} MB (assumes 64-bit Java).",
+    "stale": "Couldn’t refresh memory information. Showing the last reading.",
     "unavailable": "The system memory could not be read.",
     "refresh": "Refresh memory"
   },
@@ -18,7 +18,7 @@
   "autoSaveIdle": "Changes save automatically",
   "saveFailed": "Couldn't save this change. Your edit is still here.",
   "refreshFailed": "Your change is saved, but the launcher could not refresh.",
-  "noInstanceScope": "Create an instance to override these per game.",
+  "noInstanceScope": "Create an instance to override these settings for it.",
   "openInstance": "Open {{name}} settings",
   "instanceSettings": "Instance settings",
   "overrides": "Instances with overrides",
@@ -125,7 +125,7 @@
     "clientIdBuiltinPlaceholder": "Leave empty to use the built-in app",
     "builtinActive": "A built-in Microsoft app is available. Leave this field empty to use it.",
     "curseforgeKey": "CurseForge API Key",
-    "keySeparateHint": "This key is encrypted and saved separately; Save settings does not affect it.",
+    "keySeparateHint": "Select “Save key” to encrypt and save this key separately.",
     "keyPlaceholder": "Enter your own API key",
     "curseforgeBuiltinPlaceholder": "Leave empty to use the built-in key",
     "keyConfiguredPlaceholder": "Encrypted key saved; leave blank to keep it",
@@ -148,7 +148,7 @@
     "confirmDescription": "This cannot be undone. Review what will be reset and what stays on disk.",
     "confirmAction": "Restore now",
     "willResetTitle": "Will be cleared or reset:",
-    "willResetConfig": "All launcher settings return to system-following defaults, and welcome setup re-enables.",
+    "willResetConfig": "All launcher settings return to their defaults. Welcome setup will appear again.",
     "willResetAccounts": "All signed-in accounts and encrypted login tokens are removed.",
     "willResetSecrets": "Saved CurseForge key, Lumen API key, and proxy credentials are erased.",
     "willResetRegistry": "Instance registrations, download history, and the local MCP server are cleared.",
@@ -221,7 +221,7 @@
       "meiguihong": "Rose red",
       "qinglian": "Blue lotus",
       "hupohuang": "Amber yellow",
-      "yanyuhui": "Swallow grey"
+      "yanyuhui": "Swallow gray"
     }
   },
   "soundDescription": "Off by default. Used only for important transitions.",
@@ -231,7 +231,7 @@
     "choose": "Choose background",
     "reset": "Reset background",
     "ambientEnabled": "Ambient light",
-    "ambientDescription": "Soft colour fields flow behind every page so liquid glass refracts visibly. Lite and reduced motion keep the colour still.",
+    "ambientDescription": "Soft colors shift behind each page and show through the glass. They stay still in Lite mode or when reduced motion is on.",
     "ambientDaylight": "Local daylight & instance tint",
     "ambientDaylightDescription": "Gently shifts ambient light warmth by local time of day and active instance without changing your theme.",
     "daylightStatus": "Current phase: {{phase}}",
@@ -249,7 +249,7 @@
     "world": "World over the image",
     "worldDescription": "Keeps the 3D world running in front of the background image.",
     "percent": "{{value}}%",
-    "blurPixels": "{{value}} px"
+    "blurPixels": "{{value}} px"
   },
   "gameDescription": "Launch defaults for new instances.",
   "game": {
@@ -265,12 +265,12 @@
     "memory": "Memory"
   },
   "java": {
-    "auto": "Choose a compatible Java automatically",
+    "auto": "Auto-select compatible Java",
     "detect": "Detect Java",
     "results": "Detected Java runtimes",
     "autoDescription": "Download and verify the matching official runtime when needed."
   },
-  "downloadDescription": "Control official downloads, mirrors, and task throughput.",
+  "downloadDescription": "Choose download sources and set speed and concurrency limits.",
   "downloadSource": {
     "title": "Source and speed",
     "official": "Official only",
@@ -279,14 +279,14 @@
     "officialDescription": "Use the official publishers for game files, loader files, and metadata. File verification still applies.",
     "autoDescription": "Measures the official source and BMCLAPI the first time this session fetches the version list or a file. Official goes first unless it does not answer or is clearly slower; the other stays as a fallback. The result lasts for this session only. It is never written to your settings or uploaded; one summary line goes to the local launcher log.",
     "bmclapiDescription": "Try BMCLAPI first for supported game and loader files, then fall back to official addresses.",
-    "mirrorNotice": "BMCLAPI is a community mirror, not an official Mojang service. A manifest hash proves file consistency, not independent official endorsement.",
+    "mirrorNotice": "BMCLAPI is a community mirror independent of Mojang. A matching hash means the file matches the manifest. It doesn’t imply Mojang’s endorsement.",
     "mirrorLink": "Read about BMCLAPI",
     "scopeNotice": "Forge, NeoForge, Fabric, and authlib-injector have partial mirror coverage. Installer checksums still come from their official publishers. Quilt, Modrinth, and CurseForge are unchanged.",
     "verdictPending": "Not measured yet in this session. Both sources are measured the first time the version list or a file is fetched.",
     "verdictOfficial": "This session: official first (official {{official}}, BMCLAPI {{mirror}}).",
     "verdictMirror": "This session: BMCLAPI first (official {{official}}, BMCLAPI {{mirror}}).",
     "verdictUnreachable": "no answer",
-    "verdictMs": "{{ms}} ms",
+    "verdictMs": "{{ms}} ms",
     "verdictInconclusive": "Neither source answered. Official goes first for now; both are measured again the next time the version list is fetched, after a minute."
   },
   "aboutDescription": "Version, license, source code, and local-data behavior.",
@@ -346,7 +346,7 @@
     "javaNoCredentials": "Proxy credentials are not passed to the game or installers."
   },
   "notice": {
-    "proxyConnected": "Connection successful ({{latencyMs}} ms).",
+    "proxyConnected": "Connection successful ({{latencyMs}} ms).",
     "proxyDetected_one": "Detected {{count}} local or system proxy.",
     "proxyDetected_other": "Detected {{count}} local or system proxies.",
     "proxyNoneDetected": "No active system or local proxy was detected.",
@@ -359,9 +359,9 @@
     "presetImportedHeapRemoved": "Preset imported. Its -Xms/-Xmx JVM arguments were ignored; set memory in the memory fields.",
     "backgroundUpdated": "Background updated.",
     "backgroundCleared": "Default background restored.",
-    "javaDetected_one": "Found {{count}} Java environment.",
-    "javaDetected_other": "Found {{count}} Java environments.",
-    "javaNotFound": "No Java environment found. Install one or enter its path.",
+    "javaDetected_one": "Found {{count}} Java runtime.",
+    "javaDetected_other": "Found {{count}} Java runtimes.",
+    "javaNotFound": "No Java runtime found. Install one or enter its path.",
     "assistantKeySaved": "Lumen API key saved with system encryption.",
     "assistantKeyCleared": "Saved Lumen API key cleared.",
     "launcherReset": "Launcher restored to its initial state. Your Minecraft game files were not deleted. Restart the launcher to apply the reset to sign-in and network clients.",
@@ -372,9 +372,9 @@
     "launcherImported": "Instance imported from another launcher."
   },
   "assistant": {
-    "description": "Configure Lumen with your own AI API key, or expose launcher tools over a localhost-only MCP server. Until configured, Lumen stays completely hidden everywhere else.",
+    "description": "Connect Lumen to an AI service or share launcher tools through an MCP server accessible only from this computer. Chat is available once you set up Lumen.",
     "providerTitle": "Lumen AI provider and key",
-    "providerDescription": "Requests are sent directly to your configured endpoint when you chat with Lumen or when optional proactive crash wake-up triggers.",
+    "providerDescription": "Voxelight contacts the service directly to fetch the model list automatically, test the connection on request, and send chat messages. Automatic crash analysis can also send a request if enabled.",
     "provider": "API format",
     "providers": {
       "openai": "OpenAI-compatible",
@@ -385,7 +385,7 @@
     "baseUrl": "API address",
     "baseUrlHint": "Filled in when you choose a service; usually there is nothing to change. Remote addresses must use HTTPS; services on this computer (such as Ollama or LM Studio) may use http://127.0.0.1 or http://localhost.",
     "apiKey": "Lumen API key",
-    "apiKeyPlaceholder": "Enter your own API key (optional for local loopback endpoints)",
+    "apiKeyPlaceholder": "API key (optional for loopback addresses)",
     "apiKeyHint": "Encrypted with Windows DPAPI for your Windows user and never exported in presets.",
     "apiKeyElsewhere": "The saved key is for {{endpoint}} and is not sent to any other address. Enter the key of the service above.",
     "apiKeyUnconfirmed": "This key was saved by an earlier version without the address it belongs to, so Lumen stays off. Confirm to send it only to {{endpoint}}, or clear it.",
@@ -398,12 +398,12 @@
     },
     "permissionHints": {
       "readOnly": "Inspect instances, versions, mods, worlds, logs, crash diagnostics, downloads, Java runtimes, network diagnostics, and managed servers without changing anything.",
-      "controlled": "Read-only tools run immediately. Write actions in Lumen always ask for your confirmation; external MCP clients stay read-only.",
-      "fullAccess": "Lumen runs curated launcher tools without asking. Installing mods or packs, changing loaders, starting servers, saving servers and joining servers still ask first, as do changes beyond a few per message. Authenticated local MCP clients can run all curated tools."
+      "controlled": "Read-only tools run immediately. Lumen asks before making changes. External MCP clients have read-only access.",
+      "fullAccess": "Lumen can make up to three changes per message without asking. It always asks before installing mods or packs, changing loaders, retrying failed downloads, or starting, saving, or joining servers. Authenticated local MCP clients can use all available launcher tools."
     },
     "toolSummary": "Curated toolset: {{total}} launcher tools ({{readOnly}} read-only, {{controlled}} controlled write). Arbitrary shell commands, paths outside launcher directories, and secret reads are never exposed.",
-    "proactive": "Proactively wake Lumen on game crashes",
-    "proactiveDescription": "When Lumen is configured, automatically open it with crash context if a game exits abnormally, and show contextual help shortcuts on errors.",
+    "proactive": "Open Lumen on game crashes",
+    "proactiveDescription": "After an unexpected game exit, Lumen can open and automatically send a read-only request to the selected service to help diagnose the crash.",
     "openDialog": "Open Lumen ({{shortcut}})",
     "ready": "Ready",
     "mcpTitle": "Local MCP server",
@@ -446,19 +446,19 @@
     "models": {
       "needKey": "Once the key is saved, the service's model list is fetched.",
       "loading": "Fetching the model list…",
-      "ready": "The service offers {{count}} models; open the list with the arrow in the field.",
+      "ready": "Available models: {{count}}. Select the arrow in the field to see the list.",
       "empty": "The service returned an empty model list; type the model name.",
       "failed": "No model list: {{reason}} You can still type the model name.",
       "refresh": "Refresh",
       "retry": "Retry",
-      "unavailable": "The service offers no model list; type the model name. Test connection tells whether the address works."
+      "unavailable": "This service doesn’t provide a model list. Enter the model name, then select “Test connection” to check the address."
     },
     "test": {
       "button": "Test connection",
       "running": "Testing…",
-      "hint": "Sends one tiny request to check the address, key and model.",
+      "hint": "The test requests the model list, then sends a short message to check the connection.",
       "ok": "Connected",
-      "okDetail": "{{model}} can use tools; the reply took {{ms}} ms.",
+      "okDetail": "{{model}} responded in {{ms}} ms.",
       "notListed": "The model is not in the service's list, but the request worked."
     },
     "vendorGroups": {
@@ -469,8 +469,8 @@
     },
     "billing": "Billing",
     "billingUsage": "Pay as you go",
-    "billingPlanHint": "{{plan}} uses its own address and draws on the plan's quota. Some services issue a separate key for the plan; use the one from the plan's page.",
-    "billingUsageHint": "The pay-as-you-go address is billed by use and never draws on a plan.",
+    "billingPlanHint": "Requests to the dedicated {{plan}} address count toward your plan’s quota. If your provider issues a separate key, use the one on the plan page.",
+    "billingUsageHint": "Requests to this address are billed by usage and don’t count toward your plan’s quota.",
     "vendorWithPlan": "{{host}}, also {{plan}}"
   },
   "errors": {
@@ -490,12 +490,12 @@
       "saveEndpointFirst": "Save the proxy address before changing credentials."
     },
     "config": {
-      "backgroundInvalid": "Choose a valid PNG, JPEG, or WebP background no larger than 12 MB.",
+      "backgroundInvalid": "Choose a valid PNG, JPEG, or WebP background no larger than 12 MiB.",
       "presetInvalid": "Choose a valid preset exported by this launcher.",
       "busy": "Wait for the current installation or launch preparation to finish before changing settings.",
       "gameDirectory": "The game directory must be an absolute path.",
       "memoryMode": "Choose automatic or manual memory.",
-      "minMemoryRange": "Initial memory must be between 256 and 65536 MB.",
+      "minMemoryRange": "Initial memory must be between 256 and 65536 MB.",
       "minMemoryAboveMax": "Initial memory cannot exceed maximum memory. Lower the initial memory or raise the maximum.",
       "heapArguments": "Set memory with the memory fields and remove -Xms, -Xmx or -XX:…HeapSize from the custom JVM arguments.",
       "invalid": "Some settings are invalid. Review the highlighted values and try again."
@@ -562,7 +562,7 @@
       "timedOut": "The update check timed out. Try again or choose another update source.",
       "downloading": "Downloading installer… {{percent}}%",
       "preparing": "Installer verified. Preparing update…",
-      "cancelled": "Update cancelled.",
+      "cancelled": "Update canceled.",
       "downloadFailed": "The installer could not be downloaded or verified. Try again or download it from the release page.",
       "installFailed": "The download finished, but installation could not start. Try again or download it from the release page."
     }

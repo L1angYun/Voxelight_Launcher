@@ -1,15 +1,15 @@
 {
   "title": "Multiplayer",
-  "subtitle": "Join servers or manage a local server process.",
+  "subtitle": "Join servers or manage a local server.",
   "views": "Multiplayer views",
   "tab": {
     "servers": "Servers",
     "managed": "Managed servers",
     "network": "Network check"
   },
-  "environment": "Game environment",
+  "environment": "Instance",
   "chooseEnvironment": "Choose an instance",
-  "noEnvironment": "Choose a game environment to see servers and LAN worlds.",
+  "noEnvironment": "Choose an instance to see servers and LAN worlds.",
   "refresh": "Refresh",
   "addServer": "Add server",
   "addTitle": "Add a server",
@@ -32,7 +32,7 @@
   "join": "Join",
   "joinWorldNamed": "Join {{name}}",
   "players": "{{online}} / {{max}} players",
-  "latency": "{{value}} ms",
+  "latency": "{{value}} ms",
   "radarTitle": "Latency overview",
   "radarIdleHint": "Check status on a server to probe latency",
   "nodeOffline": "Offline",
@@ -47,7 +47,7 @@
     "description": "Save a server address to see who is online and join in one click."
   },
   "lanTitle": "LAN worlds",
-  "discoverLan": "Discover LAN",
+  "discoverLan": "Search LAN",
   "lanHint": "Ask a friend to open a world to LAN, then search this network.",
   "lanEmpty": "No LAN worlds found on this network.",
   "managedList": "Managed server list",
@@ -75,7 +75,7 @@
   "importArgsFileLabel": "Start via arguments file: {{path}}",
   "importVersion": "Minecraft version",
   "importVersionHint": "Used to choose Java.",
-  "importFolderHint": "Folder imports include Spigot, Paper, Purpur, Fabric server and Forge run.bat servers.",
+  "importFolderHint": "You can import server folders for Spigot, Paper, Purpur, or Fabric, as well as Forge and NeoForge folders containing win_args.txt.",
   "importEulaNote": "The Minecraft EULA still applies. Accept it in the server panel before starting.",
   "importWarning": "Voxelight can't verify third-party server files. You are responsible for where they come from.",
   "importUnsupported": {
@@ -125,8 +125,8 @@
   "playerActions": {
     "whitelist add": "Add to whitelist",
     "whitelist remove": "Remove from whitelist",
-    "op": "Grant operator",
-    "deop": "Remove operator",
+    "op": "Grant OP",
+    "deop": "Revoke OP",
     "ban": "Ban player",
     "pardon": "Pardon player"
   },
@@ -161,7 +161,7 @@
     "hard": "Hard"
   },
   "notice": {
-    "serverSaved": "Server saved to the game list.",
+    "serverSaved": "Server saved to the in-game server list.",
     "serverRemoved": "Server removed. The previous list was backed up.",
     "serverCreated": "Server installed. Review and accept the EULA before starting.",
     "serverImported": "Server imported. Review and accept the EULA before starting.",
@@ -176,7 +176,7 @@
     "runCheck": "Run network check",
     "rerunCheck": "Run again",
     "emptyTitle": "Ready to check your network",
-    "emptyDescription": "Run a check to detect your public IPv4 and IPv6 addresses, NAT mapping type, and practical advice for direct connections.",
+    "emptyDescription": "Check your public IPv4 and IPv6 addresses and NAT mapping type, and get tips for direct connections.",
     "privacyNote": "Only queries public STUN servers (stun.cloudflare.com, stun.miwifi.com, stun.l.google.com, stun1.l.google.com) when you start a check. Results stay on this PC.",
     "ipv4Title": "IPv4",
     "ipv6Title": "IPv6",
@@ -186,7 +186,7 @@
     "reachabilityTitle": "Reachability",
     "natTypeLabel": "NAT type",
     "stunLabel": "STUN",
-    "mirrorLabel": "Mirror",
+    "mirrorLabel": "IP match",
     "proxyLabel": "Proxy",
     "stunReplies": "{{count}} of {{total}} STUN hosts answered",
     "stunNone": "No STUN host answered",
@@ -271,13 +271,13 @@
       "importNotJar": "This file is not a valid JAR.",
       "importOwnData": "This is the launcher's own data folder or a folder inside it. Choose the server's own folder.",
       "importLinks": "The server folder contains links, junctions or special files, so it cannot be imported.",
-      "importTooLarge": "This server is larger than the launcher can import: more than 100,000 files, 32 GiB or 64 folder levels, or a JAR over 2 GiB.",
+      "importTooLarge": "This server is larger than the launcher can import: more than 100,000 files, 32 GiB or 64 folder levels, or a JAR over 2 GiB.",
       "importChanged": "Some of the server's files changed or could not be read while they were copied. If it is running, stop it, then import again.",
       "importedJarMissing": "The imported server's JAR is missing from its folder. Import the server again.",
       "importedArgsMissing": "The imported server's win_args.txt arguments file is missing from its folder. Import the server again.",
       "importedRecordInvalid": "This imported server's record is damaged. Import the server again.",
       "importNeedsFolder": "This JAR cannot start on its own: it needs the libraries and server files of the folder it was installed in. Import that folder instead.",
-      "importPropertiesText": "The server's server.properties is not UTF-8 text, is over 1 MiB or cannot be read. Save it as UTF-8, then import again.",
+      "importPropertiesText": "The server's server.properties is not UTF-8 text, is over 1 MiB or cannot be read. Save it as UTF-8, then import again.",
       "importJarName": "The launcher cannot run a JAR with this name: it must end in .jar, must not start with @ or -, and must not be a name Windows reserves. Rename it, then import again."
     }
   }

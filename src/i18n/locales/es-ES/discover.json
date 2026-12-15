@@ -5,11 +5,11 @@
   "searchPlaceholder": "Buscar mods, paquetes de recursos, shaders o modpacks…",
   "source": "Fuente",
   "sourceMissing": "Añade una clave de API de CurseForge en Ajustes para buscar en CurseForge.",
-  "vanillaNotice": "No hay cargador de mods. Los mods necesitan Fabric, Forge o NeoForge.",
+  "vanillaNotice": "Falta un cargador de mods como Fabric, Forge, NeoForge o Quilt.",
   "vanillaEmpty": {
     "title": "Esta instancia no tiene cargador de mods",
-    "description": "Los mods necesitan Fabric, Forge o NeoForge. Explora todos los mods o elige una instancia con cargador.",
-    "descriptionBound": "Los mods necesitan Fabric, Forge o NeoForge. Una instancia vanilla admite paquetes de recursos.",
+    "description": "Los mods necesitan un cargador como Fabric, Forge, NeoForge o Quilt. Explora todos los mods o elige una instancia con cargador.",
+    "descriptionBound": "Los mods necesitan un cargador como Fabric, Forge, NeoForge o Quilt. Una instancia vanilla admite paquetes de recursos.",
     "browseAll": "Ver todos los mods"
   },
   "openSettings": "Abrir ajustes",
@@ -26,7 +26,7 @@
   },
   "installTo": "Instalar en",
   "chooseWhenInstalling": "Elegir al instalar",
-  "matchInstance": "Igualar a esta instancia",
+  "matchInstance": "Filtrar por instancia",
   "anyVersion": "Cualquier versión del juego",
   "anyLoader": "Cualquier cargador",
   "clearFilters": "Quitar filtros",
@@ -82,7 +82,7 @@
   "loadMoreVersions": "Cargar más versiones",
   "fits": {
     "label": "Compatible con {{name}}",
-    "more": ", y {{count}} más",
+    "more": " y {{count}} más",
     "onlyMine": "Solo versiones para mis instancias",
     "empty": "Ninguna versión es compatible con tus instancias."
   },
@@ -107,7 +107,7 @@
     "newInstance": "Nueva instancia",
     "title": "Elegir ubicación de instalación para {{title}}",
     "compatible": "Ubicaciones compatibles",
-    "compatibleCount": "{{compatible}} de {{total}} compatibles",
+    "compatibleCount": "Compatibles: {{compatible}} de {{total}}",
     "incompatible": "Incompatibles ({{count}})",
     "installInto": "Instalar en {{name}}",
     "createAndInstall": "Crear e instalar",
@@ -117,7 +117,7 @@
     "recommended": "Recomendada",
     "summary": "Instala {{loader}} {{loaderVersion}} y Minecraft {{gameVersion}}, y después {{title}} y sus dependencias obligatorias.",
     "noLoaderVersions": "No hay versiones del cargador para esta versión del juego. Elige otra versión.",
-    "shaderWarning": "Los shaders necesitan un cargador de renderizado compatible como Iris u OptiFine. Instálalo por separado; Iris no se instalará automáticamente.",
+    "shaderWarning": "Para usar shaders necesitas un mod compatible como Iris u OptiFine. Instálalo por separado. Iris no se instala automáticamente.",
     "creating": "Creando la instancia e instalando el recurso…",
     "downloads": "Ver en Descargas",
     "cancel": "Cancelar la instalación",
@@ -143,10 +143,10 @@
       "metadataMissing": "La información de la versión no está disponible"
     },
     "unsupported": {
-      "datapack": "Los paquetes de datos van en la carpeta datapacks de un mundo y aún no son compatibles",
+      "datapack": "No se pueden instalar paquetes de datos desde «Explorar». Impórtalos desde «Mundos» en la instancia.",
       "noSupportedLoader": "Este proyecto no tiene versiones para Fabric, NeoForge, Forge ni Quilt",
       "noVersions": "No hay versiones descargables",
-      "noPinnedCreationLoader": "Este archivo no admite un cargador disponible para instancias nuevas.",
+      "noPinnedCreationLoader": "Este archivo no es compatible con ninguno de los cargadores disponibles para crear instancias.",
       "noReleaseVersions": "Este proyecto no tiene una versión de juego estable que se pueda instalar.",
       "manifestUnavailable": "El manifiesto de versiones del juego no está disponible temporalmente, así que no se puede sugerir una instancia nueva."
     }

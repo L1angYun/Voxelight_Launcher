@@ -39,7 +39,7 @@ afterEach(() => {
 
 describe("home animation selector", () => {
   it.each([
-    ["zh-CN", "动画模式", "站立", "行走", "奔跑"],
+    ["zh-CN", "动画模式", "待机", "步行", "奔跑"],
     ["en-US", "Animation mode", "Idle", "Walk", "Run"],
   ])("shows every translated pose at once and picks one with a click in %s", async (locale, label, idle, walk, run) => {
     await render(locale);

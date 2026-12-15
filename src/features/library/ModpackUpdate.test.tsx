@@ -72,7 +72,7 @@ describe("modpack card", () => {
     await act(async () => { await Promise.resolve(); });
     expect(container.querySelector(".vx-modpack__hint")?.textContent).toBe("Check whether a modpack manages this instance.");
     expect(container.querySelector(".vx-card")).toBeNull();
-    expect(buttons().some((button) => button.textContent === "Check updates")).toBe(true);
+    expect(buttons().some((button) => button.textContent === "Check for updates")).toBe(true);
   });
 
   it("collapses an unmanaged instance to one line after the automatic check", async () => {
@@ -84,7 +84,7 @@ describe("modpack card", () => {
     expect(line.getAttribute("title")).toContain("no online modpack lock file");
     expect(container.querySelector(".vx-card")).toBeNull();
     expect(container.querySelector("h2")).toBeNull();
-    expect(buttons().some((button) => button.textContent === "Check updates")).toBe(false);
+    expect(buttons().some((button) => button.textContent === "Check for updates")).toBe(false);
   });
 
   it("puts a managed lock on one card with its version and update count", async () => {
@@ -102,7 +102,7 @@ describe("modpack card", () => {
     expect(card.textContent).toContain("1 update");
     expect(card.querySelectorAll("h2")).toHaveLength(0);
     expect(container.querySelector(".vx-modpack h2")?.textContent).toBe("Modpack update");
-    expect(buttons().some((button) => button.textContent === "Check updates")).toBe(true);
+    expect(buttons().some((button) => button.textContent === "Check for updates")).toBe(true);
   });
 
   it("keeps a failed check inside a Notice and retries from it", async () => {

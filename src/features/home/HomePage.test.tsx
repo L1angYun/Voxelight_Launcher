@@ -372,7 +372,7 @@ describe("HomePage stage", () => {
     expect(container.querySelector(".vx-home__identity .vx-home__meta")).toBeNull();
     expect(pickerButton().textContent).toContain("1.21.1 Fabric");
     expect(accountButton().textContent).toContain("CyanFixture");
-    expect(accountButton().textContent).toContain("正版");
+    expect(accountButton().textContent).toContain("Microsoft");
   });
 
   it("opens the shared InstanceSwitcher upward and keeps a compact one-line picker", async () => {

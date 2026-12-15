@@ -4,7 +4,7 @@
     "setupName": "Voxelight セットアップ",
     "wordmark": "VOXELIGHT",
     "stepCount": "ステップ {{current}} / {{total}}",
-    "stepAnnouncement": "ステップ {{current}} / {{total}}: {{title}}"
+    "stepAnnouncement": "ステップ {{current}} / {{total}}：{{title}}"
   },
   "chrome": {
     "windowControls": "ウィンドウ操作",
@@ -31,7 +31,7 @@
   "welcome": {
     "title": "Voxelight Launcher をインストール",
     "version": "バージョン {{version}}",
-    "summary": "Windows 向けのオープンソース Minecraft: Java Edition ランチャーです。インスタンス、MOD ローダー、ワールド、ダウンロードを落ち着いた画面でまとめて管理できます。",
+    "summary": "Windows 向けのオープンソース Minecraft: Java Edition ランチャーです。独立したインスタンス、MODローダー、ワールド、ダウンロードをまとめて管理できます。",
     "perUserNote": "現在の Windows ユーザー専用にインストールされます。管理者権限は不要で、Minecraft のゲームデータとは分離して保存されます。",
     "licenseLead": "GNU GPL-3.0-only ライセンスで配布されています。インストールにあたって同意操作は不要です。",
     "updateNotice": "既存のバージョン {{installed}} が見つかりました。{{target}} へ更新します。",
@@ -40,7 +40,7 @@
   },
   "location": {
     "title": "インストール先",
-    "description": "Voxelight Launcher を配置するユーザーフォルダーを選択してください。既存のゲームデータやセーブは変更されません。",
+    "description": "Voxelight Launcher を配置するユーザーフォルダーを選択してください。既存のゲームデータや保存済みのワールドは変更されません。",
     "fieldLabel": "インストール先フォルダー",
     "placeholder": "ローカルドライブ上のフォルダーを選択",
     "spaceSummary": "必要容量 約 {{required}}、このドライブの空き容量 {{available}}",
@@ -60,7 +60,7 @@
     "empty": "インストール先フォルダーを入力してください。",
     "invalidChars": "Windows で使用できない文字または予約名が含まれています。",
     "notAbsolute": "C:\\Users\\User\\AppData\\Local\\Voxelight Launcher のようなローカルドライブの絶対パスを指定してください。",
-    "driveRoot": "ドライブのルート直下ではなくサブフォルダーを指定してください。",
+    "driveRoot": "ドライブのルートではなく、サブフォルダーを指定してください。",
     "protectedLocation": "Windows や Program Files 以外のユーザーフォルダーを選択してください。",
     "sharedLocation": "自分のアカウント専用のフォルダーを選択してください。ProgramData、パブリック フォルダー、ドライブのルートなどの共有場所は使用できません。",
     "reparsePoint": "シンボリックリンクまたはジャンクションを含むパスは使用できません。",
@@ -79,10 +79,10 @@
     "launchHint": "セットアップが完了すると自動的に Voxelight Launcher を起動します。",
     "launchElevatedHint": "セットアップは管理者として実行されているため、通常のユーザー権限で Voxelight を起動できません。インストール後はスタート メニューから Voxelight を開いてください。",
     "summaryLabel": "概要",
-    "summaryTarget": "フォルダー: {{path}}",
-    "summaryActionInstall": "処理: {{version}} の新規インストール",
-    "summaryActionUpdate": "処理: {{from}} から {{to}} への更新",
-    "summaryActionReinstall": "処理: {{version}} の再インストール"
+    "summaryTarget": "フォルダー：{{path}}",
+    "summaryActionInstall": "処理：{{version}} の新規インストール",
+    "summaryActionUpdate": "処理：{{from}} から {{to}} への更新",
+    "summaryActionReinstall": "処理：{{version}} の再インストール"
   },
   "installing": {
     "title": "Voxelight をインストールしています",
@@ -104,20 +104,20 @@
   "done": {
     "title": "Voxelight の準備ができました",
     "description": "Voxelight Launcher {{version}} のインストールが完了しました。",
-    "installedAt": "インストール先: {{path}}",
+    "installedAt": "インストール先：{{path}}",
     "launchingNote": "Voxelight Launcher を起動しています。",
-    "launchFailed": "自動で起動できませんでした。下の起動ボタンを押すかスタートメニューから開いてください。",
+    "launchFailed": "自動で起動できませんでした。「Voxelight を起動」を選ぶか、スタートメニューから開いてください。",
     "launchBlockedElevated": "セットアップは管理者として実行されています。通常のユーザー権限で Voxelight を起動するには、セットアップを閉じてからスタート メニューで Voxelight Launcher を開いてください。"
   },
   "error": {
     "title": "インストールを完了できませんでした",
     "summary": "システム全体への変更は行われていません。理由を確認して詳細をコピーするか、もう一度お試しください。",
     "detailsLabel": "技術的な詳細",
-    "detailVersion": "バージョン: {{value}}",
-    "detailTarget": "フォルダー: {{value}}",
-    "detailPhase": "フェーズ: {{value}}",
-    "detailExitCode": "終了コード: {{value}}",
-    "detailCode": "コード: {{value}}",
+    "detailVersion": "バージョン：{{value}}",
+    "detailTarget": "フォルダー：{{value}}",
+    "detailPhase": "フェーズ：{{value}}",
+    "detailExitCode": "終了コード：{{value}}",
+    "detailCode": "コード：{{value}}",
     "detailNone": "なし",
     "reasons": {
       "nsisExit1": "インストールが完了前にキャンセルまたは中断されました（終了コード 1）。起動中の Voxelight Launcher があれば閉じて再試行してください。",
@@ -134,7 +134,7 @@
       "verifyFailed": "インストーラーは終了しましたが、インストール先に voxelight-launcher.exe が見つかりませんでした。",
       "downgradeBlocked": "より新しいバージョンの Voxelight Launcher がすでにインストールされているため、ダウングレードを中止しました。",
       "alreadyInstalling": "別のインストール処理がすでに進行中です。",
-      "launcherRunning": "Voxelight Launcher がまだ実行中です。Voxelight を閉じてから [再試行] を選んでください。"
+      "launcherRunning": "Voxelight Launcher がまだ起動しています。Voxelight を閉じてから「再試行」を選んでください。"
     }
   },
   "license": {

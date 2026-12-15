@@ -164,7 +164,7 @@ describe("instance content workspace", () => {
     const base = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => name === "check_resource_updates" ? waiting : base(name, args));
     await render();
-    const check = (await openMenu()).find((item) => item.textContent?.includes("Check updates"))!;
+    const check = (await openMenu()).find((item) => item.textContent?.includes("Check for updates"))!;
     await act(async () => check.click());
     expect(container.querySelector(".vx-content-updates [role=status]")?.textContent).toBe("Checking for updates…");
     expect(container.querySelector(".vx-content-skeleton__text")?.textContent).toBe("Checking for updates…");
@@ -241,7 +241,7 @@ describe("instance content workspace", () => {
     Object.defineProperty(add, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 120, 38) });
     await act(async () => add.click());
     const check = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")]
-      .find((item) => item.textContent?.includes("Check updates"))!;
+      .find((item) => item.textContent?.includes("Check for updates"))!;
     await act(async () => { check.click(); await Promise.resolve(); await Promise.resolve(); });
     expect(calls("check_resource_updates").length).toBe(3);
     const updateAll = buttons().find((button) => button.textContent?.startsWith("Update all"))!;
@@ -264,7 +264,7 @@ describe("instance content workspace", () => {
       };
     });
     await render("en-US", "fixture", "vanilla");
-    await choose("Check updates");
+    await choose("Check for updates");
     expect(buttons().find((button) => button.textContent?.startsWith("Update all"))?.textContent).toBe("Update all (2)");
   });
 
@@ -306,7 +306,7 @@ describe("instance content workspace", () => {
     offerUpdates();
     await render();
     await selectAll();
-    await choose("Check updates");
+    await choose("Check for updates");
     await choose("Files");
     await click("Delete");
     const alert = container.querySelector('[role="alert"]')!;
@@ -385,7 +385,7 @@ describe("instance content workspace", () => {
     offerUpdates();
     await render();
     await selectAll();
-    await choose("Check updates");
+    await choose("Check for updates");
     await choose("Files");
     if (mode === "single") await act(async () => container.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
     else await click("Disable");
@@ -400,7 +400,7 @@ describe("instance content workspace", () => {
     commandMock.mockImplementation(async () => { await scan; return []; });
     await render();
     const menu = await openMenu();
-    expect(menu.filter((item) => ["Check updates", "Update history", "Import resources"].includes(item.textContent!))
+    expect(menu.filter((item) => ["Check for updates", "Update history", "Import resources"].includes(item.textContent!))
       .map((item) => item.disabled)).toEqual([true, true, true]);
     await act(async () => finish());
   });
@@ -419,7 +419,7 @@ describe("instance content workspace", () => {
     await render();
     await choose("Update history");
     await render("en-US", "different");
-    await choose("Check updates");
+    await choose("Check for updates");
     await act(async () => finishHistory());
     await act(async () => { drop.handle?.({ mods: ["a.jar"], zips: [], modpacks: [], skins: [], unsupported: 0 }); });
     expect(calls("import_local_resources")).toHaveLength(0);
@@ -447,9 +447,9 @@ describe("instance content workspace", () => {
     });
     await render();
     await choose("Update history");
-    await click("Recover interrupted transaction");
+    await click("Recover interrupted change");
     expect(container.textContent).toContain("history.jar");
-    expect(buttons().some((button) => button.textContent === "Recover interrupted transaction")).toBe(false);
+    expect(buttons().some((button) => button.textContent === "Recover interrupted change")).toBe(false);
     if (failScan) {
       expect(container.textContent).toContain("The resource directory cannot be read");
       filesUnavailable = false;
@@ -486,7 +486,7 @@ describe("instance content workspace", () => {
       Object.defineProperty(add, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 120, 38) });
       await act(async () => add.click());
       const check = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")]
-        .find((item) => item.textContent?.includes("Check updates"))!;
+        .find((item) => item.textContent?.includes("Check for updates"))!;
       await act(async () => { check.click(); await Promise.resolve(); await Promise.resolve(); });
       await act(async () => {
         buttons().find((button) => button.textContent?.startsWith("Update all"))!.click();

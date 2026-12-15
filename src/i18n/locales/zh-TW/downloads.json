@@ -11,7 +11,7 @@
     "kind": {
       "install": "遊戲安裝",
       "resource": "內容下載",
-      "modpack": "整合包安裝",
+      "modpack": "模組包安裝",
       "java": "Java 執行環境",
       "server": "伺服器安裝",
       "unknown": "下載任務",
@@ -20,9 +20,9 @@
       "clone": "複製實例",
       "backup": "實例備份",
       "restore": "還原備份",
-      "modpack-update": "整合包更新",
-      "modpack-update-plan": "整合包更新計畫",
-      "export": "匯出整合包",
+      "modpack-update": "模組包更新",
+      "modpack-update-plan": "模組包更新計畫",
+      "export": "匯出模組包",
       "world-backup": "世界備份",
       "world-import": "匯入世界",
       "local-resource-import": "匯入本機內容",
@@ -36,7 +36,7 @@
       "launcher-import": "從其他啟動器匯入"
     },
     "stage": {
-      "queued": "等待佇列",
+      "queued": "正在排隊",
       "download": "正在下載檔案",
       "verify": "正在驗證檔案",
       "install": "正在安裝檔案",
@@ -80,15 +80,15 @@
     "sizePending": "等待大小資訊",
     "percent": "{{percent}}%",
     "rate": "{{rate}}/秒",
-    "leftSeconds": "剩餘 {{seconds}} 秒",
-    "leftMinutes": "剩餘 {{minutes}} 分鐘",
+    "leftSeconds": "剩餘 {{seconds}} 秒",
+    "leftMinutes": "剩餘 {{minutes}} 分鐘",
     "unknownShort": "總量未知"
   },
   "empty": {
     "title": "目前沒有下載任務",
     "description": "從探索或遊戲庫安裝的內容會顯示在這裡。",
     "activeTitle": "目前沒有進行中的任務",
-    "activeDescription": "排隊中的下載會在這裡顯示實際位元組進度。",
+    "activeDescription": "這裡會列出排隊中的下載，並顯示已下載的資料量。",
     "historyTitle": "尚無任務歷史",
     "historyDescription": "已完成與可復原的任務會保留在這裡。",
     "filteredTitle": "沒有符合條件的任務",
@@ -97,16 +97,16 @@
     "installGame": "安裝遊戲版本"
   },
   "errors": {
-    "taskFailed": "任務未能完成。可重試時會顯示復原操作，也可以回到對應來源重新執行。",
+    "taskFailed": "任務未完成。若可重試，請選擇「重試」，或回到原頁面重新執行。",
     "download": {
       "notFound": "任務已不存在，請重新整理後重試。",
-      "retryUnsupported": "請回到對應資源、整合包或備份頁面重新執行，已驗證的檔案會重複使用。",
+      "retryUnsupported": "請回到對應資源、模組包或備份頁面重新執行，已驗證的檔案會重複使用。",
       "active": "任務仍在執行或排隊中。",
       "busy": "仍有任務正在下載或排隊，請等待完成後再清除。",
       "alreadyRetried": "此任務已經重試過，請在新的任務上操作。"
     }
   },
-  "summary": "{{active}} 個進行中，{{count}} 項需要處理",
+  "summary": "{{active}} 項進行中，{{count}} 項需要處理",
   "pauseAll": "全部暫停",
   "attention": "需要處理",
   "attentionCount": "{{count}} 項需要處理",

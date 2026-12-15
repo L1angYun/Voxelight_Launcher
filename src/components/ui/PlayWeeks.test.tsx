@@ -45,7 +45,7 @@ const playDays: Record<string, number> = {
   [dayKey(-1)]: 999,
 };
 
-const summary = "Played 3 h 45 min in the last 8 weeks";
+const summary = "Played 3 h 45 min in the last 8 weeks";
 
 let i18n: ReturnType<typeof createLauncherI18n>;
 let root: Root;
@@ -111,7 +111,7 @@ describe("PlayWeeks", () => {
 
   it("reads out each week where the total already stands beside it", async () => {
     await render({ playDays, now: NOW, byWeek: true });
-    expect(chart()!.getAttribute("aria-label")).toBe("By week, oldest first: 1 min, 0 min, 0 min, 15 min, 0 min, 30 min, 1 h 0 min, 2 h 0 min");
+    expect(chart()!.getAttribute("aria-label")).toBe("By week, oldest first: 1 min, 0 min, 0 min, 15 min, 0 min, 30 min, 1 h 0 min, 2 h 0 min");
   });
 
   it("measures every week against the busiest one and keeps a short week visible", () => {

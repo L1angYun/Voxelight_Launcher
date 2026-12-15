@@ -1,15 +1,15 @@
 {
   "title": "探索",
-  "subtitle": "インスタンスに合うMOD、MODパック、シェーダー、リソースパックを探します。",
+  "subtitle": "インスタンスに合う MOD、MODパック、シェーダー、リソースパックを探します。",
   "search": "リソースを検索",
   "searchPlaceholder": "MOD、リソースパック、シェーダー、MODパックを検索…",
-  "source": "ソース",
+  "source": "配信元",
   "sourceMissing": "設定で CurseForge API キーを追加すると CurseForge を検索できます。",
-  "vanillaNotice": "MODローダーがありません。MODには Fabric、Forge、NeoForge が必要です。",
+  "vanillaNotice": "MODローダーがありません。Fabric、Forge、NeoForge、Quilt などが必要です。",
   "vanillaEmpty": {
     "title": "このインスタンスには MODローダーがありません",
-    "description": "MODには Fabric、Forge、NeoForge が必要です。すべての MOD を見るか、ローダーのあるインスタンスを選んでください。",
-    "descriptionBound": "MODには Fabric、Forge、NeoForge が必要です。バニラのインスタンスにはリソースパックを入れられます。",
+    "description": "MOD には Fabric、Forge、NeoForge、Quilt などの対応ローダーが必要です。すべての MOD を見るか、ローダーのあるインスタンスを選んでください。",
+    "descriptionBound": "MOD には Fabric、Forge、NeoForge、Quilt などの対応ローダーが必要です。バニラのインスタンスにはリソースパックを入れられます。",
     "browseAll": "すべての MOD を見る"
   },
   "openSettings": "設定を開く",
@@ -41,12 +41,12 @@
   "newInstanceNamed": "{{name}} の新しいインスタンスを作成",
   "add": "追加",
   "added": "追加済み",
-  "addNamed": "{{name}} を{{target}}に追加",
+  "addNamed": "{{name}} を {{target}} に追加",
   "installing": "インストール中…",
   "installWaiting": "別のプロジェクトをインストール中です。完了後にインストールできます。",
   "noVersionFor": "{{version}} 版はありません",
   "installVersion": "バージョン {{version}} をインストール",
-  "installVersionNotice": "別バージョンをインストールすると既存バージョンが置き換わる場合があります。必須の依存関係は別途解決されます。",
+  "installVersionNotice": "別バージョンをインストールすると既存バージョンが置き換わる場合があります。前提リソースは別途解決されます。",
   "noResults": "リソースが見つかりませんでした",
   "noResultsDescription": "別のキーワードやコンテンツの種類をお試しください。",
   "noResultsUnmatch": "すべてのバージョンとローダーを表示",
@@ -57,12 +57,12 @@
   "versions": "互換バージョン",
   "noVersions": "現在のインスタンスに対応するバージョンがありません",
   "showMore": "さらに表示",
-  "showLess": "閉じる",
+  "showLess": "折りたたむ",
   "sortLabel": "並び替え",
   "sort": {
     "relevance": "関連度順",
     "downloads": "ダウンロード数順",
-    "follows": "フォロー数順",
+    "follows": "フォロワー数順",
     "newest": "新着順",
     "updated": "更新日順",
     "featured": "おすすめ順",
@@ -81,15 +81,15 @@
   "loadMore": "さらに {{count}} 件表示",
   "loadMoreVersions": "さらにバージョンを読み込む",
   "fits": {
-    "label": "{{name}}に適合",
+    "label": "{{name}} に対応",
     "more": "、他 {{count}} 件",
     "onlyMine": "自分のインスタンスに合うバージョンのみ表示",
-    "empty": "お使いのインスタンスに適合するバージョンはありません。"
+    "empty": "お使いのインスタンスに対応するバージョンはありません。"
   },
   "needs": "{{loader}} が必要",
   "needsLoader": "MODローダーが必要",
   "dependencies": "依存関係",
-  "noDependencies": "このプロジェクトには依存関係がありません",
+  "noDependencies": "依存関係の記載はありません",
   "dependency": {
     "required": "必須",
     "optional": "任意",
@@ -100,22 +100,22 @@
   },
   "external": "プロジェクトページを開く",
   "installCount": "{{count}} 個のプロジェクトをインストール",
-  "alsoDeps": "必須の依存関係 {{count}} 個もインストールします",
+  "alsoDeps": "前提リソース {{count}} 個もインストールします",
   "installTarget": {
     "newInstance": "新しいインスタンス",
     "title": "{{title}} のインストール先を選択",
     "compatible": "互換性のあるインストール先",
-    "compatibleCount": "{{total}} 件中 {{compatible}} 件が互換",
-    "incompatible": "非互換 ({{count}})",
+    "compatibleCount": "{{total}} 件中 {{compatible}} 件が対応",
+    "incompatible": "非互換（{{count}}）",
     "installInto": "{{name}} にインストール",
     "createAndInstall": "作成してインストール",
     "gameVersion": "ゲームバージョン",
     "loaderVersion": "ローダーバージョン",
     "name": "インスタンス名",
     "recommended": "推奨",
-    "summary": "{{loader}} {{loaderVersion}} と Minecraft {{gameVersion}} をインストールし、{{title}} と必須の依存関係をインストールします。",
+    "summary": "{{loader}} {{loaderVersion}} と Minecraft {{gameVersion}} をインストールし、{{title}} と前提リソースをインストールします。",
     "noLoaderVersions": "このゲームバージョンにインストールできるローダーがありません。別のゲームバージョンを選択してください。",
-    "shaderWarning": "シェーダーには Iris や OptiFine などの互換レンダリングローダーが必要です。別途インストールしてください。Iris は自動ではインストールされません。",
+    "shaderWarning": "シェーダーを使うには、Iris や OptiFine などの対応 MOD を別途インストールしてください。Iris は自動ではインストールされません。",
     "creating": "インスタンスを作成してリソースをインストールしています…",
     "downloads": "ダウンロードで見る",
     "cancel": "インストールをキャンセル",
@@ -134,14 +134,14 @@
       "folderTarget": "手動でダウンロードしてから、「{{name}}」の {{folder}} フォルダーに入れてください。"
     },
     "reason": {
-      "vanilla": "バニラではMODを読み込めません",
+      "vanilla": "バニラでは MOD を読み込めません",
       "loaderMismatch": "ローダーが非互換です",
       "gameVersionMismatch": "ゲームバージョンが非互換です",
       "running": "インスタンスが実行中です",
       "metadataMissing": "バージョン情報を取得できません"
     },
     "unsupported": {
-      "datapack": "データパックはワールドの datapacks フォルダーに置くため、まだ対応していません",
+      "datapack": "「探索」からはインストールできません。インスタンスの「ワールド」からデータパックをインポートしてください。",
       "noSupportedLoader": "このプロジェクトには Fabric、NeoForge、Forge、Quilt のバージョンがありません",
       "noVersions": "ダウンロードできるバージョンがありません",
       "noPinnedCreationLoader": "このファイルは新しいインスタンスで使用できるローダーに対応していません。",
@@ -151,20 +151,20 @@
   },
   "notice": {
     "resourceInstalled": "リソースをインストールしました。",
-    "resourceInstalledWithDependencies": "リソースをインストールしました（必須の依存関係 {{count}} 件を確認、{{changed}} 件を追加または更新）。",
-    "resourceAlreadyInstalled": "このリソースと必須の依存関係はすでに選択中のバージョンです。",
+    "resourceInstalledWithDependencies": "リソースをインストールしました（前提リソース {{count}} 件を確認、{{changed}} 件を追加または更新）。",
+    "resourceAlreadyInstalled": "このリソースと前提リソースはすでに選択中のバージョンです。",
     "instanceInstalled": "インスタンスをインストールしました。",
     "resourceInstalledNew": "新しいインスタンスにリソースをインストールしました。",
-    "resourceInstalledNewWithDependencies": "新しいインスタンスにリソースをインストールしました（必須の依存関係 {{count}} 件を確認、{{changed}} 件を追加または更新）。"
+    "resourceInstalledNewWithDependencies": "新しいインスタンスにリソースをインストールしました（前提リソース {{count}} 件を確認、{{changed}} 件を追加または更新）。"
   },
   "importCurseforgeZip": "代わりに CurseForge ZIP をインポート",
   "curseforgeZipRequired": "CurseForge MODパックの ZIP ファイルを選択してください。",
   "versionDirectoryTarget": "選択中のバージョン（{{version}}）",
   "modpackDestination": {
     "title": "新しいインスタンスとしてインストール",
-    "note": "MODパックにはゲームバージョン、ローダー、MODが含まれるため、既存のインスタンスにはインストールされません。インストール時にゲームフォルダーを選択できます。"
+    "note": "MODパックにはゲームバージョン、ローダー、MOD が含まれるため、既存のインスタンスにはインストールされません。インストール時にゲームフォルダーを選択できます。"
   },
-  "browsingFor": "{{name}} のコンテンツを閲覧中",
+  "browsingFor": "{{name}} 向けのコンテンツを閲覧中",
   "backTo": "{{name}} に戻る",
   "locked": "フィルターはこのインスタンスに固定されています。"
 }

@@ -51,7 +51,7 @@ describe("backend reason codes", () => {
   it("read as one sentence in English", async () => {
     const t = await launcherT("en-US");
     expect(errorText("instance.recycleUnavailable", t, { reason: "pathTooLong" })).toBe(
-      "This folder cannot be moved to the Recycle Bin: its path is too long for the Recycle Bin. Nothing was deleted. Use the separately confirmed permanent delete if you want to remove the folder.",
+      "This folder can’t be moved to the Recycle Bin (its path is too long for the Recycle Bin). Nothing was deleted. To remove it permanently, choose “Delete permanently” and confirm.",
     );
     expect(errorText("instance.recycleFailed", t, { reason: "shellError", code: "0x7C" })).toBe(
       "The folder could not be moved to the Recycle Bin: Windows reported error 0x7C. Nothing was deleted.",
