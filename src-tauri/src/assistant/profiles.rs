@@ -12,6 +12,7 @@ use crate::{
 };
 use reqwest::Url;
 use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
@@ -337,7 +338,7 @@ impl AssistantConfigV2 {
 }
 
 pub(crate) fn merge_settings(
-    _data_dir: &Path,
+    data_dir: &Path,
     current: &Config,
     incoming: &mut Config,
 ) -> Result<(), String> {
@@ -353,6 +354,9 @@ pub(crate) fn merge_settings(
             || p.route.base_url() != incoming.assistant_base_url
             || p.model != incoming.assistant_model;
         if edited {
+            // Do not consume the revision needed to distinguish an interrupted
+            // credential change from a committed replacement.
+            KeyEdit::ensure_complete(data_dir)?;
             if p.id != saved.default_profile_id {
                 return Err(STALE.into());
             }
@@ -496,12 +500,40 @@ enum Phase {
     Unbound,
 }
 
+// The rollback copy is the original DPAPI ciphertext, including when the
+// account cannot decrypt it. Only one key edit runs under KEY_WRITE at a time.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyEdit {
+    id: String,
+    revision: u64,
+    previous: Option<Vec<u8>>,
+    retire: Option<[u8; 32]>,
+}
+
+impl KeyEdit {
+    fn path(data_dir: &Path) -> PathBuf {
+        data_dir.join("secrets/assistant-key-edit.json")
+    }
+
+    fn ensure_complete(data_dir: &Path) -> Result<(), String> {
+        if Self::path(data_dir).try_exists().map_err(|_| RECOVERY)? {
+            return Err(RECOVERY.into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
     version: u8,
     id: String,
     phase: Phase,
+    // Hash the randomized DPAPI record, never the plaintext. Only an exact
+    // match may be removed, even if the destination was rotated or deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<[u8; 32]>,
 }
 
 impl Journal {
@@ -510,6 +542,7 @@ impl Journal {
             version: 2,
             id: Uuid::new_v4().to_string(),
             phase: Phase::Staging,
+            source: None,
         }
     }
 }
@@ -602,9 +635,12 @@ impl Store<'_> {
     }
 
     fn write_journal(&self, journal: &Journal) -> Result<(), String> {
-        let dest = self.journal_path();
+        self.write_record(&self.journal_path(), journal)
+    }
+
+    fn write_record(&self, dest: &Path, record: &impl Serialize) -> Result<(), String> {
         let temp = dest.with_extension(format!("{}.tmp", Uuid::new_v4()));
-        let bytes = serde_json::to_vec(journal).map_err(|_| RECOVERY)?;
+        let bytes = serde_json::to_vec(record).map_err(|_| RECOVERY)?;
         fs::create_dir_all(self.state.data_dir.join("secrets")).map_err(|_| RECOVERY)?;
         let write = || -> std::io::Result<()> {
             let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
@@ -638,19 +674,84 @@ impl Store<'_> {
         Ok(())
     }
 
-    // Once v2 exists, never stage an old key again. Re-check both the
-    // committed destination and the actual protected value before retirement.
-    fn finish(&self, config: &AssistantConfigV2, journal: &Journal) -> Result<(), String> {
+    fn legacy_fingerprint(&self) -> Result<Option<[u8; 32]>, String> {
+        Ok(self
+            .vault
+            .stored(&legacy_slot())
+            .map_err(|_| RECOVERY)?
+            .map(|bytes| Sha256::digest(bytes).into()))
+    }
+
+    // The state file is the commit point. With the old revision, restore
+    // exactly the previous protected record (or its absence). With the new
+    // revision, keep the new slot and finish any explicit legacy transfer.
+    fn recover_edit(&self, config: &AssistantConfigV2) -> Result<(), String> {
+        let path = KeyEdit::path(&self.state.data_dir);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(RECOVERY.into()),
+        };
+        let edit: KeyEdit = serde_json::from_slice(&bytes).map_err(|_| RECOVERY)?;
+        let p = config.get(&edit.id).map_err(|_| RECOVERY)?;
+        self.verify_disk(config)?;
+        if p.revision + 1 == edit.revision {
+            let target = slot(&p.id);
+            if self.vault.stored(&target).map_err(|_| RECOVERY)? != edit.previous {
+                match edit.previous {
+                    Some(stored) => self.vault.restore(&target, &stored),
+                    None => self.vault.remove(&target),
+                }
+                .map_err(|_| RECOVERY)?;
+            }
+        } else if p.revision == edit.revision {
+            if let Some(source) = edit.retire {
+                self.write_journal(&Journal {
+                    version: 2,
+                    id: edit.id,
+                    phase: Phase::Verified,
+                    source: Some(source),
+                })?;
+            }
+        } else {
+            return Err(RECOVERY.into());
+        }
+        fs::remove_file(path).map_err(|_| RECOVERY.to_owned())
+    }
+
+    fn finish(&self, config: &AssistantConfigV2, mut journal: Journal) -> Result<(), String> {
         if journal.phase == Phase::Verified {
-            if let Ok(p) = config.get(&journal.id) {
-                if !is_loopback_url(&p.route.parsed()?) {
-                    if let Legacy::Bound(old) = self.legacy() {
+            // Upgrade a pending migration created before the journal recorded
+            // its source. Save the evidence before allowing another key edit.
+            if journal.source.is_none() {
+                let p = config.get(&journal.id).map_err(|_| RECOVERY)?;
+                if is_loopback_url(&p.route.parsed()?) {
+                    return Err(RECOVERY.into());
+                }
+                match self.legacy() {
+                    Legacy::Bound(old)
                         if self.read_key(&p.id)?.is_some_and(|key| {
                             key.origin == old.endpoint && key.route == p.route && key.key == old.key.trim()
-                        }) {
-                            self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
+                        }) =>
+                    {
+                        journal.source = Some(self.legacy_fingerprint()?.ok_or(RECOVERY)?);
+                        self.write_journal(&journal)?;
+                    }
+                    Legacy::Unreadable => return Err(RECOVERY.into()),
+                    _ => {}
+                }
+            }
+            if let Some(source) = journal.source {
+                match self.legacy_fingerprint() {
+                    // A transient read or delete failure leaves retirement
+                    // pending. A missing or superseded source needs no work.
+                    Err(_) => return Ok(()),
+                    Ok(Some(actual)) if source == actual => {
+                        if self.vault.remove(&legacy_slot()).is_err() {
+                            return Ok(());
                         }
                     }
+                    _ => {}
                 }
             }
         }
@@ -709,12 +810,15 @@ impl Store<'_> {
                 journal.phase = Phase::Unbound;
                 result = AssistantConfigV2::migrated(config, &journal.id)?;
             }
+            if journal.phase == Phase::Verified {
+                journal.source = Some(self.legacy_fingerprint()?.ok_or(RECOVERY)?);
+            }
             self.write_journal(&journal)?;
         }
         self.persist(&result)?;
         self.verify_disk(&result)?;
         // A locked old slot is still recoverable. Retry cleanup when listing.
-        let _ = self.finish(&result, &journal);
+        self.finish(&result, journal)?;
         Ok(result)
     }
 
@@ -751,13 +855,15 @@ impl Store<'_> {
         let config = self.state.snapshot()?.config;
         if let Some(v2) = config.assistant {
             v2.validate()?;
+            self.recover_edit(&v2)?;
             if let Some(journal) = self.journal()? {
                 self.verify_disk(&v2)?;
-                let _ = self.finish(&v2, &journal);
+                self.finish(&v2, journal)?;
             }
             self.cleanup(&v2);
             Ok(v2)
         } else {
+            KeyEdit::ensure_complete(&self.state.data_dir)?;
             self.migrate(&config)
         }
     }
@@ -800,7 +906,7 @@ impl Store<'_> {
                 default_label: Some(caps.default_label.into()),
             });
         }
-        let legacy = if !any_remote {
+        let legacy = if !any_remote || self.journal()?.is_some() {
             None
         } else {
             match self.legacy() {
@@ -830,7 +936,7 @@ impl Store<'_> {
         let mut config = self.load()?;
         // Validate the whole update before changing a protected record.
         let mut key_change = None;
-        let mut retire_legacy = false;
+        let mut retire = None;
         let mut deleted = None;
         match change {
             Change::Create { name } => {
@@ -943,6 +1049,7 @@ impl Store<'_> {
                 let p = config.checked(&id, revision)?;
                 if is_loopback_url(&p.route.parsed()?)
                     || expected_origin != p.route.origin()?
+                    || self.journal()?.is_some()
                     || self.read_key(&id)?.is_some()
                 {
                     return Err(ASSISTANT_API_KEY_UNCONFIRMED.into());
@@ -954,7 +1061,7 @@ impl Store<'_> {
                 };
                 p.revise()?;
                 key_change = Some((id, Some(secret)));
-                retire_legacy = true;
+                retire = Some(self.legacy_fingerprint()?.ok_or(RECOVERY)?);
             }
             Change::ClearLegacy => {
                 self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
@@ -963,24 +1070,26 @@ impl Store<'_> {
         config.validate()?;
         if let Some((id, secret)) = key_change {
             let target = slot(&id);
-            // Back up ciphertext only. A failed settings commit must also roll
-            // back an interrupted save over a record DPAPI cannot decrypt.
-            let prior = self.vault.stored(&target).map_err(|_| RECOVERY)?;
+            let profile = config.get(&id)?;
+            let edit = KeyEdit {
+                id,
+                revision: profile.revision,
+                previous: self.vault.stored(&target).map_err(|_| RECOVERY)?,
+                retire,
+            };
+            self.write_record(&KeyEdit::path(&self.state.data_dir), &edit)?;
             let changed = match secret {
-                Some(value) => self.write_key(config.get(&id)?, &value),
+                Some(value) => self.write_key(profile, &value),
                 None => self.vault.remove(&target).map_err(|_| RECOVERY.to_owned()),
             };
             if let Err(error) = changed.and_then(|_| self.persist(&config)) {
-                match prior {
-                    Some(bytes) => self.vault.restore(&target, &bytes),
-                    None => self.vault.remove(&target),
-                }
-                .map_err(|_| RECOVERY)?;
+                let current = self.state.snapshot()?.config.assistant.ok_or(RECOVERY)?;
+                self.recover_edit(&current)?;
                 return Err(error);
             }
-            if retire_legacy {
-                self.verify_disk(&config)?;
-                self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
+            self.recover_edit(&config)?;
+            if let Some(journal) = self.journal()? {
+                self.finish(&config, journal)?;
             }
         } else {
             if let Some(id) = &deleted {
@@ -1004,6 +1113,7 @@ impl Store<'_> {
         } else if !saved.route.same_destination(&profile.route)? {
             return Err(ASSISTANT_API_KEY_REQUIRED.into());
         } else {
+            KeyEdit::ensure_complete(&self.state.data_dir)?;
             self.read_key(&profile.id)?.map(|record| record.generation)
         };
         Ok(Snapshot {
@@ -1035,6 +1145,7 @@ impl Store<'_> {
         if is_loopback_url(&route.parsed()?) {
             return Ok(None);
         }
+        KeyEdit::ensure_complete(&self.state.data_dir)?;
         if !route.same_destination(&current.route)? {
             return Err(STALE.into());
         }

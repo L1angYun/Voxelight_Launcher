@@ -17,6 +17,18 @@ struct Vault {
     broken: Mutex<HashSet<String>>,
     locked: Mutex<HashSet<String>>,
     reads: AtomicUsize,
+    interrupt: Mutex<Option<String>>,
+}
+
+impl Vault {
+    fn after_change(&self, key: &str) {
+        let mut target = self.interrupt.lock().unwrap();
+        if target.as_deref() == Some(key) {
+            *target = None;
+            drop(target);
+            panic!("simulated interruption after credential write");
+        }
+    }
 }
 
 impl SecretBackend for Vault {
@@ -29,6 +41,7 @@ impl SecretBackend for Vault {
     }
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         self.entries.lock().unwrap().insert(key.into(), value.into());
+        self.after_change(key);
         Ok(())
     }
     fn stored(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
@@ -40,6 +53,9 @@ impl SecretBackend for Vault {
             .map(|s| s.as_bytes().to_vec()))
     }
     fn restore(&self, key: &str, stored: &[u8]) -> Result<(), String> {
+        if self.locked.lock().unwrap().contains(key) {
+            return Err("busy".into());
+        }
         self.set(key, std::str::from_utf8(stored).unwrap())
     }
     fn remove(&self, key: &str) -> Result<(), String> {
@@ -47,6 +63,7 @@ impl SecretBackend for Vault {
             return Err("busy".into());
         }
         self.entries.lock().unwrap().remove(key);
+        self.after_change(key);
         Ok(())
     }
 }
@@ -704,5 +721,137 @@ fn interrupted_staging_never_reactivates_a_superseded_credential() {
         let active = store.load().unwrap().default_profile().unwrap().clone();
         let snap = store.capture(active, None).unwrap();
         assert!(store.authorize(&snap, None).is_err(), "{case}");
+    }
+}
+
+#[test]
+fn interrupted_profile_key_edits_restore_the_committed_credential() {
+    for clear in [false, true] {
+        let f = Fixture::new(BASE);
+        f.legacy(ORIGIN);
+        let config = f.store().load().unwrap();
+        let p = config.default_profile().unwrap();
+        let target = slot(&p.id);
+        let previous = f.vault.stored(&target).unwrap().unwrap();
+        *f.vault.interrupt.lock().unwrap() = Some(target.clone());
+        let change = if clear {
+            Change::ClearKey {
+                id: p.id.clone(),
+                revision: p.revision,
+            }
+        } else {
+            Change::SaveKey {
+                id: p.id.clone(),
+                revision: p.revision,
+                expected_origin: "https://new.test".into(),
+                secret: "replacement".into(),
+                route: Some(Route::from_endpoint("openai", "https://new.test/v1").unwrap()),
+                model: None,
+            }
+        };
+        let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f.store().edit(change)));
+        assert!(cut.is_err());
+        // A scanner may also prevent rollback. The replacement cannot be
+        // dispatched or mistaken for a later Settings edit while waiting.
+        f.vault.locked.lock().unwrap().insert(target.clone());
+        assert!(f.store().load().is_err());
+        assert!(f.store().capture(p.clone(), None).is_err());
+        let current = f.state.snapshot().unwrap().config;
+        let mut draft = current.clone();
+        draft.assistant_model = "other".into();
+        assert!(merge_settings(&f.state.data_dir, &current, &mut draft).is_err());
+        f.vault.locked.lock().unwrap().clear();
+        for _ in 0..2 {
+            assert_eq!(f.store().load().unwrap(), config);
+            assert!(f.vault.stored(&target).unwrap().as_ref() == Some(&previous));
+            assert!(f.store().describe(config.clone()).unwrap().statuses[0].ready);
+        }
+    }
+}
+
+#[test]
+fn migration_retires_a_locked_legacy_copy_after_clear_or_rotation() {
+    for action in ["clear", "rotate", "superseded"] {
+        let f = Fixture::new(BASE);
+        f.legacy(ORIGIN);
+        f.vault.locked.lock().unwrap().insert(legacy_slot());
+        let config = f.store().load().unwrap();
+        let p = config.default_profile().unwrap();
+        let change = if action == "rotate" {
+            Change::SaveKey {
+                id: p.id.clone(),
+                revision: p.revision,
+                expected_origin: ORIGIN.into(),
+                secret: "replacement".into(),
+                route: None,
+                model: None,
+            }
+        } else {
+            Change::ClearKey {
+                id: p.id.clone(),
+                revision: p.revision,
+            }
+        };
+        let edited = f.store().edit(change).unwrap();
+        assert!(f.vault.stored(&legacy_slot()).unwrap().is_some());
+        assert!(edited.legacy.is_none());
+        if action == "superseded" {
+            f.legacy("https://new.test");
+        }
+        f.vault.locked.lock().unwrap().clear();
+        for _ in 0..2 {
+            assert_eq!(f.store().load().unwrap(), edited.config);
+            assert_eq!(
+                f.vault.stored(&legacy_slot()).unwrap().is_some(),
+                action == "superseded"
+            );
+            assert!(!f.store().journal_path().exists());
+        }
+    }
+}
+
+#[test]
+fn interrupted_edit_cleanup_keeps_the_newly_committed_key_or_clear() {
+    for clear in [false, true] {
+        let f = Fixture::new(BASE);
+        f.legacy(ORIGIN);
+        let store = f.store();
+        let config = store.load().unwrap();
+        let p = config.default_profile().unwrap();
+        let old = f.vault.stored(&slot(&p.id)).unwrap().unwrap();
+        let change = if clear {
+            Change::ClearKey {
+                id: p.id.clone(),
+                revision: p.revision,
+            }
+        } else {
+            Change::SaveKey {
+                id: p.id.clone(),
+                revision: p.revision,
+                expected_origin: ORIGIN.into(),
+                secret: "replacement".into(),
+                route: None,
+                model: None,
+            }
+        };
+        let saved = store.edit(change).unwrap();
+        let path = KeyEdit::path(&f.state.data_dir);
+        store
+            .write_record(
+                &path,
+                &KeyEdit {
+                    id: p.id.clone(),
+                    revision: p.revision + 1,
+                    previous: Some(old),
+                    retire: None,
+                },
+            )
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(store.load().unwrap(), saved.config);
+            assert!(!path.exists());
+            let key = store.read_key(&p.id).unwrap().map(|k| k.key);
+            assert_eq!(key.as_deref(), (!clear).then_some("replacement"));
+        }
     }
 }
