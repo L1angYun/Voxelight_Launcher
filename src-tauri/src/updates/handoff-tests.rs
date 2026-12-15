@@ -69,6 +69,7 @@ struct FakeDeps {
     no_environment: bool,
     calls: RefCell<Vec<String>>,
     installer_args: RefCell<Vec<String>>,
+    installer_destination: RefCell<Option<PathBuf>>,
     installer_env: RefCell<Option<Env>>,
     relaunch_env: RefCell<Option<Env>>,
     message: RefCell<String>,
@@ -90,6 +91,7 @@ impl FakeDeps {
             no_environment: false,
             calls: RefCell::default(),
             installer_args: RefCell::default(),
+            installer_destination: RefCell::default(),
             installer_env: RefCell::default(),
             relaunch_env: RefCell::default(),
             message: RefCell::default(),
@@ -132,9 +134,10 @@ impl Deps for FakeDeps {
             ("VOXELIGHT_UPD_SHA256".into(), "leaked".into()),
         ])
     }
-    fn run_installer(&self, _: &Path, args: &[&str], environment: Option<&[(std::ffi::OsString, std::ffi::OsString)]>) -> Result<i32, Option<i32>> {
+    fn run_installer(&self, _: &Path, args: &[&str], destination: Option<&Path>, environment: Option<&[(std::ffi::OsString, std::ffi::OsString)]>) -> Result<i32, Option<i32>> {
         self.calls.borrow_mut().push("installer".into());
         *self.installer_args.borrow_mut() = args.iter().map(|arg| arg.to_string()).collect();
+        *self.installer_destination.borrow_mut() = destination.map(Path::to_owned);
         *self.installer_env.borrow_mut() = environment.map(<[_]>::to_vec);
         self.exit_code
     }
@@ -245,6 +248,53 @@ fn a_successful_install_runs_exactly_the_update_switches_and_cleans_up() {
     let deps = FakeDeps { exit_code: Ok(3010), ..FakeDeps::working() };
     let stage = Stage::new();
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Installed, "3010 means reboot required");
+}
+
+#[test]
+fn the_update_is_installed_where_the_running_launcher_is_installed() {
+    // Moved from the folder the registry remembers: without a destination,
+    // NSIS would install a second copy in its default folder instead.
+    let stage = Stage::new();
+    let installation = stage.root.path().join("moved Voxelight");
+    std::fs::create_dir(&installation).unwrap();
+    std::fs::write(installation.join("voxelight-launcher.exe"), b"launcher").unwrap();
+    std::fs::write(installation.join("uninstall.exe"), b"uninstaller").unwrap();
+    let mut inputs = stage.inputs();
+    inputs.relaunch = installation.join("voxelight-launcher.exe");
+    let deps = FakeDeps::working();
+    assert_eq!(run(&inputs, stage.root.path(), &deps), Outcome::Installed);
+    assert_eq!(*deps.installer_args.borrow(), ["/P", "/UPDATE", "/R"]);
+    let expected: PathBuf = installation.components().collect();
+    assert_eq!(*deps.installer_destination.borrow(), Some(expected));
+
+    // A folder the installer did not write (no uninstaller) is never made one.
+    let stage = Stage::new();
+    let loose = stage.root.path().join("loose");
+    std::fs::create_dir(&loose).unwrap();
+    std::fs::write(loose.join("voxelight-launcher.exe"), b"launcher").unwrap();
+    let mut inputs = stage.inputs();
+    inputs.relaunch = loose.join("voxelight-launcher.exe");
+    let deps = FakeDeps::working();
+    assert_eq!(run(&inputs, stage.root.path(), &deps), Outcome::Installed);
+    assert_eq!(*deps.installer_destination.borrow(), None);
+    std::fs::create_dir(loose.join("uninstall.exe")).unwrap();
+    assert_eq!(helper::install_destination(&inputs.relaunch), None, "a folder named like the uninstaller");
+    assert_eq!(helper::install_destination(Path::new("voxelight-launcher.exe")), None, "a relative path");
+}
+
+#[cfg(windows)]
+#[test]
+fn the_installer_destination_is_the_last_argument_and_unquoted() {
+    let stage = Stage::new();
+    // A probe batch file prints the arguments exactly as it received them.
+    let probe = stage.root.path().join("probe.cmd");
+    std::fs::write(&probe, "@echo(%*\r\n").unwrap();
+    let destination = stage.root.path().join("Voxelight Launcher");
+    let output = helper::installer_command(&probe, &helper::INSTALLER_ARGS, Some(&destination), None).output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).trim_end().to_owned();
+    assert_eq!(text, format!("/P /UPDATE /R /D={}", destination.display()));
+    let output = helper::installer_command(&probe, &helper::INSTALLER_ARGS, None, None).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), "/P /UPDATE /R");
 }
 
 #[test]
