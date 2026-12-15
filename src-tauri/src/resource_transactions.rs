@@ -623,6 +623,17 @@ where
                     changed += 1;
                 }
             }
+            if kind == ResourceKind::Mod && source == InstallSource::Modrinth {
+                for entry in entries {
+                    for (name, _) in &entry.remove {
+                        if super::resource_file_name(name).1 {
+                            crate::mod_metadata::check_parked_bundle(
+                                &safe_join(&removed, name)?, name, &safe_join(&next, &entry.destination)?,
+                            )?;
+                        }
+                    }
+                }
+            }
             // The staged-replaced folder holds files this install moved aside.
             let mut replaced = fs::read_dir(&removed)
                 .map_err(|e| e.to_string())?
@@ -2110,6 +2121,37 @@ mod tests {
         drop(state);
         cleanup(&root);
         assert!(plan.err().unwrap().starts_with(crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+    }
+
+    #[test]
+    fn c34_modrinth_reuse_cannot_drop_an_id_from_the_parked_jar() {
+        use std::io::Write;
+        let holder = crate::instances::StagingDirectory::create(root()).unwrap();
+        let directory = holder.path().join("mods");
+        fs::create_dir(&directory).unwrap();
+        for (name, declarations) in [
+            ("bundle.jar", "[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n"),
+            ("single.jar", "[[mods]]\nmodId='shared'\n"),
+        ] {
+            let mut zip = zip::ZipWriter::new(fs::File::create(directory.join(name)).unwrap());
+            zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(declarations.as_bytes()).unwrap();
+            drop(zip.finish().unwrap());
+        }
+        let state = Arc::new(LauncherState::test_fixture(
+            holder.path().join("data"), Persisted::default(), crate::storage::test_client(),
+        ));
+        let entries = vec![InstallEntry {
+            source: (), destination: "single.jar".into(), verify: |_, path| Ok(path.is_file()),
+            keep: Some("single.jar".into()), remove: vec![("bundle.jar".into(), file_sha512(&directory.join("bundle.jar")).unwrap())],
+        }];
+        let result = tauri::async_runtime::block_on(install_entries(
+            &state, &directory, "Fixture", InstallSource::Modrinth, "single.jar".into(),
+            vec![], entries, ResourceKind::Mod, None, None,
+            |_, _, _| async { panic!("already installed") },
+        ));
+        assert!(result.err().is_some_and(|error| error.contains("first")));
+        assert!(directory.join("bundle.jar").is_file());
     }
 
     #[test]
