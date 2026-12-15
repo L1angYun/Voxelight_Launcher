@@ -1,36 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { noticeVisible } from "./noticePolicy";
+import { noticePlacement } from "./noticePolicy";
 
-describe("noticeVisible", () => {
+const on = (page: string) => ({ page, homeInstanceId: "fixture-world" });
+const home = on("home");
+
+describe("noticePlacement", () => {
   it("suppresses launch, stop, cancel, and normal/requested exit notices on Home", () => {
-    expect(noticeVisible("game.launched", undefined, "home")).toBe(false);
-    expect(noticeVisible("game.launchedNamed", { name: "1.21.1" }, "home")).toBe(false);
-    expect(noticeVisible("game.stopped", undefined, "home")).toBe(false);
-    expect(noticeVisible("game.exited", { code: 0 }, "home")).toBe(false);
-    expect(noticeVisible("game.exitedNamed", { name: "1.21.1", code: 0 }, "home")).toBe(false);
-    expect(noticeVisible("game.exitedNamed", { name: "1.21.1", code: 1, requestedStop: true }, "home")).toBe(false);
-    expect(noticeVisible("game.exited", { code: "—" }, "home")).toBe(false);
+    expect(noticePlacement("game.launched", undefined, home)).toBe("none");
+    expect(noticePlacement("game.launchedNamed", { name: "1.21.1" }, home)).toBe("none");
+    expect(noticePlacement("game.stopped", undefined, home)).toBe("none");
+    expect(noticePlacement("game.exited", { code: 0 }, home)).toBe("none");
+    expect(noticePlacement("game.exitedNamed", { name: "1.21.1", code: 0 }, home)).toBe("none");
+    expect(noticePlacement("game.exitedNamed", { name: "1.21.1", code: 1, requestedStop: true }, home)).toBe("none");
+    expect(noticePlacement("game.exited", { code: "—" }, home)).toBe("none");
     // The home launch console shows the cancellation in place.
-    expect(noticeVisible("preparation.cancelRequested", undefined, "home")).toBe(false);
+    expect(noticePlacement("preparation.cancelRequested", undefined, home)).toBe("none");
   });
 
   it("shows launch, normal exit, stop, and cancel notices on non-home pages", () => {
-    expect(noticeVisible("game.launched", undefined, "library")).toBe(true);
-    expect(noticeVisible("game.launchedNamed", { name: "1.21.1" }, "downloads")).toBe(true);
-    expect(noticeVisible("game.stopped", undefined, "library")).toBe(true);
-    expect(noticeVisible("game.exitedNamed", { name: "1.21.1", code: 0 }, "settings")).toBe(true);
-    expect(noticeVisible("preparation.cancelRequested", undefined, "downloads")).toBe(true);
+    expect(noticePlacement("game.launched", undefined, on("library"))).toBe("toast");
+    expect(noticePlacement("game.launchedNamed", { name: "1.21.1" }, on("downloads"))).toBe("toast");
+    expect(noticePlacement("game.stopped", undefined, on("library"))).toBe("toast");
+    expect(noticePlacement("game.exitedNamed", { name: "1.21.1", code: 0 }, on("settings"))).toBe("toast");
+    expect(noticePlacement("preparation.cancelRequested", undefined, on("downloads"))).toBe("toast");
   });
 
-  it("always shows crashes and unrequested non-zero exits on every page", () => {
-    expect(noticeVisible("game.crashed", { name: "1.21.1", code: 1 }, "home")).toBe(true);
-    expect(noticeVisible("game.crashed", { name: "1.21.1", code: -1 }, "library")).toBe(true);
-    expect(noticeVisible("game.exited", { code: 137, requestedStop: false }, "home")).toBe(true);
+  it("leaves a crash of the instance Home shows to Home's crash card", () => {
+    const crash = { name: "Pack starts", code: -1073741819, instanceId: "fixture-world" };
+    expect(noticePlacement("game.crashed", crash, home)).toBe("page");
+    // Anywhere else the toast is the only sign of the crash.
+    expect(noticePlacement("game.crashed", crash, on("library"))).toBe("toast");
+    expect(noticePlacement("game.crashed", crash, on("settings"))).toBe("toast");
+    // Home's card does not name the game; another instance's crash keeps its named toast.
+    expect(noticePlacement("game.crashed", { ...crash, instanceId: "fixture-other" }, home)).toBe("toast");
+    expect(noticePlacement("game.crashed", crash, { page: "home" })).toBe("toast");
+    expect(noticePlacement("game.crashed", { name: "1.21.1", code: 1 }, home)).toBe("toast");
+  });
+
+  it("always shows other crashes and unrequested non-zero exits", () => {
+    expect(noticePlacement("game.crashed", { name: "1.21.1", code: -1 }, on("library"))).toBe("toast");
+    expect(noticePlacement("game.exited", { code: 137, requestedStop: false }, home)).toBe("toast");
   });
 
   it("preserves unrelated notices on all pages", () => {
-    expect(noticeVisible("auth.required", undefined, "home")).toBe(true);
-    expect(noticeVisible("instance.installed", undefined, "library")).toBe(true);
+    expect(noticePlacement("auth.required", undefined, home)).toBe("toast");
+    expect(noticePlacement("instance.installed", undefined, on("library"))).toBe("toast");
   });
 });

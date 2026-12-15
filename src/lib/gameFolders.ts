@@ -18,6 +18,12 @@ export function instancesInGameFolder(instances: Instance[], gameDirectory: stri
   );
 }
 
+/** The instance Home shows: the selected one, else the first; none while the active folder's drive is missing. */
+export function homeInstance(config: Config, instances: Instance[], selected: Instance | undefined): Instance | undefined {
+  const active = (config.gameFolders ?? []).find((folder) => sameGameFolderPath(folder.path, config.gameDirectory));
+  return active?.available === false ? undefined : selected ?? instances[0];
+}
+
 export interface GameFolderChoice {
   path: string;
   label: string;

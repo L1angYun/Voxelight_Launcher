@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, FolderInput, FolderOpen, Plus, RotateCcw, Upload, UserRound } from "lucide-react";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { command } from "../../lib/launcher";
-import { gameFolderHolding, sameGameFolderPath } from "../../lib/gameFolders";
+import { gameFolderHolding, homeInstance, sameGameFolderPath } from "../../lib/gameFolders";
 import { useDefaultSkin } from "../../lib/defaultSkin";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { copyText } from "../../lib/clipboard";
@@ -286,7 +286,7 @@ export function HomePage({
 
   const activeFolder = config.gameFolders.find(folder => sameGameFolderPath(folder.path, config.gameDirectory));
   const disconnected = activeFolder?.available === false;
-  const currentInstance = disconnected ? undefined : selectedInstance ?? data.instances[0];
+  const currentInstance = homeInstance(config, data.instances, selectedInstance);
   const currentGameVersion = useInstanceGameVersion(currentInstance);
   const currentVersion = useMemo(
     () => data.installedVersions.find((version) => version.id === currentInstance?.versionId),
