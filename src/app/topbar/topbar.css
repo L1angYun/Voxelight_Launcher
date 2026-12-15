@@ -96,7 +96,7 @@
 }
 .vx-topbar__lumen .vx-lumen-mark rect {
   fill: currentColor;
-  opacity: 0.72;
+  opacity: var(--opacity-decor-strong);
   transition: opacity var(--duration-fast) var(--ease-out), fill var(--duration-fast) var(--ease-out);
 }
 .vx-topbar__lumen .vx-lumen-mark rect[data-core] { opacity: 1; }
