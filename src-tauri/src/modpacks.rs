@@ -539,14 +539,18 @@ impl PackFileDownload<'_> {
             loop {
                 tries += 1;
                 control.checkpoint().await?;
-                if let Err(failure) = control.during_cancellable_io(crate::request_pacing::wait_for_origin(&origin, budget)).await? {
-                    last_error = format!("整合包文件下载失败（HTTP {}）", failure.status);
-                    break;
-                }
                 if slot.is_none() {
                     slot = self.key.and_then(|key| self.parts.open(key, self.size).ok().flatten());
                 }
                 let protect = written_here && slot.as_ref().is_some_and(|part| part.holds_bytes_from_another(&origin));
+                // A complete part is verified and published without a request.
+                if protect || !slot.as_ref().is_some_and(crate::parts::ResumablePart::complete) {
+                    let wait = crate::request_pacing::wait_for_origin(&origin, budget);
+                    if let Err(failure) = control.during_cancellable_io(wait).await? {
+                        last_error = format!("整合包文件下载失败（HTTP {}）", failure.status);
+                        break;
+                    }
+                }
                 let before = slot.as_ref().map(crate::parts::ResumablePart::mark);
                 let result = if slot.is_some() && !protect {
                     match fetch_part(self.network, url, &mut slot, self.size, control, check).await {
@@ -5336,6 +5340,21 @@ mod tests {
         let record = fixture.record();
         assert_eq!(record["done"], MIB as u64, "the second origin fetched in one go and left the part alone");
         assert_eq!(record["validator"]["origin"], format!("http://{}", first.address));
+    }
+
+    #[test]
+    fn a_complete_modpack_part_needs_no_server_during_a_cooldown() {
+        let fixture = PackFixture::new(64);
+        let mut part = fixture.store.open(&fixture.key, 64).unwrap().unwrap();
+        part.restart(crate::parts::Validator::default()).unwrap();
+        part.append(&fixture.bytes).unwrap();
+        drop(part);
+        let waiting = RangeServer::new(Vec::new());
+        crate::request_pacing::HttpFailure { status: 429, retry_after: Some(Duration::from_secs(60)) }
+            .record(&format!("http://{}", waiting.address), Duration::ZERO);
+        fixture.run(&[local(&waiting)]).unwrap();
+        assert_eq!(waiting.count(), 0);
+        assert_eq!(fs::read(&fixture.cache).unwrap(), fixture.bytes);
     }
 
     #[test]
