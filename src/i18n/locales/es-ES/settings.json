@@ -509,7 +509,9 @@
       "duplicateHint": "La copia empieza sin clave de API. Introdúcela después de crearla.",
       "deleteTitle": "Eliminar perfil",
       "deleteConfirm": "¿Eliminar «{{name}}» y su clave de API guardada?",
-      "deleteNext": "Lumen usará «{{name}}» en su lugar."
+      "deleteNext": "Lumen usará «{{name}}» en su lugar.",
+      "savedChoice": "Tu elección guardada",
+      "recoveredChoice": "Cambiado por una versión anterior"
     },
     "thinking": {
       "label": "Razonamiento",

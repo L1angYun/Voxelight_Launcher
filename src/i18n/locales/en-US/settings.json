@@ -509,7 +509,9 @@
       "duplicateHint": "The copy starts without an API key. Enter one after creating it.",
       "deleteTitle": "Delete profile",
       "deleteConfirm": "Delete “{{name}}” and its saved API key?",
-      "deleteNext": "Lumen will use “{{name}}” instead."
+      "deleteNext": "Lumen will use “{{name}}” instead.",
+      "savedChoice": "Your saved choice",
+      "recoveredChoice": "Changed by an older version"
     },
     "thinking": {
       "label": "Thinking",

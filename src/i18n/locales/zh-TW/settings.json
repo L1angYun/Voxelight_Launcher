@@ -506,7 +506,9 @@
       "duplicateHint": "副本不包含 API Key，建立後需要重新填寫。",
       "deleteTitle": "刪除設定檔",
       "deleteConfirm": "刪除「{{name}}」及其儲存的 API Key？",
-      "deleteNext": "之後 Lumen 將使用「{{name}}」。"
+      "deleteNext": "之後 Lumen 將使用「{{name}}」。",
+      "savedChoice": "原先儲存的選擇",
+      "recoveredChoice": "舊版修改後的設定"
     },
     "thinking": {
       "label": "思考強度",

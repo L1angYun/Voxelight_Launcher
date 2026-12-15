@@ -47,8 +47,11 @@ function configFor(assistant: AssistantConfigV2, override: Partial<Config> = {})
   };
 }
 
+let confirmation: ProfileList["defaultConfirmation"] = null;
+
 function list(): ProfileList {
-  return { config: structuredClone(saved), statuses: structuredClone(statuses), legacy: null };
+  return { config: structuredClone(saved), statuses: structuredClone(statuses), legacy: null,
+    defaultConfirmation: saved.needsDefaultConfirmation ? confirmation : null };
 }
 
 beforeEach(() => {
@@ -66,6 +69,7 @@ beforeEach(() => {
   statuses = [status("a", true), status("b", false, "keyMissing")];
   confirmAnswer = true;
   confirmCalls = [];
+  confirmation = null;
   patches = [];
   commandMock.mockReset();
   commandMock.mockImplementation(async (name, args) => {
@@ -243,8 +247,15 @@ describe("Lumen profiles", () => {
   it("asks for a choice when an older version changed the service, and accepts either profile", async () => {
     saved.needsDefaultConfirmation = true;
     statuses = [status("a", false, "confirmDefault"), status("b", false, "confirmDefault")];
+    confirmation = {
+      saved: { id: "a", revision: 3, name: "Daily", host: "api.deepseek.com", model: "deepseek-flash" },
+      recovered: { id: "b", revision: 3, name: "Qwen coder", host: "dashscope.aliyuncs.com", model: "qwen3.5-27b" },
+      candidates: [],
+    };
     await render();
     expect(container.textContent).toContain("Choose the profile Lumen uses");
+    expect(card("Daily").textContent).toContain("Your saved choice");
+    expect(card("Qwen coder").textContent).toContain("Changed by an older version");
     expect(cards().every((item) => item.getAttribute("aria-checked") === "false")).toBe(true);
     expect(button("Duplicate").disabled).toBe(true);
     await click(card("Daily"));

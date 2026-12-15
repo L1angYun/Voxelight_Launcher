@@ -157,6 +157,11 @@ export function LumenProfiles({
   const statuses = new Map<string, ProfileStatus>((list?.statuses ?? []).map((status) => [status.id, status]));
   const defaultId = list?.config.defaultProfileId ?? saved.defaultProfileId;
   const needsChoice = Boolean(list?.config.needsDefaultConfirmation ?? saved.needsDefaultConfirmation);
+  // Which profile held the saved choice and which one an older version wrote.
+  const choice = needsChoice ? list?.defaultConfirmation : null;
+  const choiceTag = (id: string) => choice?.saved?.id === id || choice?.candidates.some((item) => item.id === id)
+    ? t("settings:assistant.profiles.savedChoice")
+    : choice?.recovered.id === id ? t("settings:assistant.profiles.recoveredChoice") : null;
   const current = profiles.find((p) => p.id === defaultId);
   const pending = draftPending(config);
   const locked = busy || pending;
@@ -168,6 +173,9 @@ export function LumenProfiles({
       const result = await action();
       if (!mountedRef.current) return true;
       setList(result);
+      // The change is committed; reading the list again retries a cleanup a
+      // scanner held up.
+      if (result.cleanupPending) void reload();
       await onPersistedPatch(profilePatch(result.config));
       await onStatusChanged();
       if (notice && mountedRef.current) onNotice(notice, params);
@@ -254,6 +262,7 @@ export function LumenProfiles({
             badge={statusFor(profile)}
             description={(
               <span className="vx-lumen-profiles__meta">
+                {choiceTag(profile.id) ? <span className="vx-lumen-profiles__tag">{choiceTag(profile.id)}</span> : null}
                 <span>{hostOf(profile.route.baseUrl)}</span>
                 <span>{profile.model || t("settings:assistant.profiles.noModel")}</span>
                 {profile.thinking !== "auto" ? (

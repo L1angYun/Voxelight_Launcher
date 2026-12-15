@@ -710,6 +710,11 @@
   vertical-align: -0.05em;
 }
 
+.vx-lumen-profiles__tag {
+  color: var(--text-primary);
+  font-weight: var(--weight-strong);
+}
+
 .vx-lumen-profiles__actions {
   flex-wrap: wrap;
 }

@@ -506,7 +506,9 @@
       "duplicateHint": "コピーには API キーが含まれません。作成後に入力してください。",
       "deleteTitle": "プロファイルを削除",
       "deleteConfirm": "「{{name}}」と保存された API キーを削除しますか？",
-      "deleteNext": "以後、Lumen は「{{name}}」を使います。"
+      "deleteNext": "以後、Lumen は「{{name}}」を使います。",
+      "savedChoice": "保存済みの選択",
+      "recoveredChoice": "以前のバージョンで変更"
     },
     "thinking": {
       "label": "思考の強さ",

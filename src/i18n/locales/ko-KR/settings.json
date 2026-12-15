@@ -506,7 +506,9 @@
       "duplicateHint": "사본에는 API 키가 없습니다. 만든 뒤에 입력하세요.",
       "deleteTitle": "프로필 삭제",
       "deleteConfirm": "“{{name}}” 프로필과 저장된 API 키를 삭제할까요?",
-      "deleteNext": "이후 Lumen은 “{{name}}”을(를) 사용합니다."
+      "deleteNext": "이후 Lumen은 “{{name}}”을(를) 사용합니다.",
+      "savedChoice": "저장된 선택",
+      "recoveredChoice": "이전 버전에서 변경됨"
     },
     "thinking": {
       "label": "사고 강도",

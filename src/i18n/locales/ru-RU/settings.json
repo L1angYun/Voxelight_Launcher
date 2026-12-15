@@ -515,7 +515,9 @@
       "duplicateHint": "Копия создаётся без ключа API. Введите его после создания.",
       "deleteTitle": "Удалить профиль",
       "deleteConfirm": "Удалить «{{name}}» и сохранённый для него ключ API?",
-      "deleteNext": "Вместо него Lumen будет использовать «{{name}}»."
+      "deleteNext": "Вместо него Lumen будет использовать «{{name}}».",
+      "savedChoice": "Сохранённый выбор",
+      "recoveredChoice": "Изменено старой версией"
     },
     "thinking": {
       "label": "Рассуждения",

@@ -506,7 +506,9 @@
       "duplicateHint": "副本不包含 API 密钥，创建后需要重新填写。",
       "deleteTitle": "删除配置",
       "deleteConfirm": "删除“{{name}}”及其保存的 API 密钥？",
-      "deleteNext": "之后 Lumen 将使用“{{name}}”。"
+      "deleteNext": "之后 Lumen 将使用“{{name}}”。",
+      "savedChoice": "原先保存的选择",
+      "recoveredChoice": "旧版修改后的设置"
     },
     "thinking": {
       "label": "思考强度",
