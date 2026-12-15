@@ -30,6 +30,9 @@ use tokio::{
 
 const EULA_URL: &str = "https://www.minecraft.net/en-us/eula";
 const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+/// The longest console line shown or saved, marker included.
+const LINE_CHARS: usize = 8192;
+const LINE_TRUNCATED: &str = " …[日志行已截断]";
 
 #[path = "server_import.rs"]
 pub(crate) mod import;
@@ -583,7 +586,7 @@ impl ServerRegistry {
                                 .trim_end_matches('\r')
                                 .to_string();
                             if truncated {
-                                text.push_str(" …[日志行已截断]");
+                                text.push_str(LINE_TRUNCATED);
                             }
                             self.process_line(&entry, &id, &dir, stream, &text, &app);
                             line.clear();
@@ -602,7 +605,11 @@ impl ServerRegistry {
             }
         }
         if !line.is_empty() {
-            self.process_line(&entry, &id, &dir, stream, &String::from_utf8_lossy(&line), &app);
+            let mut text = String::from_utf8_lossy(&line).into_owned();
+            if truncated {
+                text.push_str(LINE_TRUNCATED);
+            }
+            self.process_line(&entry, &id, &dir, stream, &text, &app);
         }
     }
     fn process_line(
@@ -1736,10 +1743,14 @@ fn redact_console(text: &str) -> String {
         Some(prefix) => format!("{}[已隐藏]", prefix.as_str()),
         None => crate::processes::redact(text),
     };
-    safe.chars()
-        .filter(|c| !c.is_control() || *c == '\t')
-        .take(8192)
-        .collect()
+    let mut chars = safe.chars().filter(|c| !c.is_control() || *c == '\t');
+    let mut kept: String = chars.by_ref().take(LINE_CHARS).collect();
+    if chars.next().is_some() {
+        // Keep room for the marker, so a cut line still says it was cut.
+        kept = kept.chars().take(LINE_CHARS - LINE_TRUNCATED.chars().count()).collect();
+        kept.push_str(LINE_TRUNCATED);
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -2582,6 +2593,30 @@ mod tests {
             assert_eq!(*current.status.lock().unwrap(), "starting");
             registry.pump(line.as_bytes(), current.clone(), id.into(), dir.clone(), "stdout", None).await;
             assert_eq!(*current.status.lock().unwrap(), "running");
+            cleanup(&dir);
+        });
+    }
+
+    #[test]
+    fn long_console_lines_keep_their_truncation_marker() {
+        run(async {
+            let dir = fixture_directory();
+            let registry = ServerRegistry::default();
+            let id = "fixture";
+            registry.fixture_alive(id);
+            let entry = registry.process(id).unwrap().unwrap();
+            let long = "a".repeat(20 * 1024);
+            // With a newline, and as a final line the server never ended.
+            for input in [format!("{long}\n"), long.clone()] {
+                registry.pump(input.as_bytes(), entry.clone(), id.into(), dir.clone(), "stdout", None).await;
+                let message = registry.logs.lock().unwrap()[id].back().unwrap().message.clone();
+                assert!(message.ends_with("…[日志行已截断]"), "{} chars, no marker", message.chars().count());
+                assert!(message.chars().count() <= 8192);
+                assert_eq!(redact_console(&message), message);
+            }
+            let short = format!("{}\n", "b".repeat(100));
+            registry.pump(short.as_bytes(), entry, id.into(), dir.clone(), "stdout", None).await;
+            assert_eq!(registry.logs.lock().unwrap()[id].back().unwrap().message, "b".repeat(100));
             cleanup(&dir);
         });
     }
