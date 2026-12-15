@@ -4860,9 +4860,9 @@ pub(crate) fn custom_jvm_arguments(text: &str) -> Result<Vec<String>, String> {
             }
             continue;
         }
-        // An apostrophe opens a group only where a value starts, so a path
-        // such as C:\O'Brien keeps it.
-        let group_start = current.is_empty() || current.ends_with(['=', ':']);
+        // Single quotes group values, path components and path-list entries.
+        // An apostrophe inside a word such as O'Brien remains literal.
+        let group_start = current.is_empty() || current.ends_with(['=', ':', '\\', '/', ';']);
         match ch {
             '"' | '\'' if quote == Some(ch) => quote = None,
             '"' if quote.is_none() => quote = Some(ch),
@@ -5415,6 +5415,16 @@ mod tests {
         // Grouping still works where a value starts.
         assert_eq!(custom_jvm_arguments("-Dkey='a b' '-Dother=c d'").unwrap(), ["-Dkey=a b", "-Dother=c d"]);
         assert_eq!(custom_jvm_arguments(r"-javaagent:'C:\a b\agent.jar'").unwrap(), [r"-javaagent:C:\a b\agent.jar"]);
+    }
+
+    #[test]
+    fn single_quoted_jvm_path_components_and_path_lists_keep_word_apostrophes() {
+        let args = custom_jvm_arguments(
+            r"-Ddir=C:\'My Files'\mods -Dlist=C:/O'Brien/'Game Files';'D:\More Mods' -Dname=it's",
+        ).unwrap();
+        assert_eq!(args, [
+            r"-Ddir=C:\My Files\mods", r"-Dlist=C:/O'Brien/Game Files;D:\More Mods", "-Dname=it's",
+        ]);
     }
 
     #[test]
