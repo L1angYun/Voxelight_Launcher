@@ -27,8 +27,13 @@ import { InstanceDiscardGuardContext, type InstanceDiscardGuard } from "./instan
 import "./instance-detail-drawer.css";
 /** Two frames past the exit transition, in case `transitionend` never arrives. */
 const EXIT_FALLBACK_EXTRA_MS = 40;
-/** Extra room when a real transition is running: it ends the drawer itself. */
-const EXIT_LATE_START_MS = 240;
+/**
+ * A running exit transition ends the drawer itself, however slowly frames come
+ * (the Home world can hold one frame for a long time on its first entry). This
+ * limit only lets the drawer go when the transition never ends, as in a hidden
+ * window.
+ */
+const EXIT_STALL_LIMIT_MS = 1500;
 
 const ARROW_BLOCKED_SELECTOR = [
   "input",
@@ -222,7 +227,7 @@ export function InstanceDetailDrawer({
         : [];
       if (running.length > 0) {
         window.clearTimeout(timer);
-        timer = window.setTimeout(finish, baseDelay + EXIT_LATE_START_MS);
+        timer = window.setTimeout(finish, EXIT_STALL_LIMIT_MS);
         void Promise.all(running.map((animation) => animation.finished)).then(finish, finish);
       }
     };

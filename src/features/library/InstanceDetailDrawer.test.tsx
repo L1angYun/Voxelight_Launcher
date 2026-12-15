@@ -321,6 +321,31 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(container.querySelector(".vx-detail-drawer-layer")).toBeNull();
   });
 
+  it("keeps a closing drawer through slow frames until its fade ends, within a limit", async () => {
+    vi.useFakeTimers();
+    await render();
+    for (const ends of [true, false]) {
+      await openCard("alpha");
+      const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+      let end!: () => void;
+      const fade = { playState: "running", currentTime: 0, finished: new Promise<void>((resolve) => { end = resolve; }) };
+      Object.assign(drawer, { getAnimations: () => [fade] });
+      await act(async () => {
+        drawer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      // Stalled frames stretch the 80 ms fade far past its wall-clock time.
+      await act(async () => vi.advanceTimersByTimeAsync(900));
+      expect(container.querySelector(".vx-detail-drawer-layer")).not.toBeNull();
+      if (ends) {
+        await act(async () => { end(); await vi.advanceTimersByTimeAsync(0); });
+      } else {
+        // A fade that never ends (a hidden window) still lets the drawer go.
+        await act(async () => vi.advanceTimersByTimeAsync(700));
+      }
+      expect(container.querySelector(".vx-detail-drawer-layer")).toBeNull();
+    }
+  });
+
   it("keeps the closing drawer until its own exit transition ends", async () => {
     await render();
     await openCard("alpha");
