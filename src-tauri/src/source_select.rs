@@ -36,7 +36,8 @@ fn millis(value: Duration) -> u64 {
     value.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
-/// `None` means the probe failed (error, timeout or a non-2xx status).
+/// `None` means the probe failed (error, timeout, a non-2xx status, an answer
+/// that is not JSON, or a server that asked to wait).
 pub(crate) fn rank(official: Option<Duration>, mirror: Option<Duration>, at: Instant) -> Verdict {
     let mirror_first = match (official, mirror) {
         (None, Some(_)) => true,
@@ -66,11 +67,53 @@ async fn probe_one(
     url: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Option<Duration> {
-    let request = crate::minecraft::resolve_request_url(url, resolver).ok()?;
+    let request = reqwest::Url::parse(&crate::minecraft::resolve_request_url(url, resolver).ok()?).ok()?;
+    let origin = crate::parts::origin(&request);
+    // A server that asked to wait is not asked again, not even by a probe.
+    if crate::request_pacing::cooldown(&origin).is_some() {
+        return None;
+    }
     let started = Instant::now();
-    // Latency to the response headers; the body is dropped unread.
     let response = client.get(request).timeout(PROBE_TIMEOUT).send().await.ok()?;
-    response.status().is_success().then(|| started.elapsed())
+    if !response.status().is_success() {
+        // The metadata request after the probe honours the wait this answer asks for.
+        crate::request_pacing::HttpFailure::from_response(&response).record(&origin, Duration::from_millis(500));
+        return None;
+    }
+    // Latency to the response headers; only the start of the body is read.
+    let latency = started.elapsed();
+    json_object_answer(response).await.then_some(latency)
+}
+
+/// Whether a response is an HTML page, such as the sign-in or block page of
+/// a filtering proxy, instead of the JSON that was asked for.
+pub(crate) fn html_answer(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("text/html"))
+}
+
+/// Whether the answer is not HTML and its body starts like a JSON object; at
+/// most `PROBE_PREFIX` bytes are read.
+async fn json_object_answer(response: reqwest::Response) -> bool {
+    const PROBE_PREFIX: usize = 64 * 1024;
+    if html_answer(response.headers()) {
+        return false;
+    }
+    let mut read = 0;
+    let mut chunks = response.bytes_stream();
+    while let Some(Ok(chunk)) = futures_util::StreamExt::next(&mut chunks).await {
+        let start = if read == 0 { chunk.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&chunk) } else { &chunk };
+        if let Some(byte) = start.iter().find(|byte| !byte.is_ascii_whitespace()) {
+            return *byte == b'{';
+        }
+        read += chunk.len();
+        if read >= PROBE_PREFIX {
+            return false;
+        }
+    }
+    false
 }
 
 async fn probe(

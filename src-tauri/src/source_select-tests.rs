@@ -21,7 +21,14 @@ enum Route {
     Delay(u16, u64),
     /// Accept and never answer (the connection is held until the server drops).
     Hang,
+    /// A 200 HTML page, as a filtering proxy's sign-in page.
+    Html,
+    /// This status with `Retry-After` of this many seconds.
+    Wait(u16, u64),
 }
+
+/// What a successful route answers: the start of a version manifest.
+const MANIFEST_BODY: &str = r#"{"latest": {}, "versions": []}"#;
 
 impl ProbeServer {
     fn new(official: Route, mirror: Route) -> Self {
@@ -54,19 +61,22 @@ impl ProbeServer {
                     let line = String::from_utf8_lossy(&received).lines().next().unwrap_or_default().to_owned();
                     let route = if line.contains("/official") { official } else { mirror };
                     seen.lock().unwrap().push(line);
-                    let status = match route {
-                        Route::Status(status) => status,
+                    let (status, headers, body) = match route {
+                        Route::Status(status) => (status, String::new(), ""),
                         Route::Delay(status, ms) => {
                             thread::sleep(Duration::from_millis(ms));
-                            status
+                            (status, String::new(), "")
                         }
                         Route::Hang => {
                             held.lock().unwrap().push(socket);
                             return;
                         }
+                        Route::Html => (200, "Content-Type: text/html; charset=utf-8\r\n".into(), "<html><body>Sign in</body></html>"),
+                        Route::Wait(status, seconds) => (status, format!("Retry-After: {seconds}\r\n"), ""),
                     };
+                    let body = if body.is_empty() && (200..300).contains(&status) { MANIFEST_BODY } else { body };
                     let _ = socket.write_all(
-                        format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
+                        format!("HTTP/1.1 {status} X\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
                     );
                 }));
             }
@@ -229,6 +239,50 @@ fn u0272_a_hung_official_probe_times_out_as_unreachable() {
 }
 
 #[test]
+fn a_probe_keeps_a_servers_wait_and_never_probes_a_server_that_asked_to_wait() {
+    let official = ProbeServer::new(Route::Wait(429, 60), Route::Wait(429, 60));
+    let mirror = ProbeServer::new(Route::Status(500), Route::Status(500));
+    let (official_port, mirror_port) = (official.port, mirror.port);
+    let resolver = move |url: &str| {
+        let port = if url.contains("bmclapi") { mirror_port } else { official_port };
+        format!("http://127.0.0.1:{port}/manifest")
+    };
+    let fixture = fixture("auto");
+    let start = Instant::now();
+    let first = run(effective_with(&fixture.state, "auto", None, &resolver, || start));
+    assert_eq!(first.unwrap(), "auto");
+    let wait = crate::request_pacing::cooldown(&format!("http://127.0.0.1:{official_port}")).and_then(|failure| failure.retry_after);
+    assert!(wait.is_some_and(|wait| wait > Duration::from_secs(50)), "the metadata request honours the probe's 429: {wait:?}");
+    // The inconclusive verdict expired: the next probe leaves the waiting server alone.
+    let later = run(effective_with(&fixture.state, "auto", None, &resolver, || start + Duration::from_secs(61)));
+    assert_eq!(later.unwrap(), "auto");
+    assert_eq!(official.requests().len(), 1);
+    assert_eq!(mirror.requests().len(), 2);
+}
+
+#[test]
+fn an_intercepted_html_page_is_not_a_working_source() {
+    let server = ProbeServer::new(Route::Html, Route::Status(200));
+    let fixture = fixture("auto");
+    assert_eq!(passive(&fixture, &server, Instant::now()).unwrap(), "bmclapi");
+    let measured = verdict(&fixture).unwrap();
+    assert!(measured.conclusive && measured.official_ms.is_none() && measured.mirror_ms.is_some(), "{measured:?}");
+}
+
+#[test]
+fn only_an_html_content_type_marks_an_intercepted_answer() {
+    let headers = |value: &str| {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::CONTENT_TYPE, value.parse().unwrap());
+        headers
+    };
+    assert!(html_answer(&headers("text/html; charset=utf-8")));
+    assert!(html_answer(&headers("Text/HTML")));
+    assert!(!html_answer(&headers("application/json")));
+    assert!(!html_answer(&reqwest::header::HeaderMap::new()));
+}
+
+#[test]
 fn u0272_concurrent_callers_share_one_probe_pair() {
     let server = ProbeServer::new(Route::Status(200), Route::Status(200));
     let fixture = fixture("auto");
@@ -257,7 +311,8 @@ fn u0272_official_and_bmclapi_modes_never_probe() {
 
 #[test]
 fn u0272_inconclusive_verdict_is_retried_only_by_passive_callers() {
-    let server = ProbeServer::new(Route::Status(503), Route::Status(503));
+    // A 500 without Retry-After: a 503 would also ask the next probe to wait.
+    let server = ProbeServer::new(Route::Status(500), Route::Status(500));
     let fixture = fixture("auto");
     let resolver = server.resolver();
     let start = Instant::now();

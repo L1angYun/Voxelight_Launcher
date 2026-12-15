@@ -509,7 +509,8 @@ pub(crate) async fn test_proxy_connection(
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
         return Err(Error::Authentication.into());
     }
-    if !response.status().is_success() {
+    // A filtering proxy's own page is not a working path to the manifest.
+    if !response.status().is_success() || crate::source_select::html_answer(response.headers()) {
         return Err(Error::Connection.into());
     }
     Ok(ProxyTestResult {
