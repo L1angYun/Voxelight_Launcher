@@ -270,6 +270,19 @@ enum RunSignal {
 
 type TaskSignal = watch::Sender<RunSignal>;
 
+/// A background check must follow its original task even if the queue advances.
+#[derive(Clone, Default)]
+pub(crate) struct TaskCancellation(Option<watch::Receiver<RunSignal>>);
+
+impl TaskCancellation {
+    pub(crate) async fn during<F: Future>(self, future: F) -> Result<F::Output, String> {
+        match self.0 {
+            Some(signal) => race_cancellation(signal, future).await,
+            None => Ok(future.await),
+        }
+    }
+}
+
 /// Session cancellation can run under launcher locks. Only wake the exact
 /// reservations here. Their runners publish terminal states and do disk I/O.
 /// Weak handles cannot retain a finished task or affect a subsequent retry.
@@ -1450,11 +1463,12 @@ impl DownloadControl {
         self.stall_ms.store(limit.as_millis().max(1) as u64, Ordering::Relaxed);
     }
 
+    pub(crate) fn task_cancellation(&self) -> TaskCancellation {
+        TaskCancellation(self.active_signal())
+    }
+
     pub async fn during_cancellable_io<F: Future>(&self, future: F) -> Result<F::Output, String> {
-        match self.active_signal() {
-            Some(signal) => race_cancellation(signal, future).await,
-            None => Ok(future.await),
-        }
+        self.task_cancellation().during(future).await
     }
 
     /// Recheck the Lumen owner outside the scheduler lock, including after

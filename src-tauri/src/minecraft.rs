@@ -4800,18 +4800,19 @@ pub async fn launch(
     .await
 }
 
-/// The account check before a launch can wait for another refresh and for the
-/// profile service. Cancelling stops the wait at once; the check itself runs
-/// on, so a token rotation already under way is still saved. A cancel also
-/// wins over the check's result, so the task and the command agree.
-async fn cancellable_account_check<T: Send + 'static>(
+/// Stop the launch wait immediately. The check can cancel validation itself
+/// while finishing any token rotation already in progress.
+pub(crate) async fn cancellable_account_check<T: Send + 'static, F>(
     control: &crate::downloads::DownloadControl,
-    check: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
-) -> Result<T, String> {
-    let check = tauri::async_runtime::spawn(check);
-    let result = control.during_cancellable_io(check).await?.map_err(|error| error.to_string())?;
+    check: impl FnOnce(crate::downloads::TaskCancellation) -> F,
+) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>> + Send + 'static,
+{
+    let check = tauri::async_runtime::spawn(check(control.task_cancellation()));
+    let result = control.during_cancellable_io(check).await?;
     control.checkpoint().await?;
-    result
+    result.map_err(|error| error.to_string())?
 }
 
 /// The game's proxy flags: the instance's game proxy mode wins over the global
@@ -5106,8 +5107,9 @@ async fn launch_prepared(
             .try_state::<Arc<crate::auth::AuthService>>()
             .ok_or("认证服务未初始化")?;
         let (auth, saved, refreshed, id) = (auth.inner().clone(), state.clone(), app.clone(), account.id.clone());
-        Some(cancellable_account_check(&state.control, async move {
-            auth.game_credentials(&id, crate::auth_commands::SaveRefresh(&saved, Some(&refreshed))).await
+        Some(cancellable_account_check(&state.control, |cancel| async move {
+            let save = crate::auth_commands::SaveRefresh(&saved, Some(&refreshed));
+            auth.game_credentials_until_cancelled(&id, save, cancel).await
         }).await?)
     } else {
         None
@@ -5759,7 +5761,7 @@ mod tests {
                 stalled.await.unwrap();
                 state.control.cancel(&id);
             };
-            let launch = cancellable_account_check(&state.control, check);
+            let launch = cancellable_account_check(&state.control, |_| check);
             let result = tokio::time::timeout(Duration::from_secs(2), futures_util::future::join(launch, cancel)).await;
             assert_eq!(result.expect("cancel did not end the wait").0.unwrap_err(), crate::downloads::CANCELLED);
             release.send(()).unwrap();
