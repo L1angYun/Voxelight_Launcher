@@ -22,6 +22,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
+const METADATA_TOO_LARGE: &str = "元数据超出大小限制";
 const VERSION_PROFILE_BYTES: u64 = 8 * 1024 * 1024;
 const VERSION_PROFILE_TOO_LARGE: &str = "版本元数据大小超过 8 MiB";
 
@@ -506,14 +507,14 @@ async fn read_metadata_bytes(response: reqwest::Response, limit: usize) -> Resul
         .content_length()
         .is_some_and(|size| size > limit as u64)
     {
-        return Err("元数据超出大小限制".into());
+        return Err(METADATA_TOO_LARGE.into());
     }
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| e.to_string())?;
         if bytes.len() + chunk.len() > limit {
-            return Err("元数据超出大小限制".into());
+            return Err(METADATA_TOO_LARGE.into());
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -826,35 +827,46 @@ async fn read_cached_manifests_with_origin(state: &LauncherState, source: &str) 
     Ok((manifests, publisher))
 }
 
+/// An oversized manifest fails validation before there is any JSON to
+/// parse. An ordinary network failure leaves the probe verdict intact.
+async fn fetch_manifest_candidate(
+    state: &LauncherState,
+    candidate: &UrlCandidate,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+    control: Option<&crate::downloads::DownloadControl>,
+) -> Result<Result<Vec<u8>, String>, String> {
+    let result = fetch_metadata_candidate(state.client()?, &candidate.url, MAX_MANIFEST_BYTES, resolver, control).await?;
+    if matches!(&result, Err(error) if error == METADATA_TOO_LARGE) {
+        crate::source_select::invalid_manifest(state, candidate.mirror);
+    }
+    Ok(result)
+}
+
 async fn manifest_with_resolver(
     state: &LauncherState,
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Result<Value, String> {
-    match fetch_bytes_candidates_prefer_resolved(
-        state.client()?,
-        MANIFEST_URL,
-        MAX_MANIFEST_BYTES,
-        source,
-        resolver,
-        None,
-        |bytes, candidate| parse_manifest(bytes)
-            .inspect_err(|_| crate::source_select::invalid_manifest(state, candidate.mirror)),
-        |_, _| true,
-        None,
-    )
-    .await
-    {
-        Ok((bytes, value, candidate)) => {
-            cache_manifest(state, &bytes, candidate.mirror).await;
-            Ok(value)
-        }
-        Err(error) => read_cached_manifests(state, source)
-            .await?
-            .into_iter()
-            .next()
-            .ok_or(error),
+    let mut errors = Vec::new();
+    for candidate in download_url_candidates(MANIFEST_URL, source)? {
+        let result = fetch_manifest_candidate(state, &candidate, resolver, None).await?;
+        let error = match result {
+            Ok(bytes) => match parse_manifest(&bytes) {
+                Ok(value) => {
+                    cache_manifest(state, &bytes, candidate.mirror).await;
+                    return Ok(value);
+                }
+                Err(error) => {
+                    crate::source_select::invalid_manifest(state, candidate.mirror);
+                    error
+                }
+            },
+            Err(error) => error,
+        };
+        errors.push(format!("{}：{error}", candidate.url));
     }
+    read_cached_manifests(state, source).await?.into_iter().next()
+        .ok_or_else(|| format!("元数据候选均失败：{}", errors.join("；")))
 }
 
 pub async fn manifest(state: &LauncherState) -> Result<Value, String> {
@@ -1350,9 +1362,7 @@ async fn is_official_id_in_allowed_manifests(
     if prefetched.is_none() {
         let mut fetched = Vec::new();
         for candidate in download_url_candidates(MANIFEST_URL, source)? {
-            let Ok(bytes) =
-                fetch_metadata_candidate(state.client()?, &candidate.url, MAX_MANIFEST_BYTES, resolver, control).await?
-            else {
+            let Ok(bytes) = fetch_manifest_candidate(state, &candidate, resolver, control).await? else {
                 continue;
             };
             let Ok(manifest) = parse_json(&bytes) else {
@@ -2724,15 +2734,7 @@ async fn official_metadata_at_paths_with_prefetched(
         {
             (bytes.clone(), value.clone())
         } else {
-            let bytes = match fetch_metadata_candidate(
-                state.client()?,
-                &candidate.url,
-                MAX_MANIFEST_BYTES,
-                resolver,
-                control,
-            )
-            .await?
-            {
+            let bytes = match fetch_manifest_candidate(state, &candidate, resolver, control).await? {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     errors.push(format!("{}：{error}", candidate.url));
@@ -8914,6 +8916,47 @@ mod tests {
             assert!(manifest_with_resolver(&state, "official", &offline).await.is_err());
             drop(state);
             fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn oversized_manifests_invalidate_the_preferred_source_in_every_fetch_path() {
+        block_on(async {
+            let directory = source_test_directory("oversized-manifest");
+            let state = source_test_state(&directory);
+            let limit = MAX_MANIFEST_BYTES + 1;
+            let declared = Scripted::status(200).without_length().with_headers(vec![("Content-Length", limit.to_string())]);
+            let streamed = Scripted::status(200).without_length().with_body(vec![b' '; limit]);
+            let official = RangeServer::new(vec![declared.clone(), streamed, declared.clone(), declared]);
+            let mirror = RangeServer::repeating(vec![Scripted::status(500)]);
+            let resolver = two_servers(&official, &mirror);
+            let mut stale = Vec::new();
+            for path in ["declared", "streamed", "prefetch", "profile"] {
+                *state.source_verdict.lock().await = Some(crate::source_select::rank(
+                    Some(Duration::from_millis(10)), None, std::time::Instant::now(),
+                ));
+                match path {
+                    "prefetch" => {
+                        assert!(!is_official_id_in_allowed_manifests(
+                            &state, "fixture", "auto", &resolver, None, &mut None,
+                        ).await.unwrap());
+                    }
+                    "profile" => {
+                        assert!(official_metadata_with_resolver(&state, "fixture", &directory, "auto", &resolver).await.is_err());
+                    }
+                    _ => {
+                        let error = manifest_with_resolver(&state, "auto", &resolver).await.unwrap_err();
+                        assert!(error.contains("元数据超出大小限制"), "{path}: {error}");
+                    }
+                }
+                if state.source_verdict.lock().await.is_some() {
+                    stale.push(path);
+                }
+            }
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+            assert_eq!(official.count(), 4);
+            assert!(stale.is_empty(), "oversized manifest kept the previous verdict in {stale:?}");
         });
     }
 
