@@ -89,6 +89,8 @@ export default function PrimitiveGallery() {
     backgroundDrift: false,
     backgroundWorld: true,
     javaAutoDownload: true,
+    usePatchedLwjgl: true,
+    patchedLwjglNoticeShown: false,
     defaultSkin: "steve",
     checkForUpdates: false,
     updateSource: "auto",

@@ -1433,14 +1433,18 @@ async fn run_tool(
                 }
             }
             selected_rev.reverse();
-            Ok(json!({
+            let mut result = json!({
                 "instanceId": instance_id,
                 "hasLog": log.path.is_some(),
                 "totalLines": total,
                 "returnedLines": selected_rev.len(),
                 "truncated": log.truncated || start > 0 || char_truncated,
                 "lines": selected_rev,
-            }))
+            });
+            if let Some(build) = log.patched_lwjgl {
+                result["patchedLwjgl"] = json!(build);
+            }
+            Ok(result)
         }
         "diagnose_instance" => {
             let instance_id = require_string(args, "instanceId")?;

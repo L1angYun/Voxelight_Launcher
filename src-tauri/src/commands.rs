@@ -129,6 +129,18 @@ pub fn set_tour_completed(state: Shared<'_>, completed: bool) -> AppResult<Confi
     set_tour_completed_inner(&state, completed).map(Config::with_folder_availability).map_err(expected)
 }
 
+fn mark_patched_lwjgl_notice_shown_inner(state: &LauncherState) -> Result<Config, String> {
+    state.update(|data| {
+        data.config.patched_lwjgl_notice_shown = true;
+        Ok(data.config.clone())
+    })
+}
+
+#[tauri::command]
+pub fn mark_patched_lwjgl_notice_shown(state: Shared<'_>) -> AppResult<Config> {
+    mark_patched_lwjgl_notice_shown_inner(&state).map(Config::with_folder_availability).map_err(expected)
+}
+
 #[tauri::command]
 pub async fn save_config(
     window: tauri::WebviewWindow,
@@ -429,6 +441,8 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
         // Only set_tour_completed changes this: a Settings page opened before
         // the tour ended, or an imported preset, must not bring it back.
         config.tour_completed = data.config.tour_completed;
+        // Only the UI that displayed the first-use notice can acknowledge it.
+        config.patched_lwjgl_notice_shown = data.config.patched_lwjgl_notice_shown;
         let previous = approved_against.unwrap_or(&data.config);
         if previous.jvm_arguments != data.config.jvm_arguments && config.jvm_arguments == previous.jvm_arguments {
             return Err(crate::errors::STORAGE_STATE_CHANGED.into());
@@ -440,6 +454,13 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
             .is_empty()
         {
             return Err(crate::network::Error::TlsInheritance.code().to_owned());
+        }
+        if data.config.use_patched_lwjgl && !config.use_patched_lwjgl {
+            // An older game may still exit after the player switches the setting back on.
+            data.patched_lwjgl_generation = data.patched_lwjgl_generation.wrapping_add(1);
+            for instance in &mut data.instances {
+                instance.failed_patched_lwjgl_sha256 = None;
+            }
         }
         replaced = Some(std::mem::replace(&mut data.config, config.clone()));
         Ok(config)
@@ -1751,6 +1772,8 @@ pub(crate) async fn copy_instance_inner(
             game_directory: directory.clone(),
             created_at: chrono::Utc::now().to_rfc3339(),
             last_played: None,
+            last_patched_lwjgl: None,
+            failed_patched_lwjgl_sha256: None,
             category: source_for_record.category.clone(),
             icon_path,
             notes: source_for_record.notes.clone(),
@@ -4280,6 +4303,46 @@ mod tests {
 mod scoped_settings_save_tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn patched_lwjgl_notice_survives_a_stale_settings_save() {
+        let (root, state) = owned_profile();
+        let stale = state.snapshot().unwrap().config;
+        let held = state.operation.try_lock().unwrap();
+        let saved = mark_patched_lwjgl_notice_shown_inner(&state).unwrap();
+        assert!(saved.patched_lwjgl_notice_shown);
+        drop(held);
+        save_config_inner(&state, stale).unwrap();
+        let profile: Persisted = serde_json::from_slice(&fs::read(root.path().join("state.json")).unwrap()).unwrap();
+        assert!(profile.config.patched_lwjgl_notice_shown);
+    }
+
+    #[test]
+    fn disabling_patched_lwjgl_clears_all_failures_and_invalidates_pending_launches_once() {
+        let (root, state) = owned_profile();
+        state.update(|data| {
+            for id in ["a", "b"] {
+                data.instances.push(Instance {
+                    id: id.into(),
+                    failed_patched_lwjgl_sha256: Some("a".repeat(64)),
+                    ..Default::default()
+                });
+            }
+            Ok(())
+        }).unwrap();
+        for (enabled, generation) in [(true, 0), (false, 1), (false, 1), (true, 1)] {
+            let mut next = state.snapshot().unwrap().config;
+            next.use_patched_lwjgl = enabled;
+            save_config_inner(&state, next).unwrap();
+            let saved: Persisted = serde_json::from_slice(&fs::read(root.path().join("state.json")).unwrap()).unwrap();
+            assert_eq!(saved.config.use_patched_lwjgl, enabled);
+            assert_eq!(saved.patched_lwjgl_generation, generation);
+            assert_eq!(saved.instances.len(), 2);
+            for instance in saved.instances {
+                assert_eq!(instance.failed_patched_lwjgl_sha256.is_some(), generation == 0);
+            }
+        }
+    }
 
     #[test]
     fn u1_the_tour_flag_is_saved_on_its_own_even_during_an_install_and_a_config_save_keeps_it() {

@@ -122,7 +122,7 @@ fn append_limited(directory: &Path, record: &[u8], shard_limit: u64) -> io::Resu
 }
 
 #[cfg(windows)]
-fn encode_args(content: &str, code_page: u32) -> Option<Vec<u8>> {
+pub(crate) fn encode_args(content: &str, code_page: u32) -> Option<Vec<u8>> {
     use windows::core::{BOOL, PCSTR};
     use windows::Win32::Globalization::{WideCharToMultiByte, CP_UTF8, WC_NO_BEST_FIT_CHARS};
     if code_page == CP_UTF8 || content.is_empty() {

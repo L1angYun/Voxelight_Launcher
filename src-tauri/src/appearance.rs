@@ -183,6 +183,8 @@ fn sanitize_imported_preset(previous: &Config, config: &mut Config) {
     // or Microsoft Client ID settings, redirect Lumen's DPAPI-stored API key to another
     // endpoint, silently enable proactive crash auto-send, or elevate permissions.
     config.jvm_arguments = previous.jvm_arguments.clone();
+    config.use_patched_lwjgl = previous.use_patched_lwjgl;
+    config.patched_lwjgl_notice_shown = previous.patched_lwjgl_notice_shown;
     config.proxy_mode = previous.proxy_mode.clone();
     config.proxy_scheme = previous.proxy_scheme.clone();
     config.proxy_host = previous.proxy_host.clone();
@@ -363,6 +365,15 @@ mod tests {
         assert_eq!(state.snapshot().unwrap().config.jvm_arguments, imported.config.jvm_arguments);
         drop(state);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_imported_preset_cannot_turn_on_patched_lwjgl_or_suppress_its_notice() {
+        let previous = Config { use_patched_lwjgl: false, ..Default::default() };
+        let mut incoming = Config { patched_lwjgl_notice_shown: true, ..Default::default() };
+        sanitize_imported_preset(&previous, &mut incoming);
+        assert!(!incoming.use_patched_lwjgl);
+        assert!(!incoming.patched_lwjgl_notice_shown);
     }
 
     #[test]

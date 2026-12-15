@@ -1,0 +1,373 @@
+//! Optional core DLL for an otherwise unmodified Minecraft launch.
+use super::{classpath_artifact, custom_jvm_arguments, native_download, rules_allow};
+use crate::{
+    models::{Instance, JavaRuntime},
+    patched_lwjgl::{self, Build},
+    processes::PatchedLwjgl,
+    storage::{process_path_text, safe_join, LauncherState},
+};
+use serde_json::{json, Value};
+use sha1::{Digest, Sha1};
+use std::{
+    ffi::OsString,
+    fs,
+    io::{self, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(super) fn windows_x64() -> bool {
+    use windows::Win32::System::{
+        SystemInformation::{IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_AMD64},
+        Threading::{GetCurrentProcess, IsWow64Process2},
+    };
+    // An x64 launcher can also run under emulation on ARM64.
+    let mut process = IMAGE_FILE_MACHINE::default();
+    let mut native = IMAGE_FILE_MACHINE::default();
+    unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut native)) }.is_ok()
+        && native == IMAGE_FILE_MACHINE_AMD64
+}
+
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+pub(super) fn windows_x64() -> bool {
+    false
+}
+
+fn java_x64(path: &Path) -> io::Result<bool> {
+    // Both ARM64 and x64 VMs can print "64-Bit". Read the PE machine field
+    // from the very executable we selected, without starting Java again.
+    let mut file = fs::File::open(path)?;
+    let mut dos = [0; 64];
+    file.read_exact(&mut dos)?;
+    let offset = u32::from_le_bytes(dos[60..64].try_into().unwrap());
+    if &dos[..2] != b"MZ" || offset < 64 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(offset.into()))?;
+    let mut header = [0; 6];
+    file.read_exact(&mut header)?;
+    Ok(&header == b"PE\0\0\x64\x86")
+}
+
+fn overrides(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+        matches!(key, "-Dorg.lwjgl.libname" | "-Dorg.lwjgl.librarypath") || arg.starts_with('@')
+    })
+}
+
+fn text_override(text: &str) -> bool {
+    // Unknown/indirect options are not proof that the player made no choice.
+    custom_jvm_arguments(text).map_or(true, |arguments| overrides(&arguments))
+}
+
+pub(super) fn environment_override(read: impl Fn(&str) -> Option<OsString>) -> bool {
+    ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"]
+        .into_iter()
+        .filter_map(read)
+        .any(|text| text.to_str().is_none_or(text_override))
+}
+
+fn sha1_matches(path: &Path, expected: &str) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut digest = Sha1::new();
+    io::copy(&mut file, &mut digest).is_ok() && format!("{:x}", digest.finalize()) == expected
+}
+
+fn original_dll(path: &Path, build: &Build) -> bool {
+    let Ok(file) = fs::File::open(path) else { return false };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return false;
+    };
+    let Ok(entry) = archive.by_name(build.entry) else {
+        return false;
+    };
+    if entry.size() != build.original_size || !entry.is_file() {
+        return false;
+    }
+    let mut digest = sha2::Sha256::new();
+    io::copy(&mut entry.take(build.original_size + 1), &mut digest).ok() == Some(build.original_size)
+        && format!("{:x}", digest.finalize()) == build.original_sha256
+}
+
+pub(super) struct Launch<'a> {
+    pub enabled: bool,
+    pub windows_x64: bool,
+    pub java: &'a JavaRuntime,
+    pub instance: Option<&'a Instance>,
+    pub global_jvm: &'a str,
+    pub environment_override: bool,
+    pub metadata: &'a Value,
+    pub libraries: &'a Path,
+    pub classpath: &'a str,
+    pub natives: &'a Path,
+}
+
+impl Launch<'_> {
+    // 3.2.x uses a separate extraction classifier. 3.3.x has native artifacts
+    // on the classpath, including other architectures in the same profile.
+    fn jars(&self, build: &Build) -> Option<(PathBuf, PathBuf)> {
+        let mut core = None;
+        let mut natives = None;
+        let add = |target: &mut Option<PathBuf>, path: PathBuf| {
+            if target.as_ref().is_some_and(|old| old != &path) {
+                return None;
+            }
+            *target = Some(path);
+            Some(())
+        };
+        for library in self.metadata["libraries"].as_array()? {
+            if !rules_allow(library.get("rules")) {
+                continue;
+            }
+            let name = library["name"].as_str()?;
+            let Some(coordinate) = name.strip_prefix("org.lwjgl:lwjgl:") else {
+                continue;
+            };
+            let coordinate = coordinate.strip_suffix("@jar").unwrap_or(coordinate);
+            let (version, classifier) = coordinate.split_once(':').unwrap_or((coordinate, ""));
+            if matches!(classifier, "natives-windows-x86" | "natives-windows-arm64") {
+                continue;
+            }
+            if version != build.version {
+                return None;
+            }
+            if let Some(path) = classpath_artifact(library, self.libraries).ok()? {
+                let arg = process_path_text(&path).ok()?;
+                if !self.classpath.split(';').any(|entry| entry == arg) {
+                    return None;
+                }
+                match classifier {
+                    "" => add(&mut core, path)?,
+                    "natives-windows" => add(&mut natives, path)?,
+                    _ => return None,
+                }
+            }
+            if let Some(download) = native_download(library, self.libraries).ok()? {
+                add(&mut natives, download.path)?;
+            }
+        }
+        Some((core?, natives?))
+    }
+
+    fn select<'a>(&self, jvm: &[String], builds: &'a [Build]) -> Result<&'a Build, &'static str> {
+        if !self.enabled {
+            return Err("setting disabled");
+        }
+        let instance = self.instance.filter(|row| !row.id.is_empty()).ok_or("no instance")?;
+        if !self.windows_x64 {
+            return Err("requires Windows x64");
+        }
+        if !self.java.is_64bit || !java_x64(Path::new(&self.java.path)).unwrap_or(false) {
+            return Err("Java is not confirmed x64");
+        }
+        // jvm already contains the effective custom options and expanded
+        // version options. Check the global options even for an instance pin.
+        if self.environment_override || overrides(jvm) || text_override(self.global_jvm) {
+            return Err("existing LWJGL override");
+        }
+        let mut found = false;
+        for (i, arg) in jvm.iter().enumerate() {
+            let cp = if matches!(arg.as_str(), "-cp" | "-classpath" | "--class-path") {
+                Some(jvm.get(i + 1).map_or("", String::as_str))
+            } else {
+                arg.strip_prefix("--class-path=")
+            };
+            if let Some(value) = cp {
+                if value != self.classpath {
+                    return Err("custom Java classpath");
+                }
+                found = true;
+            }
+        }
+        if !found {
+            return Err("custom Java classpath");
+        }
+        let release = self.metadata["_launcherBaseId"].as_str().unwrap_or_default();
+        let build = builds
+            .iter()
+            .find(|build| build.minecraft.contains(&release))
+            .ok_or("Minecraft release is not covered")?;
+        if instance.failed_patched_lwjgl_sha256.as_deref() == Some(build.patched_sha256) {
+            return Err("this build failed to load for this instance");
+        }
+        let (core, natives) = self.jars(build).ok_or("missing or ambiguous LWJGL libraries")?;
+        if !sha1_matches(&core, build.core_sha1) {
+            return Err("LWJGL core jar does not match Mojang's file");
+        }
+        if !sha1_matches(&natives, build.natives_sha1) && !original_dll(&natives, build) {
+            return Err("Windows natives do not match Mojang's files");
+        }
+        // Another classifier could replace or exclude the extracted library.
+        // Newer profiles normally load directly from the classpath instead.
+        const MISMATCH: &str = "unpacked lwjgl.dll does not match Mojang's file";
+        let dll = safe_join(self.natives, "lwjgl.dll").map_err(|_| MISMATCH)?;
+        if (build.entry == "lwjgl.dll" || dll.try_exists().map_err(|_| MISMATCH)?)
+            && crate::instances::sha256(&dll).as_deref() != Ok(build.original_sha256)
+        {
+            return Err(MISMATCH);
+        }
+        Ok(build)
+    }
+
+    pub(super) fn prepare(
+        &self,
+        jvm: &[String],
+        builds: &[Build],
+        state: &LauncherState,
+        command: &tokio::process::Command,
+        tail: &[String],
+    ) -> Result<Applied, String> {
+        // The previous process can save a failure between the launch snapshot
+        // and the check that the instance has stopped. Use its latest state.
+        let id = &self.instance.ok_or("no instance")?.id;
+        let latest = state.snapshot()?;
+        let current = Launch {
+            enabled: self.enabled && latest.config.use_patched_lwjgl,
+            instance: latest.instances.iter().find(|row| row.id == *id),
+            ..*self
+        };
+        let build = current.select(jvm, builds)?;
+        let path = library_path(&patched_lwjgl::prepare(&state.data_dir, build)?)?;
+        if !command_fits(command.as_std(), tail, &path) {
+            return Err("library path exceeds Java command line limit".into());
+        }
+        Ok(Applied::new(build, path, id, latest.patched_lwjgl_generation))
+    }
+}
+
+const OPTION: &str = "-Dorg.lwjgl.libname=";
+
+fn command_fits(command: &std::process::Command, tail: &[String], path: &str) -> bool {
+    // CreateProcessW counts UTF-16 units, including the terminating NUL.
+    // Bound quoting, escaping and separators even on the direct Java 8 path.
+    let units = |arg: &std::ffi::OsStr| {
+        let text = arg.to_string_lossy();
+        text.encode_utf16().count() + text.matches(['\\', '"']).count() + 3
+    };
+    let existing = units(command.get_program())
+        + command.get_args().map(units).sum::<usize>()
+        + tail.iter().map(|arg| units(arg.as_ref())).sum::<usize>();
+    existing + OPTION.len() + units(path.as_ref()) < 32_767
+}
+
+fn library_path(path: &Path) -> Result<String, String> {
+    if !path.is_absolute() {
+        return Err("relative library path".into());
+    }
+    let text = process_path_text(path)?.replace('/', "\\");
+    #[cfg(windows)]
+    if crate::process_output::encode_args(&text, unsafe { windows::Win32::Globalization::GetACP() }).is_none() {
+        return Err("library path cannot be represented for Java".into());
+    }
+    Ok(text)
+}
+
+/// Keep this option outside the optional @file. The final DLL check takes
+/// place after any pause and immediately before the process is started.
+pub(super) fn append_game(command: &mut tokio::process::Command, tail: &[String], path: Option<&str>) {
+    if let Some(path) = path {
+        command.arg(format!("{OPTION}{path}"));
+    }
+    command.args(tail);
+}
+
+pub(super) struct Applied {
+    pub info: PatchedLwjgl,
+    pub path: String,
+    instance_id: String,
+    generation: u64,
+    named: AtomicBool,
+    link_error: AtomicBool,
+}
+
+impl Applied {
+    fn new(build: &Build, path: String, instance_id: &str, generation: u64) -> Self {
+        Self {
+            info: PatchedLwjgl {
+                version: build.version.into(),
+                sha256: build.patched_sha256.into(),
+            },
+            path,
+            instance_id: instance_id.into(),
+            generation,
+            named: AtomicBool::new(false),
+            link_error: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn observe(&self, line: &str) {
+        // Only the child's pipes count. Never match our own header or logs.
+        if !line
+            .as_bytes()
+            .windows(9)
+            .any(|part| part.eq_ignore_ascii_case(b"lwjgl.dll"))
+        {
+            return;
+        }
+        let normalized = line.replace('/', "\\").to_lowercase();
+        let path = self.path.to_lowercase();
+        if normalized.match_indices(&path).any(|(index, _)| {
+            normalized[index + path.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || ":,;'\")]}>".contains(c))
+        }) {
+            self.named.store(true, Ordering::Release);
+            if line.contains("UnsatisfiedLinkError") {
+                self.link_error.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub(super) fn failure_notice(
+        &self,
+        state: &LauncherState,
+        success: bool,
+        requested_stop: bool,
+        graphics_started: bool,
+    ) -> Option<Value> {
+        if success
+            || requested_stop
+            || !(self.link_error.load(Ordering::Acquire)
+                || (!graphics_started && self.named.load(Ordering::Acquire)))
+        {
+            return None;
+        }
+        let persisted = state
+            .update(|data| {
+                if !data.config.use_patched_lwjgl || data.patched_lwjgl_generation != self.generation {
+                    return Ok(false);
+                }
+                let Some(instance) = data.instances.iter_mut().find(|row| row.id == self.instance_id) else {
+                    return Ok(false);
+                };
+                instance.failed_patched_lwjgl_sha256 = Some(self.info.sha256.clone());
+                Ok(true)
+            })
+            .unwrap_or(false);
+        Some(json!({
+            "code": "patchedLwjglLoadFailed",
+            "params": {
+                "instanceId": self.instance_id, "version": self.info.version,
+                "sha256": self.info.sha256, "persisted": persisted
+            }
+        }))
+    }
+}
+
+pub(super) fn launch_status(metadata: &Value, choice: &Result<Applied, String>) -> (String, bool) {
+    match choice {
+        Ok(patch) => (patch.info.disclosure(), false),
+        Err(reason) => (
+            format!("Voxelight LWJGL patch skipped: {reason}"),
+            super::lwjgl_load_race(metadata),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests;

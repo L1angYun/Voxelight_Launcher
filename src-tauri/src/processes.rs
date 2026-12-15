@@ -2,7 +2,7 @@ use crate::path_grants::{PathGrants, PathUse};
 use crate::{
     errors::{expected, AppResult},
     game_process::{StopHandle, StopResult, StopStatus},
-    models::{Config, LogEvent},
+    models::{Config, Instance, LogEvent},
     storage::{safe_join, LauncherState},
 };
 use serde::Serialize;
@@ -12,9 +12,38 @@ use std::{
     io::{Read, Seek},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, RwLock},
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, State};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct PatchedLwjgl {
+    pub version: String,
+    pub sha256: String,
+}
+
+impl PatchedLwjgl {
+    pub(crate) fn disclosure(&self) -> String {
+        format!(
+            "Using Voxelight patched lwjgl.dll (LWJGL {}, SHA-256 {}). Source: {}",
+            self.version, self.sha256, crate::patched_lwjgl::source_url(),
+        )
+    }
+
+    // The saved hash belongs to that launch, even after an update changes the
+    // bundle. Ignore malformed metadata without discarding a whole game record.
+    pub(crate) fn deserialize_optional<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error> {
+        let value = serde::Deserialize::deserialize(deserializer)?;
+        Ok(serde_json::from_value::<Self>(value).ok().filter(|build| {
+            build.version.split('.').count() == 3
+                && build.version.split('.').all(|s| !s.is_empty() && s.len() <= 3 && s.bytes().all(|c| c.is_ascii_digit()))
+                && build.sha256.len() == 64
+                && build.sha256.bytes().all(|c| c.is_ascii_hexdigit())
+        }))
+    }
+}
 
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -25,6 +54,8 @@ pub struct RunningGame {
     pub instance_id: Option<String>,
     pub game_directory: String,
     pub started_at: String,
+    #[serde(default, deserialize_with = "PatchedLwjgl::deserialize_optional", skip_serializing_if = "Option::is_none")]
+    pub patched_lwjgl: Option<PatchedLwjgl>,
     /// The configured root whose libraries/ and versions/ the game reads.
     /// Internal only: installs into that root must wait for the game to exit.
     #[serde(skip)]
@@ -169,7 +200,7 @@ impl GameRegistry {
                 // Store the spelling as given, like register(): the comparator
                 // must resolve aliases itself rather than rely on this fixture.
                 game_directory: directory.display().to_string(), started_at: String::new(),
-                library_root: String::new() },
+                patched_lwjgl: None, library_root: String::new() },
         });
     }
 
@@ -268,6 +299,7 @@ impl RunningGame {
             instance_id,
             game_directory: directory.to_string_lossy().into_owned(),
             started_at: chrono::Utc::now().to_rfc3339(),
+            patched_lwjgl: None,
             library_root: library_root.to_string_lossy().into_owned(),
         }
     }
@@ -333,8 +365,10 @@ pub(crate) async fn record_game(
     instance: Option<&crate::models::Instance>,
     directory: &Path,
     library_root: &Path,
+    patched_lwjgl: Option<PatchedLwjgl>,
 ) -> Result<(RunningGame, tokio::process::Child), String> {
-    let game = RunningGame::new(game_id, pid, version, instance.map(|i| i.id.clone()), directory, library_root);
+    let mut game = RunningGame::new(game_id, pid, version, instance.map(|i| i.id.clone()), directory, library_root);
+    game.patched_lwjgl = patched_lwjgl;
     #[cfg(windows)]
     if let Err(error) = save_game(&state.data_dir, &game, &child, instance.map_or(version, |i| i.name.as_str())) {
         // The launch operation still owns the directory until this process is gone.
@@ -466,7 +500,7 @@ pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
     }, |id, pid, process| {
         let (app, state) = (app.clone(), state.clone());
         tauri::async_runtime::spawn(async move {
-            finish_game(&app, &state, &id, pid, process.wait().await, None);
+            finish_game(&app, &state, &id, pid, process.wait().await, None, None);
         });
     });
     let state = Arc::downgrade(state);
@@ -672,6 +706,7 @@ pub(crate) fn finish_game(
     pid: u32,
     exit: crate::game_process::GameExit,
     hint: Option<&str>,
+    notice: Option<serde_json::Value>,
 ) {
     match unregister(state, game_id, |games| {
         let _ = app.emit("launcher://games", games);
@@ -695,7 +730,11 @@ pub(crate) fn finish_game(
         if exit.success() { "info" } else { "error" },
         format!("Minecraft PID {pid} 已退出，退出码 {code:?}"),
     );
-    let _ = app.emit("launcher://game-exit", exit.event_payload(game_id, pid, hint));
+    let mut payload = exit.event_payload(game_id, pid, hint);
+    if let Some(notice) = notice {
+        payload["notice"] = notice;
+    }
+    let _ = app.emit("launcher://game-exit", payload);
 }
 
 #[tauri::command]
@@ -855,6 +894,8 @@ pub struct Diagnosis {
     kind: DiagnosisKind,
     pub log_path: Option<String>,
     pub excerpt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patched_lwjgl: Option<PatchedLwjgl>,
 }
 
 fn classify(text: &str) -> DiagnosisKind {
@@ -1070,6 +1111,30 @@ pub fn diagnose_instance(
     diagnose_instance_inner(state.inner().as_ref(), version_id, instance_id).map_err(expected)
 }
 
+fn launch_time(instance: &Instance) -> Option<SystemTime> {
+    chrono::DateTime::parse_from_rfc3339(instance.last_played.as_deref()?).ok().map(SystemTime::from)
+}
+
+// A shared directory can hold crash reports from several instances. Do not
+// assign another instance's report to a launch using a different library.
+fn next_shared_launch(instances: &[Instance], selected: Option<&Instance>) -> Option<SystemTime> {
+    let selected = selected?;
+    let start = launch_time(selected)?;
+    instances.iter()
+        .filter(|row| row.last_patched_lwjgl.is_some() || selected.last_patched_lwjgl.is_some())
+        .filter(|row| crate::models::same_game_folder_path(&row.game_directory, &selected.game_directory))
+        .filter_map(launch_time)
+        .filter(|time| *time > start)
+        .min()
+}
+
+// A JVM may die before rotating latest.log. FAT rounds file times down by
+// up to two seconds, so keep the existing tolerance at the start.
+fn current_log(time: SystemTime, start: Option<SystemTime>, end: Option<SystemTime>) -> bool {
+    start.is_none_or(|start| time + std::time::Duration::from_secs(2) >= start)
+        && end.is_none_or(|end| time < end)
+}
+
 pub(crate) fn diagnose_instance_inner(
     state: &LauncherState,
     version_id: String,
@@ -1085,17 +1150,13 @@ pub(crate) fn diagnose_instance_inner(
         let metadata = path.metadata().ok()?;
         metadata.is_file().then_some((metadata.modified().ok()?, path))
     });
-    let session_start = instance
-        .and_then(|row| row.last_played.as_deref())
-        .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
-        .map(std::time::SystemTime::from)
+    let session_end = next_shared_launch(&data.instances, instance);
+    let session_start = instance.and_then(launch_time)
         .or_else(|| {
             // Allow coarse filesystem timestamps and trailing shutdown log lines.
             latest.as_ref()?.0.checked_sub(std::time::Duration::from_secs(2))
         });
-    // The JVM can exit before it rotates the previous session's log. FAT drives
-    // round the time of a file down to two seconds.
-    let latest = latest.filter(|(time, _)| session_start.is_none_or(|start| *time + std::time::Duration::from_secs(2) >= start))
+    let latest = latest.filter(|(time, _)| current_log(*time, session_start, session_end))
         .map(|(_, path)| path);
     let mut candidates = Vec::new();
     if let Ok(entries) = std::fs::read_dir(crashes) {
@@ -1105,7 +1166,9 @@ pub(crate) fn diagnose_instance_inner(
                 && entry.file_type().is_ok_and(|t| t.is_file())
             {
                 if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
-                    if session_start.is_none_or(|start| modified >= start) {
+                    if session_start.is_none_or(|start| modified >= start)
+                        && session_end.is_none_or(|end| modified < end)
+                    {
                         candidates.push((modified, path));
                     }
                 }
@@ -1120,11 +1183,21 @@ pub(crate) fn diagnose_instance_inner(
     } else {
         String::new()
     };
-    let excerpt = redact(&text);
+    // Classify the game text alone. Add the disclosure after tail selection
+    // so a long crash report, or a crash before the first log, cannot hide it.
+    let patched_lwjgl = instance.and_then(|row| row.last_patched_lwjgl.clone());
+    let mut excerpt = redact(&text);
+    if let Some(build) = &patched_lwjgl {
+        if !excerpt.is_empty() && !excerpt.ends_with('\n') {
+            excerpt.push('\n');
+        }
+        excerpt.push_str(&build.disclosure());
+    }
     Ok(Diagnosis {
         kind: classify(&text),
         log_path: path.map(|p| p.to_string_lossy().into_owned()),
         excerpt,
+        patched_lwjgl,
     })
 }
 const DIAGNOSTIC_TAIL_BYTES: u64 = 256 * 1024;
@@ -1181,12 +1254,15 @@ pub struct GameLogLine {
     pub message: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameLog {
     pub path: Option<String>,
     pub lines: Vec<GameLogLine>,
     pub truncated: bool,
+    // The assistant takes a second, much shorter tail that can omit the header.
+    #[serde(skip)]
+    pub patched_lwjgl: Option<PatchedLwjgl>,
 }
 
 /// Split one log record header from its message. A continuation line (a stack
@@ -1246,19 +1322,22 @@ fn parse_game_log<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<GameLogLi
     records
 }
 
-fn read_game_log_file(root: &Path) -> Result<GameLog, String> {
+fn read_game_log_file(root: &Path, start: Option<SystemTime>, end: Option<SystemTime>) -> Result<GameLog, String> {
     let path = safe_join(root, "logs/latest.log")?;
     let size = match std::fs::symlink_metadata(&path) {
         Ok(metadata) if crate::resources::linked(&metadata) => {
             return Err("日志路径包含符号链接或目录联接，拒绝读取外部目标".into());
         }
-        Ok(metadata) if metadata.is_file() => metadata.len(),
-        Ok(_) => {
-            return Ok(GameLog { path: None, lines: Vec::new(), truncated: false });
+        Ok(metadata) if metadata.is_file() => {
+            if (start.is_some() || end.is_some())
+                && !metadata.modified().is_ok_and(|time| current_log(time, start, end))
+            {
+                return Ok(GameLog::default());
+            }
+            metadata.len()
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(GameLog { path: None, lines: Vec::new(), truncated: false });
-        }
+        Ok(_) => return Ok(GameLog::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(GameLog::default()),
         Err(error) => return Err(error.to_string()),
     };
     let mut file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
@@ -1277,6 +1356,7 @@ fn read_game_log_file(root: &Path) -> Result<GameLog, String> {
         path: Some(path.to_string_lossy().into_owned()),
         lines: parse_game_log(lines),
         truncated,
+        patched_lwjgl: None,
     })
 }
 
@@ -1291,7 +1371,21 @@ pub(crate) fn read_game_log_inner(
     let data = state.snapshot()?;
     let instance = crate::minecraft::target_instance(&data, version_id, instance_id)?;
     let root = crate::minecraft::game_directory(&data.config, version_id, instance)?;
-    read_game_log_file(&root)
+    let patched = instance.and_then(|row| row.last_patched_lwjgl.as_ref());
+    let start = instance.filter(|_| patched.is_some()).and_then(launch_time);
+    let mut log = read_game_log_file(&root, start, next_shared_launch(&data.instances, instance))?;
+    // latest.log belongs to Minecraft. Keep the header in the launcher's
+    // view and copied log, including when Minecraft never opened that file.
+    if let Some(build) = patched {
+        log.patched_lwjgl = Some(build.clone());
+        log.lines.insert(0, GameLogLine {
+            time: None,
+            thread: None,
+            level: GameLogLevel::Info,
+            message: build.disclosure(),
+        });
+    }
+    Ok(log)
 }
 
 #[tauri::command]
@@ -1681,6 +1775,145 @@ mod tests {
         }
     }
 
+    const PATCH_HASH: &str = "c6e89cb7f1f3cd341165755d3ad03d611282bfb8acc7686854780a6944f6e149";
+    const PATCH_LINE: &str = concat!(
+        "Using Voxelight patched lwjgl.dll (LWJGL 3.3.3, SHA-256 ",
+        "c6e89cb7f1f3cd341165755d3ad03d611282bfb8acc7686854780a6944f6e149). ",
+        "Source: https://github.com/L1angYun/Voxelight_Launcher/tree/main/third-party/lwjgl",
+    );
+
+    fn patched_session(contents: Option<&[u8]>) -> GameLogFixture {
+        let fixture = GameLogFixture::new(contents);
+        fixture.state.update(|data| {
+            data.instances.push(serde_json::from_value(serde_json::json!({
+                "id": "pack", "versionId": "1.21.1", "kind": "version",
+                "gameDirectory": fixture.game, "gameFolder": fixture.game,
+                "lastPlayed": (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
+                "lastPatchedLwjgl": {"version": "3.3.3", "sha256": PATCH_HASH},
+            })).unwrap());
+            Ok(())
+        }).unwrap();
+        fixture
+    }
+
+    #[test]
+    fn patched_lwjgl_running_record_round_trips_and_legacy_records_stay_unchanged() {
+        let mut saved = serde_json::json!({
+            "gameId": "test", "pid": 12, "versionId": "pack", "instanceId": "pack",
+            "gameDirectory": "C:/game", "startedAt": "2026-12-01T03:00:00Z"
+        });
+        let read = |record| serde_json::to_value(serde_json::from_value::<RunningGame>(record).unwrap()).unwrap();
+        assert_eq!(read(saved.clone()), saved);
+        // A later launcher build still reports the hash of the build that actually ran.
+        saved["patchedLwjgl"] = serde_json::json!({"version": "3.3.3", "sha256": "a".repeat(64)});
+        assert_eq!(read(saved.clone()), saved);
+    }
+
+    #[test]
+    fn patched_lwjgl_invalid_record_metadata_cannot_inject_report_lines() {
+        for (version, hash) in [("3.3.3\nforged", PATCH_HASH), ("3.3.3", "bad\nhash")] {
+            let game: RunningGame = serde_json::from_value(serde_json::json!({
+                "gameId": "test", "pid": 12, "versionId": "pack", "instanceId": "pack",
+                "gameDirectory": "C:/game", "startedAt": "2026-12-01T03:00:00Z",
+                "patchedLwjgl": {"version": version, "sha256": hash},
+            })).unwrap();
+            assert!(serde_json::to_value(game).unwrap().get("patchedLwjgl").is_none());
+        }
+    }
+
+    #[test]
+    fn patched_lwjgl_game_log_header_does_not_edit_minecrafts_log() {
+        let original = b"[09:00] [main/INFO]: starting\n";
+        let fixture = patched_session(Some(original));
+        let log = fixture.read().unwrap();
+        let after = std::fs::read(fixture.game.join("logs/latest.log")).unwrap();
+        fixture.cleanup();
+        assert_eq!(after, original);
+        assert_eq!(log.lines[0].message, PATCH_LINE);
+        assert_eq!(log.lines[0].level, GameLogLevel::Info);
+        assert_eq!(log.lines[1].message, "starting");
+        assert_eq!(log.lines.len(), 2);
+    }
+
+    #[test]
+    fn patched_lwjgl_header_does_not_label_a_previous_sessions_log() {
+        let fixture = patched_session(Some(b"before this launch"));
+        std::fs::File::options().write(true).open(fixture.game.join("logs/latest.log")).unwrap()
+            .set_modified((chrono::Utc::now() - chrono::Duration::minutes(2)).into()).unwrap();
+        let log = fixture.read().unwrap();
+        fixture.cleanup();
+        assert!(log.path.is_none());
+        assert_eq!(log.lines.len(), 1);
+        assert_eq!(log.lines[0].message, PATCH_LINE);
+    }
+
+    #[test]
+    fn patched_lwjgl_disclosure_is_scoped_to_its_session_in_a_shared_directory() {
+        let fixture = patched_session(Some(b"after another instance started"));
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        std::fs::write(reports.join("first.txt"), "OutOfMemoryError").unwrap();
+        std::fs::File::options().write(true).open(reports.join("first.txt")).unwrap()
+            .set_modified((chrono::Utc::now() - chrono::Duration::seconds(45)).into()).unwrap();
+        std::fs::write(reports.join("second.txt"), "ModResolutionException").unwrap();
+        fixture.state.update(|data| {
+            data.instances.push(crate::models::Instance {
+                id: "other".into(), version_id: "other".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                last_played: Some((chrono::Utc::now() - chrono::Duration::seconds(30)).to_rfc3339()),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        let log = fixture.read().unwrap();
+        let first = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), "now").unwrap();
+        let second = diagnostic_export_text(&fixture.state, "other", Some("other"), "now").unwrap();
+        fixture.cleanup();
+        assert!(first.contains("OutOfMemoryError") && !first.contains("ModResolutionException"));
+        assert!(second.contains("ModResolutionException") && !second.contains(PATCH_LINE));
+        assert!(first.contains(PATCH_LINE));
+        assert!(log.path.is_none());
+        assert_eq!(log.lines[0].message, PATCH_LINE);
+    }
+
+    #[test]
+    fn patched_lwjgl_diagnosis_discloses_build_without_changing_classification_or_redaction() {
+        let fixture = patched_session(Some(b"OutOfMemoryError\naccess_token=example-secret\n"));
+        let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        fixture.cleanup();
+        assert_eq!(diagnosis.kind, DiagnosisKind::Memory);
+        assert!(!diagnosis.excerpt.contains("example-secret"));
+        assert!(diagnosis.excerpt.lines().any(|line| line == PATCH_LINE));
+        assert_eq!(serde_json::to_value(diagnosis).unwrap()["patchedLwjgl"],
+            serde_json::json!({"version": "3.3.3", "sha256": PATCH_HASH}));
+    }
+
+    #[test]
+    fn patched_lwjgl_crash_report_export_keeps_disclosure_when_tail_is_truncated() {
+        let fixture = patched_session(None);
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        let crash = format!("{}\nModResolutionException\n", "x".repeat(DIAGNOSTIC_TAIL_BYTES as usize));
+        std::fs::write(reports.join("crash.txt"), crash).unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), "now").unwrap();
+        fixture.cleanup();
+        assert!(report.contains("ModResolutionException"));
+        assert_eq!(report.lines().filter(|line| *line == PATCH_LINE).count(), 1);
+    }
+
+    #[test]
+    fn patched_lwjgl_early_crash_has_disclosure_even_before_the_first_log_file() {
+        let fixture = patched_session(None);
+        let log = fixture.read().unwrap();
+        let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", None, "now").unwrap();
+        fixture.cleanup();
+        assert_eq!(diagnosis.kind, DiagnosisKind::Empty);
+        assert_eq!(diagnosis.excerpt, PATCH_LINE);
+        assert!(report.contains(PATCH_LINE));
+        assert_eq!(log.lines[0].message, PATCH_LINE);
+    }
+
     #[test]
     fn diagnosis_skips_latest_log_written_before_the_session() {
         let fixture = GameLogFixture::new(Some(b"OutOfMemoryError"));
@@ -1993,12 +2226,14 @@ mod tests {
             let id = uuid::Uuid::new_v4().to_string();
             let (game, mut child) = record_game(
                 &state, &id, child, pid, "pack", Some(&instance), &directory, &root,
+                Some(PatchedLwjgl { version: "3.3.3".into(), sha256: PATCH_HASH.into() }),
             ).await.unwrap();
             let path = record_path(&profile, &id).unwrap();
             let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             assert_eq!(saved["name"], "Pack");
             assert_eq!(saved["game"], serde_json::to_value(&game).unwrap());
-            assert_eq!(saved["game"].as_object().unwrap().len(), 6);
+            assert_eq!(saved["game"]["patchedLwjgl"], serde_json::json!({"version":"3.3.3", "sha256":PATCH_HASH}));
+            assert_eq!(saved["game"].as_object().unwrap().len(), 7);
             assert_eq!(saved.as_object().unwrap().len(), 4);
             saved["game"]["startedAt"] = (chrono::Utc::now() - chrono::Duration::seconds(30)).to_rfc3339().into();
             fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
@@ -2169,7 +2404,7 @@ mod tests {
             let pid = child.id().unwrap();
             let created = crate::process_output::scratch_owner::child_creation_time(&child).unwrap();
             let id = uuid::Uuid::new_v4().to_string();
-            let error = record_game(&state, &id, child, pid, "pack", None, data, data).await.err().unwrap();
+            let error = record_game(&state, &id, child, pid, "pack", None, data, data, None).await.err().unwrap();
             assert_eq!(crate::errors::expected(error).code, "launch.gameRecordFailed");
             assert!(crate::game_process::GameProcess::recover(pid, created).unwrap().is_none());
             assert_eq!(std::fs::read(data.join("running-games")).unwrap(), b"conflict");
@@ -2246,6 +2481,7 @@ mod tests {
                         instance_id: None,
                         game_directory: directory.to_string_lossy().into_owned(),
                         started_at: chrono::Utc::now().to_rfc3339(),
+                        patched_lwjgl: None,
                         library_root: String::new(),
                     },
                     clock: Instant::now(),
@@ -2943,6 +3179,7 @@ mod tests {
                     instance_id: Some("running-instance".into()),
                     game_directory: "D:/fixture".into(),
                     started_at: chrono::Utc::now().to_rfc3339(),
+                    patched_lwjgl: None,
                     library_root: String::new(),
                 },
                 clock: Instant::now(),
@@ -2968,6 +3205,7 @@ mod tests {
                     instance_id: Some("running-instance".into()),
                     game_directory: "D:/fixture".into(),
                     started_at: chrono::Utc::now().to_rfc3339(),
+                    patched_lwjgl: None,
                     library_root: String::new(),
                 },
                 clock: Instant::now(),

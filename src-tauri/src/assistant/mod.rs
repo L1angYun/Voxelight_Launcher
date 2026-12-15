@@ -504,6 +504,30 @@ mod tests {
     }
 
     #[test]
+    fn patched_lwjgl_survives_assistant_log_and_diagnosis_tail_limits() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (root, ctx) = fixture_context();
+            let path = root.path().join("game/instances/inst-1/logs/latest.log");
+            std::fs::write(path, format!("[09:00] [main/INFO]: {}\n", "x".repeat(9000))).unwrap();
+            let patch = json!({"version": "3.3.3", "sha256": "a".repeat(64)});
+            ctx.state.update(|data| {
+                data.instances[0].last_patched_lwjgl = Some(serde_json::from_value(patch.clone()).unwrap());
+                Ok(())
+            }).unwrap();
+            let report = tools::execute_tool(
+                &ctx, "diagnose_instance", &json!({"instanceId":"inst-1"}), tools::PermissionTier::ReadOnly, false,
+            ).await.unwrap();
+            assert_eq!(report["excerptTruncated"], true);
+            assert_eq!(report["patchedLwjgl"], patch);
+            let log = tools::execute_tool(
+                &ctx, "read_instance_log", &json!({"instanceId":"inst-1","maxLines":1}), tools::PermissionTier::ReadOnly, false,
+            ).await.unwrap();
+            assert_eq!(log["truncated"], true);
+            assert_eq!(log["patchedLwjgl"], patch);
+        });
+    }
+
+    #[test]
     fn fb_adopt_2_clone_copies_a_version_folder_and_list_hides_invisible_records() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
