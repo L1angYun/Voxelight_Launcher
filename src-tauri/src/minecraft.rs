@@ -3512,9 +3512,11 @@ fn java_candidates(config: &Config, data_dir: &Path) -> Vec<PathBuf> {
     }
     // Choosing a game-data directory never authorizes arbitrary executables in it.
     find_java(&data_dir.join("runtimes"), 5, &mut candidates);
+    // Keep the first spelling (in particular a user pin), but probe each
+    // physical path only once, including non-ASCII case aliases on Windows.
     let mut unique = HashSet::new();
     candidates.retain(|p| p.is_file() && crate::instances::checked_absolute(p).is_ok()
-        && unique.insert(p.to_string_lossy().to_ascii_lowercase()));
+        && unique.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
     candidates
 }
 
@@ -3809,22 +3811,24 @@ async fn pick_intact_java(
 /// The folder of a runtime install_official_java published, which is
 /// runtimes/<component>/<version> with Java at bin/java.exe.
 fn managed_runtime_root(data_dir: &Path, java: &str) -> Option<PathBuf> {
-    let runtimes = to_process_path(&data_dir.join("runtimes")).ok()?;
-    let java = Path::new(java);
-    let mut parts = java.components();
-    for expected in runtimes.components() {
-        if !parts.next()?.as_os_str().eq_ignore_ascii_case(expected.as_os_str()) {
-            return None;
-        }
-    }
     use std::path::Component::Normal;
-    let rest: Vec<_> = parts.collect();
-    let [Normal(_), Normal(_), Normal(bin), Normal(executable)] = rest[..] else {
+    let java = Path::new(java);
+    if !java.file_name()?.eq_ignore_ascii_case(JAVA_EXECUTABLE) {
         return None;
+    }
+    // Resolve the directories so aliases still match if Java disappears after probing.
+    let runtimes = data_dir.join("runtimes");
+    let bin = java.parent()?;
+    let (runtimes, bin) = match (runtimes.canonicalize(), crate::processes::canonical_existing_ancestor(bin)) {
+        (Ok(root), Ok(directory)) => (root, directory),
+        _ => (to_process_path(&runtimes).ok()?, bin.to_owned()),
     };
-    (bin.eq_ignore_ascii_case("bin") && executable.eq_ignore_ascii_case(JAVA_EXECUTABLE))
-        .then(|| java.parent()?.parent().map(Path::to_owned))
-        .flatten()
+    let rest: Vec<_> = crate::processes::directory_tail(&bin, &runtimes)?.components().collect();
+    let [Normal(_), Normal(_), Normal(name)] = rest[..] else { return None };
+    if !name.eq_ignore_ascii_case("bin") {
+        return None;
+    }
+    bin.parent().map(Path::to_owned)
 }
 
 /// Automatic reuse requires a readable manifest and verified regular files.
@@ -10994,6 +10998,47 @@ mod managed_runtime_path_tests {
         assert!(found.contains(&sentinels[0]));
         assert!(!found.contains(&sentinels[1]), "a game folder is not permission to probe executables");
         assert!(!found.contains(&sentinels[2]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn managed_java_aliases_share_one_candidate_and_cannot_bypass_verification() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
+                    .join(format!("java-alias-{}", uuid::Uuid::new_v4())),
+            ).unwrap();
+            let data = fixture.path().join("José");
+            let relative = Path::new("runtimes/java-runtime-gamma/17.0.8");
+            let root = data.join(relative);
+            let java = root.join("bin").join(JAVA_EXECUTABLE);
+            fs::create_dir_all(java.parent().unwrap()).unwrap();
+            fs::write(&java, b"java").unwrap();
+            let manifest = json!({"files": {"lib/security/cacerts": {
+                "type":"file", "downloads":{"raw":{"url":"", "size":4, "sha1":format!("{:x}", Sha1::digest(b"cert"))}},
+            }}});
+            fs::write(root.join("runtime-manifest.json"), manifest.to_string()).unwrap();
+            let alias = fixture.path().join("JOSÉ").join(relative).join("bin").join(JAVA_EXECUTABLE);
+            assert!(alias.is_file());
+            let managed = JavaRuntime {
+                path: java.display().to_string(), version: "17.0.8".into(), major: 17, is_64bit: true,
+            };
+            let other = JavaRuntime { path: alias.display().to_string(), ..managed.clone() };
+            let constraint = java_constraint(&json!({"javaVersion":{"majorVersion":17}}), None);
+            let auto = Config::default();
+            let selected = pick_intact_java(vec![managed, other.clone()], &auto, &data, &constraint).await;
+            assert!(needs_official_install(&auto, &selected, &constraint), "the alias hid a missing certificate store");
+
+            // Supply the same alternate spelling as the first discovery candidate.
+            let pinned = Config { java_path: other.path, ..auto };
+            let found = java_candidates(&pinned, &data);
+            assert!(found.contains(&alias));
+            assert!(!found.contains(&java), "probed the same runtime under both spellings");
+
+            // The executable itself can disappear between discovery and selection.
+            fs::remove_file(&java).unwrap();
+            assert!(managed_runtime_root(&data, alias.to_str().unwrap()).is_some());
+        });
     }
 
     #[test]
