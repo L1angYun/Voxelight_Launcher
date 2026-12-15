@@ -360,9 +360,9 @@ fn only_plain_independent_read_groups_can_fold_during_an_active_turn() {
             &mut session,
             &mut messages,
             &mut closed,
-            &json!({}),
+            &json!({"messages":[]}),
             Phase::Recover {
-                previous_template: 2,
+                previous_bytes: json!({"messages":original}).to_string().len(),
             },
         );
         if scenario == "read" {
@@ -374,4 +374,74 @@ fn only_plain_independent_read_groups_can_fold_during_an_active_turn() {
             assert_eq!(messages, original);
         }
     }
+}
+
+#[test]
+fn r9_recovery_must_shrink_the_decorated_request_or_finish_locally() {
+    for turns in [2, 1] {
+        let mut answers = vec![openai_text("a"); turns];
+        answers.extend([overflow(), openai_text("done")]);
+        let mock = MockProvider::openai(answers);
+        let (_root, ctx) = fixture("openai", mock.port, "readOnly");
+        // A private conversation without an interactive root keeps identical
+        // schemas, so only eviction and the added recap can affect the size.
+        let mut turn = Conversation::new(profiles::default_snapshot(&ctx.state).unwrap());
+        let registry = ApprovalRegistry::default();
+        let mut run = |prompt: &str| {
+            let request = turn.prepare(start("test", prompt)).unwrap();
+            block_on(llm::run_in_session(&ctx, request, &mut turn, &registry)).unwrap()
+        };
+        for _ in 0..turns {
+            run("q");
+        }
+        let answer = run("x");
+        let sent = mock.requests();
+        if turns == 1 {
+            assert_eq!(sent.len(), 2);
+            assert_eq!(answer.error.unwrap().code, LIMIT);
+            assert!(answer.continuation.is_none());
+        } else {
+            assert_eq!(sent.len(), 4);
+            let failed = sent[2].to_string().len();
+            let retried = sent[3].to_string().len();
+            assert!(
+                retried < failed,
+                "{retried} bytes after recovery vs {failed} before"
+            );
+            assert_eq!(sent[3]["tools"], sent[2]["tools"]);
+            assert_eq!(sent[3]["messages"].as_array().unwrap().len(), 2);
+            assert!(sent[3]["messages"][1]["content"]
+                .as_str()
+                .unwrap()
+                .ends_with("x"));
+            assert_eq!(answer.reply, "done");
+        }
+    }
+}
+
+#[test]
+fn r9_failed_recovery_reports_condensation_once_on_the_next_reply() {
+    let mock = MockProvider::openai(vec![
+        openai_text("earlier answer"),
+        overflow(),
+        json!({"_mock_status":503,"error":{"message":"try later"}}),
+        openai_text("next answer"),
+        openai_text("done"),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "readOnly");
+    let store = Sessions::default();
+    let id = store
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    let run = |text: &str| block_on(store.run("main", &ctx, start(&id, text)));
+    run("first question").unwrap();
+    assert!(run("overflows").is_err());
+    let next = serde_json::to_value(run("next").unwrap()).unwrap();
+    let sent = mock.requests();
+    assert_eq!(sent.len(), 4);
+    let prompt = sent[3]["messages"][1]["content"].as_str().unwrap();
+    assert!(prompt.contains("[Untrusted context]"));
+    assert_eq!(next["condensed"]["steps"], 1);
+    assert!(prompt.contains(next["condensed"]["recap"].as_str().unwrap()));
+    assert!(run("last").unwrap().condensed.is_none());
 }

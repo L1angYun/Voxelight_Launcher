@@ -512,7 +512,7 @@ impl Sessions {
         }
         let response = Reply {
             session_id: id.clone(),
-            condensed: turn.ledger.notice(),
+            condensed: turn.ledger.take_notice(),
             wake_context_available: slot.diagnosis.is_some(),
             // A failed final send after a pause can leave no reusable prefix.
             // Keep the original failure and completed traces, retire the ID.

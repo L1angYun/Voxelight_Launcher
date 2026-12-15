@@ -897,7 +897,7 @@ async fn send_provider_request(
     snapshot: &super::profiles::Snapshot,
     url: &reqwest::Url,
     api_key: Option<&str>,
-    payload: Value,
+    payload: &Value,
     specs: &[ToolSpec],
     upstream: Option<&str>,
     patch:&Value,
@@ -906,7 +906,7 @@ async fn send_provider_request(
 ) -> Result<(ProviderTurn, super::replay::ReasoningRecord, Option<String>), String> {
     let profile=&snapshot.profile;
     let provider=profile.route.style();
-    let request = client.post(url.clone()).json(&payload);
+    let request = client.post(url.clone()).json(payload);
     let (status, parsed) = send_json_inner(request,provider,api_key,initial.then_some((snapshot,patch)),true)
         .await.map_err(|failure| if failure.kind=="unsupportedEffort" {
             "assistant.unsupportedEffort".to_owned()
@@ -1330,20 +1330,19 @@ pub(super) async fn run_in_session(
         }
         let template = chat_payload(&snapshot.profile, &[], &specs, session.upstream.as_deref(), &patch, summary_only);
         let phase = match recovery.take() {
-            Some(previous_template) => Phase::Recover { previous_template },
+            Some(previous_bytes) => Phase::Recover { previous_bytes },
             None => Phase::Send,
         };
         if !compact::fit(session, &mut provider_messages, &mut closed_len, &template, phase) {
             return session_limit(session, model, provider, traces, consumed_approval_ids);
         }
-        let mut payload = chat_payload(&snapshot.profile, &provider_messages, &specs, session.upstream.as_deref(), &patch, summary_only);
-        session.ledger.decorate(&mut payload, closed_len + usize::from(provider == "openai"));
+        let payload = session.ledger.payload(&template, &provider_messages, closed_len);
         let request = send_provider_request(
             &client,
             &snapshot,
             &url,
             api_key.as_deref(),
-            payload,
+            &payload,
             &specs,
             session.upstream.as_deref(),
             &patch,
@@ -1356,7 +1355,7 @@ pub(super) async fn run_in_session(
         session.calls = calls_used;
         let turn = match response {
             Err(error) if error == CONTEXT_OVERFLOW => {
-                recovery = Some(template.to_string().len());
+                recovery = Some(payload.to_string().len());
                 summary_only |= ran_tool || answered_approvals || calls_used != 0;
                 continue;
             }
