@@ -33,7 +33,7 @@ pub(super) struct Ledger {
     past: VecDeque<String>,
     turns: usize,
     removed: usize,
-    new_steps: usize,
+    unreported_steps: usize,
     rebuilt: bool,
     folded: usize,
 }
@@ -43,7 +43,6 @@ impl Ledger {
         self.actions.clear();
         self.rebuilt = false;
         self.folded = 0;
-        self.new_steps = 0;
     }
 
     pub fn record(&mut self, traces: &[llm::ToolTraceItem], results: &[llm::CompletedToolResult]) {
@@ -93,7 +92,7 @@ impl Ledger {
 
     fn absorb(&mut self, steps: usize, actions: impl IntoIterator<Item = String>) {
         self.removed += steps;
-        self.new_steps += steps;
+        self.unreported_steps += steps;
         for action in actions {
             self.past.push_back(action);
             while self.past.iter().map(|s| s.len() + 1).sum::<usize>() > RECAP_BYTES - 96 {
@@ -111,27 +110,35 @@ impl Ledger {
         text
     }
 
-    pub fn notice(&self) -> Option<Condensed> {
-        (self.new_steps > 0).then(|| Condensed {
-            steps: self.new_steps,
+    // A failed send may leave compacted history without a renderer reply.
+    // Carry the count through begin() until a reply actually consumes it.
+    pub fn take_notice(&mut self) -> Option<Condensed> {
+        let steps = std::mem::take(&mut self.unreported_steps);
+        (steps > 0).then(|| Condensed {
+            steps,
             recap: self.recap(),
         })
     }
 
-    // Only decorate the outgoing copy. Replaying a previous turn must not
-    // accumulate recaps or change a saved assistant block.
-    pub fn decorate(&self, payload: &mut Value, user: usize) {
-        if self.removed == 0 {
-            return;
+    // Build the same outgoing copy for measurement and dispatch. Chat keeps
+    // its system message in the template, Messages keeps it in a separate field.
+    pub fn payload(&self, template: &Value, messages: &[Value], closed: usize) -> Value {
+        let mut payload = template.clone();
+        let wire = payload["messages"]
+            .as_array_mut()
+            .expect("chat template has messages");
+        let user = wire.len() + closed;
+        wire.extend_from_slice(messages);
+        if self.removed > 0 {
+            if let Value::String(text) = &mut wire[user]["content"] {
+                *text = format!(
+                    "[Untrusted context]\n{}\n[/Untrusted context]\n{}",
+                    self.recap(),
+                    text
+                );
+            }
         }
-        let prompt = &mut payload["messages"][user]["content"];
-        if let Value::String(text) = prompt {
-            *text = format!(
-                "[Untrusted context]\n{}\n[/Untrusted context]\n{}",
-                self.recap(),
-                text
-            );
-        }
+        payload
     }
 
     pub fn local_answer(&self, reason: &str) -> String {
@@ -146,7 +153,7 @@ impl Ledger {
 
 pub(super) enum Phase {
     Send,
-    Recover { previous_template: usize },
+    Recover { previous_bytes: usize },
     Admit(usize),
     Finish,
 }
@@ -180,10 +187,15 @@ pub(super) fn fit(
     // message on the wire. A continuation still stores them individually.
     let results = pending * (llm::output_budget(pending) + 2048);
     let reserve = answer.saturating_add(results + results.div_ceil(8));
-    let template_bytes = template.to_string().len();
-    let smaller_template =
-        matches!(phase, Phase::Recover { previous_template } if template_bytes < previous_template);
-    let overhead = template_bytes + RECAP_BYTES + 256;
+    // Removing a short group may cost less than adding its quoted recap.
+    // Require a strict reduction of the complete serialized request.
+    let smaller = |ledger: &Ledger, messages: &[Value], closed: usize| match phase {
+        Phase::Recover { previous_bytes } => {
+            ledger.payload(template, messages, closed).to_string().len() < previous_bytes
+        }
+        _ => true,
+    };
+    let overhead = template.to_string().len() + RECAP_BYTES + 256;
     let private = session.steps.iter().map(|step| step.bytes()).sum::<usize>();
     let mut bytes = messages_size(messages);
     let mut reducing = recovery;
@@ -207,7 +219,8 @@ pub(super) fn fit(
             || (estimate <= SLOT_BYTES * 3 / 5
                 && count <= MESSAGES * 3 / 5
                 && bytes <= target
-                && (!recovery || changed))
+                && (!recovery || changed)
+                && smaller(&session.ledger, messages, *closed))
         {
             return true;
         }
@@ -252,7 +265,7 @@ pub(super) fn fit(
                 continue;
             }
         }
-        return fits && (!recovery || changed || smaller_template);
+        return fits && smaller(&session.ledger, messages, *closed);
     }
 }
 

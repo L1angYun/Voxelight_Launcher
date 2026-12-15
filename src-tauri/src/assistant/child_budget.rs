@@ -123,15 +123,15 @@ impl Budget {
             })
             .filter(|&n| n > 0)
             .unwrap_or(reserved.input);
-        let generated = usage["completion_tokens"]
+        let reported = usage["completion_tokens"]
             .as_u64()
-            .or_else(|| usage["output_tokens"].as_u64())
-            .filter(|&n| n > 0)
-            .unwrap_or(reserved.generated);
-        // Reasoning is already included in the generation total.
-        let overrun = usage["completion_tokens_details"]["reasoning_tokens"]
-            .as_u64()
-            .is_some_and(|n| n > generated);
+            .or_else(|| usage["output_tokens"].as_u64());
+        // A zero total cannot justify a refund or include positive reasoning.
+        let generated = reported.filter(|&n| n > 0).unwrap_or(reserved.generated);
+        let overrun = super::replay::REASONING_TOKEN_PATHS
+            .iter()
+            .filter_map(|path| response.pointer(path)?.as_u64())
+            .any(|n| n > reported.unwrap_or(reserved.generated));
         let available = self.input_left + reserved.input;
         if input > available || generated > reserved.generated || overrun {
             self.requests_left = 0;
@@ -338,6 +338,33 @@ mod tests {
             assert!(!budget.settle(&json!({"usage":usage})));
             assert!(!budget.reserve(&mut json!({}), now));
         }
+    }
+
+    #[test]
+    fn r9_contradictory_reasoning_counts_close_child_admission() {
+        let now = Instant::now();
+        for usage in [
+            json!({"output_tokens":100,"output_tokens_details":{"reasoning_tokens":1500}}),
+            json!({"completion_tokens":100,"completion_tokens_details":{"reasoning_tokens":101}}),
+            json!({"completion_tokens":100,"reasoning_tokens":101}),
+            json!({"output_tokens":100,"thinking_tokens":101}),
+            json!({"completion_tokens":100,"completion_tokens_details":{"reasoning_tokens":80},
+                "output_tokens_details":{"reasoning_tokens":101}}),
+            json!({"output_tokens":0,"thinking_tokens":1}),
+        ] {
+            let mut budget = child(now);
+            assert!(budget.reserve(&mut json!({}), now));
+            assert!(!budget.settle(&json!({"usage":usage})), "{usage}");
+            assert!(!budget.reserve(&mut json!({}), now));
+        }
+
+        // Reasoning may consume the entire output. Do not charge it twice.
+        let mut budget = child(now);
+        let mut body = json!({});
+        assert!(budget.reserve(&mut body, now));
+        assert!(budget.settle(&json!({"usage":{"output_tokens":100,"thinking_tokens":100}})));
+        assert!(budget.reserve(&mut body, now));
+        assert_eq!(body["max_tokens"], 3022);
     }
 
     #[test]

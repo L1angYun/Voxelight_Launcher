@@ -1380,7 +1380,7 @@ fn an_unsolicited_call_cannot_be_accepted_with_tools_unavailable() {
         let client = build_http_client(&ctx.state.data_dir, &ctx.state.snapshot().unwrap().config).unwrap();
         let result = send_provider_request(
             &client, &snapshot, &url, None,
-            chat_payload(&snapshot.profile, &[json!({"role":"user","content":"Look"})], &[], None, &json!({}), false),
+            &chat_payload(&snapshot.profile, &[json!({"role":"user","content":"Look"})], &[], None, &json!({}), false),
             &[], None, &json!({}), true, false,
         ).await;
         assert_eq!(result.err().as_deref(), Some("assistant.invalidReplay"));

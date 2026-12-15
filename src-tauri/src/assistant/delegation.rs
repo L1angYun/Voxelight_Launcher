@@ -5,7 +5,7 @@ use super::{
     controls,
     llm::{self, CompletedToolResult, RawToolCall, ToolTraceItem},
     replay,
-    session::Conversation,
+    session::{Conversation, Signal},
     tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier},
 };
 use serde::{Deserialize, Serialize};
@@ -256,7 +256,7 @@ impl Progress {
         label: Option<&str>,
     ) {
         let Some(app) = ctx.app.as_ref() else { return };
-        publish(ctx, parent, deadline, |now| {
+        publish(ctx, parent, deadline, state, |now| {
             let _ = app.emit_to(
                 parent.owner.as_str(),
                 "lumen://child",
@@ -272,6 +272,7 @@ fn publish(
     ctx: &ToolContext,
     parent: &Conversation,
     deadline: Instant,
+    state: State,
     emit: impl FnOnce(Instant),
 ) {
     if ctx.mcp_session.is_some()
@@ -280,6 +281,13 @@ fn publish(
     {
         return;
     }
+    // A timeout is a terminal outcome issued by the still-active parent.
+    // Worker progress must continue to respect the shorter child deadline.
+    let deadline = if state == State::Partial {
+        parent.deadline
+    } else {
+        deadline.min(parent.deadline)
+    };
     parent.signal.while_active(|| {
         let now = Instant::now();
         if now < deadline {
@@ -298,15 +306,54 @@ struct Child<'a> {
     calls: &'a mut Vec<ToolTraceItem>,
 }
 
+fn check_child(
+    signal: &Signal,
+    deadline: Instant,
+    validate: impl FnOnce() -> Result<(), String>,
+) -> Result<(), State> {
+    // Validation can block on the profile store while Stop completes.
+    if signal.stopped() || validate().is_err() || signal.stopped() {
+        return Err(State::Cancelled);
+    }
+    if Instant::now() >= deadline {
+        return Err(State::Partial);
+    }
+    Ok(())
+}
+
+// Serialize only the first poll (request submission) with Stop. Never
+// hold the session guard across an await or while checking the profile.
+async fn submit<T>(
+    signal: &Signal,
+    deadline: Instant,
+    send: impl std::future::Future<Output = T>,
+) -> Result<T, State> {
+    use std::{future::poll_fn, task::Poll};
+    let mut send = std::pin::pin!(send);
+    let mut submitted = false;
+    poll_fn(|cx| {
+        if submitted {
+            return send.as_mut().poll(cx).map(Ok);
+        }
+        let mut result = Poll::Ready(Err(State::Cancelled));
+        signal.while_active(|| {
+            if Instant::now() >= deadline {
+                result = Poll::Ready(Err(State::Partial));
+            } else {
+                submitted = true;
+                result = send.as_mut().poll(cx).map(Ok);
+            }
+        });
+        result
+    })
+    .await
+}
+
 impl Child<'_> {
     fn check(&self) -> Result<(), State> {
-        if self.parent.signal.stopped() || self.parent.snapshot.check(&self.ctx.state).is_err() {
-            return Err(State::Cancelled);
-        }
-        if Instant::now() >= self.budget.deadline {
-            return Err(State::Partial);
-        }
-        Ok(())
+        check_child(&self.parent.signal, self.budget.deadline, || {
+            self.parent.snapshot.check(&self.ctx.state)
+        })
     }
 
     fn tools(&mut self) -> Vec<ToolSpec> {
@@ -445,8 +492,9 @@ impl Child<'_> {
             );
             self.check()?;
             let request = client.post(url.clone()).json(&payload);
-            let (_, body) = llm::send_json(request, provider, key, None)
-                .await
+            let send = llm::send_json(request, provider, key, None);
+            let (_, body) = submit(&self.parent.signal, self.budget.deadline, send)
+                .await?
                 .map_err(|_| State::Failed)?;
             self.check()?;
             if !self.budget.settle(&body) {
@@ -477,6 +525,22 @@ impl Child<'_> {
             llm::append_tool_results(provider, &mut messages, &mut results);
         }
         Err(State::Partial)
+    }
+}
+
+async fn await_report(
+    signal: &Signal,
+    deadline: Instant,
+    work: impl std::future::Future<Output = Result<Report, State>>,
+) -> Report {
+    let work = tokio::time::timeout_at(deadline.into(), Box::pin(work));
+    match signal.until_cancelled(work).await {
+        Err(_) => Report::stopped(State::Cancelled),
+        // A ready future wins a timeout poll even when synchronous processing
+        // of its final response has already used the remaining time.
+        Ok(_) if Instant::now() >= deadline => Report::stopped(State::Partial),
+        Ok(Err(_)) => Report::stopped(State::Partial),
+        Ok(Ok(result)) => result.unwrap_or_else(Report::stopped),
     }
 }
 
@@ -513,12 +577,7 @@ pub(super) async fn run(
         };
         // No detached child worker. Dropping this single future cancels the
         // entire sequence, including reads, HTTP bodies and transport waits.
-        let work = tokio::time::timeout_at(deadline.into(), Box::pin(child.diagnose()));
-        match signal.until_cancelled(work).await {
-            Err(_) => Report::stopped(State::Cancelled),
-            Ok(Err(_)) => Report::stopped(State::Partial),
-            Ok(Ok(result)) => result.unwrap_or_else(Report::stopped),
-        }
+        await_report(&signal, deadline, child.diagnose()).await
     } else {
         Report::stopped(State::Denied)
     };

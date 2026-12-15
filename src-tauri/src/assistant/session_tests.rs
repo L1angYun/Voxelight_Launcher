@@ -549,3 +549,55 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
         })
     );
 }
+
+#[test]
+fn r9_only_a_committed_truncation_keeps_the_session_after_approval() {
+    for text in ["", "visible opening"] {
+        let args = json!({"instanceId":"inst-1","notes":"saved"});
+        let write = openai_calls(&[("w", "update_instance_notes", args.clone())]);
+        let mut truncated = openai_text(text);
+        truncated["choices"][0]["finish_reason"] = json!("length");
+        let mock = MockProvider::openai(vec![openai_text("earlier"), write, truncated]);
+        let (_root, ctx) = fixture("openai", mock.port, "controlled");
+        let store = Sessions::default();
+        let id = store
+            .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+            .unwrap();
+        let run = |input| block_on(store.run("main", &ctx, input));
+        run(begin(&id)).unwrap();
+        let handle = run(begin(&id)).unwrap().handle.unwrap();
+        // Exhaust retry eligibility deterministically via the restored round
+        // budget. Deadline expiry reaches the same no-continuation branch.
+        {
+            let slots = store.lock();
+            let (turn, registry) = slots[&id].data.as_ref().unwrap();
+            assert!(turn.history.is_empty());
+            let mut binding = registry
+                .consume("w", "update_instance_notes", &args)
+                .unwrap();
+            binding.round = 5;
+            registry.issue("w", "update_instance_notes", &args, binding);
+        }
+        let answer = run(decision(&id, &handle, &["w"], &[])).unwrap();
+        assert_eq!(
+            answer.error.unwrap().code,
+            crate::assistant::ASSISTANT_REPLY_TRUNCATED
+        );
+        assert_eq!(answer.traces[0].status, "approved");
+        assert!(answer.handle.is_none());
+        assert_eq!(answer.session_ended, text.is_empty());
+        if text.is_empty() {
+            assert!(matches!(run(begin(&id)), Err(e) if e==INVALID));
+            assert_eq!(mock.requests().len(), 3);
+        } else {
+            assert_eq!(answer.reply, text);
+            run(begin(&id)).unwrap();
+            let sent = mock.requests();
+            let history = sent[3]["messages"].as_array().unwrap();
+            assert_eq!(history[2]["content"], "earlier");
+            assert_eq!(history[4]["tool_calls"][0]["id"], "w");
+            assert_eq!(history[5]["tool_call_id"], "w");
+            assert_eq!(history[6]["content"], text);
+        }
+    }
+}

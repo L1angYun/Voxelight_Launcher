@@ -746,6 +746,15 @@ fn context_overflow_after_a_child_reuses_the_report_in_a_single_answer_only_rebu
 
 #[test]
 fn dropping_a_diagnostic_before_admission_never_starts_queued_work() {
+    check_queued_scan(false);
+}
+
+#[test]
+fn r9_stop_skips_a_queued_scan_before_its_waiter_is_polled_again() {
+    check_queued_scan(true);
+}
+
+fn check_queued_scan(stop_session: bool) {
     let (_root, mut ctx) = fixture("openai", 9, "readOnly");
     let store = Sessions::default();
     let id = open(&store, &ctx);
@@ -768,11 +777,23 @@ fn dropping_a_diagnostic_before_admission_never_starts_queued_work() {
                 },
             ));
             assert!(futures_util::poll!(&mut scan).is_pending());
-            // Also covers a child timeout while the parent stays active.
-            drop(scan);
+            let waiting = if stop_session {
+                store.cancel("main", &id).unwrap();
+                // Keep the async waiter alive but unpolled until the only
+                // blocking worker has drained the queue past this scan.
+                Some(scan)
+            } else {
+                // A child timeout can drop the waiter while the parent stays active.
+                drop(scan);
+                None
+            };
             release.send(()).unwrap();
             blocker.await.unwrap().unwrap();
             tokio::task::spawn_blocking(|| {}).await.unwrap();
+            if let Some(scan) = waiting {
+                assert!(scan.await.is_err());
+                assert_eq!(store.capacity.available_permits(), SLOTS);
+            }
         });
     assert!(!started.load(Ordering::Acquire));
 }

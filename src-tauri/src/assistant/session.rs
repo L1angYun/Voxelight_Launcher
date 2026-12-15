@@ -97,7 +97,7 @@ impl Signal {
             publish();
         }
     }
-    fn stop(&self) {
+    pub(super) fn stop(&self) {
         {
             let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());
             self.stopped.store(true, Ordering::Release);
@@ -512,14 +512,15 @@ impl Sessions {
         }
         let response = Reply {
             session_id: id.clone(),
-            condensed: turn.ledger.notice(),
+            condensed: turn.ledger.take_notice(),
             wake_context_available: slot.diagnosis.is_some(),
-            // A failed final send after a pause can leave no reusable prefix.
-            // Keep the original failure and completed traces, retire the ID.
-            session_ended: answer.error.as_ref().is_some_and(|error| {
-                error.code == LIMIT || (!wake && turn.pending.is_none()
-                    && error.code != super::ASSISTANT_REPLY_TRUNCATED)
-            }),
+            // Only a committed prefix or a pending handle can carry a chat
+            // forward. A visible truncated answer commits, a local error does not.
+            session_ended: if wake {
+                answer.error.as_ref().is_some_and(|error| error.code == LIMIT)
+            } else {
+                turn.pending.is_none() && !answer.history_committed
+            },
             turn_id: turn.turn_id.clone(),
             turn_generation: turn.generation,
             profile_label: turn.snapshot.profile.name.clone(),
