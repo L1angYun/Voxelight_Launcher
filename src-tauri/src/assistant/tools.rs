@@ -900,10 +900,16 @@ pub(super) async fn run_blocking_scan<T: Send + 'static>(
 ) -> Result<T, ToolExecError> {
     // Cancelling the await cannot stop blocking filesystem work. Hold
     // capacity inside that work without retaining the transcript or key.
-    let permit = ctx.turn.as_ref().and_then(|turn| turn.permit.upgrade());
+    let turn = ctx.turn.clone();
+    let permit = turn.as_ref().and_then(|turn| turn.permit.upgrade());
     let scan = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        scan()
+        // Stop may have returned while the async waiter still owns AbortQueued.
+        // Check at admission without holding a lock through the scan.
+        if turn.is_some_and(|turn| turn.stopped()) {
+            return Err(ToolExecError::PermissionDenied("Lumen session closed.".into()));
+        }
+        Ok(scan())
     });
     // A child timeout can drop the waiter while the parent is still active.
     // Abort queued jobs. Started blocking jobs retain their permit to exit.
@@ -916,7 +922,7 @@ pub(super) async fn run_blocking_scan<T: Send + 'static>(
     let _abort = AbortQueued(scan.abort_handle());
     before_write(ctx, scan)
         .await?
-        .map_err(|error| ToolExecError::Failed(format!("Diagnostic scan failed: {error}")))
+        .map_err(|error| ToolExecError::Failed(format!("Diagnostic scan failed: {error}")))?
 }
 
 /// Only the work before admission can be dropped. Once a write has started,
