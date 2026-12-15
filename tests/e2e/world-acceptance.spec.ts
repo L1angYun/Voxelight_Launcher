@@ -544,8 +544,10 @@ appearanceTest.describe("review E1 mandatory preview source", () => {
 });
 
 for (const theme of ["dark", "light"] as const) for (const [width, height] of [[1050, 720], [1440, 1000]]) {
-  test(`${theme} ${width}x${height}: composited home text contrast holds through intro, idle, front and running`, async ({ page }) => {
-    test.setTimeout(120_000);
+  // As in the no-account contrast test, use the native compositor. Software
+  // rendering can skip the entire fully painted part of the console entrance.
+  appearanceTest(`${theme} ${width}x${height}: composited home text contrast holds through intro, idle, front and running`, async ({ page }) => {
+    appearanceTest.setTimeout(120_000);
     const directory = resolve(evidence, `${theme}-${width}x${height}`); await mkdir(directory, { recursive: true });
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
