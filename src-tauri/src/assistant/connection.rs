@@ -1,9 +1,9 @@
 //! Provider discovery and a single, non-executing chat check for the settings page.
 
 use super::{
-    is_loopback_url, key_for, llm,
+    llm, profiles::Snapshot,
     tools::{ToolSpec, ToolTier},
-    validate_provider, AssistantConnectionReport, AssistantFailure, AssistantModelInfo, AssistantModelList,
+    AssistantConnectionReport, AssistantFailure, AssistantModelInfo, AssistantModelList,
     ASSISTANT_API_KEY_REQUIRED, ASSISTANT_API_KEY_UNCONFIRMED, ASSISTANT_PROVIDER_ERROR,
 };
 use crate::{
@@ -13,7 +13,6 @@ use crate::{
 use reqwest::{Client, Url};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 impl AssistantFailure {
@@ -52,19 +51,15 @@ impl AssistantConnectionReport {
     }
 }
 
-fn connection_key(data_dir: &Path, url: &Url) -> Result<Option<String>, String> {
-    let key = key_for(data_dir, url)?;
+fn connection_key(state: &LauncherState, snapshot: &Snapshot, url: &Url) -> Result<Option<String>, String> {
+    let key = snapshot.key_for(state, url)?;
     if let Some(key) = &key {
         crate::processes::register_secret(key);
-    } else if !is_loopback_url(url) {
-        // As in a chat turn: a service on this computer may need no key, and a
-        // key saved for another address is never sent anywhere else.
-        return Err(ASSISTANT_API_KEY_REQUIRED.into());
     }
     Ok(key)
 }
 
-fn parse_models(body: &Value, key: Option<&str>) -> Option<Vec<AssistantModelInfo>> {
+pub(super) fn parse_models(body: &Value, key: Option<&str>) -> Option<Vec<AssistantModelInfo>> {
     let entries =
         body.as_array().or_else(|| body.get("data")?.as_array()).or_else(|| body.get("models")?.as_array())?;
     let mut seen = HashSet::new();
@@ -115,25 +110,27 @@ async fn fetch_models(
 
 pub(super) async fn list_models(
     state: &LauncherState,
-    provider: &str,
-    base_url: &str,
+    snapshot: &Snapshot,
 ) -> AppResult<AssistantModelList> {
-    validate_provider(provider)?;
+    let provider = snapshot.profile.route.style();
+    let base_url = snapshot.profile.route.base_url();
     let base = llm::effective_base_url(provider, base_url);
     let url = llm::resolve_models_url(provider, &base)?;
-    let key = connection_key(&state.data_dir, &url)?;
+    let key = connection_key(state, snapshot, &url)?;
     let client = llm::build_http_client(&state.data_dir, &state.snapshot()?.config)
         .map_err(|_| expected(format!("{ASSISTANT_PROVIDER_ERROR}: network client setup failed")))?;
-    fetch_models(&client, provider, url, key.as_deref()).await.map_err(|failure| expected(failure.chat_error()))
+    let list = fetch_models(&client, provider, url, key.as_deref()).await;
+    snapshot.check(state).map_err(expected)?;
+    list.map_err(|failure| expected(failure.chat_error()))
 }
 
 pub(super) async fn test_connection(
     state: &LauncherState,
-    provider: &str,
-    base_url: &str,
-    model: &str,
+    snapshot: &Snapshot,
 ) -> AppResult<AssistantConnectionReport> {
-    validate_provider(provider)?;
+    let provider = snapshot.profile.route.style();
+    let base_url = snapshot.profile.route.base_url();
+    let model = &snapshot.profile.model;
     let mut report = AssistantConnectionReport {
         ok: false,
         endpoint: String::new(),
@@ -155,7 +152,7 @@ pub(super) async fn test_connection(
     let Ok(models_url) = llm::resolve_models_url(provider, &base) else {
         return Ok(report.stopped("address"));
     };
-    let key = match connection_key(&state.data_dir, &models_url) {
+    let key = match connection_key(state, snapshot, &models_url) {
         Ok(key) => key,
         Err(error) => return report.key_error(error),
     };
@@ -171,7 +168,7 @@ pub(super) async fn test_connection(
     }
 
     // Settings can change while the GET is in flight. Check the POST destination again.
-    let key = match connection_key(&state.data_dir, &url) {
+    let key = match connection_key(state, snapshot, &url) {
         Ok(key) => key,
         Err(error) => return report.key_error(error),
     };
@@ -185,6 +182,7 @@ pub(super) async fn test_connection(
     let request = llm::chat_request(&client, provider, &url, &report.model, &messages, &tools);
     let start = Instant::now();
     let result = llm::send_json(request, provider, key.as_deref()).await;
+    snapshot.check(state).map_err(expected)?;
     report.latency_ms = Some(start.elapsed().as_millis() as u64);
     let (status, body) = match result {
         Ok(response) => response,

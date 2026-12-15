@@ -2,6 +2,7 @@
 
 pub(crate) mod approval;
 mod connection;
+pub(crate) mod profiles;
 pub(crate) mod llm;
 pub(crate) mod mcp;
 pub(crate) mod tools;
@@ -32,6 +33,11 @@ pub(crate) const ASSISTANT_EMPTY_MESSAGE: &str = "请输入消息内容";
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantStatus {
+    pub profile_id: String,
+    pub legacy_recovery: bool,
+    pub revision: u64,
+    pub allowed: Vec<profiles::Effort>,
+    pub default_label: Option<String>,
     /// Whether the saved key belongs to the saved API address.
     pub api_key_configured: bool,
     pub api_key_unconfirmed: bool,
@@ -95,11 +101,14 @@ pub(crate) fn is_loopback_url(url: &reqwest::Url) -> bool {
 
 pub(crate) fn validate_base_url(raw: &str) -> Result<reqwest::Url, String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
+    if trimmed.is_empty() || trimmed.len() > 512 || raw.chars().any(char::is_control) {
         return Err(ASSISTANT_INVALID_BASE_URL.into());
     }
     let parsed = reqwest::Url::parse(trimmed).map_err(|_| ASSISTANT_INVALID_BASE_URL.to_owned())?;
-    if !parsed.username().is_empty()
+    if trimmed.contains('\\') || trimmed.split_once("://").is_none_or(|(_, rest)| {
+        let authority = rest.split('/').next().unwrap_or_default();
+        authority.is_empty() || authority.contains('@')
+    }) || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.query().is_some()
         || parsed.fragment().is_some()
@@ -126,44 +135,17 @@ struct SavedKey {
     key: String,
 }
 
-/// Scheme, host and port: what decides who receives the key. The path is the
-/// same server's, and switching between the two API styles of one server keeps it.
+const ASSISTANT_CONFIG_BUSY: &str = "已有安装或启动准备任务运行，请等待完成后修改配置";
+pub(crate) static KEY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 fn endpoint_origin(provider: &str, base_url: &str) -> Result<String, String> {
     validate_base_url(&llm::effective_base_url(provider, base_url))
         .map(|url| url.origin().ascii_serialization())
 }
 
-// Confirmation reads and replaces the same record as a save or clear.
-static KEY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-enum KeyState {
-    Missing,
-    Unconfirmed(String),
-    Bound(SavedKey),
-}
-
-fn load_saved_key(data_dir: &std::path::Path) -> Result<KeyState, String> {
-    let Some(value) = crate::secrets::load_service_secret(data_dir, ASSISTANT_SECRET_KEY)? else {
-        return Ok(KeyState::Missing);
-    };
-    Ok(match serde_json::from_str::<SavedKey>(&value) {
-        Ok(saved) if !saved.key.trim().is_empty() => KeyState::Bound(saved),
-        // Older versions kept the bare key even when the address changed.
-        Err(_) if !value.trim().is_empty() => KeyState::Unconfirmed(value),
-        _ => KeyState::Missing,
-    })
-}
-
-pub(crate) fn key_for(data_dir: &std::path::Path, url: &reqwest::Url) -> Result<Option<String>, String> {
-    match load_saved_key(data_dir)? {
-        KeyState::Unconfirmed(_) => Err(ASSISTANT_API_KEY_UNCONFIRMED.into()),
-        KeyState::Bound(saved) if saved.endpoint == url.origin().ascii_serialization() => {
-            Ok(Some(saved.key.trim().to_owned()))
-        }
-        _ => Ok(None),
-    }
-}
-
+/// Write an old-format fixture for migration and reset tests.
+#[cfg(test)]
 pub(crate) fn save_key(
     data_dir: &std::path::Path,
     provider: &str,
@@ -210,41 +192,33 @@ pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
 }
 
 fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStatus, String> {
+    let list = profiles::list(state)?;
     let config = state.snapshot()?.config;
-    let (api_key_endpoint, api_key_unconfirmed, api_key_unreadable) = match load_saved_key(&state.data_dir) {
-        Ok(KeyState::Bound(saved)) => (Some(saved.endpoint), false, false),
-        Ok(KeyState::Unconfirmed(_)) => (None, true, false),
-        Ok(KeyState::Missing) => (None, false, false),
-        Err(_) => (None, false, true),
-    };
-    let api_key_configured = api_key_endpoint.is_some()
-        && endpoint_origin(&config.assistant_provider, &config.assistant_base_url).ok() == api_key_endpoint;
-    let provider = if config.assistant_provider == "anthropic" {
-        "anthropic".to_owned()
-    } else {
-        "openai".to_owned()
-    };
-    let effective = llm::effective_base_url(&provider, &config.assistant_base_url);
-    let loopback_endpoint = validate_base_url(&effective)
-        .map(|url| is_loopback_url(&url))
-        .unwrap_or(false);
-    let ready = !api_key_unconfirmed && !api_key_unreadable && !config.assistant_model.trim().is_empty()
-        && (api_key_configured || loopback_endpoint);
+    let profile = list.config.default_profile()?;
+    let status = list.statuses.into_iter().find(|s| s.id == profile.id).ok_or("assistant.invalidProfile")?;
+    let local = status.key_state == "local";
+    let legacy = list.legacy.filter(|_| !local && status.key_state == "missing");
+    let recovery = legacy.as_ref().map(|key| key.key_state.as_str());
     Ok(AssistantStatus {
-        api_key_configured,
-        api_key_unconfirmed,
-        api_key_unreadable,
-        api_key_endpoint,
-        provider,
-        base_url: config.assistant_base_url,
-        effective_base_url: effective,
-        model: config.assistant_model,
+        profile_id: profile.id.clone(),
+        legacy_recovery: recovery.is_some(),
+        revision: profile.revision,
+        allowed: status.allowed,
+        default_label: status.default_label,
+        api_key_configured: status.key_state == "bound",
+        api_key_unconfirmed: status.key_state == "unconfirmed" || recovery == Some("unconfirmed"),
+        api_key_unreadable: status.key_state == "unreadable" || recovery == Some("unreadable"),
+        api_key_endpoint: status.key_origin,
+        provider: profile.route.style().to_owned(),
+        base_url: profile.route.base_url().to_owned(),
+        effective_base_url: profile.route.base_url().to_owned(),
+        model: profile.model.clone(),
+        ready: status.ready,
+        loopback_endpoint: local,
         permission: tools::PermissionTier::parse(&config.assistant_permission)
             .as_str()
             .to_owned(),
         proactive: config.assistant_proactive,
-        loopback_endpoint,
-        ready,
         mcp: mcp.status(config.assistant_mcp_port),
         tools: tools::summaries(),
     })
@@ -259,68 +233,51 @@ pub fn get_assistant_status(
 }
 
 #[tauri::command]
-pub fn confirm_assistant_api_key(
-    state: State<'_, Arc<LauncherState>>,
-    mcp: State<'_, Arc<McpService>>,
-    expected_origin: String,
-) -> AppResult<AssistantStatus> {
-    confirm_saved_key(&state, &mcp, &expected_origin).map_err(expected)
-}
-
-fn confirm_saved_key(state: &LauncherState, mcp: &McpService, expected_origin: &str) -> Result<AssistantStatus, String> {
-    // A reset or settings save must not change the destination during confirmation.
-    let _guard = state
-        .operation
-        .try_lock()
-        .map_err(|_| "已有安装或启动准备任务运行，请等待完成后修改配置")?;
-    let _write = KEY_WRITE.lock().map_err(|_| "凭据存储锁异常")?;
-    let KeyState::Unconfirmed(key) = load_saved_key(&state.data_dir)? else {
-        return Err(ASSISTANT_API_KEY_REQUIRED.into());
-    };
-    let config = state.snapshot()?.config;
-    if endpoint_origin(&config.assistant_provider, &config.assistant_base_url)? != expected_origin {
-        return Err(ASSISTANT_API_KEY_UNCONFIRMED.into());
-    }
-    save_key(&state.data_dir, &config.assistant_provider, &config.assistant_base_url, key.trim())?;
-    drop(_write);
-    drop(_guard);
-    build_status(state, mcp)
+pub fn list_assistant_profiles(state: State<'_, Arc<LauncherState>>) -> AppResult<profiles::ProfileList> {
+    profiles::list(&state).map_err(expected)
 }
 
 #[tauri::command]
-pub fn set_assistant_api_key(
+pub fn edit_assistant_profile(
     state: State<'_, Arc<LauncherState>>,
-    secret: String,
-    provider: String,
-    base_url: String,
-) -> AppResult<bool> {
-    let trimmed = secret.trim();
-    if trimmed.len() > 4096 || trimmed.chars().any(char::is_control) {
-        return Err(expected("API Key 格式无效"));
+    change: profiles::Change,
+) -> AppResult<profiles::ProfileList> {
+    profiles::edit(&state, change).map_err(expected)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileTarget {
+    id: String,
+    revision: u64,
+    route: Option<profiles::Route>,
+    model: Option<String>,
+}
+
+impl ProfileTarget {
+    fn resolve(self, state: &LauncherState) -> Result<profiles::Snapshot, String> {
+        match (self.route, self.model) {
+            (Some(route), Some(model)) => profiles::draft(state, &self.id, self.revision, route, model),
+            (None, None) => profiles::snapshot(state, &self.id, self.revision),
+            _ => Err("assistant.invalidProfile".into()),
+        }
     }
-    let _write = KEY_WRITE.lock().map_err(|_| expected("凭据存储锁异常"))?;
-    // The address on screen, which may not be saved yet, is the one the key is for.
-    save_key(&state.data_dir, &provider, &base_url, trimmed).map_err(expected)?;
-    Ok(!trimmed.is_empty())
 }
 
 #[tauri::command]
 pub async fn list_assistant_models(
     state: State<'_, Arc<LauncherState>>,
-    provider: String,
-    base_url: String,
+    target: ProfileTarget,
 ) -> AppResult<AssistantModelList> {
-    connection::list_models(&state, &provider, &base_url).await
+    connection::list_models(&state, &target.resolve(&state).map_err(expected)?).await
 }
 
 #[tauri::command]
 pub async fn test_assistant_connection(
     state: State<'_, Arc<LauncherState>>,
-    provider: String,
-    base_url: String,
-    model: String,
+    target: ProfileTarget,
 ) -> AppResult<AssistantConnectionReport> {
-    connection::test_connection(&state, &provider, &base_url, &model).await
+    connection::test_connection(&state, &target.resolve(&state).map_err(expected)?).await
 }
 
 #[tauri::command]
@@ -348,15 +305,7 @@ async fn run_chat(
     ctx: &tools::ToolContext,
     request: llm::AssistantTurnRequest,
 ) -> AppResult<llm::AssistantTurnResponse> {
-    llm::run_turn(ctx, request).await.map_err(|error| {
-        // These two validation errors precede the turn's key lookup.
-        if matches!(error.as_str(), ASSISTANT_MODEL_REQUIRED | ASSISTANT_INVALID_BASE_URL)
-            && matches!(load_saved_key(&ctx.state.data_dir), Ok(KeyState::Unconfirmed(_)))
-        {
-            return expected(ASSISTANT_API_KEY_UNCONFIRMED);
-        }
-        expected(error)
-    })
+    llm::run_turn(ctx, request).await.map_err(expected)
 }
 
 #[tauri::command]
@@ -885,15 +834,20 @@ mod tests {
     #[test]
     fn origin_binding_normalizes_default_ports_but_rejects_other_origins() {
         let (_root, ctx) = fixture_context();
-        let dir = &ctx.state.data_dir;
-        save_key(dir, "openai", "https://EXAMPLE.test:443/api/", "fixture").unwrap();
-        for (base, matches) in [
-            ("https://example.test/other", true),
+        let base = "https://EXAMPLE.test:443/api/";
+        ctx.state.update(|data| {
+            data.config.assistant_base_url = base.into();
+            Ok(())
+        }).unwrap();
+        save_key(&ctx.state.data_dir, "openai", base, "fixture").unwrap();
+        let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+        for (url, matches) in [
+            ("https://example.test/api/chat/completions", true),
             ("https://example.test:444/api", false),
             ("https://example.test.invalid/api", false),
         ] {
-            let key = key_for(dir, &validate_base_url(base).unwrap()).unwrap();
-            assert_eq!(key.is_some(), matches);
+            let key = snapshot.key_for(&ctx.state, &validate_base_url(url).unwrap());
+            assert_eq!(key.is_ok_and(|key| key.is_some()), matches);
         }
     }
 
@@ -922,177 +876,53 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_lumen_key_keeps_other_assistant_status_available() {
-        let (_root, ctx) = fixture_context();
-        let mcp = McpService::default();
-        let data_dir = &ctx.state.data_dir;
-        let secrets = data_dir.join("secrets");
-        std::fs::create_dir_all(&secrets).unwrap();
-        let name = crate::secrets::file_name(&format!("service:{ASSISTANT_SECRET_KEY}"));
-        std::fs::write(secrets.join(name), b"unreadable").unwrap();
-        ctx.state.update(|data| {
-            data.config.assistant_base_url = "http://localhost:8000".into();
-            data.config.assistant_model = "fixture".into();
-            Ok(())
-        }).unwrap();
-        let status = build_status(&ctx.state, &mcp).unwrap();
-        assert!(!status.api_key_configured && !status.api_key_unconfirmed && !status.ready);
-        assert_eq!(status.model, "fixture");
-        assert_eq!(status.mcp.port, 25590);
-        assert_eq!(serde_json::to_value(&status).unwrap()["apiKeyUnreadable"], true);
-        assert!(load_saved_key(data_dir).is_err());
-        save_key(data_dir, "openai", "", "").unwrap();
-        assert!(build_status(&ctx.state, &mcp).unwrap().ready);
-    }
-
-    #[test]
-    fn unconfirmed_key_rejects_a_changed_origin() {
-        let (_root, ctx) = fixture_context();
-        let mcp = McpService::default();
-        let data_dir = &ctx.state.data_dir;
-        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, "synthetic").unwrap();
-        let shown = build_status(&ctx.state, &mcp).unwrap();
-        let origin = endpoint_origin(&shown.provider, &shown.base_url).unwrap();
-        assert_eq!(origin, "https://api.openai.com");
-        ctx.state.update(|data| {
-            data.config.assistant_base_url = "https://api.openai.com:8443/v1".into();
-            Ok(())
-        }).unwrap();
-        let error = confirm_saved_key(&ctx.state, &mcp, &origin).unwrap_err();
-        assert_eq!(expected(error).code, "assistant.apiKeyUnconfirmed");
-        assert!(matches!(load_saved_key(data_dir).unwrap(), KeyState::Unconfirmed(_)));
-    }
-
-    #[test]
-    fn unconfirmed_key_blocks_even_loopback_requests_until_confirmed() {
-        let (_root, ctx) = fixture_context();
-        let mcp = McpService::default();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let key = uuid::Uuid::new_v4().to_string();
-        let data_dir = &ctx.state.data_dir;
-        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &key).unwrap();
-        ctx.state.update(|data| {
-            data.config.assistant_provider = "anthropic".into();
-            data.config.assistant_base_url = format!("{origin}/v1");
-            data.config.assistant_model = "fixture".into();
-            Ok(())
-        }).unwrap();
-        let request = serde_json::from_value(json!({
-            "messages": [{ "role": "user", "content": "Hello" }]
-        })).unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let error = runtime.block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(2), run_chat(&ctx, request))
-                .await.unwrap().unwrap_err()
-        });
-        assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
-        assert_eq!(error.code, "assistant.apiKeyUnconfirmed");
-        let status = build_status(&ctx.state, &mcp).unwrap();
-        assert!(status.loopback_endpoint && !status.ready && !status.api_key_configured);
-        let wire = serde_json::to_value(&status).unwrap();
-        assert_eq!(wire["apiKeyUnconfirmed"], true);
-        assert!(!wire.to_string().contains(&key));
-        assert!(crate::secrets::load_service_secret(data_dir, ASSISTANT_SECRET_KEY).unwrap().as_ref() == Some(&key));
-        let confirmed = confirm_saved_key(&ctx.state, &mcp, &origin).unwrap();
-        assert!(confirmed.api_key_configured && confirmed.ready && !confirmed.api_key_unconfirmed);
-        assert_eq!(confirmed.api_key_endpoint.as_ref(), Some(&origin));
-        assert_eq!(confirmed.provider, "anthropic");
-        let url = reqwest::Url::parse(&origin).unwrap();
-        assert!(key_for(data_dir, &url).unwrap().as_ref() == Some(&key));
-    }
-
-    #[test]
-    fn unconfirmed_key_takes_priority_over_incomplete_settings() {
-        let (_root, ctx) = fixture_context();
-        let data_dir = &ctx.state.data_dir;
-        let key = uuid::Uuid::new_v4().to_string();
-        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &key).unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        for model in ["", "fixture"] {
+    fn loopback_status_and_requests_ignore_unreadable_and_unconfirmed_keys() {
+        for base in ["http://localhost:8000", "http://127.0.0.1:8000", "http://[::1]:8000"] {
+            let (_root, ctx) = fixture_context();
             ctx.state.update(|data| {
-                data.config.assistant_model = model.into();
-                data.config.assistant_base_url = "http://invalid.example".into();
+                data.config.assistant_base_url = base.into();
+                data.config.assistant_model = "fixture".into();
                 Ok(())
             }).unwrap();
-            let request = serde_json::from_value(json!({ "messages": [] })).unwrap();
-            assert_eq!(runtime.block_on(run_chat(&ctx, request)).unwrap_err().code, "assistant.apiKeyUnconfirmed");
-        }
-        let refused = confirm_saved_key(&ctx.state, &McpService::default(), "http://invalid.example").unwrap_err();
-        assert_eq!(expected(refused).code, "assistant.invalidBaseUrl");
-        assert!(matches!(load_saved_key(data_dir).unwrap(), KeyState::Unconfirmed(_)));
-    }
-
-    #[test]
-    fn replacing_or_clearing_an_unconfirmed_key_ends_confirmation() {
-        let (_root, ctx) = fixture_context();
-        let mcp = McpService::default();
-        let data_dir = &ctx.state.data_dir;
-        let new_key = uuid::Uuid::new_v4().to_string();
-        for replacement in [new_key.as_str(), ""] {
-            let old_key = uuid::Uuid::new_v4().to_string();
-            crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &old_key).unwrap();
-            assert!(build_status(&ctx.state, &mcp).unwrap().api_key_unconfirmed);
-            save_key(data_dir, "openai", "", replacement).unwrap();
-            let status = build_status(&ctx.state, &mcp).unwrap();
-            assert!(!status.api_key_unconfirmed);
-            assert_eq!(status.api_key_configured, !replacement.is_empty());
-            assert_eq!(expected(confirm_saved_key(&ctx.state, &mcp, "https://api.openai.com").unwrap_err()).code, "assistant.apiKeyRequired");
+            let dir = &ctx.state.data_dir;
+            crate::secrets::save_service_secret(dir, ASSISTANT_SECRET_KEY, "synthetic").unwrap();
+            let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+            let url = llm::resolve_endpoint_url("openai", base).unwrap();
+            assert!(snapshot.key_for(&ctx.state, &url).unwrap().is_none());
+            for slot in [ASSISTANT_SECRET_KEY.to_string(), format!("assistant_profile_{}", snapshot.profile.id)] {
+                let file = crate::secrets::file_name(&format!("service:{slot}"));
+                std::fs::write(dir.join("secrets").join(file), b"unreadable").unwrap();
+            }
+            let status = build_status(&ctx.state, &McpService::default()).unwrap();
+            assert!(status.ready && status.loopback_endpoint);
+            assert!(!status.api_key_configured && !status.api_key_unconfirmed && !status.api_key_unreadable);
+            assert!(snapshot.key_for(&ctx.state, &url).unwrap().is_none());
         }
     }
 
     #[test]
-    fn a_saved_key_is_only_used_for_the_address_it_was_entered_for() {
+    fn unconfirmed_key_requires_the_shown_profile_and_origin() {
         let (_root, ctx) = fixture_context();
-        let data_dir = &ctx.state.data_dir;
-        let url = |text: &str| reqwest::Url::parse(text).unwrap();
-        let use_address = |provider: &str, base: &str| {
-            ctx.state
-                .update(|data| {
-                    data.config.assistant_provider = provider.into();
-                    data.config.assistant_base_url = base.into();
-                    Ok(())
-                })
-                .unwrap();
-            build_status(&ctx.state, &McpService::default()).unwrap()
-        };
-
+        crate::secrets::save_service_secret(&ctx.state.data_dir, ASSISTANT_SECRET_KEY, "synthetic").unwrap();
         let mcp = McpService::default();
-        let key = uuid::Uuid::new_v4().to_string();
-        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &key).unwrap();
-        let openai = url("https://api.openai.com/v1/chat/completions");
-        let status = use_address("openai", "");
-        assert!(status.api_key_unconfirmed && !status.api_key_configured && !status.ready);
-        assert!(status.api_key_endpoint.is_none());
-        assert!(matches!(key_for(data_dir, &openai), Err(e) if e == ASSISTANT_API_KEY_UNCONFIRMED));
-        let confirmed = confirm_saved_key(&ctx.state, &mcp, "https://api.openai.com").unwrap();
+        let shown = build_status(&ctx.state, &mcp).unwrap();
+        assert!(shown.api_key_unconfirmed && !shown.api_key_configured);
+        let confirm = |origin:&str| profiles::edit(&ctx.state, profiles::Change::ConfirmLegacy {
+            id: shown.profile_id.clone(), revision: shown.revision, expected_origin: origin.into()
+        });
+        assert!(confirm("https://api.openai.com:8443").is_err());
+        confirm("https://api.openai.com").unwrap();
+        let confirmed = build_status(&ctx.state, &mcp).unwrap();
         assert!(confirmed.api_key_configured && !confirmed.api_key_unconfirmed);
-        assert!(key_for(data_dir, &openai).unwrap().as_ref() == Some(&key));
+        assert!(!serde_json::to_string(&confirmed).unwrap().contains("synthetic"));
+        assert!(confirm("https://api.openai.com").is_err());
+    }
 
-        use_address("openai", "https://other.example.invalid/v1");
-        assert_eq!(expected(confirm_saved_key(&ctx.state, &mcp, "https://other.example.invalid").unwrap_err()).code, "assistant.apiKeyRequired");
-
-        for other in [
-            "https://other.example.invalid/v1/chat/completions",
-            "https://api.openai.com:8443/v1/chat/completions",
-            "http://127.0.0.1:8080/v1/chat/completions",
-            "https://api.anthropic.com/v1/messages",
-        ] {
-            assert_eq!(key_for(data_dir, &url(other)).unwrap(), None, "{other}");
+    #[test]
+    fn corrupt_profile_data_cannot_be_interpreted_as_legacy() {
+        for value in [json!(null), json!({}), json!({"schemaVersion": 2, "profiles":[],"defaultProfileId":"bad"})] {
+            assert!(serde_json::from_value::<Config>(json!({"assistant":value})).is_err());
         }
-        let moved = use_address("openai", "https://other.example.invalid/v1");
-        assert!(!moved.api_key_configured && !moved.ready);
-        assert_eq!(moved.api_key_endpoint.as_deref(), Some("https://api.openai.com"));
-        assert!(!use_address("anthropic", "").api_key_configured, "the other provider's default address");
-        assert!(use_address("openai", "").api_key_configured, "moving back finds the key again");
-
-        // One server offering both API styles, under different paths.
-        save_key(data_dir, "openai", "https://relay.example.invalid/openai/v1", "sk-relay").unwrap();
-        assert!(use_address("anthropic", "https://relay.example.invalid/anthropic").api_key_configured);
-        save_key(data_dir, "openai", "", "").unwrap();
-        assert_eq!(use_address("openai", "").api_key_endpoint, None, "clearing removes the record");
-        assert!(save_key(data_dir, "openai", "http://plain.example.invalid", "sk-x").is_err());
     }
 
     #[test]

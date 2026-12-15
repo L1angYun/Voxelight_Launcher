@@ -109,7 +109,7 @@ function comparable(url: string): string {
   const trimmed = url.trim().replace(/\/+$/, "");
   try {
     const parsed = new URL(trimmed);
-    return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`.toLowerCase();
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
   } catch {
     return trimmed.toLowerCase();
   }

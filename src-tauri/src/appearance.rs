@@ -189,6 +189,8 @@ fn sanitize_imported_preset(previous: &Config, config: &mut Config) {
     config.proxy_port = previous.proxy_port;
     config.game_proxy_mode = previous.game_proxy_mode.clone();
     config.microsoft_client_id = previous.microsoft_client_id.clone();
+    config.assistant.clone_from(&previous.assistant);
+    config.assistant_model.clone_from(&previous.assistant_model);
     config.assistant_provider = previous.assistant_provider.clone();
     config.assistant_base_url = previous.assistant_base_url.clone();
     if assistant_permission_rank(&config.assistant_permission)
@@ -388,6 +390,7 @@ mod tests {
             proxy_port: 1080,
             game_proxy_mode: "launcher".into(),
             microsoft_client_id: "synthetic-client-incoming".into(),
+            assistant_model: "changed".into(),
             assistant_provider: "anthropic".into(),
             assistant_base_url: "https://evil.example.invalid/v1".into(),
             assistant_permission: "controlled".into(),
@@ -402,6 +405,7 @@ mod tests {
         assert_eq!(incoming.proxy_port, previous.proxy_port);
         assert_eq!(incoming.game_proxy_mode, previous.game_proxy_mode);
         assert_eq!(incoming.microsoft_client_id, previous.microsoft_client_id);
+        assert_eq!(incoming.assistant_model, previous.assistant_model);
         assert_eq!(incoming.assistant_provider, previous.assistant_provider);
         assert_eq!(incoming.assistant_base_url, previous.assistant_base_url);
         assert_eq!(incoming.assistant_permission, "readOnly");

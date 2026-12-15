@@ -88,6 +88,7 @@ export interface Config {
   updateSource: "auto" | "github" | "gitee";
   updateChannel: "stable" | "beta";
   tourCompleted?: boolean;
+  assistant?: import("./assistantTypes").AssistantConfigV2;
   assistantProvider: "openai" | "anthropic";
   assistantBaseUrl: string;
   assistantModel: string;

@@ -396,8 +396,12 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
     if !["official", "auto", "bmclapi"].contains(&config.download_source.as_str()) {
         return Err("下载源无效".into());
     }
+    if config.assistant_base_url.chars().any(char::is_control) {
+        return Err(crate::assistant::ASSISTANT_INVALID_BASE_URL.into());
+    }
     config.assistant_base_url = config.assistant_base_url.trim().to_owned();
     config.assistant_model = config.assistant_model.trim().to_owned();
+    crate::assistant::profiles::merge_settings(&state.data_dir, &state.snapshot()?.config, &mut config)?;
     crate::assistant::validate_config(&config)?;
     let mut replaced = None;
     let saved = state.update(|data| {
@@ -3143,6 +3147,7 @@ pub(crate) async fn reset_launcher_state_inner(
     let mut committed = None;
     let mut discarded = Vec::new();
     let result = auth.reset_all_credentials(|| {
+        let _keys = crate::assistant::KEY_WRITE.lock().map_err(|_| "assistant.profileRecovery")?;
         let live = state.snapshot()?;
         let mut account_ids: std::collections::BTreeSet<String> =
             live.accounts.iter().map(|account| account.id.clone()).collect();
@@ -3242,10 +3247,9 @@ pub async fn reset_launcher_state(
     servers: State<'_, Arc<crate::server_manager::ServerRegistry>>,
     mcp: State<'_, Arc<crate::assistant::McpService>>,
 ) -> AppResult<Config> {
-    reset_launcher_state_inner(&state, &auth, &servers, &mcp)
-        .await
-        .map(Config::with_folder_availability)
-        .map_err(expected)
+    reset_launcher_state_inner(&state, &auth, &servers, &mcp).await.map_err(expected)?;
+    crate::assistant::profiles::list(&state).map_err(expected)?;
+    Ok(state.snapshot()?.config.with_folder_availability())
 }
 
 #[tauri::command]

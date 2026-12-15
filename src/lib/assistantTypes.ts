@@ -1,4 +1,39 @@
 export type AssistantProvider = "openai" | "anthropic";
+export type Effort = "auto" | "off" | "on" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type Route = { style: AssistantProvider; baseUrl: string } & (
+  | { kind: "preset"; presetId: string; plan: boolean }
+  | { kind: "custom" }
+);
+export interface ProfileRef { id: string; revision: number }
+export interface ModelProfile extends ProfileRef {
+  name: string;
+  route: Route;
+  model: string;
+  thinking: Effort;
+}
+export interface AssistantConfigV2 {
+  schemaVersion: 2;
+  defaultProfileId: string;
+  profiles: ModelProfile[];
+}
+export interface KeyInfo {
+  keyState: "local" | "missing" | "bound" | "elsewhere" | "unconfirmed" | "unreadable";
+  keyOrigin: string | null;
+}
+export interface ProfileStatus extends KeyInfo {
+  id: string;
+  ready: boolean;
+  origin: string;
+  allowed: Effort[];
+  defaultLabel: string | null;
+}
+export interface ProfileList {
+  config: AssistantConfigV2;
+  statuses: ProfileStatus[];
+  legacy: KeyInfo | null;
+}
+export type ProfileTarget = ProfileRef & { route?: Route; model?: string };
+
 export type AssistantPermission = "readOnly" | "controlled" | "fullAccess";
 
 export interface McpStatus {
@@ -15,6 +50,11 @@ export interface ToolSummary {
 }
 
 export interface AssistantStatus {
+  profileId: string;
+  revision: number;
+  legacyRecovery?: boolean;
+  allowed: Effort[];
+  defaultLabel: string | null;
   /** Whether the saved key belongs to the saved API address. */
   apiKeyConfigured: boolean;
   /** The origin the saved key was entered for, and the only one it is sent to. */

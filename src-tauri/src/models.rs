@@ -79,6 +79,8 @@ pub struct Config {
     pub default_skin: String,
     /// The first-run tour was finished or skipped; older profiles have not seen it.
     pub tour_completed: bool,
+    #[serde(default, deserialize_with = "crate::assistant::profiles::deserialize_config", skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<crate::assistant::profiles::AssistantConfigV2>,
     /// Built-in assistant provider: "openai" (OpenAI-compatible) or "anthropic".
     pub assistant_provider: String,
     /// Optional custom API base URL (HTTPS, or loopback HTTP for local models).
@@ -168,6 +170,7 @@ impl Default for Config {
             update_channel: "stable".into(),
             default_skin: "steve".into(),
             tour_completed: false,
+            assistant: None,
             assistant_provider: "openai".into(),
             assistant_base_url: String::new(),
             assistant_model: String::new(),

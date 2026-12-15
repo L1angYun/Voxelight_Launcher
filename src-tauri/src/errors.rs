@@ -242,6 +242,10 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | crate::content::SCREENSHOT_TOO_LARGE
             | crate::assistant::ASSISTANT_REPLY_TRUNCATED
             | crate::assistant::ASSISTANT_EMPTY_REPLY
+            | "assistant.invalidProfile"
+            | "assistant.staleProfile"
+            | "assistant.profileRecovery"
+            | "assistant.defaultReplacement"
     ) {
         return AppError::new(detail);
     }

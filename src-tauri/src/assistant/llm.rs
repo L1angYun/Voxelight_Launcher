@@ -1006,18 +1006,15 @@ pub async fn run_turn(
     let mut deadline = Instant::now() + TURN_TIMEOUT;
     let mut calls_used = 0usize;
     let config = ctx.state.snapshot()?.config;
-    let provider = if config.assistant_provider == "anthropic" {
-        "anthropic"
-    } else {
-        "openai"
-    };
-    let model = config.assistant_model.trim().to_owned();
+    let snapshot = super::profiles::default_snapshot(&ctx.state)?;
+    let provider = snapshot.profile.route.style();
+    let model = snapshot.profile.model.trim().to_owned();
     if model.is_empty() {
         return Err(ASSISTANT_MODEL_REQUIRED.to_owned());
     }
-    let base = effective_base_url(provider, &config.assistant_base_url);
+    let base = effective_base_url(provider, snapshot.profile.route.base_url());
     let url = resolve_endpoint_url(provider, &base)?;
-    let api_key = super::key_for(&ctx.state.data_dir, &url)?;
+    let api_key = snapshot.key_for(&ctx.state, &url)?;
     if let Some(key) = &api_key {
         // Anything that echoes the key back (a provider error, a log) is masked by value.
         crate::processes::register_secret(key);
@@ -1162,6 +1159,7 @@ pub async fn run_turn(
     });
 
     loop {
+        snapshot.check(&ctx.state)?;
         let request = send_provider_request(
             &client,
             provider,
@@ -1172,6 +1170,7 @@ pub async fn run_turn(
             if summary_only { &[] } else { &specs },
         );
         let response = before_deadline(deadline, request).await.and_then(|result| result);
+        snapshot.check(&ctx.state)?;
         trim_excess_calls(provider, &mut provider_messages, &excess);
         excess.clear();
         let turn = match response {

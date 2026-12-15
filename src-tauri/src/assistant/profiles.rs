@@ -1,0 +1,1106 @@
+//! The saved destination and the protected key are separate authorities.
+//! Only a current snapshot may join them, immediately before a request.
+
+use super::{
+    is_loopback_url, llm, validate_base_url, validate_provider, SavedKey, ASSISTANT_API_KEY_REQUIRED,
+    ASSISTANT_API_KEY_UNCONFIRMED, ASSISTANT_INVALID_BASE_URL, ASSISTANT_SECRET_KEY, KEY_WRITE,
+};
+use crate::{
+    models::Config,
+    secrets::{SecretBackend, SecretStore},
+    storage::LauncherState,
+};
+use reqwest::Url;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::{
+    collections::HashSet,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+const INVALID: &str = "assistant.invalidProfile";
+const STALE: &str = "assistant.staleProfile";
+const RECOVERY: &str = "assistant.profileRecovery";
+const REPLACEMENT: &str = "assistant.defaultReplacement";
+const MAX_REVISION: u64 = (1 << 53) - 1;
+
+// Match by exact style, canonical origin and case-sensitive path. The catalog
+// test checks every address in assistantPresets.ts, including regional aliases.
+#[rustfmt::skip]
+const PRESETS: &[(&str, bool, &str, &str)] = &[
+    ("deepseek", false, "openai", "https://api.deepseek.com"),
+    ("deepseek", false, "openai", "https://api.deepseek.com/v1"),
+    ("deepseek", false, "anthropic", "https://api.deepseek.com/anthropic"),
+    ("dashscope", false, "openai", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+    ("dashscope", true, "openai", "https://coding.dashscope.aliyuncs.com/v1"),
+    ("dashscope", true, "anthropic", "https://coding.dashscope.aliyuncs.com/apps/anthropic"),
+    ("moonshot", false, "openai", "https://api.moonshot.cn/v1"),
+    ("moonshot", false, "openai", "https://api.moonshot.ai/v1"),
+    ("moonshot", true, "openai", "https://api.kimi.com/coding/v1"),
+    ("moonshot", true, "anthropic", "https://api.kimi.com/coding"),
+    ("zhipu", false, "openai", "https://open.bigmodel.cn/api/paas/v4"),
+    ("zhipu", true, "openai", "https://open.bigmodel.cn/api/coding/paas/v4"),
+    ("volcengine", false, "openai", "https://ark.cn-beijing.volces.com/api/v3"),
+    ("volcengine", true, "openai", "https://ark.cn-beijing.volces.com/api/coding/v3"),
+    ("volcengine", true, "anthropic", "https://ark.cn-beijing.volces.com/api/coding"),
+    ("mimo", false, "openai", "https://api.xiaomimimo.com/v1"),
+    ("mimo", false, "anthropic", "https://api.xiaomimimo.com/anthropic"),
+    ("mimo", true, "openai", "https://token-plan-cn.xiaomimimo.com/v1"),
+    ("mimo", true, "openai", "https://token-plan-sgp.xiaomimimo.com/v1"),
+    ("mimo", true, "openai", "https://token-plan-ams.xiaomimimo.com/v1"),
+    ("mimo", true, "anthropic", "https://token-plan-cn.xiaomimimo.com/anthropic"),
+    ("minimax", false, "openai", "https://api.minimaxi.com/v1"),
+    ("minimax", false, "openai", "https://api.minimax.io/v1"),
+    ("minimax", false, "anthropic", "https://api.minimaxi.com/anthropic"),
+    ("stepfun", false, "openai", "https://api.stepfun.com/v1"),
+    ("stepfun", true, "openai", "https://api.stepfun.com/step_plan/v1"),
+    ("stepfun", true, "anthropic", "https://api.stepfun.com/step_plan"),
+    ("qianfan", false, "openai", "https://qianfan.baidubce.com/v2"),
+    ("qianfan", true, "openai", "https://qianfan.baidubce.com/v2/coding"),
+    ("qianfan", true, "anthropic", "https://qianfan.baidubce.com/anthropic/coding"),
+    ("openai", false, "openai", "https://api.openai.com/v1"),
+    ("anthropic", false, "anthropic", "https://api.anthropic.com"),
+    ("gemini", false, "openai", "https://generativelanguage.googleapis.com/v1beta/openai"),
+    ("xai", false, "openai", "https://api.x.ai/v1"),
+    ("mistral", false, "openai", "https://api.mistral.ai/v1"),
+    ("siliconflow", false, "openai", "https://api.siliconflow.cn/v1"),
+    ("openrouter", false, "openai", "https://openrouter.ai/api/v1"),
+    ("ollama", false, "openai", "http://127.0.0.1:11434/v1"),
+    ("ollama", false, "openai", "http://localhost:11434/v1"),
+    ("lmstudio", false, "openai", "http://127.0.0.1:1234/v1"),
+    ("lmstudio", false, "openai", "http://localhost:1234/v1"),
+];
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Auto,
+    Off,
+    On,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+            Self::On => "on",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Route {
+    Preset {
+        preset_id: String,
+        plan: bool,
+        style: String,
+        base_url: String,
+    },
+    Custom {
+        style: String,
+        base_url: String,
+    },
+}
+
+impl Route {
+    pub fn style(&self) -> &str {
+        match self {
+            Self::Preset { style, .. } | Self::Custom { style, .. } => style,
+        }
+    }
+    pub fn base_url(&self) -> &str {
+        match self {
+            Self::Preset { base_url, .. } | Self::Custom { base_url, .. } => base_url,
+        }
+    }
+    pub fn preset_id(&self) -> Option<&str> {
+        match self {
+            Self::Preset { preset_id, .. } => Some(preset_id),
+            _ => None,
+        }
+    }
+    pub fn plan(&self) -> bool {
+        matches!(self, Self::Preset { plan: true, .. })
+    }
+
+    fn parsed(&self) -> Result<Url, String> {
+        validate_provider(self.style())?;
+        let base = self.base_url();
+        // The URL parser removes empty userinfo and some control characters.
+        if base != base.trim()
+            || base.chars().any(char::is_control)
+            || base.contains('\\')
+            || base.split_once("://").is_none_or(|(_, rest)| {
+                rest.starts_with('/') || rest.split('/').next().is_some_and(|part| part.contains('@'))
+            })
+        {
+            return Err(ASSISTANT_INVALID_BASE_URL.into());
+        }
+        validate_base_url(base)
+    }
+
+    fn matched(&self) -> Result<Option<(&'static str, bool)>, String> {
+        let url = self.parsed()?;
+        let normalized = url.as_str().trim_end_matches('/');
+        Ok(PRESETS.iter().find_map(|&(id, plan, style, base)| {
+            (style == self.style() && normalized == base).then_some((id, plan))
+        }))
+    }
+
+    pub fn from_endpoint(style: &str, base_url: &str) -> Result<Self, String> {
+        if base_url.chars().any(char::is_control) {
+            return Err(ASSISTANT_INVALID_BASE_URL.into());
+        }
+        let route = Self::Custom {
+            style: style.into(),
+            base_url: llm::effective_base_url(style, base_url),
+        };
+        Ok(match route.matched()? {
+            Some((id, plan)) => Self::Preset {
+                preset_id: id.into(),
+                plan,
+                style: style.into(),
+                base_url: route.base_url().into(),
+            },
+            None => route,
+        })
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let found = self.matched()?;
+        if let Self::Preset { preset_id, plan, .. } = self {
+            if found != Some((preset_id.as_str(), *plan)) {
+                return Err(INVALID.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn origin(&self) -> Result<String, String> {
+        Ok(self.parsed()?.origin().ascii_serialization())
+    }
+
+    // Credential reuse can cross spellings of the same path, never a wire
+    // protocol or plan boundary without explicit consent.
+    fn same_destination(&self, other: &Self) -> Result<bool, String> {
+        Ok(self.style() == other.style()
+            && self.plan() == other.plan()
+            && self.parsed()?.as_str().trim_end_matches('/')
+                == other.parsed()?.as_str().trim_end_matches('/'))
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelProfile {
+    pub id: String,
+    pub revision: u64,
+    pub name: String,
+    pub route: Route,
+    pub model: String,
+    pub thinking: Effort,
+}
+
+fn valid_id(id: &str) -> bool {
+    Uuid::parse_str(id).is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == id)
+}
+
+impl ModelProfile {
+    fn validate(&self) -> Result<(), String> {
+        if !valid_id(&self.id)
+            || !(1..=MAX_REVISION).contains(&self.revision)
+            || self.name.trim() != self.name
+            || self.name.is_empty()
+            || self.name.chars().count() > 80
+            || self.name.chars().any(char::is_control)
+            || self.model.chars().count() > 200
+            || self.model.chars().any(char::is_control)
+        {
+            return Err(INVALID.into());
+        }
+        self.route.validate()
+    }
+
+    fn revise(&mut self) -> Result<(), String> {
+        if self.revision >= MAX_REVISION {
+            return Err(INVALID.into());
+        }
+        self.revision += 1;
+        Ok(())
+    }
+
+    fn mirror(&self, config: &mut Config) {
+        config.assistant_provider = self.route.style().into();
+        config.assistant_base_url = self.route.base_url().into();
+        config.assistant_model = self.model.clone();
+    }
+
+    fn apply_draft(&mut self, route: Route, model: String) -> Result<(), String> {
+        if self.route != route || self.model != model {
+            self.route = route;
+            self.model = model;
+            self.thinking = Effort::Auto;
+        }
+        self.validate()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssistantConfigV2 {
+    pub schema_version: u8,
+    pub profiles: Vec<ModelProfile>,
+    pub default_profile_id: String,
+}
+
+pub fn deserialize_config<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<AssistantConfigV2>, D::Error> {
+    let value = AssistantConfigV2::deserialize(deserializer)?;
+    value.validate().map_err(serde::de::Error::custom)?;
+    Ok(Some(value))
+}
+
+impl AssistantConfigV2 {
+    fn migrated(config: &Config, id: &str) -> Result<Self, String> {
+        let result = Self {
+            schema_version: 2,
+            default_profile_id: id.to_owned(),
+            profiles: vec![ModelProfile {
+                id: id.to_owned(),
+                revision: 1,
+                name: "Lumen".into(),
+                route: Route::from_endpoint(&config.assistant_provider, &config.assistant_base_url)?,
+                model: config.assistant_model.clone(),
+                thinking: Effort::Auto,
+            }],
+        };
+        result.validate()?;
+        Ok(result)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        if self.schema_version != 2 || self.profiles.is_empty() {
+            return Err(INVALID.into());
+        }
+        for profile in &self.profiles {
+            profile.validate()?;
+            if !ids.insert(&profile.id) {
+                return Err(INVALID.into());
+            }
+        }
+        if !ids.contains(&self.default_profile_id) {
+            return Err(INVALID.into());
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, id: &str) -> Result<&ModelProfile, String> {
+        self.profiles
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| STALE.into())
+    }
+
+    pub fn default_profile(&self) -> Result<&ModelProfile, String> {
+        self.get(&self.default_profile_id)
+    }
+
+    fn checked(&mut self, id: &str, revision: u64) -> Result<&mut ModelProfile, String> {
+        self.profiles
+            .iter_mut()
+            .find(|p| p.id == id && p.revision == revision)
+            .ok_or_else(|| STALE.into())
+    }
+}
+
+pub(crate) fn merge_settings(
+    _data_dir: &Path,
+    current: &Config,
+    incoming: &mut Config,
+) -> Result<(), String> {
+    let Some(mut saved) = current.assistant.clone() else {
+        if incoming.assistant.is_some() {
+            return Err(STALE.into());
+        }
+        return Ok(());
+    };
+    if let Some(draft) = incoming.assistant.as_ref() {
+        let p = draft.default_profile()?;
+        let edited = p.route.style() != incoming.assistant_provider
+            || p.route.base_url() != incoming.assistant_base_url
+            || p.model != incoming.assistant_model;
+        if edited {
+            if p.id != saved.default_profile_id {
+                return Err(STALE.into());
+            }
+            let live = saved.checked(&p.id, p.revision)?;
+            if live.route != p.route || live.model != p.model {
+                return Err(STALE.into());
+            }
+            let route = if live.route.style() == incoming.assistant_provider
+                && live.route.base_url() == incoming.assistant_base_url
+            {
+                live.route.clone()
+            } else {
+                Route::from_endpoint(&incoming.assistant_provider, &incoming.assistant_base_url)?
+            };
+            live.apply_draft(route, incoming.assistant_model.clone())?;
+            live.revise()?;
+        }
+    }
+    saved.default_profile()?.mirror(incoming);
+    incoming.assistant = Some(saved);
+    Ok(())
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileStatus {
+    pub id: String,
+    pub ready: bool,
+    pub origin: String,
+    pub allowed: Vec<Effort>,
+    pub default_label: Option<String>,
+    pub key_state: String,
+    pub key_origin: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyInfo {
+    pub key_state: String,
+    pub key_origin: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileList {
+    pub config: AssistantConfigV2,
+    pub statuses: Vec<ProfileStatus>,
+    pub legacy: Option<KeyInfo>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Change {
+    Create {
+        name: String,
+    },
+    Rename {
+        id: String,
+        revision: u64,
+        name: String,
+    },
+    Duplicate {
+        id: String,
+        revision: u64,
+        name: String,
+    },
+    Delete {
+        id: String,
+        revision: u64,
+        replacement: Option<String>,
+    },
+    SetDefault {
+        id: String,
+        revision: u64,
+    },
+    Update {
+        id: String,
+        revision: u64,
+        route: Route,
+        model: String,
+        thinking: Effort,
+        #[serde(default)]
+        reuse_key: bool,
+    },
+    SaveKey {
+        id: String,
+        revision: u64,
+        expected_origin: String,
+        secret: String,
+        route: Option<Route>,
+        model: Option<String>,
+    },
+    ClearKey {
+        id: String,
+        revision: u64,
+    },
+    ConfirmLegacy {
+        id: String,
+        revision: u64,
+        expected_origin: String,
+    },
+    ClearLegacy,
+}
+
+#[derive(Deserialize)]
+struct Credential {
+    id: String,
+    route: Route,
+    origin: String,
+    generation: String,
+    key: String,
+}
+
+fn legacy_slot() -> String {
+    format!("service:{ASSISTANT_SECRET_KEY}")
+}
+fn slot(id: &str) -> String {
+    format!("service:assistant_profile_{id}")
+}
+fn valid_key(key: &str) -> bool {
+    !key.trim().is_empty() && key.len() <= 4096 && !key.chars().any(char::is_control)
+}
+
+enum Legacy {
+    Missing,
+    Bare(String),
+    Bound(SavedKey),
+    Unreadable,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    Staging,
+    Verified,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Journal {
+    version: u8,
+    id: String,
+    phase: Phase,
+}
+
+impl Journal {
+    fn new() -> Self {
+        Self {
+            version: 2,
+            id: Uuid::new_v4().to_string(),
+            phase: Phase::Staging,
+        }
+    }
+}
+
+struct Store<'a> {
+    state: &'a LauncherState,
+    vault: &'a dyn SecretBackend,
+}
+
+impl Store<'_> {
+    fn legacy(&self) -> Legacy {
+        match self.vault.get(&legacy_slot()) {
+            Ok(None) => Legacy::Missing,
+            Ok(Some(value)) if value.trim().is_empty() => Legacy::Missing,
+            Ok(Some(value)) => match serde_json::from_str::<SavedKey>(&value) {
+                Ok(record)
+                    if valid_key(&record.key)
+                        && validate_base_url(&record.endpoint)
+                            .is_ok_and(|url| url.origin().ascii_serialization() == record.endpoint) =>
+                {
+                    Legacy::Bound(record)
+                }
+                Err(_) if valid_key(&value) && !value.trim_start().starts_with(['{', '[']) => {
+                    Legacy::Bare(value)
+                }
+                _ => Legacy::Unreadable,
+            },
+            Err(_) => Legacy::Unreadable,
+        }
+    }
+
+    fn read_key(&self, id: &str) -> Result<Option<Credential>, String> {
+        if !valid_id(id) {
+            return Err(INVALID.into());
+        }
+        let Some(value) = self.vault.get(&slot(id)).map_err(|_| RECOVERY)? else {
+            return Ok(None);
+        };
+        let record: Credential = serde_json::from_str(&value).map_err(|_| RECOVERY)?;
+        if record.id != id
+            || !valid_id(&record.generation)
+            || !valid_key(&record.key)
+            || record.route.validate().is_err()
+            || record.route.origin()? != record.origin
+        {
+            return Err(RECOVERY.into());
+        }
+        Ok(Some(record))
+    }
+
+    fn write_key(&self, p: &ModelProfile, key: &str) -> Result<(), String> {
+        p.validate()?;
+        if is_loopback_url(&p.route.parsed()?) || !valid_key(key) {
+            return Err(INVALID.into());
+        }
+        let generation = Uuid::new_v4().to_string();
+        let origin = p.route.origin()?;
+        let value = serde_json::json!({
+            "id":p.id, "origin":origin, "generation":generation, "route":p.route, "key":key.trim(),
+        });
+        self.vault
+            .set(&slot(&p.id), &value.to_string())
+            .map_err(|_| RECOVERY)?;
+        let check = self.read_key(&p.id)?.ok_or(RECOVERY)?;
+        if check.generation != generation
+            || check.key != key.trim()
+            || check.origin != origin
+            || check.route != p.route
+        {
+            return Err(RECOVERY.into());
+        }
+        Ok(())
+    }
+
+    fn journal_path(&self) -> PathBuf {
+        self.state.data_dir.join("secrets/assistant-migration.json")
+    }
+
+    fn journal(&self) -> Result<Option<Journal>, String> {
+        let bytes = match fs::read(self.journal_path()) {
+            Ok(value) => value,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(RECOVERY.into()),
+        };
+        let journal: Journal = serde_json::from_slice(&bytes).map_err(|_| RECOVERY)?;
+        if journal.version != 2 || !valid_id(&journal.id) {
+            return Err(RECOVERY.into());
+        }
+        Ok(Some(journal))
+    }
+
+    fn write_journal(&self, journal: &Journal) -> Result<(), String> {
+        let dest = self.journal_path();
+        let temp = dest.with_extension(format!("{}.tmp", Uuid::new_v4()));
+        let bytes = serde_json::to_vec(journal).map_err(|_| RECOVERY)?;
+        fs::create_dir_all(self.state.data_dir.join("secrets")).map_err(|_| RECOVERY)?;
+        let write = || -> std::io::Result<()> {
+            let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, dest)
+        };
+        write().map_err(|_| {
+            let _ = fs::remove_file(temp);
+            RECOVERY.to_owned()
+        })
+    }
+
+    fn persist(&self, config: &AssistantConfigV2) -> Result<(), String> {
+        config.validate()?;
+        self.state.update(|data| {
+            config.default_profile()?.mirror(&mut data.config);
+            data.config.assistant = Some(config.clone());
+            Ok(())
+        })
+    }
+
+    fn verify_disk(&self, expected: &AssistantConfigV2) -> Result<(), String> {
+        let bytes = fs::read(self.state.data_dir.join("state.json")).map_err(|_| RECOVERY)?;
+        let doc: serde_json::Value =
+            serde_json::from_slice(crate::storage::json_body(&bytes)).map_err(|_| RECOVERY)?;
+        if doc["config"]["assistant"] != serde_json::to_value(expected).map_err(|_| RECOVERY)? {
+            return Err(RECOVERY.into());
+        }
+        Ok(())
+    }
+
+    // Once v2 exists, never stage an old key again. Re-check both the
+    // committed destination and the actual protected value before retirement.
+    fn finish(&self, config: &AssistantConfigV2, journal: &Journal) -> Result<(), String> {
+        if journal.phase == Phase::Verified {
+            if let Ok(p) = config.get(&journal.id) {
+                if !is_loopback_url(&p.route.parsed()?) {
+                    if let Legacy::Bound(old) = self.legacy() {
+                        if self.read_key(&p.id)?.is_some_and(|key| {
+                            key.origin == old.endpoint && key.route == p.route && key.key == old.key.trim()
+                        }) {
+                            self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
+                        }
+                    }
+                }
+            }
+        }
+        fs::remove_file(self.journal_path()).map_err(|_| RECOVERY.to_owned())
+    }
+
+    fn migrate(&self, config: &Config) -> Result<AssistantConfigV2, String> {
+        let mut journal = match self.journal()? {
+            Some(entry) => entry,
+            None => {
+                let new = Journal::new();
+                self.write_journal(&new)?;
+                new
+            }
+        };
+        let result = AssistantConfigV2::migrated(config, &journal.id)?;
+        let p = result.default_profile()?;
+        if !is_loopback_url(&p.route.parsed()?) {
+            if let Legacy::Bound(old) = self.legacy() {
+                if p.route.origin()? == old.endpoint {
+                    if matches!(self.read_key(&p.id), Ok(None)) {
+                        self.write_key(p, &old.key)?;
+                    }
+                    // Never overwrite or retire a newer or inaccessible record.
+                    if self.read_key(&p.id).is_ok_and(|record| {
+                        record.is_some_and(|key| key.route == p.route && key.key == old.key.trim())
+                    }) {
+                        journal.phase = Phase::Verified;
+                        self.write_journal(&journal)?;
+                    }
+                }
+            }
+        }
+        self.persist(&result)?;
+        self.verify_disk(&result)?;
+        // A locked old slot is still recoverable. Retry cleanup when listing.
+        let _ = self.finish(&result, &journal);
+        Ok(result)
+    }
+
+    // Reset sets the whole secrets directory aside, including these markers.
+    // A marker is harmless until the profile is absent from committed state.
+    fn schedule_delete(&self, id: &str) -> Result<(), String> {
+        let dir = self.state.data_dir.join("secrets");
+        fs::create_dir_all(&dir).map_err(|_| RECOVERY)?;
+        let path = dir.join(format!("assistant-remove-{id}"));
+        fs::File::create_new(path)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| RECOVERY.to_owned())
+    }
+
+    fn cleanup(&self, config: &AssistantConfigV2) {
+        let Ok(files) = fs::read_dir(self.state.data_dir.join("secrets")) else {
+            return;
+        };
+        for file in files.flatten() {
+            let name = file.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix("assistant-remove-"))
+            else {
+                continue;
+            };
+            if valid_id(id) && (config.get(id).is_ok() || self.vault.remove(&slot(id)).is_ok()) {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+    }
+
+    fn load(&self) -> Result<AssistantConfigV2, String> {
+        let config = self.state.snapshot()?.config;
+        if let Some(v2) = config.assistant {
+            v2.validate()?;
+            if let Some(journal) = self.journal()? {
+                self.verify_disk(&v2)?;
+                let _ = self.finish(&v2, &journal);
+            }
+            self.cleanup(&v2);
+            Ok(v2)
+        } else {
+            self.migrate(&config)
+        }
+    }
+
+    fn describe(&self, config: AssistantConfigV2) -> Result<ProfileList, String> {
+        let mut statuses = Vec::with_capacity(config.profiles.len());
+        let mut any_remote = false;
+        for p in &config.profiles {
+            let url = p.route.parsed()?;
+            let origin = url.origin().ascii_serialization();
+            let (state, key_origin) = if is_loopback_url(&url) {
+                ("local", None)
+            } else {
+                any_remote = true;
+                match self.read_key(&p.id) {
+                    Ok(None) => ("missing", None),
+                    Ok(Some(record)) => {
+                        let status = if record.origin != origin {
+                            "elsewhere"
+                        } else if !record.route.same_destination(&p.route)? {
+                            "unconfirmed"
+                        } else {
+                            "bound"
+                        };
+                        (status, Some(record.origin))
+                    }
+                    Err(_) => ("unreadable", None),
+                }
+            };
+            statuses.push(ProfileStatus {
+                id: p.id.clone(),
+                origin,
+                ready: !p.model.trim().is_empty() && matches!(state, "bound" | "local"),
+                key_state: state.into(),
+                key_origin,
+                allowed: vec![Effort::Auto],
+                default_label: None,
+            });
+        }
+        let legacy = if !any_remote {
+            None
+        } else {
+            match self.legacy() {
+                Legacy::Missing => None,
+                Legacy::Bound(key) => Some(KeyInfo {
+                    key_state: "elsewhere".into(),
+                    key_origin: Some(key.endpoint),
+                }),
+                Legacy::Bare(_) => Some(KeyInfo {
+                    key_state: "unconfirmed".into(),
+                    key_origin: None,
+                }),
+                Legacy::Unreadable => Some(KeyInfo {
+                    key_state: "unreadable".into(),
+                    key_origin: None,
+                }),
+            }
+        };
+        Ok(ProfileList {
+            config,
+            statuses,
+            legacy,
+        })
+    }
+
+    fn edit(&self, change: Change) -> Result<ProfileList, String> {
+        let mut config = self.load()?;
+        // Validate the whole update before changing a protected record.
+        let mut key_change = None;
+        let mut retire_legacy = false;
+        let mut deleted = None;
+        match change {
+            Change::Create { name } => {
+                config.profiles.push(ModelProfile {
+                    id: Uuid::new_v4().to_string(),
+                    revision: 1,
+                    name: name.trim().into(),
+                    route: Route::from_endpoint("openai", "")?,
+                    model: String::new(),
+                    thinking: Effort::Auto,
+                });
+            }
+            Change::Rename { id, revision, name } => {
+                // Revision tracks execution state. A rename leaves a live turn intact.
+                config.checked(&id, revision)?.name = name.trim().into();
+            }
+            Change::Duplicate { id, revision, name } => {
+                let mut copy = config.checked(&id, revision)?.clone();
+                copy.id = Uuid::new_v4().to_string();
+                copy.name = name.trim().into();
+                copy.revision = 1;
+                config.profiles.push(copy);
+            }
+            Change::Delete {
+                id,
+                revision,
+                replacement,
+            } => {
+                config.checked(&id, revision)?;
+                if config.default_profile_id == id {
+                    let next = replacement
+                        .filter(|next| next != &id && config.get(next).is_ok())
+                        .ok_or(REPLACEMENT)?;
+                    config.default_profile_id = next;
+                }
+                config.profiles.retain(|p| p.id != id);
+                deleted = Some(id);
+            }
+            Change::SetDefault { id, revision } => {
+                config.checked(&id, revision)?;
+                config.default_profile_id = id;
+            }
+            Change::Update {
+                id,
+                revision,
+                route,
+                model,
+                thinking,
+                reuse_key,
+            } => {
+                let p = config.checked(&id, revision)?;
+                route.validate()?;
+                if thinking != Effort::Auto {
+                    return Err(INVALID.into());
+                }
+                if reuse_key {
+                    if is_loopback_url(&route.parsed()?) {
+                        return Err(INVALID.into());
+                    }
+                    let key = self.read_key(&id)?.ok_or(ASSISTANT_API_KEY_REQUIRED)?;
+                    if key.origin != route.origin()? {
+                        return Err(ASSISTANT_API_KEY_UNCONFIRMED.into());
+                    }
+                    key_change = Some((id, Some(key.key)));
+                }
+                let model = model.trim().to_owned();
+                if reuse_key || p.route != route || p.model != model || p.thinking != thinking {
+                    p.route = route;
+                    p.model = model;
+                    p.thinking = thinking;
+                    p.revise()?;
+                }
+            }
+            Change::SaveKey {
+                id,
+                revision,
+                expected_origin,
+                secret,
+                route,
+                model,
+            } => {
+                let p = config.checked(&id, revision)?;
+                let route = route.unwrap_or_else(|| p.route.clone());
+                let model = model.unwrap_or_else(|| p.model.clone());
+                p.apply_draft(route, model.trim().into())?;
+                if is_loopback_url(&p.route.parsed()?) || !valid_key(&secret) {
+                    return Err(INVALID.into());
+                }
+                if expected_origin != p.route.origin()? {
+                    return Err(ASSISTANT_API_KEY_UNCONFIRMED.into());
+                }
+                p.revise()?;
+                key_change = Some((id, Some(secret)));
+            }
+            Change::ClearKey { id, revision } => {
+                let p = config.checked(&id, revision)?;
+                if is_loopback_url(&p.route.parsed()?) {
+                    return Err(INVALID.into());
+                }
+                p.revise()?;
+                key_change = Some((id, None));
+            }
+            Change::ConfirmLegacy {
+                id,
+                revision,
+                expected_origin,
+            } => {
+                let p = config.checked(&id, revision)?;
+                if is_loopback_url(&p.route.parsed()?)
+                    || expected_origin != p.route.origin()?
+                    || self.read_key(&id)?.is_some()
+                {
+                    return Err(ASSISTANT_API_KEY_UNCONFIRMED.into());
+                }
+                let secret = match self.legacy() {
+                    Legacy::Bare(value) => value,
+                    Legacy::Bound(record) if record.endpoint == expected_origin => record.key,
+                    _ => return Err(ASSISTANT_API_KEY_UNCONFIRMED.into()),
+                };
+                p.revise()?;
+                key_change = Some((id, Some(secret)));
+                retire_legacy = true;
+            }
+            Change::ClearLegacy => {
+                self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
+            }
+        }
+        config.validate()?;
+        if let Some((id, secret)) = key_change {
+            let target = slot(&id);
+            // Back up ciphertext only. A failed settings commit must also roll
+            // back an interrupted save over a record DPAPI cannot decrypt.
+            let prior = self.vault.stored(&target).map_err(|_| RECOVERY)?;
+            let changed = match secret {
+                Some(value) => self.write_key(config.get(&id)?, &value),
+                None => self.vault.remove(&target).map_err(|_| RECOVERY.to_owned()),
+            };
+            if let Err(error) = changed.and_then(|_| self.persist(&config)) {
+                match prior {
+                    Some(bytes) => self.vault.restore(&target, &bytes),
+                    None => self.vault.remove(&target),
+                }
+                .map_err(|_| RECOVERY)?;
+                return Err(error);
+            }
+            if retire_legacy {
+                self.verify_disk(&config)?;
+                self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
+            }
+        } else {
+            if let Some(id) = &deleted {
+                self.schedule_delete(id)?;
+            }
+            self.persist(&config)?;
+            if deleted.is_some() {
+                self.cleanup(&config);
+            }
+        }
+        self.describe(config)
+    }
+
+    fn capture(&self, saved: ModelProfile, draft: Option<(Route, String)>) -> Result<Snapshot, String> {
+        let mut profile = saved.clone();
+        if let Some((route, model)) = draft {
+            profile.apply_draft(route, model.trim().into())?;
+        }
+        let generation = if is_loopback_url(&profile.route.parsed()?) {
+            None
+        } else if !saved.route.same_destination(&profile.route)? {
+            return Err(ASSISTANT_API_KEY_REQUIRED.into());
+        } else {
+            self.read_key(&profile.id)?.map(|record| record.generation)
+        };
+        Ok(Snapshot {
+            profile,
+            generation,
+            saved,
+        })
+    }
+
+    fn authorize(&self, snapshot: &Snapshot, url: Option<&Url>) -> Result<Option<String>, String> {
+        let p = &snapshot.profile;
+        let route = &p.route;
+        let config = self.state.snapshot()?.config.assistant.ok_or(STALE)?;
+        let current = config.get(&p.id)?;
+        if current.revision != p.revision
+            || current.route != snapshot.saved.route
+            || current.model != snapshot.saved.model
+            || current.thinking != snapshot.saved.thinking
+        {
+            return Err(STALE.into());
+        }
+        if let Some(url) = url {
+            if url != &llm::resolve_endpoint_url(route.style(), route.base_url())?
+                && url != &llm::resolve_models_url(route.style(), route.base_url())?
+            {
+                return Err(STALE.into());
+            }
+        }
+        if is_loopback_url(&route.parsed()?) {
+            return Ok(None);
+        }
+        if !route.same_destination(&current.route)? {
+            return Err(STALE.into());
+        }
+        let record = self.read_key(&p.id)?;
+        if record.as_ref().map(|r| &r.generation) != snapshot.generation.as_ref() {
+            return Err(STALE.into());
+        }
+        let Some(record) = record else {
+            return Err(ASSISTANT_API_KEY_REQUIRED.into());
+        };
+        if record.origin != route.origin()? {
+            return Err(ASSISTANT_API_KEY_REQUIRED.into());
+        }
+        if !record.route.same_destination(route)? {
+            return Err(ASSISTANT_API_KEY_UNCONFIRMED.into());
+        }
+        Ok(Some(record.key))
+    }
+}
+
+#[derive(Clone)]
+pub struct Snapshot {
+    pub profile: ModelProfile,
+    pub generation: Option<String>,
+    saved: ModelProfile,
+}
+
+impl Snapshot {
+    pub fn key_for(&self, state: &LauncherState, url: &Url) -> Result<Option<String>, String> {
+        with_store(state, false, |store| store.authorize(self, Some(url)))
+    }
+
+    pub fn check(&self, state: &LauncherState) -> Result<(), String> {
+        with_store(state, false, |store| store.authorize(self, None).map(|_| ()))
+    }
+}
+
+// Migration and edits take operation before KEY_WRITE. Once migrated, a
+// dispatch never needs operation, even while the launcher is installing.
+fn with_store<T>(
+    state: &LauncherState,
+    write: bool,
+    action: impl FnOnce(&Store<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let operation = state.operation.try_lock().ok();
+    let _write = KEY_WRITE.lock().map_err(|_| RECOVERY)?;
+    if operation.is_none() && (write || state.snapshot()?.config.assistant.is_none()) {
+        return Err(super::ASSISTANT_CONFIG_BUSY.into());
+    }
+    let vault = SecretStore::new(state.data_dir.clone());
+    action(&Store { state, vault: &vault })
+}
+
+pub fn list(state: &LauncherState) -> Result<ProfileList, String> {
+    with_store(state, false, |store| store.describe(store.load()?))
+}
+
+pub fn edit(state: &LauncherState, change: Change) -> Result<ProfileList, String> {
+    with_store(state, true, |store| store.edit(change))
+}
+
+fn capture(
+    state: &LauncherState,
+    selected: Option<(&str, u64)>,
+    draft: Option<(Route, String)>,
+) -> Result<Snapshot, String> {
+    with_store(state, false, |store| {
+        // No migration cleanup on a dispatch. In particular a loopback request
+        // must not read a quarantined key belonging to a remote profile.
+        let mut config = match state.snapshot()?.config.assistant {
+            Some(config) => config,
+            None => store.load()?,
+        };
+        let p = match selected {
+            Some((id, revision)) => config.checked(id, revision)?.clone(),
+            None => config.default_profile()?.clone(),
+        };
+        store.capture(p, draft)
+    })
+}
+
+pub fn snapshot(state: &LauncherState, id: &str, revision: u64) -> Result<Snapshot, String> {
+    capture(state, Some((id, revision)), None)
+}
+
+pub fn default_snapshot(state: &LauncherState) -> Result<Snapshot, String> {
+    capture(state, None, None)
+}
+
+pub fn draft(
+    state: &LauncherState,
+    id: &str,
+    revision: u64,
+    route: Route,
+    model: String,
+) -> Result<Snapshot, String> {
+    capture(state, Some((id, revision)), Some((route, model)))
+}
+
+#[cfg(test)]
+#[path = "profiles_tests.rs"]
+mod tests;

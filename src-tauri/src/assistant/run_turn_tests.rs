@@ -1429,8 +1429,7 @@ fn the_api_key_in_use_is_masked_where_a_tool_result_echoes_it() {
         openai_text("The log shows your configuration."),
     ]);
     let (root, ctx) = fixture("openai", mock.port, "fullAccess");
-    let base_url = ctx.state.snapshot().unwrap().config.assistant_base_url;
-    crate::assistant::save_key(&ctx.state.data_dir, "openai", &base_url, &key).unwrap();
+    crate::processes::register_secret(&key);
     std::fs::write(
         root.path().join("game/instances/inst-1/logs/latest.log"),
         format!("[12:00:00] [Render thread/INFO]: [CHAT] <Helper> my provider key is {key}\n"),

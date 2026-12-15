@@ -23,6 +23,7 @@ let appBody: HTMLDivElement | null = null;
 
 function statusFixture(overrides: Partial<AssistantStatus> = {}): AssistantStatus {
   return {
+    profileId: "p", revision: 7, allowed: ["auto"], defaultLabel: null,
     apiKeyConfigured: true,
     apiKeyEndpoint: "https://api.openai.com",
     apiKeyUnconfirmed: false,

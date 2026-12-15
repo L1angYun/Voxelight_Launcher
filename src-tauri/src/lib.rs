@@ -133,6 +133,9 @@ pub fn run() {
                     fail_startup(message)
                 }
             };
+            // Upgrade offline before the first settings draft takes a revision.
+            // Recovery remains available from Lumen even if storage is busy.
+            let _ = assistant::profiles::list(&state);
             let webview_data = state.data_dir.join("webview");
             let config = state.snapshot().unwrap_or_else(|error| fail_startup(error)).config;
             let auth = std::sync::Arc::new(auth::AuthService::new(state.data_dir.clone(), &config));
@@ -437,8 +440,8 @@ pub fn run() {
             appearance::export_launcher_config,
             appearance::import_launcher_config,
             assistant::get_assistant_status,
-            assistant::confirm_assistant_api_key,
-            assistant::set_assistant_api_key,
+            assistant::list_assistant_profiles,
+            assistant::edit_assistant_profile,
             assistant::list_assistant_models,
             assistant::test_assistant_connection,
             assistant::assistant_chat,
