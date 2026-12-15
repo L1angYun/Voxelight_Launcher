@@ -1,6 +1,7 @@
 //! Built-in BYO-API assistant and opt-in localhost-only MCP server.
 
 pub(crate) mod approval;
+mod compact;
 mod connection;
 mod controls;
 pub(crate) mod profiles;

@@ -241,6 +241,8 @@ export interface AssistantTurnResponse {
   /** Terminal boundary. Apply completed traces, discard the ID and handles,
    * then open a fresh session for the next prompt. Do not retry this turn. */
   sessionEnded?: boolean;
+  /** Display as untrusted plain text. Never submit the recap as a prompt or decision. */
+  condensed?: { steps: number; recap: string };
   /** A fresh chat may use this wake ID once via afterWake. This can be true
    * even with assistant.replyTruncated. Partial answers carry a cutoff marker. */
   wakeContextAvailable?: boolean;

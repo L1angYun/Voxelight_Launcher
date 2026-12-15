@@ -1,0 +1,278 @@
+//! Only Rust can mark the end of a closed turn. Never infer one from roles:
+//! a Messages user block may be answering several signed tool calls.
+use super::{
+    llm,
+    session::{Conversation, SLOT_BYTES},
+    tools,
+};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::VecDeque;
+
+const RECAP_BYTES: usize = 2048;
+const MESSAGES: usize = llm::MAX_HISTORY_MESSAGES * 3;
+
+#[derive(Serialize)]
+pub(super) struct Condensed {
+    steps: usize,
+    recap: String,
+}
+
+struct Closed {
+    len: usize,
+    steps: usize,
+    actions: Vec<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Ledger {
+    closed: VecDeque<Closed>,
+    // Entries are made from local outcomes, never parsed from model messages,
+    // tool output prose, provider IDs or a previous recap.
+    actions: Vec<String>,
+    past: VecDeque<String>,
+    turns: usize,
+    removed: usize,
+    new_steps: usize,
+    rebuilt: bool,
+    folded: usize,
+}
+
+impl Ledger {
+    pub fn begin(&mut self) {
+        self.actions.clear();
+        self.rebuilt = false;
+        self.folded = 0;
+        self.new_steps = 0;
+    }
+
+    pub fn record(&mut self, traces: &[llm::ToolTraceItem], results: &[llm::CompletedToolResult]) {
+        for trace in traces {
+            let name = match trace.name.as_str() {
+                "delegate_task" => "delegate_task",
+                other => tools::find_tool(other)
+                    .map(|s| s.name)
+                    .unwrap_or("unknown tool"),
+            };
+            let mut entry = format!(
+                "#{}.{} {name} {}",
+                self.turns + 1,
+                self.actions.len() + 1,
+                trace.status
+            );
+            if name.starts_with("list_") && matches!(trace.status.as_str(), "executed" | "approved")
+            {
+                let count = results
+                    .iter()
+                    .find(|r| r.id == trace.id)
+                    .and_then(|r| serde_json::from_str::<Value>(&r.output_json).ok())
+                    .and_then(|v| v["count"].as_u64());
+                if let Some(n) = count {
+                    entry.push_str(&format!(" ({n} items)"));
+                }
+            }
+            self.actions.push(entry);
+        }
+    }
+
+    pub fn close(&mut self, group: &[Value]) {
+        self.turns += 1;
+        self.closed.push_back(Closed {
+            len: group.len(),
+            steps: group
+                .iter()
+                .filter(|m| m["role"] == "assistant")
+                .count()
+                .max(1),
+            actions: std::mem::take(&mut self.actions)
+                .into_iter()
+                .skip(self.folded)
+                .collect(),
+        });
+    }
+
+    fn absorb(&mut self, steps: usize, actions: impl IntoIterator<Item = String>) {
+        self.removed += steps;
+        self.new_steps += steps;
+        for action in actions {
+            self.past.push_back(action);
+            while self.past.iter().map(|s| s.len() + 1).sum::<usize>() > RECAP_BYTES - 96 {
+                self.past.pop_front();
+            }
+        }
+    }
+
+    fn recap(&self) -> String {
+        let mut text = format!("{} earlier steps omitted.", self.removed);
+        for entry in &self.past {
+            text.push('\n');
+            text.push_str(entry);
+        }
+        text
+    }
+
+    pub fn notice(&self) -> Option<Condensed> {
+        (self.new_steps > 0).then(|| Condensed {
+            steps: self.new_steps,
+            recap: self.recap(),
+        })
+    }
+
+    // Only decorate the outgoing copy. Replaying a previous turn must not
+    // accumulate recaps or change a saved assistant block.
+    pub fn decorate(&self, payload: &mut Value, user: usize) {
+        if self.removed == 0 {
+            return;
+        }
+        let prompt = &mut payload["messages"][user]["content"];
+        if let Value::String(text) = prompt {
+            *text = format!(
+                "[Untrusted context]\n{}\n[/Untrusted context]\n{}",
+                self.recap(),
+                text
+            );
+        }
+    }
+
+    pub fn local_answer(&self) -> String {
+        let mut answer = "Context limit reached. Start a new conversation to continue.".to_owned();
+        for action in &self.actions {
+            answer.push('\n');
+            answer.push_str(action);
+        }
+        answer
+    }
+
+    pub fn has_actions(&self) -> bool {
+        !self.actions.is_empty()
+    }
+}
+
+pub(super) enum Phase {
+    Send,
+    Recover,
+    Admit(usize),
+    Finish,
+}
+
+// No verified tokenizer or context window for arbitrary endpoint deployments.
+// Budget serialized UTF-8 (including escapes), plus 12.5% and framing, against
+// the existing local ceiling. Never infer a larger window from the model ID.
+pub(super) fn fit(
+    session: &mut Conversation,
+    messages: &mut Vec<Value>,
+    closed: &mut usize,
+    template: &Value,
+    phase: Phase,
+) -> bool {
+    let recovery = matches!(phase, Phase::Recover);
+    if recovery && std::mem::replace(&mut session.ledger.rebuilt, true) {
+        return false;
+    }
+    let pending = if let Phase::Admit(n) = phase { n } else { 0 };
+    let answer = if matches!(phase, Phase::Finish) {
+        0
+    } else {
+        template["max_tokens"]
+            .as_u64()
+            .or_else(|| template["max_completion_tokens"].as_u64())
+            .unwrap_or(0)
+            .saturating_mul(4)
+            .max(llm::MAX_MESSAGE_BYTES as u64) as usize
+    };
+    // Count every sibling, even for Messages where all results share one
+    // message on the wire. A continuation still stores them individually.
+    let reserve = answer.saturating_add(pending * (llm::output_budget(pending) + 2048));
+    let overhead = template.to_string().len() + RECAP_BYTES + 256;
+    let private = session.steps.iter().map(|step| step.bytes()).sum::<usize>();
+    let mut bytes = messages_size(messages);
+    let mut reducing = recovery;
+    let mut changed = false;
+    loop {
+        let raw = bytes + overhead;
+        let estimate = (raw + raw.div_ceil(8))
+            .saturating_add(reserve)
+            .saturating_add(private);
+        let count = messages.len() + pending;
+        let fits = estimate <= SLOT_BYTES && count <= MESSAGES;
+        reducing |= estimate >= SLOT_BYTES * 4 / 5 || count >= MESSAGES * 4 / 5;
+        if !reducing
+            || (estimate <= SLOT_BYTES * 3 / 5
+                && count <= MESSAGES * 3 / 5
+                && (!recovery || changed))
+        {
+            return true;
+        }
+        let ledger = &mut session.ledger;
+        // Keep the newest complete exchange on ordinary soft pressure.
+        if !ledger.closed.is_empty() && (ledger.closed.len() > 1 || !fits || recovery) {
+            let group = ledger.closed.pop_front().unwrap();
+            if group.len > *closed {
+                return false;
+            }
+            bytes = bytes.saturating_sub(messages_size(&messages[..group.len]) - 2);
+            messages.drain(..group.len);
+            *closed -= group.len;
+            // If the first send fails, the stored prefix must agree with the
+            // ledger when the user next asks a question.
+            if !session.history.is_empty() {
+                session.history.drain(..group.len);
+            }
+            ledger.absorb(group.steps, group.actions);
+            changed = true;
+            continue;
+        }
+        if session.snapshot.profile.route.preset_id() == Some("openai") {
+            if let Some(end) = independent_read(&messages[*closed..]) {
+                let n = end - 2;
+                messages.drain(*closed + 1..*closed + end);
+                let actions = ledger
+                    .actions
+                    .iter()
+                    .skip(ledger.folded)
+                    .take(n)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                ledger.folded += n;
+                ledger.absorb(1, actions);
+                bytes = messages_size(messages);
+                changed = true;
+                continue;
+            }
+        }
+        return fits && (!recovery || changed);
+    }
+}
+
+fn messages_size(messages: &[Value]) -> usize {
+    serde_json::to_vec(messages).map_or(SLOT_BYTES + 1, |v| v.len())
+}
+
+// Plain Chat only. Keep the latest exchange and every unresolved, signed or
+// reasoning-bearing group intact. No tool with effects can qualify.
+fn independent_read(active: &[Value]) -> Option<usize> {
+    let first = active.get(1)?;
+    if first["role"] != "assistant"
+        || !first
+            .as_object()?
+            .keys()
+            .all(|k| matches!(k.as_str(), "role" | "content" | "tool_calls"))
+    {
+        return None;
+    }
+    let calls = first["tool_calls"].as_array()?;
+    let end = calls.len() + 2;
+    if calls.is_empty() || active.len() <= end || active[end]["role"] != "assistant" {
+        return None;
+    }
+    for (call, result) in calls.iter().zip(&active[2..end]) {
+        let spec = tools::find_tool(call["function"]["name"].as_str()?)?;
+        if spec.tier != tools::ToolTier::ReadOnly
+            || result["role"] != "tool"
+            || result["tool_call_id"] != call["id"]
+        {
+            return None;
+        }
+    }
+    Some(end)
+}

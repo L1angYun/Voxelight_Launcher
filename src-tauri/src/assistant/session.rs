@@ -21,7 +21,7 @@ const IDLE: Duration = Duration::from_secs(1800);
 const INVALID: &str = "assistant.invalidSession";
 const HANDLE: &str = "assistant.invalidHandle";
 const LIMIT: &str = "assistant.sessionLimit";
-const SLOT_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const SLOT_BYTES: usize = 8 * 1024 * 1024;
 const SLOTS: usize = 32 * 1024 * 1024 / SLOT_BYTES;
 
 #[derive(Deserialize)]
@@ -60,6 +60,8 @@ pub enum Input {
 pub struct Reply {
     session_id: String,
     session_ended: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    condensed: Option<super::compact::Condensed>,
     wake_context_available: bool,
     turn_id: String,
     profile_label: String,
@@ -120,6 +122,7 @@ pub(super) struct Conversation {
     pub deadline: Instant,
     pub permission: PermissionTier,
     pub calls: usize,
+    pub ledger: super::compact::Ledger,
     turn_id: String,
     pending: Option<(String, llm::PendingContinuation)>,
 }
@@ -135,6 +138,7 @@ impl Conversation {
             deadline: Instant::now() + llm::TURN_TIMEOUT,
             permission: PermissionTier::FullAccess,
             calls: 0,
+            ledger: Default::default(),
             turn_id: token(),
             pending: None,
         }
@@ -159,6 +163,7 @@ impl Conversation {
                 self.turn_id = token();
                 self.deadline = Instant::now() + llm::TURN_TIMEOUT;
                 self.calls = 0;
+                self.ledger.begin();
                 self.permission = if request.wake {
                     PermissionTier::ReadOnly
                 } else {
@@ -431,6 +436,7 @@ impl Sessions {
             let request = turn.prepare(input)?;
             if let Some(diagnosis) = diagnosis {
                 turn.history.push(diagnosis.context());
+                turn.ledger.close(&turn.history);
             }
             slot.expires = turn.deadline;
             let (turn, registry) = slot.data.take().ok_or(INVALID)?;
@@ -483,6 +489,7 @@ impl Sessions {
         }
         let response = Reply {
             session_id: id.clone(),
+            condensed: turn.ledger.notice(),
             wake_context_available: slot.diagnosis.is_some(),
             session_ended: answer
                 .error
@@ -526,3 +533,7 @@ mod tests;
 #[cfg(test)]
 #[path = "session_admission_tests.rs"]
 mod admission_tests;
+
+#[cfg(test)]
+#[path = "compact_tests.rs"]
+mod compact_tests;
