@@ -352,3 +352,23 @@ fn an_exchange_without_room_for_results_stops_before_a_write() {
         "Initial note"
     );
 }
+
+#[test]
+fn a_cancelled_worker_still_holds_its_permit_until_it_exits() {
+    let mock = MockProvider::openai(vec![openai_text("finished")]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let id = store.open("main", snapshot.clone()).unwrap();
+    block_on(async {
+        let mut running = Box::pin(store.run("main", &ctx, begin(&id)));
+        assert!(futures_util::poll!(&mut running).is_pending());
+        store.cancel("main", &id).unwrap();
+        for _ in 1..SLOTS {
+            store.open("main", snapshot.clone()).unwrap();
+        }
+        assert_eq!(store.open("main", snapshot.clone()).unwrap_err(), LIMIT);
+        assert!(running.await.is_err());
+        store.open("main", snapshot).unwrap();
+    });
+}

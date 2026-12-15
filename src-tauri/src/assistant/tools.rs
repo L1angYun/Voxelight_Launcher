@@ -9,6 +9,7 @@ use crate::{
     server_manager::ServerRegistry,
     storage::LauncherState,
 };
+pub(super) use crate::downloads::TurnReservations;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -829,6 +830,10 @@ fn check_admission(
         .snapshot()
         .map(|data| PermissionTier::parse(&data.config.assistant_permission))
         .unwrap_or(PermissionTier::ReadOnly);
+    // Reading the live tier can wait behind the edit revoking this session.
+    if turn.is_some_and(|turn| turn.stopped()) {
+        return Err(ToolExecError::PermissionDenied("Lumen session closed.".into()));
+    }
     if live < admitted.permission
         || controlled_refusal(name, live, admitted.explicitly_approved).is_some()
     {
@@ -889,6 +894,17 @@ fn poll_with<F: Future + ?Sized>(future: Pin<&mut F>, waker: &Waker) -> Poll<F::
     future.poll(&mut Context::from_waker(waker))
 }
 
+/// Only the work before admission can be dropped. Once a write has started,
+/// keep awaiting its outcome so the caller can account for its effects.
+async fn before_write<T>(ctx: &ToolContext, wait: impl Future<Output = T>) -> Result<T, ToolExecError> {
+    match &ctx.turn {
+        Some(turn) => turn.until_cancelled(wait).await.map_err(|_| {
+            ToolExecError::PermissionDenied("Lumen session closed.".into())
+        }),
+        None => Ok(wait.await),
+    }
+}
+
 /// Runs a write whose launcher action asks for the operation lock (`lock().await`) before it
 /// awaits anything else, and checks the write again at the moment the lock is handed to it.
 ///
@@ -908,20 +924,20 @@ async fn run_waiting_write<T>(
     let mut action = std::pin::pin!(tokio::task::unconstrained(action));
     let handed = Arc::new(WakeSignal::default());
     {
-        let _held = ctx.state.operation.lock().await;
+        let _held = before_write(ctx, ctx.state.operation.lock()).await?;
         if let Poll::Ready(result) = poll_with(action.as_mut(), &Waker::from(handed.clone())) {
             // Refused before it asked for the lock, so nothing was written.
             return result;
         }
     }
-    std::future::poll_fn(|cx| {
+    before_write(ctx, std::future::poll_fn(|cx| {
         if handed.woken_or_register(cx.waker()) {
             Poll::Ready(())
         } else {
             Poll::Pending
         }
-    })
-    .await;
+    }))
+    .await?;
     recheck_write(ctx, name, admitted)?;
     action.await
 }
@@ -955,10 +971,14 @@ pub(super) async fn run_queued_write<T>(
     let task = Arc::new(std::sync::OnceLock::new());
     let reserved = task.clone();
     let session = ctx.mcp_session.clone();
+    let turn = ctx.turn.clone();
     let notify = move |control: &DownloadControl, id: &str| {
         let _ = reserved.set(id.to_owned());
         if let Some(session) = &session {
             session.track_queued(control, id);
+        }
+        if let Some(turn) = &turn {
+            turn.reservations.track(control, id);
         }
     };
     let owner = (queued_admission(ctx, name, admitted), Box::new(notify) as _);
@@ -1584,19 +1604,20 @@ async fn run_tool(
             let version_id = require_string(args, "versionId")?;
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
             let version_check = version_id.clone();
-            let installed = tokio::task::spawn_blocking(move || {
+            let scan = tokio::task::spawn_blocking(move || {
                 crate::minecraft::scan_versions(&config)
                     .into_iter()
                     .any(|item| item.id == version_check && item.installed)
-            })
-            .await
-            .map_err(|error| ToolExecError::Failed(format!("Version scan failed: {error}")))?;
+            });
+            let installed = before_write(ctx, scan)
+                .await?
+                .map_err(|error| ToolExecError::Failed(format!("Version scan failed: {error}")))?;
             if !installed {
                 return Err(ToolExecError::Failed(format!(
                     "Version '{version_id}' is not installed locally. Install it first before creating an instance."
                 )));
             }
-            let _operation = ctx.state.operation.lock().await;
+            let _operation = before_write(ctx, ctx.state.operation.lock()).await?;
             recheck_write(ctx, name, admitted)?;
             let created =
                 crate::commands::create_instance_locked(&ctx.state, instance_name, version_id)
@@ -1773,6 +1794,9 @@ async fn run_tool(
             for (id, request) in queued {
                 if let Some(session) = &ctx.mcp_session {
                     session.track_queued(control, &id);
+                }
+                if let Some(turn) = &ctx.turn {
+                    turn.reservations.track(control, &id);
                 }
                 ids.push(id.clone());
                 crate::downloads::spawn_retry(app.clone(), ctx.state.clone(), id, request);

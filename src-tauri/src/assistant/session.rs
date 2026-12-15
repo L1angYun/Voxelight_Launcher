@@ -74,6 +74,7 @@ pub struct Reply {
 #[derive(Default)]
 pub(crate) struct Signal {
     stopped: AtomicBool,
+    pub(super) reservations: super::tools::TurnReservations,
     notify: tokio::sync::Notify,
 }
 
@@ -84,6 +85,7 @@ impl Signal {
     fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
         self.notify.notify_one();
+        self.reservations.cancel();
     }
     pub async fn until_cancelled<T>(
         &self,
@@ -202,6 +204,9 @@ impl Conversation {
 }
 
 struct Slot {
+    // Cancellation removes the public ID immediately. A running worker
+    // keeps its share of this permit until its private state is dropped.
+    permit: Arc<tokio::sync::OwnedSemaphorePermit>,
     owner: String,
     wake: bool,
     // Read-only copies share the sanitized text with the worker. No provider
@@ -221,12 +226,23 @@ impl Drop for Slot {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Sessions(Mutex<HashMap<String, Slot>>);
+pub(crate) struct Sessions {
+    slots: Mutex<HashMap<String, Slot>>,
+    capacity: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self {
+            slots: Mutex::default(),
+            capacity: Arc::new(tokio::sync::Semaphore::new(SLOTS)),
+        }
+    }
+}
 
 impl Sessions {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Slot>> {
-        self.0
+        self.slots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -286,14 +302,17 @@ impl Sessions {
         }
         self.expire(Instant::now());
         let mut slots = self.lock();
-        if slots.len() >= SLOTS {
-            return Err(LIMIT.into());
-        }
+        let permit = self
+            .capacity
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| LIMIT)?;
         let id = token();
         let conversation = Conversation::new(snapshot);
         slots.insert(
             id.clone(),
             Slot {
+                permit: Arc::new(permit),
                 owner: owner.into(),
                 wake,
                 published: Vec::new(),
@@ -327,7 +346,7 @@ impl Sessions {
         } else {
             None
         };
-        let (mut turn, registry, request) = {
+        let (_worker_permit, mut turn, registry, request) = {
             self.expire(Instant::now());
             let mut slots = self.lock();
             let slot = slots
@@ -341,7 +360,7 @@ impl Sessions {
             let request = turn.prepare(input)?;
             slot.expires = turn.deadline;
             let (turn, registry) = slot.data.take().ok_or(INVALID)?;
-            (turn, registry, request)
+            (slot.permit.clone(), turn, registry, request)
         };
 
         let mut ctx = ctx.clone();
@@ -405,3 +424,7 @@ impl Sessions {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session_admission_tests.rs"]
+mod admission_tests;
