@@ -4180,7 +4180,10 @@ fn prepare_natives(
 /// only queries the JVM on detach for threads it attached itself (upstream 9a485c1).
 fn lwjgl_load_race(metadata: &Value) -> bool {
     metadata["libraries"].as_array().into_iter().flatten().any(|library| {
-        let mut parts = library["name"].as_str().unwrap_or_default().split(':');
+        let name = library["name"].as_str().unwrap_or_default();
+        // "org.lwjgl:lwjgl:3.3.1@jar" names its extension, as `maven_path` accepts.
+        let coordinate = name.split_once('@').map_or(name, |(coordinate, _)| coordinate);
+        let mut parts = coordinate.split(':');
         if (parts.next(), parts.next()) != (Some("org.lwjgl"), Some("lwjgl")) {
             return false;
         }
@@ -7697,11 +7700,16 @@ mod tests {
             "org.lwjgl:lwjgl:3.3.2",
             "org.lwjgl:lwjgl:3.3.3:natives-windows",
             "org.lwjgl:lwjgl:3.3.4",
+            // A Maven extension, as maven_path and library_key accept it.
+            "org.lwjgl:lwjgl:3.3.1@jar",
+            "org.lwjgl:lwjgl:3.2.2@jar",
+            "org.lwjgl:lwjgl:3.3.3:natives-windows@jar",
         ] {
             assert!(lwjgl_load_race(&meta(name)), "{name}");
         }
         for name in [
             "org.lwjgl:lwjgl:3.3.5",
+            "org.lwjgl:lwjgl:3.3.5@jar",
             "org.lwjgl:lwjgl:3.3.6:natives-windows",
             "org.lwjgl:lwjgl:3.3.10",
             "org.lwjgl:lwjgl:3.3",
