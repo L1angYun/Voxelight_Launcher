@@ -859,15 +859,17 @@ impl DownloadControl {
     fn create(&self, job: NewJob<'_>) -> Result<String, String> {
         let folder = job.retry.as_ref().and_then(|_| self.current_retry_folder());
         let id = uuid::Uuid::new_v4().to_string();
-        let reserved = job.reservation.is_some();
+        // Managed servers start under the operation lock immediately. They
+        // still need the same session owner as a queued game launch.
+        let track_owner = job.reservation.is_some() || job.kind == "server-start";
         self.mutate(true, |state| {
             insert_job(state, &id, job, folder.as_deref())?;
-            if reserved {
+            if track_owner {
                 state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _)| check.clone()).ok();
             }
             Some(())
         }).ok_or("已有下载或启动准备任务运行")?;
-        if reserved {
+        if track_owner {
             let _ = RESERVATION_OWNER.try_with(|(_, notify)| notify(self, &id));
         }
         Ok(id)

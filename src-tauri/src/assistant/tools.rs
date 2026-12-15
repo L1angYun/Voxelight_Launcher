@@ -1847,16 +1847,17 @@ async fn run_tool(
         }
         "start_managed_server" => {
             let server_id = require_string(args, "serverId")?;
-            recheck_write(ctx, name, admitted)?;
-            let app = require_app(ctx)?.clone();
-            let started = crate::server_manager::start_managed_server_for_state(
-                app,
-                &ctx.state,
-                &ctx.servers,
-                server_id,
-            )
-            .await
-            .map_err(ToolExecError::Failed)?;
+            let started = run_queued_write(ctx, name, admitted, async {
+                crate::server_manager::start_managed_server_for_state(
+                    require_app(ctx)?.clone(),
+                    &ctx.state,
+                    &ctx.servers,
+                    server_id,
+                )
+                .await
+                .map_err(ToolExecError::Failed)
+            })
+            .await?;
             serde_json::to_value(started)
                 .map_err(|error| ToolExecError::Failed(error.to_string()))
         }
