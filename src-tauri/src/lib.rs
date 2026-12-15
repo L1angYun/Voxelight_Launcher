@@ -133,6 +133,9 @@ pub fn run() {
                     fail_startup(message)
                 }
             };
+            // Upgrade offline before the first settings draft takes a revision.
+            // Recovery remains available from Lumen even if storage is busy.
+            let _ = assistant::profiles::list(&state);
             let webview_data = state.data_dir.join("webview");
             let config = state.snapshot().unwrap_or_else(|error| fail_startup(error)).config;
             let auth = std::sync::Arc::new(auth::AuthService::new(state.data_dir.clone(), &config));
@@ -144,6 +147,14 @@ pub fn run() {
                 tauri::async_runtime::spawn_blocking(move || auth.register_saved_tokens(&data.accounts));
             }
             let state = std::sync::Arc::new(state);
+            let sessions = std::sync::Arc::downgrade(&state);
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    let Some(state) = sessions.upgrade() else { break };
+                    state.lumen.expire(std::time::Instant::now());
+                }
+            });
             state.control.bind_events(app.handle().clone());
             app.manage(state.games.clone());
             #[cfg(windows)]
@@ -203,6 +214,9 @@ pub fn run() {
                 let label = window.label().to_string();
                 let target = window.clone();
                 window.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        handle.state::<std::sync::Arc<storage::LauncherState>>().lumen.close_window(&label);
+                    }
                     if let tauri::WindowEvent::DragDrop(drop_event) = event {
                         match drop_event {
                             tauri::DragDropEvent::Enter { paths, .. } => {
@@ -437,11 +451,17 @@ pub fn run() {
             appearance::export_launcher_config,
             appearance::import_launcher_config,
             assistant::get_assistant_status,
-            assistant::confirm_assistant_api_key,
-            assistant::set_assistant_api_key,
+            assistant::list_assistant_profiles,
+            assistant::edit_assistant_profile,
             assistant::list_assistant_models,
             assistant::test_assistant_connection,
             assistant::assistant_chat,
+            assistant::get_assistant_reasoning,
+            assistant::open_assistant_session,
+            assistant::resume_assistant_turn,
+            assistant::retry_assistant_answer,
+            assistant::assistant_wake,
+            assistant::cancel_assistant_session,
             assistant::start_mcp_server,
             assistant::stop_mcp_server,
             assistant::rotate_mcp_token,

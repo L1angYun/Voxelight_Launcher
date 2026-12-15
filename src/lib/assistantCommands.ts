@@ -1,0 +1,85 @@
+/**
+ * Turn replies include steps in provider order. Fetch plain text only when
+ * expanding a step with hasText. Clear the text on collapse or session end.
+ * getAssistantReasoning(sessionId, stepId) never returns replay material.
+ *
+ * listProfiles returns config.profiles and statuses joined by id. Use the
+ * selected profile's revision for edits and tests. Replace both lists from
+ * the mutation result. Only offer status.allowed and label Auto with
+ * status.defaultLabel. Pass a route and model together to test a draft.
+ * No reply includes a key. A duplicate always starts without one.
+ *
+ * openAssistantSession binds the selected profile and revision. Call
+ * assistantChat with that ID and each new prompt. resumeAssistantTurn takes
+ * decisions for the pending cards. retryAssistantAnswer takes the handle
+ * returned with a failed answer. Each handle is single-use. Discard the ID
+ * with cancelAssistantSession on clear, close or a profile change.
+ * For a separate read-only turn on the default profile, open with
+ * { wake: true }, pass its ID to assistantWake and cancel on replacement.
+ * Send that ID as afterWake on the first prompt of a fresh matching chat
+ * to quote the diagnosis once. Rust supplies only the prompt and answer.
+ * An explicit retry with { useAuto: true } opens a fresh conversation and
+ * leaves the saved effort unchanged. Never retry a tool or approval this way.
+ * testProfileConnection returns reachability, field acceptance, observed
+ * signal and inert tool verification separately. Auto has null acceptance.
+ */
+import { command } from "./launcher";
+import type {
+  AssistantAnswerRetry, AssistantConnectionReport, AssistantModelList, AssistantTurnRequest,
+  AssistantTurnResponse, AssistantTurnResume, Effort, ModelProfile, ProfileList,
+  ProfileRef, ProfileTarget, Route,
+} from "./assistantTypes";
+
+type Change =
+  | { kind: "create"; name: string }
+  | { kind: "clearLegacy" }
+  | (ProfileRef & (
+    | { kind: "duplicate" | "rename"; name: string }
+    | { kind: "delete"; replacement?: string }
+    | { kind: "setDefault" | "clearKey" }
+    | { kind: "update"; route: Route; model: string; thinking: Effort; reuseKey: boolean }
+    | { kind: "saveKey"; secret: string; expectedOrigin: string; route?: Route; model?: string }
+    | { kind: "confirmLegacy"; expectedOrigin: string }
+  ));
+
+const ref = ({ id, revision }: ProfileRef) => ({ id, revision });
+const edit = (change: Change) => command<ProfileList>("edit_assistant_profile", { change });
+
+export const listProfiles = () => command<ProfileList>("list_assistant_profiles");
+export const createProfile = (name: string) => edit({ kind: "create", name });
+export const renameProfile = (p: ProfileRef, name: string) => edit({ kind: "rename", ...ref(p), name });
+export const duplicateProfile = (p: ProfileRef, name: string) => edit({ kind: "duplicate", ...ref(p), name });
+export const deleteProfile = (p: ProfileRef, replacement?: string) => edit({ kind: "delete", ...ref(p), replacement });
+export const setDefaultProfile = (p: ProfileRef) => edit({ kind: "setDefault", ...ref(p) });
+export const updateProfile = (p: Omit<ModelProfile, "name">, reuseKey = false) =>
+  edit({ kind: "update", ...ref(p), route: p.route, model: p.model, thinking: p.thinking, reuseKey });
+export const saveProfileKey = (p: ProfileTarget, expectedOrigin: string, secret: string) =>
+  edit({ kind: "saveKey", ...ref(p), route: p.route, model: p.model, expectedOrigin, secret });
+export const clearProfileKey = (p: ProfileRef) => edit({ kind: "clearKey", ...ref(p) });
+export const confirmLegacyKey = (p: ProfileRef, expectedOrigin: string) =>
+  edit({ kind: "confirmLegacy", ...ref(p), expectedOrigin });
+export const clearLegacyKey = () => edit({ kind: "clearLegacy" });
+const draft = (p: ProfileTarget) => ({ ...ref(p), route: p.route, model: p.model });
+export const listProfileModels = (p: ProfileTarget) =>
+  command<AssistantModelList>("list_assistant_models", { target: draft(p) });
+export const testProfileConnection = (p: ProfileTarget) =>
+  command<AssistantConnectionReport>("test_assistant_connection", { target: draft(p) });
+
+export const openAssistantSession = (
+  { id, revision }: ProfileRef, options: { wake?: boolean; useAuto?: boolean } = {},
+) => command<string>("open_assistant_session", {
+  profileId: id, revision, ...(options.wake && { wake: true }), ...(options.useAuto && { useAuto: true }),
+});
+export const assistantChat = ({ sessionId, prompt, afterWake }: AssistantTurnRequest) =>
+  command<AssistantTurnResponse>("assistant_chat", { request: { sessionId, prompt, ...(afterWake && { afterWake }) } });
+export const resumeAssistantTurn = ({ sessionId, handle, approved, denied }: AssistantTurnResume) =>
+  command<AssistantTurnResponse>("resume_assistant_turn", { request: { sessionId, handle, approved, denied } });
+export const retryAssistantAnswer = ({ sessionId, handle }: AssistantAnswerRetry) =>
+  command<AssistantTurnResponse>("retry_assistant_answer", { request: { sessionId, handle } });
+export const assistantWake = ({ sessionId, prompt }: Omit<AssistantTurnRequest, "afterWake">) =>
+  command<AssistantTurnResponse>("assistant_wake", { request: { sessionId, prompt } });
+export const cancelAssistantSession = (sessionId: string) =>
+  command<void>("cancel_assistant_session", { sessionId });
+
+export const getAssistantReasoning = (sessionId: string, stepId: string) =>
+  command<string | null>("get_assistant_reasoning", { sessionId, stepId });

@@ -456,7 +456,7 @@
     "test": {
       "button": "Test connection",
       "running": "Testing…",
-      "hint": "The test requests the model list, then sends a short message to check the connection.",
+      "hint": "Up to two requests to {{host}} may be billed. The second checks a tool result or retries a rejected setting on Auto.",
       "ok": "Connected",
       "okDetail": "{{model}} responded in {{ms}} ms.",
       "notListed": "The model is not in the service's list, but the request worked."

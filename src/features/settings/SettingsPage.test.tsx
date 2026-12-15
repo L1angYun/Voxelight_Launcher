@@ -330,9 +330,11 @@ beforeEach(() => {
     if (name === "list_launcher_sources") return [];
     if (name === "set_service_secret") return Boolean(args?.secret);
     if (name === "get_assistant_status") return {
+      profileId: "p", revision: 7,
       apiKeyConfigured: false,
       apiKeyEndpoint: savedKeyEndpoint,
       apiKeyUnconfirmed: savedKeyUnconfirmed,
+      legacyRecovery: savedKeyUnconfirmed,
       apiKeyUnreadable: savedKeyUnreadable,
       provider: mockLauncher.config.assistantProvider,
       baseUrl: mockLauncher.config.assistantBaseUrl,
@@ -345,21 +347,17 @@ beforeEach(() => {
       mcp: { running: false, port: mockLauncher.config.assistantMcpPort, url: null, tokenMasked: null },
       tools: [],
     };
-    if (name === "set_assistant_api_key") {
+    if (name === "edit_assistant_profile") {
+      if ((args?.change as { kind: string }).kind === "confirmLegacy") savedKeyEndpoint = "https://api.openai.com";
       savedKeyUnconfirmed = false;
       savedKeyUnreadable = false;
-      return Boolean(args?.secret);
+      return { config: mockLauncher.config.assistant };
     }
     if (name === "list_assistant_models") {
       if ("code" in modelListResult) throw modelListResult;
       return modelListResult;
     }
     if (name === "test_assistant_connection") return connectionReport;
-    if (name === "confirm_assistant_api_key") {
-      savedKeyUnconfirmed = false;
-      savedKeyEndpoint = "https://api.openai.com";
-      return command("get_assistant_status");
-    }
     if (name === "detect_local_proxies") return { systemProxy: null, autoConfigUrl: null, candidates: [] };
     if (name === "reset_launcher_state") return { ...defaults, tourCompleted: false };
     if (name === "start_mcp_server") return { running: true, port: 25590, url: "http://127.0.0.1:25590/mcp", tokenMasked: "••••••••abcdef" };
@@ -1019,7 +1017,7 @@ describe("credentials and section guards", () => {
     expect(container.textContent).toContain("Saved key is unreadable");
     expect(container.textContent).not.toContain("Use it for this address");
     await click("Clear saved key");
-    expect(commandMock).toHaveBeenCalledWith("set_assistant_api_key", expect.objectContaining({ secret: "" }));
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: { kind: "clearKey", id: "p", revision: 7 } });
     expect(container.textContent).not.toContain("Saved key is unreadable");
   });
 
@@ -1037,11 +1035,11 @@ describe("credentials and section guards", () => {
     expect(container.textContent).toContain("The saved key is for https://api.openai.com and is not sent to any other address.");
     await fill("Lumen API key", "fixture-relay-key");
     await act(async () => keyInput().parentElement!.querySelector("button")!.click());
-    expect(commandMock).toHaveBeenCalledWith("set_assistant_api_key", {
-      secret: "fixture-relay-key",
-      provider: mockLauncher.config.assistantProvider,
-      baseUrl: "https://relay.example.invalid/v1",
-    });
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: expect.objectContaining({
+      kind: "saveKey", id: "p", revision: 7, secret: "fixture-relay-key",
+      expectedOrigin: "https://relay.example.invalid",
+      route: { kind: "custom", style: "openai", baseUrl: "https://relay.example.invalid/v1" },
+    }) });
   });
 
   it("asks before a key saved without its address is used, and names the saved address", async () => {
@@ -1057,7 +1055,7 @@ describe("credentials and section guards", () => {
     expect(button("Use it for this address").disabled).toBe(true);
     await fill("API address", "");
     await click("Use it for this address");
-    expect(commandMock).toHaveBeenCalledWith("confirm_assistant_api_key", { expectedOrigin: "https://api.openai.com" });
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: { kind: "confirmLegacy", id: "p", revision: 7, expectedOrigin: "https://api.openai.com" } });
     expect(field().placeholder).toContain("Encrypted key saved");
     expect(actions()).not.toContain("Use it for this address");
   });
@@ -1078,7 +1076,7 @@ describe("credentials and section guards", () => {
     await render();
     await click("Lumen & MCP");
     await click("Clear saved key");
-    expect(commandMock).toHaveBeenCalledWith("set_assistant_api_key", expect.objectContaining({ secret: "" }));
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: { kind: "clearLegacy" } });
     expect(container.textContent).not.toContain("was saved by an earlier version");
   });
 
@@ -1150,6 +1148,35 @@ describe("credentials and section guards", () => {
     expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("OpenAI");
   });
 
+  it("adopts a cloned profile revision before saving a key without resubmitting the old draft", async () => {
+    const baseUrl = "https://api.deepseek.com";
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: baseUrl,
+      assistantModel: "deepseek-flash", assistant: { schemaVersion: 2, defaultProfileId: "p", profiles: [{
+        name: "Lumen", id: "p", revision: 7, model: "deepseek-flash", thinking: "auto",
+        route: { kind: "preset", presetId: "deepseek", plan: false, style: "openai", baseUrl },
+      }] } };
+    mockLauncher.data.config = mockLauncher.config;
+    saveConfigMock.mockImplementation(async (next) => {
+      if (saveConfigMock.mock.calls.length > 1) throw new Error("stale profile");
+      const saved = structuredClone(next);
+      const profile = saved.assistant!.profiles[0];
+      profile.revision += 1;
+      profile.model = saved.assistantModel;
+      return saved;
+    });
+    await render();
+    await click("Lumen & MCP");
+    await fill("Model", "deepseek-v4-pro");
+    await blurField("Model");
+    await settleSave();
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+    await fill("Lumen API key", "synthetic");
+    await click("Save key");
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", {
+      change: expect.objectContaining({ kind: "saveKey", revision: 8, model: "deepseek-v4-pro" }),
+    });
+  });
+
   it("asks for the key before it lists models or tests", async () => {
     mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "" };
     await render();
@@ -1167,7 +1194,7 @@ describe("credentials and section guards", () => {
     await click("Lumen & MCP");
     await wait(500);
     await settle();
-    expect(commandMock).toHaveBeenCalledWith("list_assistant_models", { provider: "openai", baseUrl: "https://api.deepseek.com" });
+    expect(commandMock).toHaveBeenCalledWith("list_assistant_models", { target: expect.objectContaining({ id: "p", revision: 7, route: { kind: "preset", presetId: "deepseek", style: "openai", plan: false, baseUrl: "https://api.deepseek.com" } }) });
     expect(container.textContent).toContain("Available models: 2");
     await click("Show the model list");
     const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent?.includes("deepseek-v4-pro"));
@@ -1238,7 +1265,7 @@ describe("credentials and section guards", () => {
     await click("Lumen & MCP");
     await click("Test connection");
     await settle();
-    expect(commandMock).toHaveBeenCalledWith("test_assistant_connection", { provider: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-flash" });
+    expect(commandMock).toHaveBeenCalledWith("test_assistant_connection", { target: expect.objectContaining({ id: "p", revision: 7, route: { kind: "preset", presetId: "deepseek", style: "openai", plan: false, baseUrl: "https://api.deepseek.com" } }) });
     const result = () => container.querySelector('[data-settings-target="assistant-test"] [role="status"]')?.textContent ?? "";
     expect(result()).toContain("Connected");
     expect(result()).toContain("deepseek-flash responded in 412 ms.");
@@ -1254,7 +1281,7 @@ describe("credentials and section guards", () => {
     // A result belongs to the model it was made for.
     await fill("Model", "deepseek-v4-pro");
     expect(result()).not.toContain("Insufficient credit");
-    expect(result()).toContain("The test requests the model list");
+    expect(result()).toContain("Up to two requests");
   });
 
   it("names the Client ID field in the interface language", async () => {

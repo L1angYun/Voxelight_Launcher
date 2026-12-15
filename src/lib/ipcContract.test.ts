@@ -145,9 +145,15 @@ describe("Tauri IPC registration contract", () => {
     const families = permissions.split("[[permission]]");
     for (const command of [
       "get_assistant_status",
-      "set_assistant_api_key",
-      "confirm_assistant_api_key",
+      "edit_assistant_profile",
+      "list_assistant_profiles",
       "assistant_chat",
+      "get_assistant_reasoning",
+      "open_assistant_session",
+      "resume_assistant_turn",
+      "retry_assistant_answer",
+      "assistant_wake",
+      "cancel_assistant_session",
       "start_mcp_server",
       "stop_mcp_server",
       "rotate_mcp_token",

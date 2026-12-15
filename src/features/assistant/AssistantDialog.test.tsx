@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { command } from "../../lib/launcher";
 import { LauncherError } from "../../lib/errors";
+import * as lumen from "../../app/controller/LumenProvider";
 import { createLauncherI18n } from "../../i18n";
 import { AssistantDialog } from "./AssistantDialog";
 import type { AssistantStatus, AssistantTurnResponse, PendingToolCall } from "./types";
@@ -23,6 +24,7 @@ let appBody: HTMLDivElement | null = null;
 
 function statusFixture(overrides: Partial<AssistantStatus> = {}): AssistantStatus {
   return {
+    profileId: "p", revision: 7, allowed: ["auto"], defaultLabel: null,
     apiKeyConfigured: true,
     apiKeyEndpoint: "https://api.openai.com",
     apiKeyUnconfirmed: false,
@@ -98,9 +100,20 @@ async function askStarter(index = 0) {
   });
 }
 
+const sessionMeta = { steps: [], sessionId: "session", turnId: "turn", profileLabel: "Lumen" };
+
+async function askTyped(prompt: string) {
+  const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, prompt);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => sendButton().click());
+}
+
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  commandMock.mockReset();
+  commandMock.mockReset().mockResolvedValue(undefined);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -209,7 +222,7 @@ describe("AssistantDialog", () => {
       arguments: { instanceId: "inst-1", notes: "Modded 1.21" },
       description: "Update the notes and/or category metadata of a registered instance.",
       details: [
-        { field: "instance", value: "Fabric Test · 1.21.1 · fabric 0.16.5", unresolved: false },
+        { field: "instance", value: "Fabric Test / 1.21.1 / fabric 0.16.5", unresolved: false },
         { field: "notes", value: "Modded 1.21", unresolved: false },
       ],
       unresolved: false,
@@ -228,13 +241,7 @@ describe("AssistantDialog", () => {
         },
       ],
       pendingApprovals: [notesCall],
-      continuation: {
-        provider: "openai",
-        providerMessages: [],
-        completedResults: [],
-        pendingCalls: [notesCall],
-        round: 0,
-      },
+      ...sessionMeta, handle: "approve",
       model: "gpt-4o-mini",
       provider: "openai",
     };
@@ -251,17 +258,16 @@ describe("AssistantDialog", () => {
         },
       ],
       pendingApprovals: [],
-      continuation: null,
+      ...sessionMeta, handle: null,
       model: "gpt-4o-mini",
       provider: "openai",
     };
 
-    commandMock.mockImplementation(async (name, args) => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture();
-      if (name === "assistant_chat") {
-        const req = (args as { request?: { approvedCallIds?: string[] } })?.request;
-        return req?.approvedCallIds?.length ? approvedTurn : pendingTurn;
-      }
+      if (name === "assistant_chat") return pendingTurn;
+      if (name === "resume_assistant_turn") return approvedTurn;
       return null;
     });
 
@@ -281,7 +287,7 @@ describe("AssistantDialog", () => {
       row.querySelector("dd")?.textContent,
     ]);
     expect(rows).toEqual([
-      ["Instance", "Fabric Test · 1.21.1 · fabric 0.16.5"],
+      ["Instance", "Fabric Test / 1.21.1 / fabric 0.16.5"],
       ["Notes", "Modded 1.21"],
     ]);
     const technical = card.querySelector<HTMLDetailsElement>("details.vx-assistant-approval__technical")!;
@@ -303,11 +309,8 @@ describe("AssistantDialog", () => {
     expect(card.getAttribute("aria-labelledby")).toBe(heading.id);
 
     await act(async () => buttonByText("Approve and run").click());
-    expect(commandMock).toHaveBeenLastCalledWith("assistant_chat", {
-      request: expect.objectContaining({
-        approvedCallIds: ["call_write_1"],
-        deniedCallIds: [],
-      }),
+    expect(commandMock).toHaveBeenLastCalledWith("resume_assistant_turn", {
+      request: { sessionId: "session", handle: "approve", approved: ["call_write_1"], denied: [] },
     });
     expect(document.body.textContent).toContain("Updated notes for Fabric Test.");
     expect(onMutated).toHaveBeenCalledTimes(1);
@@ -317,12 +320,13 @@ describe("AssistantDialog", () => {
     const onConsumeWake = vi.fn();
     commandMock.mockImplementation(async (name) => {
       if (name === "get_assistant_status") return statusFixture();
-      if (name === "assistant_chat") {
+      if (name === "open_assistant_session") return "wake";
+      if (name === "assistant_wake") {
         return {
           reply: "Crash caused by missing Fabric API dependency.",
           traces: [],
           pendingApprovals: [],
-          continuation: null,
+          ...sessionMeta, handle: null,
           model: "gpt-4o-mini",
           provider: "openai",
         } satisfies AssistantTurnResponse;
@@ -340,17 +344,30 @@ describe("AssistantDialog", () => {
     });
     expect(document.querySelector('[data-testid="lumen-wake-banner"]')?.textContent).toContain("exit code 1");
     expect(onConsumeWake).toHaveBeenCalledTimes(1);
-    expect(commandMock).toHaveBeenCalledWith("assistant_chat", {
-      request: { messages: [{ role: "user", content: "Diagnose the crash for Modded 1.21" }], wake: true },
-    });
+    expect(commandMock).toHaveBeenCalledWith("assistant_wake", { request: { sessionId: "wake", prompt: "Diagnose the crash for Modded 1.21" } });
+    expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, wake: true });
     expect(document.body.textContent).toContain("Crash caused by missing Fabric API dependency.");
+  });
+
+  it("cancels a running wake on close and never renders its late reply", async () => {
+    let finish!: (value: AssistantTurnResponse) => void;
+    commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("wake")
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve as typeof finish; }));
+    await renderDialog({ wakeRequest: { id: 3, reason: "Crash", prompt: "Diagnose it", autoSend: true } });
+    await renderDialog({ open: false });
+    expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "wake" });
+    await act(async () => finish({
+      reply: "Late diagnostic", traces: [], pendingApprovals: [], ...sessionMeta, handle: null, model: "m", provider: "openai",
+    }));
+    expect(document.body.textContent).not.toContain("Late diagnostic");
   });
 
   it("keeps a message the user had not sent when a crash wakes Lumen", async () => {
     commandMock.mockImplementation(async (name) => {
       if (name === "get_assistant_status") return statusFixture();
-      if (name === "assistant_chat") {
-        return { reply: "Read the log.", traces: [], pendingApprovals: [], continuation: null, model: "m", provider: "openai" } satisfies AssistantTurnResponse;
+      if (name === "open_assistant_session") return "wake";
+      if (name === "assistant_wake") {
+        return { reply: "Read the log.", traces: [], pendingApprovals: [], ...sessionMeta, handle: null, model: "m", provider: "openai" } satisfies AssistantTurnResponse;
       }
       return null;
     });
@@ -373,7 +390,7 @@ describe("AssistantDialog", () => {
       name,
       arguments: { instanceId: "inst-1" },
       description: "",
-      details: [{ field: "instance", value: "Fabric Test · 1.21.1", unresolved: false }],
+      details: [{ field: "instance", value: "Fabric Test / 1.21.1", unresolved: false }],
       unresolved: false,
       reason: "alwaysAsk",
       ...overrides,
@@ -381,7 +398,7 @@ describe("AssistantDialog", () => {
     const calls = [
       call("c_install", "install_modrinth_resource", {
         details: [
-          { field: "instance", value: "Fabric Test · 1.21.1", unresolved: false },
+          { field: "instance", value: "Fabric Test / 1.21.1", unresolved: false },
           { field: "project", value: "Sodium (sodium)", unresolved: false },
           { field: "resourceVersion", value: "Totally Sodium (9.9.9)", unresolved: true },
         ],
@@ -394,7 +411,7 @@ describe("AssistantDialog", () => {
       reply: "These need your approval.",
       traces: [],
       pendingApprovals: calls,
-      continuation: { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: calls, round: 0 },
+      ...sessionMeta, handle: "approve",
       model: "gpt-4o-mini",
       provider: "openai",
     };
@@ -402,16 +419,15 @@ describe("AssistantDialog", () => {
       reply: "Saved the server only.",
       traces: [],
       pendingApprovals: [],
-      continuation: null,
+      ...sessionMeta, handle: null,
       model: "gpt-4o-mini",
       provider: "openai",
     };
-    commandMock.mockImplementation(async (name, args) => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture({ permission: "fullAccess" });
-      if (name === "assistant_chat") {
-        const req = (args as { request?: { pendingContinuation?: unknown } })?.request;
-        return req?.pendingContinuation ? doneTurn : pendingTurn;
-      }
+      if (name === "assistant_chat") return pendingTurn;
+      if (name === "resume_assistant_turn") return doneTurn;
       return null;
     });
 
@@ -444,11 +460,8 @@ describe("AssistantDialog", () => {
     expect(buttonByText("Run selected").disabled).toBe(false);
 
     await act(async () => buttonByText("Run selected").click());
-    expect(commandMock).toHaveBeenLastCalledWith("assistant_chat", {
-      request: expect.objectContaining({
-        approvedCallIds: ["c_save"],
-        deniedCallIds: ["c_install", "c_loader"],
-      }),
+    expect(commandMock).toHaveBeenLastCalledWith("resume_assistant_turn", {
+      request: { sessionId: "session", handle: "approve", approved: ["c_save"], denied: ["c_install", "c_loader"] },
     });
     expect(document.body.textContent).toContain("Saved the server only.");
   });
@@ -463,17 +476,17 @@ describe("AssistantDialog", () => {
       unresolved: false,
       reason: "limit",
     }));
-    commandMock.mockImplementation(async (name, args) => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture({ permission: "fullAccess" });
-      if (name === "assistant_chat") {
-        const req = (args as { request?: { pendingContinuation?: unknown } })?.request;
+      if (name === "assistant_chat" || name === "resume_assistant_turn") {
+        const resumed = name === "resume_assistant_turn";
         return {
-          reply: req?.pendingContinuation ? "Nothing changed." : "More changes need approval.",
+          ...sessionMeta,
+          reply: resumed ? "Nothing changed." : "More changes need approval.",
           traces: [],
-          pendingApprovals: req?.pendingContinuation ? [] : calls,
-          continuation: req?.pendingContinuation
-            ? null
-            : { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: calls, round: 1 },
+          pendingApprovals: resumed ? [] : calls,
+          handle: resumed ? null : "approve",
           model: "gpt-4o-mini",
           provider: "openai",
         } satisfies AssistantTurnResponse;
@@ -486,71 +499,136 @@ describe("AssistantDialog", () => {
     expect(textarea.value).toBe("Look at my crash");
     await act(async () => sendButton().click());
     expect(commandMock).toHaveBeenCalledWith("assistant_chat", {
-      request: { messages: [{ role: "user", content: "Look at my crash" }] },
+      request: { sessionId: "session", prompt: "Look at my crash" },
     });
     expect(document.body.textContent).toContain("Lumen already made several changes for this message");
 
     await act(async () => buttonByText("Deny all").click());
-    expect(commandMock).toHaveBeenLastCalledWith("assistant_chat", {
-      request: expect.objectContaining({ approvedCallIds: [], deniedCallIds: ["a", "b"] }),
+    expect(commandMock).toHaveBeenLastCalledWith("resume_assistant_turn", {
+      request: { sessionId: "session", handle: "approve", approved: [], denied: ["a", "b"] },
     });
     const lastRequest = (commandMock.mock.lastCall?.[1] as { request: Record<string, unknown> }).request;
     expect(lastRequest).not.toHaveProperty("wake");
     expect(document.body.textContent).toContain("Nothing changed.");
   });
 
-  describe("when Lumen moves to another service", () => {
+  describe("Rust-owned sessions", () => {
     const answer = (reply: string, traces: AssistantTurnResponse["traces"] = []): AssistantTurnResponse => ({
-      reply, traces, pendingApprovals: [], continuation: null, model: "m", provider: "openai",
+      ...sessionMeta, reply, traces, pendingApprovals: [], handle: null, model: "m", provider: "openai",
     });
     const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
+    const transcript = () => document.querySelector(".vx-assistant-transcript")?.textContent;
 
-    it("starts a new conversation and never sends the earlier one there", async () => {
-      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce(answer("First service answer"));
+    it("refreshes after a cancelled in-flight request rejects without traces", async () => {
+      let fail!: (cause: unknown) => void;
+      const onMutated = vi.fn(async () => {});
+      commandMock.mockResolvedValueOnce(statusFixture({ permission: "fullAccess" })).mockResolvedValueOnce("session")
+        .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+      await renderDialog({ onMutated });
+      await askStarter();
+      await renderDialog({ onMutated, open: false });
+      await act(async () => fail({ code: "assistant.invalidSession" }));
+      expect(onMutated).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts a fresh conversation with just a wake reference for the first follow-up", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("old")
+        .mockResolvedValueOnce(answer("Unrelated"));
       await renderDialog();
       await askStarter();
-      expect(document.querySelectorAll(".vx-assistant-message")).toHaveLength(2);
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "open_assistant_session") return args?.wake ? "diagnostic" : "next";
+        if (name === "assistant_wake") return { ...answer("Two reasons"), sessionId: "diagnostic" };
+        if (name === "assistant_chat") return { ...answer("The fix"), sessionId: "next" };
+        return null;
+      });
+      await renderDialog({ wakeRequest: { id: 9, prompt: "Crash", autoSend: true } });
+      await askTyped("Fix the second one");
+      await askTyped("Why?");
+      expect(requests().slice(1)).toEqual([
+        { sessionId: "next", prompt: "Fix the second one", afterWake: "diagnostic" },
+        { sessionId: "next", prompt: "Why?" },
+      ]);
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "old" });
+    });
 
-      await renderDialog({ open: false });
-      commandMock.mockResolvedValueOnce(statusFixture({ baseUrl: "https://other.example", effectiveBaseUrl: "https://other.example/v1" }));
+    it("reuses one ID, sends only the new prompt, and cancels on clear and unmount", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(answer("First answer")).mockResolvedValueOnce(answer("Another answer"));
       await renderDialog();
-      expect(document.querySelectorAll(".vx-assistant-message")).toHaveLength(0);
-      expect(document.querySelector(".vx-assistant-empty")?.textContent).toContain("this is a new conversation");
+      await askStarter();
+      await askTyped("Second question");
+      expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7 });
+      expect(requests()).toEqual([
+        { sessionId: "session", prompt: "Summarize my instances and installed versions." },
+        { sessionId: "session", prompt: "Second question" },
+      ]);
+      await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-composer .vx-assistant-composer__actions button")!.click());
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
+      expect(transcript()).not.toContain("First answer");
+      commandMock.mockResolvedValueOnce("next").mockResolvedValueOnce({ ...answer("Clean answer"), sessionId: "next" });
+      await askStarter();
+      expect(requests()[2]).toMatchObject({ sessionId: "next" });
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "next" });
+    });
 
-      commandMock.mockResolvedValueOnce(answer("Second service answer"));
-      await askStarter(1);
-      expect(requests()).toHaveLength(2);
-      expect((requests()[1] as { messages: unknown[] }).messages).toHaveLength(1);
-      expect(document.querySelector(".vx-assistant-transcript")?.textContent).not.toContain("First service answer");
+    it.each([
+      statusFixture({ profileId: "q" }),
+      statusFixture({ revision: 8, model: "another-model" }),
+      statusFixture({ revision: 9 }),
+    ])("keeps earlier text visible on a profile or revision change, without transferring it", async (nextStatus) => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(answer("First service answer"));
+      await renderDialog();
+      await askStarter();
+      await renderDialog({ open: false });
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
+
+      commandMock.mockResolvedValueOnce(nextStatus);
+      await renderDialog();
+      expect(transcript()).toContain("First service answer");
+      expect(document.querySelectorAll(".vx-assistant-transcript [role=status]")).toHaveLength(1);
+      commandMock.mockResolvedValueOnce("next").mockResolvedValueOnce({ ...answer("Second answer"), sessionId: "next" });
+      await askTyped("Another prompt");
+      expect(commandMock).toHaveBeenCalledWith("open_assistant_session", {
+        profileId: nextStatus.profileId, revision: nextStatus.revision,
+      });
+      expect(requests()[1]).toEqual({ sessionId: "next", prompt: "Another prompt" });
+      expect(transcript()).toContain("First service answer");
+      expect(transcript()).toContain("Second answer");
+    });
+
+    it("cancels a session that finishes opening after close before sending its prompt", async () => {
+      let finish!: (id: string) => void;
+      commandMock.mockResolvedValueOnce(statusFixture())
+        .mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+      await renderDialog();
+      await askStarter();
+      await renderDialog({ open: false });
+      await act(async () => finish("stale"));
+      expect(requests()).toEqual([]);
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "stale" });
     });
 
     it("drops a late answer from the old service but still reloads what its tools changed", async () => {
       let finish!: (value: AssistantTurnResponse) => void;
       const onMutated = vi.fn(async () => {});
-      commandMock.mockResolvedValueOnce(statusFixture())
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
         .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve as typeof finish; }));
       await renderDialog({ onMutated });
       await askStarter();
       await renderDialog({ onMutated, open: false });
-      commandMock.mockResolvedValueOnce(statusFixture({ provider: "anthropic", effectiveBaseUrl: "https://api.anthropic.com" }));
+      commandMock.mockResolvedValueOnce(statusFixture({ profileId: "q", provider: "anthropic", effectiveBaseUrl: "https://api.anthropic.com" }));
       await renderDialog({ onMutated });
       expect(sendButton().getAttribute("aria-busy")).not.toBe("true");
 
       await act(async () => finish(answer("Late answer", [
         { id: "t1", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "executed", summary: "ok" },
       ])));
-      expect(document.querySelectorAll(".vx-assistant-message")).toHaveLength(0);
+      expect(transcript()).not.toContain("Late answer");
       expect(onMutated).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps the conversation when only the model changes", async () => {
-      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce(answer("First answer"));
-      await renderDialog();
-      await askStarter();
-      await renderDialog({ open: false });
-      commandMock.mockResolvedValueOnce(statusFixture({ model: "another-model" }));
-      await renderDialog();
-      expect(document.querySelectorAll(".vx-assistant-message")).toHaveLength(2);
     });
   });
 
@@ -562,7 +640,7 @@ describe("AssistantDialog", () => {
         arguments: { instanceId: "inst-1", notes: "", maxMemoryMb: 4096, gameProxyMode: "off", resetRuntime: true },
         description: "",
         details: [
-          { field: "instance", value: "Fabric Test · 1.21.1", unresolved: false },
+          { field: "instance", value: "Fabric Test / 1.21.1", unresolved: false },
           { field: "notes", value: "", unresolved: false },
           { field: "maxMemory", value: "4096 MB", unresolved: false },
           { field: "gameProxyMode", value: "off", unresolved: false },
@@ -578,20 +656,21 @@ describe("AssistantDialog", () => {
         description: "",
         details: [
           { field: "retryCount", value: "1", unresolved: false },
-          { field: "retryTask", value: "resource · Sodium", unresolved: false },
+          { field: "retryTask", value: "resource / Sodium", unresolved: false },
         ],
         unresolved: false,
         reason: "alwaysAsk",
       },
     ];
     commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture();
       if (name === "assistant_chat") {
         return {
           reply: "These need your approval.",
           traces: [],
           pendingApprovals: calls,
-          continuation: { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: calls, round: 0 },
+          ...sessionMeta, handle: "approve",
           model: "gpt-4o-mini",
           provider: "openai",
         } satisfies AssistantTurnResponse;
@@ -608,7 +687,7 @@ describe("AssistantDialog", () => {
         row.querySelector("dd")?.textContent,
       ]);
     expect(rows("c_settings")).toEqual([
-      ["Instance", "Fabric Test · 1.21.1"],
+      ["Instance", "Fabric Test / 1.21.1"],
       ["Notes", "(empty)"],
       ["Maximum memory", "4096 MB"],
       ["Game network proxy", "off"],
@@ -616,13 +695,14 @@ describe("AssistantDialog", () => {
     ]);
     expect(rows("c_retry")).toEqual([
       ["Failed tasks to retry", "1"],
-      ["Retry", "resource · Sodium"],
+      ["Retry", "resource / Sodium"],
     ]);
   });
 
   it("renders localized Lumen errors cleanly and retries the same turn", async () => {
     let attempt = 0;
     commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture();
       if (name === "assistant_chat") {
         attempt += 1;
@@ -631,7 +711,7 @@ describe("AssistantDialog", () => {
           reply: "Retried successfully.",
           traces: [],
           pendingApprovals: [],
-          continuation: null,
+          ...sessionMeta, handle: null,
           model: "gpt-4o-mini",
           provider: "openai",
         } satisfies AssistantTurnResponse;
@@ -664,6 +744,7 @@ describe("AssistantDialog", () => {
       new LauncherError("assistant.providerError", {}, "Settings changed"),
     ];
     commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture();
       if (name === "assistant_chat") throw failures.shift();
       return null;
@@ -684,21 +765,21 @@ describe("AssistantDialog", () => {
     const call: PendingToolCall = {
       id: "c1", name: "update_instance_notes", arguments: {}, description: "", details: [], unresolved: false, reason: "controlled",
     };
-    const waiting = { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: [call], round: 1 };
-    const answered = { ...waiting, pendingCalls: [], providerMessages: [{ role: "tool" }], round: 2 };
+    const waiting = "approve";
+    const answered = "answer";
     const turn = (patch: Partial<AssistantTurnResponse>): AssistantTurnResponse => ({
-      reply: "", traces: [], pendingApprovals: [], continuation: null, model: "m", provider: "openai", ...patch,
+      reply: "", traces: [], pendingApprovals: [], ...sessionMeta, handle: null, model: "m", provider: "openai", ...patch,
     });
     const done: AssistantTurnResponse["traces"] = [
       { id: "c1", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "approved", summary: "ok" },
     ];
-    const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
+    const requests = () => commandMock.mock.calls.filter(([name]) => ["assistant_chat", "resume_assistant_turn", "retry_assistant_answer"].includes(name));
     const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((item) => item.textContent === label)!;
     const approve = () => act(async () => button("Approve and run").click());
     const retry = () => act(async () => button("Retry").click());
 
     it("shows a cut-off answer with a note under it and no Retry", async () => {
-      commandMock.mockResolvedValueOnce(statusFixture())
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
         .mockResolvedValueOnce(turn({ reply: "The first half", error: { code: "assistant.replyTruncated", params: {} } }));
       await renderDialog();
       await askStarter();
@@ -712,25 +793,25 @@ describe("AssistantDialog", () => {
       ["assistant.replyTruncated", "length limit"],
       ["assistant.emptyReply", "empty reply"],
     ])("shows %s and retries only the answer", async (code, message) => {
-      commandMock.mockResolvedValueOnce(statusFixture())
-        .mockResolvedValueOnce(turn({ pendingApprovals: [call], continuation: waiting }))
-        .mockResolvedValueOnce(turn({ traces: done, continuation: answered, error: { code, params: {} } }))
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], handle: waiting }))
+        .mockResolvedValueOnce(turn({ traces: done, handle: answered, error: { code, params: {} } }))
         .mockResolvedValueOnce(turn({ reply: "Saved." }));
       await renderDialog();
       await askStarter();
       await approve();
       expect(document.querySelector('[role="alert"]')?.textContent).toContain(message);
       await retry();
-      expect(requests()[2]).toEqual({ messages: [], approvedCallIds: [], deniedCallIds: [], pendingContinuation: answered });
+      expect(requests()[2]).toEqual(["retry_assistant_answer", { request: { sessionId: "session", handle: answered } }]);
       expect(document.querySelector(".vx-assistant-transcript")?.textContent).toContain("Saved.");
     });
 
     it("clears a denied approval and unlocks the input when the reply fails", async () => {
       const onMutated = vi.fn(async () => {});
-      commandMock.mockResolvedValueOnce(statusFixture())
-        .mockResolvedValueOnce(turn({ pendingApprovals: [call], continuation: waiting }))
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], handle: waiting }))
         .mockResolvedValueOnce(turn({
-          traces: [{ ...done[0], status: "denied" }], continuation: answered,
+          traces: [{ ...done[0], status: "denied" }], handle: answered,
           error: { code: "assistant.providerError", params: {} },
         }))
         .mockResolvedValueOnce(turn({ reply: "Nothing changed." }));
@@ -740,15 +821,15 @@ describe("AssistantDialog", () => {
       expect(document.querySelector('[data-testid="lumen-approval"][data-present="true"]')).toBeNull();
       expect(document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")?.disabled).toBe(false);
       await retry();
-      expect(requests()[2]).toEqual({ messages: [], approvedCallIds: [], deniedCallIds: [], pendingContinuation: answered });
+      expect(requests()[2]).toEqual(["retry_assistant_answer", { request: { sessionId: "session", handle: answered } }]);
       expect(onMutated).not.toHaveBeenCalled();
     });
 
     it("keeps the result and asks only for the missing reply", async () => {
       const onMutated = vi.fn(async () => {});
-      commandMock.mockResolvedValueOnce(statusFixture())
-        .mockResolvedValueOnce(turn({ pendingApprovals: [call], continuation: waiting }))
-        .mockResolvedValueOnce(turn({ traces: done, continuation: answered, error: { code: "assistant.providerError", params: {} } }));
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], handle: waiting }))
+        .mockResolvedValueOnce(turn({ traces: done, handle: answered, error: { code: "assistant.providerError", params: {} } }));
       await renderDialog({ onMutated });
       await askStarter();
       await approve();
@@ -757,21 +838,82 @@ describe("AssistantDialog", () => {
       expect(document.querySelector(".vx-assistant-error")?.textContent).toContain("returned an error");
 
       // It fails once more, then answers: the approval is never sent a second time.
-      commandMock.mockResolvedValueOnce(turn({ continuation: answered, error: { code: "assistant.providerError", params: {} } }));
+      commandMock.mockResolvedValueOnce(turn({ handle: "answer-again", error: { code: "assistant.providerError", params: {} } }));
       await retry();
       commandMock.mockResolvedValueOnce(turn({ reply: "The notes are saved." }));
       await retry();
-      const resume = { messages: [], approvedCallIds: [], deniedCallIds: [], pendingContinuation: answered };
-      expect(requests().slice(2)).toEqual([resume, resume]);
+      expect(requests().slice(2)).toEqual([
+        ["retry_assistant_answer", { request: { sessionId: "session", handle: answered } }],
+        ["retry_assistant_answer", { request: { sessionId: "session", handle: "answer-again" } }],
+      ]);
       expect(document.querySelector(".vx-assistant-error")).toBeNull();
       expect(document.querySelector(".vx-assistant-transcript")?.textContent).toContain("The notes are saved.");
       expect(onMutated).toHaveBeenCalledTimes(1);
     });
 
+    it("cancels a pending handle as soon as a live profile revision changes", async () => {
+      const context: lumen.LumenContextValue = {
+        managed: true, configured: true, proactive: false, status: statusFixture(), open: true,
+        wakeRequest: null, refreshStatus: vi.fn(async () => null),
+        openLumen: vi.fn(), closeLumen: vi.fn(), consumeWakeRequest: vi.fn(),
+      };
+      const spy = vi.spyOn(lumen, "useLumen").mockReturnValue(context);
+      try {
+        commandMock.mockResolvedValueOnce("session")
+          .mockResolvedValueOnce(turn({ pendingApprovals: [call], handle: waiting }));
+        await renderDialog();
+        await askStarter();
+        expect(document.querySelector('[data-testid="lumen-approval"]')).not.toBeNull();
+        spy.mockReturnValue({ ...context, status: statusFixture({ revision: 8 }) });
+        await renderDialog();
+        expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
+        expect(document.querySelector('[data-testid="lumen-approval"]')).toBeNull();
+        expect(requests()).toHaveLength(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("never repeats a prompt if its outcome was lost in transit", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockRejectedValueOnce(new Error("IPC unavailable"));
+      await renderDialog();
+      await askStarter();
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
+      expect(document.querySelector(".vx-assistant-error button")).toBeNull();
+      expect(requests()).toHaveLength(1);
+    });
+
+    it("cancels stale approvals and never resubmits decisions after a rejected handle", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], handle: waiting }))
+        .mockRejectedValueOnce(new LauncherError("assistant.invalidHandle"));
+      await renderDialog();
+      await askStarter();
+      await approve();
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
+      expect(document.querySelector('[data-testid="lumen-approval"][data-present="true"]')).toBeNull();
+      expect(requests()).toHaveLength(2);
+      expect(document.querySelector(".vx-assistant-error button")).toBeNull();
+    });
+
+    it("drops an outstanding answer handle when the user sends a different request", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(turn({ traces: done, handle: answered, error: { code: "assistant.providerError", params: {} } }));
+      await renderDialog();
+      await askStarter();
+      commandMock.mockResolvedValueOnce(undefined).mockResolvedValueOnce("another")
+        .mockResolvedValueOnce(turn({ sessionId: "another", reply: "New answer" }));
+      await askTyped("New prompt");
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
+      expect(requests()[1]).toEqual(["assistant_chat", { request: { sessionId: "another", prompt: "New prompt" } }]);
+      expect(document.querySelector(".vx-assistant-error")).toBeNull();
+    });
+
     it("reads the launcher again when only that failed, without another request", async () => {
       const onMutated = vi.fn(async () => {}).mockRejectedValueOnce({ code: "storage.stateChanged", params: {} });
-      commandMock.mockResolvedValueOnce(statusFixture())
-        .mockResolvedValueOnce(turn({ pendingApprovals: [call], continuation: waiting }))
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], handle: waiting }))
         .mockResolvedValueOnce(turn({ reply: "Done.", traces: done }));
       await renderDialog({ onMutated });
       await askStarter();
@@ -804,13 +946,14 @@ describe("AssistantDialog", () => {
       reason: "controlled",
     };
     commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture();
       if (name === "assistant_chat") {
         return {
           reply: "May I update the notes?",
           traces: [],
           pendingApprovals: [pendingCall],
-          continuation: { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: [pendingCall], round: 0 },
+          ...sessionMeta, handle: "approve",
           model: "gpt-4o-mini",
           provider: "openai",
         } satisfies AssistantTurnResponse;
@@ -840,6 +983,7 @@ describe("AssistantDialog", () => {
 
   it("hides raw JSON summaries for successful traces but keeps a failure reason", async () => {
     commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture();
       if (name === "assistant_chat") {
         return {
@@ -849,7 +993,7 @@ describe("AssistantDialog", () => {
             { id: "t2", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "error", summary: "Instance not found." },
           ],
           pendingApprovals: [],
-          continuation: null,
+          ...sessionMeta, handle: null,
           model: "gpt-4o-mini",
           provider: "openai",
         } satisfies AssistantTurnResponse;
@@ -876,13 +1020,14 @@ describe("AssistantDialog", () => {
       reason: "controlled",
     };
     commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
       if (name === "get_assistant_status") return statusFixture();
       if (name === "assistant_chat") {
         return {
           reply: "May I update the notes?",
           traces: [],
           pendingApprovals: [pendingCall],
-          continuation: { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: [pendingCall], round: 0 },
+          ...sessionMeta, handle: "approve",
           model: "gpt-4o-mini",
           provider: "openai",
         } satisfies AssistantTurnResponse;

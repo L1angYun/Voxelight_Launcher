@@ -517,6 +517,7 @@ pub struct LauncherState {
     client: Result<reqwest::Client, String>,
     mirror_client: Result<reqwest::Client, String>,
     pub operation: tokio::sync::Mutex<()>,
+    pub(crate) lumen: crate::assistant::session::Sessions,
     pub control: crate::downloads::DownloadControl,
     pub games: Arc<crate::processes::GameRegistry>,
     /// Per-session reachability verdict for the "auto" download source. A leaf
@@ -727,6 +728,7 @@ impl LauncherState {
             client,
             mirror_client,
             operation: tokio::sync::Mutex::new(()),
+            lumen: Default::default(),
             control,
             games: Default::default(),
             source_verdict: tokio::sync::Mutex::new(None),
@@ -809,6 +811,9 @@ impl LauncherState {
         }
         if next.config.game_directory != state.data.config.game_directory {
             self.control.set_retry_folder(&next.config.game_directory);
+        }
+        if state.data.config.assistant != next.config.assistant {
+            self.lumen.invalidate(next.config.assistant.as_ref());
         }
         state.data = next;
         Ok(result)

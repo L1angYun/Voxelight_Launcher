@@ -1,4 +1,48 @@
 export type AssistantProvider = "openai" | "anthropic";
+export type Effort = "auto" | "off" | "on" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type Route = { style: AssistantProvider; baseUrl: string } & (
+  | { kind: "preset"; presetId: string; plan: boolean }
+  | { kind: "custom" }
+);
+export interface ProfileRef { id: string; revision: number }
+export interface ModelProfile extends ProfileRef {
+  name: string;
+  route: Route;
+  model: string;
+  thinking: Effort;
+}
+export interface AssistantConfigV2 {
+  schemaVersion: 2;
+  defaultProfileId: string;
+  needsDefaultConfirmation?: boolean;
+  profiles: ModelProfile[];
+}
+export interface KeyInfo {
+  keyState: "local" | "missing" | "bound" | "elsewhere" | "unconfirmed" | "unreadable";
+  keyOrigin: string | null;
+}
+/** Resolve confirmDefault with setDefaultProfile after choosing between
+ * recovered and saved settings. For unsupportedEffort, offer recoveryEffort
+ * through updateProfile only after confirmation. */
+export interface ProfileReadiness {
+  notReadyReason?: "confirmDefault" | "unsupportedEffort" | "modelMissing" | "keyMissing"
+    | "keyElsewhere" | "keyUnconfirmed" | "keyUnreadable" | null;
+  recoveryEffort?: Effort | null;
+}
+export interface ProfileStatus extends KeyInfo, ProfileReadiness {
+  id: string;
+  ready: boolean;
+  origin: string;
+  allowed: Effort[];
+  defaultLabel: string | null;
+}
+export interface ProfileList {
+  config: AssistantConfigV2;
+  statuses: ProfileStatus[];
+  legacy: KeyInfo | null;
+}
+export type ProfileTarget = ProfileRef & { route?: Route; model?: string };
+
 export type AssistantPermission = "readOnly" | "controlled" | "fullAccess";
 
 export interface McpStatus {
@@ -14,7 +58,13 @@ export interface ToolSummary {
   tier: "readOnly" | "controlled";
 }
 
-export interface AssistantStatus {
+export interface AssistantStatus extends ProfileReadiness {
+  profileId: string;
+  revision: number;
+  legacyRecovery?: boolean;
+  legacyKeyOrigin?: string | null;
+  allowed: Effort[];
+  defaultLabel: string | null;
   /** Whether the saved key belongs to the saved API address. */
   apiKeyConfigured: boolean;
   /** The origin the saved key was entered for, and the only one it is sent to. */
@@ -51,16 +101,23 @@ export interface AssistantModelList {
 export type AssistantFailureKind =
   | "address" | "modelMissing" | "keyMissing" | "keyUnconfirmed"
   | "unauthorized" | "forbidden" | "balance" | "rateLimited" | "model" | "tools"
-  | "server" | "badRequest" | "timeout" | "network" | "invalidResponse";
+  | "unsupportedEffort" | "server" | "badRequest" | "timeout" | "network" | "invalidResponse";
 
 export interface AssistantFailure {
   kind: AssistantFailureKind | string;
   status: number | null;
-  /** The provider's own words, without the key; empty when it said nothing. */
+  /** Empty for provider failures. Use kind and status for the explanation. */
   message: string;
 }
 
 export interface AssistantConnectionReport {
+  reachable: boolean;
+  /** Null for Auto or when the response does not establish acceptance. */
+  fieldAccepted: boolean | null;
+  signalObserved: boolean;
+  toolExchangeVerified: boolean;
+  /** Only the probe may retry a rejected field once without that field. */
+  baselineAccepted: boolean | null;
   ok: boolean;
   /** The origin that was contacted; empty when the address is invalid. */
   endpoint: string;
@@ -136,30 +193,40 @@ export interface PendingToolCall {
   reason: ApprovalReason;
 }
 
-export interface PendingContinuation {
-  provider: string;
-  providerMessages: unknown[];
-  completedResults: unknown[];
-  pendingCalls: PendingToolCall[];
-  round: number;
-  wake?: boolean;
-  unapprovedWrites?: number;
+export interface AssistantTurnRequest {
+  afterWake?: string;
+  sessionId: string;
+  prompt: string;
 }
 
-export interface AssistantTurnRequest {
-  messages: ChatMessage[];
-  approvedCallIds?: string[];
-  deniedCallIds?: string[];
-  pendingContinuation?: PendingContinuation;
-  /** Set only for a prompt the launcher sends by itself; the backend keeps that turn read-only. */
-  wake?: boolean;
+export interface AssistantAnswerRetry {
+  sessionId: string;
+  handle: string;
+}
+
+export interface AssistantTurnResume extends AssistantAnswerRetry {
+  approved: string[];
+  denied: string[];
+}
+
+export interface ReasoningView {
+  stepId: string;
+  kind: "full" | "summary" | "none";
+  hasText: boolean;
+  tokens?: number;
+  durationMs?: number;
 }
 
 export interface AssistantTurnResponse {
+  steps: ReasoningView[];
   reply: string;
   traces: ToolTraceItem[];
   pendingApprovals: PendingToolCall[];
-  continuation: PendingContinuation | null;
+  sessionId: string;
+  turnId: string;
+  profileLabel: string;
+  /** A single-use approval or answer-recovery handle. Never store it on disk. */
+  handle: string | null;
   model: string;
   provider: string;
   /** Tools ran, then the service failed: the results are real, only the reply is missing. */

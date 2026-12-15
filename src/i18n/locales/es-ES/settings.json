@@ -456,7 +456,7 @@
     "test": {
       "button": "Probar conexión",
       "running": "Probando…",
-      "hint": "La prueba solicita la lista de modelos y luego envía un mensaje breve para comprobar la conexión.",
+      "hint": "Se pueden cobrar hasta dos solicitudes a {{host}}. La segunda comprueba un resultado o reintenta en modo automático si se rechazó el ajuste.",
       "ok": "Conexión correcta",
       "okDetail": "Tiempo de respuesta de {{model}}: {{ms}} ms.",
       "notListed": "El modelo no figura en la lista del servicio, pero la petición funcionó."

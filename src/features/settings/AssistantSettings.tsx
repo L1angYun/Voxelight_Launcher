@@ -3,6 +3,10 @@ import { AnimatePresence, motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { Activity, Bot, Copy, KeyRound, Play, RefreshCw, Square } from "lucide-react";
 import { command } from "../../lib/launcher";
+import {
+  clearLegacyKey, clearProfileKey, confirmLegacyKey, listProfileModels,
+  saveProfileKey, testProfileConnection, updateProfile,
+} from "../../lib/assistantCommands";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -15,7 +19,7 @@ import { useLumen } from "../../app/controller/LumenProvider";
 import { motionDuration } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import type {
-  AssistantConnectionReport, AssistantFailure, AssistantModelInfo, AssistantModelList, AssistantPermission, AssistantProvider,
+  AssistantConnectionReport, AssistantFailure, AssistantModelInfo, ProfileTarget, AssistantPermission, AssistantProvider,
   AssistantStatus, McpStatus,
 } from "../../lib/assistantTypes";
 import { LauncherError } from "../../lib/errors";
@@ -44,6 +48,7 @@ function failureOf(cause: unknown): AssistantFailure {
     const error = cause as { code: string; params?: Record<string, unknown>; detail?: string };
     const kind = typeof error.params?.kind === "string" ? error.params.kind
       : error.code === "assistant.apiKeyRequired" ? "keyMissing"
+      : error.code === "assistant.unsupportedEffort" ? "unsupportedEffort"
         : error.code === "assistant.apiKeyUnconfirmed" ? "keyUnconfirmed"
           : error.code === "assistant.invalidBaseUrl" ? "address"
             : error.code === "assistant.modelRequired" ? "modelMissing"
@@ -66,6 +71,7 @@ type ConnectionTest =
 export function AssistantSettings({
   config,
   onChange,
+  onPersistedPatch,
   onError,
   onNotice,
   onOpenAssistant,
@@ -123,7 +129,8 @@ export function AssistantSettings({
   const apiKeyEndpoint = effectiveStatus?.apiKeyEndpoint ?? null;
   const apiKeyUnreadable = effectiveStatus?.apiKeyUnreadable;
   const currentOrigin = endpointOrigin(config.assistantProvider, config.assistantBaseUrl);
-  const apiKeyConfigured = apiKeyEndpoint !== null && currentOrigin === apiKeyEndpoint;
+  const apiKeyConfigured = !effectiveStatus?.apiKeyUnconfirmed && apiKeyEndpoint !== null && currentOrigin === apiKeyEndpoint
+    && effectiveBaseUrl(config.assistantProvider, config.assistantBaseUrl) === effectiveBaseUrl(effectiveStatus!.provider, effectiveStatus!.baseUrl);
   // Confirming uses the saved address, which may differ from the one on screen.
   const unconfirmedEndpoint = effectiveStatus?.apiKeyUnconfirmed
     ? endpointOrigin(effectiveStatus.provider, effectiveStatus.baseUrl) ?? effectiveStatus.baseUrl
@@ -143,7 +150,10 @@ export function AssistantSettings({
   };
 
   // The service on screen: a known one fills in the API style and address.
-  const derivedService = serviceFor(config.assistantProvider, config.assistantBaseUrl);
+  const savedProfile = config.assistant?.profiles.find((p) => p.id === config.assistant?.defaultProfileId);
+  const derivedService = savedProfile?.route.kind === "custom" && savedProfile.route.style === config.assistantProvider
+    && savedProfile.route.baseUrl === config.assistantBaseUrl
+    ? { id: CUSTOM_PRESET, plan: false } : serviceFor(config.assistantProvider, config.assistantBaseUrl);
   const derivedPreset = derivedService.id;
   const presetId = customChosen ? CUSTOM_PRESET : derivedPreset;
   const preset = presetById(presetId);
@@ -153,7 +163,15 @@ export function AssistantSettings({
   const loopback = isLoopbackAddress(shownAddress);
   const modelName = config.assistantModel.trim();
   // A list or test result belongs to the style, address and model it was made for.
-  const listKey = `${config.assistantProvider}|${shownAddress}`;
+  const saved = savedProfile;
+  const ref = saved ?? (effectiveStatus && { id: effectiveStatus.profileId, revision: effectiveStatus.revision });
+  const endpoint = { style: config.assistantProvider, baseUrl: shownAddress };
+  const target: ProfileTarget | null = ref && {
+    id: ref.id, revision: ref.revision, model: modelName,
+    route: presetId === CUSTOM_PRESET ? { kind: "custom", ...endpoint }
+      : { kind: "preset", presetId, plan: onPlan, ...endpoint },
+  };
+  const listKey = `${ref?.id}|${ref?.revision}|${presetId}|${config.assistantProvider}|${shownAddress}`;
   const testKey = `${listKey}|${modelName}`;
   const canList = currentOrigin !== null && (apiKeyConfigured || loopback);
 
@@ -186,12 +204,12 @@ export function AssistantSettings({
   }
 
   useEffect(() => {
-    if (!canList) return;
+    if (!canList || !target) return;
     let cancelled = false;
     // Typing an address waits for a pause before the list is asked for.
     const timer = window.setTimeout(() => {
       setModelList({ key: listKey, state: "loading" });
-      command<AssistantModelList>("list_assistant_models", { provider: config.assistantProvider, baseUrl: config.assistantBaseUrl })
+      listProfileModels(target)
         .then((list) => { if (!cancelled && mountedRef.current) setModelList({ key: listKey, state: "ready", models: list.models }); })
         .catch((cause) => { if (!cancelled && mountedRef.current) setModelList({ key: listKey, state: "failed", failure: failureOf(cause) }); });
     }, 450);
@@ -206,18 +224,16 @@ export function AssistantSettings({
   const testResultKey = currentTest?.state === "done" ? `${testKey}|${currentTest.report.ok}|${currentTest.report.failure?.kind ?? ""}` : "hint";
 
   async function testConnection() {
+    if (!target) return;
     const key = testKey;
     setConnection({ key, state: "running" });
     try {
-      const report = await command<AssistantConnectionReport>("test_assistant_connection", {
-        provider: config.assistantProvider,
-        baseUrl: config.assistantBaseUrl,
-        model: config.assistantModel,
-      });
+      const report = await testProfileConnection(target);
       if (mountedRef.current) setConnection({ key, state: "done", report });
     } catch (cause) {
       if (!mountedRef.current) return;
       setConnection({ key, state: "done", report: {
+        reachable: false, fieldAccepted: null, signalObserved: false, toolExchangeVerified: false, baselineAccepted: null,
         ok: false, endpoint: currentOrigin ?? "", model: modelName, answeredModel: null, latencyMs: null, listed: null, tools: false,
         failure: failureOf(cause),
       } });
@@ -225,6 +241,7 @@ export function AssistantSettings({
   }
 
   function failureText(failure: AssistantFailure): string {
+    if (failure.kind === "unsupportedEffort") return t("shell:errors.assistant.unsupportedEffort");
     const known = i18n.exists(`shell:assistant.failures.${failure.kind}`);
     return t(known ? `shell:assistant.failures.${failure.kind}` : "shell:assistant.failures.unknown", {
       status: failure.status ?? "",
@@ -236,16 +253,17 @@ export function AssistantSettings({
     return keySave.run(async () => {
       setBusyKey(true);
       try {
-        await command<boolean>("set_assistant_api_key", {
-          secret,
-          provider: config.assistantProvider,
-          baseUrl: config.assistantBaseUrl,
-        });
+        if (!target) return false;
+        const result = secret.trim()
+          ? await saveProfileKey(target, currentOrigin ?? "", secret)
+          : effectiveStatus?.legacyRecovery ? await clearLegacyKey() : await clearProfileKey(target);
+        if (mountedRef.current) {
+          setApiKey((typed) => typed === secret ? "" : typed);
+          await onPersistedPatch({ assistant: result.config });
+        }
         await refreshStatus();
         if (!mountedRef.current) return true;
         if (secret.trim()) {
-          // A newer key may have been typed while this one was being saved.
-          setApiKey((typed) => typed === secret ? "" : typed);
           onNotice("assistantKeySaved");
         } else {
           onNotice("assistantKeyCleared");
@@ -263,13 +281,12 @@ export function AssistantSettings({
   async function confirmApiKey(expectedOrigin: string) {
     setBusyKey(true);
     try {
-      const next = await command<AssistantStatus>("confirm_assistant_api_key", { expectedOrigin });
-      if (lumen.managed) {
-        await lumen.refreshStatus();
-      } else if (mountedRef.current) {
-        loadGenRef.current += 1;
-        setLocalStatus(next);
-      }
+      if (!ref) return;
+      const result = saved && !effectiveStatus?.legacyRecovery
+        ? await updateProfile(saved, true)
+        : await confirmLegacyKey(ref, expectedOrigin);
+      if (mountedRef.current) await onPersistedPatch({ assistant: result.config });
+      await refreshStatus();
       if (mountedRef.current) onNotice("assistantKeySaved");
     } catch (cause) {
       await refreshStatus();
@@ -488,6 +505,7 @@ export function AssistantSettings({
               aria-label={t("settings:assistant.apiKey")}
               type="password"
               autoComplete="off"
+              disabled={loopback}
               value={apiKey}
               placeholder={
                 apiKeyConfigured
@@ -501,7 +519,7 @@ export function AssistantSettings({
               icon={<KeyRound size={14} />}
               data-settings-target="assistant-save-key"
               loading={busyKey}
-              disabled={!apiKey.trim()}
+              disabled={!apiKey.trim() || loopback || !target}
               onClick={() => void saveApiKey(apiKey)}
             >
               {t("settings:service.saveKey")}
@@ -615,7 +633,7 @@ export function AssistantSettings({
                     </span>
                   </>
                 ) : (
-                  <small>{t("settings:assistant.test.hint")}</small>
+                  <small>{t("settings:assistant.test.hint", { host: currentOrigin ?? shownAddress })}</small>
                 )}
               </motion.div>
             </AnimatePresence>

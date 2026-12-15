@@ -1,0 +1,225 @@
+use super::Signal;
+use crate::assistant::{
+    llm::run_turn_tests::{block_on, fixture},
+    tools::{self, Admission, PermissionTier, ToolExecError},
+};
+use serde_json::json;
+use std::sync::Arc;
+use std::time::Duration;
+
+const ADMITTED: Admission = Admission {
+    permission: PermissionTier::FullAccess,
+    explicitly_approved: true,
+};
+
+#[test]
+fn cancelling_lumen_releases_a_waiting_write_without_the_operation_lock() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        ctx.turn = Some(turn.clone());
+        let _held = ctx.state.operation.lock().await;
+        let args = json!({"instanceId":"inst-1","notes":"after cancellation"});
+        let mut write = tools::execute_tool(
+            &ctx,
+            "update_instance_notes",
+            &args,
+            PermissionTier::FullAccess,
+            true,
+        );
+        assert!(futures_util::poll!(&mut write).is_pending());
+        turn.stop();
+        let outcome = tokio::time::timeout(Duration::from_secs(1), write).await;
+        assert!(matches!(
+            outcome,
+            Ok(Err(ToolExecError::PermissionDenied(_)))
+        ));
+        assert_eq!(
+            ctx.state.snapshot().unwrap().instances[0].notes,
+            "Initial note"
+        );
+    });
+}
+
+#[test]
+fn cancelling_lumen_releases_only_its_own_queued_launch() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        ctx.turn = Some(turn.clone());
+        let control = &ctx.state.control;
+        let _held = ctx.state.operation.lock().await;
+        let ui = control
+            .reserve_launch("1.21.1", Some("inst-1".into()))
+            .unwrap();
+        let mut launch = std::pin::pin!(tools::run_queued_write(
+            &ctx,
+            "launch_instance",
+            ADMITTED,
+            async {
+                let task = control
+                    .reserve_launch("1.21.1", Some("inst-1".into()))
+                    .unwrap();
+                control
+                    .claim_launch(&task, "1.21.1", Some("inst-1"))
+                    .unwrap();
+                control
+                    .wait_for_turn(&ctx.state.operation, &task)
+                    .await
+                    .map(drop)
+                    .map_err(ToolExecError::Failed)
+            }
+        ));
+        assert!(futures_util::poll!(&mut launch).is_pending());
+        turn.stop();
+        let outcome = tokio::time::timeout(Duration::from_secs(1), launch).await;
+        assert!(matches!(
+            outcome,
+            Ok(Err(ToolExecError::PermissionDenied(_)))
+        ));
+        let jobs = control.list();
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs.iter().find(|j| j.id == ui).unwrap().status, "queued");
+        assert_eq!(
+            jobs.iter().find(|j| j.id != ui).unwrap().status,
+            "cancelled"
+        );
+    });
+}
+
+#[test]
+fn lumen_cancellation_interrupts_launch_preparation_and_prevents_spawn() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        ctx.turn = Some(turn.clone());
+        let control = &ctx.state.control;
+        let mut started = false;
+        let result = tools::run_queued_write(&ctx, "launch_instance", ADMITTED, async {
+            let task = control
+                .reserve_launch("1.21.1", Some("inst-1".into()))
+                .unwrap();
+            control
+                .claim_launch(&task, "1.21.1", Some("inst-1"))
+                .unwrap();
+            let _held = control
+                .wait_for_turn(&ctx.state.operation, &task)
+                .await
+                .unwrap();
+            assert!(control.activate(&task));
+            turn.stop();
+            let checkpoint = control.checkpoint().await;
+            let spawn = control
+                .start_game(&task, || {
+                    started = true;
+                    Ok(())
+                })
+                .await;
+            control.finish(&task, spawn.as_ref().err().map(String::as_str));
+            assert!(checkpoint.is_err());
+            spawn.map_err(ToolExecError::Failed)
+        })
+        .await;
+        assert!(result.is_err());
+        assert!(!started);
+        assert!(control.is_idle());
+    });
+}
+
+#[test]
+fn lumen_launch_rechecks_permission_at_process_start() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        ctx.turn = Some(Arc::new(Signal::default()));
+        let control = &ctx.state.control;
+        let mut started = false;
+        let result = tools::run_queued_write(&ctx, "launch_instance", ADMITTED, async {
+            let task = control
+                .reserve_launch("1.21.1", Some("inst-1".into()))
+                .unwrap();
+            control
+                .claim_launch(&task, "1.21.1", Some("inst-1"))
+                .unwrap();
+            let _held = control
+                .wait_for_turn(&ctx.state.operation, &task)
+                .await
+                .unwrap();
+            assert!(control.activate(&task));
+            ctx.state
+                .update(|s| {
+                    s.config.assistant_permission = "readOnly".into();
+                    Ok(())
+                })
+                .unwrap();
+            let spawn = control
+                .start_game(&task, || {
+                    started = true;
+                    Ok(())
+                })
+                .await;
+            control.finish(&task, spawn.as_ref().err().map(String::as_str));
+            spawn.map_err(ToolExecError::Failed)
+        })
+        .await;
+        assert!(!started);
+        assert!(result.is_err());
+    });
+}
+
+#[test]
+fn cancelled_before_reservation_never_waits_for_an_install() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        ctx.turn = Some(turn.clone());
+        let control = &ctx.state.control;
+        let _held = ctx.state.operation.lock().await;
+        let launch = tools::run_queued_write(&ctx, "launch_instance", ADMITTED, async {
+            turn.stop();
+            let id = control
+                .reserve_launch("1.21.1", Some("inst-1".into()))
+                .unwrap();
+            control.claim_launch(&id, "1.21.1", Some("inst-1")).unwrap();
+            control
+                .wait_for_turn(&ctx.state.operation, &id)
+                .await
+                .map(drop)
+                .map_err(ToolExecError::Failed)
+        });
+        let outcome = tokio::time::timeout(Duration::from_secs(1), launch).await;
+        assert!(matches!(
+            outcome,
+            Ok(Err(ToolExecError::PermissionDenied(_)))
+        ));
+        assert!(control.is_idle());
+    });
+}
+
+#[test]
+fn cancellation_after_the_game_starts_does_not_stop_it() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        ctx.turn = Some(turn.clone());
+        let control = &ctx.state.control;
+        let result = tools::run_queued_write(&ctx, "launch_instance", ADMITTED, async {
+            let id = control
+                .reserve_launch("1.21.1", Some("inst-1".into()))
+                .unwrap();
+            control.claim_launch(&id, "1.21.1", Some("inst-1")).unwrap();
+            let _held = control
+                .wait_for_turn(&ctx.state.operation, &id)
+                .await
+                .unwrap();
+            assert!(control.activate(&id));
+            let started = control.start_game(&id, || Ok(1)).await.unwrap();
+            turn.stop();
+            control.checkpoint().await.unwrap();
+            control.finish(&id, None);
+            Ok(started)
+        })
+        .await;
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(control.list()[0].status, "completed");
+    });
+}

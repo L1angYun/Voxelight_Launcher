@@ -88,6 +88,7 @@ export interface Config {
   updateSource: "auto" | "github" | "gitee";
   updateChannel: "stable" | "beta";
   tourCompleted?: boolean;
+  assistant?: import("./assistantTypes").AssistantConfigV2;
   assistantProvider: "openai" | "anthropic";
   assistantBaseUrl: string;
   assistantModel: string;
@@ -114,9 +115,8 @@ function sameGameFolders(left: GameFolder[] | undefined, right: GameFolder[] | u
 }
 
 /**
- * Whether one config field holds the same value in both snapshots. Every field
- * is a primitive except `gameFolders`, which editors rebuild on each change, so
- * it is compared entry by entry.
+ * Compare editable config fields. Editors rebuild gameFolders on every
+ * change, so compare its entries individually.
  */
 export function sameConfigValue<Key extends keyof Config>(key: Key, left: Config[Key], right: Config[Key]): boolean {
   if (key === "gameFolders") return sameGameFolders(left as GameFolder[] | undefined, right as GameFolder[] | undefined);
@@ -124,8 +124,11 @@ export function sameConfigValue<Key extends keyof Config>(key: Key, left: Config
 }
 
 export function configChanges(base: Config, next: Config): Partial<Config> {
+  // Profile revisions come from Rust. Overlaying the old snapshot after a
+  // save would send a stale revision on the next edit or key operation.
   return Object.fromEntries((Object.keys(next) as (keyof Config)[])
-    .filter(key => !sameConfigValue(key, base[key], next[key])).map(key => [key, next[key]]));
+    .filter(key => key !== "assistant" && !sameConfigValue(key, base[key], next[key]))
+    .map(key => [key, next[key]]));
 }
 
 export interface Account {

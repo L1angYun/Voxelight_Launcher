@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ASSISTANT_PRESETS, orderedPresets } from "./assistantPresets";
+import { ASSISTANT_PRESETS, orderedPresets, serviceFor } from "./assistantPresets";
 
 describe("orderedPresets", () => {
+  it("keeps path case significant for billing routes", () => {
+    expect(serviceFor("openai", "https://OPEN.BIGMODEL.CN/api/CODING/paas/v4").id).toBe("custom");
+  });
   it("groups by kind of service, never by country", () => {
     expect([...new Set(ASSISTANT_PRESETS.map((item) => item.group))]).toEqual(["makers", "platform", "local"]);
   });

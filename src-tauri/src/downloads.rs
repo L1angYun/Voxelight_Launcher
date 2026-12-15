@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
 };
@@ -263,8 +263,66 @@ pub(crate) struct QueuedRetries {
 enum RunSignal {
     Ready,
     Paused,
+    Starting,
     Cancelled,
     Finished,
+}
+
+type TaskSignal = watch::Sender<RunSignal>;
+
+/// Session cancellation can run under launcher locks. Only wake the exact
+/// reservations here. Their runners publish terminal states and do disk I/O.
+/// Weak handles cannot retain a finished task or affect a subsequent retry.
+#[derive(Default)]
+pub(crate) struct TurnReservations {
+    inner: Mutex<ReservationSignals>,
+}
+
+#[derive(Default)]
+struct ReservationSignals {
+    cancelled: bool,
+    tasks: Vec<Weak<TaskSignal>>,
+}
+
+impl TurnReservations {
+    pub(crate) fn track(&self, control: &DownloadControl, id: &str) {
+        let signal = {
+            let Ok(mut scheduler) = control.scheduler.lock() else { return };
+            let Some(task) = scheduler.live.get_mut(id) else { return };
+            task.check_at_spawn = true;
+            task.signal.clone()
+        };
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner.cancelled {
+            drop(inner);
+            Self::interrupt(&signal);
+        } else {
+            inner.tasks.retain(|task| task.strong_count() != 0);
+            inner.tasks.push(Arc::downgrade(&signal));
+        }
+    }
+
+    pub(crate) fn cancel(&self) {
+        let tasks = {
+            let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.cancelled = true;
+            std::mem::take(&mut inner.tasks)
+        };
+        for signal in tasks.into_iter().filter_map(|task| task.upgrade()) {
+            Self::interrupt(&signal);
+        }
+    }
+
+    fn interrupt(signal: &TaskSignal) {
+        signal.send_if_modified(|current| {
+            if matches!(*current, RunSignal::Ready | RunSignal::Paused) {
+                *current = RunSignal::Cancelled;
+                true
+            } else {
+                false
+            }
+        });
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -323,10 +381,10 @@ struct PendingTask {
     network_bytes: u64,
     result_instance: Option<(String, String)>,
     admission: Option<AdmissionCheck>,
-    signal: watch::Sender<RunSignal>,
+    signal: Arc<TaskSignal>,
     reservation: Option<Reservation>,
     claimed: bool,
-    starting_game: bool,
+    check_at_spawn: bool,
 }
 
 struct Scheduler {
@@ -612,10 +670,10 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
             network_bytes: 0,
             result_instance: None,
             admission: None,
-            signal: watch::channel(RunSignal::Ready).0,
+            signal: Arc::new(watch::channel(RunSignal::Ready).0),
             reservation: job.reservation,
             claimed: false,
-            starting_game: false,
+            check_at_spawn: false,
         },
     );
     if state.jobs.len() > 200 {
@@ -1159,14 +1217,20 @@ impl DownloadControl {
                 return None;
             }
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
-            if job.status != "queued" || !state.live.contains_key(id) {
+            if job.status != "queued" {
                 return None;
+            }
+            // Cancellation may win between receiving the lock and activation.
+            if *state.live.get(id)?.signal.borrow() == RunSignal::Cancelled {
+                state.live.remove(id);
+                update_state(job, "cancelled", Some("cancelled"), CANCELLED);
+                return Some(false);
             }
             state.active = Some(id.into());
             update_state(job, "running", None, "正在准备");
-            Some(())
+            Some(true)
         })
-        .is_some()
+        .unwrap_or(false)
     }
 
     pub fn begin(&self, kind: &str, target: &str, label: &str) -> Result<String, String> {
@@ -1271,23 +1335,24 @@ impl DownloadControl {
                 return None;
             }
             let live = state.live.get(id)?;
-            if live.starting_game {
-                return None;
-            }
             let signal = &live.signal;
             let next = if paused {
                 RunSignal::Paused
             } else {
                 RunSignal::Ready
             };
-            let previous = *signal.borrow();
-            if !matches!(previous, RunSignal::Ready | RunSignal::Paused) || previous == next {
+            let job = state.jobs.iter_mut().find(|job| job.id == id)?;
+            if !signal.send_if_modified(|previous| {
+                if !matches!(*previous, RunSignal::Ready | RunSignal::Paused) || *previous == next {
+                    return false;
+                }
+                *previous = next;
+                true
+            }) {
                 return None;
             }
-            let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             job.status = if paused { "paused" } else { "running" }.into();
             job.updated_at = chrono::Utc::now().to_rfc3339();
-            signal.send_replace(next);
             Some(())
         });
     }
@@ -1296,11 +1361,11 @@ impl DownloadControl {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             let live = state.live.get(id)?;
-            if live.starting_game {
-                return None;
-            }
             let signal = &live.signal;
-            if *signal.borrow() == RunSignal::Cancelled {
+            let current = *signal.borrow();
+            if current == RunSignal::Starting
+                || (current == RunSignal::Cancelled && state.active.as_deref() == Some(id))
+            {
                 return None;
             }
             signal.send_replace(RunSignal::Cancelled);
@@ -1328,7 +1393,10 @@ impl DownloadControl {
             let folder = state.jobs.iter().find(|job| job.id == id).and_then(DownloadJob::retry_folder);
             (pending.signal.subscribe(), pending.admission.clone(), folder.map(str::to_owned))
         };
-        let guard = race_cancellation(signal, operation.lock()).await?;
+        let guard = race_cancellation(signal, operation.lock()).await.inspect_err(|_| {
+            // A session stop signals the waiter without taking the scheduler.
+            self.cancel(id);
+        })?;
         if admission.is_some_and(|check| !check()) {
             self.cancel(id);
             return Err(CANCELLED.into());
@@ -1387,6 +1455,25 @@ impl DownloadControl {
         }
     }
 
+    /// Recheck the Lumen owner outside the scheduler lock, including after
+    /// any additional wait for the signed-in account. A launcher update can
+    /// cancel sessions while it owns the configuration lock.
+    pub(crate) fn check_spawn(&self, task_id: &str) -> Result<(), String> {
+        let (admission, signal) = {
+            let state = self.scheduler.lock().map_err(|_| CANCELLED)?;
+            let task = state.live.get(task_id).ok_or(CANCELLED)?;
+            if !task.check_at_spawn {
+                return Ok(());
+            }
+            (task.admission.clone(), task.signal.clone())
+        };
+        if !admission.is_some_and(|check| check()) {
+            signal.send_replace(RunSignal::Cancelled);
+            return Err(CANCELLED.into());
+        }
+        Ok(())
+    }
+
     /// Cancellation and starting the operating-system process have one ordering.
     /// If spawning won already, the normal Stop action owns that live game.
     pub async fn start_game<T>(
@@ -1396,24 +1483,33 @@ impl DownloadControl {
     ) -> Result<T, String> {
         loop {
             let signal = {
-                let mut state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
+                let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
                 if state.active.as_deref() != Some(task_id) {
                     return Err(CANCELLED.into());
                 }
-                let task = state.live.get_mut(task_id).ok_or(CANCELLED)?;
-                let current = *task.signal.borrow();
-                match current {
-                    RunSignal::Ready if !task.starting_game => {
-                        task.starting_game = true;
-                        None
+                let task = state.live.get(task_id).ok_or(CANCELLED)?;
+                // The scheduler and Lumen can both cancel. Claim the process
+                // boundary atomically against both through the task signal.
+                if task.signal.send_if_modified(|current| {
+                    if *current != RunSignal::Ready {
+                        return false;
                     }
-                    RunSignal::Paused => Some(task.signal.subscribe()),
-                    _ => return Err(CANCELLED.into()),
+                    *current = RunSignal::Starting;
+                    true
+                }) {
+                    None
+                } else if *task.signal.borrow() == RunSignal::Paused {
+                    Some(task.signal.subscribe())
+                } else {
+                    return Err(CANCELLED.into());
                 }
             };
             match signal {
                 Some(signal) => checkpoint(signal).await?,
-                None => return start(),
+                None => {
+                    self.check_spawn(task_id)?;
+                    return start();
+                }
             }
         }
     }
@@ -1517,7 +1613,7 @@ async fn checkpoint(mut signal: watch::Receiver<RunSignal>) -> Result<(), String
         let current = *signal.borrow_and_update();
         match current {
             RunSignal::Cancelled | RunSignal::Finished => return Err(CANCELLED.into()),
-            RunSignal::Ready => return Ok(()),
+            RunSignal::Ready | RunSignal::Starting => return Ok(()),
             RunSignal::Paused => {
                 signal.changed().await.map_err(|_| CANCELLED)?;
             }
