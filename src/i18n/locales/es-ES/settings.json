@@ -461,8 +461,8 @@
       "notListed": "El modelo no figura en la lista del servicio, pero la petición funcionó."
     },
     "vendorGroups": {
-      "china": "China",
-      "global": "Internacional",
+      "china": "Servicios de China",
+      "us": "Servicios de EE. UU.",
       "platform": "Plataformas de modelos",
       "local": "En este equipo",
       "other": "Otro"

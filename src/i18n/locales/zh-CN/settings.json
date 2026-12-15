@@ -459,7 +459,7 @@
     },
     "vendorGroups": {
       "china": "国内服务",
-      "global": "海外服务",
+      "us": "海外服务",
       "platform": "聚合平台",
       "local": "本机运行",
       "other": "其他"

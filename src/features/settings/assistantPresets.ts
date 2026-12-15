@@ -18,7 +18,8 @@ export interface AssistantPlan extends AssistantEndpoint {
   exampleModel?: string;
 }
 
-export type AssistantPresetGroup = "china" | "global" | "platform" | "local";
+/** Where a service's company is, or what kind of service it is. Named without a point of view, as "abroad" depends on the reader. */
+export type AssistantPresetGroup = "china" | "us" | "platform" | "local";
 
 /** A service Lumen knows the address of. Choosing one fills in the API style and address. */
 export interface AssistantPreset extends AssistantEndpoint {
@@ -35,7 +36,10 @@ export interface AssistantPreset extends AssistantEndpoint {
 
 export const CUSTOM_PRESET = "custom";
 
-export const ASSISTANT_PRESET_GROUPS: AssistantPresetGroup[] = ["china", "global", "platform", "local"];
+/** Chinese readers see the services from China first, everyone else those from the US. */
+export function presetGroupOrder(language: string): AssistantPresetGroup[] {
+  return language.toLowerCase().startsWith("zh") ? ["china", "us", "platform", "local"] : ["us", "china", "platform", "local"];
+}
 
 export const ASSISTANT_PRESETS: AssistantPreset[] = [
   { id: "deepseek", group: "china", provider: "openai", baseUrl: "https://api.deepseek.com", exampleModel: "deepseek-flash",
@@ -67,10 +71,10 @@ export const ASSISTANT_PRESETS: AssistantPreset[] = [
   { id: "qianfan", group: "china", provider: "openai", baseUrl: "https://qianfan.baidubce.com/v2",
     plan: { name: "Coding Plan", provider: "openai", baseUrl: "https://qianfan.baidubce.com/v2/coding", exampleModel: "qianfan-code-latest",
       aliases: [{ provider: "anthropic", baseUrl: "https://qianfan.baidubce.com/anthropic/coding" }] } },
-  { id: "openai", group: "global", provider: "openai", baseUrl: "https://api.openai.com/v1" },
-  { id: "anthropic", group: "global", provider: "anthropic", baseUrl: "https://api.anthropic.com", exampleModel: "claude-haiku-5-5" },
-  { id: "gemini", group: "global", provider: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
-  { id: "xai", group: "global", provider: "openai", baseUrl: "https://api.x.ai/v1" },
+  { id: "openai", group: "us", provider: "openai", baseUrl: "https://api.openai.com/v1" },
+  { id: "anthropic", group: "us", provider: "anthropic", baseUrl: "https://api.anthropic.com", exampleModel: "claude-haiku-5-5" },
+  { id: "gemini", group: "us", provider: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { id: "xai", group: "us", provider: "openai", baseUrl: "https://api.x.ai/v1" },
   { id: "siliconflow", group: "platform", provider: "openai", baseUrl: "https://api.siliconflow.cn/v1" },
   { id: "openrouter", group: "platform", provider: "openai", baseUrl: "https://openrouter.ai/api/v1" },
   { id: "ollama", group: "local", provider: "openai", baseUrl: "http://127.0.0.1:11434/v1", local: true,

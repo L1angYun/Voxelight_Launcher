@@ -1099,6 +1099,18 @@ describe("credentials and section guards", () => {
     expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("DeepSeek");
   });
 
+  it("groups the services by where they come from, without calling either side abroad", async () => {
+    await render();
+    await click("Lumen & MCP");
+    const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Service"]')!;
+    await act(async () => trigger.click());
+    const list = [...document.querySelectorAll<HTMLElement>('[role="listbox"]')].find((item) => !item.closest('[aria-hidden="true"]'))!;
+    expect([...list.querySelectorAll(".vx-select__group")].map((item) => item.textContent))
+      .toEqual(["US services", "Chinese services", "Model platforms", "On this computer", "Other"]);
+    const first = list.querySelector('[role="option"]')!;
+    expect(first.getAttribute("data-value")).toBe("openai");
+  });
+
   it("switches a service between pay-as-you-go and its plan, each on its own address", async () => {
     await render();
     await click("Lumen & MCP");

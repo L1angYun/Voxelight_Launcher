@@ -459,7 +459,7 @@
     },
     "vendorGroups": {
       "china": "중국 서비스",
-      "global": "해외 서비스",
+      "us": "미국 서비스",
       "platform": "모델 플랫폼",
       "local": "이 컴퓨터",
       "other": "기타"

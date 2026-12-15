@@ -459,7 +459,7 @@
     },
     "vendorGroups": {
       "china": "中國大陸服務",
-      "global": "國際服務",
+      "us": "美國服務",
       "platform": "聚合平台",
       "local": "本機執行",
       "other": "其他"
