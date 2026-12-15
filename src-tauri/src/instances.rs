@@ -946,8 +946,21 @@ fn conversion_folder_matches(folder: &str, root: &Path) -> bool {
     ) else {
         return false;
     };
-    normalized_folder_identity(&configured.to_string_lossy())
-        == normalized_folder_identity(&root.to_string_lossy())
+    // Canonicalization preserves the spelling of a missing tail. Use the
+    // filesystem's ordinal case comparison for parked Windows destinations.
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
+        let left: Vec<_> = configured.as_os_str().encode_wide().collect();
+        let right: Vec<_> = root.as_os_str().encode_wide().collect();
+        unsafe { CompareStringOrdinal(&left, &right, true) == CSTR_EQUAL }
+    }
+    #[cfg(not(windows))]
+    {
+        normalized_folder_identity(&configured.to_string_lossy())
+            == normalized_folder_identity(&root.to_string_lossy())
+    }
 }
 
 /// The folder spelling a converted record carries. The journal's own spelling
@@ -6104,9 +6117,19 @@ mod backup_recovery_tests {
 
     #[test]
     fn c07_a_parked_restore_keeps_its_version_folder_reserved() {
+        check_parked_name("Pack", "Pack");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn follow_c07_parked_unicode_alias_is_reserved() {
+        check_parked_name("Äther", "äther");
+    }
+
+    fn check_parked_name(name: &str, candidate: &str) {
         let root = fixture_folder("c07-reserved");
         let game = root.path().join("game");
-        let live = game.join("versions").join("Pack");
+        let live = game.join("versions").join(name);
         fs::create_dir_all(live.parent().unwrap()).unwrap();
         let token = Uuid::new_v4();
         let paths = RestorePaths::new(&live, token).unwrap();
@@ -6115,7 +6138,7 @@ mod backup_recovery_tests {
         let before = backup_manifest("test", &live, place(&paths.previous, b"parked files"));
         let mut registered = before.instance.clone();
         registered.kind = "version".into();
-        registered.version_id = "Pack".into();
+        registered.version_id = name.into();
         registered.game_folder = game.to_string_lossy().into_owned();
         let state = fixture_state(root.path(), &registered);
         let folder = backup_folder(&state, "test").unwrap();
@@ -6131,14 +6154,14 @@ mod backup_recovery_tests {
         write_intent(&folder, &intent).unwrap();
         assert!(!live.exists());
         assert_eq!(
-            require_version_available(&state, &game, "Pack").unwrap_err(),
+            require_version_available(&state, &game, candidate).unwrap_err(),
             crate::errors::RESTORE_PENDING,
             "a new instance must not take the parked instance's path"
         );
         require_version_available(&state, &game, "Other").unwrap();
         // An intent nobody can read still reserves its registered instance.
         fs::write(folder.join(RESTORE_INTENT), b"unfinished").unwrap();
-        assert!(require_version_available(&state, &game, "Pack").is_err());
+        assert!(require_version_available(&state, &game, candidate).is_err());
         require_version_available(&state, &game, "Other").unwrap();
     }
 
