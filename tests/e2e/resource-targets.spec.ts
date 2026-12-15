@@ -145,7 +145,7 @@ for (const language of ["zh-CN", "en-US"] as const) {
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveCSS("opacity", "1");
     await expect(dialog).toContainText(language === "en-US"
-      ? "This project has no installable release game version." : "该项目没有可安装的正式版游戏版本。");
+      ? "No compatible Minecraft release is available for this project." : "该项目没有可安装的正式版游戏版本。");
     await expect(dialog.getByRole("button", { name: language === "en-US" ? "Open project page" : "打开项目页面", exact: true })).toBeEnabled();
     await expect(dialog.getByRole("button", { name: language === "en-US" ? "Create and install" : "创建并安装", exact: true })).toHaveCount(0);
     expect((await calls(page)).some(call => ["install_resource", "create_instance_for_resource"].includes(call.name))).toBe(false);

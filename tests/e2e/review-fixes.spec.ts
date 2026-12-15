@@ -320,18 +320,29 @@ test("review C: light selected sections remain visibly distinct without losing f
   await page.mouse.move(1100, 680);
   const selected = await buttons.first().boundingBox(), inactive = await buttons.nth(1).boundingBox();
   const image = decodePng(await page.screenshot({ path: info.outputPath("light-section-selection.png"), scale: "css" }));
-  const median = (rect: NonNullable<typeof selected>) => {
+  const median = (rect: NonNullable<typeof selected>, edge = false) => {
     const values = [];
-    for (let y = Math.floor(rect.y + rect.height / 2) - 4; y < Math.floor(rect.y + rect.height / 2) + 4; y++)
-      for (let x = Math.floor(rect.x + rect.width) - 28; x < Math.floor(rect.x + rect.width) - 20; x++) {
+    const top = edge ? Math.round(rect.y + rect.height) : Math.floor(rect.y + rect.height / 2) - 4;
+    const left = edge ? Math.floor(rect.x + rect.width / 2) - 32 : Math.floor(rect.x + rect.width) - 28;
+    for (let y = top; y < top + (edge ? 1 : 8); y++)
+      for (let x = left; x < left + (edge ? 64 : 8); x++) {
         const at = (y * image.width + x) * 4;
         values.push((image.pixels[at] + image.pixels[at + 1] + image.pixels[at + 2]) / 3);
       }
     return values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
   };
-  const measured = { selected: median(selected!), inactive: median(inactive!) };
+  const measured = { selected: median(selected!), inactive: median(inactive!),
+    selectedEdge: median(selected!, true), inactiveEdge: median(inactive!, true) };
   await writeFile(info.outputPath("selection-contrast.json"), JSON.stringify(measured, null, 2));
-  expect(Math.abs(measured.selected - measured.inactive)).toBeGreaterThanOrEqual(10);
+  if (await page.locator("html").getAttribute("data-inner-material") === "layered") {
+    // The selected chip lifts off an already near-white track. Compare its
+    // painted lower edge with the same 64 pixels beneath an unselected row.
+    expect(measured.selected).toBeGreaterThan(measured.inactive);
+    expect(measured.inactiveEdge - measured.selectedEdge).toBeGreaterThanOrEqual(10);
+    expect(measured.selected - measured.selectedEdge).toBeGreaterThanOrEqual(10);
+  } else {
+    expect(Math.abs(measured.selected - measured.inactive)).toBeGreaterThanOrEqual(10);
+  }
   await page.emulateMedia({ forcedColors: "active" });
   await expect(page.locator(".vx-settings-nav .vx-selection__mark")).toHaveCSS("outline-style", "solid");
   await expect(page.locator(".vx-settings-nav .vx-selection__mark")).toHaveCSS("outline-width", "2px");

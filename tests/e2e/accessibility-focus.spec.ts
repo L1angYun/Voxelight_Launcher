@@ -113,19 +113,23 @@ type KeyboardStation = ReturnType<typeof readKeyboardStation>;
 // colors. Such a station is measured just outside that shadow.
 const fieldRingStation = (value: KeyboardStation) => value.ownerOutlineStyle !== "none"
   && parseFloat(value.ownerOutlineWidth!) > 0 && value.ownerOutlineRgba[3] === 0;
-// The shared SearchField paints its focus on the field wrapper instead of an
-// outline: a 1px indicator border plus the 1px --field-focus shadow and the
-// 2px halo (search-field.css). The 1px spread tells it apart from the 5px
-// control-mode halo that a plain button carries.
-const fieldRingOwner = (value: KeyboardStation) => value.fieldRingSpread === 1
+// SearchField paints the ring on its wrapper. A selected choice card also
+// has a 1px spread, but its keyboard indicator is the separate solid outline.
+const borderedSpread = (value: KeyboardStation) => value.fieldRingSpread === 1
   && parseFloat(value.ownerBorderWidth ?? "0") > 0;
-// The painted field ring runs from its inner edge (border, or inset layer) to
-// the outer end of its spread.
-const ringEdgeWidth = (value: KeyboardStation) => parseFloat(value.ownerBorderWidth ?? "0") || (value.insetRingSpread ?? 0);
-const stationRing = (value: KeyboardStation) => (fieldRingStation(value) || fieldRingOwner(value)) && value.fieldRingSpread !== null
-  ? { offset: "0px", width: value.fieldRingSpread + "px",
-    ring: { inner: ringEdgeWidth(value), outer: value.fieldRingSpread, radius: value.ownerRadius } }
-  : { offset: value.ownerOutlineOffset!, width: value.ownerOutlineWidth! };
+function stationRing(value: KeyboardStation) {
+  const offset = value.ownerOutlineOffset!, width = value.ownerOutlineWidth!, radius = value.ownerRadius;
+  if (borderedSpread(value) && value.ownerOutlineStyle !== "none" && value.ownerOutlineRgba[3] > 0) {
+    // Measure the outline itself and the adjacent pixels beyond its outer edge.
+    const gap = parseFloat(offset);
+    return { offset, width, ring: { inner: -gap, outer: gap + parseFloat(width), radius } };
+  }
+  if ((fieldRingStation(value) || borderedSpread(value)) && value.fieldRingSpread !== null) {
+    const inner = parseFloat(value.ownerBorderWidth ?? "0") || (value.insetRingSpread ?? 0);
+    return { offset: "0px", width: value.fieldRingSpread + "px", ring: { inner, outer: value.fieldRingSpread, radius } };
+  }
+  return { offset, width };
+}
 type VisitedStation = KeyboardStation & { after?: KeyboardStation; edges?: ReturnType<typeof focusEdgeSamples>;
   ring?: ReturnType<typeof paintedRingBand> | null;
   screenshot?: string; haloCapture?: Awaited<ReturnType<typeof captureFocusFrame>>["haloCapture"];
@@ -265,9 +269,8 @@ async function tabTo(page: Page, target: Locator, evidence?: { info: TestInfo; p
       // each must be one: border or inset edge, spread, and the fallback outline.
       if (/(?:^|\s)(?:vx-select__surface|vx-create-version-well)(?:\s|$)/.test(String(before.owner ?? "")))
         expect.soft(fieldRingStation(before) && before.fieldRingSpread !== null, name + " field ring owner").toBe(true);
-      // A field ring is painted, not only declared: its 2px band (inner edge
-      // plus spread) reads as the indicator on both straight sides.
-      if (fieldRingStation(before) || fieldRingOwner(before)) {
+      // Sample both sides of the painted indicator, including outlined cards.
+      if (fieldRingStation(before) || borderedSpread(before)) {
         expect.soft(ring, name + " painted ring sampled").not.toBeNull();
         for (const side of ring ?? []) {
           expect.soft(side.columns.length, name + "/" + side.side + " painted ring columns").toBeGreaterThan(0);
@@ -499,9 +502,15 @@ nativeTest("R2-01 en light 1050 the done share of a download has three-to-one co
   await page.locator('[data-task-id="task-long"] .vx-lattice-progress__dots').evaluateAll(dots => {
     for (const element of dots) (element as HTMLElement).style.setProperty("visibility", "hidden", "important");
   });
+  // The merge effect holds a paused animation at the displayed fraction.
+  // Disabling animations for the screenshot would advance it to 100%.
+  await expect.poll(() => bar.evaluate(element => {
+    const track = element.getBoundingClientRect();
+    const fill = element.querySelector(".vx-lattice-progress__fill")!.getBoundingClientRect();
+    return Math.abs(fill.right - (track.left + track.width / 2));
+  })).toBeLessThan(1);
   const box = (await bar.boundingBox())!;
-  // Disabled animations leave out the light that runs along the fill.
-  const image = decodePng(await page.screenshot({ path: info.outputPath("en-light-1050-downloads.png"), scale: "css", animations: "disabled" }));
+  const image = decodePng(await page.screenshot({ path: info.outputPath("en-light-1050-downloads.png"), scale: "css" }));
   const at = (share: number) => {
     const offset = (Math.floor(box.y + box.height / 2) * image.width + Math.floor(box.x + box.width * share)) * 4;
     return [...image.pixels.subarray(offset, offset + 3)];

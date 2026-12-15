@@ -1,45 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
 
-async function enableLumenInFixture(page: Page) {
-  await page.addInitScript(() => {
-    type Api = { invoke(name: string, args?: unknown): Promise<unknown> };
-    const host = window as unknown as { __TAURI_INTERNALS__?: Api };
-    const wrap = (api: Api) => {
-      const invoke = api.invoke;
-      api.invoke = async (name, args) => {
-        const data = await invoke(name, args);
-        if (name === "bootstrap") {
-          const config = (data as { config: Record<string, unknown> }).config;
-          config.assistantModel = "gpt-4o-mini";
-          config.assistantBaseUrl = "http://127.0.0.1:11434/v1";
-        }
-        if (name === "get_assistant_status") {
-          return {
-            ...(data as Record<string, unknown>),
-            apiKeyConfigured: true,
-            apiKeyEndpoint: "http://127.0.0.1:11434",
-            model: "gpt-4o-mini",
-            baseUrl: "http://127.0.0.1:11434/v1",
-            effectiveBaseUrl: "http://127.0.0.1:11434/v1",
-            loopbackEndpoint: true,
-            ready: true,
-          };
-        }
-        return data;
-      };
-    };
-    let api = host.__TAURI_INTERNALS__;
-    Object.defineProperty(host, "__TAURI_INTERNALS__", {
-      configurable: true,
-      enumerable: true,
-      get: () => api,
-      set(value: Api) { api = value; wrap(value); },
-    });
-    if (api) wrap(api);
-  });
-}
-
 async function openPaletteFromSearch(page: Page) {
   const opener = page.locator(".vx-topbar__search");
   await opener.click();
@@ -106,8 +67,9 @@ for (const [width, height, maxHeight] of [[1440, 930, 480], [1050, 720, 440]] as
 
 test("Ask Lumen is first for a free-text query and sends that query", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 930 });
-  await installLauncherFixture(page, { language: "en-US" });
-  await enableLumenInFixture(page);
+  await installLauncherFixture(page, {
+    language: "en-US", assistant: { model: "gpt-4o-mini", baseUrl: "http://127.0.0.1:11434/v1" },
+  });
   await page.goto("/");
   await page.keyboard.press("Control+k");
   const palette = page.locator("dialog.vx-command-palette[open]");
@@ -126,6 +88,8 @@ test("Ask Lumen is first for a free-text query and sends that query", async ({ p
   const lumen = page.getByRole("dialog", { name: "Lumen" });
   await expect(lumen).toBeVisible();
   await expect(lumen.getByText(query, { exact: true })).toBeVisible();
+  // The palette auto-sends through the same isolated read-only turn as a crash wake.
+  await expect(lumen.getByText("已检查最近一次启动记录。")).toBeVisible();
 });
 
 test("outside pointer closes the palette and Shortcut Help instead of waiting for Escape", async ({ page }) => {
@@ -168,7 +132,7 @@ test("Shortcut Help is 720 wide, focuses its heading and lists the new groups", 
   await expect(help.getByRole("heading", { name: "Layers", exact: true })).toBeVisible();
   await expect(help.getByRole("heading", { name: "General", exact: true })).toBeVisible();
   await expect(help.getByText("Open command palette", { exact: true })).toBeVisible();
-  await expect(help.getByText("Show the task layer", { exact: true })).toBeVisible();
+  await expect(help.getByText("Show download queue", { exact: true })).toBeVisible();
   await expect(help).not.toContainText("Ctrl+P");
   await expect(help.locator(".vx-dialog__footer")).toHaveCSS("border-top-width", "1px");
   await page.keyboard.press("Escape");

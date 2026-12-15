@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { AssistantTurnRequest } from "../../src/lib/assistantTypes";
 import { installLauncherFixture } from "./fixtures";
 
 async function calls(page: Page) {
@@ -11,15 +12,21 @@ function navigation(page: Page) {
   return page.getByRole("navigation", { name: "主导航" });
 }
 
-test("the first-run OOBE shows once with live preview, hides Lumen, can be skipped, and saves on its own", async ({ page }) => {
+test("the first-run OOBE introduces optional Lumen setup and can be skipped without saving settings", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { tourCompleted: false });
   await page.goto("/?next-ui");
   const tour = page.getByRole("dialog", { name: "欢迎使用 Voxelight" });
   await expect(tour).toBeVisible();
-  await expect(tour).not.toContainText("Lumen");
+  await expect(tour.getByRole("navigation")).toContainText("Lumen");
   const box = (await tour.boundingBox())!;
   expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1050 && box.y + box.height <= 720).toBe(true);
+  for (const name of ["玩家身份", "运行环境与下载", "认识 AI 助手 Lumen"]) {
+    await tour.getByRole("button", { name: "下一步", exact: true }).click();
+    await expect(tour.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+  await expect(tour.getByText("Lumen 默认以只读方式运行。")).toBeVisible();
+  await expect(tour.getByRole("button", { name: "现在设置", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(tour).toBeHidden();
   const recorded = await calls(page);
@@ -219,7 +226,7 @@ test("drag-and-drop imports mods in instance content, opens modpack import, and 
   const droppedSkin = page.getByText("已拖入皮肤预览：hero.png", { exact: true });
   await expect(droppedSkin).toBeVisible();
   await expect(droppedSkin).toContainText("hero.png");
-  await expect(page.getByRole("button", { name: "上传至微软账号", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "上传至 Microsoft 账号", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
@@ -240,7 +247,7 @@ test("instance settings changes an existing instance's loader while preserving t
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test("Lumen stays invisible until configured, wakes proactively on crash, and factory reset restores initial state", async ({ page }) => {
+test("Lumen shortcuts require setup, approvals resume chat, crash diagnosis carries over and reset clears setup", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page);
   await page.goto("/?next-ui");
@@ -270,15 +277,16 @@ test("Lumen stays invisible until configured, wakes proactively on crash, and fa
   // writes on blur. Both confirm in the rail before the next edit.
   await page.getByRole("button", { name: "受控", exact: true }).click();
   await expect(saveStatus).toHaveText("已保存", { timeout: 700 });
-  await page.getByRole("textbox", { name: "模型名称" }).fill("gpt-4o-mini");
+  await page.getByRole("combobox", { name: "模型名称", exact: true }).fill("gpt-4o-mini");
   await page.keyboard.press("Tab");
   await expect(saveStatus).toHaveText("已保存", { timeout: 700 });
-  await page.getByLabel("Lumen API Key").fill("sk-synthetic-fixture-key");
+  await page.getByLabel("Lumen API Key", { exact: true }).fill("fixture-placeholder");
   await page.getByRole("button", { name: "保存密钥", exact: true }).click();
   await expect(page.getByText("Lumen API Key 已加密保存。")).toBeVisible();
   await expect.poll(async () => page.evaluate(async () => (await (window as unknown as {
     __TAURI_INTERNALS__: { invoke: (command: string) => Promise<{ config: Record<string, unknown> }> };
   }).__TAURI_INTERNALS__.invoke("bootstrap")).config), { timeout: 5000 }).toMatchObject({
+    assistant: { schemaVersion: 2, profiles: [{ model: "gpt-4o-mini" }] },
     assistantModel: "gpt-4o-mini",
     assistantPermission: "controlled",
   });
@@ -309,6 +317,24 @@ test("Lumen stays invisible until configured, wakes proactively on crash, and fa
   const woken = page.getByRole("dialog", { name: "Lumen" });
   await expect(woken).toBeVisible();
   await expect(woken.getByTestId("lumen-wake-banner")).toContainText("退出码 1");
+  await expect(woken.getByText("已检查最近一次启动记录。")).toBeVisible();
+  const followUp = "当前有几个实例？";
+  await woken.getByRole("textbox", { name: "发给 Lumen 的消息" }).fill(followUp);
+  await woken.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(woken.getByText("当前共有 1 个实例。")).toBeVisible();
+
+  // Approvals resume the original chat. The follow-up references the read-only diagnosis in a fresh one.
+  const recorded = await calls(page);
+  const requests = (name: string) => recorded.filter((call) => call.name === name).map((call) => call.args?.request);
+  const chats = requests("assistant_chat") as AssistantTurnRequest[];
+  expect(chats).toHaveLength(2);
+  expect(requests("resume_assistant_turn")).toEqual([{
+    sessionId: chats[0].sessionId, handle: expect.any(String), approved: [expect.any(String)], denied: [],
+  }]);
+  const wakes = requests("assistant_wake") as AssistantTurnRequest[];
+  expect(wakes).toHaveLength(1);
+  expect(chats[1]).toEqual({ sessionId: expect.any(String), prompt: followUp, afterWake: wakes[0].sessionId });
+  expect(chats[1].sessionId).not.toBe(wakes[0].sessionId);
   await page.keyboard.press("Escape");
   await expect(woken).toHaveCount(0);
 

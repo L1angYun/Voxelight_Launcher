@@ -99,7 +99,7 @@ for (const theme of ["dark", "light"] as const) {
       const poses = page.getByRole("group", { name: "动画模式", exact: true }).getByRole("button");
       await expectAnimationSelectorShown(page);
       await assertControlsAboveCanvas(page);
-      await expect(poses).toHaveText(["站立", "行走", "奔跑"]);
+      await expect(poses).toHaveText(["待机", "步行", "奔跑"]);
       await expect(poses.nth(0)).toHaveAttribute("aria-pressed", "true");
       await capture(page, `after-controls-${theme}-${width}`);
       // Keyboard: the pill shows on focus without the pointer, and Enter picks a pose.
@@ -288,7 +288,10 @@ test("round6 full world changes visibly over time and keeps rendering through a 
 test("round6 real backdrop stripes bend only at curvature and follow live background movement", async ({ page }) => {
   await installLauncherFixture(page, { effects: "full" });
   await page.goto("/");
+  // The nav can reach its final size before the live lens replaces the intro surface.
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await expect(page.locator(".vx-floating-nav")).toHaveAttribute("data-motion-settled", "true");
+  await expect(page.locator(".vx-floating-nav__indicator")).toHaveAttribute("data-glass-refraction", "curvature");
   await expect.poll(async () => (await page.locator(".vx-floating-nav__indicator").boundingBox())?.width ?? 0).toBeGreaterThan(60);
   await expect.poll(async () => (await page.locator(".vx-floating-nav__indicator").boundingBox())?.height ?? 0).toBeGreaterThan(30);
   const result = await probeGlassRefraction(page, evidence);

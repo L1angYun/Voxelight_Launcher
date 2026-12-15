@@ -59,7 +59,7 @@ test("discovery shows real details, installs into the selected instance, and swi
   await expect(page.getByRole("dialog").getByRole("heading", { name: "Sodium", exact: true })).toBeVisible();
   await expect(page.getByText("1.0", { exact: true })).toBeVisible();
   await expect(page.getByText("未知关系", { exact: true })).toBeVisible();
-  await page.getByRole("dialog", { name: "Sodium", exact: true }).getByRole("button", { name: "安装最新兼容版到合成测试世界", exact: true }).click();
+  await page.getByRole("dialog", { name: "Sodium", exact: true }).getByRole("button", { name: "安装最新兼容版到“合成测试世界”", exact: true }).click();
   const calls = await page.evaluate(() => (window as unknown as { __appearanceFixtures: { calls: { name: string; args?: Record<string, unknown> }[] } }).__appearanceFixtures.calls);
   expect(calls.some((call) => call.name === "install_resource" && call.args?.projectId === "sodium" && call.args?.instanceId === "fixture-world")).toBe(true);
   await page.getByRole("dialog", { name: "Sodium", exact: true }).getByRole("button", { name: "关闭", exact: true }).click();

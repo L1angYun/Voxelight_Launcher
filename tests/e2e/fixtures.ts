@@ -4,13 +4,35 @@ import { appearanceFields, type Instance, type ResourceProject } from "../../src
 import type { DownloadTask } from "../../src/features/downloads/useDownloadTasks";
 import type { LocalResource } from "../../src/features/library/types";
 import type { ResourceProjectDetails, ResourceVersionPage } from "../../src/features/discover/types";
+import { ASSISTANT_PRESETS, DEFAULT_BASE_URL } from "../../src/features/settings/assistantPresets";
+import type {
+  AssistantConfigV2, AssistantConnectionReport, AssistantModelList, AssistantPermission, AssistantProvider,
+  AssistantStatus, AssistantTurnRequest, AssistantTurnResponse, AssistantTurnResume, Effort, ModelProfile,
+  PendingToolCall, ProfileList, ProfileRef, ProfileStatus, ProfileTarget, Route,
+} from "../../src/lib/assistantTypes";
 import packageJson from "../../package.json" with { type: "json" };
+
+type ProfileChange =
+  | { kind: "create"; name: string }
+  | { kind: "clearLegacy" }
+  | (ProfileRef & (
+    | { kind: "rename" | "duplicate"; name: string }
+    | { kind: "delete"; replacement?: string }
+    | { kind: "setDefault" | "clearKey" }
+    | { kind: "update"; route: Route; model: string; thinking: Effort; reuseKey: boolean }
+    | { kind: "saveKey"; secret: string; expectedOrigin: string; route?: Route; model?: string }
+    | { kind: "confirmLegacy"; expectedOrigin: string }
+  ));
 
 export const fixtureInstanceIcon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 
 export async function installLauncherFixture(
   page: Page,
   options: {
+    assistant?: {
+      provider?: AssistantProvider; baseUrl?: string; model?: string;
+      legacyKey?: boolean; failFirstAnswer?: boolean;
+    };
     profileFailure?: boolean;
     profileDelay?: number;
     emptyProfile?: boolean;
@@ -81,7 +103,11 @@ export async function installLauncherFixture(
     playHistory?: boolean;
   } = {},
 ) {
-  await page.addInitScript(({ options, appearanceKeys, appVersion }) => {
+  const routes = ASSISTANT_PRESETS.flatMap(p => [p, p.plan].flatMap(endpoint => endpoint
+    ? [endpoint, ...(endpoint.aliases ?? [])].map(({ provider: style, baseUrl }) =>
+      ({ kind: "preset" as const, presetId: p.id, plan: endpoint === p.plan, style, baseUrl }))
+    : []));
+  await page.addInitScript(({ options, appearanceKeys, appVersion, routes, defaults }) => {
     // The size of the real 0.7.0-beta.4 installer, so update screens read like a real release.
     const UPDATE_INSTALLER_BYTES = 40_004_096;
     const texture = (color: string, cape = false) => {
@@ -161,7 +187,7 @@ export async function installLauncherFixture(
     const sameFolder = (left: string, right: string) =>
       left.replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase() ===
       right.replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase();
-    const config = {
+    const flatConfig = {
       gameDirectory: activeGameFolder,
       gameFolders,
       javaPath: "",
@@ -197,14 +223,38 @@ export async function installLauncherFixture(
       updateSource: "auto",
       updateChannel: "stable",
       tourCompleted: options.tourCompleted ?? true,
-      assistantProvider: "openai",
-      assistantBaseUrl: "",
-      assistantModel: "",
-      assistantPermission: "readOnly",
+      assistantProvider: options.assistant?.provider ?? "openai",
+      assistantBaseUrl: options.assistant?.baseUrl ?? "",
+      assistantModel: options.assistant?.model ?? "",
+      assistantPermission: "readOnly" as AssistantPermission,
       assistantProactive: true,
       assistantMcpPort: 25590,
     };
-    let assistantApiKeyEndpoint: string | null = null;
+    // The bridge keeps only destinations, never API key values. Each page starts
+    // with the same flat settings migration as bootstrap, including after reset.
+    const bindings = new Map<string, Route>();
+    let legacy = options.assistant?.legacyKey ?? false;
+    let sequence = 0;
+    const next = (kind: string) => `${kind}-${++sequence}`;
+    const fail = (code: string): never => { throw { code: "assistant." + code, params: {} }; };
+    const normalize = (base: string) => new URL(base).href.replace(/\/+$/, "");
+    const origin = (route: Route) => new URL(route.baseUrl).origin;
+    const local = (route: Route) => ["127.0.0.1", "localhost", "[::1]"].includes(new URL(route.baseUrl).hostname);
+    const sameRoute = (a: Route, b: Route) => a.style === b.style && normalize(a.baseUrl) === normalize(b.baseUrl)
+      && (a.kind === "preset" && a.plan) === (b.kind === "preset" && b.plan);
+    function routeFor(style: AssistantProvider, base: string): Route {
+      const baseUrl = base.trim() || defaults[style];
+      const preset = routes.find(r => r.style === style && normalize(r.baseUrl) === normalize(baseUrl));
+      return preset ? { ...preset, baseUrl } : { kind: "custom", style, baseUrl };
+    }
+    function fresh(name: string, route = routeFor("openai", ""), model = ""): ModelProfile {
+      return { name, route, model, thinking: "auto", revision: 1, id: next("profile") };
+    }
+    function migrate(flat: typeof flatConfig): AssistantConfigV2 {
+      const p = fresh("Lumen", routeFor(flat.assistantProvider, flat.assistantBaseUrl), flat.assistantModel);
+      return { schemaVersion: 2, profiles: [p], defaultProfileId: p.id };
+    }
+    const config = { ...flatConfig, assistant: migrate(flatConfig) };
     let mcpRunning = false;
     let mcpPort = 25590;
     let mcpToken = "synthetic-mcp-token-000001";
@@ -294,6 +344,242 @@ export async function installLauncherFixture(
         installedVersions.push({ id: instance.versionId, type: "release", installed: true, launchable: true, javaMajor: 21 });
       }
     }
+    function current(data = config.assistant): ModelProfile {
+      return data.profiles.find(p => p.id === data.defaultProfileId) ?? fail("invalidProfile");
+    }
+    function checked(ref: ProfileRef) {
+      return config.assistant.profiles.find(p => p.id === ref.id && p.revision === ref.revision) ?? fail("staleProfile");
+    }
+    function mirror() {
+      const p = current();
+      config.assistantProvider = p.route.style;
+      config.assistantBaseUrl = p.route.baseUrl;
+      config.assistantModel = p.model;
+    }
+    mirror();
+    function draft(profile: ModelProfile, { route = profile.route, model = profile.model }: Partial<ProfileTarget>) {
+      const changed = !sameRoute(route, profile.route) || route.baseUrl !== profile.route.baseUrl || model !== profile.model;
+      return { ...profile, route, model, thinking: changed ? "auto" as const : profile.thinking };
+    }
+    // Whole-config autosaves can carry an older V2 snapshot. Only an explicit
+    // edit of its flat service fields should revise the current default.
+    function mergeSettings(incoming: typeof config) {
+      const snapshot = incoming.assistant && current(incoming.assistant);
+      const { assistantProvider: style, assistantBaseUrl: base, assistantModel: model } = incoming;
+      if (snapshot && (style !== snapshot.route.style || base !== snapshot.route.baseUrl || model !== snapshot.model)) {
+        const live = checked(snapshot);
+        if (live !== current() || !sameRoute(live.route, snapshot.route) || live.model !== snapshot.model) fail("staleProfile");
+        Object.assign(live, draft(live, { route: routeFor(style, base), model }), { revision: live.revision + 1 });
+      }
+      Object.assign(config, incoming, { assistant: config.assistant });
+      mirror();
+    }
+    const deepseekModels = ["deepseek-flash", "deepseek-v4-pro"];
+    function status(p: ModelProfile): ProfileStatus {
+      const { route, model, id, thinking } = p;
+      const deepseek = route.kind === "preset" && route.presetId === "deepseek" && !route.plan && deepseekModels.includes(model);
+      const allowed: Effort[] = deepseek ? ["auto", "off", "low", "high", "max"] : ["auto"];
+      const binding = local(route) ? undefined : bindings.get(id);
+      const keyOrigin = binding ? origin(binding) : null;
+      const keyState = local(route) ? "local" : !binding ? "missing" : keyOrigin !== origin(route) ? "elsewhere"
+        : sameRoute(binding, route) ? "bound" : "unconfirmed";
+      const incompatible = !allowed.includes(thinking);
+      const notReadyReason = !model.trim() ? "modelMissing" : incompatible ? "unsupportedEffort"
+        : keyState === "missing" ? "keyMissing" : keyState === "elsewhere" ? "keyElsewhere"
+        : keyState === "unconfirmed" ? "keyUnconfirmed" : null;
+      return { id, origin: origin(route), keyOrigin, keyState, allowed, defaultLabel: deepseek ? "high" : "provider",
+        ready: !notReadyReason, notReadyReason, recoveryEffort: incompatible ? allowed[0] : null };
+    }
+    function profiles(): ProfileList {
+      const statuses = config.assistant.profiles.map(status);
+      return { config: structuredClone(config.assistant), statuses, defaultConfirmation: null,
+        cleanupPending: false, retirementNeedsReview: false,
+        legacy: legacy && statuses.some(s => s.keyState !== "local") ? { keyState: "unconfirmed", keyOrigin: null } : null };
+    }
+    function editProfile(c: ProfileChange) {
+      const data = config.assistant;
+      if ("name" in c && (!c.name.trim() || c.name.trim().length > 80)) fail("invalidProfile");
+      if (c.kind === "create") data.profiles.push(fresh(c.name.trim()));
+      else if (c.kind === "clearLegacy") legacy = false;
+      else {
+        const p = checked(c);
+        switch (c.kind) {
+          case "rename": p.name = c.name.trim(); break;
+          case "duplicate":
+            data.profiles.push({ ...structuredClone(p), id: next("profile"), name: c.name.trim(), revision: 1 });
+            break;
+          case "setDefault": data.defaultProfileId = p.id; break;
+          case "delete":
+            if (current() === p) {
+              data.defaultProfileId = data.profiles.find(q => q !== p && q.id === c.replacement)?.id ?? fail("defaultReplacement");
+            }
+            data.profiles = data.profiles.filter(q => q !== p);
+            bindings.delete(p.id);
+            break;
+          case "update": {
+            const candidate = { ...draft(p, c), thinking: c.thinking };
+            if (!status(candidate).allowed.includes(c.thinking)) fail("unsupportedEffort");
+            if (c.reuseKey) {
+              const binding = bindings.get(p.id);
+              if (!binding || local(c.route) || origin(binding) !== origin(c.route)) fail("apiKeyUnconfirmed");
+              bindings.set(p.id, c.route);
+            }
+            if (c.reuseKey || p.thinking !== c.thinking || p.model !== c.model || p.route.baseUrl !== c.route.baseUrl || !sameRoute(p.route, c.route))
+              Object.assign(p, candidate, { revision: p.revision + 1 });
+            break;
+          }
+          case "confirmLegacy":
+          case "saveKey": {
+            const candidate = c.kind === "saveKey" ? draft(p, c) : p;
+            if (local(candidate.route) || origin(candidate.route) !== c.expectedOrigin) fail("apiKeyUnconfirmed");
+            if (c.kind === "confirmLegacy") {
+              if (!legacy || bindings.has(p.id)) fail("apiKeyUnconfirmed");
+              legacy = false;
+            } else if (!c.secret.trim()) fail("invalidProfile");
+            bindings.set(p.id, candidate.route);
+            Object.assign(p, candidate, { revision: p.revision + 1 });
+            break;
+          }
+          case "clearKey":
+            if (local(p.route)) fail("invalidProfile");
+            bindings.delete(p.id);
+            p.revision++;
+            break;
+          default: fail("invalidProfile");
+        }
+      }
+      mirror();
+      return profiles();
+    }
+
+    type Session = ProfileRef & {
+      wake: boolean; useAuto: boolean; turnId?: string; handle?: string; approval?: PendingToolCall; steps: Set<string>;
+    };
+    const sessions = new Map<string, Session>();
+    let failAnswer = options.assistant?.failFirstAnswer;
+    function lumen(name: string, args: Record<string, unknown> = {}) {
+      if (name === "list_assistant_profiles") return profiles();
+      if (name === "edit_assistant_profile") return editProfile(structuredClone(args.change) as ProfileChange);
+      if (name === "get_assistant_status") {
+        const p = current();
+        const s = status(p);
+        const recovery = legacy && s.keyState === "missing";
+        return {
+          profileId: p.id, revision: p.revision, allowed: s.allowed, defaultLabel: s.defaultLabel,
+          notReadyReason: s.notReadyReason, recoveryEffort: s.recoveryEffort, ready: s.ready,
+          cleanupPending: false, retirementNeedsReview: false, defaultConfirmation: null,
+          legacyRecovery: recovery, legacyKeyOrigin: null, apiKeyUnconfirmed: recovery || s.keyState === "unconfirmed",
+          apiKeyConfigured: s.keyState === "bound", apiKeyEndpoint: s.keyOrigin, loopbackEndpoint: local(p.route),
+          provider: p.route.style, baseUrl: p.route.baseUrl, effectiveBaseUrl: p.route.baseUrl, model: p.model,
+          permission: config.assistantPermission, proactive: config.assistantProactive,
+          mcp: { running: mcpRunning, port: mcpRunning ? mcpPort : config.assistantMcpPort,
+            url: mcpRunning ? `http://127.0.0.1:${mcpPort}/mcp` : null,
+            tokenMasked: mcpRunning ? `********${mcpToken.slice(-6)}` : null },
+          tools: [
+            { name: "list_instances", tier: "readOnly", description: "List registered instances." },
+            { name: "update_instance_notes", tier: "controlled", description: "Update instance notes." },
+          ],
+        } satisfies AssistantStatus;
+      }
+      if (name === "list_assistant_models" || name === "test_assistant_connection") {
+        const target = args.target as ProfileTarget;
+        const saved = checked(target);
+        const p = draft(saved, target);
+        const s = status(p);
+        const ids = p.route.kind === "preset" && p.route.presetId === "deepseek" ? deepseekModels
+          : local(p.route) ? ["local-chat"] : ["gpt-4o-mini"];
+        if (!local(p.route) && (s.keyState !== "bound" || !sameRoute(saved.route, p.route))) fail("apiKeyRequired");
+        if (name === "list_assistant_models")
+          return { endpoint: s.origin, models: ids.map(id => ({ id, name: null, ownedBy: null })) } satisfies AssistantModelList;
+        return {
+          ok: s.ready, reachable: s.ready, fieldAccepted: s.ready && p.thinking !== "auto" ? true : null,
+          signalObserved: s.ready && s.allowed.length > 1 && p.thinking !== "off", toolExchangeVerified: s.ready,
+          baselineAccepted: null, endpoint: s.origin, model: p.model, answeredModel: s.ready ? p.model : null,
+          latencyMs: s.ready ? 42 : null, listed: ids.includes(p.model), tools: s.ready,
+          failure: s.ready ? null : { kind: s.notReadyReason!, status: null, message: "" },
+        } satisfies AssistantConnectionReport;
+      }
+      if (name === "open_assistant_session") {
+        const p = checked({ id: String(args.profileId), revision: Number(args.revision) });
+        if (!status(p).ready || (args.wake && p !== current())) fail("invalidSession");
+        const id = next("session");
+        sessions.set(id, { id: p.id, revision: p.revision, wake: !!args.wake, useAuto: !!args.useAuto, steps: new Set() });
+        return id;
+      }
+      if (name === "cancel_assistant_session") {
+        sessions.delete(String(args.sessionId));
+        return null;
+      }
+      if (name === "get_assistant_reasoning") {
+        return sessions.get(String(args.sessionId))?.steps.has(String(args.stepId)) ? "Checked the instance list." : null;
+      }
+      const req = args.request as AssistantTurnRequest & AssistantTurnResume;
+      const sessionId = req.sessionId;
+      const session = sessions.get(sessionId) ?? fail("invalidSession");
+      const p = checked(session);
+      const { wake } = session;
+      const start = name === "assistant_chat" || name === "assistant_wake";
+      if (wake !== (name === "assistant_wake") || (wake && session.turnId)) fail("invalidSession");
+      if (start) {
+        if (session.handle || !req.prompt?.trim()) fail("invalidSession");
+        if (req.afterWake) {
+          const source = sessions.get(req.afterWake);
+          if (session.turnId || wake || !source?.wake || !source.turnId || source.id !== p.id || source.revision !== p.revision)
+            fail("invalidSession");
+          sessions.delete(req.afterWake);
+        }
+        session.turnId = next("turn");
+      } else if (!session.handle || req.handle !== session.handle || !!session.approval !== (name === "resume_assistant_turn")) {
+        fail("invalidHandle");
+      }
+      const response: AssistantTurnResponse = {
+        sessionId, turnId: session.turnId!, profileLabel: p.name, model: p.model, provider: p.route.style,
+        reply: `当前共有 ${instances.length} 个实例。`, traces: [], pendingApprovals: [], steps: [],
+        handle: null, sessionEnded: false, wakeContextAvailable: wake,
+      };
+      if (start) {
+        response.traces.push({ id: next("call"), name: "list_instances", arguments: {}, tier: "readOnly",
+          status: "executed", summary: JSON.stringify({ count: instances.length }) });
+        if (wake) response.reply = "已检查最近一次启动记录。";
+        else if (config.assistantPermission === "controlled" && /备注|notes/i.test(req.prompt)) {
+          const instance = instances[0];
+          session.approval = {
+            id: next("call"), name: "update_instance_notes", reason: "controlled",
+            arguments: { instanceId: instance?.id, notes: "测试备注" }, description: "Update instance notes.",
+            details: [{ field: "instance", value: instance?.name ?? "", unresolved: !instance },
+              { field: "notes", value: "测试备注", unresolved: false }], unresolved: !instance,
+          };
+          response.pendingApprovals.push(structuredClone(session.approval));
+          response.reply = "我已检查你的实例，准备写入备注。";
+          response.handle = session.handle = next("approval");
+        }
+      } else {
+        const call = session.approval;
+        if (call) {
+          const approved = req.approved.includes(call.id);
+          if (req.approved.length + req.denied.length !== 1 || (!approved && !req.denied.includes(call.id))) fail("invalidHandle");
+          if (approved && instances[0]) instances[0].notes = "测试备注";
+          response.traces.push({ id: call.id, name: call.name, arguments: call.arguments, tier: "controlled",
+            status: approved ? "approved" : "denied", summary: approved ? "测试备注" : "User denied this action." });
+          response.reply = approved ? "已更新实例备注。" : "已按你的要求取消该写入操作。";
+        }
+        session.handle = undefined;
+        session.approval = undefined;
+      }
+      if (!wake && failAnswer && !session.approval && response.traces.length) {
+        failAnswer = false;
+        response.handle = session.handle = next("retry");
+        response.reply = "";
+        response.error = { code: "assistant.providerError", params: {} };
+      }
+      const stepId = next("step");
+      if (status(p).allowed.length > 1 && (session.useAuto || p.thinking !== "off")) {
+        session.steps.add(stepId);
+        response.steps.push({ stepId, kind: "full", hasText: true, tokens: 5, durationMs: 12 });
+      } else response.steps.push({ stepId, kind: "none", hasText: false });
+      return response;
+    }
+
     const localResourceKey = (args?: Record<string, unknown>) =>
       `${String(args?.resourceType ?? "resourcepack")}\u0000${String(args?.instanceId ?? "")}\u0000${String(args?.versionId ?? "")}`;
     const localResourceSets = new Map<string, LocalResource[]>();
@@ -501,7 +787,10 @@ export async function installLauncherFixture(
         unregisterCallback: (id: number) => callbacks.delete(id),
         convertFileSrc: (path: string) => path,
         invoke: async (name: string, args?: Record<string, unknown>) => {
-          calls.push({ name, args });
+          if (name === "edit_assistant_profile") {
+            const { secret: _discard, ...change } = args?.change as Record<string, unknown>;
+            calls.push({ name, args: { change } });
+          } else calls.push({ name, args });
           if (name === "plugin:window|show" || name === "plugin:window|set_focus") {
             return null;
           }
@@ -563,7 +852,7 @@ export async function installLauncherFixture(
           }
           if (name === "bootstrap")
             return {
-              config: { ...config },
+              config: structuredClone(config),
               accounts: options.noAccount ? [] : structuredClone(accounts),
               installedVersions: structuredClone(installedVersions),
               // Bootstrap returns only the current folder's instances, like the backend.
@@ -657,7 +946,7 @@ export async function installLauncherFixture(
           }
           if (name === "save_appearance_config") {
             Object.assign(config, args?.patch);
-            return { ...config };
+            return structuredClone(config);
           }
           // Self-update (updates::*): the check finds options.launcherUpdate, else this build.
           if (name === "get_launcher_update_state") return { currentVersion: appVersion, check: null, download: "idle", staged: null };
@@ -676,7 +965,7 @@ export async function installLauncherFixture(
               updateSource: String(args?.updateSource),
               ...(typeof args?.updateChannel === "string" ? { updateChannel: args.updateChannel } : {}),
             });
-            return { ...config };
+            return structuredClone(config);
           }
           if (name === "download_launcher_update") {
             const latest = options.launcherUpdate?.latestVersion ?? appVersion;
@@ -837,14 +1126,15 @@ export async function installLauncherFixture(
               ? Object.fromEntries(appearanceKeys.map((key) => [key, config[key]]))
               : {};
             const tourCompleted = config.tourCompleted;
-            Object.assign(config, args?.config, appearance);
+            mergeSettings(args?.config as typeof config);
+            Object.assign(config, appearance);
             // Like the backend, a whole-config save never changes this flag.
             config.tourCompleted = tourCompleted;
-            return { ...config };
+            return structuredClone(config);
           }
           if (name === "set_tour_completed") {
             config.tourCompleted = args?.completed === true;
-            return { ...config };
+            return structuredClone(config);
           }
           if (name === "reset_launcher_state") {
             Object.assign(config, {
@@ -894,9 +1184,13 @@ export async function installLauncherFixture(
             accounts.length = 0;
             instances.length = 0;
             downloadTasks.length = 0;
-            assistantApiKeyEndpoint = null;
+            bindings.clear();
+            sessions.clear();
+            legacy = false;
+            config.assistant = migrate(config);
+            mirror();
             mcpRunning = false;
-            return { ...config };
+            return structuredClone(config);
           }
           if (name === "detect_java") {
             return [{ path: "C:\\SyntheticFixture\\java.exe", version: "21.0.5", major: 21 }];
@@ -1421,44 +1715,12 @@ export async function installLauncherFixture(
               ],
             };
           }
-          if (name === "get_assistant_status") {
-            const effectiveBaseUrl = config.assistantBaseUrl.trim() || (
-              config.assistantProvider === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"
-            );
-            const loopbackEndpoint = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(effectiveBaseUrl);
-            const assistantApiKeyConfigured = assistantApiKeyEndpoint === new URL(effectiveBaseUrl).origin;
-            return {
-              apiKeyConfigured: assistantApiKeyConfigured,
-              apiKeyEndpoint: assistantApiKeyEndpoint,
-              apiKeyUnconfirmed: false,
-              provider: config.assistantProvider,
-              baseUrl: config.assistantBaseUrl,
-              effectiveBaseUrl,
-              model: config.assistantModel,
-              permission: config.assistantPermission,
-              proactive: config.assistantProactive,
-              loopbackEndpoint,
-              ready: Boolean(config.assistantModel.trim()) && (assistantApiKeyConfigured || loopbackEndpoint),
-              mcp: {
-                running: mcpRunning,
-                port: mcpRunning ? mcpPort : config.assistantMcpPort,
-                url: mcpRunning ? `http://127.0.0.1:${mcpPort}/mcp` : null,
-                tokenMasked: mcpRunning ? `••••••••${mcpToken.slice(-6)}` : null,
-              },
-              tools: [
-                { name: "list_instances", tier: "readOnly", description: "List registered instances." },
-                { name: "update_instance_notes", tier: "controlled", description: "Update instance notes." },
-              ],
-            };
-          }
-          if (name === "set_assistant_api_key") {
-            assistantApiKeyEndpoint = String(args?.secret ?? "").trim()
-              ? new URL(String(args?.baseUrl ?? "").trim() || (
-                args?.provider === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"
-              )).origin
-              : null;
-            return assistantApiKeyEndpoint !== null;
-          }
+          if ([
+            "get_assistant_status", "list_assistant_profiles", "edit_assistant_profile",
+            "list_assistant_models", "test_assistant_connection", "open_assistant_session",
+            "assistant_chat", "assistant_wake", "resume_assistant_turn", "retry_assistant_answer",
+            "get_assistant_reasoning", "cancel_assistant_session",
+          ].includes(name)) return lumen(name, args);
           if (name === "start_mcp_server") {
             mcpPort = Number(args?.port ?? config.assistantMcpPort) || 25590;
             mcpRunning = true;
@@ -1484,87 +1746,6 @@ export async function installLauncherFixture(
           }
           if (name === "get_mcp_token") {
             return mcpRunning ? mcpToken : null;
-          }
-          if (name === "assistant_chat") {
-            const req = (args?.request ?? {}) as {
-              approvedCallIds?: string[];
-              deniedCallIds?: string[];
-              pendingContinuation?: unknown;
-            };
-            if (req.pendingContinuation) {
-              const approved = (req.approvedCallIds ?? []).length > 0;
-              return {
-                reply: approved ? "已更新实例备注。" : "已按你的要求取消该写入操作。",
-                traces: [
-                  {
-                    id: "call_notes_1",
-                    name: "update_instance_notes",
-                    arguments: { instanceId: instances[0]?.id ?? "fixture-instance-1", notes: "测试备注" },
-                    tier: "controlled",
-                    status: approved ? "approved" : "denied",
-                    summary: approved ? "{\"notes\":\"测试备注\"}" : "User denied this action.",
-                  },
-                ],
-                pendingApprovals: [],
-                continuation: null,
-                model: config.assistantModel || "gpt-4o-mini",
-                provider: config.assistantProvider,
-              };
-            }
-            if (config.assistantPermission === "controlled") {
-              const pendingCall = {
-                id: "call_notes_1",
-                name: "update_instance_notes",
-                arguments: { instanceId: instances[0]?.id ?? "fixture-instance-1", notes: "测试备注" },
-                description: "Update the notes and/or category metadata of a registered instance.",
-                details: [
-                  { field: "instance", value: instances[0]?.name ?? "fixture-instance-1", unresolved: !instances[0] },
-                  { field: "notes", value: "测试备注", unresolved: false },
-                ],
-                unresolved: !instances[0],
-                reason: "controlled",
-              };
-              return {
-                reply: "我已检查你的实例，准备写入备注。",
-                traces: [
-                  {
-                    id: "call_list_1",
-                    name: "list_instances",
-                    arguments: {},
-                    tier: "readOnly",
-                    status: "executed",
-                    summary: `{"count":${instances.length}}`,
-                  },
-                ],
-                pendingApprovals: [pendingCall],
-                continuation: {
-                  provider: config.assistantProvider,
-                  providerMessages: [],
-                  completedResults: [],
-                  pendingCalls: [pendingCall],
-                  round: 0,
-                },
-                model: config.assistantModel || "gpt-4o-mini",
-                provider: config.assistantProvider,
-              };
-            }
-            return {
-              reply: `当前共有 ${instances.length} 个实例。`,
-              traces: [
-                {
-                  id: "call_list_1",
-                  name: "list_instances",
-                  arguments: {},
-                  tier: "readOnly",
-                  status: "executed",
-                  summary: `{"count":${instances.length}}`,
-                },
-              ],
-              pendingApprovals: [],
-              continuation: null,
-              model: config.assistantModel || "gpt-4o-mini",
-              provider: config.assistantProvider,
-            };
           }
           if (name === "inspect_launcher_source") {
             const path = String(args?.path ?? "");
@@ -1596,5 +1777,5 @@ export async function installLauncherFixture(
         },
       },
     });
-  }, { options, appearanceKeys: [...appearanceFields, "customBackground"] as const, appVersion: packageJson.version });
+  }, { options, routes, defaults: DEFAULT_BASE_URL, appearanceKeys: [...appearanceFields, "customBackground"] as const, appVersion: packageJson.version });
 }

@@ -52,11 +52,11 @@ async function authlibSelection(page: Page) {
   await openLayerPage(page, "accounts");
   await expect(page.locator('[data-page-stage="accounts"]')).toHaveCSS("opacity", "1");
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
-  await page.getByRole("tab", { name: "第三方认证", exact: true }).click();
-  await page.getByRole("textbox", { name: "认证服务 API 地址" }).fill("https://auth.example.invalid/api/");
+  await page.getByRole("tab", { name: "外置登录", exact: true }).click();
+  await page.getByRole("textbox", { name: "外置登录服务 API 地址" }).fill("https://auth.example.invalid/api/");
   await page.getByRole("textbox", { name: "用户名或邮箱" }).fill("fixture-user");
   await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: "登录第三方账号", exact: true }).click();
+  await page.getByRole("button", { name: "使用外置登录", exact: true }).click();
   await expect(page.locator(".vx-account-profiles button")).toHaveCount(2);
   await expect(page.locator(".vx-dialog[open]")).toHaveCSS("opacity", "1");
   await page.evaluate(() => document.fonts.ready.then(() => undefined));

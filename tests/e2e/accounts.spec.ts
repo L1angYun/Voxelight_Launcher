@@ -71,7 +71,7 @@ test("workshop stage is 560 at 1440 and 336 at 1050 with the foot in view and on
   expect(await foot.evaluate((element) => element.getBoundingClientRect().bottom)).toBeLessThanOrEqual(930);
   expect(await lighting.evaluate((element) => element.getBoundingClientRect().bottom)).toBeLessThanOrEqual(930);
   await expect(page.locator(".vx-accounts-workspace .vx-button--primary")).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "上传正版皮肤", exact: true })).toHaveClass(/vx-button--primary/);
+  await expect(page.getByRole("button", { name: "上传皮肤", exact: true })).toHaveClass(/vx-button--primary/);
   await expect(page.locator(".vx-accounts-main").getByText("CyanFixture", { exact: true })).toHaveCount(1);
   await expect(page.locator(".vx-skin-pedestal")).toHaveAttribute("data-rotating", "true");
 
@@ -146,7 +146,7 @@ test("profile loading never claims the account has no capes", async ({ page }) =
   await openAccounts(page);
   await expect(page.getByText("正在读取外观…", { exact: true })).toBeVisible();
   await expect(page.getByText("此账号没有可用披风。", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "上传正版皮肤", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "上传皮肤", exact: true })).toBeDisabled();
   await expect(page.locator(".vx-cape-field")).toHaveAttribute("disabled", "");
 });
 
@@ -163,13 +163,13 @@ test("every login action stays in the dialog footer", async ({ page }) => {
   await expect(dialog.locator(".vx-dialog__footer .vx-button--primary")).toHaveText("添加离线账号");
   await expect(dialog.locator(".vx-dialog__body .vx-button--primary")).toHaveCount(0);
 
-  await dialog.getByRole("tab", { name: "第三方认证", exact: true }).click();
-  await expect(dialog.locator(".vx-dialog__footer .vx-button--primary")).toHaveText("登录第三方账号");
+  await dialog.getByRole("tab", { name: "外置登录", exact: true }).click();
+  await expect(dialog.locator(".vx-dialog__footer .vx-button--primary")).toHaveText("使用外置登录");
   await expect(dialog.locator(".vx-dialog__body .vx-button--primary")).toHaveCount(0);
 
   await dialog.getByRole("tab", { name: "Microsoft", exact: true }).click();
   await dialog.getByRole("textbox", { name: "本项目的 Microsoft Client ID" }).fill("fixture-client-id");
-  await dialog.getByRole("button", { name: "开始 Microsoft 登录", exact: true }).click();
+  await dialog.getByRole("button", { name: "使用 Microsoft 登录", exact: true }).click();
   await expect(dialog.locator(".vx-dialog__footer .vx-button--primary")).toHaveText("打开 Microsoft 授权页面");
 });
 
@@ -196,7 +196,7 @@ test("Microsoft device authorization can be cancelled without a successful accou
   await openAccounts(page);
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
   await page.getByRole("textbox", { name: "本项目的 Microsoft Client ID" }).fill("fixture-client-id");
-  await page.getByRole("button", { name: "开始 Microsoft 登录", exact: true }).click();
+  await page.getByRole("button", { name: "使用 Microsoft 登录", exact: true }).click();
   await expect(page.getByText("E2E-CODE", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "取消此次授权", exact: true }).click();
   const calls = await internals(page);
@@ -209,11 +209,11 @@ test("Authlib profile selection uses the returned session and clears the passwor
   await mockAccountCommands(page);
   await openAccounts(page);
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
-  await page.getByRole("tab", { name: "第三方认证", exact: true }).click();
-  await page.getByRole("textbox", { name: "认证服务 API 地址" }).fill("https://auth.example.invalid/api/");
+  await page.getByRole("tab", { name: "外置登录", exact: true }).click();
+  await page.getByRole("textbox", { name: "外置登录服务 API 地址" }).fill("https://auth.example.invalid/api/");
   await page.getByRole("textbox", { name: "用户名或邮箱" }).fill("fixture-user");
   await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: "登录第三方账号", exact: true }).click();
+  await page.getByRole("button", { name: "使用外置登录", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "密码", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: /Second/ }).click();
   const calls = await internals(page);
@@ -227,12 +227,12 @@ test("online skin, reset and cape changes happen only after explicit actions", a
   await expect(page.locator(".vx-character-canvas")).toHaveAttribute("data-character-state", "ready");
   let calls = await internals(page);
   expect(calls.some((call) => call.name === "upload_account_skin")).toBe(false);
-  await page.getByRole("button", { name: "上传正版皮肤", exact: true }).click();
-  await expect(page.getByText("正版皮肤已更新。", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "上传皮肤", exact: true }).click();
+  await expect(page.getByText("Microsoft 账号的皮肤已更新。", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "恢复默认皮肤", exact: true }).click();
   // The reset reports its status while the wardrobe is still disabled and
   // re-enables it only after the reload; wait for both before the next change.
-  await expect(page.getByText("已恢复默认正版皮肤。", { exact: true })).toBeVisible();
+  await expect(page.getByText("Microsoft 账号已恢复默认皮肤。", { exact: true })).toBeVisible();
   const capeField = page.locator(".vx-accounts-page .vx-cape-field");
   await expect(capeField).not.toHaveAttribute("disabled", "");
   // LAYOUT-beta5 §3.7 "Controls" (line 351): the cape grid is a row of

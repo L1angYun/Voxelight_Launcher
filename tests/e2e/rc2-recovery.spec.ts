@@ -6,29 +6,19 @@ import { installLauncherFixture } from "./fixtures";
 
 type Bridge = { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
 
-async function open(page: Page, before: () => void, theme: "light" | "dark" = "dark") {
+async function open(page: Page, recovery: "legacyKey" | (() => void)) {
   await page.setViewportSize({ width: 1050, height: 720 });
-  await installLauncherFixture(page, { language: "en-US", theme, instanceCount: 3 });
-  await page.addInitScript(before);
+  await installLauncherFixture(page, {
+    language: "en-US", theme: "dark", instanceCount: 3,
+    assistant: recovery === "legacyKey" ? { model: "gpt-4o-mini", legacyKey: true } : undefined,
+  });
+  if (typeof recovery === "function") await page.addInitScript(recovery);
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 20_000 });
 }
 
 for (const way of ["notification", "settings"] as const) test(`a key from an earlier version is confirmed from the ${way}`, async ({ page }) => {
-  await open(page, () => {
-    const bridge = (window as unknown as { __TAURI_INTERNALS__: Bridge }).__TAURI_INTERNALS__;
-    const invoke = bridge.invoke;
-    let confirmed = false;
-    const status = async () => {
-      const current = await invoke("get_assistant_status") as Record<string, unknown>;
-      return { ...current, model: "gpt-4o-mini", apiKeyUnconfirmed: !confirmed, apiKeyConfigured: confirmed,
-        apiKeyEndpoint: confirmed ? "https://api.openai.com" : null, ready: confirmed };
-    };
-    bridge.invoke = async (name, args) => {
-      if (name === "confirm_assistant_api_key") confirmed = true;
-      return name === "get_assistant_status" || name === "confirm_assistant_api_key" ? status() : invoke(name, args);
-    };
-  });
+  await open(page, "legacyKey");
   const toast = page.locator(".vx-toast");
   await expect(toast).toContainText("Lumen is off until you confirm its saved API key");
   await expect(page.locator(".vx-topbar__lumen")).toHaveCount(0);
@@ -59,7 +49,7 @@ test("an interrupted modpack update is recovered from the library", async ({ pag
   });
   await page.locator('.vx-floating-nav__item[data-page="library"]').click();
   const notice = page.locator(".vx-library-interrupted__item");
-  await expect(notice).toContainText('The modpack update of "Aurora Trail" was interrupted.');
+  await expect(notice).toContainText('The modpack update of “Aurora Trail” was interrupted.');
   await notice.getByRole("button", { name: "Recover" }).click();
   await page.locator("dialog.vx-confirm-dialog[open]").getByRole("button", { name: "Confirm" }).click();
   await expect(notice).toHaveCount(0);

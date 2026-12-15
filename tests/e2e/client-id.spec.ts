@@ -12,7 +12,7 @@ const nativeTest = test.extend({
   },
 });
 const override = "22222222-2222-2222-2222-222222222222";
-const startLabel = "开始 Microsoft 登录";
+const startLabel = "使用 Microsoft 登录";
 
 async function prepare(page: Page, builtin: boolean, savedOverride = "") {
   await installLauncherFixture(page, { theme: "light" });

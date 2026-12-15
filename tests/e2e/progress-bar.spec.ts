@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import type { DownloadTaskSnapshot } from "../../src/features/downloads/useDownloadTasks";
 import { installLauncherFixture } from "./fixtures";
 import { openLayerPage } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
@@ -92,10 +93,24 @@ for (const theme of ["dark", "light"] as const) {
     await writeFile(info.outputPath("contrast.json"), JSON.stringify(results, null, 2));
   });
 
-  test(`${theme}: the moving light never hides the done share, and the loose dots are drawn`, async ({ page }, info) => {
+  test(`${theme}: incoming dots light the leading edge without hiding the done share`, async ({ page }, info) => {
     const bar = await open(page, theme);
     const dots = page.locator('[data-task-id="task-long"] .vx-lattice-progress__dots');
     await expect(dots).toHaveAttribute("data-visible", "true");
+    // The merge effect follows measured traffic. A lone static snapshot has
+    // no byte delta and leaves the field idle even on a running task.
+    await expect(bar).toHaveAttribute("data-merge", "true");
+    await page.evaluate(async () => {
+      const host = window as unknown as {
+        __TAURI_INTERNALS__: { invoke(name: string): Promise<DownloadTaskSnapshot> };
+        __VX_EMIT__(event: string, snapshot: DownloadTaskSnapshot): void;
+      };
+      const { revision, tasks } = await host.__TAURI_INTERNALS__.invoke("list_download_tasks");
+      const task = tasks.find(task => task.id === "task-long")!;
+      task.networkBytes = (task.networkBytes ?? 0) + 4 * 1024 * 1024;
+      task.updatedAt = new Date(Date.parse(task.updatedAt) + 1000).toISOString();
+      host.__VX_EMIT__("launcher://tasks", { revision: revision + 1, tasks });
+    });
     const painted = () => dots.evaluate(element => {
       const canvas = element as HTMLCanvasElement;
       const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
@@ -106,17 +121,13 @@ for (const theme of ["dark", "light"] as const) {
     await expect.poll(painted).toBeGreaterThan(20);
 
     await dots.evaluate(element => (element as HTMLElement).style.setProperty("visibility", "hidden", "important"));
+    // Each arrival lights the tip. Sample six live frames with a lit tip.
+    // A screenshot that disables animations would force the fill to 100%.
+    const tip = bar.locator(".vx-lattice-progress__tip");
     const results = [];
-    for (const phase of [.35, .45, .5, .55, .6, .65]) {
-      const moved = await bar.evaluate((element, share) => {
-        const sheen = element.getAnimations({ subtree: true }).find(animation => (animation as CSSAnimation).animationName === "vx-progress-sheen");
-        if (!sheen) return false;
-        sheen.pause();
-        sheen.currentTime = Number(sheen.effect!.getComputedTiming().duration) * share;
-        return true;
-      }, phase);
-      expect(moved).toBe(true);
-      results.push({ phase, samples: await sample(page, info.outputPath(`sheen-${theme}-${phase}.png`)) });
+    for (let frame = 0; frame < 6; frame++) {
+      await expect.poll(() => tip.evaluate(element => Number(getComputedStyle(element).opacity))).toBeGreaterThan(0);
+      results.push({ frame, samples: await sample(page, info.outputPath(`merge-${theme}-${frame}.png`)) });
     }
     await writeFile(info.outputPath("contrast.json"), JSON.stringify(results, null, 2));
     expect(Math.min(...results.map(item => worst(item.samples)))).toBeGreaterThanOrEqual(3);
