@@ -188,3 +188,59 @@ fn a_cancelled_request_cannot_publish_a_late_reply_or_write() {
     store.close_window("main");
     assert!(store.lock().is_empty());
 }
+
+#[test]
+fn replay_includes_both_tool_steps_and_the_final_answer_after_a_denial() {
+    let mut first = openai_calls(&[("read", "list_instances", json!({}))]);
+    let mut second = openai_calls(&[(
+        "change",
+        "update_instance_notes",
+        json!({"instanceId":"inst-1","notes":"no"}),
+    )]);
+    let mut final_answer = openai_text("not changed");
+    for (body, secret) in [
+        (&mut first, "private-one"),
+        (&mut second, "private-two"),
+        (&mut final_answer, "private-three"),
+    ] {
+        body["choices"][0]["message"]["reasoning_content"] = json!(secret);
+        body["choices"][0]["message"]["reasoning"] = json!(secret);
+        body["usage"] = json!({"completion_tokens_details":{"reasoning_tokens":12}});
+    }
+    let expected =
+        [&first, &second, &final_answer].map(|body| body["choices"][0]["message"].clone());
+    let mock = MockProvider::openai(vec![first, second, final_answer]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let id = store
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input)).unwrap();
+    let pause = run(begin(&id));
+    assert_eq!(pause.steps.len(), 2);
+    let wire = serde_json::to_value(&pause).unwrap();
+    assert!(!wire.to_string().contains("private-"));
+    let step = wire["steps"][0]["stepId"].as_str().unwrap();
+    assert_eq!(wire["steps"][0]["tokens"], 12);
+    assert!(store.reasoning("other", &id, step).is_err());
+    assert_eq!(
+        store.reasoning("main", &id, step).unwrap().as_deref(),
+        Some("private-one")
+    );
+    let done = run(decision(&id, &pause.handle.unwrap(), &[], &["change"]));
+    assert_eq!(done.steps.len(), 1);
+    assert!(!serde_json::to_string(&done).unwrap().contains("private-"));
+    run(begin(&id));
+    let sent = mock.requests();
+    assert_eq!(sent.len(), 4);
+    assert!(sent[3]["tools"].is_array());
+    for (i, message) in expected.iter().enumerate() {
+        assert_eq!(sent[3]["messages"][2 + 2 * i], *message);
+    }
+    assert_eq!(sent[3]["messages"][5]["tool_call_id"], "change");
+    assert!(!serde_json::to_string(&ctx.state.snapshot().unwrap())
+        .unwrap()
+        .contains("private-"));
+    store.cancel("main", &id).unwrap();
+    assert!(store.reasoning("main", &id, step).is_err());
+}

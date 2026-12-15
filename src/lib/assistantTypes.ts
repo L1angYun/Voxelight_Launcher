@@ -96,7 +96,7 @@ export type AssistantFailureKind =
 export interface AssistantFailure {
   kind: AssistantFailureKind | string;
   status: number | null;
-  /** The provider's own words, without the key; empty when it said nothing. */
+  /** Empty for provider failures. Use kind and status for the explanation. */
   message: string;
 }
 
@@ -191,7 +191,16 @@ export interface AssistantTurnResume extends AssistantAnswerRetry {
   denied: string[];
 }
 
+export interface ReasoningView {
+  stepId: string;
+  kind: "full" | "summary" | "none";
+  hasText: boolean;
+  tokens?: number;
+  durationMs?: number;
+}
+
 export interface AssistantTurnResponse {
+  steps: ReasoningView[];
   reply: string;
   traces: ToolTraceItem[];
   pendingApprovals: PendingToolCall[];

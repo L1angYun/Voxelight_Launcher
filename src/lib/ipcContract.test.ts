@@ -148,6 +148,7 @@ describe("Tauri IPC registration contract", () => {
       "edit_assistant_profile",
       "list_assistant_profiles",
       "assistant_chat",
+      "get_assistant_reasoning",
       "open_assistant_session",
       "resume_assistant_turn",
       "retry_assistant_answer",

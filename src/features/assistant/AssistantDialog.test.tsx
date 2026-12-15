@@ -100,7 +100,7 @@ async function askStarter(index = 0) {
   });
 }
 
-const sessionMeta = { sessionId: "session", turnId: "turn", profileLabel: "Lumen" };
+const sessionMeta = { steps: [], sessionId: "session", turnId: "turn", profileLabel: "Lumen" };
 
 async function askTyped(prompt: string) {
   const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;

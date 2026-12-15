@@ -417,6 +417,7 @@
     "assistant.invalidHandle": "이 승인 또는 재시도는 더 이상 유효하지 않습니다.",
     "assistant.sessionLimit": "대화 한도에 도달했습니다. 이전 대화를 지우세요.",
     "assistant.recapUnavailable": "요약으로 계속할 수 없습니다. 새 대화를 시작하세요.",
+    "assistant.invalidReplay": "서비스의 응답이 불완전하거나 안전하지 않습니다. 새 대화를 시작하세요.",
     "assistant.emptyReply": "모델이 빈 답변을 반환했습니다.",
     "assistant.emptyMessage": "전송하기 전에 메시지를 입력하세요.",
     "instance.deleteDependants": "다음 인스턴스가 이 버전 폴더를 상속하므로 삭제할 수 없습니다: {{instances}}. 해당 인스턴스를 먼저 삭제하거나 이 버전을 유지하세요.",

@@ -1,4 +1,8 @@
 /**
+ * Turn replies include steps in provider order. Fetch plain text only when
+ * expanding a step with hasText. Clear the text on collapse or session end.
+ * getAssistantReasoning(sessionId, stepId) never returns replay material.
+ *
  * listProfiles returns config.profiles and statuses joined by id. Use the
  * selected profile's revision for edits and tests. Replace both lists from
  * the mutation result. Only offer status.allowed and label Auto with
@@ -66,3 +70,6 @@ export const assistantWake = (prompt: string) =>
   command<AssistantTurnResponse>("assistant_wake", { prompt });
 export const cancelAssistantSession = (sessionId: string) =>
   command<void>("cancel_assistant_session", { sessionId });
+
+export const getAssistantReasoning = (sessionId: string, stepId: string) =>
+  command<string | null>("get_assistant_reasoning", { sessionId, stepId });

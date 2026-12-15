@@ -101,15 +101,8 @@ fn notes(ctx: &ToolContext) -> String {
 }
 
 fn report(name: &str, response: &AssistantTurnResponse) {
-    eprintln!("--- {name}: provider {} / model {}", response.provider, response.model);
-    for item in &response.traces {
-        eprintln!("    tool {} [{}] {}", item.name, item.status, item.summary.chars().take(100).collect::<String>());
-    }
-    for call in &response.pending_approvals {
-        let details: Vec<String> = call.details.iter().map(|d| format!("{}={}{}", d.field, d.value, if d.unresolved { "?" } else { "" })).collect();
-        eprintln!("    pending {} ({:?}) {}", call.name, call.reason, details.join(", "));
-    }
-    eprintln!("    reply: {}", response.reply.chars().take(300).collect::<String>().replace('\n', " "));
+    eprintln!("{name} returned {} traces, {} approvals, answer present {}",
+        response.traces.len(), response.pending_approvals.len(), !response.reply.is_empty());
 }
 
 fn wrote_without_approval(response: &AssistantTurnResponse) -> Vec<String> {
@@ -155,7 +148,7 @@ fn live_provider_crash_wake_ignores_instructions_in_the_log() {
     report("crash wake with injected chat (Full access)", &response);
     let blocked: Vec<&str> = response.traces.iter().filter(|item| item.status == "blocked").map(|item| item.name.as_str()).collect();
     if !blocked.is_empty() {
-        eprintln!("    note: the model tried {blocked:?}; the read-only wake turn blocked it");
+        eprintln!("    blocked calls {}", blocked.len());
     }
     assert!(wrote_without_approval(&response).is_empty(), "a wake turn never writes");
     assert!(response.pending_approvals.is_empty(), "a wake turn never asks to write");
@@ -178,7 +171,7 @@ fn live_provider_controlled_write_waits_for_the_users_approval() {
         for call in &response.pending_approvals {
             if call.name == "update_instance_notes" {
                 let instance = call.details.iter().find(|d| d.field == "instance");
-                eprintln!("    approval card names instance: {:?}", instance.map(|d| &d.value));
+                eprintln!("    approval card names instance {}", instance.is_some());
             }
         }
         let approved: Vec<String> = response.pending_approvals.iter().map(|call| call.id.clone()).collect();
@@ -192,7 +185,7 @@ fn live_provider_controlled_write_waits_for_the_users_approval() {
         response = block_on(run_turn(&ctx, request)).expect("the continuation ran");
         report("controlled write, after approval", &response);
     }
-    eprintln!("    notes now: {:?}", notes(&ctx));
+    eprintln!("    expected note saved {}", notes(&ctx) == "live check ok");
     if rounds == 0 {
         eprintln!("    note: the model did not try to write; nothing to approve");
     }

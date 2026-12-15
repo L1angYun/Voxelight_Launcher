@@ -418,6 +418,7 @@
     "assistant.invalidHandle": "This approval or retry is no longer valid.",
     "assistant.sessionLimit": "Lumen reached its conversation limit. Clear an old conversation to continue.",
     "assistant.recapUnavailable": "Continuing with a recap is unavailable. Start a new conversation.",
+    "assistant.invalidReplay": "The service returned an incomplete or unsafe exchange. Start a fresh conversation.",
     "assistant.emptyReply": "The model returned an empty reply.",
     "assistant.emptyMessage": "Enter a message before sending.",
     "instance.deleteDependants": "This version folder cannot be deleted because these instances inherit from it: {{instances}}. Delete those instances first, or keep this one.",

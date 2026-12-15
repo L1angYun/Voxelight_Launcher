@@ -4,6 +4,7 @@ pub(crate) mod approval;
 mod connection;
 pub(crate) mod profiles;
 pub(crate) mod session;
+mod replay;
 pub(crate) mod llm;
 pub(crate) mod mcp;
 pub(crate) mod tools;
@@ -128,9 +129,9 @@ pub(crate) fn validate_base_url(raw: &str) -> Result<reqwest::Url, String> {
     Ok(parsed)
 }
 
-/// The saved key with the origin it was entered for. One record, so a key never
-/// stays behind for an address the user has moved away from.
-#[derive(serde::Deserialize, Serialize)]
+/// Legacy record, read only during migration or explicit recovery.
+#[derive(serde::Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
 struct SavedKey {
     endpoint: String,
     key: String,
@@ -293,6 +294,16 @@ pub fn open_assistant_session(
     let snapshot = profiles::snapshot(&state, &profile_id, revision).map_err(expected)?;
     snapshot.check(&state).map_err(expected)?;
     state.lumen.open(window.label(), snapshot).map_err(expected)
+}
+
+#[tauri::command]
+pub fn get_assistant_reasoning(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<LauncherState>>,
+    session_id: String,
+    step_id: String,
+) -> AppResult<Option<String>> {
+    state.lumen.reasoning(window.label(), &session_id, &step_id).map_err(expected)
 }
 
 #[tauri::command]

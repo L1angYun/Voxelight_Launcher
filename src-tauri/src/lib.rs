@@ -456,6 +456,7 @@ pub fn run() {
             assistant::list_assistant_models,
             assistant::test_assistant_connection,
             assistant::assistant_chat,
+            assistant::get_assistant_reasoning,
             assistant::open_assistant_session,
             assistant::resume_assistant_turn,
             assistant::retry_assistant_answer,

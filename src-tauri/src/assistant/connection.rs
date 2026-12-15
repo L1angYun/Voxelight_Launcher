@@ -17,13 +17,13 @@ use std::time::{Duration, Instant};
 
 impl AssistantFailure {
     pub(super) fn provider(status: Option<u16>, message: String) -> Self {
-        Self { kind: llm::classify_failure(status, &message).into(), status, message }
+        Self { kind: llm::classify_failure(status, &message).into(), status, message: String::new() }
     }
 
     pub(super) fn chat_error(&self) -> String {
         match self.status {
-            Some(status) => format!("{ASSISTANT_PROVIDER_ERROR}: HTTP {status} — {}", self.message),
-            None => format!("{ASSISTANT_PROVIDER_ERROR}: {}", self.message),
+            Some(status) => format!("{ASSISTANT_PROVIDER_ERROR}: HTTP {status} — category={}", self.kind),
+            None => format!("{ASSISTANT_PROVIDER_ERROR}: category={}", self.kind),
         }
     }
 }
@@ -179,7 +179,7 @@ pub(super) async fn test_connection(
         tier: ToolTier::ReadOnly,
         input_schema: json!({"type": "object", "properties": {}}),
     }];
-    let request = llm::chat_request(&client, provider, &url, &report.model, &messages, &tools);
+    let request = llm::chat_request(&client, provider, &url, &report.model, &messages, &tools, None);
     let start = Instant::now();
     let result = llm::send_json(request, provider, key.as_deref()).await;
     snapshot.check(state).map_err(expected)?;

@@ -315,7 +315,7 @@ fn list_denials_stop_before_chat_and_hide_the_key() {
         assert_eq!(error.code, "assistant.providerError");
         assert_eq!(error.params["kind"], kind);
         assert_eq!(error.params["status"], status);
-        assert!(error.detail.unwrap().starts_with("Refused "));
+        assert!(error.detail.is_none());
         let report = block_on(test_connection(&ctx.state, "openai", &server.origin, "demo")).unwrap();
         assert_hidden(&report);
         assert!(!report.ok && !report.tools && report.listed.is_none() && report.latency_ms.is_none());
@@ -430,7 +430,7 @@ fn connection_checks_classify_chat_failures_and_hide_the_key() {
         assert_eq!(failure.status, Some(status));
         assert!(failure.message.chars().count() <= 240);
         if kind == "model" {
-            assert_eq!(failure.message, "Model Not Exist");
+            assert!(failure.message.is_empty());
         }
     }
 }
@@ -491,20 +491,23 @@ fn chat_errors_extract_the_provider_message_and_mask_the_key() {
     save_key(&ctx.state.data_dir, "openai", &server.origin, KEY).unwrap();
     let error = block_on(run_turn(&ctx, user_turn("Hello"))).unwrap_err();
     assert_hidden(&error);
-    assert!(error.starts_with("AI 服务请求失败: HTTP 400 — Model Not Exist (request_id: "));
+    assert!(!error.contains("request_id"));
     assert!(!error.contains("invalid_request_error"));
     let mapped = crate::errors::expected(error);
     assert_hidden(&mapped);
     assert_eq!(mapped.params["kind"], "model");
     assert_eq!(mapped.params["status"], 400);
-    assert!(mapped.detail.unwrap().starts_with("Model Not Exist"));
+    assert!(mapped.detail.is_none());
 }
 
 #[test]
 fn successful_chat_masks_an_echoed_key_without_shortening_the_reply() {
     let text = "Hello ".repeat(80);
-    let mut body = json!({"choices":[{"message":{"content":format!("{text}{KEY}")}}]});
-    mask_chat_key(&mut body, KEY);
+    let body = json!({"choices":[{"message":{"content":format!("{text}{KEY}")}}]});
+    let (_root,ctx)=fixture("openai",9,"readOnly");
+    let snapshot=crate::assistant::profiles::default_snapshot(&ctx.state).unwrap();
+    let envelope=crate::assistant::replay::capture(&snapshot.profile,&body,Some(KEY)).unwrap();
+    let body=envelope.body();
     assert_hidden(&body);
     assert!(parse_openai_response(&body).unwrap().text.starts_with(&text));
 }
@@ -523,4 +526,16 @@ fn a_plain_answer_to_the_probe_never_dispatches_a_launcher_action() {
     assert_eq!(body["tools"].as_array().unwrap().len(), 1);
     assert_eq!(body["tools"][0]["function"]["name"], "connection_check");
     server.assert_no_requests();
+}
+
+#[test]
+fn error_envelopes_never_publish_private_material() {
+    for status in [200,400,422,500] {
+        let secret = "private-reasoning-sentinel";
+        let server=Provider::start(vec![Json(200,json!([])),Json(status,json!({"error":{"message":secret}}))]);
+        let (_root,ctx)=fixture("openai",server.port,"readOnly");
+        let report=block_on(test_connection(&ctx.state,"openai",&server.origin,"model")).unwrap();
+        assert!(!report.ok);
+        assert!(!serde_json::to_string(&report).unwrap().contains(secret));
+    }
 }

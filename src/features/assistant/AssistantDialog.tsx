@@ -20,6 +20,7 @@ import { ICON } from "../../design/icons";
 import type {
   ApprovalDetailField,
   AssistantStatus,
+  ReasoningView,
   AssistantAnswerRetry,
   AssistantTurnResume,
   AssistantTurnResponse,
@@ -34,6 +35,8 @@ import "./assistant.css";
 interface TranscriptEntry extends ChatMessage {
   id: string;
   traces?: ToolTraceItem[];
+  steps?: ReasoningView[];
+  sessionId?: string;
   /** The model stopped at its length limit; what it wrote is shown with this note. */
   cutOff?: LauncherError;
 }
@@ -369,6 +372,8 @@ export function AssistantDialog({
           role: "assistant",
           content: assistantText,
           traces: response.traces,
+          sessionId: response.sessionId,
+          steps: response.steps,
           cutOff,
         },
       ]);

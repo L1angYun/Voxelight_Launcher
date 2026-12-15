@@ -62,6 +62,7 @@ pub struct Reply {
     profile_label: String,
     reply: String,
     traces: Vec<llm::ToolTraceItem>,
+    steps: Vec<super::replay::ReasoningView>,
     pending_approvals: Vec<llm::PendingToolCall>,
     handle: Option<String>,
     model: String,
@@ -106,6 +107,8 @@ fn token() -> String {
 pub(super) struct Conversation {
     pub snapshot: profiles::Snapshot,
     pub history: Vec<Value>,
+    pub steps: Vec<super::replay::ReasoningRecord>,
+    pub upstream: Option<String>,
     pub signal: Arc<Signal>,
     pub deadline: Instant,
     pub permission: PermissionTier,
@@ -119,6 +122,8 @@ impl Conversation {
         Self {
             snapshot,
             history: vec![],
+            steps: Vec::new(),
+            upstream: None,
             signal: Arc::default(),
             deadline: Instant::now() + llm::TURN_TIMEOUT,
             permission: PermissionTier::FullAccess,
@@ -187,7 +192,12 @@ impl Conversation {
     }
 
     pub fn fits(&self, messages: &[Value], reserve: usize) -> bool {
-        serde_json::to_vec(messages).is_ok_and(|v| v.len().saturating_add(reserve) <= SLOT_BYTES)
+        serde_json::to_vec(messages).is_ok_and(|v| {
+            v.len()
+                .saturating_add(reserve)
+                .saturating_add(self.steps.iter().map(|r| r.bytes()).sum::<usize>())
+                <= SLOT_BYTES
+        })
     }
 }
 
@@ -227,6 +237,22 @@ impl Sessions {
                 .and_then(|c| c.get(&s.profile).ok())
                 .is_some_and(|p| p.revision == s.revision)
         });
+    }
+
+    pub fn reasoning(&self, owner: &str, id: &str, step: &str) -> Result<Option<String>, String> {
+        self.expire(Instant::now());
+        let slots = self.lock();
+        let (turn, _) = slots
+            .get(id)
+            .filter(|s| s.owner == owner)
+            .and_then(|s| s.data.as_ref())
+            .ok_or(INVALID)?;
+        let record = turn
+            .steps
+            .iter()
+            .find(|r| r.step_id() == step)
+            .ok_or(INVALID)?;
+        Ok(record.text().map(str::to_owned))
     }
 
     pub fn close_window(&self, owner: &str) {
@@ -293,6 +319,7 @@ impl Sessions {
 
         let mut ctx = ctx.clone();
         ctx.turn = Some(turn.signal.clone());
+        let first_step = turn.steps.len();
         let result = llm::run_in_session(&ctx, request, &mut turn, &registry).await;
         let current = turn.snapshot.check(&ctx.state);
         let mut slots = self.lock();
@@ -324,6 +351,7 @@ impl Sessions {
             profile_label: turn.snapshot.profile.name.clone(),
             reply: answer.reply,
             traces: answer.traces,
+            steps: turn.steps[first_step..].iter().map(|r| r.view()).collect(),
             pending_approvals: answer.pending_approvals,
             handle: turn.pending.as_ref().map(|(h, _)| h.clone()),
             model: answer.model,

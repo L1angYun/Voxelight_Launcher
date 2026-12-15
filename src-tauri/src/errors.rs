@@ -197,6 +197,11 @@ fn assistant_provider_error(detail: &str) -> AppError {
         Some((status, message)) => (Some(status), message),
         None => (None, detail),
     };
+    if let Some(category) = message.strip_prefix("category=") {
+        let mut error = AppError::new("assistant.providerError").with_param("kind", category);
+        if let Some(status) = status { error = error.with_param("status", status); }
+        return error;
+    }
     let mut error = AppError::new("assistant.providerError")
         .with_param("kind", crate::assistant::llm::classify_failure(status, message))
         .with_detail(message);
@@ -242,6 +247,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | crate::content::SCREENSHOT_TOO_LARGE
             | crate::assistant::ASSISTANT_REPLY_TRUNCATED
             | crate::assistant::ASSISTANT_EMPTY_REPLY
+            | "assistant.invalidReplay"
             | "assistant.invalidSession"
             | "assistant.invalidHandle"
             | "assistant.sessionLimit"

@@ -417,6 +417,7 @@
     "assistant.invalidHandle": "この承認または再試行は無効です。",
     "assistant.sessionLimit": "会話の上限に達しました。古い会話を消去してください。",
     "assistant.recapUnavailable": "要約からの続行は利用できません。新しい会話を開始してください。",
+    "assistant.invalidReplay": "サービスの応答が不完全か、安全ではありません。新しい会話を開始してください。",
     "assistant.emptyReply": "モデルからの回答が空でした。",
     "assistant.emptyMessage": "送信する前にメッセージを入力してください。",
     "instance.deleteDependants": "次のインスタンスがこのバージョンフォルダーを継承しているため削除できません：{{instances}}。先にこれらのインスタンスを削除するか、このバージョンを残してください。",
