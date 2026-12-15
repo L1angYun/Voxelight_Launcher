@@ -255,6 +255,7 @@
     "proxy.tlsInheritance": "Java solo puede heredar un proxy HTTP. Usa un proxy http:// o elige «Seguir al sistema» o «Desactivado».",
     "proxy.authentication": "El proxy requiere credenciales válidas. Guárdalas e inténtalo de nuevo.",
     "proxy.connection": "No se pudo conectar mediante este proxy. Comprueba el host y el puerto.",
+    "proxy.testUnavailable": "El servidor de descargas ha pedido que esperemos. Vuelve a probar el proxy más tarde.",
     "proxy.tls": "Falló la verificación TLS. Comprueba que el protocolo y los certificados del proxy sean correctos.",
     "proxy.timeout": "Se agotó el tiempo de espera de la conexión con el proxy.",
     "proxy.saveEndpointFirst": "Guarda la dirección del proxy antes de cambiar las credenciales.",

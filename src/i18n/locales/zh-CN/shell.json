@@ -253,6 +253,7 @@
     "proxy.tlsInheritance": "Java 只能继承 HTTP 代理。请改用 http:// 代理，或选择“跟随系统”或“关闭”。",
     "proxy.authentication": "代理要求有效的凭据。请保存代理凭据后重试。",
     "proxy.connection": "无法通过此代理连接。请检查代理主机和端口。",
+    "proxy.testUnavailable": "下载服务器要求暂时停止请求，请稍后再测试代理。",
     "proxy.tls": "TLS 验证失败。请检查代理协议和证书。",
     "proxy.timeout": "代理连接超时。",
     "proxy.saveEndpointFirst": "请先保存代理地址，再修改凭据。",

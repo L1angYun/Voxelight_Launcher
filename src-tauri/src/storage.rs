@@ -667,17 +667,11 @@ impl LauncherState {
             .user_agent(concat!("VoxelightLauncher/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(20))
             .timeout(std::time::Duration::from_secs(180))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= 5 {
-                    attempt.error("too many redirects")
-                } else if attempt.previous().first().is_some_and(|original| {
-                    trusted_client_redirect(attempt.url().as_str(), original.as_str()).is_ok()
-                }) {
-                    attempt.follow()
-                } else {
-                    attempt.error("untrusted download redirect")
-                }
-            }));
+            .redirect(crate::request_pacing::redirect_policy(
+                |next, first| trusted_client_redirect(next, first).is_ok(),
+                "too many redirects",
+                "untrusted download redirect",
+            ));
         let client = crate::network::for_config_builder(&data_dir, &data.config, builder)
             .and_then(|builder| builder.build().map_err(|_| "proxy.connection".into()));
         let mirror_client = crate::minecraft::mirror_download_client(&data_dir, &data.config);
@@ -1137,6 +1131,8 @@ pub(crate) fn left_behind(list: impl Fn() -> Vec<String>) -> Vec<String> {
 pub(crate) fn test_client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()
+        // Fixtures use local URLs outside the release clients' allowlists.
+        .redirect(crate::request_pacing::redirect_policy(|_, _| true, "too many redirects", "untrusted redirect"))
         .build()
         .expect("test HTTP client without proxy")
 }

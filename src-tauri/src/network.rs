@@ -14,6 +14,7 @@ pub(crate) enum Error {
     TlsInheritance,
     Authentication,
     Connection,
+    TestUnavailable,
     Tls,
     Timeout,
 }
@@ -37,6 +38,7 @@ impl Error {
             Self::TlsInheritance,
             Self::Authentication,
             Self::Connection,
+            Self::TestUnavailable,
             Self::Tls,
             Self::Timeout,
         ]
@@ -56,6 +58,7 @@ impl Error {
             Self::TlsInheritance => "proxy.tlsInheritance",
             Self::Authentication => "proxy.authentication",
             Self::Connection => "proxy.connection",
+            Self::TestUnavailable => "proxy.testUnavailable",
             Self::Tls => "proxy.tls",
             Self::Timeout => "proxy.timeout",
         }

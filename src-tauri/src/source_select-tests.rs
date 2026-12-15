@@ -263,6 +263,38 @@ fn a_probe_keeps_a_servers_wait_and_never_probes_a_server_that_asked_to_wait() {
 }
 
 #[test]
+fn a_manifest_redirect_respects_the_destination_cooldown() {
+    use crate::parts::range_server::{RangeServer, Scripted};
+    use crate::request_pacing::{cooldown, HttpFailure};
+    let official = RangeServer::new(vec![Scripted::ok(MANIFEST_BODY.as_bytes(), "test")]);
+    let origin = format!("http://{}", official.address);
+    HttpFailure { status: 429, retry_after: Some(Duration::from_secs(60)) }.record(&origin, Duration::ZERO);
+    let mirror = RangeServer::new(vec![Scripted::status(302).with_headers(vec![("Location", format!("{origin}/official"))])]);
+    let client = crate::storage::test_client();
+    let url = reqwest::Url::parse(&format!("http://{}/mirror", mirror.address)).unwrap();
+    let result = run(probe_manifest(&client, url, PROBE_TIMEOUT));
+    assert_eq!(mirror.count(), 1);
+    assert_eq!(official.count(), 0, "the redirect destination asked us to wait");
+    assert!(result.is_err() && cooldown(&origin).is_some());
+}
+
+#[test]
+fn a_manifest_redirect_records_the_responding_servers_wait() {
+    use crate::parts::range_server::{RangeServer, Scripted};
+    use crate::request_pacing::cooldown;
+    let official = RangeServer::new(vec![Scripted::status(429).with_headers(vec![("Retry-After", "60".into())])]);
+    let origin = format!("http://{}", official.address);
+    let mirror = RangeServer::new(vec![Scripted::status(302).with_headers(vec![("Location", format!("{origin}/official"))])]);
+    let mirror_origin = format!("http://{}", mirror.address);
+    let client = crate::storage::test_client();
+    let url = reqwest::Url::parse(&format!("{mirror_origin}/mirror")).unwrap();
+    assert!(run(probe_manifest(&client, url, PROBE_TIMEOUT)).is_err());
+    assert_eq!(official.count(), 1);
+    assert!(cooldown(&origin).and_then(|h| h.retry_after).is_some_and(|t| t > Duration::from_secs(50)));
+    assert!(cooldown(&mirror_origin).is_none());
+}
+
+#[test]
 fn a_probe_requires_a_valid_manifest_even_for_a_json_response() {
     for body in [r#"{"error":"sign in"}"#, "{truncated", r#"{"latest":{},"versions":[]}"#] {
         let server = ProbeServer::new(Route::Body(body), Route::Status(200));
@@ -284,6 +316,19 @@ fn the_proxy_probe_rejects_an_unlabelled_login_page_and_preserves_auth_errors() 
     assert!(matches!(probe("official"), Err(Error::Connection)));
     assert!(matches!(probe("mirror"), Err(Error::Authentication)));
     assert_eq!(server.requests(), ["GET /mirror HTTP/1.1", "GET /official HTTP/1.1"]);
+}
+
+#[test]
+fn a_server_cooldown_does_not_report_a_broken_proxy() {
+    let server = ProbeServer::new(Route::Wait(429, 60), Route::Status(200));
+    let client = crate::storage::test_client();
+    let url = reqwest::Url::parse(&format!("http://127.0.0.1:{}/official", server.port)).unwrap();
+    let first = run(probe_manifest(&client, url.clone(), PROBE_TIMEOUT)).unwrap_err();
+    let skipped = run(probe_manifest(&client, url, PROBE_TIMEOUT)).unwrap_err();
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(skipped.code(), "proxy.testUnavailable");
+    assert_eq!(first, skipped);
+    assert!(crate::network::Error::is_code(skipped.code()));
 }
 
 #[test]

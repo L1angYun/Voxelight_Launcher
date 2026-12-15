@@ -490,7 +490,8 @@ async fn fetch_bytes_once_with_origin(
         .await
         .map_err(|e| format!("元数据请求失败：{e}"))?;
     if matches!(response.status().as_u16(), 429 | 503) {
-        crate::request_pacing::HttpFailure::from_response(&response).record(&origin, Duration::from_millis(500));
+        crate::request_pacing::HttpFailure::from_response(&response)
+            .record(&crate::parts::origin(response.url()), Duration::from_millis(500));
     }
     let response = response.error_for_status()
         .map_err(|e| format!("下载服务返回错误：{e}"))?;

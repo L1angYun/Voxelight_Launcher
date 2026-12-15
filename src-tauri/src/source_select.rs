@@ -82,7 +82,7 @@ pub(crate) async fn probe_manifest(
     use crate::network::Error;
     let origin = crate::parts::origin(&request);
     if crate::request_pacing::cooldown(&origin).is_some() {
-        return Err(Error::Connection);
+        return Err(Error::TestUnavailable);
     }
     let started = Instant::now();
     let response = client.get(request).timeout(timeout).send().await.map_err(|error| crate::network::classify(&error))?;
@@ -91,8 +91,9 @@ pub(crate) async fn probe_manifest(
         return Err(Error::Authentication);
     }
     if !response.status().is_success() {
-        crate::request_pacing::HttpFailure::from_response(&response).record(&origin, Duration::from_millis(500));
-        return Err(Error::Connection);
+        let failure = crate::request_pacing::HttpFailure::from_response(&response);
+        failure.record(&crate::parts::origin(response.url()), Duration::from_millis(500));
+        return Err(if failure.limited() { Error::TestUnavailable } else { Error::Connection });
     }
     if html_answer(response.headers()) || !crate::minecraft::valid_manifest_response(response).await {
         return Err(Error::Connection);
