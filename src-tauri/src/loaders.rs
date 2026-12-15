@@ -542,12 +542,20 @@ fn set_library_artifact(library: &mut Value, artifact: Value) -> Result<(), Stri
     Ok(())
 }
 
+fn applicable_library_count(profile: &Value) -> usize {
+    profile["libraries"].as_array().map_or(0, |libraries| {
+        libraries.iter().filter(|library| minecraft::rules_allow(library.get("rules"))).count()
+    })
+}
+
 /// Keep sidecar checksums in new profiles so offline launches can verify the libraries.
 async fn prepare_profile(
     state: &LauncherState,
     profile: &mut Value,
     libraries: &Path,
     existing_libraries: Option<&Path>,
+    mut done: usize,
+    total: usize,
     progress: &LibraryProgress<'_>,
 ) -> Result<Vec<Download>, String> {
     let mut verified = Vec::new();
@@ -558,9 +566,8 @@ async fn prepare_profile(
     let values = profile.get_mut("libraries")
         .and_then(Value::as_array_mut)
         .ok_or("加载器配置缺少依赖库数组")?;
-    let total = values.len();
     let source = crate::source_select::effective_download_source(state, &state.snapshot()?.config.download_source).await?;
-    for (index, library) in values.iter_mut().enumerate() {
+    for library in values {
         state.control.checkpoint().await?;
         if !minecraft::rules_allow(library.get("rules")) {
             continue;
@@ -593,7 +600,8 @@ async fn prepare_profile(
             }
             verified.push(download);
         }
-        progress(&id, index + 1, total);
+        done += 1;
+        progress(&id, done, total);
     }
     Ok(verified)
 }
@@ -714,11 +722,14 @@ async fn prepare_loader_profiles(
 ) -> Result<Vec<Download>, String> {
     let libraries = safe_join(stage.unwrap_or(root), "libraries")?;
     let existing = existing_loader_profile(root, profile)?;
-    let mut verified = prepare_profile(state, profile, &libraries, None, progress).await?;
+    // Both profiles report to the same loader-libraries stage.
+    let first = applicable_library_count(profile);
+    let total = first + existing.as_ref().map_or(0, applicable_library_count);
+    let mut verified = prepare_profile(state, profile, &libraries, None, 0, total, progress).await?;
     if let Some(mut existing) = existing {
         let live = safe_join(root, "libraries")?;
         verified.extend(prepare_profile(
-            state, &mut existing, &libraries, stage.map(|_| live.as_path()), progress,
+            state, &mut existing, &libraries, stage.map(|_| live.as_path()), first, total, progress,
         ).await?);
     }
     Ok(verified)
@@ -1836,7 +1847,8 @@ async fn finish_optifine_install(
         launchwrapper_jar.as_deref(),
     )?;
     validate_profile(&profile, &info.mc_version)?;
-    let verified = prepare_profile(state, &mut profile, &stage_libraries, None, progress).await?;
+    let total = applicable_library_count(&profile);
+    let verified = prepare_profile(state, &mut profile, &stage_libraries, None, 0, total, progress).await?;
     commit_staged_libraries(state, stage, root, &profile, verified, &[]).await
 }
 
@@ -2972,6 +2984,43 @@ mod tests {
                 drop(state);
                 fs::remove_dir_all(root).unwrap();
             }
+        });
+    }
+
+    #[test]
+    fn library_progress_runs_once_across_both_profiles_and_counts_only_this_platform() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let root = test_root("library-progress");
+            let state = loader_state(&root, crate::storage::test_client());
+            let game = root.join("game");
+            let libraries = game.join("libraries");
+            fs::create_dir_all(&libraries).unwrap();
+            fs::write(libraries.join("loader.jar"), b"loader").unwrap();
+            fs::write(libraries.join("extra.jar"), b"custom").unwrap();
+            let common = local_library("net.fabricmc:fabric-loader:0.16.9", "loader.jar", b"loader");
+            let mut elsewhere = local_library("group:elsewhere:1", "elsewhere.jar", b"elsewhere");
+            elsewhere["rules"] = json!([{"action":"allow","os":{"name":"osx"}}]);
+            let mut fresh = json!({
+                "id":"custom","inheritsFrom":"1.20.1","mainClass":"group.Main",
+                "libraries":[common, elsewhere],
+                "launcherMetadata":{"loader":"fabric","loaderVersion":"0.16.9"}
+            });
+            let custom = json!({
+                "id":"custom","inheritsFrom":"1.20.1","mainClass":"group.Main",
+                "libraries":[common, local_library("group:extra:1", "extra.jar", b"custom"), elsewhere],
+            });
+            let path = game.join("versions/custom/custom.json");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, serde_json::to_vec(&custom).unwrap()).unwrap();
+            let reports = std::sync::Mutex::new(Vec::new());
+            let record = |id: &str, done: usize, total: usize| reports.lock().unwrap().push((id.to_owned(), done, total));
+            prepare_loader_profiles(&state, &game, None, &mut fresh, &record).await.unwrap();
+            let reports = reports.into_inner().unwrap();
+            // One profile's single library, then the retained profile's two.
+            let expected: Vec<_> = (1..=3).map(|done| ("custom".to_owned(), done, 3)).collect();
+            assert_eq!(reports, expected);
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
         });
     }
 
