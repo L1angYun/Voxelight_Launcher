@@ -493,6 +493,18 @@ pub(crate) fn check_parked_bundle(parked: &Path, name: &str, replacement: &Path)
     Ok(())
 }
 
+/// Never leaves two enabled copies of one mod. A JAR
+/// whose mod ID cannot be read keeps the previous behaviour.
+pub(crate) fn refuse_duplicate_mod(downloaded: &Path, directory: &Path, target: &Path) -> Result<(), String> {
+    let ids = declared_mod_ids(downloaded);
+    for (name, existing) in overlapping_jars(directory, &ids, target) {
+        if let Some(shared) = existing.intersection(&ids).next() {
+            return Err(format!("{}{name} ({shared})", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+        }
+    }
+    Ok(())
+}
+
 /// Return the whole declaration of each enabled JAR sharing at least one ID.
 pub(crate) fn overlapping_jars(
     directory: &Path, ids: &BTreeSet<String>, skip: &Path,

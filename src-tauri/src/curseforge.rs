@@ -2043,18 +2043,7 @@ fn set_aside_duplicate_mods(
     Ok(())
 }
 
-/// Never leaves two enabled copies of one mod. A JAR
-/// whose mod ID cannot be read keeps the previous behaviour.
-fn refuse_duplicate_mod(downloaded: &Path, directory: &Path, target: &Path) -> Result<(), String> {
-    let ids = crate::mod_metadata::declared_mod_ids(downloaded);
-    for (name, existing) in crate::mod_metadata::overlapping_jars(directory, &ids, target) {
-        if let Some(shared) = existing.intersection(&ids).next() {
-            return Err(format!("{}{name} ({shared})", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
-        }
-    }
-    Ok(())
-}
-
+use crate::mod_metadata::refuse_duplicate_mod;
 use crate::resource_targets::{ManualDownload, ManualReason, ResourceTargetPlan, TargetCandidate, VersionLite};
 
 async fn fetch_pinned_file(

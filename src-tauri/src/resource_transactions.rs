@@ -625,10 +625,14 @@ where
             }
             if kind == ResourceKind::Mod && source == InstallSource::Modrinth {
                 for entry in entries {
+                    let target = safe_join(&next, &entry.destination)?;
+                    if super::resource_file_name(&entry.destination).1 {
+                        crate::mod_metadata::refuse_duplicate_mod(&target, &next, &target)?;
+                    }
                     for (name, _) in &entry.remove {
                         if super::resource_file_name(name).1 {
                             crate::mod_metadata::check_parked_bundle(
-                                &safe_join(&removed, name)?, name, &safe_join(&next, &entry.destination)?,
+                                &safe_join(&removed, name)?, name, &target,
                             )?;
                         }
                     }
@@ -2151,6 +2155,50 @@ mod tests {
         drop(state);
         cleanup(&root);
         assert!(plan.err().unwrap().starts_with(crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+    }
+
+    #[test]
+    fn follow_c34_modrinth_refuses_unplanned_duplicates_in_the_remaining_stage() {
+        use std::io::Write;
+        for known in [false, true] {
+            let holder = crate::instances::StagingDirectory::create(root()).unwrap();
+            let directory = holder.path().join("mods");
+            fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("bundle.jar");
+            let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+            zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"[[mods]]\nmodId='alpha'\n[[mods]]\nmodId='beta'\n").unwrap();
+            drop(zip.finish().unwrap());
+            let local = LocalEntry {
+                file_name: "bundle.jar".into(), hash: file_sha512(&path).unwrap(), enabled: true,
+                version: known.then(|| chain_version("bundle", None)),
+            };
+            let node = Node { version: chain_version("beta", None), enabled: true };
+            let plan = actions(vec![node], &[local]).unwrap().pop().unwrap();
+            assert!(plan.remove.is_empty() && plan.keep.is_none());
+            let state = Arc::new(LauncherState::test_fixture(
+                holder.path().join("data"), Persisted::default(), crate::storage::test_client(),
+            ));
+            let entries = vec![InstallEntry {
+                source: (), destination: plan.destination, verify: |_, path| Ok(path.is_file()),
+                keep: plan.keep, remove: plan.remove,
+            }];
+            let result = tauri::async_runtime::block_on(install_entries(
+                &state, &directory, "Fixture", InstallSource::Modrinth, "beta.jar".into(),
+                vec![], entries, ResourceKind::Mod, None, None,
+                |_, next, _| async move {
+                    let path = next.join("beta.jar");
+                    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+                    zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+                    zip.write_all(br#"{"id":"beta"}"#).unwrap();
+                    drop(zip.finish().unwrap());
+                    Ok(StagedFile { path, written: true })
+                },
+            ));
+            let error = result.err().expect("a second enabled beta must be refused");
+            assert!(error.contains("bundle.jar") && error.contains("beta"));
+            assert!(path.is_file() && !directory.join("beta.jar").exists());
+        }
     }
 
     #[test]
