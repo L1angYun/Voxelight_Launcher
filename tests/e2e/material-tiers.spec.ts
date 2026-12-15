@@ -118,10 +118,10 @@ async function materialMatrix(page: Page) {
     // translucent, and §5.3.2 requires the material guard to accept them. Every
     // other translucent content fill must still sit on an opaque surface. The
     // layered inner material (INNER_MATERIAL) adds two of the same family: the
-    // inner layer a list or box takes from the glass, and the raised chip of
-    // the chosen item in it.
+    // inner layer a list or box takes from the glass, the well layer a reading
+    // area takes, and the raised chip of the chosen item in it.
     const translucentControlTokens = ["--surface-control", "--surface-control-hover", "--fill-hover", "--fill-selected", "--fill-pressed", "--accent-soft",
-      "--layer-inner", "--chip-raised"].map(resolveToken);
+      "--layer-inner", "--layer-well", "--chip-raised"].map(resolveToken);
     const isTranslucentControlFill = (color: number[]) => translucentControlTokens.some(token => token.rgba.every((channel, index) => channel === color[index]));
     for (const element of document.querySelectorAll<HTMLElement>("*")) {
       const bounds = element.getBoundingClientRect();

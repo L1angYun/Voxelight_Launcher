@@ -76,6 +76,10 @@
   /* Layered inner material: a track that takes the tint of the surface under
      it, and a selected item lifted as a lit chip (INNER_MATERIAL). */
   --layer-inner: rgb(237 233 224 / .05);
+  /* A well (a reading area set into a surface) is a smoky layer of the world
+     ink over that surface: on glass the frost still shows, calmer, and
+     secondary text keeps 4.5:1 over the brightest frost. */
+  --layer-well: rgb(7 8 11 / .2);
   --edge-layer-inner: inset 0 1px 0 rgb(237 233 224 / .06);
   --chip-raised: rgb(237 233 224 / .12);
   --edge-chip-raised: inset 0 1px 0 rgb(237 233 224 / .1), 0 1px 3px rgb(0 0 0 / .35);
@@ -345,6 +349,7 @@
   --fill-selected: rgb(32 35 40 / .08);
   --fill-pressed: rgb(32 35 40 / .12);
   --layer-inner: rgb(255 255 255 / .38);
+  --layer-well: rgb(255 255 255 / .38);
   --edge-layer-inner: inset 0 1px 0 rgb(255 255 255 / .7);
   --chip-raised: rgb(255 255 255 / .86);
   --edge-chip-raised: inset 0 1px 0 rgb(255 255 255 / .95), 0 1px 3px rgb(50 45 36 / .14), 0 0 0 1px rgb(50 45 36 / .05);

@@ -24,6 +24,14 @@
   padding: var(--inset-card);
 }
 
+/* On the layered inner material a well is a layer of the surface it sits
+   in (on a glass sheet, over its frost), ringed by its rule and lit along its
+   top edge, instead of an opaque plate. */
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-well {
+  background: var(--layer-well);
+  box-shadow: inset 0 0 0 1px var(--border-subtle), var(--edge-layer-inner);
+}
+
 .vx-card {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);

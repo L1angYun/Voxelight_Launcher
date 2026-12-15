@@ -184,6 +184,13 @@ describe("shared field states", () => {
     expect(controls(".vx-mono")).toEqual({});
   });
 
+  it("keeps the sunken well for the solid material and lays a well layer over the glass on the layered one", () => {
+    expect(roles(".vx-well")).toMatchObject({ background: "var(--surface-sunken)", "box-shadow": "var(--edge-shade)" });
+    const layered = roles(':root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-well');
+    expect(layered.background).toBe("var(--layer-well)");
+    expect(layered["box-shadow"]).toBe("inset 0 0 0 1px var(--border-subtle), var(--edge-layer-inner)");
+  });
+
   it("wraps dialog copy with pretty", () => {
     expect(roles(".vx-dialog__header p")).toEqual({ "text-wrap": "pretty" });
     expect(roles(".vx-dialog__body p")).toEqual({ "text-wrap": "pretty" });

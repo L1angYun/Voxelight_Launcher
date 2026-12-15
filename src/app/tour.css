@@ -266,7 +266,7 @@ button.vx-setup-progress__target { cursor: pointer; }
   box-shadow: var(--edge-shade);
 }
 :root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-oobe__panel {
-  background: var(--layer-inner);
+  background: var(--layer-well);
   box-shadow: inset 0 0 0 1px var(--border-subtle), var(--edge-layer-inner);
 }
 
