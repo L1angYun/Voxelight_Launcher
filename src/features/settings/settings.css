@@ -679,6 +679,85 @@
   color: var(--text-tertiary);
 }
 
+/* Lumen's profiles: one calm list of the services it can use. The meta line
+   separates host, model and thinking with a thin rule rather than a glyph. */
+.vx-lumen-profiles__list {
+  max-inline-size: 640px;
+  gap: var(--space-2);
+}
+
+.vx-lumen-profiles__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-lumen-profiles__meta > span {
+  overflow-wrap: anywhere;
+}
+
+.vx-lumen-profiles__meta > span + span::before {
+  content: "";
+  display: inline-block;
+  inline-size: 1px;
+  block-size: 0.8em;
+  margin-inline-end: var(--space-2);
+  background: var(--border-strong);
+  vertical-align: -0.05em;
+}
+
+.vx-lumen-profiles__actions {
+  flex-wrap: wrap;
+}
+
+.vx-lumen-profile-name__field {
+  display: grid;
+  gap: var(--space-1);
+  font: var(--type-label);
+}
+
+.vx-assistant-thinking {
+  max-inline-size: var(--field-width-md);
+}
+
+/* The test's separate results, one short line each under the verdict. */
+.vx-assistant-checks-wrap {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+
+.vx-assistant-checks {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vx-assistant-checks li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-assistant-checks__auto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--type-meta);
+}
+
 /* One row at 1050: the icon stays beside a two-line sentence and the Library
    button stays on the line; only the sentence takes the available width. */
 .vx-settings-folder-line {

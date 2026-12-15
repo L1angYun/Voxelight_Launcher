@@ -366,7 +366,12 @@
     "mcpStopped": "本機 MCP 服務已停止。",
     "mcpTokenRotated": "MCP 存取權杖已輪替，請更新已連線用戶端中的權杖。",
     "mcpConfigCopied": "MCP 用戶端設定 JSON 已複製至剪貼簿。",
-    "launcherImported": "已從其他啟動器匯入實例。"
+    "launcherImported": "已從其他啟動器匯入實例。",
+    "assistantProfileSelected": "Lumen 現在使用「{{name}}」。",
+    "assistantProfileCreated": "已建立「{{name}}」。",
+    "assistantProfileRenamed": "已重新命名為「{{name}}」。",
+    "assistantProfileDeleted": "已刪除「{{name}}」。",
+    "assistantThinkingSaved": "思考強度已設為{{effort}}。"
   },
   "assistant": {
     "description": "設定好 Lumen 後即可對話。你也可以透過僅限本機存取的 MCP 服務開放啟動器工具。",
@@ -468,7 +473,77 @@
     "billingUsage": "按量計費",
     "billingPlanHint": "{{plan}} 使用專用 API 網址，呼叫時會扣除方案額度。如果服務商另行提供方案專用金鑰，請使用方案頁面上的金鑰。",
     "billingUsageHint": "使用此網址時依實際用量計費，不會扣除方案額度。",
-    "vendorWithPlan": "{{host}}，另有 {{plan}}"
+    "vendorWithPlan": "{{host}}，另有 {{plan}}",
+    "profiles": {
+      "title": "模型設定檔",
+      "description": "每個設定檔都有各自的服務、模型、思考強度和 API Key。Lumen 使用選取的設定檔，下方的設定修改的也是它。",
+      "confirmTitle": "請選擇 Lumen 使用的設定檔",
+      "confirmBody": "舊版 Voxelight 修改過 Lumen 的服務，兩份設定都已保留為設定檔。選好之前 Lumen 會暫停。",
+      "state": {
+        "ready": "可用",
+        "confirmDefault": "需要選擇",
+        "unsupportedEffort": "不支援此思考強度",
+        "modelMissing": "未填寫模型",
+        "keyMissing": "未儲存 API Key",
+        "keyElsewhere": "金鑰屬於其他位址",
+        "keyUnconfirmed": "金鑰待確認",
+        "keyUnreadable": "無法讀取金鑰"
+      },
+      "noModel": "未填寫模型",
+      "thinking": "思考：{{effort}}",
+      "new": "新增設定檔",
+      "duplicate": "複製",
+      "rename": "重新命名",
+      "delete": "刪除",
+      "newTitle": "新增設定檔",
+      "renameTitle": "重新命名設定檔",
+      "duplicateTitle": "複製設定檔",
+      "nameLabel": "名稱",
+      "create": "建立",
+      "save": "儲存",
+      "defaultName": "設定檔 {{count}}",
+      "copyName": "{{name}} 副本",
+      "duplicateHint": "副本不包含 API Key，建立後需要重新填寫。",
+      "deleteTitle": "刪除設定檔",
+      "deleteConfirm": "刪除「{{name}}」及其儲存的 API Key？",
+      "deleteNext": "之後 Lumen 將使用「{{name}}」。"
+    },
+    "thinking": {
+      "label": "思考強度",
+      "values": {
+        "auto": "自動",
+        "off": "關閉",
+        "on": "開啟",
+        "minimal": "最低",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "xhigh": "超高",
+        "max": "最高",
+        "adaptive": "自適應",
+        "provider": "服務預設"
+      },
+      "autoWith": "自動（{{effort}}）",
+      "hint": "模型回答前思考的程度。思考越多，回答越慢，消耗的 Token 也越多。",
+      "onlyOff": "透過此服務使用這個模型時，只能關閉思考。",
+      "onlyAuto": "這個模型會自行決定思考多少。",
+      "pending": "模型的修改儲存後即可設定。",
+      "unsupported": "服務不接受此模型使用「{{effort}}」。",
+      "useRecovery": "改用{{effort}}"
+    },
+    "checks": {
+      "reached": "已連線到服務",
+      "notReached": "未能連線到服務",
+      "fieldAccepted": "接受了思考強度設定",
+      "fieldRefused": "拒絕了思考強度設定",
+      "fieldAuto": "思考強度為自動，無需檢查",
+      "signal": "回覆帶有思考內容",
+      "noSignal": "回覆未帶思考內容",
+      "tools": "收到工具結果後能繼續回答",
+      "noTools": "收到工具結果後未能回答",
+      "autoWorks": "改為自動後請求正常。",
+      "useAuto": "改用自動"
+    }
   },
   "errors": {
     "proxy": {

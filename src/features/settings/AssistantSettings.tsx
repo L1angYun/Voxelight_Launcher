@@ -19,7 +19,7 @@ import { useLumen } from "../../app/controller/LumenProvider";
 import { motionDuration } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import type {
-  AssistantConnectionReport, AssistantFailure, AssistantModelInfo, ProfileTarget, AssistantPermission, AssistantProvider,
+  AssistantConnectionReport, AssistantFailure, AssistantModelInfo, Effort, ProfileTarget, AssistantPermission, AssistantProvider,
   AssistantStatus, McpStatus,
 } from "../../lib/assistantTypes";
 import { LauncherError } from "../../lib/errors";
@@ -27,6 +27,7 @@ import { SettingsFieldError } from "./FieldFeedback";
 import { openAssistantLabel } from "./settingsIndex";
 import { ModelPicker } from "./ModelPicker";
 import { serviceWords } from "../assistant/serviceWords";
+import { LumenProfiles, draftPending, profilePatch, savedDefaultProfile } from "./LumenProfiles";
 import {
   CUSTOM_PRESET, DEFAULT_BASE_URL, effectiveBaseUrl, isLoopbackAddress, orderedPresets, presetById, presetHost, serviceFor,
   type AssistantPreset,
@@ -68,6 +69,45 @@ type ConnectionTest =
   | { key: string; state: "running" }
   | { key: string; state: "done"; report: AssistantConnectionReport };
 
+/** The connection test's separate results: reaching the service, the
+    thinking setting, reasoning in the reply and a tool round trip. */
+function ConnectionChecks({ report, thinking, busy, onUseAuto }: {
+  report: AssistantConnectionReport; thinking: Effort; busy: boolean; onUseAuto: () => void;
+}) {
+  const { t } = useTranslation();
+  const rows: { key: string; state: "ok" | "error" | "unknown"; label: string }[] = [
+    { key: "reach", state: report.reachable ? "ok" : "error", label: t(`settings:assistant.checks.${report.reachable ? "reached" : "notReached"}`) },
+  ];
+  if (report.reachable) {
+    rows.push(
+      report.fieldAccepted === null
+        ? { key: "field", state: "unknown", label: t("settings:assistant.checks.fieldAuto") }
+        : { key: "field", state: report.fieldAccepted ? "ok" : "error", label: t(`settings:assistant.checks.${report.fieldAccepted ? "fieldAccepted" : "fieldRefused"}`) },
+      { key: "signal", state: report.signalObserved ? "ok" : "unknown", label: t(`settings:assistant.checks.${report.signalObserved ? "signal" : "noSignal"}`) },
+      { key: "tools", state: report.toolExchangeVerified ? "ok" : "error", label: t(`settings:assistant.checks.${report.toolExchangeVerified ? "tools" : "noTools"}`) },
+    );
+  }
+  const autoWorks = report.fieldAccepted === false && report.baselineAccepted === true && thinking !== "auto";
+  return (
+    <div className="vx-assistant-checks-wrap">
+      <ul className="vx-assistant-checks">
+        {rows.map((row) => (
+          <li key={row.key}>
+            <StatusMark state={row.state} size="sm" />
+            <span>{row.label}</span>
+          </li>
+        ))}
+      </ul>
+      {autoWorks ? (
+        <p className="vx-assistant-checks__auto">
+          <span>{t("settings:assistant.checks.autoWorks")}</span>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={onUseAuto}>{t("settings:assistant.checks.useAuto")}</Button>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function AssistantSettings({
   config,
   onChange,
@@ -95,6 +135,7 @@ export function AssistantSettings({
   const [modelList, setModelList] = useState<ModelListState | null>(null);
   const [listTick, setListTick] = useState(0);
   const [connection, setConnection] = useState<ConnectionTest | null>(null);
+  const [busyEffort, setBusyEffort] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -173,6 +214,42 @@ export function AssistantSettings({
   };
   const listKey = `${ref?.id}|${ref?.revision}|${presetId}|${config.assistantProvider}|${shownAddress}`;
   const testKey = `${listKey}|${modelName}`;
+  // Thinking belongs to the saved profile: the levels on offer are the saved
+  // model's, so the choice waits while a model change is being saved.
+  const thinking: Effort = savedDefaultProfile(config)?.thinking ?? "auto";
+  const allowedEfforts: Effort[] = effectiveStatus?.allowed?.length ? effectiveStatus.allowed : ["auto"];
+  const effortPending = draftPending(config);
+  const effortLabel = useCallback((effort: Effort) => {
+    if (effort !== "auto") return t(`settings:assistant.thinking.values.${effort}`);
+    const label = effectiveStatus?.defaultLabel;
+    return label && i18n.exists(`settings:assistant.thinking.values.${label}`)
+      ? t("settings:assistant.thinking.autoWith", { effort: t(`settings:assistant.thinking.values.${label}`) })
+      : t("settings:assistant.thinking.values.auto");
+  }, [effectiveStatus?.defaultLabel, i18n, t]);
+  const plainEffort = (effort: Effort) => t(`settings:assistant.thinking.values.${effort}`);
+  const thinkingHint = effortPending ? t("settings:assistant.thinking.pending")
+    : allowedEfforts.length === 1 && allowedEfforts[0] === "off" ? t("settings:assistant.thinking.onlyOff")
+      : allowedEfforts.length === 1 ? t("settings:assistant.thinking.onlyAuto")
+        : t("settings:assistant.thinking.hint");
+
+  async function chooseEffort(next: Effort) {
+    const profile = savedDefaultProfile(config);
+    if (!profile || busyEffort) return;
+    setBusyEffort(true);
+    try {
+      const result = await updateProfile({ ...profile, thinking: next });
+      if (mountedRef.current) {
+        await onPersistedPatch(profilePatch(result.config));
+        onNotice("assistantThinkingSaved", { effort: plainEffort(next) });
+      }
+      await refreshStatus();
+    } catch (cause) {
+      if (mountedRef.current) onError(cause);
+      await refreshStatus();
+    } finally {
+      if (mountedRef.current) setBusyEffort(false);
+    }
+  }
   const canList = currentOrigin !== null && (apiKeyConfigured || loopback);
 
   function choosePreset(id: string) {
@@ -259,7 +336,7 @@ export function AssistantSettings({
           : effectiveStatus?.legacyRecovery ? await clearLegacyKey() : await clearProfileKey(target);
         if (mountedRef.current) {
           setApiKey((typed) => typed === secret ? "" : typed);
-          await onPersistedPatch({ assistant: result.config });
+          await onPersistedPatch(profilePatch(result.config));
         }
         await refreshStatus();
         if (!mountedRef.current) return true;
@@ -285,7 +362,7 @@ export function AssistantSettings({
       const result = saved && !effectiveStatus?.legacyRecovery
         ? await updateProfile(saved, true)
         : await confirmLegacyKey(ref, expectedOrigin);
-      if (mountedRef.current) await onPersistedPatch({ assistant: result.config });
+      if (mountedRef.current) await onPersistedPatch(profilePatch(result.config));
       await refreshStatus();
       if (mountedRef.current) onNotice("assistantKeySaved");
     } catch (cause) {
@@ -416,6 +493,15 @@ export function AssistantSettings({
           ) : null}
         </div>
       </header>
+
+      <LumenProfiles
+        config={config}
+        onPersistedPatch={onPersistedPatch}
+        onError={onError}
+        onNotice={onNotice}
+        onStatusChanged={refreshStatus}
+        effortLabel={plainEffort}
+      />
 
       <section className="vx-settings-group">
         <h3>{t("settings:assistant.providerTitle")}</h3>
@@ -593,6 +679,34 @@ export function AssistantSettings({
           </p>
         ) : null}
 
+        {savedDefaultProfile(config) ? (
+          <>
+            <label data-settings-target="assistant-thinking" className="vx-assistant-thinking">
+              {t("settings:assistant.thinking.label")}
+              <Select
+                aria-label={t("settings:assistant.thinking.label")}
+                value={allowedEfforts.includes(thinking) ? thinking : allowedEfforts[0]}
+                disabled={effortPending || busyEffort || allowedEfforts.length < 2}
+                onChange={(value) => void chooseEffort(value as Effort)}
+                options={allowedEfforts.map((effort) => ({ value: effort, label: effortLabel(effort) }))}
+              />
+            </label>
+            <p className="vx-assistant-model-hint">{thinkingHint}</p>
+            {effectiveStatus?.notReadyReason === "unsupportedEffort" ? (
+              <Notice
+                tone="warning"
+                title={t("settings:assistant.thinking.unsupported", { effort: plainEffort(thinking) })}
+                actions={effectiveStatus.recoveryEffort ? (
+                  <Button size="sm" variant="secondary" disabled={busyEffort}
+                    onClick={() => void chooseEffort(effectiveStatus.recoveryEffort!)}>
+                    {t("settings:assistant.thinking.useRecovery", { effort: plainEffort(effectiveStatus.recoveryEffort) })}
+                  </Button>
+                ) : undefined}
+              />
+            ) : null}
+          </>
+        ) : null}
+
         <div className="vx-assistant-test" data-settings-target="assistant-test">
           <Button
             variant="secondary"
@@ -637,6 +751,10 @@ export function AssistantSettings({
                 )}
               </motion.div>
             </AnimatePresence>
+            {currentTest?.state === "done" && currentTest.report.reachable !== undefined ? (
+              <ConnectionChecks report={currentTest.report} thinking={thinking} busy={busyEffort}
+                onUseAuto={() => void chooseEffort("auto")} />
+            ) : null}
           </div>
         </div>
 

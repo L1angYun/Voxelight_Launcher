@@ -369,7 +369,12 @@
     "mcpStopped": "Local MCP server stopped.",
     "mcpTokenRotated": "MCP access token rotated. Update connected clients with the new token.",
     "mcpConfigCopied": "MCP client configuration copied to clipboard.",
-    "launcherImported": "Instance imported from another launcher."
+    "launcherImported": "Instance imported from another launcher.",
+    "assistantProfileSelected": "Lumen now uses “{{name}}”.",
+    "assistantProfileCreated": "Created “{{name}}”.",
+    "assistantProfileRenamed": "Renamed to “{{name}}”.",
+    "assistantProfileDeleted": "Deleted “{{name}}”.",
+    "assistantThinkingSaved": "Thinking set to {{effort}}."
   },
   "assistant": {
     "description": "Connect Lumen to an AI service or share launcher tools through an MCP server accessible only from this computer. Chat is available once you set up Lumen.",
@@ -471,7 +476,77 @@
     "billingUsage": "Pay as you go",
     "billingPlanHint": "Requests to the dedicated {{plan}} address count toward your plan’s quota. If your provider issues a separate key, use the one on the plan page.",
     "billingUsageHint": "Requests to this address are billed by usage and don’t count toward your plan’s quota.",
-    "vendorWithPlan": "{{host}}, also {{plan}}"
+    "vendorWithPlan": "{{host}}, also {{plan}}",
+    "profiles": {
+      "title": "Profiles",
+      "description": "Each profile keeps its own service, model, thinking setting and API key. Lumen uses the selected profile, and the settings below change it.",
+      "confirmTitle": "Choose the profile Lumen uses",
+      "confirmBody": "An older version of Voxelight changed Lumen’s service. Both settings are kept as profiles. Lumen is paused until you choose one.",
+      "state": {
+        "ready": "Ready",
+        "confirmDefault": "Choose a profile",
+        "unsupportedEffort": "Thinking setting not supported",
+        "modelMissing": "Needs a model",
+        "keyMissing": "Needs an API key",
+        "keyElsewhere": "Key saved for another address",
+        "keyUnconfirmed": "Key needs confirming",
+        "keyUnreadable": "Key can’t be read"
+      },
+      "noModel": "No model yet",
+      "thinking": "Thinking: {{effort}}",
+      "new": "New profile",
+      "duplicate": "Duplicate",
+      "rename": "Rename",
+      "delete": "Delete",
+      "newTitle": "New profile",
+      "renameTitle": "Rename profile",
+      "duplicateTitle": "Duplicate profile",
+      "nameLabel": "Name",
+      "create": "Create",
+      "save": "Save",
+      "defaultName": "Profile {{count}}",
+      "copyName": "{{name}} copy",
+      "duplicateHint": "The copy starts without an API key. Enter one after creating it.",
+      "deleteTitle": "Delete profile",
+      "deleteConfirm": "Delete “{{name}}” and its saved API key?",
+      "deleteNext": "Lumen will use “{{name}}” instead."
+    },
+    "thinking": {
+      "label": "Thinking",
+      "values": {
+        "auto": "Auto",
+        "off": "Off",
+        "on": "On",
+        "minimal": "Minimal",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "Extra high",
+        "max": "Max",
+        "adaptive": "Adaptive",
+        "provider": "service default"
+      },
+      "autoWith": "Auto ({{effort}})",
+      "hint": "How much the model reasons before it answers. More thinking is slower and uses more tokens.",
+      "onlyOff": "Through this service, this model works only with thinking off.",
+      "onlyAuto": "This model decides how much to think by itself.",
+      "pending": "You can set this once the model change is saved.",
+      "unsupported": "The service doesn’t accept “{{effort}}” for this model.",
+      "useRecovery": "Use {{effort}}"
+    },
+    "checks": {
+      "reached": "Reached the service",
+      "notReached": "Didn’t reach the service",
+      "fieldAccepted": "Accepted the thinking setting",
+      "fieldRefused": "Refused the thinking setting",
+      "fieldAuto": "Thinking is on Auto, nothing to check",
+      "signal": "Reasoning came back with the reply",
+      "noSignal": "No reasoning came back",
+      "tools": "Answered after a tool result",
+      "noTools": "Didn’t answer after a tool result",
+      "autoWorks": "The same request works on Auto.",
+      "useAuto": "Use Auto"
+    }
   },
   "errors": {
     "proxy": {

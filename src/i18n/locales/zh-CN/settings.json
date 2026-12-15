@@ -366,7 +366,12 @@
     "mcpStopped": "本地 MCP 服务已停止。",
     "mcpTokenRotated": "MCP 访问令牌已轮换，请更新已连接客户端中的令牌。",
     "mcpConfigCopied": "MCP 客户端配置 JSON 已复制到剪贴板。",
-    "launcherImported": "已从其他启动器导入实例。"
+    "launcherImported": "已从其他启动器导入实例。",
+    "assistantProfileSelected": "Lumen 现在使用“{{name}}”。",
+    "assistantProfileCreated": "已创建“{{name}}”。",
+    "assistantProfileRenamed": "已重命名为“{{name}}”。",
+    "assistantProfileDeleted": "已删除“{{name}}”。",
+    "assistantThinkingSaved": "思考强度已设为{{effort}}。"
   },
   "assistant": {
     "description": "设置好 Lumen 后即可对话。你也可以通过仅限本机访问的 MCP 服务开放启动器工具。",
@@ -468,7 +473,77 @@
     "billingUsage": "按量付费",
     "billingPlanHint": "{{plan}} 使用专用 API 地址，调用会扣减套餐额度。如果服务商为套餐单独提供密钥，请使用套餐页面上的密钥。",
     "billingUsageHint": "使用此地址时按实际用量计费，不扣减套餐额度。",
-    "vendorWithPlan": "{{host}}，另有 {{plan}}"
+    "vendorWithPlan": "{{host}}，另有 {{plan}}",
+    "profiles": {
+      "title": "模型配置",
+      "description": "每个配置都有各自的服务、模型、思考强度和 API 密钥。Lumen 使用选中的配置，下面的设置修改的也是它。",
+      "confirmTitle": "请选择 Lumen 使用的配置",
+      "confirmBody": "旧版 Voxelight 修改过 Lumen 的服务，两份设置都已保留为配置。选好之前 Lumen 会暂停。",
+      "state": {
+        "ready": "可用",
+        "confirmDefault": "需要选择",
+        "unsupportedEffort": "不支持此思考强度",
+        "modelMissing": "未填写模型",
+        "keyMissing": "未保存 API 密钥",
+        "keyElsewhere": "密钥属于其他地址",
+        "keyUnconfirmed": "密钥待确认",
+        "keyUnreadable": "无法读取密钥"
+      },
+      "noModel": "未填写模型",
+      "thinking": "思考：{{effort}}",
+      "new": "新建配置",
+      "duplicate": "复制",
+      "rename": "重命名",
+      "delete": "删除",
+      "newTitle": "新建配置",
+      "renameTitle": "重命名配置",
+      "duplicateTitle": "复制配置",
+      "nameLabel": "名称",
+      "create": "创建",
+      "save": "保存",
+      "defaultName": "配置 {{count}}",
+      "copyName": "{{name}} 副本",
+      "duplicateHint": "副本不包含 API 密钥，创建后需要重新填写。",
+      "deleteTitle": "删除配置",
+      "deleteConfirm": "删除“{{name}}”及其保存的 API 密钥？",
+      "deleteNext": "之后 Lumen 将使用“{{name}}”。"
+    },
+    "thinking": {
+      "label": "思考强度",
+      "values": {
+        "auto": "自动",
+        "off": "关闭",
+        "on": "开启",
+        "minimal": "最低",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "xhigh": "超高",
+        "max": "最高",
+        "adaptive": "自适应",
+        "provider": "服务默认"
+      },
+      "autoWith": "自动（{{effort}}）",
+      "hint": "模型回答前思考的程度。思考越多，回答越慢，消耗的 Token 也越多。",
+      "onlyOff": "通过此服务使用这个模型时，只能关闭思考。",
+      "onlyAuto": "这个模型会自行决定思考多少。",
+      "pending": "模型的修改保存后即可设置。",
+      "unsupported": "服务不接受此模型使用“{{effort}}”。",
+      "useRecovery": "改用{{effort}}"
+    },
+    "checks": {
+      "reached": "已连接到服务",
+      "notReached": "未能连接到服务",
+      "fieldAccepted": "接受了思考强度设置",
+      "fieldRefused": "拒绝了思考强度设置",
+      "fieldAuto": "思考强度为自动，无需检查",
+      "signal": "回复带有思考内容",
+      "noSignal": "回复未带思考内容",
+      "tools": "收到工具结果后能继续回答",
+      "noTools": "收到工具结果后未能回答",
+      "autoWorks": "改为自动后请求正常。",
+      "useAuto": "改用自动"
+    }
   },
   "errors": {
     "proxy": {

@@ -366,7 +366,12 @@
     "mcpStopped": "ローカル MCP サーバーを停止しました。",
     "mcpTokenRotated": "MCP アクセストークンを更新しました。接続中のクライアントでも新しいトークンへ更新してください。",
     "mcpConfigCopied": "MCP クライアント設定をクリップボードにコピーしました。",
-    "launcherImported": "他のランチャーからインスタンスをインポートしました。"
+    "launcherImported": "他のランチャーからインスタンスをインポートしました。",
+    "assistantProfileSelected": "Lumen は「{{name}}」を使います。",
+    "assistantProfileCreated": "「{{name}}」を作成しました。",
+    "assistantProfileRenamed": "名前を「{{name}}」に変更しました。",
+    "assistantProfileDeleted": "「{{name}}」を削除しました。",
+    "assistantThinkingSaved": "思考の強さを {{effort}} にしました。"
   },
   "assistant": {
     "description": "Lumen の接続先と API キーを設定できます。設定が完了すると、ランチャーから Lumen を呼び出せます。ローカルホスト限定の MCP サーバーでランチャーのツールを提供することもできます。",
@@ -468,7 +473,77 @@
     "billingUsage": "従量課金",
     "billingPlanHint": "{{plan}} の専用アドレスを使うと、利用した分がプランの利用枠から差し引かれます。プラン専用のキーを発行するサービスもあるため、プランのページにあるキーを使ってください。",
     "billingUsageHint": "従量課金用のアドレスでは、使った分だけ料金がかかります。プランの利用枠は消費しません。",
-    "vendorWithPlan": "{{host}}、{{plan}} もあり"
+    "vendorWithPlan": "{{host}}、{{plan}} もあり",
+    "profiles": {
+      "title": "プロファイル",
+      "description": "プロファイルごとにサービス、モデル、思考の強さ、API キーを保存します。Lumen は選択したプロファイルを使い、下の設定はそのプロファイルを変更します。",
+      "confirmTitle": "Lumen が使うプロファイルを選択してください",
+      "confirmBody": "以前のバージョンの Voxelight で Lumen のサービスが変更されました。両方の設定をプロファイルとして残しています。選択するまで Lumen は停止します。",
+      "state": {
+        "ready": "使用可能",
+        "confirmDefault": "選択が必要",
+        "unsupportedEffort": "思考の設定に非対応",
+        "modelMissing": "モデル未設定",
+        "keyMissing": "API キー未保存",
+        "keyElsewhere": "別のアドレスのキー",
+        "keyUnconfirmed": "キーの確認が必要",
+        "keyUnreadable": "キーを読み取れません"
+      },
+      "noModel": "モデル未設定",
+      "thinking": "思考：{{effort}}",
+      "new": "新しいプロファイル",
+      "duplicate": "複製",
+      "rename": "名前を変更",
+      "delete": "削除",
+      "newTitle": "新しいプロファイル",
+      "renameTitle": "プロファイル名を変更",
+      "duplicateTitle": "プロファイルを複製",
+      "nameLabel": "名前",
+      "create": "作成",
+      "save": "保存",
+      "defaultName": "プロファイル {{count}}",
+      "copyName": "{{name}} のコピー",
+      "duplicateHint": "コピーには API キーが含まれません。作成後に入力してください。",
+      "deleteTitle": "プロファイルを削除",
+      "deleteConfirm": "「{{name}}」と保存された API キーを削除しますか？",
+      "deleteNext": "以後、Lumen は「{{name}}」を使います。"
+    },
+    "thinking": {
+      "label": "思考の強さ",
+      "values": {
+        "auto": "自動",
+        "off": "オフ",
+        "on": "オン",
+        "minimal": "最小",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "xhigh": "最高に近い",
+        "max": "最大",
+        "adaptive": "適応",
+        "provider": "サービスの既定"
+      },
+      "autoWith": "自動（{{effort}}）",
+      "hint": "回答する前にモデルが考える量です。多く考えるほど回答は遅くなり、トークンも多く使います。",
+      "onlyOff": "このサービスでは、このモデルは思考をオフにした場合のみ使えます。",
+      "onlyAuto": "このモデルは思考の量を自分で決めます。",
+      "pending": "モデルの変更が保存されると設定できます。",
+      "unsupported": "このモデルでは、サービスが「{{effort}}」を受け付けません。",
+      "useRecovery": "{{effort}} を使う"
+    },
+    "checks": {
+      "reached": "サービスに接続しました",
+      "notReached": "サービスに接続できませんでした",
+      "fieldAccepted": "思考の設定が受け付けられました",
+      "fieldRefused": "思考の設定が拒否されました",
+      "fieldAuto": "思考は自動のため確認不要",
+      "signal": "回答に思考内容が含まれていました",
+      "noSignal": "思考内容は返されませんでした",
+      "tools": "ツールの結果を受けて回答しました",
+      "noTools": "ツールの結果を受けて回答できませんでした",
+      "autoWorks": "自動にすると同じリクエストが成功します。",
+      "useAuto": "自動を使う"
+    }
   },
   "errors": {
     "proxy": {

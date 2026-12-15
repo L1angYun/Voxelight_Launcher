@@ -108,6 +108,8 @@ let savedKeyUnreadable = false;
 /** What the service on screen lists, or why it could not. */
 let modelListResult: { endpoint: string; models: { id: string; name: string | null; ownedBy: string | null }[] } | object = { endpoint: "", models: [] };
 let connectionReport: object = {};
+/** Status fields of the profile Lumen uses: its thinking levels and why it is not ready. */
+let statusExtra: object = {};
 
 async function render(props: Parameters<typeof SettingsPage>[0] = {}, language: "en-US" | "zh-CN" = "en-US") {
   const i18n = createLauncherI18n(language, language);
@@ -346,6 +348,7 @@ beforeEach(() => {
       ready: false,
       mcp: { running: false, port: mockLauncher.config.assistantMcpPort, url: null, tokenMasked: null },
       tools: [],
+      ...statusExtra,
     };
     if (name === "edit_assistant_profile") {
       if ((args?.change as { kind: string }).kind === "confirmLegacy") savedKeyEndpoint = "https://api.openai.com";
@@ -410,6 +413,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   savedKeyEndpoint = null;
+  statusExtra = {};
   savedKeyUnconfirmed = false;
   savedKeyUnreadable = false;
   vi.clearAllMocks();
@@ -1282,6 +1286,102 @@ describe("credentials and section guards", () => {
     await fill("Model", "deepseek-v4-pro");
     expect(result()).not.toContain("Insufficient credit");
     expect(result()).toContain("Up to two requests");
+  });
+
+  function withProfile(thinking = "auto") {
+    const baseUrl = "https://api.deepseek.com";
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: baseUrl,
+      assistantModel: "deepseek-flash", assistant: { schemaVersion: 2, defaultProfileId: "p", profiles: [{
+        name: "Lumen", id: "p", revision: 7, model: "deepseek-flash", thinking,
+        route: { kind: "preset", presetId: "deepseek", plan: false, style: "openai", baseUrl },
+      }] } } as typeof mockLauncher.config;
+    mockLauncher.data.config = mockLauncher.config;
+  }
+
+  it("offers only the thinking levels the model takes, names Auto's default, and saves a choice to the profile", async () => {
+    withProfile();
+    statusExtra = { allowed: ["auto", "off", "low", "high", "max"], defaultLabel: "high" };
+    await render();
+    await click("Lumen & MCP");
+    await settle();
+    const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Thinking"]')!;
+    expect(trigger.textContent).toContain("Auto (High)");
+    await act(async () => trigger.click());
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .filter((item) => !item.closest('[aria-hidden="true"]')).map((item) => item.dataset.value);
+    expect(labels).toEqual(["auto", "off", "low", "high", "max"]);
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="max"]')!.click());
+    await settle();
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: {
+      kind: "update", id: "p", revision: 7, thinking: "max", model: "deepseek-flash", reuseKey: false,
+      route: { kind: "preset", presetId: "deepseek", plan: false, style: "openai", baseUrl: "https://api.deepseek.com" },
+    } });
+  });
+
+  it("says when a model works only with thinking off", async () => {
+    withProfile("off");
+    statusExtra = { allowed: ["off"], defaultLabel: "on" };
+    await render();
+    await click("Lumen & MCP");
+    await settle();
+    expect(container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Thinking"]')!.disabled).toBe(true);
+    expect(container.textContent).toContain("this model works only with thinking off");
+  });
+
+  it("offers the level the service takes when it refuses the saved one", async () => {
+    withProfile("max");
+    statusExtra = { allowed: ["off"], defaultLabel: "on", notReadyReason: "unsupportedEffort", recoveryEffort: "off" };
+    await render();
+    await click("Lumen & MCP");
+    await settle();
+    expect(container.textContent).toContain("The service doesn’t accept “Max” for this model.");
+    await click("Use Off");
+    await settle();
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: expect.objectContaining({ kind: "update", thinking: "off" }) });
+  });
+
+  it("shows each part of the connection test on its own line and offers Auto when only Auto works", async () => {
+    withProfile("max");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    statusExtra = { allowed: ["auto", "off", "max"], defaultLabel: "high" };
+    connectionReport = { reachable: true, fieldAccepted: false, signalObserved: false, toolExchangeVerified: false, baselineAccepted: true,
+      ok: false, endpoint: "https://api.deepseek.com", model: "deepseek-flash", answeredModel: null, latencyMs: 300, listed: true, tools: false,
+      failure: { kind: "unsupportedEffort", status: 400, message: "" } };
+    await render();
+    await click("Lumen & MCP");
+    await click("Test connection");
+    await settle();
+    const lines = [...container.querySelectorAll<HTMLElement>(".vx-assistant-checks li")].map((item) => item.textContent?.trim());
+    expect(lines).toEqual([
+      "Reached the service",
+      "Refused the thinking setting",
+      "No reasoning came back",
+      "Didn’t answer after a tool result",
+    ]);
+    expect(container.textContent).toContain("The same request works on Auto.");
+    await click("Use Auto");
+    await settle();
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: expect.objectContaining({ kind: "update", thinking: "auto" }) });
+  });
+
+  it("does not count a refused tool round trip as connected", async () => {
+    withProfile();
+    savedKeyEndpoint = "https://api.deepseek.com";
+    statusExtra = { allowed: ["auto"], defaultLabel: "high" };
+    connectionReport = { reachable: true, fieldAccepted: null, signalObserved: true, toolExchangeVerified: true, baselineAccepted: null,
+      ok: true, endpoint: "https://api.deepseek.com", model: "deepseek-flash", answeredModel: "deepseek-flash", latencyMs: 300, listed: true, tools: true, failure: null };
+    await render();
+    await click("Lumen & MCP");
+    await click("Test connection");
+    await settle();
+    const lines = [...container.querySelectorAll<HTMLElement>(".vx-assistant-checks li")].map((item) => item.textContent?.trim());
+    expect(lines).toEqual([
+      "Reached the service",
+      "Thinking is on Auto, nothing to check",
+      "Reasoning came back with the reply",
+      "Answered after a tool result",
+    ]);
+    expect(container.querySelectorAll('.vx-assistant-checks [data-state="ok"]').length).toBe(3);
   });
 
   it("names the Client ID field in the interface language", async () => {

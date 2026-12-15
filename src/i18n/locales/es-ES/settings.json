@@ -369,7 +369,12 @@
     "mcpStopped": "Servidor MCP local detenido.",
     "mcpTokenRotated": "Token de acceso de MCP rotado. Actualiza los clientes conectados con el nuevo token.",
     "mcpConfigCopied": "Configuración de cliente MCP copiada al portapapeles.",
-    "launcherImported": "Instancia importada desde otro iniciador."
+    "launcherImported": "Instancia importada desde otro iniciador.",
+    "assistantProfileSelected": "Lumen ahora usa «{{name}}».",
+    "assistantProfileCreated": "Se creó «{{name}}».",
+    "assistantProfileRenamed": "Nombre cambiado a «{{name}}».",
+    "assistantProfileDeleted": "Se eliminó «{{name}}».",
+    "assistantThinkingSaved": "Razonamiento: {{effort}}."
   },
   "assistant": {
     "description": "Conecta Lumen a un servicio de IA o comparte las herramientas del iniciador mediante un servidor MCP accesible solo desde este equipo. El chat estará disponible cuando configures Lumen.",
@@ -471,7 +476,77 @@
     "billingUsage": "Pago por uso",
     "billingPlanHint": "Las solicitudes a la dirección de {{plan}} consumen parte de la cuota del plan. Si el servicio proporciona una clave específica para el plan, usa la que aparece en la página del plan.",
     "billingUsageHint": "Las solicitudes a esta dirección se facturan por uso y no consumen la cuota de ningún plan.",
-    "vendorWithPlan": "{{host}}, también {{plan}}"
+    "vendorWithPlan": "{{host}}, también {{plan}}",
+    "profiles": {
+      "title": "Perfiles",
+      "description": "Cada perfil guarda su propio servicio, modelo, nivel de razonamiento y clave de API. Lumen usa el perfil seleccionado, y los ajustes de abajo lo modifican.",
+      "confirmTitle": "Elige el perfil que usa Lumen",
+      "confirmBody": "Una versión anterior de Voxelight cambió el servicio de Lumen. Se conservan ambos ajustes como perfiles. Lumen queda en pausa hasta que elijas uno.",
+      "state": {
+        "ready": "Listo",
+        "confirmDefault": "Elige un perfil",
+        "unsupportedEffort": "Razonamiento no admitido",
+        "modelMissing": "Falta el modelo",
+        "keyMissing": "Falta la clave de API",
+        "keyElsewhere": "Clave de otra dirección",
+        "keyUnconfirmed": "Clave por confirmar",
+        "keyUnreadable": "No se puede leer la clave"
+      },
+      "noModel": "Sin modelo",
+      "thinking": "Razonamiento: {{effort}}",
+      "new": "Nuevo perfil",
+      "duplicate": "Duplicar",
+      "rename": "Cambiar nombre",
+      "delete": "Eliminar",
+      "newTitle": "Nuevo perfil",
+      "renameTitle": "Cambiar nombre del perfil",
+      "duplicateTitle": "Duplicar perfil",
+      "nameLabel": "Nombre",
+      "create": "Crear",
+      "save": "Guardar",
+      "defaultName": "Perfil {{count}}",
+      "copyName": "{{name}} (copia)",
+      "duplicateHint": "La copia empieza sin clave de API. Introdúcela después de crearla.",
+      "deleteTitle": "Eliminar perfil",
+      "deleteConfirm": "¿Eliminar «{{name}}» y su clave de API guardada?",
+      "deleteNext": "Lumen usará «{{name}}» en su lugar."
+    },
+    "thinking": {
+      "label": "Razonamiento",
+      "values": {
+        "auto": "Automático",
+        "off": "Desactivado",
+        "on": "Activado",
+        "minimal": "Mínimo",
+        "low": "Bajo",
+        "medium": "Medio",
+        "high": "Alto",
+        "xhigh": "Muy alto",
+        "max": "Máximo",
+        "adaptive": "Adaptativo",
+        "provider": "predeterminado del servicio"
+      },
+      "autoWith": "Automático ({{effort}})",
+      "hint": "Cuánto razona el modelo antes de responder. Más razonamiento es más lento y usa más tokens.",
+      "onlyOff": "Con este servicio, este modelo solo funciona con el razonamiento desactivado.",
+      "onlyAuto": "Este modelo decide por sí mismo cuánto razonar.",
+      "pending": "Podrás cambiarlo cuando se guarde el cambio de modelo.",
+      "unsupported": "El servicio no acepta «{{effort}}» para este modelo.",
+      "useRecovery": "Usar {{effort}}"
+    },
+    "checks": {
+      "reached": "Se conectó con el servicio",
+      "notReached": "No se conectó con el servicio",
+      "fieldAccepted": "Aceptó el nivel de razonamiento",
+      "fieldRefused": "Rechazó el nivel de razonamiento",
+      "fieldAuto": "El razonamiento es automático, no hay nada que comprobar",
+      "signal": "La respuesta incluyó razonamiento",
+      "noSignal": "No llegó razonamiento",
+      "tools": "Respondió tras el resultado de una herramienta",
+      "noTools": "No respondió tras el resultado de una herramienta",
+      "autoWorks": "La misma solicitud funciona en automático.",
+      "useAuto": "Usar automático"
+    }
   },
   "errors": {
     "proxy": {
