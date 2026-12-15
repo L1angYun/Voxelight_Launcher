@@ -666,7 +666,19 @@
     },
     "failureSaid": "服务商回复：{{message}}",
     "sendHint": "Enter 发送，Shift+Enter 换行",
-    "thinking": "正在思考"
+    "thinking": "正在思考",
+    "profile": "配置",
+    "newSessionWith": "已开始与“{{name}}”的新对话。之前的内容没有发送给它。",
+    "newConversation": "已开始新对话。Lumen 看不到上方的消息。",
+    "sessionLimit": "这段对话已达到 Lumen 的上限。下一条消息会开始新对话。",
+    "continuedFromWake": "接着自动诊断继续",
+    "reasoning": {
+      "thoughtFor": "思考了 {{seconds}} 秒",
+      "thought": "先思考了一下",
+      "tokens": "{{tokens}} 个 token",
+      "gone": "推理内容已不可查看。"
+    },
+    "profileNoModel": "未填写模型"
   },
   "storage": {
     "fallbackTitle": "当前使用备用数据档",

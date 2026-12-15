@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { command } from "../../lib/launcher";
 import { LauncherError } from "../../lib/errors";
@@ -9,6 +9,7 @@ import * as lumen from "../../app/controller/LumenProvider";
 import { createLauncherI18n } from "../../i18n";
 import { AssistantDialog } from "./AssistantDialog";
 import type { AssistantStatus, AssistantTurnResponse, PendingToolCall } from "./types";
+import type { ModelProfile } from "../../lib/assistantTypes";
 
 const commandMock = vi.mocked(command);
 
@@ -16,6 +17,17 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
   command: vi.fn(),
   desktop: true,
+}));
+
+// The header's profile menu reads the look; the dialog is otherwise mounted bare.
+vi.mock("../../app/AppearanceProvider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../app/AppearanceProvider")>()),
+  useAppearance: () => ({ effects: "balanced", reducedMotion: false, reducedTransparency: false, highContrast: false }),
+}));
+
+vi.mock("../../visual/glass/GlassSystem", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../visual/glass/GlassSystem")>()),
+  GlassSurface: ({ children, className }: { children: React.ReactNode; className?: string }) => createElement("div", { className }, children),
 }));
 
 let root: Root;
@@ -53,6 +65,7 @@ async function renderDialog(props: {
   onConsumeWake?: () => void;
   locale?: string;
   open?: boolean;
+  profiles?: ModelProfile[];
 } = {}) {
   const locale = props.locale ?? "en-US";
   const i18n = createLauncherI18n(locale, locale);
@@ -69,6 +82,7 @@ async function renderDialog(props: {
           onMutated: props.onMutated ?? vi.fn(async () => {}),
           wakeRequest: props.wakeRequest ?? null,
           onConsumeWake: props.onConsumeWake,
+          profiles: props.profiles,
         }),
       ),
     );
@@ -538,7 +552,7 @@ describe("AssistantDialog", () => {
       await askStarter();
       commandMock.mockImplementation(async (name, args) => {
         if (name === "open_assistant_session") return args?.wake ? "diagnostic" : "next";
-        if (name === "assistant_wake") return { ...answer("Two reasons"), sessionId: "diagnostic" };
+        if (name === "assistant_wake") return { ...answer("Two reasons"), sessionId: "diagnostic", wakeContextAvailable: true };
         if (name === "assistant_chat") return { ...answer("The fix"), sessionId: "next" };
         return null;
       });
@@ -629,6 +643,201 @@ describe("AssistantDialog", () => {
       ])));
       expect(transcript()).not.toContain("Late answer");
       expect(onMutated).toHaveBeenCalledTimes(1);
+    });
+
+    it("hands even a cut-off diagnosis to the first follow-up and marks where it continues", async () => {
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return args?.wake ? "diagnostic" : "next";
+        if (name === "assistant_wake") return { ...answer("Two reas"), sessionId: "diagnostic", wakeContextAvailable: true,
+          error: { code: "assistant.replyTruncated", params: {} } };
+        if (name === "assistant_chat") return { ...answer("The fix"), sessionId: "next" };
+        return null;
+      });
+      await renderDialog({ wakeRequest: { id: 3, prompt: "Crash", autoSend: true } });
+      expect(transcript()).not.toContain("Continued from the automatic diagnosis");
+      await askTyped("Fix it");
+      expect(requests()).toEqual([{ sessionId: "next", prompt: "Fix it", afterWake: "diagnostic" }]);
+      const divider = document.querySelector(".vx-assistant-divider--wake");
+      expect(divider?.textContent).toContain("Continued from the automatic diagnosis");
+      expect(divider?.nextElementSibling?.textContent).toContain("Fix it");
+    });
+
+    it("does not hand over a diagnosis the backend did not keep", async () => {
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return args?.wake ? "diagnostic" : "next";
+        if (name === "assistant_wake") return { ...answer("Two reasons"), sessionId: "diagnostic" };
+        if (name === "assistant_chat") return { ...answer("The fix"), sessionId: "next" };
+        return null;
+      });
+      await renderDialog({ wakeRequest: { id: 4, prompt: "Crash", autoSend: true } });
+      await askTyped("Fix it");
+      expect(requests()).toEqual([{ sessionId: "next", prompt: "Fix it" }]);
+      expect(transcript()).not.toContain("Continued from the automatic diagnosis");
+    });
+
+    it("ends a conversation at Lumen's limit, keeps what ran, and starts fresh with the next message", async () => {
+      let opened = 0;
+      commandMock.mockImplementation(async (name) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") { opened += 1; return opened === 1 ? "first" : "second"; }
+        if (name === "assistant_chat") return opened === 1
+          ? { ...answer("", [{ id: "t1", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "executed", summary: "ok" }]),
+            sessionId: "first", sessionEnded: true, handle: "spent", steps: [{ stepId: "s1", kind: "full", hasText: true, durationMs: 2000 }] }
+          : { ...answer("Fresh"), sessionId: "second" };
+        return null;
+      });
+      await renderDialog();
+      await askStarter();
+      expect(transcript()).toContain("This conversation reached Lumen’s limit. Your next message starts a new one.");
+      expect(document.querySelectorAll(".vx-assistant-trace")).toHaveLength(1);
+      expect(document.querySelector(".vx-assistant-reasoning")?.textContent).toContain("Thought for 2\u00a0s");
+      expect(document.querySelector(".vx-assistant-reasoning button")).toBeNull();
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+      await askTyped("Next");
+      expect(requests().at(-1)).toEqual({ sessionId: "second", prompt: "Next" });
+      expect(transcript()).toContain("Fresh");
+    });
+
+    describe("reasoning", () => {
+      const row = () => document.querySelector<HTMLElement>(".vx-assistant-reasoning");
+      const thought = (steps: AssistantTurnResponse["steps"]) => ({ ...answer("Done"), steps });
+
+      it("sums thinking time and tokens into one closed row and fetches the text only when opened", async () => {
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "get_assistant_status") return statusFixture();
+          if (name === "open_assistant_session") return "session";
+          if (name === "assistant_chat") return thought([
+            { stepId: "s1", kind: "full", hasText: true, tokens: 1240, durationMs: 3200 },
+            { stepId: "s2", kind: "none", hasText: false, durationMs: 800 },
+          ]);
+          if (name === "get_assistant_reasoning") return args?.stepId === "s1" ? "Check the logs first." : null;
+          return null;
+        });
+        await renderDialog();
+        await askStarter();
+        expect(row()?.textContent).toContain("Thought for 4\u00a0s");
+        expect(row()?.textContent).toContain("1,240 tokens");
+        expect(row()?.compareDocumentPosition(document.querySelector(".vx-assistant-message--assistant .vx-assistant-message__body")!))
+          .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(commandMock.mock.calls.some(([name]) => name === "get_assistant_reasoning")).toBe(false);
+        const toggle = row()!.querySelector<HTMLButtonElement>("button")!;
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
+        await act(async () => toggle.click());
+        expect(commandMock).toHaveBeenCalledWith("get_assistant_reasoning", { sessionId: "session", stepId: "s1" });
+        expect(commandMock).not.toHaveBeenCalledWith("get_assistant_reasoning", { sessionId: "session", stepId: "s2" });
+        expect(row()?.textContent).toContain("Check the logs first.");
+        expect(toggle.getAttribute("aria-expanded")).toBe("true");
+        await act(async () => toggle.click());
+        expect(row()?.textContent).not.toContain("Check the logs first.");
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      });
+
+      it("shows the row without a disclosure when no text was kept, and nothing when nothing was measured", async () => {
+        const turns = [
+          thought([{ stepId: "s1", kind: "summary", hasText: false, durationMs: 1500 }]),
+          thought([{ stepId: "s2", kind: "none", hasText: false }]),
+        ];
+        commandMock.mockImplementation(async (name) => {
+          if (name === "get_assistant_status") return statusFixture();
+          if (name === "open_assistant_session") return "session";
+          if (name === "assistant_chat") return turns.shift();
+          return null;
+        });
+        await renderDialog();
+        await askStarter();
+        expect(row()?.textContent).toContain("Thought for 1.5\u00a0s");
+        expect(row()?.querySelector("button")).toBeNull();
+        await askTyped("Again");
+        expect(document.querySelectorAll(".vx-assistant-reasoning")).toHaveLength(1);
+      });
+
+      it("says when the reasoning text is no longer available", async () => {
+        commandMock.mockImplementation(async (name) => {
+          if (name === "get_assistant_status") return statusFixture();
+          if (name === "open_assistant_session") return "session";
+          if (name === "assistant_chat") return thought([{ stepId: "s1", kind: "full", hasText: true, durationMs: 900 }]);
+          if (name === "get_assistant_reasoning") return null;
+          return null;
+        });
+        await renderDialog();
+        await askStarter();
+        await act(async () => row()!.querySelector<HTMLButtonElement>("button")!.click());
+        expect(row()?.textContent).toContain("The reasoning is no longer available.");
+      });
+    });
+
+    describe("profile switcher", () => {
+      const profile = (id: string, name: string, model: string) => ({
+        id, name, revision: 3, model, thinking: "auto" as const,
+        route: { kind: "preset" as const, presetId: "deepseek", plan: false, style: "openai" as const, baseUrl: "https://api.deepseek.com" },
+      });
+      const profiles = [profile("p", "Daily", "deepseek-flash"), profile("q", "Qwen coder", "qwen3.5-27b")];
+      let current = "p";
+      const list = () => ({
+        config: { schemaVersion: 2, defaultProfileId: current, profiles },
+        statuses: profiles.map((item) => ({ id: item.id, ready: true, notReadyReason: null, recoveryEffort: null,
+          origin: null, allowed: ["auto"], defaultLabel: null, keyState: "saved", keyOrigin: null })),
+        legacy: null,
+      });
+      const picker = () => document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Profile"]');
+
+      beforeEach(() => {
+        current = "p";
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "get_assistant_status") return statusFixture({ profileId: current, model: current === "p" ? "deepseek-flash" : "qwen3.5-27b" });
+          if (name === "list_assistant_profiles") return list();
+          if (name === "edit_assistant_profile") {
+            current = (args?.change as { id: string }).id;
+            return list();
+          }
+          if (name === "open_assistant_session") return `session-${current}`;
+          if (name === "assistant_chat") return { ...answer(`Answer from ${current}`), sessionId: `session-${current}`,
+            steps: [{ stepId: "s1", kind: "full", hasText: true, durationMs: 1000 }] };
+          if (name === "get_assistant_reasoning") return "Read the list first.";
+          return null;
+        });
+      });
+
+      it("switches the profile from the header and starts a new conversation that names it", async () => {
+        const onMutated = vi.fn(async () => {});
+        // jsdom lays nothing out; the menu opens only for a trigger on screen.
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        await renderDialog({ onMutated, profiles });
+        await askStarter();
+        await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-reasoning button")!.click());
+        expect(transcript()).toContain("Read the list first.");
+        expect(picker()?.textContent).toContain("Daily");
+        await act(async () => picker()!.click());
+        const option = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value="q"]')]
+          .find((item) => !item.closest('[aria-hidden="true"]'))!;
+        await act(async () => option.click());
+        await act(async () => { await Promise.resolve(); });
+        expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: { kind: "setDefault", id: "q", revision: 3 } });
+        expect(onMutated).toHaveBeenCalled();
+        expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session-p" });
+        expect(transcript()).toContain("New conversation with Qwen coder. The earlier one was not sent to it.");
+        // The reasoning belonged to the closed conversation.
+        expect(transcript()).not.toContain("Read the list first.");
+        expect(document.querySelector(".vx-assistant-reasoning button")).toBeNull();
+        await askTyped("Hello");
+        expect(requests().at(-1)).toEqual({ sessionId: "session-q", prompt: "Hello" });
+      });
+
+      it("hides the switcher with a single profile and offers no profile without a model", async () => {
+        await renderDialog({ profiles: profiles.slice(0, 1) });
+        expect(picker()).toBeNull();
+        await renderDialog({ profiles: [...profiles, profile("r", "Local", "")] });
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        await act(async () => picker()!.click());
+        const option = (value: string) => [...document.querySelectorAll<HTMLElement>(`[role="option"][data-value="${value}"]`)]
+          .find((item) => !item.closest('[aria-hidden="true"]'));
+        expect(option("q")?.getAttribute("aria-disabled")).not.toBe("true");
+        expect(option("r")?.getAttribute("aria-disabled")).toBe("true");
+      });
     });
   });
 

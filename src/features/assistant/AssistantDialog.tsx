@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
-  assistantChat, assistantWake, cancelAssistantSession, openAssistantSession, resumeAssistantTurn, retryAssistantAnswer,
+  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, openAssistantSession,
+  resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile,
 } from "../../lib/assistantCommands";
 import { composing } from "../../lib/composition";
 import { normalizeError, type LauncherError } from "../../lib/errors";
@@ -12,6 +13,7 @@ import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { LumenMark, LumenStar } from "../../components/ui/LumenStar";
 import { Notice } from "../../components/ui/Notice";
+import { Select } from "../../components/ui/Select";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { StepTrajectory, type StepTrajectoryStatus } from "../../components/ui/StepTrajectory";
 import { useLumen, type LumenWakeRequest } from "../../app/controller/LumenProvider";
@@ -25,6 +27,7 @@ import type {
   AssistantTurnResume,
   AssistantTurnResponse,
   ChatMessage,
+  ModelProfile,
   PendingToolCall,
   ToolTraceItem,
 } from "../../lib/assistantTypes";
@@ -41,7 +44,13 @@ interface TranscriptEntry extends ChatMessage {
   cutOff?: LauncherError;
 }
 
-type TranscriptItem = TranscriptEntry | { id: string; role: "boundary" };
+/** Why a conversation ended: another service, the dialog was closed, or
+    Lumen's own limit. The profile names the service the next one uses. */
+type BoundaryReason = "service" | "reopen" | "limit";
+type TranscriptItem =
+  | TranscriptEntry
+  | { id: string; role: "boundary"; reason: BoundaryReason; profileId?: string }
+  | { id: string; role: "wake" };
 type Retryable = { kind: "prompt" | "wake"; prompt: string } | { kind: "retry"; request: AssistantAnswerRetry };
 type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
 
@@ -115,6 +124,80 @@ function visibleSummary(trace: ToolTraceItem): string | undefined {
   return ok && /^[[{]/.test(raw) ? undefined : trace.summary;
 }
 
+/** What Lumen thought before an answer: one closed row with the time and
+    tokens; opening it asks Rust for the text, closing it lets the text go. */
+function ReasoningRow({ steps, sessionId }: { steps: ReasoningView[]; sessionId?: string }) {
+  const { t, i18n } = useTranslation();
+  const panelId = useId();
+  const [open, setOpen] = useState(false);
+  const [texts, setTexts] = useState<string[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const request = useRef(0);
+  const durations = steps.filter((step) => step.durationMs !== undefined);
+  const counted = steps.filter((step) => step.tokens !== undefined);
+  const textual = steps.filter((step) => step.hasText);
+  if (!durations.length && !counted.length && !textual.length) return null;
+  const ms = durations.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
+  const tokens = counted.reduce((sum, step) => sum + (step.tokens ?? 0), 0);
+  const seconds = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: ms < 10_000 ? 1 : 0 }).format(ms / 1000);
+  const label = durations.length ? t("shell:assistant.reasoning.thoughtFor", { seconds }) : t("shell:assistant.reasoning.thought");
+  const tokenLabel = counted.length
+    ? t("shell:assistant.reasoning.tokens", { count: tokens, tokens: new Intl.NumberFormat(i18n.language).format(tokens) })
+    : null;
+  const canOpen = Boolean(sessionId) && textual.length > 0;
+  const summary = (
+    <>
+      <span>{label}</span>
+      {tokenLabel ? <span className="vx-assistant-reasoning__tokens">{tokenLabel}</span> : null}
+    </>
+  );
+
+  async function toggle() {
+    const ticket = ++request.current;
+    if (open) {
+      setOpen(false);
+      setTexts(null);
+      setLoading(false);
+      return;
+    }
+    setOpen(true);
+    setLoading(true);
+    const found: string[] = [];
+    for (const step of textual) {
+      try {
+        const text = await getAssistantReasoning(sessionId!, step.stepId);
+        if (text?.trim()) found.push(text.trim());
+      } catch {
+        // A step Rust no longer holds is simply missing.
+      }
+      if (ticket !== request.current) return;
+    }
+    setTexts(found);
+    setLoading(false);
+  }
+
+  return (
+    <div className="vx-assistant-reasoning" data-open={open ? "true" : "false"}>
+      {canOpen ? (
+        <button type="button" className="vx-assistant-reasoning__toggle" aria-expanded={open} aria-controls={panelId}
+          onClick={() => void toggle()}>
+          <ChevronRight size={ICON.sm} aria-hidden="true" className="vx-assistant-reasoning__chevron" />
+          {summary}
+        </button>
+      ) : (
+        <span className="vx-assistant-reasoning__summary">{summary}</span>
+      )}
+      {open ? (
+        <div id={panelId} className="vx-assistant-reasoning__text" aria-busy={loading || undefined}>
+          {loading ? <span>{t("common:status.loading")}</span>
+            : texts?.length ? texts.map((text, index) => <p key={index}>{text}</p>)
+              : <span>{t("shell:assistant.reasoning.gone")}</span>}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function AssistantDialog({
   open,
   onOpenChange,
@@ -122,17 +205,21 @@ export function AssistantDialog({
   onMutated,
   wakeRequest,
   onConsumeWake,
+  profiles = [],
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfigure: () => void;
   onMutated: () => Promise<void>;
+  /** The saved profiles, from the launcher's config; the header switches between them. */
+  profiles?: ModelProfile[];
   wakeRequest?: LumenWakeRequest | null;
   onConsumeWake?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const { managed, status: contextStatus, refreshStatus } = useLumen();
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
+  const [switching, setSwitching] = useState(false);
   const status = managed ? contextStatus : localStatus;
   const [entries, setEntries] = useState<TranscriptItem[]>([]);
   const [input, setInput] = useState("");
@@ -195,19 +282,20 @@ export function AssistantDialog({
     };
   }, [invalidateSession]);
 
-  const startSession = useCallback((clear = false) => {
+  const startSession = useCallback((clear = false, reason: BoundaryReason = "service", profileId?: string) => {
     if (approvalTimer.current !== undefined) {
       window.clearTimeout(approvalTimer.current);
       approvalTimer.current = undefined;
     }
     invalidateSession();
+    // The reasoning text lives in Rust's session, so only its summary stays.
     const history = entriesRef.current.map((entry) =>
-      entry.role === "assistant" ? { ...entry, steps: undefined, sessionId: undefined } : entry,
+      entry.role === "assistant" ? { ...entry, sessionId: undefined } : entry,
     );
     if (clear) entriesRef.current = [];
     else if (history.length && history.at(-1)?.role !== "boundary") {
-      entriesRef.current = [...history, { id: `boundary-${generationRef.current}`, role: "boundary" }];
-    }
+      entriesRef.current = [...history, { id: `boundary-${generationRef.current}`, role: "boundary", reason, profileId }];
+    } else entriesRef.current = history;
     prevPendingRef.current = [];
     lastRequestRef.current = null;
     setBusy(false);
@@ -225,8 +313,11 @@ export function AssistantDialog({
   useEffect(() => {
     const previous = serviceRef.current;
     serviceRef.current = service;
-    if (!open || (previous && previous !== service)) startSession();
+    if (!open) startSession(false, "reopen", status?.profileId);
+    else if (previous && previous !== service) startSession(false, "service", status?.profileId);
+    // Only a change of service or visibility starts a new conversation.
   }, [open, service, startSession]);
+
 
   // Standalone usage (e.g. unit tests outside LumenProvider) fetches status directly.
   const loadLocalStatus = useCallback(async () => {
@@ -372,18 +463,25 @@ export function AssistantDialog({
     // An answer without its end is still an answer, so it gets a note and no Retry.
     const cutOff = assistantText && failure ? failure : undefined;
     if (assistantText || response.traces.length > 0 || response.steps?.length) {
-      setEntries((current) => [
-        ...current,
-        {
-          id: `assistant-${Date.now()}-${current.length}`,
-          role: "assistant",
-          content: assistantText,
-          traces: response.traces,
-          sessionId: response.sessionId,
-          steps: response.steps,
-          cutOff,
-        },
-      ]);
+      const entry: TranscriptEntry = {
+        id: `assistant-${Date.now()}-${entriesRef.current.length}`,
+        role: "assistant",
+        content: assistantText,
+        traces: response.traces,
+        sessionId: response.sessionEnded ? undefined : response.sessionId,
+        steps: response.steps,
+        cutOff,
+      };
+      entriesRef.current = [...entriesRef.current, entry];
+      setEntries(entriesRef.current);
+    }
+    if (response.sessionEnded) {
+      // Rust closed this conversation at its limit: what ran stays, nothing
+      // is retried, and the next message opens a new one.
+      startSession(false, "limit", status?.profileId);
+      const unread = await refreshChanges();
+      if (mountedRef.current && unread) setError(unread);
+      return;
     }
     setPendingApprovals(response.pendingApprovals);
     setAllowedIds(new Set());
@@ -396,7 +494,7 @@ export function AssistantDialog({
     if (!mountedRef.current || session !== generationRef.current) return;
     if (failure && !cutOff) setError(failure);
     else if (unread) setError(unread);
-  }, [refreshChanges]);
+  }, [refreshChanges, startSession, status?.profileId]);
 
   const runTurn = useCallback(async (action: TurnAction) => {
     if (inFlightRef.current || !status?.ready) return;
@@ -423,7 +521,7 @@ export function AssistantDialog({
         }
         wakeIdRef.current = sessionId;
         response = await assistantWake({ sessionId, prompt: action.prompt });
-        if (mountedRef.current && generation === generationRef.current && !response.error && response.reply.trim()) {
+        if (mountedRef.current && generation === generationRef.current && response.wakeContextAvailable) {
           // The next question starts from the diagnosis, never a previously
           // active chat. Rust owns and consumes the two plain strings.
           const old = sessionIdRef.current;
@@ -494,7 +592,10 @@ export function AssistantDialog({
       role: "user",
       content,
     };
-    const nextEntries = [...currentEntries, nextUser];
+    // The first question after a diagnosis carries it; a line says so.
+    const continues = !options.wake && afterWakeRef.current
+      ? [{ id: `wake-${nextUser.id}`, role: "wake" as const }] : [];
+    const nextEntries = [...currentEntries, ...continues, nextUser];
     entriesRef.current = nextEntries;
     setEntries(nextEntries);
     // A wake prompt is the launcher's: what the user had typed stays.
@@ -606,6 +707,31 @@ export function AssistantDialog({
     return null;
   }
 
+  async function switchProfile(id: string) {
+    const next = profiles.find((item) => item.id === id);
+    if (!next || id === status?.profileId || switching || inFlightRef.current) return;
+    setSwitching(true);
+    try {
+      await setDefaultProfile(next);
+      // The launcher reads the new default (and the service fields older
+      // versions use) again; the status change then starts a new conversation.
+      await onMutated();
+      if (managed) await refreshStatus();
+      else await loadLocalStatus();
+    } catch (cause) {
+      if (mountedRef.current) setError(normalizeError(cause));
+    } finally {
+      if (mountedRef.current) setSwitching(false);
+    }
+  }
+
+  function boundaryText(entry: { reason: BoundaryReason; profileId?: string }): string {
+    if (entry.reason === "limit") return t("shell:assistant.sessionLimit");
+    const name = profiles.find((item) => item.id === entry.profileId)?.name;
+    if (entry.reason === "reopen") return t("shell:assistant.newConversation");
+    return name ? t("shell:assistant.newSessionWith", { name }) : t("shell:assistant.newSession");
+  }
+
   function configureLumen() {
     onOpenChange(false);
     onConfigure();
@@ -644,8 +770,10 @@ export function AssistantDialog({
   // A known service is named; any other address keeps its API format.
   const servicePreset = status ? presetFor(provider, status.baseUrl) : CUSTOM_PRESET;
   const serviceLabel = servicePreset === CUSTOM_PRESET ? providerLabels[provider] : t(`settings:assistant.vendors.${servicePreset}`);
+  // With the profile menu beside it, the header names only the service.
+  const switcher = profiles.length > 1 && Boolean(status);
   const headerMeta = status
-    ? status.model
+    ? status.model && !switcher
       ? `${serviceLabel} ${status.model}`
       : serviceLabel
     : "";
@@ -668,6 +796,17 @@ export function AssistantDialog({
       closeLabel={t("common:a11y.closeDialog")}
       className="vx-assistant-dialog"
       titleIcon={<LumenMark width={20} height={20} />}
+      headerActions={switcher && status ? (
+        <Select
+          aria-label={t("shell:assistant.profile")}
+          className="vx-assistant-profile"
+          value={status.profileId}
+          disabled={switching || busy || locked}
+          onChange={(value) => void switchProfile(value)}
+          options={profiles.map((item) => ({ value: item.id, label: item.name,
+            metadata: item.model || t("shell:assistant.profileNoModel"), disabled: !item.model }))}
+        />
+      ) : undefined}
     >
       <div className="vx-assistant-shell" data-testid="assistant-dialog-body">
         <div className="vx-assistant-bar">
@@ -745,7 +884,9 @@ export function AssistantDialog({
             ) : (
               entries.map((entry) => entry.role === "assistant" && !entry.content && !entry.traces?.length ? null
                 : entry.role === "boundary" ? (
-                <p key={entry.id} role="status">{t("shell:assistant.newSession")}</p>
+                <p key={entry.id} role="status" className="vx-assistant-divider">{boundaryText(entry)}</p>
+              ) : entry.role === "wake" ? (
+                <p key={entry.id} className="vx-assistant-divider vx-assistant-divider--wake">{t("shell:assistant.continuedFromWake")}</p>
               ) : (
                 <article
                   key={entry.id}
@@ -761,6 +902,10 @@ export function AssistantDialog({
                       ? t("shell:assistant.roleUser")
                       : t("shell:assistant.roleAssistant")}
                   </span>
+                  {entry.role === "assistant" && entry.steps?.length ? (
+                    // A closed conversation takes its reasoning text with it.
+                    <ReasoningRow key={entry.sessionId ?? "closed"} steps={entry.steps} sessionId={entry.sessionId} />
+                  ) : null}
                   {entry.traces && entry.traces.length > 0 ? (
                     <StepTrajectory
                       steps={entry.traces.map((trace) => ({

@@ -712,6 +712,7 @@ function AppShellContent() {
             openAssistantSettings();
           }}
           onMutated={reload}
+          profiles={config.assistant?.profiles}
           wakeRequest={lumen.wakeRequest}
           onConsumeWake={lumen.consumeWakeRequest}
         />

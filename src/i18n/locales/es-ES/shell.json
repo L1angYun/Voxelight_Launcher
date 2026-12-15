@@ -672,7 +672,20 @@
     },
     "failureSaid": "El servicio respondió: {{message}}",
     "sendHint": "Intro para enviar, Mayús+Intro para una línea nueva",
-    "thinking": "Pensando"
+    "thinking": "Pensando",
+    "profile": "Perfil",
+    "newSessionWith": "Conversación nueva con {{name}}. La anterior no se le ha enviado.",
+    "newConversation": "Conversación nueva. Lumen no ve los mensajes de arriba.",
+    "sessionLimit": "Esta conversación ha llegado al límite de Lumen. Tu próximo mensaje empezará una nueva.",
+    "continuedFromWake": "Continúa desde el diagnóstico automático",
+    "reasoning": {
+      "thoughtFor": "Pensó durante {{seconds}} s",
+      "thought": "Pensó primero",
+      "tokens_one": "{{tokens}} token",
+      "tokens_other": "{{tokens}} tokens",
+      "gone": "El razonamiento ya no está disponible."
+    },
+    "profileNoModel": "Sin modelo"
   },
   "storage": {
     "fallbackTitle": "Usando un perfil de datos alternativo",

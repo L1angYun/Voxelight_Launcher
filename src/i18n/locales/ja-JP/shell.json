@@ -666,7 +666,19 @@
     },
     "failureSaid": "サービスからの応答：{{message}}",
     "sendHint": "Enter で送信、Shift+Enter で改行",
-    "thinking": "考えています"
+    "thinking": "考えています",
+    "profile": "プロファイル",
+    "newSessionWith": "「{{name}}」で新しい会話を開始しました。以前の会話は送信されていません。",
+    "newConversation": "新しい会話を開始しました。Lumen には上のメッセージは見えません。",
+    "sessionLimit": "この会話は Lumen の上限に達しました。次のメッセージから新しい会話になります。",
+    "continuedFromWake": "自動診断の続き",
+    "reasoning": {
+      "thoughtFor": "{{seconds}} 秒考えました",
+      "thought": "先に考えました",
+      "tokens": "{{tokens}} トークン",
+      "gone": "推論の内容はもう表示できません。"
+    },
+    "profileNoModel": "モデル未設定"
   },
   "storage": {
     "fallbackTitle": "フォールバックデータプロファイルを使用中",

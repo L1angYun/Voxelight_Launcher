@@ -685,7 +685,23 @@
     },
     "failureSaid": "Ответ сервиса: {{message}}",
     "sendHint": "Enter — отправить, Shift+Enter — новая строка",
-    "thinking": "Думаю"
+    "thinking": "Думаю",
+    "profile": "Профиль",
+    "newSessionWith": "Новый диалог с профилем «{{name}}». Предыдущий ему не передавался.",
+    "newConversation": "Новый диалог. Lumen не видит сообщения выше.",
+    "sessionLimit": "Диалог достиг ограничения Lumen. Следующее сообщение начнёт новый.",
+    "continuedFromWake": "Продолжение автоматической диагностики",
+    "reasoning": {
+      "thoughtFor": "Размышлял {{seconds}} с",
+      "thought": "Сначала подумал",
+      "tokens": "{{tokens}} токенов",
+      "tokens_one": "{{tokens}} токен",
+      "tokens_few": "{{tokens}} токена",
+      "tokens_many": "{{tokens}} токенов",
+      "tokens_other": "{{tokens}} токена",
+      "gone": "Ход рассуждений больше недоступен."
+    },
+    "profileNoModel": "Модель не указана"
   },
   "storage": {
     "fallbackTitle": "Используется резервный профиль данных",

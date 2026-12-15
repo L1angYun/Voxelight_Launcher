@@ -669,7 +669,20 @@
     },
     "failureSaid": "The service said: {{message}}",
     "sendHint": "Enter to send, Shift+Enter for a new line",
-    "thinking": "Thinking"
+    "thinking": "Thinking",
+    "profile": "Profile",
+    "newSessionWith": "New conversation with {{name}}. The earlier one was not sent to it.",
+    "newConversation": "New conversation. Lumen doesn’t see the messages above.",
+    "sessionLimit": "This conversation reached Lumen’s limit. Your next message starts a new one.",
+    "continuedFromWake": "Continued from the automatic diagnosis",
+    "reasoning": {
+      "thoughtFor": "Thought for {{seconds}} s",
+      "thought": "Thought first",
+      "tokens_one": "{{tokens}} token",
+      "tokens_other": "{{tokens}} tokens",
+      "gone": "The reasoning is no longer available."
+    },
+    "profileNoModel": "No model yet"
   },
   "storage": {
     "fallbackTitle": "Using a fallback data profile",

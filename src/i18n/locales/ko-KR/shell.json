@@ -666,7 +666,19 @@
     },
     "failureSaid": "서비스 응답: {{message}}",
     "sendHint": "Enter로 전송, Shift+Enter로 줄 바꿈",
-    "thinking": "생각하는 중"
+    "thinking": "생각하는 중",
+    "profile": "프로필",
+    "newSessionWith": "‘{{name}}’(으)로 새 대화를 시작했습니다. 이전 대화는 전송되지 않았습니다.",
+    "newConversation": "새 대화를 시작했습니다. Lumen은 위의 메시지를 볼 수 없습니다.",
+    "sessionLimit": "이 대화가 Lumen의 한도에 도달했습니다. 다음 메시지부터 새 대화가 시작됩니다.",
+    "continuedFromWake": "자동 진단에서 이어짐",
+    "reasoning": {
+      "thoughtFor": "{{seconds}} 초 동안 생각함",
+      "thought": "먼저 생각함",
+      "tokens": "토큰 {{tokens}}개",
+      "gone": "추론 내용을 더 이상 볼 수 없습니다."
+    },
+    "profileNoModel": "모델 없음"
   },
   "storage": {
     "fallbackTitle": "대체 데이터 프로필 사용 중",

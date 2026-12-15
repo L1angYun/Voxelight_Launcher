@@ -681,7 +681,7 @@ export function AssistantSettings({
 
         {savedDefaultProfile(config) ? (
           <>
-            <label data-settings-target="assistant-thinking" className="vx-assistant-thinking">
+            <label data-settings-target="assistant-thinking" className="vx-assistant-effort">
               {t("settings:assistant.thinking.label")}
               <Select
                 aria-label={t("settings:assistant.thinking.label")}

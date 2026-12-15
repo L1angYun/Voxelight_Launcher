@@ -270,6 +270,118 @@
   font: var(--type-caption-strong);
 }
 
+/* What Lumen thought before an answer: a quiet row above it. Opening it
+   shows the text set off by a rule, in the smaller secondary voice. */
+.vx-assistant-reasoning {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-assistant-reasoning__toggle,
+.vx-assistant-reasoning__summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.vx-assistant-reasoning__toggle {
+  margin-inline-start: calc(var(--space-1) * -1);
+  padding: var(--space-half) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .vx-assistant-reasoning__toggle:hover {
+    color: var(--text-primary);
+    background: var(--surface-control-hover);
+  }
+}
+
+.vx-assistant-reasoning__chevron {
+  flex: none;
+  transition: rotate var(--duration-fast) var(--ease-out);
+}
+
+.vx-assistant-reasoning[data-open="true"] .vx-assistant-reasoning__chevron {
+  rotate: 90deg;
+}
+
+/* The token count follows the time after a thin rule, not a glyph. */
+.vx-assistant-reasoning__tokens::before {
+  content: "";
+  display: inline-block;
+  inline-size: 1px;
+  block-size: 0.8em;
+  margin-inline-end: var(--space-2);
+  background: var(--border-strong);
+  vertical-align: -0.05em;
+}
+
+.vx-assistant-reasoning__text {
+  display: grid;
+  gap: var(--space-2);
+  max-block-size: 18em;
+  overflow: auto;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
+}
+
+.vx-assistant-reasoning__text p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Where one conversation ends and the next begins: a centred line. */
+.vx-assistant-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-1) 0;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  text-align: center;
+  animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
+}
+
+.vx-assistant-divider::before,
+.vx-assistant-divider::after {
+  content: "";
+  flex: 1 1 var(--space-6);
+  min-inline-size: var(--space-4);
+  block-size: 1px;
+  background: var(--border-subtle);
+}
+
+.vx-assistant-divider--wake {
+  color: var(--text-secondary);
+}
+
+.vx-assistant-divider--wake::before,
+.vx-assistant-divider--wake::after {
+  background: var(--border-strong);
+}
+
+/* The profile menu in the header stays narrow beside the close button. */
+.vx-assistant-profile {
+  inline-size: var(--field-width-md);
+  max-inline-size: 40vw;
+}
+
 /* While Lumen works, three of its square dots rise in turn beside its star. */
 .vx-assistant-thinking {
   display: inline-flex;
