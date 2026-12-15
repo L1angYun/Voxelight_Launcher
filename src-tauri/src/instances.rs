@@ -354,10 +354,20 @@ impl StagingDirectory {
         Ok(Self(path, true, lock))
     }
 
-    fn save_intent(&mut self, state: &LauncherState, folder: &Path, intent: &RestoreIntent) -> Result<(), String> {
-        // A different profile sharing this game root cannot see our intent.
+    fn save_intent(
+        &mut self, state: &LauncherState, folder: &Path, intent: &RestoreIntent, files: &[FileRecord],
+    ) -> Result<(), String> {
+        // The lock can outlive both the intent and the pack manifest.
+        let saved = RestoreLock {
+            token: intent.token,
+            instance_id: intent.after.id.clone(),
+            original: intent.original.clone(),
+            published: published_hash(intent.token, &intent.after, files)?,
+        };
         let lock = self.2.as_mut().ok_or("暂存目录无效")?;
-        lock.write_all(&stage_profile(state)).and_then(|_| lock.sync_all())
+        lock.write_all(&stage_profile(state))
+            .and_then(|_| lock.write_all(&serde_json::to_vec(&saved)?))
+            .and_then(|_| lock.sync_all())
             .map_err(|e| format!("无法保存恢复记录：{e}"))?;
         write_intent(folder, intent)?;
         self.preserve();
@@ -399,19 +409,157 @@ fn stage_profile(state: &LauncherState) -> [u8; 32] {
     Sha256::digest(state.data_dir.as_os_str().as_encoded_bytes()).into()
 }
 
+#[derive(Serialize, Deserialize)]
+struct RestoreLock {
+    token: Uuid,
+    instance_id: String,
+    original: Option<RestoreIdentity>,
+    published: String,
+}
+
+fn published_hash(token: Uuid, instance: &Instance, files: &[FileRecord]) -> Result<String, String> {
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, &(token, file_identity(instance), files)).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn unmarked(path: &Path) -> bool {
+    fs::symlink_metadata(path.join(crate::modpacks::KEPT_STAGE_MARKER))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Whether a file in `root` was written after `time`. Only metadata is read.
+fn written_after(root: &Path, time: std::time::SystemTime) -> bool {
+    fn visit(dir: &Path, depth: usize, walked: &mut usize, time: std::time::SystemTime) -> bool {
+        let Ok(entries) = fs::read_dir(dir) else { return true };
+        for entry in entries {
+            *walked += 1;
+            let Ok(entry) = entry else { return true };
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else { return true };
+            if *walked > MAX_TREE_FILES * 2 || depth > MAX_TREE_DEPTH {
+                return true;
+            }
+            if metadata.is_dir() {
+                // As in the instance inventory: launcher scratch is no part of it.
+                let scratch = depth == 1 && is_runtime_scratch(dir) && runtime_directory_name(&path);
+                if !scratch && visit(&path, depth + 1, walked, time) {
+                    return true;
+                }
+            } else if !metadata.is_file() || metadata.modified().map_or(true, |modified| modified > time) {
+                return true;
+            }
+        }
+        false
+    }
+    visit(root, 0, &mut 0, time)
+}
+
+// A profile can have many instances in one staging folder. Only the exact
+// published inventory and the matching pre-swap backup justify removal.
+// This runs before the window shows the library, at every start while it keeps
+// a copy, so the checks that only read metadata come before any hashing.
+fn finish_restore_cleanup(
+    state: &LauncherState, stage: &Path, saved: &RestoreLock, locked: std::time::SystemTime,
+) -> Option<()> {
+    let current = instance(&state.snapshot().ok()?, &saved.instance_id).ok()?;
+    let live = checked_absolute(Path::new(&current.game_directory)).ok()?;
+    let paths = RestorePaths::new(&live, saved.token).ok()?;
+    if paths.stage != stage || directory_present(stage).ok()? || !unmarked(&live) {
+        return None;
+    }
+    let previous = if directory_present(&paths.previous).ok()? {
+        if !unmarked(&paths.previous) || paths.previous.canonicalize().ok()?.file_name() != paths.previous.file_name() {
+            return None;
+        }
+        let folder = backup_folder(state, &current.id).ok()?;
+        Some(verify_archive(&folder, saved.original.as_ref()?, &current.id).ok()?)
+    } else {
+        None
+    };
+    // The lock was written before the swap. A later write, even of the same bytes, keeps the copy.
+    if written_after(&live, locked) {
+        return None;
+    }
+    let files = collect_instance_files_controlled(&live, None).ok()?;
+    if published_hash(saved.token, &current, &files).ok()? != saved.published {
+        return None;
+    }
+    if let Some((archive, original)) = previous {
+        // Scratch an earlier game left is no part of the backup either.
+        if !matches_original_inventory(&paths.previous, &original.files).ok()? {
+            return None;
+        }
+        // Check the backup bytes for anything absent from the new live copy.
+        let mut zip = ZipArchive::new(fs::File::open(archive).ok()?).ok()?;
+        for file in original.files {
+            if files.binary_search_by(|item| item.relative.cmp(&file.relative)).is_ok_and(|i| files[i] == file) {
+                continue;
+            }
+            let mut entry = zip.by_name(&file.relative).ok()?.take(file.size + 1);
+            let mut hash = Sha256::new();
+            if std::io::copy(&mut entry, &mut hash).ok()? != file.size || format!("{:x}", hash.finalize()) != file.sha256 {
+                return None;
+            }
+        }
+        // A second interruption now leaves a disposable stage.
+        rename_owned_directory(&paths.previous, stage).ok()?;
+        fs::remove_dir_all(stage).ok()?;
+    }
+    Some(())
+}
+
+fn claim_stage(state: &LauncherState, path: &Path, orphan: bool) -> Option<fs::File> {
+    const MAX_LOCK_BYTES: u64 = 4096;
+    let mut lock = stage_lock_options().open(path.with_extension("lock")).ok()?;
+    lock.try_lock().ok()?;
+    let mut owner = Vec::new();
+    if (&mut lock).take(MAX_LOCK_BYTES + 1).read_to_end(&mut owner).ok()? > MAX_LOCK_BYTES as usize {
+        return None;
+    }
+    if owner.is_empty() {
+        return (!orphan).then_some(lock);
+    }
+    let extra = owner.strip_prefix(&stage_profile(state))?;
+    let token = stage_token(path.file_name()?.to_str()?, ".restore-")?;
+    if !orphan {
+        let previous = path.with_file_name(format!(".before-restore-{token}"));
+        if directory_present(&previous).ok()? {
+            return None;
+        }
+        if extra.is_empty() {
+            return Some(lock);
+        }
+    }
+    let saved: RestoreLock = serde_json::from_slice(extra).ok()?;
+    if saved.token != token {
+        return None;
+    }
+    if orphan {
+        // The cached intent scan can predate this lock.
+        if pending_restore_tokens(state)?.contains(&token) {
+            return None;
+        }
+        let locked = lock.metadata().ok()?.modified().ok()?;
+        finish_restore_cleanup(state, path, &saved, locked)?;
+    }
+    Some(lock)
+}
+
 pub(crate) fn sweep_stages(state: &LauncherState, parent: &Path, legacy: bool, matches: impl Fn(&str) -> bool) {
     if checked_absolute(parent).is_err() {
         return;
     }
     let Ok(entries) = fs::read_dir(parent) else { return };
     for entry in entries.flatten() {
-        let path = entry.path();
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !matches(name)
-            || checked_absolute(&path).is_err()
-            || !path.is_dir()
-        {
+        let (name, orphan) = match name.strip_suffix(".lock") {
+            Some(stage) if stage_token(stage, ".restore-").is_some() => (stage, true),
+            _ => (name, false),
+        };
+        let path = parent.join(name);
+        if !matches(name) || directory_present(&path).ok() != Some(!orphan) {
             continue;
         }
         let lock_path = path.with_extension("lock");
@@ -420,29 +568,18 @@ pub(crate) fn sweep_stages(state: &LauncherState, parent: &Path, legacy: bool, m
         }
         let lock = match fs::symlink_metadata(&lock_path) {
             Ok(metadata) if metadata.is_file() => {
-                let Ok(mut lock) = stage_lock_options().open(&lock_path) else { continue };
-                if lock.try_lock().is_err() {
-                    continue;
-                }
-                let mut owner = Vec::new();
-                if (&mut lock).take(33).read_to_end(&mut owner).is_err()
-                    || (!owner.is_empty() && owner != stage_profile(state))
-                {
-                    continue;
-                }
+                let Some(lock) = claim_stage(state, &path, orphan) else { continue };
                 Some(lock)
             }
             // Old clones include recovery copies promised to the user on a failed publish.
-            Err(e) if legacy && !name.starts_with(".clone-")
+            Err(e) if legacy && !orphan && !name.starts_with(".clone-")
                 && e.kind() == std::io::ErrorKind::NotFound && old_stage(&path) => None,
             _ => continue,
         };
-        if !fs::symlink_metadata(path.join(crate::modpacks::KEPT_STAGE_MARKER))
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
+        if !orphan && (!unmarked(&path) || fs::remove_dir_all(&path).is_err()) {
             continue;
         }
-        if fs::remove_dir_all(&path).is_ok() && lock.is_some() {
+        if lock.is_some() {
             drop(lock);
             let _ = fs::remove_file(lock_path);
         }
@@ -3532,7 +3669,7 @@ enum RestoreKind {
     PackUpdate,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RestoreIdentity {
     id: Uuid,
@@ -4434,7 +4571,7 @@ fn restore_inner_using(
         original,
         selected: identify_archive(selected_id, &metadata)?,
     };
-    staging.save_intent(state, &folder, &intent)?;
+    staging.save_intent(state, &folder, &intent, &metadata.files)?;
 
     swap_instance_directory_using(
         state,
@@ -4622,7 +4759,7 @@ fn commit_pack_update_using(
         original: Some(original),
         selected: RestoreIdentity { id: token, manifest_sha256 },
     };
-    let durable = sync_checkpoint(state).and_then(|()| staging.save_intent(state, &folder, &intent));
+    let durable = sync_checkpoint(state).and_then(|()| staging.save_intent(state, &folder, &intent, &actual));
     if let Err(error) = durable {
         let _ = fs::remove_file(pack_manifest_path(&folder, token)?);
         return Err(error.into());
@@ -5551,6 +5688,7 @@ mod backup_recovery_tests {
             .await
             .unwrap()
         });
+        crate::modpacks::cleanup_stale_pack_staging(&state);
         let preserve = PathBuf::from(result.previous_directory.unwrap());
         assert_eq!(
             fs::read(preserve.join("fixture")).unwrap(),
@@ -5794,7 +5932,7 @@ mod backup_recovery_tests {
                 manifest_sha256,
             },
         };
-        stage.staging.save_intent(state, &folder, &intent).unwrap();
+        stage.staging.save_intent(state, &folder, &intent, &expected).unwrap();
         (stage, intent)
     }
 
@@ -5928,6 +6066,202 @@ mod backup_recovery_tests {
         clear_intent(&folder).unwrap();
         crate::modpacks::cleanup_stale_pack_staging(&state);
         assert!(!pending.exists());
+    }
+
+    fn published_update() -> (StagingDirectory, LauncherState, PackStage, RestoreIntent) {
+        let root = fixture_folder("published-update");
+        let game = root.path().join("game");
+        let live = game.join("versions/Pack");
+        fs::create_dir_all(live.join("config")).unwrap();
+        fs::create_dir(live.join("mods")).unwrap();
+        fs::write(live.join("mods/a.jar"), b"old jar").unwrap();
+        fs::create_dir_all(live.join("saves/world")).unwrap();
+        fs::write(live.join("saves/world/level.dat"), b"world").unwrap();
+        fs::write(live.join("config/old.txt"), b"old config").unwrap();
+        fs::write(live.join("Pack.json"), br#"{"id":"Pack"}"#).unwrap();
+        let current = build_version_instance("Pack", "Pack", &live, &game.to_string_lossy(), "vanilla", "").unwrap();
+        let state = fixture_state(root.path(), &current);
+        blocking(&runtime(), move || {
+            let (stage, intent) = c10_prepare_intent(&state, &current);
+            swap_instance_directory_using(
+                &state, &stage.folder, &intent, &stage.paths, &current, &intent.after,
+                rename_owned_directory, replace_registered_instance,
+            ).unwrap();
+            (root, state, stage, intent)
+        })
+    }
+
+    #[test]
+    fn startup_finishes_cleanup_after_the_update_intent_is_gone() {
+        let (_root, state, mut stage, _) = published_update();
+        let lock = stage.path().with_extension("lock");
+        fs::remove_file(pack_manifest_path(&stage.folder, stage.token).unwrap()).unwrap();
+        // A killed process releases the handle without running Drop.
+        drop(stage.staging.2.take());
+        assert!(stage.paths.previous.is_dir() && lock.is_file());
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+        assert!(!stage.paths.previous.exists());
+        assert!(!lock.exists());
+        assert_eq!(fs::read(stage.paths.live.join("saves/world/level.dat")).unwrap(), b"world");
+        assert!(Path::new(&stage.previous_backup.path).is_file());
+    }
+
+    #[test]
+    fn startup_cleanup_ignores_what_an_earlier_game_left_in_the_old_copy() {
+        let (_root, state, mut stage, _) = published_update();
+        fs::remove_file(pack_manifest_path(&stage.folder, stage.token).unwrap()).unwrap();
+        drop(stage.staging.2.take());
+        // Launcher scratch is never part of a backup, and every started instance has some.
+        for kind in ["run", "natives"] {
+            let scratch = stage.paths.previous.join(format!(".launcher-temp/{kind}-{}", Uuid::new_v4()));
+            fs::create_dir_all(&scratch).unwrap();
+            fs::write(scratch.join("lwjgl.dll"), b"runtime").unwrap();
+        }
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+        assert!(!stage.paths.previous.exists());
+    }
+
+    #[test]
+    fn startup_keeps_the_old_copy_once_the_new_one_was_written() {
+        let (_root, state, mut stage, _) = published_update();
+        fs::remove_file(pack_manifest_path(&stage.folder, stage.token).unwrap()).unwrap();
+        drop(stage.staging.2.take());
+        // Same bytes, but written after the swap: only a full hash at every start could
+        // tell, and this runs before the window shows the library.
+        let world = stage.paths.live.join("saves/world/level.dat");
+        fs::write(&world, fs::read(&world).unwrap()).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+        assert!(stage.paths.previous.join("saves/world/level.dat").is_file());
+    }
+
+    #[test]
+    fn startup_removes_the_lock_if_only_the_lock_remains() {
+        let (_root, state, mut stage, _) = published_update();
+        let lock = stage.path().with_extension("lock");
+        fs::remove_dir_all(&stage.paths.previous).unwrap();
+        drop(stage.staging.2.take());
+        assert!(lock.is_file());
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+        assert!(!lock.exists());
+        assert!(stage.paths.live.join("mods/new.jar").is_file());
+    }
+
+    #[test]
+    fn startup_keeps_restored_files_until_the_backup_can_replace_them() {
+        let (_root, state, paths, intent, before, after) = backup_intent_after_crash("restore-lock", true);
+        let folder = backup_folder(&state, &intent.before.id).unwrap();
+        let lock = paths.stage.with_extension("lock");
+        clear_intent(&folder).unwrap();
+        let mut stage = StagingDirectory::create_locked(paths.stage.clone()).unwrap();
+        stage.save_intent(&state, &folder, &intent, &after.files).unwrap();
+        fs::remove_dir(&paths.stage).unwrap();
+        clear_intent(&folder).unwrap();
+        drop(stage.2.take());
+
+        // This fixture's ZIP has the right manifest but no file data.
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(lock.is_file() && paths.previous.join("fixture").is_file());
+        let archive = folder.join(format!("{}.zip", intent.original.unwrap().id));
+        fs::remove_file(&archive).unwrap();
+        write_archive_controlled(
+            &paths.previous, &archive, &before.files, "launcher-backup.json",
+            &serde_json::to_vec(&before).unwrap(), None,
+        ).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(!paths.previous.exists() && !lock.exists());
+        assert_eq!(collect_files(&paths.live).unwrap(), after.files);
+    }
+
+    #[test]
+    fn startup_leaves_an_uncertain_swap_alone() {
+        let (root, state, mut stage, intent) = published_update();
+        let paths = &stage.paths;
+        let lock = paths.stage.with_extension("lock");
+        let keep = || {
+            crate::modpacks::cleanup_stale_pack_staging(&state);
+            assert!(lock.is_file());
+            assert_eq!(fs::read(paths.previous.join("saves/world/level.dat")).unwrap(), b"world");
+        };
+        keep();
+        drop(stage.staging.2.take());
+        let other = backup_folder(&state, "other").unwrap();
+        fs::create_dir_all(&other).unwrap();
+        write_intent(&other, &intent).unwrap();
+        keep();
+        fs::write(other.join(RESTORE_INTENT), b"broken").unwrap();
+        keep();
+        clear_intent(&other).unwrap();
+
+        let owner = fs::read(&lock).unwrap();
+        let mut foreign = owner.clone();
+        foreign[0] ^= 1;
+        for bytes in [&foreign[..], &stage_profile(&state)[..], b"", b"broken"] {
+            fs::write(&lock, bytes).unwrap();
+            keep();
+        }
+        fs::remove_file(&lock).unwrap();
+        make_directory_old(&paths.previous);
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(paths.previous.is_dir());
+        fs::write(&lock, owner).unwrap();
+
+        let moved = root.path().join("moved");
+        fs::rename(&paths.live, &moved).unwrap();
+        keep();
+        fs::rename(&moved, &paths.live).unwrap();
+        let added = paths.live.join("mods/new.jar");
+        let written = fs::metadata(&added).unwrap().modified().unwrap();
+        fs::remove_file(&added).unwrap();
+        keep();
+        fs::write(&added, b"added mod").unwrap();
+        // The same file as at the swap, not one written since.
+        fs::File::options().write(true).open(&added).unwrap().set_modified(written).unwrap();
+        let late = paths.previous.join("saves/late");
+        fs::write(&late, b"only copy").unwrap();
+        keep();
+        fs::remove_file(late).unwrap();
+        let marker = paths.previous.join(crate::modpacks::KEPT_STAGE_MARKER);
+        fs::write(&marker, b"").unwrap();
+        keep();
+        fs::remove_file(marker).unwrap();
+        fs::create_dir(&paths.stage).unwrap();
+        keep();
+        let stamp = fs::read(&lock).unwrap();
+        fs::write(&lock, stage_profile(&state)).unwrap();
+        keep();
+        fs::write(&lock, stamp).unwrap();
+        assert!(paths.stage.is_dir());
+        fs::remove_dir(&paths.stage).unwrap();
+
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(!paths.previous.exists() && !lock.exists());
+    }
+
+    #[test]
+    fn startup_does_not_follow_links_or_guess_restore_names() {
+        let (root, state, mut stage, _) = published_update();
+        drop(stage.staging.2.take());
+        let paths = &stage.paths;
+        let lock = paths.stage.with_extension("lock");
+        let moved = root.path().join("moved");
+        fs::rename(&paths.previous, &moved).unwrap();
+        #[cfg(windows)]
+        junction(&paths.previous, &moved);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&moved, &paths.previous).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(paths.previous.is_dir() && lock.is_file());
+        assert!(moved.join("saves/world/level.dat").is_file());
+
+        for token in ["mine".to_owned(), stage.token.simple().to_string(), Uuid::new_v4().to_string()] {
+            let parent = lock.parent().unwrap();
+            let fake = parent.join(format!(".restore-{token}.lock"));
+            let previous = parent.join(format!(".before-restore-{token}"));
+            fs::copy(&lock, &fake).unwrap();
+            fs::create_dir(&previous).unwrap();
+            crate::modpacks::cleanup_stale_pack_staging(&state);
+            assert!(fake.is_file() && previous.is_dir());
+        }
     }
 
     #[test]

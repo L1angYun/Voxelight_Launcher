@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **Modded versions no longer crash now and then right after the start.** On PCs with a virus scanner that checks new files, about two starts in a hundred ended before the window opened, most often with Sodium. The launcher unpacked the game's libraries into a new folder for every start, and LWJGL, which the game draws with, can crash while Windows is still loading such a new file. The launcher now keeps the unpacked libraries of each version and replaces only a file that changed. The first start after installing or updating a game still unpacks them once.
+- **An update or restore that was stopped right after it swapped the folders no longer leaves a full copy of the instance behind.** If the launcher was closed at that moment, the old copy stayed in `.voxelight-staging` for good, often several gigabytes. At the next start the launcher now removes it, but only when the new copy is exactly what the update or restore put there and the backup holds everything else of the old one. When anything is uncertain, the copy stays.
 
 ## [0.7.0-rc.4] - 2026-12-14
 
