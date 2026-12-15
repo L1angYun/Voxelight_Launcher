@@ -4757,10 +4757,28 @@ pub(crate) fn custom_jvm_arguments(text: &str) -> Result<Vec<String>, String> {
             continue;
         }
         started = true;
+        // Backslashes are literal unless a double quote follows: then each
+        // pair is one backslash, and an odd one left over escapes the quote.
+        if ch == '\\' {
+            let mut run = 1;
+            while chars.next_if_eq(&'\\').is_some() {
+                run += 1;
+            }
+            let before_quote = chars.peek() == Some(&'"');
+            current.extend(std::iter::repeat_n('\\', if before_quote { run / 2 } else { run }));
+            if before_quote && run % 2 == 1 {
+                chars.next();
+                current.push('"');
+            }
+            continue;
+        }
+        // An apostrophe opens a group only where a value starts, so a path
+        // such as C:\O'Brien keeps it.
+        let group_start = current.is_empty() || current.ends_with(['=', ':']);
         match ch {
-            '\\' if chars.next_if_eq(&'"').is_some() => current.push('"'),
             '"' | '\'' if quote == Some(ch) => quote = None,
-            '"' | '\'' if quote.is_none() => quote = Some(ch),
+            '"' if quote.is_none() => quote = Some(ch),
+            '\'' if quote.is_none() && group_start => quote = Some(ch),
             _ => current.push(ch),
         }
     }
@@ -5293,6 +5311,21 @@ mod tests {
         }
         assert!(custom_jvm_arguments("-Dkey='unfinished").is_err());
         assert!(custom_jvm_arguments("-Dkey=\"unfinished").is_err());
+    }
+
+    #[test]
+    fn custom_jvm_quotes_follow_backslash_runs_and_keep_apostrophes_in_words() {
+        // An even run of backslashes before a quote is literal backslashes; the quote still closes.
+        let args = custom_jvm_arguments(r#"-Ddir="C:\My Files\\" -Dnext=1"#).unwrap();
+        assert_eq!(args, [r"-Ddir=C:\My Files\", "-Dnext=1"]);
+        // An odd run keeps a literal quote.
+        assert_eq!(custom_jvm_arguments(r#"-Dq="a\\\"b""#).unwrap(), [r#"-Dq=a\"b"#]);
+        // An apostrophe inside a word is part of it.
+        assert_eq!(custom_jvm_arguments(r"-Ddir=C:\O'Brien\mods").unwrap(), [r"-Ddir=C:\O'Brien\mods"]);
+        assert_eq!(custom_jvm_arguments("-Dmsg=it's -Dx=1").unwrap(), ["-Dmsg=it's", "-Dx=1"]);
+        // Grouping still works where a value starts.
+        assert_eq!(custom_jvm_arguments("-Dkey='a b' '-Dother=c d'").unwrap(), ["-Dkey=a b", "-Dother=c d"]);
+        assert_eq!(custom_jvm_arguments(r"-javaagent:'C:\a b\agent.jar'").unwrap(), [r"-javaagent:C:\a b\agent.jar"]);
     }
 
     #[test]
