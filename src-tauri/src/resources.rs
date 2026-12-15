@@ -5087,6 +5087,32 @@ mod tests {
     }
 
     #[test]
+    fn a_later_modrinth_batch_failure_preserves_earlier_matches() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        let bytes = b"same known mod in both batches";
+        for index in 0..101 {
+            fs::write(directory.join(format!("copy-{index}.jar")), bytes).unwrap();
+        }
+        let cdn = RangeServer::new(vec![]);
+        let version = modrinth_version("known", 1, &cdn, bytes);
+        let api = RangeServer::new(vec![
+            json(serde_json::json!({ format!("{:x}", Sha512::digest(bytes)): version })),
+            Scripted::status(503),
+        ]);
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let (_, identified, error) = c8_runtime().block_on(resource_transactions::updates(
+            &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod,
+        )).unwrap();
+        assert_eq!(api.count(), 2, "{error:?}");
+        assert!(error.as_deref().is_some_and(|error| error.contains("503")), "{error:?}");
+        assert_eq!(identified.len(), 101, "all copies of an identified hash belong to Modrinth");
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
     fn a_modrinth_outage_still_leaves_its_unidentified_files_to_curseforge() {
         let (root, state) = resource_fixture();
         save_curseforge_key(&state);

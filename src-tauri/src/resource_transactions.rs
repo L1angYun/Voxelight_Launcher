@@ -170,8 +170,8 @@ pub struct RollbackResult {
 async fn identify(
     api: &reqwest::Client,
     hashes: &[String],
-) -> Result<HashMap<String, Version>, String> {
-    let mut output = HashMap::new();
+    output: &mut HashMap<String, Version>,
+) -> Result<(), String> {
     for batch in hashes.chunks(100) {
         let response = api
             .post(format!("{}/version_files", modrinth_api()))
@@ -198,7 +198,7 @@ async fn identify(
             serde_json::from_slice(&bytes).map_err(|_| "Modrinth 资源身份数据格式无效")?;
         output.extend(versions);
     }
-    Ok(output)
+    Ok(())
 }
 
 async fn scan(
@@ -245,15 +245,15 @@ async fn local_entries(
 }
 
 async fn identify_entries(api: &reqwest::Client, entries: &mut [LocalEntry]) -> Result<(), String> {
-    let values = identify(
-        api,
-        &entries.iter().map(|v| v.hash.clone()).collect::<Vec<_>>(),
-    )
-    .await?;
+    // Even if a later batch fails, all copies of an already identified
+    // hash must stay out of the CurseForge scan.
+    let mut values = HashMap::new();
+    let hashes = entries.iter().map(|entry| entry.hash.clone()).collect::<Vec<_>>();
+    let result = identify(api, &hashes, &mut values).await;
     for entry in entries {
         entry.version = values.get(&entry.hash).cloned();
     }
-    Ok(())
+    result
 }
 
 fn latest(versions: Vec<Version>) -> Option<Version> {
@@ -1534,11 +1534,11 @@ pub(super) async fn updates(
     let mut locals = local_entries(state, directory, kind).await?;
     let mut results = Vec::new();
     // Every file Modrinth identified, updatable or not: CurseForge skips them.
-    let mut identified = HashSet::new();
-    if let Err(error) = identify_entries(&api, &mut locals).await {
+    let identification = identify_entries(&api, &mut locals).await;
+    let identified = locals.iter().filter(|entry| entry.version.is_some()).map(|entry| entry.file_name.clone()).collect();
+    if let Err(error) = identification {
         return modrinth_failed(error, results, identified);
     }
-    identified.extend(locals.iter().filter(|entry| entry.version.is_some()).map(|entry| entry.file_name.clone()));
     let mut cache = HashMap::<String, Option<Version>>::new();
     for entry in locals {
         state.control.checkpoint().await?;

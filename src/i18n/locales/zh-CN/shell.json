@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "部分文件没能检查完整，下面可能缺少一些更新。",
   "instanceSwitcher": {
     "search": "搜索实例",
     "listLabel": "实例",

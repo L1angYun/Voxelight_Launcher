@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "一部のファイルを最後まで確認できなかったため、この一覧に表示されていない更新があるかもしれません。",
   "instanceSwitcher": {
     "search": "インスタンスを検索",
     "listLabel": "インスタンス",

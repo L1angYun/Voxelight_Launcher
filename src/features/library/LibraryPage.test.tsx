@@ -929,6 +929,18 @@ describe("library and instance details", () => {
     expect(rows[0].textContent).toContain("Modrinth 2.0 → 2.1");
   });
 
+  it("does not claim there are no updates after an incomplete Modrinth scan", async () => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false, modrinthError: "503" };
+      if (name === "list_local_resources") return [presentFile];
+      return [];
+    });
+    await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
+    await clickContentMenu("检查更新");
+    expect(container.textContent).toContain("部分文件没能检查完整，下面可能缺少一些更新。");
+    expect(container.textContent).not.toContain("没有可用更新");
+  });
+
   it("says the list may be incomplete when Modrinth failed but keeps the CurseForge rows", async () => {
     const updates: ResourceUpdate[] = [{
       fileName: "curseforge.jar", name: "CF Fixture", currentVersion: "1.0", newVersion: "1.1",

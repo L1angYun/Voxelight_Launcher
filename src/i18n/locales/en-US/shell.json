@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "Some files could not be fully checked, so updates may be missing from this list.",
   "instanceSwitcher": {
     "search": "Search instances",
     "listLabel": "Instances",
