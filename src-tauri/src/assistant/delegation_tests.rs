@@ -320,3 +320,27 @@ fn r9_timeout_reports_partial_before_the_next_child_while_parent_is_active() {
         panic!("stopped parent")
     });
 }
+
+#[test]
+fn r9_stop_during_snapshot_validation_closes_child_admission() {
+    let signal = Signal::default();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let check = check_child(&signal, deadline, || {
+        // Simulate Stop completing while the snapshot check waits for its lock.
+        signal.stop();
+        Ok(())
+    });
+    assert_eq!(check, Err(State::Cancelled));
+}
+
+#[test]
+fn r9_stop_between_validation_and_submission_skips_the_first_poll() {
+    use crate::assistant::llm::run_turn_tests::block_on;
+    let signal = Signal::default();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    check_child(&signal, deadline, || Ok(())).unwrap();
+    let request = async { panic!("a stopped request was submitted") };
+    signal.stop();
+    let result: Result<(), State> = block_on(submit(&signal, deadline, request));
+    assert_eq!(result, Err(State::Cancelled));
+}

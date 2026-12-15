@@ -306,15 +306,54 @@ struct Child<'a> {
     calls: &'a mut Vec<ToolTraceItem>,
 }
 
+fn check_child(
+    signal: &Signal,
+    deadline: Instant,
+    validate: impl FnOnce() -> Result<(), String>,
+) -> Result<(), State> {
+    // Validation can block on the profile store while Stop completes.
+    if signal.stopped() || validate().is_err() || signal.stopped() {
+        return Err(State::Cancelled);
+    }
+    if Instant::now() >= deadline {
+        return Err(State::Partial);
+    }
+    Ok(())
+}
+
+// Serialize only the first poll (request submission) with Stop. Never
+// hold the session guard across an await or while checking the profile.
+async fn submit<T>(
+    signal: &Signal,
+    deadline: Instant,
+    send: impl std::future::Future<Output = T>,
+) -> Result<T, State> {
+    use std::{future::poll_fn, task::Poll};
+    let mut send = std::pin::pin!(send);
+    let mut submitted = false;
+    poll_fn(|cx| {
+        if submitted {
+            return send.as_mut().poll(cx).map(Ok);
+        }
+        let mut result = Poll::Ready(Err(State::Cancelled));
+        signal.while_active(|| {
+            if Instant::now() >= deadline {
+                result = Poll::Ready(Err(State::Partial));
+            } else {
+                submitted = true;
+                result = send.as_mut().poll(cx).map(Ok);
+            }
+        });
+        result
+    })
+    .await
+}
+
 impl Child<'_> {
     fn check(&self) -> Result<(), State> {
-        if self.parent.signal.stopped() || self.parent.snapshot.check(&self.ctx.state).is_err() {
-            return Err(State::Cancelled);
-        }
-        if Instant::now() >= self.budget.deadline {
-            return Err(State::Partial);
-        }
-        Ok(())
+        check_child(&self.parent.signal, self.budget.deadline, || {
+            self.parent.snapshot.check(&self.ctx.state)
+        })
     }
 
     fn tools(&mut self) -> Vec<ToolSpec> {
@@ -453,8 +492,9 @@ impl Child<'_> {
             );
             self.check()?;
             let request = client.post(url.clone()).json(&payload);
-            let (_, body) = llm::send_json(request, provider, key, None)
-                .await
+            let send = llm::send_json(request, provider, key, None);
+            let (_, body) = submit(&self.parent.signal, self.budget.deadline, send)
+                .await?
                 .map_err(|_| State::Failed)?;
             self.check()?;
             if !self.budget.settle(&body) {
