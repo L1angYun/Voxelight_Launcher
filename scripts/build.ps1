@@ -471,7 +471,7 @@ if ($NoBundle) {
 $pathCheckFiles = @($artifacts | Where-Object { $_.Name -eq 'voxelight-launcher.exe' -or $_.Name -eq $releaseSetupName } | ForEach-Object { $_.FullName })
 & $nodeCmd (Join-Path $root 'scripts\check-binary-paths.mjs') --root $targetDir @pathCheckFiles
 if ($LASTEXITCODE -ne 0) {
-    Write-Fail 'A build output names a folder of this machine (listed above). A local Cargo config with target.<triple>.rustflags overrides the remapping; move those flags to build.rustflags.'
+    Write-Fail 'A build output names a folder of this machine (listed above). Either a local Cargo config with target.<triple>.rustflags overrides the remapping (move those flags to build.rustflags), or release code compiles in a path the remapping never rewrites, such as env!("CARGO_MANIFEST_DIR").'
     exit 1
 }
 if ($PrepareSigning) {
