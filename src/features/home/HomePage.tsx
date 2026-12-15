@@ -107,6 +107,7 @@ export function HomePage({
     running: runningGames,
     progress,
     preparing,
+    startingAgain,
     busy,
     gamePid,
     selectedGamePid,
@@ -704,6 +705,7 @@ export function HomePage({
                     onOpenLogs={onOpenInstance ? openLogs : undefined}
                     busy={busy}
                     preparing={preparing}
+                    startingAgain={startingAgain}
                     running={running}
                     progress={currentProgress}
                     exitedCode={exitedCode}

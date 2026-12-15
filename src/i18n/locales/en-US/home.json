@@ -26,6 +26,7 @@
   "javaVersion": "Java {{major}}",
   "ready": "Ready",
   "preparing": "Preparing",
+  "startingAgain": "Starting the game again…",
   "startingSlow": "Still starting. The first launch with shaders can take a minute.",
   "lastPlayed": "Last played {{time}}",
   "running": "Running",

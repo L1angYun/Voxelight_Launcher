@@ -36,6 +36,7 @@ export interface LauncherContextValue {
   selectedRunningGame?: RunningGame;
   running: RunningGame[];
   preparing: boolean;
+  startingAgain?: boolean;
   /** The instance whose launch is being prepared, whatever is selected meanwhile. */
   preparingInstanceId?: string;
   progress: Progress | null;

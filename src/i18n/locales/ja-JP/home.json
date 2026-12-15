@@ -26,6 +26,7 @@
   "javaVersion": "Java {{major}}",
   "ready": "準備完了",
   "preparing": "準備中",
+  "startingAgain": "ゲームをもう一度起動しています…",
   "startingSlow": "起動中です。シェーダーを使う初回起動は 1 分ほどかかることがあります。",
   "lastPlayed": "前回のプレイ {{time}}",
   "running": "実行中",

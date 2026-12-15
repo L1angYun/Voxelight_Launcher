@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { assistantTarget } from "../../lib/assistantTarget";
-import { command, desktop, events } from "../../lib/launcher";
+import { command, desktop } from "../../lib/launcher";
 import { useLauncher } from "./LauncherProvider";
 import type { AssistantStatus } from "../../lib/assistantTypes";
 
@@ -53,24 +53,13 @@ const LumenContext = createContext<LumenContextValue>(inactiveContext);
 
 export function LumenProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { bootstrapped, config, running, data } = useLauncher();
+  const { bootstrapped, config, notice, data } = useLauncher();
   const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [wakeRequest, setWakeRequest] = useState<LumenWakeRequest | null>(null);
   const wakeCounter = useRef(0);
   const refreshGen = useRef(0);
-  const gameTargets = useRef(new Map<string, { instanceId?: string | null; versionId: string }>());
-  const instancesRef = useRef(data.instances);
-  instancesRef.current = data.instances;
-
-  useEffect(() => {
-    for (const game of running) {
-      gameTargets.current.set(game.gameId, {
-        instanceId: game.instanceId,
-        versionId: game.versionId,
-      });
-    }
-  }, [running]);
+  const lastNotice = useRef(notice);
 
   const refreshStatus = useCallback(async (): Promise<AssistantStatus | null> => {
     const gen = ++refreshGen.current;
@@ -136,37 +125,24 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     setWakeRequest(null);
   }, []);
 
-  // Proactively wake Lumen on abnormal game exits (non-zero exit code) only when
-  // the user has configured Lumen and kept proactive wake-up enabled. An exit the
-  // launcher itself asked for (close or force stop) is not a crash.
+  // The controller decides whether an exit needs attention or another start.
+  // Changing preferences must never send a prompt for an old notice.
   useEffect(() => {
-    if (!configured || !proactive || !desktop) return;
-    let active = true;
-    const promise = events<{ gameId: string; pid: number; code: number | null; requestedStop?: boolean }>(
-      "launcher://game-exit",
-      (event) => {
-        const tracked = gameTargets.current.get(event.gameId);
-        gameTargets.current.delete(event.gameId);
-        if (!active) return;
-        if (event.requestedStop === true) return;
-        if (event.code === null || event.code === 0) return;
-        if (document.querySelector("dialog[open], .vx-tour[data-present='true']")) return;
-        const instance = tracked?.instanceId
-          ? instancesRef.current.find((item) => item.id === tracked.instanceId)
-          : undefined;
-        const target = instance?.name ?? tracked?.versionId ?? "Minecraft";
-        openLumen({
-          reason: t("shell:assistant.wake.crashReason", { target, code: event.code }),
-          prompt: t("shell:assistant.wake.crashPrompt", { target: assistantTarget(instance?.id), code: event.code }),
-          autoSend: true,
-        });
-      },
-    );
-    return () => {
-      active = false;
-      void promise.then((dispose) => dispose());
-    };
-  }, [configured, proactive, openLumen, t]);
+    if (lastNotice.current === notice) return;
+    lastNotice.current = notice;
+    if (!configured || !proactive || !desktop || notice?.kind !== "error") return;
+    if (notice.code !== "game.crashed" && notice.code !== "game.exited") return;
+    const { code, instanceId, name, requestedStop } = notice.params ?? {};
+    if (requestedStop || typeof code !== "number" || code === 0) return;
+    if (document.querySelector("dialog[open], .vx-tour[data-present='true']")) return;
+    const instance = data.instances.find((item) => item.id === instanceId);
+    const target = instance?.name ?? (typeof name === "string" ? name : "Minecraft");
+    openLumen({
+      reason: t("shell:assistant.wake.crashReason", { target, code }),
+      prompt: t("shell:assistant.wake.crashPrompt", { target: assistantTarget(instance?.id), code }),
+      autoSend: true,
+    });
+  }, [notice, configured, proactive, data.instances, openLumen, t]);
 
   const value = useMemo<LumenContextValue>(
     () => ({

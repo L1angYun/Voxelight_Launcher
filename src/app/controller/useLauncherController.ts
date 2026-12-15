@@ -16,6 +16,7 @@ import {
   type RunningGame,
   type VersionManifest,
 } from "../../lib/launcher";
+import type { DownloadTaskSnapshot } from "../../features/downloads/useDownloadTasks";
 import { normalizeError } from "../../lib/errors";
 import { sameGameFolderPath } from "../../lib/gameFolders";
 import { useAccountSkin } from "../../lib/accountSkin";
@@ -25,6 +26,11 @@ import type { LauncherContextValue, LauncherNotice } from "./types";
 const previewFields = [...appearanceFields, "customBackground"] as const;
 
 interface LaunchRequest {
+  target: LaunchTarget;
+  graphicsRetry: boolean;
+  settings: string;
+  gameId?: string;
+  earlyExit?: () => void;
   reservation: Promise<string>;
   name: string;
   id?: string;
@@ -37,6 +43,21 @@ interface LaunchTarget {
   instanceId?: string;
   accountId: string;
   serverAddress?: string;
+}
+
+// launch_game reads the saved settings again. Do not silently retry with a
+// different configuration. Play time, account selection and appearance can change.
+function launchSettings(config: Config, instance?: Instance) {
+  if (!instance) return "";
+  return JSON.stringify([
+    instance.versionId, instance.gameDirectory, instance.gameFolder, instance.isolated,
+    instance.loader, instance.loaderVersion, config.gameDirectory, config.versionIsolation,
+    instance.javaPath, instance.jvmArguments, instance.maxMemoryMb, instance.minMemoryMb,
+    instance.memoryMode, instance.screenWidth, instance.screenHeight, instance.gameProxyMode,
+    config.javaPath, config.jvmArguments, config.maxMemoryMb, config.minMemoryMb, config.memoryMode,
+    config.screenWidth, config.screenHeight, config.gameProxyMode,
+    config.proxyMode, config.proxyScheme, config.proxyHost, config.proxyPort,
+  ]);
 }
 
 /**
@@ -86,10 +107,13 @@ export function useLauncherController(): LauncherContextValue {
   // (from a callback created before it) still resolves the new instance.
   const instancesRef = useRef<Instance[]>([]);
   const [running, setRunningGames] = useState<RunningGame[]>([]);
-  const [preparing, setPreparing] = useState<{ instanceId?: string } | null>(null);
+  const [preparing, setPreparing] = useState<{ instanceId?: string; graphicsRetry: boolean } | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [resourceProgress, setResourceProgress] = useState<Progress | null>(null);
   const launchRequest = useRef<LaunchRequest>(undefined);
+  // Only the latest player request owns a retry. Lists of games can also
+  // contain games launched elsewhere, for which we have no account or server.
+  const firstAttempt = useRef<LaunchRequest>(undefined);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<LauncherNotice | null>(null);
@@ -270,6 +294,28 @@ export function useLauncherController(): LauncherContextValue {
     return value;
   }, []);
 
+  const cancelPreparation = useCallback(async () => {
+    const request = launchRequest.current;
+    if (!request || request.cancellation) return;
+    request.cancelRequested = true;
+    request.cancellation = run("preparation.cancel", async () => {
+      const taskId = await request.reservation.catch(() => undefined);
+      if (!taskId) return false; // The launch itself owns the reservation error.
+      await command("cancel_download_task", { taskId });
+      if (launchRequest.current === request) showNotice("preparation.cancelRequested");
+      return true;
+    }).then(Boolean);
+    if (!await request.cancellation && launchRequest.current === request) {
+      request.cancelRequested = false;
+      request.cancellation = undefined;
+    }
+  }, [run, showNotice]);
+
+  const abandonRetry = useCallback(() => {
+    firstAttempt.current = undefined;
+    if (launchRequest.current?.graphicsRetry) void cancelPreparation();
+  }, [cancelPreparation]);
+
   const watchSelection = useCallback(() => {
     const before = selectionRevision.current;
     return () => selectionRevision.current === before;
@@ -277,34 +323,42 @@ export function useLauncherController(): LauncherContextValue {
 
   const selectInstance = useCallback((id?: string) => {
     selectionRevision.current += 1;
+    abandonRetry();
     setSelection((previous) => {
       // No instance is an explicit version-only choice for the current version.
       if (id === undefined) return { versionId: previous.versionId, versionOnly: true };
       const instance = instancesRef.current.find((candidate) => candidate.id === id);
       return { instanceId: id, versionId: instance?.versionId ?? previous.versionId, versionOnly: false };
     });
-  }, []);
+  }, [abandonRetry]);
 
   const selectVersion = useCallback((id: string) => {
     selectionRevision.current += 1;
+    abandonRetry();
     setSelection({ versionId: id, versionOnly: true });
-  }, []);
+  }, [abandonRetry]);
 
-  const startLaunch = useCallback(async (target: LaunchTarget) => {
+  const settingsFor = useCallback((target: LaunchTarget) => launchSettings(
+    canonicalConfig.current, instancesRef.current.find(item => item.id === target.instanceId),
+  ), []);
+
+  const startLaunch = useCallback(async (target: LaunchTarget, graphicsRetry = false) => {
     if (launchRequest.current) {
       showNotice("preparation.inProgress", "info", { name: launchRequest.current.name });
       return;
     }
     const { versionId, instanceId } = target;
     const request: LaunchRequest = {
+      target, graphicsRetry, settings: settingsFor(target),
       reservation: Promise.resolve().then(() =>
         command<string>("reserve_launch_task", { versionId, ...(instanceId ? { instanceId } : {}) })),
       name: resolveGameName(undefined, instanceId, versionId),
       cancelRequested: false,
     };
+    firstAttempt.current = graphicsRetry ? undefined : request;
     launchRequest.current = request;
     setProgress(null);
-    setPreparing({ instanceId });
+    setPreparing({ instanceId, graphicsRetry });
     const result = await run("game.prepare", async () => {
       try {
         request.id = await request.reservation;
@@ -312,7 +366,9 @@ export function useLauncherController(): LauncherContextValue {
           await request.cancellation;
           return;
         }
-        return await command<LaunchResult>("launch_game", { ...target, taskId: request.id });
+        return await command<LaunchResult>("launch_game", {
+          ...target, taskId: request.id, ...(graphicsRetry ? { graphicsRetry: true } : {}),
+        });
       } catch (error) {
         const normalized = normalizeError(error);
         if (normalized.code !== "download.cancelled") {
@@ -332,6 +388,10 @@ export function useLauncherController(): LauncherContextValue {
         setPreparing(null);
       }
     });
+    request.gameId = result?.gameId;
+    if (!result && firstAttempt.current === request) firstAttempt.current = undefined;
+    request.earlyExit?.();
+    request.earlyExit = undefined;
     if (result) {
       // A game can end before its launch reports back; its exit notice stays then.
       if (!recentlyExitedGames.current.includes(result.gameId)) {
@@ -343,7 +403,7 @@ export function useLauncherController(): LauncherContextValue {
       // The game is running whatever the next read of the launcher's data says.
       await refresh();
     }
-  }, [refresh, resolveGameName, run, showNotice]);
+  }, [refresh, resolveGameName, run, settingsFor, showNotice]);
 
   const driveMissing = useCallback((target?: Instance) => {
     const path = target?.gameFolder || config.gameDirectory;
@@ -382,6 +442,7 @@ export function useLauncherController(): LauncherContextValue {
     }
     if (stoppingGames.current.has(gameId)) return;
     stoppingGames.current.add(gameId);
+    if (firstAttempt.current?.gameId === gameId) firstAttempt.current = undefined;
     try {
       const result = await run("game.stop", async () => {
         const normal = await command<GameStopResult>("stop_game", { gameId, force: false });
@@ -421,25 +482,10 @@ export function useLauncherController(): LauncherContextValue {
     });
   }, [activeAccount, data.instances, driveMissing, showNotice, startLaunch]);
 
-  const cancelPreparation = useCallback(async () => {
-    const request = launchRequest.current;
-    if (!request || request.cancellation) return;
-    request.cancelRequested = true;
-    request.cancellation = run("preparation.cancel", async () => {
-      const taskId = await request.reservation.catch(() => undefined);
-      if (!taskId) return false; // The launch itself owns the reservation error.
-      await command("cancel_download_task", { taskId });
-      if (launchRequest.current === request) showNotice("preparation.cancelRequested");
-      return true;
-    }).then(Boolean);
-    if (!await request.cancellation && launchRequest.current === request) {
-      request.cancelRequested = false;
-      request.cancellation = undefined;
-    }
-  }, [run, showNotice]);
-
   useEffect(() => {
     let active = true;
+    window.addEventListener("pagehide", abandonRetry);
+    window.addEventListener("beforeunload", abandonRetry);
     void reload().catch((error) => {
       if (!active) return;
       setBootstrapFailed(true);
@@ -459,7 +505,20 @@ export function useLauncherController(): LauncherContextValue {
       events("launcher://accounts-changed", () => {
         if (active) void refresh();
       }),
-      events<RunningGame[]>("launcher://games", publishGames),
+      events<RunningGame[]>("launcher://games", (games) => {
+        if (!active) return;
+        publishGames(games);
+        const first = firstAttempt.current;
+        const retry = launchRequest.current;
+        if (first?.gameId && games.some(game => game.gameId !== first.gameId)) abandonRetry();
+        if (retry?.graphicsRetry && games.some(game => game.instanceId !== retry.target.instanceId)) abandonRetry();
+      }),
+      events<DownloadTaskSnapshot>("launcher://tasks", ({ tasks }) => {
+        // A native launch (e.g. from Lumen) also reserves a scheduler row.
+        const first = firstAttempt.current;
+        if (active && first?.id && tasks.some(task => task.kind === "launch" && task.id !== first.id
+          && ["queued", "running", "paused"].includes(task.status))) abandonRetry();
+      }),
       events<Progress>("launcher://progress", (event) => {
         if (!active) return;
         if (event.operation === "resource") setResourceProgress(event);
@@ -472,19 +531,22 @@ export function useLauncherController(): LauncherContextValue {
         setLogs((previous) => [...previous.slice(-399), item]),
       ),
       events<{ gameId: string; pid: number; code: number | null; requestedStop?: boolean; hint?: string }>("launcher://game-exit", (result) => {
+        if (!active || recentlyExitedGames.current.includes(result.gameId)) return;
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
         setRunningGames(games => games.filter((game) => game.gameId !== result.gameId));
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
-        const requestedStop = result.requestedStop === true || locallyRequested;
+        const requestedStop = result.requestedStop === true || locallyRequested || stoppingGames.current.has(result.gameId);
         const name = resolveGameName(result.gameId);
         const target = runningGameTargets.current.get(result.gameId);
         runningGameTargets.current.delete(result.gameId);
         // The native side has just added this session's playtime to the instance.
         void reload().catch(() => {});
         const crashed = result.code !== null && result.code !== 0 && !requestedStop;
+        const first = firstAttempt.current;
+        if (!crashed && first?.gameId === result.gameId) firstAttempt.current = undefined;
         if (crashed) {
-          showNotice(
+          const reportCrash = () => showNotice(
             name ? "game.crashed" : "game.exited",
             "error",
             {
@@ -497,6 +559,25 @@ export function useLauncherController(): LauncherContextValue {
               ...(result.hint === "graphicsLibraryRace" ? { hint: result.hint } : {}),
             },
           );
+          if (!first) return reportCrash();
+          const retryOrReport = () => {
+            if (!active) return;
+            if (firstAttempt.current !== first || first.gameId !== result.gameId) return reportCrash();
+            firstAttempt.current = undefined;
+            if (result.hint !== "graphicsLibraryRace" || first.cancelRequested || launchRequest.current
+              || runningGameTargets.current.size || !first.settings || first.settings !== settingsFor(first.target)) {
+              return reportCrash();
+            }
+            void startLaunch(first.target, true);
+          };
+          // A very fast exit can precede the IPC reply. Match the actual game
+          // id before retrying and release the original reservation first.
+          if (result.hint === "graphicsLibraryRace" && !first.gameId && launchRequest.current === first
+            && !first.earlyExit && target?.instanceId === first.target.instanceId) {
+            first.earlyExit = retryOrReport;
+          } else {
+            retryOrReport();
+          }
           return;
         }
         showNotice(
@@ -508,10 +589,13 @@ export function useLauncherController(): LauncherContextValue {
     ];
     return () => {
       active = false;
+      window.removeEventListener("pagehide", abandonRetry);
+      window.removeEventListener("beforeunload", abandonRetry);
+      abandonRetry();
       ++bootstrapGeneration.current;
       for (const promise of disposers) void promise.then((dispose) => dispose());
     };
-  }, [publishGames, refresh, reload, resolveGameName, showNotice]);
+  }, [abandonRetry, publishGames, refresh, reload, resolveGameName, settingsFor, showNotice, startLaunch]);
 
   return {
     bootstrapped,
@@ -528,6 +612,7 @@ export function useLauncherController(): LauncherContextValue {
     running,
     preparing: preparing !== null,
     preparingInstanceId: preparing?.instanceId,
+    startingAgain: preparing?.graphicsRetry ?? false,
     progress,
     resourceProgress,
     logs,

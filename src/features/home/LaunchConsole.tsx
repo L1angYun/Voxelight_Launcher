@@ -92,6 +92,7 @@ export function LaunchConsole({
   onOpenLogs,
   busy,
   preparing,
+  startingAgain,
   running,
   progress,
   meta,
@@ -110,6 +111,7 @@ export function LaunchConsole({
   onOpenLogs?: () => void;
   busy: string;
   preparing: boolean;
+  startingAgain?: boolean;
   running: boolean;
   progress: Progress | null;
   meta?: ReactNode;
@@ -545,7 +547,9 @@ export function LaunchConsole({
     const relative = formatLastPlayed(instance?.lastPlayed, locale, nowMs);
     return { text: relative ? t("home:lastPlayed", { time: relative }) : t("home:ready"), role: null, wrap: false };
   };
-  const liveStatus = statusForPhase(statusPhase);
+  const liveStatus = startingAgain
+    ? { text: t("home:startingAgain"), role: "status", wrap: false } as const
+    : statusForPhase(statusPhase);
   const runningElapsed = running
     ? formatElapsed(nowMs - (runningOriginRef.current ?? nowMs))
     : "";
@@ -756,7 +760,7 @@ export function LaunchConsole({
       {otherRunning ? <div className="vx-launch-console__other">{otherRunning}</div> : null}
       <div
         className="vx-launch-console__status-line"
-        data-visibility={statusVisible && (showRunningStatus || liveStatus.text) ? "visible" : "hidden"}
+        data-visibility={startingAgain || (statusVisible && (showRunningStatus || liveStatus.text)) ? "visible" : "hidden"}
         data-wrap={liveStatus.wrap ? "true" : undefined}
       >
         {showRunningStatus ? (

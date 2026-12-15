@@ -26,6 +26,7 @@
   "javaVersion": "Java {{major}}",
   "ready": "Готово",
   "preparing": "Подготовка",
+  "startingAgain": "Повторный запуск игры…",
   "startingSlow": "Всё ещё запускается. Первый запуск с шейдерами может занять минуту.",
   "lastPlayed": "Последний запуск: {{time}}",
   "running": "Запущена",

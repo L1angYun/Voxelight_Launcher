@@ -678,6 +678,14 @@ describe("HomePage stage", () => {
     expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", "logs");
   });
 
+  it("announces an automatic restart in the Home status line without a crash notice", async () => {
+    mockLauncher.preparing = true;
+    mockLauncher.startingAgain = true;
+    await render();
+    expect(container.querySelector(".vx-launch-console__status-line [role=status]")?.textContent).toBe("正在重新启动游戏…");
+    expect(container.querySelector(".vx-home__dock-notice")).toBeNull();
+  });
+
   it("explains a crash while the graphics library loads and starts the same instance again", async () => {
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: -1073741819, instanceId: "fixture-world", hint: "graphicsLibraryRace" } };
     mockLauncher.logs = [{ level: "error", message: "java.lang.Exception: fixture", timestamp: "2026-12-05T12:00:00Z" }];
