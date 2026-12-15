@@ -727,10 +727,13 @@ p.vx-account-list__feedback {
 }
 
 .vx-login-dialog .vx-dialog__body {
-  display: grid;
-  gap: var(--space-5);
   min-block-size: 0;
   overflow-y: auto;
+}
+
+.vx-login-dialog .vx-dialog__flow {
+  display: grid;
+  gap: var(--space-5);
 }
 
 .vx-login-dialog .vx-dialog__footer {

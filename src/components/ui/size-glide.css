@@ -2,10 +2,9 @@
 /* A box whose content changes size. The outer box carries the glide; the content
    inside always has its own size, which is what the glide measures. */
 .vx-size-glide { min-width: 0; }
-/* Clipped only on the way, and only across the side that moves: an open box must
-   not cut a focus ring or a popover. */
-.vx-size-glide[data-glide-clip] { overflow-y: clip; }
-.vx-size-glide[data-axis][data-glide-clip] { overflow: clip; }
+/* While it moves the box clips (inline, so a scroll box's own overflow rule cannot
+   win), and only across the side that moves: an open box must not cut a focus ring
+   or a popover. */
 /* A box that changes width wraps its content instead of filling the line. */
 .vx-size-glide[data-axis] { inline-size: fit-content; }
 .vx-size-glide[data-axis] > .vx-size-glide__content { inline-size: max-content; }

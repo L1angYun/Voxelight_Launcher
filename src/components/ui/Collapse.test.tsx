@@ -11,9 +11,13 @@ vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearance
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Element.prototype.animate = vi.fn(() => ({ cancel() {} }) as unknown as Animation);
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  act(() => root.unmount()); container.remove(); vi.unstubAllGlobals();
+  delete (Element.prototype as { animate?: unknown }).animate;
+});
 
 const render = (open: boolean) => act(async () => root.render(
   <MotionConfig skipAnimations={false} reducedMotion="never"><Collapse open={open}><button>Filter</button></Collapse></MotionConfig>,

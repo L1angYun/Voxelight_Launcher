@@ -858,6 +858,7 @@ export function AssistantDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      glide={false}
       title={t("shell:assistant.title")}
       description={headerMeta}
       closeLabel={t("common:a11y.closeDialog")}

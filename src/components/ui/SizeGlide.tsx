@@ -1,5 +1,4 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type Key, type ReactNode, type Ref } from "react";
-import { MotionConfigContext } from "motion/react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type Key, type ReactNode, type Ref } from "react";
 import { MOTION, type MotionTier } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { cn } from "../../lib/utils";
@@ -22,7 +21,20 @@ export interface SizeGlideProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 const ease = (curve: readonly number[]) => `cubic-bezier(${curve.join(",")})`;
+
 const animates = (node: Element) => typeof node.animate === "function";
+const canAnimate = () => typeof Element !== "undefined" && typeof Element.prototype.animate === "function";
+
+/** The motion tier; no motion outside the app's appearance or where nothing can animate (tests). */
+function useTierOrStill(): MotionTier {
+  let tier: MotionTier;
+  try {
+    tier = useMotionTier().tier;
+  } catch {
+    return "none";
+  }
+  return canAnimate() ? tier : "none";
+}
 
 /** A layer on its way out keeps its last content: the host already renders the next one. */
 const Frozen = memo(function Frozen({ children }: { children: ReactNode; frozen: boolean }) {
@@ -38,10 +50,7 @@ const Frozen = memo(function Frozen({ children }: { children: ReactNode; frozen:
  * layer while the new one fades in, so another item never cuts in.
  */
 export function SizeGlide({ children, axis = "height", swapKey, className, contentClassName, ref, clock, ...rest }: SizeGlideProps) {
-  const config = useContext(MotionConfigContext);
-  const appearance = useMotionTier().tier;
-  // The app's MotionConfig says when motion is off (reduced motion; tests skip animations).
-  const tier: MotionTier = config.skipAnimations || config.reducedMotion === "always" ? "none" : appearance;
+  const tier = useTierOrStill();
   const tierRef = useRef<MotionTier>(tier);
   tierRef.current = tier;
   const outer = useRef<HTMLDivElement | null>(null);
@@ -60,9 +69,35 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
     });
   }
 
+  // How the box hides what does not fit yet while it moves, settled before it is held.
+  const clipWith = useRef<Partial<CSSStyleDeclaration> | null | undefined>(undefined);
+  const ownOverflow = useRef<Partial<CSSStyleDeclaration>>({});
+  const prepareClip = useCallback(() => {
+    const box = outer.current;
+    if (!box || box.hasAttribute("data-glide-clip")) return;
+    const style = getComputedStyle(box);
+    // A scroll box already clips. It must not show a scroll bar for content that is
+    // only on its way in, nor lose its scroll position, so it hides instead of clipping,
+    // and one that scrolls already is left alone.
+    clipWith.current = /auto|scroll/.test(`${style.overflowY} ${style.overflowX}`)
+      ? box.scrollHeight > box.clientHeight + 1 ? null : { overflowY: "hidden" }
+      : axis === "height" ? { overflowY: "clip" } : { overflow: "clip" };
+  }, [axis]);
   const syncClip = useCallback(() => {
-    outer.current?.toggleAttribute("data-glide-clip", leavingCount.current > 0 || glides.current.some(glide => glide.gliding));
-  }, []);
+    const box = outer.current;
+    if (!box) return;
+    const clipping = leavingCount.current > 0 || glides.current.some(glide => glide.gliding);
+    if (clipping === box.hasAttribute("data-glide-clip")) return;
+    if (clipping && clipWith.current === undefined) prepareClip();
+    box.toggleAttribute("data-glide-clip", clipping);
+    if (clipping) {
+      ownOverflow.current = { overflow: box.style.overflow, overflowY: box.style.overflowY };
+      Object.assign(box.style, clipWith.current ?? {});
+    } else {
+      Object.assign(box.style, ownOverflow.current);
+      clipWith.current = undefined;
+    }
+  }, [prepareClip]);
 
   const setOuter = useCallback((node: HTMLDivElement | null) => {
     outer.current = node;
@@ -73,8 +108,17 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
   useLayoutEffect(() => {
     const box = outer.current, content = inner.current;
     if (!box || !content || typeof ResizeObserver === "undefined") return;
-    const height = new Glide(value => { box.style.height = value === null ? "" : `${value}px`; syncClip(); }, clock);
-    const width = new Glide(value => { box.style.width = value === null ? "" : `${value}px`; syncClip(); }, clock);
+    // The box's own padding and border sit around the content it measures.
+    const chrome = { x: 0, y: 0 };
+    const measureChrome = () => {
+      const style = getComputedStyle(box);
+      if (style.boxSizing !== "border-box") return Object.assign(chrome, { x: 0, y: 0 });
+      const sum = (...values: string[]) => values.reduce((total, value) => total + (Number.parseFloat(value) || 0), 0);
+      chrome.x = sum(style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth);
+      chrome.y = sum(style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth);
+    };
+    const height = new Glide(value => { box.style.height = value === null ? "" : `${value + chrome.y}px`; syncClip(); }, clock);
+    const width = new Glide(value => { box.style.width = value === null ? "" : `${value + chrome.x}px`; syncClip(); }, clock);
     glides.current = [height, width];
     let last: { width: number; height: number } | null = null;
     const observer = new ResizeObserver(entries => {
@@ -92,8 +136,13 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
         width.settle();
         return;
       }
+      if (!height.gliding && !width.gliding) {
+        measureChrome();
+        prepareClip();
+      }
       if (axis !== "width") height.to(nextHeight, before.height);
       if (axis !== "height") width.to(nextWidth, before.width);
+      if (!box.hasAttribute("data-glide-clip")) clipWith.current = undefined;
     });
     observer.observe(content);
     return () => {
@@ -102,7 +151,7 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
       width.settle();
       glides.current = [];
     };
-  }, [axis, clock, syncClip]);
+  }, [axis, clock, prepareClip, syncClip]);
 
   const nodes = useRef(new Map<string, HTMLDivElement>());
   const fades = useRef(new Map<string, Animation>());

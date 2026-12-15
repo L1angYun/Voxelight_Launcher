@@ -44,6 +44,8 @@ let root: Root, container: HTMLDivElement, clock: ReturnType<typeof fakeClock>;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  // jsdom cannot animate; the glide treats that as no motion, as in the other tests.
+  Element.prototype.animate = vi.fn(() => ({ cancel() {} }) as unknown as Animation);
   observers = [];
   appearance.effects = "full";
   appearance.reducedMotion = false;
@@ -57,6 +59,7 @@ afterEach(() => {
   container.remove();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  delete (Element.prototype as { animate?: unknown }).animate;
 });
 
 const box = () => container.querySelector<HTMLElement>(".vx-size-glide")!;
@@ -125,6 +128,27 @@ describe("SizeGlide", () => {
     expect(box().style.height).toBe("");
   });
 
+  it("keeps the box's own padding around the content it holds", async () => {
+    await act(async () => root.render(live(
+      <SizeGlide clock={clock} style={{ boxSizing: "border-box", paddingTop: "8px", paddingBottom: "4px", borderBottom: "1px solid" }}><p>Body</p></SizeGlide>,
+    )));
+    measure({ width: 300, height: 40 });
+    measure({ width: 300, height: 90 });
+    expect(height()).toBe(40 + 13);
+    expect(box().style.overflowY).toBe("clip");
+    for (let frame = 0; frame < 30; frame++) clock.advance(16);
+    expect(box().style.overflowY).toBe("");
+  });
+
+  it("hides instead of clipping in a scroll box, so no scroll bar flashes and its position stays", async () => {
+    await act(async () => root.render(live(<SizeGlide clock={clock} style={{ overflowY: "auto" }}><p>Body</p></SizeGlide>)));
+    measure({ width: 300, height: 40 });
+    measure({ width: 300, height: 90 });
+    expect(box().style.overflowY).toBe("hidden");
+    for (let frame = 0; frame < 30; frame++) clock.advance(16);
+    expect(box().style.overflowY).toBe("auto");
+  });
+
   it("follows a window being resized at once instead of gliding after it", async () => {
     await render();
     measure({ width: 300, height: 40 });
@@ -139,8 +163,9 @@ describe("SizeGlide", () => {
     expect(box().style.height).toBe("");
   });
 
-  it("stays still where the app has turned motion off", async () => {
-    await act(async () => root.render(<SizeGlide clock={clock}><p>Still</p></SizeGlide>));
+  it("stays still where nothing can animate", async () => {
+    delete (Element.prototype as { animate?: unknown }).animate;
+    await render("Still");
     measure({ width: 300, height: 40 });
     measure({ width: 300, height: 140 });
     expect(box().style.height).toBe("");

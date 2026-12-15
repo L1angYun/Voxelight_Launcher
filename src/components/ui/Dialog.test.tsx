@@ -205,7 +205,19 @@ it("renders the error as one danger announcement before the footer", async () =>
   expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
   expect(notice.textContent).toBe("Choose a different name");
   expect(notice.getAttribute("data-tone")).toBe("danger");
-  expect(notice.nextElementSibling).toBe(container.querySelector(".vx-dialog__footer"));
+  // It opens in its own collapse between the body and the footer, so the footer glides down.
+  expect(notice.closest(".vx-collapse")!.previousElementSibling).toBe(container.querySelector(".vx-dialog__body"));
+  expect(notice.closest(".vx-collapse")!.nextElementSibling).toBe(container.querySelector(".vx-dialog__footer"));
+});
+
+it("lets the body follow its content, unless the dialog keeps a fixed size", async () => {
+  await act(async () => root.render(<Dialog open title="Install" onOpenChange={() => {}}><p>Body</p></Dialog>));
+  const body = container.querySelector(".vx-dialog__body")!;
+  expect(body.classList.contains("vx-size-glide")).toBe(true);
+  expect(body.querySelector(".vx-dialog__flow > p")?.textContent).toBe("Body");
+  await act(async () => root.render(<Dialog open glide={false} title="Lumen" onOpenChange={() => {}}><p>Body</p></Dialog>));
+  expect(container.querySelector(".vx-dialog__body")!.classList.contains("vx-size-glide")).toBe(false);
+  expect(container.querySelector(".vx-dialog__body > p")?.textContent).toBe("Body");
 });
 
 it("dismisses on a backdrop pointerdown as fast as Escape, never on a press inside", async () => {
