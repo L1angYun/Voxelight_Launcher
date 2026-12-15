@@ -434,13 +434,30 @@ pub(crate) const MODRINTH_READ_FAILED: &str = "读取 Modrinth 响应失败，�
 pub(crate) const MODRINTH_RATE_LIMITED: &str = "Modrinth 请求过于频繁，请稍后重试";
 pub(crate) const MODRINTH_NOT_FOUND: &str = "Modrinth 项目或版本不存在";
 
+/// The Modrinth API origin. Discover, installs and Lumen's approval cards share its cooldown.
+pub(crate) fn modrinth_origin() -> Result<String, String> {
+    let base = reqwest::Url::parse(&modrinth_api()).map_err(|_| MODRINTH_UNREACHABLE)?;
+    Ok(crate::parts::origin(&base))
+}
+
+/// Keeps the wait a 429 or 503 answer asks for, for every later Modrinth request. True when
+/// the answer is a rate limit rather than an ordinary failure.
+pub(crate) fn record_modrinth_limit(origin: &str, response: &reqwest::Response) -> bool {
+    if !matches!(response.status().as_u16(), 429 | 503) {
+        return false;
+    }
+    let failure = crate::request_pacing::HttpFailure::from_response(response);
+    failure.record(origin, Duration::from_millis(500));
+    failure.status == 429 || failure.retry_after.is_some_and(|delay| !delay.is_zero())
+}
+
 async fn api_json<T: DeserializeOwned>(
     client: &reqwest::Client,
     endpoint: &str,
     query: &[(String, String)],
 ) -> Result<T, String> {
     let base = modrinth_api();
-    let origin = crate::parts::origin(&reqwest::Url::parse(&base).map_err(|_| MODRINTH_UNREACHABLE)?);
+    let origin = modrinth_origin()?;
     if crate::request_pacing::cooldown(&origin).is_some() {
         return Err(MODRINTH_RATE_LIMITED.into());
     }
@@ -454,12 +471,8 @@ async fn api_json<T: DeserializeOwned>(
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
         return Err(crate::network::Error::Authentication.code().into());
     }
-    if matches!(response.status().as_u16(), 429 | 503) {
-        let failure = crate::request_pacing::HttpFailure::from_response(&response);
-        failure.record(&origin, Duration::from_millis(500));
-        if failure.status == 429 || failure.retry_after.is_some_and(|delay| !delay.is_zero()) {
-            return Err(MODRINTH_RATE_LIMITED.into());
-        }
+    if record_modrinth_limit(&origin, &response) {
+        return Err(MODRINTH_RATE_LIMITED.into());
     }
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(MODRINTH_NOT_FOUND.into());
