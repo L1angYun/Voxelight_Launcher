@@ -926,11 +926,16 @@ fn java_unescape(value: &str) -> Result<String, String> {
     }
     String::from_utf16(&output).map_err(|_| "Java 属性 Unicode 无效".into())
 }
+/// What a vanilla dedicated server runs with for a key server.properties
+/// leaves out. Only the difficulty differs from a new server's settings.
+fn vanilla_property_defaults() -> ServerSettings {
+    ServerSettings { difficulty: "easy".into(), ..ServerSettings::default() }
+}
 fn settings_from_properties(text: &str, base: &ServerSettings) -> Result<ServerSettings, String> {
     let map: BTreeMap<_, _> = text.lines().filter_map(property_pair).collect();
-    // A key the file leaves out runs with the server's default, never with an
-    // older saved value; only the heap size is the launcher's own setting.
-    let mut result = ServerSettings { max_memory_mb: base.max_memory_mb, ..ServerSettings::default() };
+    // A key the file leaves out runs with the vanilla server default, never
+    // with an older saved value; only the heap size is the launcher's own setting.
+    let mut result = ServerSettings { max_memory_mb: base.max_memory_mb, ..vanilla_property_defaults() };
     macro_rules! number {
         ($key:literal,$field:ident) => {
             if let Some(value) = map.get($key) {
@@ -2076,6 +2081,20 @@ mod tests {
         assert_eq!(settings.max_players, 12);
         assert_eq!(settings.max_memory_mb, 4096, "the heap size is not a server property");
         assert_eq!(server_binding(&settings, settings.port).port(), 25565);
+    }
+
+    #[test]
+    fn missing_difficulty_reads_as_the_vanilla_easy_default() {
+        let saved = ServerSettings { difficulty: "easy".into(), ..ServerSettings::default() };
+        // The user deleted the difficulty line; the server runs on easy.
+        let settings = settings_from_properties("max-players=12\n", &saved).unwrap();
+        assert_eq!(settings.difficulty, "easy");
+        // A later save of another setting writes every managed key, so it must
+        // not turn the missing line into a different difficulty.
+        let rewritten = update_properties("max-players=12\n", &settings);
+        assert!(rewritten.lines().any(|line| line == "difficulty=easy"), "{rewritten}");
+        let hard = ServerSettings { difficulty: "hard".into(), ..ServerSettings::default() };
+        assert_eq!(settings_from_properties("", &hard).unwrap().difficulty, "easy");
     }
 
     #[test]
