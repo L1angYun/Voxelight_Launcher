@@ -45,6 +45,12 @@ export const MOTION = {
   // The new content starts fading in while the old one fades out (80 ms exit), and the old layer
   // unmounts once its fade is done: a short dissolve with no empty capsule and no legible double label.
   launch: { outMs: 90, inAtMs: 50, inMs: 140, igniteMs: 260, startingPulseMs: 1200 },
+  // A box whose content changes size glides to the new size on MOTION.ease: duration.enter
+  // for a change of referencePx, growing with the square root of the distance, never
+  // shorter than duration.content nor longer than maxSeconds. Replaced content dissolves
+  // on the launch beat inside the glide: the old layer leaves over outMs while the new one
+  // fades in from inAtMs over inMs.
+  glide: { referencePx: 48, maxSeconds: .32, outMs: 90, inAtMs: 50, inMs: 140 },
   // The combined effect system (round7/R11/effects): sweeps, the completion flight and the nav trail.
   sweepMs: 360,
   flightMs: 420,
