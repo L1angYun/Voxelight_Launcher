@@ -117,22 +117,28 @@
     "oobe": {
       "welcome": {
         "title": "Shape your Voxelight space",
-        "body": "Choose your language, theme, and live 3D world style. Changes preview immediately behind this card."
+        "body": "Choose your language, theme, and live 3D world style. Changes preview immediately behind this card.",
+        "short": "Look"
       },
       "account": {
         "title": "Player identity",
-        "body": "Add an offline player now to jump in quickly, or sign in with Microsoft or Authlib anytime on Players.",
+        "body": "Add an offline player to start right away, or sign in with Microsoft or an Authlib server without leaving the setup.",
         "existing": "Ready players",
         "none": "No player added yet.",
         "offlineLabel": "Quick offline player",
         "offlinePlaceholder": "3–16 letters, numbers, or _",
         "addOffline": "Add player",
         "added": "Added offline player {{name}}.",
-        "invalidName": "Enter 3–16 letters, numbers, or underscores."
+        "invalidName": "Enter 3–16 letters, numbers, or underscores.",
+        "short": "Player",
+        "more": "+{{count}} more",
+        "signInTitle": "Microsoft or Authlib account",
+        "signInBody": "Sign in for official servers and your own skin.",
+        "signIn": "Sign in"
       },
       "environment": {
         "title": "Runtime & downloads",
-        "body": "Choose your preferred download source and inspect Java and automatic memory readiness.",
+        "body": "Pick where downloads come from. Java, memory and the network are checked for you.",
         "javaTitle": "Java runtime",
         "javaChecking": "Checking for installed runtimes…",
         "javaFound": "Found {{count}} Java runtime(s) (up to Java {{major}}).",
@@ -153,6 +159,13 @@
           "official": "Official",
           "auto": "Auto",
           "bmclapi": "BMCLAPI"
+        },
+        "short": "Runtime",
+        "proxyChecking": "Checking the network…",
+        "sourceHints": {
+          "official": "Mojang's own servers.",
+          "auto": "Measures both sources and starts with the faster one; the other stays as a fallback.",
+          "bmclapi": "A mirror in mainland China, usually faster there."
         }
       },
       "lumen": {
@@ -161,11 +174,18 @@
         "ownKey": "You bring your own API key from an AI provider.",
         "readOnly": "Lumen is read-only by default.",
         "asksFirst": "The access level you choose determines which changes need your confirmation.",
-        "setUp": "Set up now"
+        "setUp": "Set up now",
+        "short": "Lumen",
+        "services": "Works with DeepSeek, Qwen, Kimi, OpenAI, Claude, Gemini and more, including Coding Plan subscriptions and models on this computer.",
+        "openAnyTime": "Open it any time from the top bar, or press"
       },
       "ready": {
         "title": "Everything is ready",
-        "body": "Here is where everything lives in Voxelight. You can reopen this welcome setup anytime from F1."
+        "body": "Here is where everything lives in Voxelight. You can reopen this welcome setup anytime from F1.",
+        "short": "Ready",
+        "installTitle": "Next: install a version",
+        "installBody": "Pick a Minecraft version, and Voxelight downloads it with the Java it needs.",
+        "install": "Install a version"
       }
     },
     "destinations": "Destinations",

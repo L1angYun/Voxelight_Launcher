@@ -312,6 +312,61 @@ describe("FirstRunTour", () => {
     expect(document.activeElement).toBe(main);
   });
 
+  it("goes back to a step already seen from its square in the head, never ahead", async () => {
+    installLauncher();
+    await render(createElement(FirstRunTour));
+    const head = () => tour()!.querySelector(".vx-setup-progress")!;
+    const reachable = () => [...head().querySelectorAll("button")].map((button) => button.textContent);
+    expect(reachable()).toEqual([]);
+
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    expect(reachable()).toEqual(["Look", "Player"]);
+    expect(head().querySelector('[aria-current="step"]')?.textContent).toBe("Runtime");
+
+    await click(tourButton("Look"));
+    expect(tour()!.getAttribute("data-tour-step")).toBe("1");
+    // The steps seen on the way stay open; Lumen and Ready are still ahead.
+    expect(reachable()).toEqual(["Player", "Runtime"]);
+    await click(tourButton("Runtime"));
+    expect(tour()!.getAttribute("data-tour-step")).toBe("3");
+  });
+
+  it("signs in over the setup and keeps the setup where it was", async () => {
+    installLauncher();
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    expect(document.querySelector("dialog")).toBeNull();
+
+    await click(tourButton("Sign in"));
+    const dialog = document.querySelector("dialog");
+    expect(dialog).not.toBeNull();
+    expect(dialog!.closest(".vx-tour")).not.toBeNull();
+    expect(tour()!.getAttribute("data-tour-step")).toBe("2");
+  });
+
+  it("leads on to installing a first version from the last step when there is none", async () => {
+    const stub = installLauncher();
+    const onInstallVersion = vi.fn();
+    await render(createElement(FirstRunTour, { onInstallVersion }));
+    for (let step = 1; step < 5; step += 1) await click(tourButton("Next"));
+    expect(tour()!.querySelector(".vx-oobe__chips")).toBeNull();
+
+    await click(tourButton("Install a version"));
+    expect(onInstallVersion).toHaveBeenCalledTimes(1);
+    expect(tour()).toBeNull();
+    expect(stub.setTourCompleted).toHaveBeenCalledWith(true);
+  });
+
+  it("sums up the choices instead once a version is installed", async () => {
+    const stub = installLauncher();
+    stub.data = { ...stub.data!, instances: [{ id: "a", name: "Aurora", versionId: "1.21.4" } as never] };
+    await render(createElement(FirstRunTour, { onInstallVersion: vi.fn() }));
+    for (let step = 1; step < 5; step += 1) await click(tourButton("Next"));
+    expect(() => tourButton("Install a version")).toThrow();
+    expect(tour()!.querySelector(".vx-oobe__chips")).not.toBeNull();
+  });
+
   it("moves to the final step with Next without opening Settings", async () => {
     const stub = installLauncher();
     const onSetUpLumen = vi.fn();
@@ -450,10 +505,10 @@ describe("FirstRunTour", () => {
     expect(document.activeElement).toBe(heading);
     expect(heading.tabIndex).toBe(-1);
 
-    // Tab from the title reaches the first control after it (the language
-    // picker on the first step), not Skip above it.
+    // Tab from the title reaches the first control after it (the chosen theme
+    // on the first step), not Skip above it.
     await pressKey("Tab");
-    expect(document.activeElement).toBe(tourButton("Language"));
+    expect(document.activeElement).toBe(card.querySelector('.vx-oobe__tiles [role="radio"][aria-checked="true"]'));
     expect(heading.compareDocumentPosition(document.activeElement!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     // Shift+Tab from the title reaches Skip, the control just before it.
@@ -476,17 +531,17 @@ describe("FirstRunTour", () => {
     expect(document.activeElement).toBe(tourButton("Next"));
   });
 
-  it("anchors the 560 card on the reading-page left edge with a fixed header and footer", () => {
+  it("anchors the 600 card on the reading-page left edge with a fixed header and footer", () => {
     const card = tourDeclarations(".vx-tour__card");
     expect(card["--tour-top"]).toBe("calc(var(--shell-height, 82px) + var(--space-5))");
     expect(card["--tour-gutter"]).toBe("max(var(--space-5), calc((100vw - var(--content-max)) / 2 + var(--space-6)))");
     expect(card["--tour-room"]).toBe("calc(100dvh - var(--tour-top) - var(--space-5))");
-    expect(card.width).toBe("min(560px, calc(100vw - var(--space-6)))");
+    expect(card.width).toBe("min(600px, calc(100vw - var(--space-6)))");
     // One height for every step: Next stays under the pointer from step to step.
-    expect(card["block-size"]).toBe("min(632px, var(--tour-room))");
+    expect(card["block-size"]).toBe("min(648px, var(--tour-room))");
     expect(card["inset-block-start"]).toBe("var(--tour-top)");
     expect(card["inset-inline-start"]).toBe("var(--tour-gutter)");
-    expect(tourDeclarations(".vx-tour__head")["block-size"]).toBe("var(--space-7)");
+    expect(tourDeclarations(".vx-tour__head")["block-size"]).toBe("var(--space-8)");
     expect(tourDeclarations(".vx-tour__scroll").overflow).toBe("auto");
     // The footer sits on the card's bottom edge, outside the scrolling body.
     expect(tourDeclarations(".vx-tour__actions")["block-size"]).toBe("var(--space-8)");
@@ -500,19 +555,24 @@ describe("FirstRunTour", () => {
     installLauncher();
     await render(createElement(FirstRunTour));
     const card = tour()!;
-    expect(card.querySelector(".vx-tour__head")!.textContent).toBe("Step 1 of 5Skip");
+    // The head is the way through the five steps, then Skip.
+    expect(card.querySelector(".vx-tour__head")!.textContent).toBe("LookPlayerRuntimeLumenReadySkip");
+    expect(card.querySelector(".vx-setup-progress")?.getAttribute("aria-label")).toBe("Step 1 of 5");
     for (const label of ["Horizon", "Follow system"]) {
       const named = [...card.querySelectorAll(".vx-tour__scroll *")].filter((item) => !item.children.length && item.textContent === label);
       expect(named.every((item) => item.closest("button")), label).toBe(true);
     }
   });
 
-  it("composes the shared well for every box on the card", () => {
-    expect(tourDeclarations(".vx-oobe__panel").background).toBeUndefined();
+  it("lays every box on the card in the glass's own layer, and keeps the sunken well for the solid material", () => {
+    expect(tourDeclarations(".vx-oobe__panel").background).toBe("var(--surface-sunken)");
+    const layered = ':root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-oobe__panel';
+    expect(tourDeclarations(layered).background).toBe("var(--layer-inner)");
+    expect(tourDeclarations(layered)["box-shadow"]).toContain("var(--edge-layer-inner)");
+    // A path is a row in the checks, never a box of its own.
     expect(tourDeclarations(".vx-oobe__path-row").background).toBeUndefined();
-    expect(tourDeclarations(".vx-oobe__path-row")["border-radius"]).toBeUndefined();
     const source = readFileSync("src/app/FirstRunTour.tsx", "utf8");
-    expect(source).toContain('className="vx-oobe__panel vx-well"');
+    expect(source).not.toContain("vx-well");
     expect(source).not.toContain("Later");
   });
 

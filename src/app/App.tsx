@@ -699,6 +699,7 @@ function AppShellContent() {
             reopen={tourRequested}
             onDismissed={() => setTourRequested(false)}
             onSetUpLumen={openAssistantSettings}
+            onInstallVersion={() => setCreateRequested(true)}
           />
         </>
       ) : null}

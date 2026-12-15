@@ -117,22 +117,28 @@
     "oobe": {
       "welcome": {
         "title": "Da forma a tu espacio en Voxelight",
-        "body": "Elige tu idioma, tema y estilo del mundo 3D en vivo. Los cambios se previsualizan al instante detrás de esta tarjeta."
+        "body": "Elige tu idioma, tema y estilo del mundo 3D en vivo. Los cambios se previsualizan al instante detrás de esta tarjeta.",
+        "short": "Aspecto"
       },
       "account": {
         "title": "Identidad del jugador",
-        "body": "Añade un jugador sin conexión ahora para empezar rápido, o inicia sesión con Microsoft o Authlib en cualquier momento en Jugadores.",
+        "body": "Añade un jugador sin conexión para empezar ya, o inicia sesión con Microsoft o con un servidor Authlib sin salir de la configuración.",
         "existing": "Jugadores listos",
         "none": "Aún no se ha añadido ningún jugador.",
         "offlineLabel": "Jugador rápido sin conexión",
         "offlinePlaceholder": "De 3 a 16 letras, números o _",
         "addOffline": "Añadir jugador",
         "added": "Se añadió el jugador sin conexión {{name}}.",
-        "invalidName": "Introduce de 3 a 16 letras, números o guiones bajos."
+        "invalidName": "Introduce de 3 a 16 letras, números o guiones bajos.",
+        "short": "Jugador",
+        "more": "y {{count}} más",
+        "signInTitle": "Cuenta de Microsoft o Authlib",
+        "signInBody": "Inicia sesión para entrar en servidores oficiales y usar tu propia skin.",
+        "signIn": "Iniciar sesión"
       },
       "environment": {
         "title": "Entorno y descargas",
-        "body": "Elige tu fuente de descarga preferida y comprueba el estado de Java y la asignación automática de memoria.",
+        "body": "Elige de dónde vienen las descargas. Java, la memoria y la red se comprueban solos.",
         "javaTitle": "Entorno de ejecución de Java",
         "javaChecking": "Buscando entornos de ejecución instalados…",
         "javaFound": "Se encontraron {{count}} entornos de Java (hasta Java {{major}}).",
@@ -154,6 +160,13 @@
           "official": "Oficial",
           "auto": "Automático",
           "bmclapi": "BMCLAPI"
+        },
+        "short": "Entorno",
+        "proxyChecking": "Comprobando la red…",
+        "sourceHints": {
+          "official": "Los servidores de Mojang.",
+          "auto": "Mide las dos fuentes y empieza por la más rápida; la otra queda de reserva.",
+          "bmclapi": "Un espejo en China continental, normalmente más rápido allí."
         }
       },
       "lumen": {
@@ -162,11 +175,18 @@
         "ownKey": "Tú aportas tu propia clave de API del proveedor de IA.",
         "readOnly": "Por defecto, Lumen funciona en modo de solo lectura.",
         "asksFirst": "El nivel de acceso que elijas determina qué cambios tendrás que confirmar antes de que se apliquen.",
-        "setUp": "Configurar ahora"
+        "setUp": "Configurar ahora",
+        "short": "Lumen",
+        "services": "Funciona con DeepSeek, Qwen, Kimi, OpenAI, Claude, Gemini y más, incluidas las suscripciones tipo Coding Plan y los modelos de este equipo.",
+        "openAnyTime": "Ábrelo cuando quieras desde la barra superior o pulsa"
       },
       "ready": {
         "title": "Todo listo",
-        "body": "Aquí tienes los cinco destinos y los tres accesos de la barra de Voxelight. Puedes volver a abrir esta configuración inicial en cualquier momento con F1."
+        "body": "Aquí tienes los cinco destinos y los tres accesos de la barra de Voxelight. Puedes volver a abrir esta configuración inicial en cualquier momento con F1.",
+        "short": "Listo",
+        "installTitle": "Siguiente: instala una versión",
+        "installBody": "Elige una versión de Minecraft y Voxelight la descarga con el Java que necesita.",
+        "install": "Instalar una versión"
       }
     },
     "destinations": "Cinco destinos",

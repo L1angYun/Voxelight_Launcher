@@ -116,22 +116,28 @@
     "oobe": {
       "welcome": {
         "title": "打造你的 Voxelight 空間",
-        "body": "選擇介面語言、主題與即時 3D 世界風格，背景中的場景會即時回應你的切換。"
+        "body": "選擇介面語言、主題與即時 3D 世界風格，背景中的場景會即時回應你的切換。",
+        "short": "外觀"
       },
       "account": {
         "title": "玩家身分",
-        "body": "現在即可新增一個離線角色快速開玩；Microsoft 正版與第三方認證帳號也可隨時在「角色」頁面登入。",
+        "body": "新增一個離線角色就能馬上開玩；也可以直接在這裡登入微軟正版或外置認證帳號。",
         "existing": "已備妥的角色",
         "none": "尚未新增玩家角色。",
         "offlineLabel": "快速建立離線角色",
         "offlinePlaceholder": "3–16 位字母、數字或底線",
         "addOffline": "新增角色",
         "added": "已新增離線角色 {{name}}。",
-        "invalidName": "請輸入 3–16 位字母、數字或底線。"
+        "invalidName": "請輸入 3–16 位字母、數字或底線。",
+        "short": "玩家",
+        "more": "另有 {{count}} 個",
+        "signInTitle": "微軟正版或外置認證帳號",
+        "signInBody": "登入後可進入正版伺服器，並使用你自己的外觀。",
+        "signIn": "登入"
       },
       "environment": {
         "title": "執行環境與下載",
-        "body": "選擇偏好的下載來源，並確認本機 Java 與記憶體自動配置已就緒。",
+        "body": "選擇遊戲檔案從哪裡下載。Java、記憶體和網路會自動偵測。",
         "javaTitle": "Java 執行環境",
         "javaChecking": "正在偵測本機已安裝的執行環境……",
         "javaFound": "已偵測到 {{count}} 個 Java 環境（最高 Java {{major}}）。",
@@ -152,6 +158,13 @@
           "official": "僅官方來源",
           "auto": "自動測速",
           "bmclapi": "BMCLAPI"
+        },
+        "short": "環境",
+        "proxyChecking": "正在偵測網路…",
+        "sourceHints": {
+          "official": "Mojang 官方伺服器。",
+          "auto": "同時測速兩個下載來源，優先使用較快的一個，另一個作為備援。",
+          "bmclapi": "中國大陸的鏡像，在中國大陸通常較快。"
         }
       },
       "lumen": {
@@ -160,11 +173,18 @@
         "ownKey": "你需要自備 AI 服務商的 API Key。",
         "readOnly": "Lumen 預設以唯讀模式執行。",
         "asksFirst": "哪些變更需要你事先確認，取決於你選擇的權限等級。",
-        "setUp": "立即設定"
+        "setUp": "立即設定",
+        "short": "Lumen",
+        "services": "支援 DeepSeek、通義千問、Kimi、OpenAI、Claude、Gemini 等服務，也支援各家的 Coding Plan 方案和本機模型。",
+        "openAnyTime": "隨時可從頂欄開啟，或按"
       },
       "ready": {
         "title": "一切準備就緒",
-        "body": "這裡是 Voxelight 的五個頁面和三個頂欄入口；隨時可按 F1 再次開啟此引導。"
+        "body": "這裡是 Voxelight 的五個頁面和三個頂欄入口；隨時可按 F1 再次開啟此引導。",
+        "short": "完成",
+        "installTitle": "下一步：安裝一個版本",
+        "installBody": "選擇一個 Minecraft 版本，Voxelight 會連同所需的 Java 一起下載。",
+        "install": "安裝版本"
       }
     },
     "destinations": "五個頁面",

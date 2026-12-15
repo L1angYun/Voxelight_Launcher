@@ -116,22 +116,28 @@
     "oobe": {
       "welcome": {
         "title": "Voxelight の空間を整えましょう",
-        "body": "言語、テーマ、リアルタイム 3D ワールドのスタイルを選択してください。変更はカードの背後に即座にプレビューされます。"
+        "body": "言語、テーマ、リアルタイム 3D ワールドのスタイルを選択してください。変更はカードの背後に即座にプレビューされます。",
+        "short": "外観"
       },
       "account": {
         "title": "プレイヤー設定",
-        "body": "今すぐオフラインプレイヤーを追加して始めることも、Microsoft や Authlib で「プレイヤー」ページからいつでもサインインすることもできます。",
+        "body": "オフラインプレイヤーを追加すればすぐに遊べます。Microsoft アカウントや Authlib サーバーへのログインも、ここからそのまま行えます。",
         "existing": "準備済みのプレイヤー",
         "none": "プレイヤーがまだ追加されていません。",
         "offlineLabel": "クイックオフラインプレイヤー",
         "offlinePlaceholder": "3〜16 文字の英数字または _",
         "addOffline": "プレイヤーを追加",
         "added": "オフラインプレイヤー「{{name}}」を追加しました。",
-        "invalidName": "3〜16 文字の半角英数字またはアンダースコアを入力してください。"
+        "invalidName": "3〜16 文字の半角英数字またはアンダースコアを入力してください。",
+        "short": "プレイヤー",
+        "more": "ほか {{count}} 人",
+        "signInTitle": "Microsoft または Authlib アカウント",
+        "signInBody": "ログインすると公式サーバーに入れて、自分のスキンも使えます。",
+        "signIn": "ログイン"
       },
       "environment": {
         "title": "実行環境とダウンロード",
-        "body": "優先するダウンロードソースを選び、Java とメモリ自動割り当ての準備状況を確認します。",
+        "body": "ダウンロード元を選びます。Java、メモリ、ネットワークは自動で確認します。",
         "javaTitle": "Java ランタイム",
         "javaChecking": "インストール済みのランタイムを確認しています…",
         "javaFound": "{{count}} 件の Java ランタイムを検出しました（最新：Java {{major}}）。",
@@ -152,6 +158,13 @@
           "official": "公式のみ",
           "auto": "自動",
           "bmclapi": "BMCLAPI"
+        },
+        "short": "環境",
+        "proxyChecking": "ネットワークを確認しています…",
+        "sourceHints": {
+          "official": "Mojang の公式サーバーです。",
+          "auto": "両方の速度を測り、速い方から使います。もう一方は予備として残ります。",
+          "bmclapi": "中国本土のミラーです。中国本土では通常こちらが速くなります。"
         }
       },
       "lumen": {
@@ -160,11 +173,18 @@
         "ownKey": "AI プロバイダーの API キーはご自身で用意します。",
         "readOnly": "既定では、Lumen は読み取り専用です。",
         "asksFirst": "どの変更に事前の確認が必要かは、選択した権限レベルによって決まります。",
-        "setUp": "今すぐ設定"
+        "setUp": "今すぐ設定",
+        "short": "Lumen",
+        "services": "DeepSeek、Qwen、Kimi、OpenAI、Claude、Gemini などに対応し、Coding Plan などのプランや、この PC 上のモデルも使えます。",
+        "openAnyTime": "トップバーからいつでも開けます。ショートカットは"
       },
       "ready": {
         "title": "すべての準備が整いました",
-        "body": "Voxelight の 5 つの目的地と 3 つのバー入口はこちらにまとまっています。この初回セットアップは F1 キーでいつでも開き直せます。"
+        "body": "Voxelight の 5 つの目的地と 3 つのバー入口はこちらにまとまっています。この初回セットアップは F1 キーでいつでも開き直せます。",
+        "short": "完了",
+        "installTitle": "次へ：バージョンをインストール",
+        "installBody": "Minecraft のバージョンを選ぶと、必要な Java と一緒にダウンロードします。",
+        "install": "バージョンをインストール"
       }
     },
     "destinations": "移動先",

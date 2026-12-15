@@ -2,8 +2,13 @@ import { useOverlayGlass } from "../visual/glass/glassContext";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { afterOverlayExit } from "./modalPresence";
 import { useTranslation } from "react-i18next";
-import { Cpu, Download, FolderOpen, Globe, Layers, Library, Play, Radar, RefreshCw, RotateCcw, Search, Settings, Sparkles, UserPlus, UserRound, Users } from "lucide-react";
+import { Cpu, Download, FolderOpen, Globe, Layers, Library, LogIn, Monitor, Moon, Mountain, Play, Plus, Radar, RefreshCw, RotateCcw, Search, Settings, Sun, Sunrise, UserPlus, UserRound, Users } from "lucide-react";
 import { Button } from "../components/ui/Button";
+import { ChoiceCard, ChoiceGroup } from "../components/ui/ChoiceCard";
+import { LumenStar } from "../components/ui/LumenStar";
+import { StatusMark, type StatusMarkState } from "../components/ui/StatusMark";
+import { PlayerAvatar } from "../components/PlayerAvatar";
+import { LoginDialog } from "../features/accounts/LoginDialog";
 import { Notice } from "../components/ui/Notice";
 import { focusOrder } from "../components/ui/focusOrder";
 import { Segmented } from "../components/ui/Segmented";
@@ -26,15 +31,30 @@ import {
   type MemoryOverview,
 } from "../lib/launcher";
 import { useLauncher } from "./controller/LauncherProvider";
+import { assistantShortcut } from "./useShortcuts";
+import { SetupProgress } from "./SetupProgress";
 import "./tour.css";
 
-const oobeSteps = [
-  { id: "welcome", titleKey: "shell:tour.oobe.welcome.title", bodyKey: "shell:tour.oobe.welcome.body" },
-  { id: "account", titleKey: "shell:tour.oobe.account.title", bodyKey: "shell:tour.oobe.account.body" },
-  { id: "environment", titleKey: "shell:tour.oobe.environment.title", bodyKey: "shell:tour.oobe.environment.body" },
-  { id: "lumen", titleKey: "shell:tour.oobe.lumen.title", bodyKey: "shell:tour.oobe.lumen.body" },
-  { id: "ready", titleKey: "shell:tour.oobe.ready.title", bodyKey: "shell:tour.oobe.ready.body" },
+const oobeSteps = (["welcome", "account", "environment", "lumen", "ready"] as const).map((id) => ({
+  id,
+  titleKey: `shell:tour.oobe.${id}.title`,
+  bodyKey: `shell:tour.oobe.${id}.body`,
+  shortKey: `shell:tour.oobe.${id}.short`,
+}));
+
+const themeChoices = [
+  { value: "system", icon: Monitor },
+  { value: "dark", icon: Moon },
+  { value: "light", icon: Sun },
 ] as const;
+
+const sceneChoices = [
+  { value: "horizon", icon: Sunrise },
+  { value: "massif", icon: Mountain },
+] as const;
+
+/** Players listed on the card before the rest are counted. */
+const SHOWN_PLAYERS = 3;
 
 const destinationItems = [
   { id: "home", icon: Play },
@@ -60,10 +80,13 @@ export function FirstRunTour({
   reopen = false,
   onDismissed,
   onSetUpLumen,
+  onInstallVersion,
 }: {
   reopen?: boolean;
   onDismissed?: () => void;
   onSetUpLumen?: () => void;
+  /** Leads on to installing a first version once the setup is saved. */
+  onInstallVersion?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const { bootstrapped, config, data, setConfig, saveConfig, setTourCompleted, refresh } = useLauncher();
@@ -72,7 +95,17 @@ export function FirstRunTour({
   const availability = useWorldAvailability();
   const worldPaused = useWorldPaused();
   const { stage: introStage } = useIntroStage();
-  const [step, setStep] = useState(0);
+  const [step, setStepState] = useState(0);
+  /** The furthest step opened, so the way back can also lead forward again. */
+  const [reached, setReached] = useState(0);
+  /** Which way the last move went: the new step arrives from that side. */
+  const [direction, setDirection] = useState<"forward" | "back">("forward");
+  const [loginOpen, setLoginOpen] = useState(false);
+  const setStep = (next: number) => {
+    setDirection(next < step ? "back" : "forward");
+    setStepState(next);
+    setReached((previous) => Math.max(previous, next));
+  };
   const [dismissed, setDismissed] = useState(false);
   const [present, setPresent] = useState(false);
   const [draft, setDraft] = useState<Config>(config);
@@ -316,7 +349,10 @@ export function FirstRunTour({
 
   useLayoutEffect(() => {
     if (!tourOpen) return;
-    setStep(0);
+    setStepState(0);
+    setReached(0);
+    setDirection("forward");
+    setLoginOpen(false);
     setUnsaved(null);
     initialConfigRef.current = config;
     draftRef.current = config;
@@ -474,6 +510,14 @@ export function FirstRunTour({
     accounts: t("shell:tour.steps.accounts.body"),
   } as const;
 
+  const selectedPlayer = accounts.find((account) => account.isSelected) ?? accounts[0];
+  const shownPlayers = accounts.slice(0, SHOWN_PLAYERS);
+  const morePlayers = accounts.length - shownPlayers.length;
+  const javaState: StatusMarkState = javaBusy ? "busy" : javaList && javaList.length > 0 ? "ok" : "unknown";
+  const showNetwork = Boolean(proxyReport) || desktop;
+  const noVersions = (data?.instances.length ?? 0) === 0;
+  const lumenKeys = assistantShortcut(t);
+
   return (
     <div className="vx-tour" data-present={visible} inert={!visible || undefined} aria-hidden={!visible || undefined}>
       <div
@@ -499,44 +543,34 @@ export function FirstRunTour({
         </span>
 
         <div className="vx-tour__head">
-          <span className="vx-tour__count">
-            {t("shell:tour.step", { current: step + 1, total: oobeSteps.length })}
-          </span>
+          <SetupProgress
+            steps={oobeSteps.map((item) => ({ id: item.id, label: t(item.shortKey) }))}
+            current={step}
+            reached={reached}
+            label={t("shell:tour.step", { current: step + 1, total: oobeSteps.length })}
+            onSelect={(index) => { if (!finishing) setStep(index); }}
+          />
           {last ? null : <Button variant="ghost" size="sm" onClick={() => skip()}>{t("shell:tour.skip")}</Button>}
         </div>
 
-        <div className="vx-tour__scroll" key={current.id}>
+        <div className="vx-tour__scroll" key={current.id} data-direction={direction}>
         <div className="vx-oobe__header">
           <h2 ref={headingRef} className="vx-tour__heading" tabIndex={-1}>{t(last && unsaved ? "shell:tour.unsavedTitle" : current.titleKey)}</h2>
           <p className="vx-tour__body" id={bodyId}>{t(current.bodyKey)}</p>
         </div>
 
         {step === 0 ? (
-          <div className="vx-oobe__stack">
-            <div className="vx-oobe__grid">
-            <div className="vx-oobe__field">
-              <span className="vx-oobe__label">{t("settings:fields.language")}</span>
-              <Select
-                aria-label={t("settings:fields.language")}
-                value={draft.language}
-                onChange={(value) => previewAppearance("language", value as Config["language"])}
-                options={[
-                  { value: "system", label: t("settings:language.system") },
-                  ...SUPPORTED_LOCALES.map((code) => ({ value: code, label: LOCALE_LABELS[code] })),
-                ]}
-              />
-            </div>
-
+          <div className="vx-oobe__stack vx-arrive">
             <div
               className="vx-oobe__field"
               onPointerDown={(event) => {
                 themeOriginRef.current = { x: event.clientX, y: event.clientY };
               }}
             >
-              <span className="vx-oobe__label">{t("settings:fields.theme")}</span>
-              <Segmented
-                semantic="toggle"
-                label={t("settings:fields.theme")}
+              <span className="vx-oobe__label" id={`${bodyId}-theme`}>{t("settings:fields.theme")}</span>
+              <ChoiceGroup
+                className="vx-oobe__tiles"
+                labelledBy={`${bodyId}-theme`}
                 value={draft.theme}
                 onChange={(value) => {
                   const origin = themeOriginRef.current;
@@ -545,55 +579,16 @@ export function FirstRunTour({
                   if (appearance.transitionTheme) appearance.transitionTheme(apply, origin);
                   else apply();
                 }}
-                options={[
-                  { value: "system", label: t("settings:theme.system") },
-                  { value: "dark", label: t("settings:theme.dark") },
-                  { value: "light", label: t("settings:theme.light") },
-                ]}
-              />
+              >
+                {themeChoices.map(({ value, icon: Icon }) => (
+                  <ChoiceCard key={value} value={value} className="vx-oobe__tile" icon={<Icon size={18} />} title={t(`settings:theme.${value}`)} />
+                ))}
+              </ChoiceGroup>
             </div>
 
             <div className="vx-oobe__field">
-              <span className="vx-oobe__label">{t("settings:fields.worldScene")}</span>
-              <Segmented
-                semantic="toggle"
-                label={t("settings:fields.worldScene")}
-                value={draft.worldScene}
-                onChange={(value) => previewAppearance("worldScene", value as Config["worldScene"])}
-                options={[
-                  { value: "horizon", label: t("settings:worldScene.horizon") },
-                  { value: "massif", label: t("settings:worldScene.massif") },
-                ]}
-              />
-            </div>
-
-            <div className="vx-oobe__field">
-              <span className="vx-oobe__label">{t("settings:fields.worldMaterial")}</span>
-              <Segmented
-                semantic="toggle"
-                label={t("settings:fields.worldMaterial")}
-                value={draft.worldMaterial}
-                onChange={(value) => previewAppearance("worldMaterial", value as Config["worldMaterial"])}
-                options={[
-                  { value: "lattice", label: t("settings:worldMaterial.lattice") },
-                  { value: "solid", label: t("settings:worldMaterial.solid") },
-                ]}
-              />
-            </div>
-
-            <div className="vx-oobe__field vx-oobe__field--wide">
-              <span className="vx-oobe__label">{t("settings:fields.effects")}</span>
               <div className="vx-oobe__row">
-                <Segmented
-                  semantic="toggle"
-                  label={t("settings:fields.effects")}
-                  value={draft.effects}
-                  onChange={(value) => previewAppearance("effects", value as Config["effects"])}
-                  options={[
-                    { value: "full", label: t("settings:effects.full") },
-                    { value: "lite", label: t("settings:effects.lite") },
-                  ]}
-                />
+                <span className="vx-oobe__label" id={`${bodyId}-scene`}>{t("settings:fields.worldScene")}</span>
                 {canReplayIntro ? (
                   <Button
                     variant="ghost"
@@ -607,27 +602,82 @@ export function FirstRunTour({
                   </Button>
                 ) : null}
               </div>
+              <ChoiceGroup
+                className="vx-oobe__tiles"
+                labelledBy={`${bodyId}-scene`}
+                value={draft.worldScene}
+                onChange={(value) => previewAppearance("worldScene", value as Config["worldScene"])}
+              >
+                {sceneChoices.map(({ value, icon: Icon }) => (
+                  <ChoiceCard key={value} value={value} className="vx-oobe__tile" icon={<Icon size={18} />} title={t(`settings:worldScene.${value}`)} />
+                ))}
+              </ChoiceGroup>
             </div>
-          </div>
+
+            <div className="vx-oobe__grid">
+              <div className="vx-oobe__field">
+                <span className="vx-oobe__label">{t("settings:fields.language")}</span>
+                <Select
+                  aria-label={t("settings:fields.language")}
+                  value={draft.language}
+                  onChange={(value) => previewAppearance("language", value as Config["language"])}
+                  options={[
+                    { value: "system", label: t("settings:language.system") },
+                    ...SUPPORTED_LOCALES.map((code) => ({ value: code, label: LOCALE_LABELS[code] })),
+                  ]}
+                />
+              </div>
+              <div className="vx-oobe__field">
+                <span className="vx-oobe__label">{t("settings:fields.worldMaterial")}</span>
+                <Segmented
+                  semantic="toggle"
+                  label={t("settings:fields.worldMaterial")}
+                  value={draft.worldMaterial}
+                  onChange={(value) => previewAppearance("worldMaterial", value as Config["worldMaterial"])}
+                  options={[
+                    { value: "lattice", label: t("settings:worldMaterial.lattice") },
+                    { value: "solid", label: t("settings:worldMaterial.solid") },
+                  ]}
+                />
+              </div>
+              <div className="vx-oobe__field vx-oobe__field--wide">
+                <span className="vx-oobe__label">{t("settings:fields.effects")}</span>
+                <Segmented
+                  semantic="toggle"
+                  label={t("settings:fields.effects")}
+                  value={draft.effects}
+                  onChange={(value) => previewAppearance("effects", value as Config["effects"])}
+                  options={[
+                    { value: "full", label: t("settings:effects.full") },
+                    { value: "lite", label: t("settings:effects.lite") },
+                  ]}
+                />
+              </div>
+            </div>
           </div>
         ) : null}
 
         {step === 1 ? (
-          <div className="vx-oobe__stack">
-            <div className="vx-oobe__panel vx-well">
-              <span className="vx-oobe__label">{t("shell:tour.oobe.account.existing")}</span>
+          <div className="vx-oobe__stack vx-arrive">
+            <section className="vx-oobe__panel" aria-labelledby={`${bodyId}-players`}>
+              <h3 className="vx-oobe__label" id={`${bodyId}-players`}>{t("shell:tour.oobe.account.existing")}</h3>
               {accounts.length > 0 ? (
-                <div className="vx-oobe__chips">
-                  {accounts.map((account) => (
-                    <span key={account.id} className="vx-oobe__chip">
-                      {account.username}
-                    </span>
+                <ul className="vx-oobe__players">
+                  {shownPlayers.map((account) => (
+                    <li key={account.id} className="vx-oobe__player">
+                      <PlayerAvatar skinUrl={account.skinUrl} username={account.username} size={28} />
+                      <span className="vx-oobe__player-name">{account.username}</span>
+                      <span className="vx-oobe__muted">{t(`accounts:type.${account.type}`, { defaultValue: t("accounts:type.unknown") })}</span>
+                    </li>
                   ))}
-                </div>
+                  {morePlayers > 0 ? (
+                    <li className="vx-oobe__muted">{t("shell:tour.oobe.account.more", { count: morePlayers })}</li>
+                  ) : null}
+                </ul>
               ) : (
                 <p className="vx-oobe__muted">{t("shell:tour.oobe.account.none")}</p>
               )}
-            </div>
+            </section>
 
             <div className="vx-oobe__field">
               <span className="vx-oobe__label">{t("shell:tour.oobe.account.offlineLabel")}</span>
@@ -658,11 +708,21 @@ export function FirstRunTour({
               {accountNotice ? <p className="vx-oobe__status" role="status">{accountNotice}</p> : null}
               {accountError ? <p className="vx-oobe__error" role="alert">{accountError}</p> : null}
             </div>
+
+            <div className="vx-oobe__panel vx-oobe__offer">
+              <span className="vx-oobe__offer-text">
+                <span className="vx-oobe__offer-title">{t("shell:tour.oobe.account.signInTitle")}</span>
+                <span className="vx-oobe__muted">{t("shell:tour.oobe.account.signInBody")}</span>
+              </span>
+              <Button variant="secondary" icon={<LogIn size={14} />} onClick={() => setLoginOpen(true)}>
+                {t("shell:tour.oobe.account.signIn")}
+              </Button>
+            </div>
           </div>
         ) : null}
 
         {step === 2 ? (
-          <div className="vx-oobe__stack">
+          <div className="vx-oobe__stack vx-arrive">
             <div className="vx-oobe__field">
               <span className="vx-oobe__label">{t("settings:fields.downloadSource")}</span>
               <Segmented
@@ -676,60 +736,73 @@ export function FirstRunTour({
                   { value: "bmclapi", label: t("shell:tour.oobe.environment.sources.bmclapi") },
                 ]}
               />
+              <p className="vx-oobe__muted vx-settle" key={draft.downloadSource}>
+                {t(`shell:tour.oobe.environment.sourceHints.${draft.downloadSource}`)}
+              </p>
             </div>
 
-            <div className="vx-oobe__env-grid">
-              <div className="vx-oobe__panel vx-well">
-                <div className="vx-oobe__panel-head">
-                  <span className="vx-oobe__label">
-                    <Cpu size={14} aria-hidden="true" />
-                    {t("shell:tour.oobe.environment.javaTitle")}
+            <ul className="vx-oobe__panel vx-oobe__checks">
+              <li className="vx-oobe__check">
+                <StatusMark state={javaState} />
+                <span className="vx-oobe__check-text">
+                  <span className="vx-oobe__check-title"><Cpu size={14} aria-hidden="true" />{t("shell:tour.oobe.environment.javaTitle")}</span>
+                  <span className="vx-oobe__muted">
+                    {javaBusy
+                      ? t("shell:tour.oobe.environment.javaChecking")
+                      : javaList && javaList.length > 0 && highestJava
+                        ? t("shell:tour.oobe.environment.javaFound", { count: javaList.length, major: highestJava })
+                        : t("shell:tour.oobe.environment.javaNone")}
                   </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<RefreshCw size={13} />}
-                    loading={javaBusy}
-                    onClick={() => void probeEnvironment()}
-                  >
-                    {t("shell:tour.oobe.environment.redetect")}
-                  </Button>
-                </div>
-                <p className="vx-oobe__muted">
-                  {javaBusy
-                    ? t("shell:tour.oobe.environment.javaChecking")
-                    : javaList && javaList.length > 0 && highestJava
-                      ? t("shell:tour.oobe.environment.javaFound", { count: javaList.length, major: highestJava })
-                      : t("shell:tour.oobe.environment.javaNone")}
-                </p>
-              </div>
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<RefreshCw size={13} />}
+                  loading={javaBusy}
+                  onClick={() => void probeEnvironment()}
+                >
+                  {t("shell:tour.oobe.environment.redetect")}
+                </Button>
+              </li>
 
-              <div className="vx-oobe__panel vx-well">
-                <div className="vx-oobe__panel-head">
-                  <span className="vx-oobe__label">
-                    <Layers size={14} aria-hidden="true" />
-                    {t("shell:tour.oobe.environment.memoryTitle")}
+              <li className="vx-oobe__check">
+                <StatusMark state="ok" />
+                <span className="vx-oobe__check-text">
+                  <span className="vx-oobe__check-title"><Layers size={14} aria-hidden="true" />{t("shell:tour.oobe.environment.memoryTitle")}</span>
+                  <span className="vx-oobe__muted">
+                    {memoryOverview && memoryOverview.totalMb != null
+                      ? t("shell:tour.oobe.environment.memorySummary", {
+                        total: gb.format(memoryOverview.totalMb / 1024),
+                        recommended: memoryOverview.recommendedMb,
+                      })
+                      : t("shell:tour.oobe.environment.memoryAuto")}
                   </span>
-                </div>
-                <p className="vx-oobe__muted">
-                  {memoryOverview && memoryOverview.totalMb != null
-                    ? t("shell:tour.oobe.environment.memorySummary", {
-                      total: gb.format(memoryOverview.totalMb / 1024),
-                      recommended: memoryOverview.recommendedMb,
-                    })
-                    : t("shell:tour.oobe.environment.memoryAuto")}
-                </p>
-              </div>
-            </div>
+                </span>
+              </li>
 
-            {proxyReport ? (
-              <div className="vx-oobe__panel vx-well">
-                <div className="vx-oobe__panel-head">
-                  <span className="vx-oobe__label">
-                    <Radar size={14} aria-hidden="true" />
-                    {t("shell:tour.oobe.environment.proxyTitle")}
+              {showNetwork ? (
+                <li className="vx-oobe__check">
+                  <StatusMark state={proxyReport ? "ok" : "busy"} />
+                  <span className="vx-oobe__check-text">
+                    <span className="vx-oobe__check-title"><Radar size={14} aria-hidden="true" />{t("shell:tour.oobe.environment.proxyTitle")}</span>
+                    <span className="vx-oobe__muted">
+                      {!proxyReport
+                        ? t("shell:tour.oobe.environment.proxyChecking")
+                        : draft.proxyMode === "custom" && draft.proxyHost
+                          ? t("shell:tour.oobe.environment.proxyCustom", {
+                            url: `${draft.proxyScheme}://${draft.proxyHost}:${draft.proxyPort}`,
+                          })
+                          : proxyReport.systemProxy
+                            ? t("shell:tour.oobe.environment.proxySystem", { url: proxyReport.systemProxy.url })
+                            : proxyReport.candidates[0]
+                              ? t("shell:tour.oobe.environment.proxyLocalFound", {
+                                url: proxyReport.candidates[0].url,
+                                label: proxyReport.candidates[0].label,
+                              })
+                              : t("shell:tour.oobe.environment.proxyDirect")}
+                    </span>
                   </span>
-                  {!proxyReport.systemProxy && proxyReport.candidates[0] ? (
+                  {proxyReport && !proxyReport.systemProxy && proxyReport.candidates[0] ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -740,67 +813,69 @@ export function FirstRunTour({
                         : t("shell:tour.oobe.environment.proxyUse")}
                     </Button>
                   ) : null}
-                </div>
-                <p className="vx-oobe__muted">
-                  {draft.proxyMode === "custom" && draft.proxyHost
-                    ? t("shell:tour.oobe.environment.proxyCustom", {
-                      url: `${draft.proxyScheme}://${draft.proxyHost}:${draft.proxyPort}`,
-                    })
-                    : proxyReport.systemProxy
-                      ? t("shell:tour.oobe.environment.proxySystem", { url: proxyReport.systemProxy.url })
-                      : proxyReport.candidates[0]
-                        ? t("shell:tour.oobe.environment.proxyLocalFound", {
-                          url: proxyReport.candidates[0].url,
-                          label: proxyReport.candidates[0].label,
-                        })
-                        : t("shell:tour.oobe.environment.proxyDirect")}
-                </p>
-              </div>
-            ) : null}
+                </li>
+              ) : null}
 
-            {draft.gameDirectory ? (
-              <div className="vx-oobe__path-row vx-well">
-                <FolderOpen size={14} aria-hidden="true" />
-                <span>{t("shell:tour.oobe.environment.gameDir")}</span>
-                <code>{draft.gameDirectory}</code>
-              </div>
-            ) : null}
+              {draft.gameDirectory ? (
+                <li className="vx-oobe__check vx-oobe__path-row">
+                  <FolderOpen size={14} aria-hidden="true" />
+                  <span className="vx-oobe__check-text">
+                    <span className="vx-oobe__check-title">{t("shell:tour.oobe.environment.gameDir")}</span>
+                    <code>{draft.gameDirectory}</code>
+                  </span>
+                </li>
+              ) : null}
+            </ul>
           </div>
         ) : null}
 
         {isLumen ? (
-          <div className="vx-oobe__stack">
-            <div className="vx-oobe__panel vx-well">
-              <span className="vx-oobe__label">
-                <Sparkles size={14} aria-hidden="true" />
-                {t("shell:assistant.title")}
-              </span>
-              <ul className="vx-oobe__lumen-points">
-                <li>{t("shell:tour.oobe.lumen.ownKey")}</li>
-                <li>{t("shell:tour.oobe.lumen.readOnly")}</li>
-                <li>{t("shell:tour.oobe.lumen.asksFirst")}</li>
-              </ul>
-              <div className="vx-oobe__lumen-actions">
-                <Button variant="secondary" loading={finishing} onClick={() => void finish(onSetUpLumen)}>
-                  {t("shell:tour.oobe.lumen.setUp")}
-                </Button>
+          <div className="vx-oobe__stack vx-arrive">
+            <div className="vx-oobe__panel vx-oobe__lumen">
+              <LumenStar className="vx-oobe__lumen-star" />
+              <div className="vx-oobe__lumen-text">
+                <p className="vx-oobe__lumen-services">{t("shell:tour.oobe.lumen.services")}</p>
+                <ul className="vx-oobe__lumen-points">
+                  <li>{t("shell:tour.oobe.lumen.ownKey")}</li>
+                  <li>{t("shell:tour.oobe.lumen.readOnly")}</li>
+                  <li>{t("shell:tour.oobe.lumen.asksFirst")}</li>
+                </ul>
               </div>
+            </div>
+            <p className="vx-oobe__keys">
+              <span>{t("shell:tour.oobe.lumen.openAnyTime")}</span>
+              <span className="vx-oobe__combo">
+                {lumenKeys.map((key) => <kbd key={key}>{key}</kbd>)}
+              </span>
+            </p>
+            <div className="vx-oobe__lumen-actions">
+              <Button variant="secondary" loading={finishing} onClick={() => void finish(onSetUpLumen)}>
+                {t("shell:tour.oobe.lumen.setUp")}
+              </Button>
             </div>
           </div>
         ) : null}
 
         {current.id === "ready" ? (
-          <div className="vx-oobe__stack">
-            <div className="vx-oobe__chips">
-              <span className="vx-oobe__chip">
-                {draft.language === "system"
-                  ? t("settings:language.system")
-                  : LOCALE_LABELS[draft.language as keyof typeof LOCALE_LABELS] ?? draft.language}
-              </span>
-              <span className="vx-oobe__chip">{t(`settings:theme.${draft.theme}`)}</span>
-              <span className="vx-oobe__chip">{t(`settings:worldScene.${draft.worldScene}`)}</span>
-              <span className="vx-oobe__chip">{t(`shell:tour.oobe.environment.sources.${draft.downloadSource}`)}</span>
-            </div>
+          <div className="vx-oobe__stack vx-arrive">
+            {noVersions && onInstallVersion ? (
+              <div className="vx-oobe__panel vx-oobe__offer">
+                <span className="vx-oobe__offer-text">
+                  <span className="vx-oobe__offer-title">{t("shell:tour.oobe.ready.installTitle")}</span>
+                  <span className="vx-oobe__muted">{t("shell:tour.oobe.ready.installBody")}</span>
+                </span>
+                <Button variant="secondary" icon={<Plus size={14} />} loading={finishing} onClick={() => void finish(onInstallVersion)}>
+                  {t("shell:tour.oobe.ready.install")}
+                </Button>
+              </div>
+            ) : (
+              <div className="vx-oobe__chips">
+                {selectedPlayer ? <span className="vx-oobe__chip">{selectedPlayer.username}</span> : null}
+                <span className="vx-oobe__chip">{t(`settings:theme.${draft.theme}`)}</span>
+                <span className="vx-oobe__chip">{t(`settings:worldScene.${draft.worldScene}`)}</span>
+                <span className="vx-oobe__chip">{t(`shell:tour.oobe.environment.sources.${draft.downloadSource}`)}</span>
+              </div>
+            )}
             <div className="vx-oobe__map">
               <section className="vx-oobe__map-group" aria-labelledby="tour-map-destinations">
                 <h3 id="tour-map-destinations" className="vx-oobe__map-heading">
@@ -870,6 +945,15 @@ export function FirstRunTour({
           </Button>
         </div>
       </div>
+      {loginOpen ? (
+        <LoginDialog
+          open
+          onOpenChange={setLoginOpen}
+          config={config}
+          builtinClientId={data?.capabilities.microsoftBuiltinClientId === true}
+          onChanged={async () => { await refresh(); }}
+        />
+      ) : null}
     </div>
   );
 }

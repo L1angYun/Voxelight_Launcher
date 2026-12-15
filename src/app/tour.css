@@ -56,8 +56,9 @@
   text-align: center;
 }
 
-/* First-run tour: a 560 px card on the reading-page left edge. At 1440 it
-   starts at x=112, at 1050 at x=24; the bar above stays visible as the map. */
+/* First-run setup: a 600 px card on the reading-page left edge. At 1440 it
+   starts at x=112 and ends well short of the character; at 1050 it starts at
+   x=24. The bar above stays visible as the map. */
 .vx-tour { position: fixed; inset: 0; z-index: var(--z-popover); pointer-events: auto; }
 .vx-tour[data-present="false"] { pointer-events: none; }
 /* The card owns the screen while it is open: the Home dock and hotbar step
@@ -76,10 +77,10 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  width: min(560px, calc(100vw - var(--space-6)));
+  width: min(600px, calc(100vw - var(--space-6)));
   /* One height for every step: the card does not jump, and Next stays under
      the pointer. A longer step scrolls inside. */
-  block-size: min(632px, var(--tour-room));
+  block-size: min(648px, var(--tour-room));
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--border-subtle);
@@ -96,88 +97,199 @@
    not an interactive control, so it draws no ring. */
 .vx-tour__heading:focus { outline: none; --focus-halo-active: var(--shadow-none); }
 
-/* 48 px header: "Step n of 5", Skip. The bar right above carries the brand. */
+/* 64 px header: the way through the setup, then Skip. The bar above carries
+   the brand. */
 .vx-tour__head {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  block-size: var(--space-7);
-  padding-inline: var(--space-5);
+  gap: var(--space-4);
+  block-size: var(--space-8);
+  padding-inline: var(--space-4) var(--space-5);
   border-block-end: var(--rule);
 }
-.vx-tour__count {
-  color: var(--text-secondary);
-  font: var(--type-caption-strong);
-  font-variant-numeric: tabular-nums;
+
+/* The way through: the download bar's groove and solid fill, with a pixel
+   square where each step sits. The fill reaches the step on screen and flows
+   on to the next one; the squares behind it take the accent. */
+.vx-setup-progress {
+  --setup-mark: var(--mark-md);
+  --setup-groove: var(--space-1);
+  /* The groove runs from the first square's centre to the last one's. */
+  --setup-inset: calc(100% / var(--setup-steps) / 2);
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
 }
+.vx-setup-progress__track {
+  position: absolute;
+  inset-inline: var(--setup-inset);
+  inset-block-start: calc(var(--space-1) + (var(--setup-mark) - var(--setup-groove)) / 2);
+  block-size: var(--setup-groove);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+}
+.vx-setup-progress__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--accent-indicator) 50%, var(--accent-ink));
+  translate: calc((var(--setup-reach) - 1) * 100%) 0;
+  transition: translate var(--duration-slow) var(--ease-out);
+}
+.vx-setup-progress__stops {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--setup-steps), minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.vx-setup-progress__stop { display: flex; justify-content: center; min-width: 0; }
+.vx-setup-progress__target {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+button.vx-setup-progress__target { cursor: pointer; }
+@media (hover: hover) {
+  button.vx-setup-progress__target:hover { color: var(--text-primary); }
+}
+.vx-setup-progress__label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-setup-progress__stop[data-state="current"] .vx-setup-progress__target { color: var(--text-primary); font: var(--type-caption-strong); }
+.vx-setup-progress__mark {
+  inline-size: var(--setup-mark);
+  block-size: var(--setup-mark);
+  border-radius: 0;
+  background: var(--border-strong);
+  transition:
+    background-color var(--duration-normal) var(--ease-out) var(--duration-fast),
+    scale var(--duration-normal) var(--ease-out);
+}
+.vx-setup-progress__stop:is([data-state="done"], [data-state="current"]) .vx-setup-progress__mark { background: var(--accent-indicator); }
+/* The step on screen is the larger square; the fill's leading edge ends in it. */
+.vx-setup-progress__stop[data-state="current"] .vx-setup-progress__mark { scale: 1.5; }
 
 /* A ghost button at a row's end shows no box until it is pointed at: its label,
    not its padding, stands on the content edge. */
 .vx-tour__head > .vx-button--ghost,
-:is(.vx-oobe__row, .vx-oobe__panel-head) > .vx-button--ghost { margin-inline-end: calc(-1 * var(--space-3)); }
+:is(.vx-oobe__row, .vx-oobe__check) > .vx-button--ghost { margin-inline-end: calc(-1 * var(--space-3)); }
 .vx-tour__actions > .vx-button--ghost { margin-inline-start: calc(-1 * var(--space-4)); }
-/* The action in a readout's heading is no louder than the heading. */
-.vx-oobe__panel-head > .vx-button--ghost { color: var(--text-secondary); font: var(--type-caption-strong); }
+/* The action in a readout is no louder than the readout's title. */
+.vx-oobe__check > .vx-button--ghost { color: var(--text-secondary); font: var(--type-caption-strong); }
 
 /* Only the body scrolls; the footer stays on the card's bottom edge. */
 .vx-tour__scroll {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-5);
   min-height: 0;
   overflow: auto;
   padding: var(--space-5);
   animation: vx-tour-step-in var(--duration-normal) var(--ease-out);
 }
 
-.vx-oobe__header { display: grid; gap: var(--space-1); }
+/* The title comes in from the side the move went to; the step's blocks rise
+   into place one after another (.vx-arrive). */
+.vx-oobe__header {
+  --setup-from: 1;
+  display: grid;
+  gap: var(--space-1);
+  animation: vx-setup-title-in var(--duration-slow) var(--ease-out) backwards;
+}
+.vx-tour__scroll[data-direction="back"] > .vx-oobe__header { --setup-from: -1; }
 .vx-tour__heading { margin: 0; font: var(--type-title); letter-spacing: var(--tracking-title); }
 .vx-tour__body { margin: 0; color: var(--text-secondary); font: var(--type-body); text-wrap: pretty; }
 
+.vx-oobe__stack { display: grid; gap: var(--space-4); min-width: 0; }
+/* The fine-tuning under the pictures: the language list beside the material
+   switch, the effects switch on a line of its own so neither of its long
+   labels has to wrap. */
 .vx-oobe__grid {
   display: grid;
-  /* The trailing column holds the longer switches: it takes what they need to
-     stay on one line, the language list gives way. */
-  grid-template-columns: minmax(0, 1fr) fit-content(60%);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-4) var(--space-3);
 }
+.vx-oobe__field--wide { grid-column: 1 / -1; }
+.vx-oobe__field--wide > .vx-segmented { justify-self: start; }
 .vx-oobe__field {
   display: grid;
   gap: var(--space-2);
   min-width: 0;
   align-content: start;
 }
-.vx-oobe__field--wide { grid-column: 1 / -1; }
 .vx-oobe__label {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  margin: 0;
   color: var(--text-secondary);
   font: var(--type-caption-strong);
 }
 
+/* Choices that are pictures of themselves: theme and scene as cards in one row. */
+.vx-oobe__tiles.vx-choice-group {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.vx-oobe__tile.vx-choice-card { align-items: center; padding: var(--space-3); }
+.vx-oobe__tile .vx-choice-card__icon { color: var(--text-secondary); }
+.vx-oobe__tile[aria-checked="true"] .vx-choice-card__icon { color: var(--accent-ink); }
+
 /* A switch and the action that belongs to it. */
 .vx-oobe__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 
-.vx-oobe__stack { display: grid; gap: var(--space-3); min-width: 0; }
-/* Readouts compose the shared well; the visual recipe lives in roles.css. */
+/* Boxes on the card take the layer of the glass around them; the solid
+   material keeps the sunken well. */
 .vx-oobe__panel {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: 0;
+  margin: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  box-shadow: var(--edge-shade);
 }
-.vx-oobe__panel-head {
-  display: flex;
-  flex-wrap: wrap;
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-oobe__panel {
+  background: var(--layer-inner);
+  box-shadow: inset 0 0 0 1px var(--border-subtle), var(--edge-layer-inner);
+}
+
+.vx-oobe__players { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.vx-oobe__player { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.vx-oobe__player-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An offer: what it is on the left, the one action on the right. */
+.vx-oobe__offer {
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  /* Headings side by side share a line whether or not one carries an action. */
-  min-block-size: var(--control-sm);
+  gap: var(--space-4);
 }
+.vx-oobe__offer-text { display: grid; gap: var(--space-half); min-width: 0; }
+.vx-oobe__offer-title { color: var(--text-primary); font: var(--type-body-strong); }
+
 /* Static summaries are information, not actions: neutral fill, no accent. */
 .vx-oobe__chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .vx-oobe__chip {
@@ -190,29 +302,44 @@
 }
 .vx-oobe__inline-form { display: flex; gap: var(--space-2); min-width: 0; }
 .vx-oobe__inline-form input { flex: 1 1 auto; min-width: 0; }
-.vx-oobe__muted { margin: 0; color: var(--text-secondary); font: var(--type-meta); }
+.vx-oobe__muted { margin: 0; color: var(--text-secondary); font: var(--type-meta); text-wrap: pretty; }
 .vx-oobe__status { margin: 0; color: var(--success); font: var(--type-meta); }
 .vx-oobe__error { margin: 0; color: var(--danger); font: var(--type-meta); }
 
-.vx-oobe__env-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-.vx-oobe__path-row {
+/* The checks: one box, a row each, a status square first. */
+.vx-oobe__checks { gap: 0; padding-block: var(--space-1); list-style: none; }
+.vx-oobe__check {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  color: var(--text-secondary);
-  font: var(--type-meta);
+  gap: var(--space-3);
+  min-width: 0;
+  padding-block: var(--space-3);
 }
-.vx-oobe__path-row code {
-  font: var(--type-code);
+.vx-oobe__check + .vx-oobe__check { border-block-start: var(--rule); }
+.vx-oobe__check-text { display: grid; flex: 1 1 auto; gap: var(--space-half); min-width: 0; }
+.vx-oobe__check-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--text-primary);
+  font: var(--type-caption-strong);
+}
+.vx-oobe__check-title > svg { color: var(--text-secondary); }
+.vx-oobe__path-row { color: var(--text-secondary); }
+.vx-oobe__path-row code {
+  color: var(--text-primary);
+  font: var(--type-code);
   overflow-wrap: anywhere;
 }
 
+/* Lumen: its star beside what it works with and how it behaves. */
+.vx-oobe__lumen {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+}
+.vx-oobe__lumen-text { display: grid; gap: var(--space-3); min-width: 0; }
+.vx-oobe__lumen-services { margin: 0; color: var(--text-primary); font: var(--type-body); text-wrap: pretty; }
 .vx-oobe__lumen-points {
   display: grid;
   gap: var(--space-2);
@@ -237,6 +364,28 @@
   background: var(--text-secondary);
   content: "";
 }
+.vx-oobe__keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+.vx-oobe__combo { display: inline-flex; gap: var(--space-1); }
+.vx-oobe__combo kbd {
+  min-width: 24px;
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  box-shadow: var(--edge-light), inset 0 -1px 0 var(--border-subtle);
+  color: var(--text-primary);
+  font: var(--type-caption-strong);
+  line-height: var(--lh-code);
+  text-align: center;
+}
 .vx-oobe__lumen-actions {
   display: flex;
   flex-wrap: wrap;
@@ -249,7 +398,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: var(--space-3) var(--space-4);
+  gap: var(--space-3) var(--space-5);
 }
 .vx-oobe__map-group { display: grid; gap: var(--space-2); min-width: 0; }
 .vx-oobe__map-heading {
@@ -267,9 +416,9 @@
 .vx-oobe__map-item {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: 0;
-  padding-block: var(--space-1);
+  padding-block: var(--space-half);
 }
 .vx-oobe__map-icon {
   display: inline-flex;
@@ -281,6 +430,11 @@
   border-radius: var(--radius-sm);
   background: var(--fill-hover);
   color: var(--text-secondary);
+}
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-oobe__map-icon {
+  background: var(--chip-raised);
+  box-shadow: var(--edge-chip-raised);
+  color: var(--text-primary);
 }
 .vx-oobe__map-text { display: grid; gap: var(--space-half); min-width: 0; }
 .vx-oobe__map-title { color: var(--text-primary); font: var(--type-body-strong); }
@@ -311,19 +465,28 @@
   from { opacity: var(--opacity-decor-strong); }
   to { opacity: 1; }
 }
+@keyframes vx-setup-title-in {
+  from { opacity: 0; transform: translateX(calc(var(--arrive-rise) * var(--setup-from))); }
+  to { opacity: 1; transform: none; }
+}
 
 @media (max-width: 720px) {
-  .vx-oobe__grid, .vx-oobe__env-grid, .vx-oobe__map { grid-template-columns: minmax(0, 1fr); }
+  .vx-oobe__grid, .vx-oobe__map { grid-template-columns: minmax(0, 1fr); }
 }
 }
 
 @layer overrides {
 [data-high-contrast="true"] .vx-tour__card { border-color: var(--text-primary); box-shadow: none; }
+[data-high-contrast="true"] .vx-oobe__panel { border: 1px solid var(--border-subtle); box-shadow: none; }
 [data-high-contrast="true"] .vx-shortcut-help kbd { border-color: var(--text-primary); }
 @media (forced-colors: active) {
   .vx-tour__card { background: Canvas; color: CanvasText; border-color: CanvasText; box-shadow: none; }
-  .vx-tour__count, .vx-tour__body, .vx-oobe__muted { color: CanvasText; }
-  .vx-shortcut-help kbd { background: Canvas; color: CanvasText; border-color: CanvasText; }
+  .vx-tour__body, .vx-oobe__muted, .vx-setup-progress__target { color: CanvasText; }
+  .vx-oobe__panel { border: 1px solid CanvasText; background: Canvas; box-shadow: none; }
+  .vx-setup-progress__track { background: GrayText; }
+  .vx-setup-progress__fill, .vx-setup-progress__stop:is([data-state="done"], [data-state="current"]) .vx-setup-progress__mark { background: Highlight; }
+  .vx-setup-progress__mark { background: GrayText; }
+  .vx-shortcut-help kbd, .vx-oobe__combo kbd { background: Canvas; color: CanvasText; border-color: CanvasText; }
   .vx-oobe__chip, .vx-oobe__map-icon { border: 1px solid CanvasText; }
 }
 }

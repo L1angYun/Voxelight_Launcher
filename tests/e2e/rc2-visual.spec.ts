@@ -113,9 +113,9 @@ test("arriving on a page draws no control's ring round its heading", async ({ pa
   expect(await heading.evaluate((item) => getComputedStyle(item).outlineStyle)).toBe("none");
 });
 
-test("the tour's theme switch stays on one line", async ({ page }) => {
+test("the tour's theme choices stay on one line", async ({ page }) => {
   await open(page, { theme: "dark", tourCompleted: false }, { width: 1440, height: 930 });
-  const options = page.locator(".vx-oobe__field").nth(1).locator("button");
+  const options = page.locator(".vx-oobe__tiles").first().locator('[role="radio"]');
   await expect(options).toHaveCount(3);
   const tops = await options.evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);

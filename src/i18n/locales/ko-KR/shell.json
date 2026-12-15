@@ -116,22 +116,28 @@
     "oobe": {
       "welcome": {
         "title": "나만의 Voxelight 공간 꾸미기",
-        "body": "언어, 테마, 실시간 3D 월드 스타일을 선택하세요. 변경 사항은 이 카드 뒤에서 즉시 미리 볼 수 있습니다."
+        "body": "언어, 테마, 실시간 3D 월드 스타일을 선택하세요. 변경 사항은 이 카드 뒤에서 즉시 미리 볼 수 있습니다.",
+        "short": "외관"
       },
       "account": {
         "title": "플레이어 프로필",
-        "body": "지금 오프라인 플레이어를 추가해 바로 시작하거나, 언제든지 플레이어 페이지에서 Microsoft 또는 Authlib 계정으로 로그인할 수 있습니다.",
+        "body": "오프라인 플레이어를 추가해 바로 시작하거나, 설정을 벗어나지 않고 Microsoft 또는 Authlib 계정으로 로그인하세요.",
         "existing": "준비된 플레이어",
         "none": "아직 추가된 플레이어가 없습니다.",
         "offlineLabel": "빠른 오프라인 플레이어 추가",
         "offlinePlaceholder": "영문자, 숫자, 밑줄(_) 3–16자",
         "addOffline": "플레이어 추가",
         "added": "오프라인 플레이어 {{name}} 추가됨.",
-        "invalidName": "영문자, 숫자 또는 밑줄(_)을 3–16자로 입력하세요."
+        "invalidName": "영문자, 숫자 또는 밑줄(_)을 3–16자로 입력하세요.",
+        "short": "플레이어",
+        "more": "외 {{count}}명",
+        "signInTitle": "Microsoft 또는 Authlib 계정",
+        "signInBody": "로그인하면 정품 서버에 접속하고 내 스킨을 쓸 수 있습니다.",
+        "signIn": "로그인"
       },
       "environment": {
         "title": "런타임 및 다운로드",
-        "body": "선호하는 다운로드 소스를 선택하고 Java 및 자동 메모리 준비 상태를 확인하세요.",
+        "body": "다운로드 경로를 고르세요. Java, 메모리, 네트워크는 자동으로 확인합니다.",
         "javaTitle": "Java 런타임",
         "javaChecking": "설치된 런타임 확인 중…",
         "javaFound": "Java 런타임 {{count}}개 감지됨(최대 Java {{major}}).",
@@ -152,6 +158,13 @@
           "official": "공식",
           "auto": "자동",
           "bmclapi": "BMCLAPI"
+        },
+        "short": "환경",
+        "proxyChecking": "네트워크 확인 중…",
+        "sourceHints": {
+          "official": "Mojang 공식 서버입니다.",
+          "auto": "두 소스의 속도를 재서 더 빠른 쪽을 먼저 쓰고, 다른 쪽은 예비로 둡니다.",
+          "bmclapi": "중국 본토 미러로, 중국 본토에서는 보통 더 빠릅니다."
         }
       },
       "lumen": {
@@ -160,11 +173,18 @@
         "ownKey": "AI 제공업체의 API 키는 직접 준비해야 합니다.",
         "readOnly": "Lumen은 기본적으로 읽기 전용입니다.",
         "asksFirst": "선택한 권한 수준에 따라 어떤 변경 사항에 사전 확인이 필요한지가 달라집니다.",
-        "setUp": "지금 설정"
+        "setUp": "지금 설정",
+        "short": "Lumen",
+        "services": "DeepSeek, Qwen, Kimi, OpenAI, Claude, Gemini 등을 지원하며 Coding Plan 같은 요금제와 이 PC의 모델도 쓸 수 있습니다.",
+        "openAnyTime": "상단 바에서 언제든 열 수 있으며, 단축키는"
       },
       "ready": {
         "title": "모든 준비가 완료되었습니다",
-        "body": "Voxelight의 다섯 개 목적지와 세 개의 바 바로가기를 확인해 보세요. 언제든지 F1 키를 눌러 이 초기 설정을 다시 열 수 있습니다."
+        "body": "Voxelight의 다섯 개 목적지와 세 개의 바 바로가기를 확인해 보세요. 언제든지 F1 키를 눌러 이 초기 설정을 다시 열 수 있습니다.",
+        "short": "완료",
+        "installTitle": "다음: 버전 설치",
+        "installBody": "Minecraft 버전을 고르면 필요한 Java와 함께 내려받습니다.",
+        "install": "버전 설치"
       }
     },
     "destinations": "이동 대상",
