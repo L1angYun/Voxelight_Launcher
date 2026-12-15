@@ -457,6 +457,9 @@ pub struct Persisted {
     pub instances: Vec<Instance>,
     /// Disabling the patch invalidates outstanding failure reports from earlier launches.
     pub patched_lwjgl_generation: u64,
+    /// First subsequent start in the same directory, by instance ID.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shared_session_ends: std::collections::BTreeMap<String, chrono::DateTime<chrono::Utc>>,
     /// Seconds already included in play time while a running record can be replayed.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub credited_game_seconds: std::collections::BTreeMap<String, u64>,
@@ -485,6 +488,7 @@ impl Default for Persisted {
             discarded_secret_folders: Default::default(),
             instances: Vec::new(),
             patched_lwjgl_generation: 0,
+            shared_session_ends: Default::default(),
             credited_game_seconds: Default::default(),
             owned_profiles: Default::default(),
             update_highest_seen: None,

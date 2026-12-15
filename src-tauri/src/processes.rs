@@ -356,9 +356,33 @@ fn write_game_record(target: &Path, record: &GameRecord) -> io::Result<()> {
 }
 
 fn save_launch_history(state: &LauncherState, game: &RunningGame) -> Result<(), String> {
-    let Some(id) = game.instance_id.as_ref() else { return Ok(()) };
+    let directory = crate::storage::display_profile_path(Path::new(&game.game_directory));
+    let started = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().map_err(|e| e.to_string())?;
     state.update(|data| {
-        if let Some(instance) = data.instances.iter_mut().find(|i| &i.id == id) {
+        let id = game.instance_id.as_deref();
+        // The launch path may resolve a junction in the configured directory.
+        let configured = data.instances.iter().find(|row| Some(row.id.as_str()) == id)
+            .map(|row| row.game_directory.as_str());
+        // Keep just one cutoff per previous session. On upgrade, capture any
+        // earlier cutoff still visible before replacing the caller's lastPlayed.
+        let mut ends = std::collections::BTreeMap::new();
+        for row in &data.instances {
+            if Some(row.id.as_str()) == id || row.last_played.is_none() {
+                continue;
+            }
+            if let Some(end) = data.shared_session_ends.get(&row.id) {
+                ends.insert(row.id.clone(), *end);
+            } else if crate::models::same_game_folder_path(&row.game_directory, &directory)
+                || configured.is_some_and(|path| crate::models::same_game_folder_path(&row.game_directory, path))
+            {
+                let end = next_shared_launch(data, Some(row))
+                    .map(chrono::DateTime::<chrono::Utc>::from)
+                    .map_or(started, |time| time.min(started));
+                ends.insert(row.id.clone(), end);
+            }
+        }
+        data.shared_session_ends = ends;
+        if let Some(instance) = data.instances.iter_mut().find(|i| Some(i.id.as_str()) == id) {
             instance.last_played = Some(game.started_at.clone());
             instance.last_patched_lwjgl.clone_from(&game.patched_lwjgl);
         }
@@ -1135,11 +1159,14 @@ fn launch_time(instance: &Instance) -> Option<SystemTime> {
 
 // A shared directory can hold crash reports from several instances. Do not
 // assign another instance's report to a launch using a different library.
-fn next_shared_launch(instances: &[Instance], selected: Option<&Instance>) -> Option<SystemTime> {
+fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instance>) -> Option<SystemTime> {
     let selected = selected?;
     let start = launch_time(selected)?;
-    instances.iter()
-        .filter(|row| row.last_patched_lwjgl.is_some() || selected.last_patched_lwjgl.is_some())
+    if let Some(end) = data.shared_session_ends.get(&selected.id) {
+        return Some((*end).into());
+    }
+    // Profiles written before session cutoffs were saved only have lastPlayed.
+    data.instances.iter()
         .filter(|row| crate::models::same_game_folder_path(&row.game_directory, &selected.game_directory))
         .filter_map(launch_time)
         .filter(|time| *time > start)
@@ -1168,7 +1195,7 @@ pub(crate) fn diagnose_instance_inner(
         let metadata = path.metadata().ok()?;
         metadata.is_file().then_some((metadata.modified().ok()?, path))
     });
-    let session_end = next_shared_launch(&data.instances, instance);
+    let session_end = next_shared_launch(&data, instance);
     let session_start = instance.and_then(launch_time)
         .or_else(|| {
             // Allow coarse filesystem timestamps and trailing shutdown log lines.
@@ -1391,7 +1418,7 @@ pub(crate) fn read_game_log_inner(
     let root = crate::minecraft::game_directory(&data.config, version_id, instance)?;
     let patched = instance.and_then(|row| row.last_patched_lwjgl.as_ref());
     let start = instance.filter(|_| patched.is_some()).and_then(launch_time);
-    let mut log = read_game_log_file(&root, start, next_shared_launch(&data.instances, instance))?;
+    let mut log = read_game_log_file(&root, start, next_shared_launch(&data, instance))?;
     // latest.log belongs to Minecraft. Keep the header in the launcher's
     // view and copied log, including when Minecraft never opened that file.
     if let Some(build) = patched {
@@ -1892,6 +1919,73 @@ mod tests {
         assert!(first.contains(PATCH_LINE));
         assert!(log.path.is_none());
         assert_eq!(log.lines[0].message, PATCH_LINE);
+    }
+
+    #[test]
+    fn repeated_shared_launch_does_not_move_the_first_sessions_boundary() {
+        let fixture = patched_session(Some(b"other game log"));
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        let crash = reports.join("other.txt");
+        std::fs::write(&crash, "ModResolutionException").unwrap();
+        let now = chrono::Utc::now();
+        let at = |seconds| now - chrono::Duration::seconds(seconds);
+        for file in [crash, fixture.game.join("logs/latest.log")] {
+            std::fs::File::options().write(true).open(file).unwrap().set_modified(at(20).into()).unwrap();
+        }
+        fixture.state.update(|data| {
+            data.instances.push(Instance {
+                id: "other".into(), version_id: "other".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        // The launched path can be canonicalized through a junction, while
+        // both registered instances still refer to the same configured path.
+        let resolved = fixture.root.join("resolved-game");
+        let mut other = RunningGame::new("g", 1, "other", Some("other".into()), &resolved, &fixture.game);
+        for seconds in [30, 10] {
+            other.started_at = at(seconds).to_rfc3339();
+            save_launch_history(&fixture.state, &other).unwrap();
+        }
+        // Reopen the saved session history as a later diagnosis would.
+        let profile = fixture.state.data_dir.clone();
+        let saved = serde_json::from_slice(&std::fs::read(profile.join("state.json")).unwrap()).unwrap();
+        drop(fixture.state);
+        let state = LauncherState::test_fixture(profile, saved, crate::storage::test_client());
+        let diagnosis = diagnose_instance_inner(&state, "1.21.1".into(), Some("pack".into())).unwrap();
+        let report = diagnostic_export_text(&state, "1.21.1", Some("pack"), "now").unwrap();
+        let log = read_game_log_inner(&state, "1.21.1", Some("pack")).unwrap();
+        drop(state);
+        std::fs::remove_dir_all(fixture.root).unwrap();
+        assert_eq!(diagnosis.excerpt, PATCH_LINE);
+        assert!(report.contains(PATCH_LINE) && !report.contains("ModResolutionException"));
+        assert!(log.path.is_none());
+        assert_eq!(log.lines.len(), 1);
+    }
+
+    #[test]
+    fn first_launch_after_upgrade_preserves_a_known_shared_boundary() {
+        let fixture = patched_session(Some(b"other game log"));
+        let now = chrono::Utc::now();
+        std::fs::File::options().write(true).open(fixture.game.join("logs/latest.log")).unwrap()
+            .set_modified((now - chrono::Duration::seconds(20)).into()).unwrap();
+        fixture.state.update(|data| {
+            data.instances.push(Instance {
+                id: "other".into(), version_id: "other".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                last_played: Some((now - chrono::Duration::seconds(30)).to_rfc3339()),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        assert!(fixture.read().unwrap().path.is_none());
+        let other = RunningGame::new("g", 1, "other", Some("other".into()), &fixture.game, &fixture.game);
+        save_launch_history(&fixture.state, &other).unwrap();
+        let log = fixture.read().unwrap();
+        fixture.cleanup();
+        assert!(log.path.is_none());
     }
 
     #[test]
