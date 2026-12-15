@@ -5086,6 +5086,40 @@ mod tests {
     }
 
     #[test]
+    fn modrinth_identification_proxy_authentication_stops_the_update_check() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("a.jar"), b"fixture").unwrap();
+        let cdn = RangeServer::new(Vec::new());
+        let mut errors = Vec::new();
+        for tunnel in [false, true] {
+            let api = RangeServer::new(vec![Scripted::status(407)]);
+            let _endpoints = Endpoints::set(&state, &api, &cdn);
+            if tunnel {
+                TEST_ENDPOINTS.with(|endpoints| {
+                    endpoints.borrow_mut().as_mut().unwrap().modrinth_api = "https://fixture.invalid".into();
+                });
+                state.update(|data| {
+                    data.config.proxy_mode = "custom".into();
+                    data.config.proxy_scheme = "http".into();
+                    data.config.proxy_host = "127.0.0.1".into();
+                    data.config.proxy_port = port(&api).parse().unwrap();
+                    Ok(())
+                }).unwrap();
+            }
+            let result = c8_runtime().block_on(resource_transactions::updates(
+                &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod,
+            ));
+            assert_eq!(api.count(), 1, "tunnel={tunnel}");
+            errors.push(result.err());
+        }
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(errors, vec![Some("proxy.authentication".to_owned()); 2]);
+    }
+
+    #[test]
     fn a_later_modrinth_batch_failure_preserves_earlier_matches() {
         let (root, state) = resource_fixture();
         let directory = mods(&state);

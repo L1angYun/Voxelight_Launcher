@@ -178,7 +178,11 @@ async fn identify(
             .json(&serde_json::json!({"hashes": batch, "algorithm":"sha512"}))
             .send()
             .await
-            .map_err(|_| "无法通过 Modrinth 校验本地资源身份")?;
+            .map_err(|error| crate::network::proxy_auth_code(&error)
+                .unwrap_or_else(|| "无法通过 Modrinth 校验本地资源身份".into()))?;
+        if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+            return Err(crate::network::Error::Authentication.code().into());
+        }
         if !response.status().is_success() {
             return Err(format!(
                 "Modrinth 资源识别失败（HTTP {}）",
