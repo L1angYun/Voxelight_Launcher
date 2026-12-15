@@ -26,7 +26,7 @@ test("play weeks: a played instance shows one captioned chart beside its total",
   // The total stands beside it as text, so a reader hears the eight weeks instead.
   const chart = page.locator(".vx-detail-workspace").getByRole("img", { name: /^By week, oldest first: (?:[^,]+, ){7}[^,]+$/ });
   await expect(chart).toBeVisible();
-  await expect(chart).toHaveAttribute("title", "Played 13 h 0 min in the last 8 weeks\nEach column is seven days, the last one ends today; a taller column means more play.");
+  await expect(chart).toHaveAttribute("title", "Played 13\u00a0h 0\u00a0min in the last 8 weeks\nEach column is seven days, the last one ends today; a taller column means more play.");
   await expect(chart.locator(".vx-play-weeks__week")).toHaveCount(8);
   await expect(chart.locator(".vx-play-weeks__fill")).toHaveCount(8);
   await expect(page.locator(".vx-play-weeks canvas, .vx-play-weeks svg")).toHaveCount(0);
@@ -45,7 +45,7 @@ test("play weeks: a played instance shows one captioned chart beside its total",
   });
   // The chart is captioned: its span and the playtime in it.
   expect(geometry.caption).toBe("Last 8 weeks");
-  expect(geometry.total).toBe("13 h 0 min");
+  expect(geometry.total).toBe("13\u00a0h 0\u00a0min");
   // It stands in the second column, under Playtime and beside its own total.
   expect(Math.abs(geometry.chart.left - geometry.playtime.left)).toBeLessThan(1);
   expect(geometry.chart.left).toBeGreaterThanOrEqual(geometry.totalBox.right);

@@ -164,8 +164,8 @@ test("switching A to B to C prevents a stale bookmark action and late B display"
       return [{ index: 0, name: `Bookmark ${label}`, address: `${label}.example.invalid`, hideAddress: false, snapshot: `snapshot-${label}` }];
     };
   });
-  const environmentSelect = page.getByRole("combobox", { name: "游戏环境", exact: true });
-  const environmentMenu = page.getByRole("listbox", { name: "游戏环境", exact: true });
+  const environmentSelect = page.getByRole("combobox", { name: "实例", exact: true });
+  const environmentMenu = page.getByRole("listbox", { name: "实例", exact: true });
   const environmentBox = (await page.locator(".vx-multiplayer-environment .vx-select").boundingBox())!;
   expect(Math.round(environmentBox.width)).toBe(260);
   expect(Math.round(environmentBox.height)).toBe(38);

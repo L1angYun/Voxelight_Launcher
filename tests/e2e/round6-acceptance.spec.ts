@@ -99,7 +99,7 @@ for (const theme of ["dark", "light"] as const) {
       const poses = page.getByRole("group", { name: "动画模式", exact: true }).getByRole("button");
       await expectAnimationSelectorShown(page);
       await assertControlsAboveCanvas(page);
-      await expect(poses).toHaveText(["站立", "行走", "奔跑"]);
+      await expect(poses).toHaveText(["待机", "步行", "奔跑"]);
       await expect(poses.nth(0)).toHaveAttribute("aria-pressed", "true");
       await capture(page, `after-controls-${theme}-${width}`);
       // Keyboard: the pill shows on focus without the pointer, and Enter picks a pose.

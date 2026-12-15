@@ -147,12 +147,12 @@ for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440]
     await selectionGeometry(page, info, "login-microsoft");
     await page.getByRole("tab", { name: "离线账号", exact: true }).click();
     await selectionGeometry(page, info, "login-offline");
-    await page.getByRole("tab", { name: "第三方认证", exact: true }).click();
+    await page.getByRole("tab", { name: "外置登录", exact: true }).click();
     await selectionGeometry(page, info, "login-authlib-form");
-    await page.getByRole("textbox", { name: "认证服务 API 地址" }).fill("https://auth.example.invalid/api/");
+    await page.getByRole("textbox", { name: "外置登录服务 API 地址" }).fill("https://auth.example.invalid/api/");
     await page.getByRole("textbox", { name: "用户名或邮箱" }).fill("fixture-user");
     await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-    await tracePanelResize(page, info, "profiles", () => page.getByRole("button", { name: "登录第三方账号", exact: true }).click());
+    await tracePanelResize(page, info, "profiles", () => page.getByRole("button", { name: "使用外置登录", exact: true }).click());
     await expect(page.locator(".vx-account-profile-choice")).toHaveCount(2);
     await selectionGeometry(page, info, "authlib-profile-rows");
     const dialog = page.locator(".vx-login-dialog[open]");
@@ -205,11 +205,11 @@ nativeTest("verification rapid Authlib completion keeps its selected mark attach
   await page.setViewportSize({ width: 1050, height: 720 });
   await prepare(page, "dark"); await openLogin(page);
   await tracePanelResize(page, info, "profiles", async () => {
-    await page.getByRole("tab", { name: "第三方认证", exact: true }).click();
-    await page.getByRole("textbox", { name: "认证服务 API 地址" }).fill("https://auth.example.invalid/api/");
+    await page.getByRole("tab", { name: "外置登录", exact: true }).click();
+    await page.getByRole("textbox", { name: "外置登录服务 API 地址" }).fill("https://auth.example.invalid/api/");
     await page.getByRole("textbox", { name: "用户名或邮箱" }).fill("fixture-user");
     await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-    await page.getByRole("button", { name: "登录第三方账号", exact: true }).click();
+    await page.getByRole("button", { name: "使用外置登录", exact: true }).click();
   });
   await selectionGeometry(page, info, "rapid-authlib-selection");
 });
@@ -222,11 +222,11 @@ for (const theme of ["dark", "light"] as const) for (const mode of ["contrast-mo
       forcedColors: mode === "forced-colors" ? "active" : "none" });
     await expect(page.locator("html")).toHaveAttribute("data-high-contrast", "true");
     await openLogin(page);
-    await page.getByRole("tab", { name: "第三方认证", exact: true }).click();
-    await page.getByRole("textbox", { name: "认证服务 API 地址" }).fill("https://auth.example.invalid/api/");
+    await page.getByRole("tab", { name: "外置登录", exact: true }).click();
+    await page.getByRole("textbox", { name: "外置登录服务 API 地址" }).fill("https://auth.example.invalid/api/");
     await page.getByRole("textbox", { name: "用户名或邮箱" }).fill("fixture-user");
     await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-    await page.getByRole("button", { name: "登录第三方账号", exact: true }).click();
+    await page.getByRole("button", { name: "使用外置登录", exact: true }).click();
     const choices = page.locator(".vx-account-profile-choice");
     await expect(choices).toHaveCount(2);
     const before = await choices.evaluateAll(elements => elements.map(element => ({
@@ -277,7 +277,7 @@ nativeTest("verification login manual tabs return to the selected device-code ta
   await page.setViewportSize({ width: 1440, height: 930 });
   await prepare(page, "light"); await openLogin(page);
   await page.getByRole("textbox", { name: "本项目的 Microsoft Client ID" }).fill("fixture-client-id");
-  await tracePanelResize(page, info, "device", () => page.getByRole("button", { name: "开始 Microsoft 登录", exact: true }).click());
+  await tracePanelResize(page, info, "device", () => page.getByRole("button", { name: "使用 Microsoft 登录", exact: true }).click());
   await expect(page.getByText("REVIEW-CODE", { exact: true })).toBeVisible();
   const microsoft = page.getByRole("tab", { name: "Microsoft", exact: true });
   const offline = page.getByRole("tab", { name: "离线账号", exact: true });
