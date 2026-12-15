@@ -18,10 +18,21 @@ struct Vault {
     locked: Mutex<HashSet<String>>,
     reads: AtomicUsize,
     interrupt: Mutex<Option<String>>,
+    #[cfg(windows)]
+    scan_on_change: Mutex<Option<PathBuf>>,
+    #[cfg(windows)]
+    scanner: Mutex<Option<fs::File>>,
 }
 
 impl Vault {
     fn after_change(&self, key: &str) {
+        #[cfg(windows)]
+        if let Some(path) = self.scan_on_change.lock().unwrap().take() {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Allow reads and writes while denying deletion, like a scanner.
+            let file = fs::OpenOptions::new().read(true).share_mode(3).open(path).unwrap();
+            *self.scanner.lock().unwrap() = Some(file);
+        }
         let mut target = self.interrupt.lock().unwrap();
         if target.as_deref() == Some(key) {
             *target = None;
@@ -934,4 +945,273 @@ fn migrated_streaming_effort_explains_the_required_off_choice() {
         })
         .unwrap();
     assert!(updated.statuses[0].ready);
+}
+
+// A verified migration written before the source fingerprint was introduced.
+fn old_verified(f: &Fixture) -> AssistantConfigV2 {
+    f.legacy(ORIGIN);
+    let store = f.store();
+    let config = store.load().unwrap();
+    f.legacy(ORIGIN);
+    let id = &config.default_profile_id;
+    let json = serde_json::json!({"version":2,"id":id,"phase":"verified"});
+    fs::write(store.journal_path(), json.to_string()).unwrap();
+    config
+}
+
+#[test]
+fn old_verified_journal_keeps_ambiguous_evidence_until_explicit_clear() {
+    for scenario in ["cleared", "rotated", "removed", "superseded"] {
+        let f = Fixture::new(BASE);
+        let mut config = old_verified(&f);
+        let store = f.store();
+        let p = config.default_profile().unwrap().clone();
+        match scenario {
+            "cleared" => f.vault.remove(&slot(&p.id)).unwrap(),
+            "rotated" => store.write_key(&p, "different").unwrap(),
+            "removed" => {
+                let id = Uuid::new_v4().to_string();
+                config.profiles[0].id = id.clone();
+                config.default_profile_id = id;
+                f.vault.remove(&slot(&p.id)).unwrap();
+                store.persist(&config).unwrap();
+            }
+            _ => f.legacy("https://elsewhere.test"),
+        }
+        let original = f.vault.stored(&legacy_slot()).unwrap();
+        for _ in 0..2 {
+            assert_eq!(store.load().unwrap(), config);
+            assert!(store.journal_path().exists(), "{scenario}");
+            assert!(original == f.vault.stored(&legacy_slot()).unwrap());
+            let list = store.describe(config.clone()).unwrap();
+            assert!(list.legacy.is_none());
+            assert!(list.cleanup_pending && list.retirement_needs_review);
+        }
+        store.edit(Change::ClearLegacy).unwrap();
+        store.load().unwrap();
+        assert!(!store.journal_path().exists());
+        assert!(f.vault.stored(&legacy_slot()).unwrap().is_none());
+    }
+}
+
+#[test]
+fn old_verified_journal_upgrades_before_a_locked_clear() {
+    let f = Fixture::new(BASE);
+    let config = old_verified(&f);
+    let store = f.store();
+    f.vault.locked.lock().unwrap().insert(legacy_slot());
+    let p = config.default_profile().unwrap();
+    store
+        .edit(Change::ClearKey {
+            id: p.id.clone(),
+            revision: p.revision,
+        })
+        .unwrap();
+    assert!(store.journal().unwrap().unwrap().source.is_some());
+    f.vault.locked.lock().unwrap().clear();
+    store.load().unwrap();
+    assert!(f.vault.stored(&legacy_slot()).unwrap().is_none());
+    assert!(!store.journal_path().exists());
+}
+
+#[test]
+fn old_verified_journal_preserves_proof_on_a_transient_read_error() {
+    let f = Fixture::new(BASE);
+    let config = old_verified(&f);
+    let store = f.store();
+    let p = config.default_profile().unwrap();
+    f.vault.broken.lock().unwrap().insert(slot(&p.id));
+    assert_eq!(store.load().unwrap(), config);
+    assert!(store
+        .edit(Change::ClearKey {
+            id: p.id.clone(),
+            revision: p.revision
+        })
+        .is_err());
+    assert!(store.journal_path().exists());
+    f.vault.broken.lock().unwrap().clear();
+    store.load().unwrap();
+    assert!(!store.journal_path().exists());
+    assert!(store.read_key(&p.id).unwrap().is_some());
+}
+
+#[test]
+fn old_verified_journal_uses_the_stored_binding_after_a_route_change() {
+    for base in ["http://localhost:11434/v1", "https://different.test/v1", PLAN] {
+        let f = Fixture::new(BASE);
+        let mut config = old_verified(&f);
+        let store = f.store();
+        let p = &mut config.profiles[0];
+        p.route = Route::from_endpoint("openai", base).unwrap();
+        p.revise().unwrap();
+        store.persist(&config).unwrap();
+        f.vault.locked.lock().unwrap().insert(legacy_slot());
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded, config);
+        assert!(store.journal().unwrap().unwrap().source.is_some());
+        f.vault.locked.lock().unwrap().clear();
+        assert_eq!(store.load().unwrap(), config);
+        assert!(f.vault.stored(&legacy_slot()).unwrap().is_none());
+        assert_eq!(
+            store.read_key(&config.default_profile_id).unwrap().unwrap().origin,
+            ORIGIN
+        );
+        assert!(!store.journal_path().exists());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_scanner_lock_after_commit_returns_the_new_revision_and_retries_cleanup() {
+    for clear in [false, true] {
+        let f = Fixture::new(BASE);
+        let store = f.store();
+        f.legacy(ORIGIN);
+        let config = store.load().unwrap();
+        let p = config.default_profile().unwrap();
+        let path = KeyEdit::path(&f.state.data_dir);
+        *f.vault.scan_on_change.lock().unwrap() = Some(path.clone());
+        let change = if clear {
+            Change::ClearKey {
+                id: p.id.clone(),
+                revision: p.revision,
+            }
+        } else {
+            Change::SaveKey {
+                id: p.id.clone(),
+                revision: p.revision,
+                expected_origin: ORIGIN.into(),
+                secret: "replacement".into(),
+                route: None,
+                model: None,
+            }
+        };
+        let result = store.edit(change).expect("committed revision must reach Settings");
+        let committed = result.config.default_profile().unwrap();
+        assert_eq!(committed.revision, p.revision + 1);
+        assert_eq!(serde_json::to_value(&result).unwrap()["cleanupPending"], true);
+        assert!(path.exists());
+        let copy = path.with_extension("scanner.tmp");
+        fs::copy(&path, &copy).unwrap();
+        for _ in 0..2 {
+            assert_eq!(store.load().unwrap(), result.config);
+            let snapshot = store.capture(committed.clone(), None).unwrap();
+            assert_eq!(store.authorize(&snapshot, None).is_ok(), !clear);
+        }
+        drop(f.vault.scanner.lock().unwrap().take());
+        let list = store.describe(store.load().unwrap()).unwrap();
+        assert!(!path.exists());
+        assert_eq!(serde_json::to_value(&list).unwrap()["cleanupPending"], false);
+        assert_eq!(list.config, result.config);
+        assert_eq!(list.statuses[0].ready, !clear);
+        assert!(copy.is_file());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_scanner_lock_on_retirement_is_retryable_after_commit() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new(BASE);
+    let config = old_verified(&f);
+    let store = f.store();
+    let mut journal = store.journal().unwrap().unwrap();
+    journal.source = store.legacy_fingerprint().unwrap();
+    store.write_journal(&journal).unwrap();
+    let scanner = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(store.journal_path())
+        .unwrap();
+    let list = store.describe(store.load().unwrap()).unwrap();
+    assert_eq!(list.config, config);
+    assert!(list.cleanup_pending && !list.retirement_needs_review);
+    assert!(f.vault.stored(&legacy_slot()).unwrap().is_none());
+    assert!(store.journal_path().exists());
+    drop(scanner);
+    let list = store.describe(store.load().unwrap()).unwrap();
+    assert!(!list.cleanup_pending);
+    assert_eq!(list.config, config);
+}
+
+#[test]
+fn confirm_default_names_the_exact_saved_and_recovered_profiles_across_restart() {
+    let f = Fixture::new(BASE);
+    let store = f.store();
+    let original = store.load().unwrap();
+    let list = store
+        .edit(Change::Duplicate {
+            id: original.default_profile_id.clone(),
+            revision: 1,
+            name: "Saved account".into(),
+        })
+        .unwrap();
+    let id = list.config.profiles[1].id.clone();
+    store
+        .edit(Change::SetDefault {
+            id: id.clone(),
+            revision: 1,
+        })
+        .unwrap();
+    store
+        .edit(Change::SaveKey {
+            id: id.clone(),
+            revision: 1,
+            expected_origin: ORIGIN.into(),
+            secret: KEY.into(),
+            route: None,
+            model: None,
+        })
+        .unwrap();
+    f.state
+        .update(|data| {
+            data.config.assistant_base_url = "http://localhost:11434/v1".into();
+            data.config.assistant_model = "local".into();
+            Ok(())
+        })
+        .unwrap();
+    for _ in 0..2 {
+        let list = store.describe(store.load().unwrap()).unwrap();
+        let json = serde_json::to_value(&list).unwrap();
+        let pair = &json["defaultConfirmation"];
+        assert_eq!(pair["saved"]["id"], id);
+        assert_eq!(pair["saved"]["name"], "Saved account");
+        assert_eq!(pair["saved"]["host"], "open.bigmodel.cn");
+        assert_eq!(pair["saved"]["model"], "glm-5.2");
+        assert_eq!(pair["saved"]["revision"], 2);
+        assert_eq!(pair["recovered"]["id"], list.config.default_profile_id);
+        assert_eq!(pair["recovered"]["host"], "localhost:11434");
+        assert_eq!(pair["recovered"]["model"], "local");
+        assert_eq!(pair["recovered"]["name"], "Recovered settings");
+        assert!(!json.to_string().contains(KEY));
+        assert!(!pair.to_string().contains("key"));
+        let bytes = fs::read(f.state.data_dir.join("state.json")).unwrap();
+        let disk: Persisted = serde_json::from_slice(crate::storage::json_body(&bytes)).unwrap();
+        let reloaded = disk.config.assistant.unwrap();
+        assert_eq!(reloaded.saved_default_profile_id.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            &serde_json::to_value(reloaded.default_confirmation().unwrap()).unwrap(),
+            pair
+        );
+    }
+    let restored = store.edit(Change::SetDefault { id, revision: 2 }).unwrap();
+    assert!(serde_json::to_value(restored).unwrap()["defaultConfirmation"].is_null());
+}
+
+#[test]
+fn older_pending_conflicts_do_not_guess_the_previous_default() {
+    let f = Fixture::new(BASE);
+    let mut config = f.store().load().unwrap();
+    let mut old = config.profiles[0].clone();
+    old.id = Uuid::new_v4().to_string();
+    config.profiles.push(old.clone());
+    config.needs_default_confirmation = true;
+    let one = config.default_confirmation().unwrap().unwrap();
+    assert_eq!(one.saved.unwrap().id, old.id);
+    old.id = Uuid::new_v4().to_string();
+    config.profiles.push(old);
+    let several = config.default_confirmation().unwrap().unwrap();
+    assert!(several.saved.is_none());
+    assert_eq!(several.candidates.len(), 2);
+    assert!(several.candidates.iter().all(|p| p.id != several.recovered.id));
 }

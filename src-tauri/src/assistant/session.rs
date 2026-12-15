@@ -59,6 +59,8 @@ pub enum Input {
 #[serde(rename_all = "camelCase")]
 pub struct Reply {
     session_id: String,
+    session_ended: bool,
+    wake_context_available: bool,
     turn_id: String,
     profile_label: String,
     reply: String,
@@ -76,6 +78,8 @@ pub struct Reply {
 pub(crate) struct Signal {
     stopped: AtomicBool,
     pub(super) reservations: super::tools::TurnReservations,
+    // Only a running worker or blocking scan should extend the slot lifetime.
+    pub(super) permit: std::sync::Weak<tokio::sync::OwnedSemaphorePermit>,
     notify: tokio::sync::Notify,
 }
 
@@ -204,16 +208,20 @@ impl Conversation {
     }
 }
 
-// Build this from a successful wake only. It has no representation for
+// Build this from visible wake text only. It has no representation for
 // provider blocks, tools or approval state and cannot be supplied by IPC.
 struct Diagnosis {
     prompt: String,
     answer: String,
+    truncated: bool,
 }
 
 impl Diagnosis {
     fn context(self) -> Value {
-        let quote = serde_json::json!({"prompt": self.prompt, "answer": self.answer});
+        let mut quote = serde_json::json!({"prompt": self.prompt, "answer": self.answer});
+        if self.truncated {
+            quote["truncated"] = serde_json::json!(true);
+        }
         // A fabricated assistant message would lack the provider's required
         // reasoning fields. Treat the diagnosis as untrusted quoted context.
         serde_json::json!({
@@ -330,11 +338,16 @@ impl Sessions {
             .try_acquire_owned()
             .map_err(|_| LIMIT)?;
         let id = token();
-        let conversation = Conversation::new(snapshot);
+        let permit = Arc::new(permit);
+        let mut conversation = Conversation::new(snapshot);
+        conversation.signal = Arc::new(Signal {
+            permit: Arc::downgrade(&permit),
+            ..Signal::default()
+        });
         slots.insert(
             id.clone(),
             Slot {
-                permit: Arc::new(permit),
+                permit,
                 owner: owner.into(),
                 wake,
                 diagnosis: None,
@@ -439,7 +452,7 @@ impl Sessions {
         let answer = match result {
             Ok(value) => value,
             Err(err) => {
-                if wake || turn.calls > 0 {
+                if wake || err == LIMIT || turn.calls > 0 {
                     slots.remove(&id);
                 } else {
                     slot.expires = Instant::now() + IDLE;
@@ -454,8 +467,27 @@ impl Sessions {
             turn.pending = Some((token(), continuation));
         }
         slot.published.extend_from_slice(&turn.steps[first_step..]);
+        if let Some(prompt) = wake_prompt {
+            let truncated = answer
+                .error
+                .as_ref()
+                .is_some_and(|error| error.code == super::ASSISTANT_REPLY_TRUNCATED);
+            let visible = answer.reply.trim();
+            if !visible.is_empty() && (answer.error.is_none() || truncated) {
+                slot.diagnosis = Some(Diagnosis {
+                    prompt,
+                    answer: visible.to_owned(),
+                    truncated,
+                });
+            }
+        }
         let response = Reply {
             session_id: id.clone(),
+            wake_context_available: slot.diagnosis.is_some(),
+            session_ended: answer
+                .error
+                .as_ref()
+                .is_some_and(|error| error.code == LIMIT),
             turn_id: turn.turn_id.clone(),
             profile_label: turn.snapshot.profile.name.clone(),
             reply: answer.reply,
@@ -467,15 +499,13 @@ impl Sessions {
             provider: answer.provider,
             error: answer.error,
         };
-        if wake {
+        // A terminal limit can follow a completed write. Return its traces
+        // for refresh, but never resume from the cleared or stale prefix.
+        if response.session_ended {
+            slots.remove(&id);
+        } else if wake {
             // Drop the replay transcript and registry. A new chat may take
             // this plain exchange once before close, replacement or expiry.
-            if response.error.is_none() && !response.reply.trim().is_empty() {
-                slot.diagnosis = wake_prompt.map(|prompt| Diagnosis {
-                    prompt,
-                    answer: response.reply.trim().to_owned(),
-                });
-            }
             slot.expires = Instant::now() + IDLE;
         } else {
             slot.expires = if turn.pending.is_some() {

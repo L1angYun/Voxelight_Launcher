@@ -276,6 +276,11 @@ pub struct AssistantConfigV2 {
     // this whole object. Only an explicit default selection resolves that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_default_confirmation: bool,
+    // The older flat settings become a new, keyless profile. Keep the
+    // identity of the last confirmed default through restarts and edits
+    // from the older launcher while the choice is pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_default_profile_id: Option<String>,
 }
 
 pub fn deserialize_config<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<AssistantConfigV2>, D::Error> {
@@ -290,6 +295,7 @@ impl AssistantConfigV2 {
             schema_version: 2,
             default_profile_id: id.to_owned(),
             needs_default_confirmation: false,
+            saved_default_profile_id: None,
             profiles: vec![ModelProfile {
                 id: id.to_owned(),
                 revision: 1,
@@ -314,10 +320,44 @@ impl AssistantConfigV2 {
                 return Err(INVALID.into());
             }
         }
+        if self
+            .saved_default_profile_id
+            .as_ref()
+            .is_some_and(|id| !self.needs_default_confirmation || id == &self.default_profile_id || !ids.contains(id))
+        {
+            return Err(INVALID.into());
+        }
         if !ids.contains(&self.default_profile_id) {
             return Err(INVALID.into());
         }
         Ok(())
+    }
+
+    fn default_confirmation(&self) -> Result<Option<DefaultConfirmation>, String> {
+        if !self.needs_default_confirmation {
+            return Ok(None);
+        }
+        let recovered = DefaultChoice::from_profile(self.default_profile()?)?;
+        // Builds before savedDefaultProfileId only retained the recovered ID.
+        // With several possible saved profiles, never guess the previous one.
+        let mut candidates = Vec::new();
+        let saved = if let Some(id) = &self.saved_default_profile_id {
+            Some(DefaultChoice::from_profile(self.get(id)?)?)
+        } else {
+            for p in self.profiles.iter().filter(|p| p.id != recovered.id) {
+                candidates.push(DefaultChoice::from_profile(p)?);
+            }
+            if candidates.len() == 1 {
+                candidates.pop()
+            } else {
+                None
+            }
+        };
+        Ok(Some(DefaultConfirmation {
+            saved,
+            recovered,
+            candidates,
+        }))
     }
 
     fn matches_mirror(&self, config: &Config) -> Result<bool, String> {
@@ -423,10 +463,49 @@ pub struct KeyInfo {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DefaultChoice {
+    id: String,
+    revision: u64,
+    name: String,
+    host: String,
+    model: String,
+}
+
+impl DefaultChoice {
+    fn from_profile(p: &ModelProfile) -> Result<Self, String> {
+        let url = p.route.parsed()?;
+        let host = url.host_str().ok_or(INVALID)?;
+        let host = match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        Ok(Self {
+            id: p.id.clone(),
+            revision: p.revision,
+            name: p.name.clone(),
+            host,
+            model: p.model.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultConfirmation {
+    saved: Option<DefaultChoice>,
+    recovered: DefaultChoice,
+    candidates: Vec<DefaultChoice>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProfileList {
+    pub default_confirmation: Option<DefaultConfirmation>,
     pub config: AssistantConfigV2,
     pub statuses: Vec<ProfileStatus>,
     pub legacy: Option<KeyInfo>,
+    pub cleanup_pending: bool,
+    pub retirement_needs_review: bool,
 }
 
 #[derive(Deserialize)]
@@ -538,6 +617,26 @@ impl KeyEdit {
         data_dir.join("secrets/assistant-key-edit.json")
     }
 
+    fn read(data_dir: &Path) -> Result<Option<Self>, String> {
+        let bytes = match crate::storage::retry_transient_io(|| fs::read(Self::path(data_dir))) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(RECOVERY.into()),
+        };
+        serde_json::from_slice(&bytes).map(Some).map_err(|_| RECOVERY.into())
+    }
+
+    // A scanner may still hold the old ciphertext journal after commit.
+    // Reads are safe only when the matching revision is already durable.
+    fn check_reader(data_dir: &Path, config: &AssistantConfigV2) -> Result<(), String> {
+        if let Some(edit) = Self::read(data_dir)? {
+            if config.get(&edit.id).map_err(|_| RECOVERY)?.revision != edit.revision {
+                return Err(RECOVERY.into());
+            }
+        }
+        Ok(())
+    }
+
     fn ensure_complete(data_dir: &Path) -> Result<(), String> {
         if Self::path(data_dir).try_exists().map_err(|_| RECOVERY)? {
             return Err(RECOVERY.into());
@@ -637,7 +736,7 @@ impl Store<'_> {
     }
 
     fn journal(&self) -> Result<Option<Journal>, String> {
-        let bytes = match fs::read(self.journal_path()) {
+        let bytes = match crate::storage::retry_transient_io(|| fs::read(self.journal_path())) {
             Ok(value) => value,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(RECOVERY.into()),
@@ -701,12 +800,9 @@ impl Store<'_> {
     // revision, keep the new slot and finish any explicit legacy transfer.
     fn recover_edit(&self, config: &AssistantConfigV2) -> Result<(), String> {
         let path = KeyEdit::path(&self.state.data_dir);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err(RECOVERY.into()),
+        let Some(edit) = KeyEdit::read(&self.state.data_dir)? else {
+            return Ok(());
         };
-        let edit: KeyEdit = serde_json::from_slice(&bytes).map_err(|_| RECOVERY)?;
         let p = config.get(&edit.id).map_err(|_| RECOVERY)?;
         self.verify_disk(config)?;
         if p.revision + 1 == edit.revision {
@@ -719,40 +815,70 @@ impl Store<'_> {
                 .map_err(|_| RECOVERY)?;
             }
         } else if p.revision == edit.revision {
-            if let Some(source) = edit.retire {
-                self.write_journal(&Journal {
-                    version: 2,
-                    id: edit.id,
-                    phase: Phase::Verified,
-                    source: Some(source),
-                })?;
-            }
+            self.complete_committed_edit(&edit);
+            return Ok(());
         } else {
             return Err(RECOVERY.into());
         }
         fs::remove_file(path).map_err(|_| RECOVERY.to_owned())
     }
 
-    fn finish(&self, config: &AssistantConfigV2, mut journal: Journal) -> Result<(), String> {
+    // Once state.json commits, cleanup is retryable. Keep the canonical
+    // journal in place until retirement evidence has been handed off. Never
+    // promote a scanner's temporary copy into a live transaction.
+    fn complete_committed_edit(&self, edit: &KeyEdit) {
+        if let Some(source) = edit.retire {
+            let retirement = Journal {
+                version: 2,
+                id: edit.id.clone(),
+                phase: Phase::Verified,
+                source: Some(source),
+            };
+            if self.write_journal(&retirement).is_err() {
+                return;
+            }
+        }
+        Self::retire_file(&KeyEdit::path(&self.state.data_dir));
+    }
+
+    fn retire_file(path: &Path) {
+        // Only called on committed work. The next list/load retries if a
+        // scanner still denies deletion after the short transient retry.
+        let _ = crate::storage::retry_transient_io(|| fs::remove_file(path));
+    }
+
+    fn finish(&self, mut journal: Journal) -> Result<(), String> {
         if journal.phase == Phase::Verified {
             // Upgrade a pending migration created before the journal recorded
             // its source. Save the evidence before allowing another key edit.
             if journal.source.is_none() {
-                let p = config.get(&journal.id).map_err(|_| RECOVERY)?;
-                if is_loopback_url(&p.route.parsed()?) {
-                    return Err(RECOVERY.into());
-                }
+                // Old journals have no fingerprint. A missing destination
+                // or a different key cannot establish whether an older
+                // launcher replaced the source. Keep both until an explicit
+                // clear. Only an actually absent source needs no retirement.
+                let source = match self.legacy_fingerprint() {
+                    Ok(Some(source)) => source,
+                    Ok(None) => {
+                        Self::retire_file(&self.journal_path());
+                        return Ok(());
+                    }
+                    Err(_) => return Ok(()),
+                };
+                // This is offline retirement of a prior remote binding. The
+                // profile may now point anywhere, including a local server.
+                // read_key validates the slot ID and its original route/origin.
                 match self.legacy() {
                     Legacy::Bound(old)
-                        if self.read_key(&p.id)?.is_some_and(|key| {
-                            key.origin == old.endpoint && key.route == p.route && key.key == old.key.trim()
-                        }) =>
+                        if self
+                            .read_key(&journal.id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|key| key.origin == old.endpoint && key.key == old.key.trim()) =>
                     {
-                        journal.source = Some(self.legacy_fingerprint()?.ok_or(RECOVERY)?);
+                        journal.source = Some(source);
                         self.write_journal(&journal)?;
                     }
-                    Legacy::Unreadable => return Err(RECOVERY.into()),
-                    _ => {}
+                    _ => return Ok(()),
                 }
             }
             if let Some(source) = journal.source {
@@ -769,7 +895,8 @@ impl Store<'_> {
                 }
             }
         }
-        fs::remove_file(self.journal_path()).map_err(|_| RECOVERY.to_owned())
+        Self::retire_file(&self.journal_path());
+        Ok(())
     }
 
     fn migrate(&self, config: &Config) -> Result<AssistantConfigV2, String> {
@@ -835,7 +962,7 @@ impl Store<'_> {
         self.persist(&result)?;
         self.verify_disk(&result)?;
         // A locked old slot is still recoverable. Retry cleanup when listing.
-        self.finish(&result, journal)?;
+        self.finish(journal)?;
         Ok(result)
     }
 
@@ -850,7 +977,17 @@ impl Store<'_> {
             .map_err(|_| RECOVERY.to_owned())
     }
 
+    fn unresolved_source(&self) -> Result<Option<String>, String> {
+        Ok(self
+            .journal()?
+            .filter(|j| j.phase == Phase::Verified && j.source.is_none())
+            .map(|j| j.id))
+    }
+
     fn cleanup(&self, config: &AssistantConfigV2) {
+        let Ok(protected) = self.unresolved_source() else {
+            return;
+        };
         let Ok(files) = fs::read_dir(self.state.data_dir.join("secrets")) else {
             return;
         };
@@ -859,6 +996,9 @@ impl Store<'_> {
             let Some(id) = name.to_str().and_then(|name| name.strip_prefix("assistant-remove-")) else {
                 continue;
             };
+            if Some(id) == protected.as_deref() {
+                continue;
+            }
             if valid_id(id) && (config.get(id).is_ok() || self.vault.remove(&slot(id)).is_ok()) {
                 let _ = fs::remove_file(file.path());
             }
@@ -876,6 +1016,9 @@ impl Store<'_> {
                 let recovered = AssistantConfigV2::migrated(&config, &Uuid::new_v4().to_string())?;
                 let mut p = recovered.default_profile()?.clone();
                 p.name = "Recovered settings".into();
+                if !v2.needs_default_confirmation {
+                    v2.saved_default_profile_id = Some(v2.default_profile_id.clone());
+                }
                 v2.default_profile_id = p.id.clone();
                 v2.profiles.push(p);
                 v2.needs_default_confirmation = true;
@@ -887,7 +1030,7 @@ impl Store<'_> {
             }
             if let Some(journal) = self.journal()? {
                 self.verify_disk(&v2)?;
-                self.finish(&v2, journal)?;
+                self.finish(journal)?;
             }
             self.cleanup(&v2);
             Ok(v2)
@@ -953,7 +1096,9 @@ impl Store<'_> {
                 default_label: Some(caps.default_label.into()),
             });
         }
-        let legacy = if !any_remote || self.journal()?.is_some() {
+        let cleanup_pending = KeyEdit::path(&self.state.data_dir).try_exists().unwrap_or(true)
+            || self.journal_path().try_exists().unwrap_or(true);
+        let legacy = if !any_remote || cleanup_pending {
             None
         } else {
             match self.legacy() {
@@ -978,14 +1123,20 @@ impl Store<'_> {
             }
         };
         Ok(ProfileList {
+            default_confirmation: config.default_confirmation()?,
             config,
             statuses,
             legacy,
+            cleanup_pending,
+            retirement_needs_review: self.unresolved_source().is_ok_and(|id| id.is_some()),
         })
     }
 
     fn edit(&self, change: Change) -> Result<ProfileList, String> {
         let mut config = self.load()?;
+        // Never replace an outstanding rollback journal or advance its
+        // revision while cleanup is blocked. Listing and chat remain usable.
+        KeyEdit::ensure_complete(&self.state.data_dir)?;
         if config.needs_default_confirmation && !matches!(change, Change::SetDefault { .. }) {
             return Err(RECOVERY.into());
         }
@@ -1034,6 +1185,7 @@ impl Store<'_> {
                 config.checked(&id, revision)?;
                 config.default_profile_id = id;
                 config.needs_default_confirmation = false;
+                config.saved_default_profile_id = None;
             }
             Change::Update {
                 id,
@@ -1121,9 +1273,19 @@ impl Store<'_> {
             }
             Change::ClearLegacy => {
                 self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
+                if let Some(journal) = self.journal()? {
+                    self.finish(journal)?;
+                }
             }
         }
         config.validate()?;
+        // A transient failure to read either credential must not turn a
+        // pending upgrade into an irreversible loss of its last witness.
+        if let Some(id) = self.unresolved_source()? {
+            if key_change.as_ref().is_some_and(|(target, _)| *target == id) || deleted.as_ref() == Some(&id) {
+                return Err(RECOVERY.into());
+            }
+        }
         if let Some((id, secret)) = key_change {
             let target = slot(&id);
             let profile = config.get(&id)?;
@@ -1143,9 +1305,13 @@ impl Store<'_> {
                 self.recover_edit(&current)?;
                 return Err(error);
             }
-            self.recover_edit(&config)?;
-            if let Some(journal) = self.journal()? {
-                self.finish(&config, journal)?;
+            // Use the record we just committed. A post-commit lock on the
+            // journal cannot turn this successful edit into a stale response.
+            if self.verify_disk(&config).is_ok() {
+                self.complete_committed_edit(&edit);
+                if let Ok(Some(journal)) = self.journal() {
+                    let _ = self.finish(journal);
+                }
             }
         } else {
             if let Some(id) = &deleted {
@@ -1171,7 +1337,7 @@ impl Store<'_> {
         } else if !saved.route.same_destination(&profile.route)? {
             return Err(ASSISTANT_API_KEY_REQUIRED.into());
         } else {
-            KeyEdit::ensure_complete(&self.state.data_dir)?;
+            KeyEdit::check_reader(&self.state.data_dir, config.assistant.as_ref().ok_or(STALE)?)?;
             self.read_key(&profile.id)?.map(|record| record.generation)
         };
         Ok(Snapshot {
@@ -1205,7 +1371,7 @@ impl Store<'_> {
         if is_loopback_url(&route.parsed()?) {
             return Ok(None);
         }
-        KeyEdit::ensure_complete(&self.state.data_dir)?;
+        KeyEdit::check_reader(&self.state.data_dir, profiles)?;
         if !route.same_destination(&current.route)? {
             return Err(STALE.into());
         }

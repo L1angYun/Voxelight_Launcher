@@ -3,10 +3,18 @@
  * expanding a step with hasText. Clear the text on collapse or session end.
  * getAssistantReasoning(sessionId, stepId) never returns replay material.
  *
+ * For confirmDefault, show defaultConfirmation.saved and .recovered.
+ * If saved is null, offer .candidates alongside recovered. Each choice
+ * carries name, host, model, id and revision. Pass the explicit choice
+ * to setDefaultProfile. No profile is ready until the choice commits.
+ *
  * listProfiles returns config.profiles and statuses joined by id. Use the
  * selected profile's revision for edits and tests. Replace both lists from
  * the mutation result. Only offer status.allowed and label Auto with
  * status.defaultLabel. Pass a route and model together to test a draft.
+ * Adopt the returned revision even when cleanupPending is true. Refresh
+ * listProfiles to retry cleanup. Do not repeat the committed change.
+ * For retirementNeedsReview use clearLegacyKey only on explicit removal.
  * No reply includes a key. A duplicate always starts without one.
  *
  * openAssistantSession binds the selected profile and revision. Call
@@ -17,7 +25,8 @@
  * For a separate read-only turn on the default profile, open with
  * { wake: true }, pass its ID to assistantWake and cancel on replacement.
  * Send that ID as afterWake on the first prompt of a fresh matching chat
- * to quote the diagnosis once. Rust supplies only the prompt and answer.
+ * when wakeContextAvailable is true, including assistant.replyTruncated.
+ * Rust quotes only the prompt and answer with a cutoff marker if partial.
  * An explicit retry with { useAuto: true } opens a fresh conversation and
  * leaves the saved effort unchanged. Never retry a tool or approval this way.
  * testProfileConnection returns reachability, field acceptance, observed

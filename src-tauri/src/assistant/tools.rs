@@ -894,6 +894,22 @@ fn poll_with<F: Future + ?Sized>(future: Pin<&mut F>, waker: &Waker) -> Poll<F::
     future.poll(&mut Context::from_waker(waker))
 }
 
+pub(super) async fn run_version_scan(
+    ctx: &ToolContext,
+    scan: impl FnOnce() -> bool + Send + 'static,
+) -> Result<bool, ToolExecError> {
+    // Cancelling the await cannot stop blocking filesystem work. Hold
+    // capacity inside that work without retaining the transcript or key.
+    let permit = ctx.turn.as_ref().and_then(|turn| turn.permit.upgrade());
+    let scan = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        scan()
+    });
+    before_write(ctx, scan)
+        .await?
+        .map_err(|error| ToolExecError::Failed(format!("Version scan failed: {error}")))
+}
+
 /// Only the work before admission can be dropped. Once a write has started,
 /// keep awaiting its outcome so the caller can account for its effects.
 async fn before_write<T>(ctx: &ToolContext, wait: impl Future<Output = T>) -> Result<T, ToolExecError> {
@@ -1604,14 +1620,11 @@ async fn run_tool(
             let version_id = require_string(args, "versionId")?;
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
             let version_check = version_id.clone();
-            let scan = tokio::task::spawn_blocking(move || {
+            let installed = run_version_scan(ctx, move || {
                 crate::minecraft::scan_versions(&config)
                     .into_iter()
                     .any(|item| item.id == version_check && item.installed)
-            });
-            let installed = before_write(ctx, scan)
-                .await?
-                .map_err(|error| ToolExecError::Failed(format!("Version scan failed: {error}")))?;
+            }).await?;
             if !installed {
                 return Err(ToolExecError::Failed(format!(
                     "Version '{version_id}' is not installed locally. Install it first before creating an instance."
@@ -1834,16 +1847,17 @@ async fn run_tool(
         }
         "start_managed_server" => {
             let server_id = require_string(args, "serverId")?;
-            recheck_write(ctx, name, admitted)?;
-            let app = require_app(ctx)?.clone();
-            let started = crate::server_manager::start_managed_server_for_state(
-                app,
-                &ctx.state,
-                &ctx.servers,
-                server_id,
-            )
-            .await
-            .map_err(ToolExecError::Failed)?;
+            let started = run_queued_write(ctx, name, admitted, async {
+                crate::server_manager::start_managed_server_for_state(
+                    require_app(ctx)?.clone(),
+                    &ctx.state,
+                    &ctx.servers,
+                    server_id,
+                )
+                .await
+                .map_err(ToolExecError::Failed)
+            })
+            .await?;
             serde_json::to_value(started)
                 .map_err(|error| ToolExecError::Failed(error.to_string()))
         }

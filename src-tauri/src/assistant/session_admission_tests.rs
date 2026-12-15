@@ -223,3 +223,40 @@ fn cancellation_after_the_game_starts_does_not_stop_it() {
         assert_eq!(control.list()[0].status, "completed");
     });
 }
+
+#[test]
+fn cancelled_version_scans_keep_their_permits_until_blocking_work_finishes() {
+    use super::{Sessions, SLOTS};
+    let (_root, ctx) = fixture("openai", 9, "fullAccess");
+    let store = Sessions::default();
+    let snapshot = crate::assistant::profiles::default_snapshot(&ctx.state).unwrap();
+    block_on(async {
+        let mut release = Vec::new();
+        for _ in 0..SLOTS {
+            let id = store.open("main", snapshot.clone()).unwrap();
+            let mut ctx = ctx.clone();
+            ctx.turn = Some(store.lock()[&id].signal.clone());
+            let (begun, started) = std::sync::mpsc::channel();
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            let mut scan = Box::pin(tools::run_version_scan(&ctx, move || {
+                begun.send(()).unwrap();
+                let _ = wait.recv_timeout(Duration::from_secs(10));
+                true
+            }));
+            assert!(futures_util::poll!(&mut scan).is_pending());
+            started.recv_timeout(Duration::from_secs(3)).unwrap();
+            store.cancel("main", &id).unwrap();
+            assert!(scan.await.is_err());
+            release.push(done);
+        }
+        assert!(
+            store.open("main", snapshot.clone()).is_err(),
+            "detached scans released their permits"
+        );
+        drop(release);
+    });
+    // Dropping this test runtime joins the scans.
+    for _ in 0..SLOTS {
+        store.open("main", snapshot.clone()).unwrap();
+    }
+}

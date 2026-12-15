@@ -446,6 +446,7 @@ impl ServerRegistry {
         binding: SocketAddr,
         mut command: Command,
         app: Option<AppHandle>,
+        before_spawn: impl FnOnce() -> Result<(), String>,
     ) -> Result<ServerStateEvent, String> {
         // An exit request must see the child or prevent this spawn, including after a long Java probe.
         let phase = self.exit.lock().map_err(|_| "服务端进程锁异常")?;
@@ -466,6 +467,9 @@ impl ServerRegistry {
             .kill_on_drop(true);
         #[cfg(windows)]
         command.creation_flags(0x08000000);
+        // The exit lock and process-record preparation may have delayed us
+        // since start_game first admitted this task.
+        before_spawn()?;
         let mut child = command
             .spawn()
             .map_err(|error| format!("无法启动服务端 Java：{error}"))?;
@@ -1423,6 +1427,7 @@ async fn start_managed_server_inner(
         &definition.name,
     )?;
     let prepared = async {
+        state.control.checkpoint().await?;
         let metadata = match definition.source {
             ServerSource::Vanilla => install_jar(state, &app, &mut definition, &dir).await?,
             // An imported server keeps its own JAR; the version's metadata
@@ -1448,7 +1453,9 @@ async fn start_managed_server_inner(
     }
     .await;
     finish_server_start(&state.control, &task, prepared, |command| {
-        registry.spawn_owned(server_id, dir, &records, binding, command, Some(app))
+        registry.spawn_owned(server_id, dir, &records, binding, command, Some(app), || {
+            state.control.check_spawn(&task)
+        })
     }).await
 }
 
@@ -2071,6 +2078,72 @@ mod tests {
         cleanup(&dir);
     }
     #[test]
+    fn lumen_server_preparation_cannot_spawn_after_cancellation_or_permission_change() {
+        use crate::downloads::{AdmissionCheck, DownloadControl, TurnReservations, RESERVATION_OWNER};
+        run(async {
+            for cancel in [true, false] {
+                let control = DownloadControl::default();
+                let turn = Arc::new(TurnReservations::default());
+                let allowed = Arc::new(AtomicBool::new(true));
+                let owner = turn.clone();
+                let permission = allowed.clone();
+                let check: AdmissionCheck = Arc::new(move || permission.load(Ordering::Acquire));
+                let track = move |control: &DownloadControl, id: &str| owner.track(control, id);
+                RESERVATION_OWNER.scope((check, Box::new(track)), async {
+                    let task = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
+                    assert!(control.checkpoint().await.is_ok());
+                    if cancel {
+                        turn.cancel();
+                    } else {
+                        allowed.store(false, Ordering::Release);
+                    }
+                    let checkpoint = control.checkpoint().await;
+                    let mut spawned = false;
+                    let result = finish_server_start(&control, &task, Ok(Command::new("fixture")), |_| {
+                        spawned = true;
+                        Err("unexpected spawn".into())
+                    }).await;
+                    assert!(!spawned);
+                    assert_eq!(checkpoint.is_err(), cancel);
+                    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+                    assert!(control.is_idle());
+                    assert_eq!(control.list()[0].status, "cancelled");
+                }).await;
+            }
+        });
+    }
+
+    #[test]
+    fn server_start_rechecks_lumen_after_claiming_the_process_boundary() {
+        use crate::downloads::{AdmissionCheck, DownloadControl, TurnReservations, RESERVATION_OWNER};
+        run(async {
+            let control = DownloadControl::default();
+            let turn = TurnReservations::default();
+            let allowed = Arc::new(AtomicBool::new(true));
+            let permission = allowed.clone();
+            let check: AdmissionCheck = Arc::new(move || permission.load(Ordering::Acquire));
+            let track = move |control: &DownloadControl, id: &str| turn.track(control, id);
+            RESERVATION_OWNER.scope((check, Box::new(track)), async {
+                let task = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
+                let dir = fixture_directory();
+                let registry = Arc::new(ServerRegistry::default());
+                let command = Command::new(dir.join("no-executable"));
+                let result = finish_server_start(&control, &task, Ok(command), |command| {
+                    allowed.store(false, Ordering::Release);
+                    registry.spawn_owned(
+                        "fixture".into(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25565),
+                        command, None, || control.check_spawn(&task),
+                    )
+                }).await;
+                cleanup(&dir);
+                assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+                assert_eq!(control.list()[0].status, "cancelled");
+                assert!(!registry.any_running());
+            }).await;
+        });
+    }
+
+    #[test]
     fn server_start_honors_pause_cancel_and_reports_real_spawn_errors() {
         run(async {
             let control = crate::downloads::DownloadControl::default();
@@ -2304,7 +2377,7 @@ mod tests {
                 let mut command = Command::new("powershell.exe");
                 command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
                     &format!("[Console]::WriteLine('READY'); if ([Console]::ReadLine() -eq 'stop') {{ [Console]::WriteLine('SAVED'); {action} }}")]);
-                registry.spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25570), command, None).unwrap();
+                registry.spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25570), command, None, || Ok(())).unwrap();
                 let record: ServerRecord = serde_json::from_slice(&fs::read(dir.join(format!("{id}.json"))).unwrap()).unwrap();
                 assert_eq!(record.pid, registry.process(&id).unwrap().unwrap().pid);
                 assert_eq!(record.port, 25570);
@@ -2385,7 +2458,7 @@ mod tests {
             let mut command = Command::new("powershell.exe");
             command.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",r#"[Console]::WriteLine('Done (fixture)! For help'); while (($line = [Console]::ReadLine()) -ne $null) { if ($line -eq 'stop') { [Console]::WriteLine('SAVED_AND_STOPPED'); break }; [Console]::WriteLine('RECEIVED:' + $line) }"#]);
             registry
-                .spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25565), command, None)
+                .spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25565), command, None, || Ok(()))
                 .unwrap();
             wait_for(|| {
                 registry
@@ -2449,7 +2522,7 @@ mod tests {
                 "[Console]::WriteLine('FIXTURE_READY'); Start-Sleep -Seconds 60",
             ]);
             registry
-                .spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25565), command, None)
+                .spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25565), command, None, || Ok(()))
                 .unwrap();
             wait_for(|| {
                 registry.logs.lock().unwrap().get(&id).is_some_and(|logs| {

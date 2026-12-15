@@ -15,6 +15,7 @@ export interface AssistantConfigV2 {
   schemaVersion: 2;
   defaultProfileId: string;
   needsDefaultConfirmation?: boolean;
+  savedDefaultProfileId?: string;
   profiles: ModelProfile[];
 }
 export interface KeyInfo {
@@ -36,7 +37,25 @@ export interface ProfileStatus extends KeyInfo, ProfileReadiness {
   allowed: Effort[];
   defaultLabel: string | null;
 }
-export interface ProfileList {
+export interface ProfileCleanup {
+  /** The returned revision is committed. Refresh listProfiles to retry cleanup before another edit. */
+  cleanupPending?: boolean;
+  /** A legacy key cannot be linked to its original slot. Only an explicit clear may remove it. */
+  retirementNeedsReview?: boolean;
+}
+export interface DefaultChoice extends ProfileRef {
+  name: string;
+  host: string;
+  model: string;
+}
+export interface DefaultConfirmation {
+  saved: DefaultChoice | null;
+  recovered: DefaultChoice;
+  /** Only populated for older pending conflicts with no identifiable saved default. */
+  candidates: DefaultChoice[];
+}
+export interface ProfileList extends ProfileCleanup {
+  defaultConfirmation?: DefaultConfirmation | null;
   config: AssistantConfigV2;
   statuses: ProfileStatus[];
   legacy: KeyInfo | null;
@@ -58,9 +77,10 @@ export interface ToolSummary {
   tier: "readOnly" | "controlled";
 }
 
-export interface AssistantStatus extends ProfileReadiness {
+export interface AssistantStatus extends ProfileReadiness, ProfileCleanup {
   profileId: string;
   revision: number;
+  defaultConfirmation?: DefaultConfirmation | null;
   legacyRecovery?: boolean;
   legacyKeyOrigin?: string | null;
   allowed: Effort[];
@@ -218,6 +238,12 @@ export interface ReasoningView {
 }
 
 export interface AssistantTurnResponse {
+  /** Terminal boundary. Apply completed traces, discard the ID and handles,
+   * then open a fresh session for the next prompt. Do not retry this turn. */
+  sessionEnded?: boolean;
+  /** A fresh chat may use this wake ID once via afterWake. This can be true
+   * even with assistant.replyTruncated. Partial answers carry a cutoff marker. */
+  wakeContextAvailable?: boolean;
   steps: ReasoningView[];
   reply: string;
   traces: ToolTraceItem[];
