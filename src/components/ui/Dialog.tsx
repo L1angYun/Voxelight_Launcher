@@ -105,6 +105,14 @@ export function Dialog({
         dialog.removeAttribute("open");
         dialog.dispatchEvent(new Event("close"));
       }
+      // The close event is queued and can come late on a busy page. Until then
+      // a key pressed right after closing would land in this dialog's field.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && dialog.contains(active)) {
+        const back = previousFocus.current;
+        if (back?.isConnected && back !== document.body) back.focus();
+        if (dialog.contains(document.activeElement)) active.blur();
+      }
       setDialogPresence(dialog, false);
       notifyDialogLayer(dialog, false);
     }

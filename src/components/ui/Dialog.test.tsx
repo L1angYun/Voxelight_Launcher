@@ -64,6 +64,24 @@ it("puts header actions in the header row between the title block and the close 
   expect(children[2].hasAttribute("data-dialog-close")).toBe(true);
 });
 
+it("moves focus out of a closing dialog at once, before the queued close event", async () => {
+  const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
+  const opener = document.createElement("button"); opener.id = "opener"; document.body.append(opener);
+  const view = (open: boolean) => <I18nextProvider i18n={i18n}>
+    <Dialog open={open} onOpenChange={() => {}} title="Search"><input id="query" /></Dialog>
+  </I18nextProvider>;
+  for (const from of ["opener", "body"]) {
+    if (from === "opener") opener.focus(); else opener.blur();
+    await act(async () => root.render(view(true)));
+    expect(document.activeElement?.id).toBe("query");
+    await act(async () => root.render(view(false)));
+    // The mocked close queues no close event, as a busy browser: a key pressed now
+    // must not land in the closed dialog's field.
+    expect(container.querySelector("dialog")!.contains(document.activeElement)).toBe(false);
+    expect(document.activeElement).toBe(from === "opener" ? opener : document.body);
+  }
+  opener.remove();
+});
 async function renderDialog(children: React.ReactNode, footer?: React.ReactNode) {
   const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
   await act(async () => root.render(<I18nextProvider i18n={i18n}>
