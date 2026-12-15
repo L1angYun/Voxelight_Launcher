@@ -266,6 +266,9 @@ struct OwnedServer {
 pub struct ServerRegistry {
     processes: Mutex<HashMap<String, Arc<OwnedServer>>>,
     logs: Mutex<HashMap<String, VecDeque<ServerLog>>>,
+    /// The stdout and stderr pumps both write the console file: one rotates
+    /// and appends at a time, or a second rotation replaces the full archive.
+    console_file: Mutex<()>,
     operation: tokio::sync::Mutex<()>,
     exit: Mutex<ExitPhase>,
 }
@@ -379,6 +382,7 @@ impl ServerRegistry {
             }
         }
         if let Ok(path) = safe_join(dir, "launcher-console.jsonl") {
+            let _file = self.console_file.lock().unwrap_or_else(|error| error.into_inner());
             let result = (|| -> Result<(), String> {
                 if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > LOG_LIMIT) {
                     let previous = safe_join(dir, "launcher-console.previous.jsonl")?;
@@ -2096,6 +2100,31 @@ mod tests {
         assert_eq!(shown(&registry).0, Some(25580));
         drop(state);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_console_rotation_keeps_the_full_previous_log() {
+        let dir = fixture_directory();
+        let registry = Arc::new(ServerRegistry::default());
+        let current = dir.join("launcher-console.jsonl");
+        let previous = dir.join("launcher-console.previous.jsonl");
+        for round in 0..300 {
+            fs::File::create(&current).unwrap().set_len(LOG_LIMIT + 1).unwrap();
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let writers = ["stdout", "stderr"].map(|stream| {
+                let (registry, barrier, dir) = (registry.clone(), barrier.clone(), dir.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    registry.log("fixture", &dir, stream, "fixture line", &None);
+                })
+            });
+            for writer in writers {
+                writer.join().unwrap();
+            }
+            assert!(fs::metadata(&previous).unwrap().len() > LOG_LIMIT, "round {round} lost the archive");
+            assert_eq!(fs::read_to_string(&current).unwrap().lines().count(), 2, "round {round}");
+        }
+        cleanup(&dir);
     }
 
     #[test]
