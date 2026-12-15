@@ -39,6 +39,10 @@ struct TrackedGame {
 pub struct GameRegistry {
     publish: Mutex<()>,
     games: Mutex<HashMap<String, TrackedGame>>,
+    /// A watcher still owns its record after publishing the exit, until the
+    /// final play time is credited and the record is removed or left for retry.
+    #[cfg(windows)]
+    watched_records: Mutex<std::collections::HashSet<String>>,
     /// A record from an earlier session is not settled yet (a scanner held it,
     /// or its process could not be checked). Its game may still be running in
     /// any folder, so every running-game check refuses until a retry settles it.
@@ -170,10 +174,6 @@ impl GameRegistry {
             .lock()
             .map(|games| games.values().map(|game| game.info.clone()).collect())
             .unwrap_or_default()
-    }
-    #[cfg(windows)]
-    fn tracks(&self, game_id: &str) -> bool {
-        self.games.lock().unwrap_or_else(|e| e.into_inner()).contains_key(game_id)
     }
     #[cfg(test)]
     pub(crate) fn fixture_running_directory(&self, directory: &Path, instance_id: Option<&str>) {
@@ -464,6 +464,13 @@ fn recover_each_record(
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
+        // Check ownership before reading. A watcher could otherwise delete
+        // the record and finish between the read and the ownership check.
+        if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
+            if state.games.watched_records.lock().unwrap_or_else(|e| e.into_inner()).contains(id) {
+                continue;
+            }
+        }
         let record = match read_game_record(&path) {
             Ok(record) => record,
             Err(error) => {
@@ -473,10 +480,6 @@ fn recover_each_record(
             }
         };
         if let Some(GameRecord { game, created, checkpoint, .. }) = record {
-            if state.games.tracks(&game.game_id) {
-                // Restored by an earlier pass; its watcher owns the record.
-                continue;
-            }
             let seconds = checkpoint.unwrap_or(0);
             match crate::game_process::GameProcess::recover(game.pid, created) {
                 Ok(Some((process, owner))) if seen.insert((game.pid, created)) => {
@@ -586,6 +589,8 @@ impl GameRegistry {
             .unwrap_or_default()
             .max(std::time::Duration::from_secs(checkpoint));
         let clock = now.checked_sub(elapsed).unwrap_or(now);
+        #[cfg(windows)]
+        self.watched_records.lock().unwrap_or_else(|e| e.into_inner()).insert(info.game_id.clone());
         self.change(|games| {
             games.insert(info.game_id.clone(), TrackedGame { info, clock, owner });
         }, publish);
@@ -729,12 +734,17 @@ fn unregister(
         Some((game.info, seconds))
     }, publish);
     let Some((game, seconds)) = removed else { return Ok(false) };
-    credit_playtime(state, &game, seconds)?;
+    let credited = credit_playtime(state, &game, seconds);
     #[cfg(windows)]
-    if let Ok(path) = record_path(&state.data_dir, game_id) {
-        let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
+    {
+        if credited.is_ok() {
+            if let Ok(path) = record_path(&state.data_dir, game_id) {
+                let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
+            }
+        }
+        state.games.watched_records.lock().unwrap_or_else(|e| e.into_inner()).remove(game_id);
     }
-    Ok(true)
+    credited.map(|()| true)
 }
 
 pub(crate) fn finish_game(
@@ -2237,6 +2247,29 @@ mod tests {
         assert_eq!(instance.total_play_time, 480);
         assert_eq!(instance.play_days.get(&yesterday.to_string()), Some(&300));
         assert_eq!(instance.play_days.get(&today.to_string()), Some(&180));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recovery_during_exit_publication_does_not_credit_a_session_twice() {
+        let (fixture, game, path) = ended_session();
+        let state = &fixture.state;
+        let id = game.game_id.clone();
+        let resumed = state.games.track(game.clone(), None, 0, |_| {});
+        credit_playtime(state, &game, resumed).unwrap();
+        state.games.games.lock().unwrap().get_mut(&id).unwrap().clock -= std::time::Duration::from_secs(10);
+
+        assert!(unregister(state, &id, |snapshot| {
+            assert!(snapshot.is_empty());
+            // A different, previously unreadable record caused a retry while
+            // the watcher was publishing the exit, before its final credit.
+            recover_records(state, |_| {}, |_, _, _| panic!("dead game restored"));
+        }).unwrap());
+        let saved = state.snapshot().unwrap();
+        let seconds = saved.instances[0].total_play_time;
+        assert!((resumed + 10..resumed + 30).contains(&seconds), "credited {seconds} seconds");
+        assert_eq!(saved.instances[0].play_days.values().sum::<u64>(), seconds);
+        assert!(!path.exists());
     }
 
     #[cfg(windows)]
