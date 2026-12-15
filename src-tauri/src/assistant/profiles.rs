@@ -738,21 +738,31 @@ impl Store<'_> {
             // Upgrade a pending migration created before the journal recorded
             // its source. Save the evidence before allowing another key edit.
             if journal.source.is_none() {
-                let p = config.get(&journal.id).map_err(|_| RECOVERY)?;
+                // Old journals have no fingerprint. A missing destination
+                // or a different key cannot establish whether an older
+                // launcher replaced the source. Keep both until an explicit
+                // clear. Only an actually absent source needs no retirement.
+                let source = match self.legacy_fingerprint() {
+                    Ok(Some(source)) => source,
+                    Ok(None) => return fs::remove_file(self.journal_path()).map_err(|_| RECOVERY.to_owned()),
+                    Err(_) => return Ok(()),
+                };
+                let Ok(p) = config.get(&journal.id) else {
+                    return Ok(());
+                };
                 if is_loopback_url(&p.route.parsed()?) {
                     return Err(RECOVERY.into());
                 }
                 match self.legacy() {
                     Legacy::Bound(old)
-                        if self.read_key(&p.id)?.is_some_and(|key| {
+                        if self.read_key(&p.id).ok().flatten().is_some_and(|key| {
                             key.origin == old.endpoint && key.route == p.route && key.key == old.key.trim()
                         }) =>
                     {
-                        journal.source = Some(self.legacy_fingerprint()?.ok_or(RECOVERY)?);
+                        journal.source = Some(source);
                         self.write_journal(&journal)?;
                     }
-                    Legacy::Unreadable => return Err(RECOVERY.into()),
-                    _ => {}
+                    _ => return Ok(()),
                 }
             }
             if let Some(source) = journal.source {
@@ -850,7 +860,12 @@ impl Store<'_> {
             .map_err(|_| RECOVERY.to_owned())
     }
 
+    fn unresolved_source(&self) -> Result<Option<String>, String> {
+        Ok(self.journal()?.filter(|j| j.phase == Phase::Verified && j.source.is_none()).map(|j| j.id))
+    }
+
     fn cleanup(&self, config: &AssistantConfigV2) {
+        let Ok(protected) = self.unresolved_source() else { return };
         let Ok(files) = fs::read_dir(self.state.data_dir.join("secrets")) else {
             return;
         };
@@ -859,6 +874,9 @@ impl Store<'_> {
             let Some(id) = name.to_str().and_then(|name| name.strip_prefix("assistant-remove-")) else {
                 continue;
             };
+            if Some(id) == protected.as_deref() {
+                continue;
+            }
             if valid_id(id) && (config.get(id).is_ok() || self.vault.remove(&slot(id)).is_ok()) {
                 let _ = fs::remove_file(file.path());
             }
@@ -1121,9 +1139,21 @@ impl Store<'_> {
             }
             Change::ClearLegacy => {
                 self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
+                if let Some(journal) = self.journal()? {
+                    self.finish(&config, journal)?;
+                }
             }
         }
         config.validate()?;
+        // A transient failure to read either credential must not turn a
+        // pending upgrade into an irreversible loss of its last witness.
+        if let Some(id) = self.unresolved_source()? {
+            if key_change.as_ref().is_some_and(|(target, _)| *target == id)
+                || deleted.as_ref() == Some(&id)
+            {
+                return Err(RECOVERY.into());
+            }
+        }
         if let Some((id, secret)) = key_change {
             let target = slot(&id);
             let profile = config.get(&id)?;

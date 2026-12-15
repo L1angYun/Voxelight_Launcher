@@ -935,3 +935,89 @@ fn migrated_streaming_effort_explains_the_required_off_choice() {
         .unwrap();
     assert!(updated.statuses[0].ready);
 }
+
+// A verified migration written before the source fingerprint was introduced.
+fn old_verified(f: &Fixture) -> AssistantConfigV2 {
+    f.legacy(ORIGIN);
+    let store = f.store();
+    let config = store.load().unwrap();
+    f.legacy(ORIGIN);
+    let id = &config.default_profile_id;
+    let json = serde_json::json!({"version":2,"id":id,"phase":"verified"});
+    fs::write(store.journal_path(), json.to_string()).unwrap();
+    config
+}
+
+#[test]
+fn old_verified_journal_keeps_ambiguous_evidence_until_explicit_clear() {
+    for scenario in ["cleared", "rotated", "removed", "superseded"] {
+        let f = Fixture::new(BASE);
+        let mut config = old_verified(&f);
+        let store = f.store();
+        let p = config.default_profile().unwrap().clone();
+        match scenario {
+            "cleared" => f.vault.remove(&slot(&p.id)).unwrap(),
+            "rotated" => store.write_key(&p, "different").unwrap(),
+            "removed" => {
+                let id = Uuid::new_v4().to_string();
+                config.profiles[0].id = id.clone();
+                config.default_profile_id = id;
+                f.vault.remove(&slot(&p.id)).unwrap();
+                store.persist(&config).unwrap();
+            }
+            _ => f.legacy("https://elsewhere.test"),
+        }
+        let original = f.vault.stored(&legacy_slot()).unwrap();
+        for _ in 0..2 {
+            assert_eq!(store.load().unwrap(), config);
+            assert!(store.journal_path().exists(), "{scenario}");
+            assert!(original == f.vault.stored(&legacy_slot()).unwrap());
+            assert!(store.describe(config.clone()).unwrap().legacy.is_none());
+        }
+        store.edit(Change::ClearLegacy).unwrap();
+        store.load().unwrap();
+        assert!(!store.journal_path().exists());
+        assert!(f.vault.stored(&legacy_slot()).unwrap().is_none());
+    }
+}
+
+#[test]
+fn old_verified_journal_upgrades_before_a_locked_clear() {
+    let f = Fixture::new(BASE);
+    let config = old_verified(&f);
+    let store = f.store();
+    f.vault.locked.lock().unwrap().insert(legacy_slot());
+    let p = config.default_profile().unwrap();
+    store
+        .edit(Change::ClearKey {
+            id: p.id.clone(),
+            revision: p.revision,
+        })
+        .unwrap();
+    assert!(store.journal().unwrap().unwrap().source.is_some());
+    f.vault.locked.lock().unwrap().clear();
+    store.load().unwrap();
+    assert!(f.vault.stored(&legacy_slot()).unwrap().is_none());
+    assert!(!store.journal_path().exists());
+}
+
+#[test]
+fn old_verified_journal_preserves_proof_on_a_transient_read_error() {
+    let f = Fixture::new(BASE);
+    let config = old_verified(&f);
+    let store = f.store();
+    let p = config.default_profile().unwrap();
+    f.vault.broken.lock().unwrap().insert(slot(&p.id));
+    assert_eq!(store.load().unwrap(), config);
+    assert!(store
+        .edit(Change::ClearKey {
+            id: p.id.clone(),
+            revision: p.revision
+        })
+        .is_err());
+    assert!(store.journal_path().exists());
+    f.vault.broken.lock().unwrap().clear();
+    store.load().unwrap();
+    assert!(!store.journal_path().exists());
+    assert!(store.read_key(&p.id).unwrap().is_some());
+}
