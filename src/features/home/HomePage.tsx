@@ -17,6 +17,7 @@ import { CharacterCanvas, type CharacterAnimation } from "../../visual/character
 import { Button, IconButton } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { InstanceIcon } from "../../components/InstanceIcon";
@@ -119,6 +120,7 @@ export function HomePage({
     reload,
     refresh,
     notice,
+    dismissNotice,
     logs,
   } = useLauncher();
   const { effects } = useAppearance();
@@ -642,12 +644,21 @@ export function HomePage({
     </div>
   );
 
-  const noticeSlot = crashNotice ? (
-    <Notice
+  function closeCrash() {
+    dismissNotice();
+    // The control leaves with the card; the launch control takes the focus it held.
+    homeRef.current?.querySelector<HTMLElement>("[data-launch-primary]")?.focus({ preventScroll: true });
+  }
+
+  // The collapse plays the card's way in and out, so the dock never jumps.
+  const noticeSlot = <Collapse open={Boolean(crashNotice)}>{crashNotice ? (
+    <div className="vx-home__dock-notice-slot"><Notice
       tone="danger"
       live="alert"
       className="vx-home__dock-notice"
       title={t("home:crashed", { code: noticeCode })}
+      onDismiss={closeCrash}
+      dismissLabel={t("home:dismissCrash")}
       actions={(
         <>
           {canStartAgain ? (
@@ -666,8 +677,8 @@ export function HomePage({
       )}
     >
       <span className="vx-home__crash-line">{graphicsRace ? t("home:crashGraphicsRace") : firstError ?? t("home:crashBody")}</span>
-    </Notice>
-  ) : null;
+    </Notice></div>
+  ) : null}</Collapse>;
 
   return (
     <div

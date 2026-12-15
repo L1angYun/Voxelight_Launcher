@@ -74,6 +74,7 @@
   "copyLog": "Копировать лог",
   "logCopied": "Лог скопирован.",
   "askLumen": "Попросить Lumen",
+  "dismissCrash": "Закрыть уведомление о сбое",
   "exited": "Игра завершилась (код выхода {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

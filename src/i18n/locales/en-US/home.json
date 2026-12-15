@@ -74,6 +74,7 @@
   "copyLog": "Copy log",
   "logCopied": "Log copied.",
   "askLumen": "Ask Lumen to analyze",
+  "dismissCrash": "Dismiss crash notice",
   "exited": "Game exited (exit code {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

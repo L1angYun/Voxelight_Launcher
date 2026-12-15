@@ -74,6 +74,7 @@
   "copyLog": "ログをコピー",
   "logCopied": "ログをコピーしました。",
   "askLumen": "Lumen に分析を依頼",
+  "dismissCrash": "クラッシュの通知を閉じる",
   "exited": "ゲームが終了しました（終了コード {{code}}）",
   "progressMilestone": "{{stage}}、{{percent}}"
 }

@@ -74,6 +74,7 @@
   "copyLog": "Copiar registro",
   "logCopied": "Registro copiado.",
   "askLumen": "Pedir análisis a Lumen",
+  "dismissCrash": "Descartar aviso de fallo",
   "exited": "El juego se cerró (código de salida {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

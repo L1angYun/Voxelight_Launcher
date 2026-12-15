@@ -149,12 +149,14 @@
   min-width: 0;
 }
 .vx-home__dock-inner--empty { justify-content: center; gap: var(--space-3); }
+/* Padding, not a margin, so the gap below the card closes with it. */
+.vx-home__dock-notice-slot { padding-block-end: var(--space-3); }
 .vx-home__dock-notice {
-  margin-block-end: var(--space-3);
   animation: vx-home-notice-in var(--duration-fast) var(--ease-out) both;
 }
 /* The dock is too narrow for actions beside the message. */
 .vx-home__dock-notice.vx-notice:has(> .vx-notice__actions) { grid-template-columns: auto minmax(0, 1fr); }
+.vx-home__dock-notice.vx-notice:has(> .vx-notice__dismiss) { grid-template-columns: auto minmax(0, 1fr) auto; }
 .vx-home__dock-notice > .vx-notice__actions { grid-column: 1 / -1; }
 @keyframes vx-home-notice-in {
   from { opacity: 0; }

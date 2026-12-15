@@ -61,6 +61,25 @@ describe("Notice", () => {
     expect(container.querySelector(".vx-notice")?.hasAttribute("role")).toBe(false);
   });
 
+  it("offers a quiet close control only when the notice can be dismissed", async () => {
+    let dismissed = 0;
+    await act(async () => root.render(
+      <Notice tone="danger" title="Game crashed" dismissLabel="Dismiss crash notice" onDismiss={() => { dismissed += 1; }}>Details</Notice>,
+    ));
+    const close = container.querySelector<HTMLButtonElement>(".vx-notice > .vx-notice__dismiss")!;
+    expect(close.getAttribute("aria-label")).toBe("Dismiss crash notice");
+    expect(close.getAttribute("title")).toBe("Dismiss crash notice");
+    expect(close.classList.contains("vx-button--ghost")).toBe(true);
+    expect(close.classList.contains("vx-button--icon")).toBe(true);
+    expect(close.classList.contains("vx-button--sm")).toBe(true);
+    expect(close.querySelector("svg")?.getAttribute("width")).toBe("14");
+    await act(async () => close.click());
+    expect(dismissed).toBe(1);
+
+    await act(async () => root.render(<Notice tone="danger" title="Game crashed">Details</Notice>));
+    expect(container.querySelector(".vx-notice__dismiss")).toBeNull();
+  });
+
   it("absorbs .vx-inline-notice and keeps high-contrast and forced-colors overrides", () => {
     const css = readFileSync("src/components/ui/notice.css", "utf8");
     expect(css).toContain(".vx-inline-notice");

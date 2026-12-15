@@ -74,6 +74,7 @@
   "copyLog": "复制日志",
   "logCopied": "日志已复制。",
   "askLumen": "让 Lumen 分析",
+  "dismissCrash": "关闭崩溃提示",
   "exited": "游戏已退出（退出码 {{code}}）",
   "progressMilestone": "{{stage}}，{{percent}}"
 }

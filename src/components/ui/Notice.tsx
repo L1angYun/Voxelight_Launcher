@@ -1,7 +1,8 @@
-import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import type { HTMLAttributes, ReactNode } from "react";
 import { ICON } from "../../design/icons";
 import { cn } from "../../lib/utils";
+import { IconButton } from "./Button";
 import "./notice.css";
 
 export type NoticeTone = "info" | "success" | "warning" | "danger";
@@ -21,6 +22,9 @@ export interface NoticeProps extends Omit<HTMLAttributes<HTMLDivElement>, "title
   actions?: ReactNode;
   live?: NoticeLive;
   className?: string;
+  /** Ends the notice; with a name, the notice offers a close control as a notification does. */
+  onDismiss?: () => void;
+  dismissLabel?: string;
 }
 
 function resolveNoticeRole(tone: NoticeTone, live: NoticeLive): "alert" | "status" | undefined {
@@ -37,6 +41,8 @@ export function Notice({
   actions,
   live = "auto",
   className,
+  onDismiss,
+  dismissLabel,
   ...rest
 }: NoticeProps) {
   const Icon = NOTICE_ICONS[tone];
@@ -57,6 +63,9 @@ export function Notice({
         {children ? <div className="vx-notice__body">{children}</div> : null}
       </div>
       {actions ? <div className="vx-notice__actions">{actions}</div> : null}
+      {onDismiss && dismissLabel ? (
+        <IconButton className="vx-notice__dismiss" size="sm" label={dismissLabel} icon={<X size={ICON.sm} />} onClick={onDismiss} />
+      ) : null}
     </div>
   );
 }

@@ -746,6 +746,23 @@ describe("HomePage stage", () => {
     expect(onOpenInstance).toHaveBeenCalledWith("fixture-world", "logs");
   });
 
+  it("lets the player close the crash card, which ends its notice and leaves through the collapse", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
+    await render();
+    const card = container.querySelector<HTMLElement>(".vx-home__dock-notice")!;
+    // The collapse plays the card's exit, so the dock below glides instead of jumping.
+    expect(card.closest(".vx-collapse")?.closest("[data-home-dock]")).toBe(dock());
+    const close = card.querySelector<HTMLButtonElement>("button[aria-label='关闭崩溃提示']")!;
+    await act(async () => close.focus());
+    await act(async () => close.click());
+    expect(mockLauncher.dismissNotice).toHaveBeenCalledTimes(1);
+    mockLauncher.notice = null;
+    await render();
+    expect(container.querySelector(".vx-home__dock-notice")).toBeNull();
+    // Focus does not fall to the page when its control leaves.
+    expect(document.activeElement).toBe(container.querySelector("[data-launch-primary]"));
+  });
+
   it("leaves the launcher's own exit line out of the crash Notice", async () => {
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
     const exitLine = { level: "error" as const, message: "Minecraft PID 4812 已退出，退出码 Some(1)", timestamp: "2026-12-05T12:00:01Z" };

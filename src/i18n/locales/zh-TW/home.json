@@ -74,6 +74,7 @@
   "copyLog": "複製日誌",
   "logCopied": "日誌已複製。",
   "askLumen": "讓 Lumen 分析",
+  "dismissCrash": "關閉崩潰提示",
   "exited": "遊戲已結束（結束碼 {{code}}）",
   "progressMilestone": "{{stage}}，{{percent}}"
 }

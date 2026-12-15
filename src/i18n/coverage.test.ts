@@ -151,6 +151,15 @@ describe("launcher i18n", () => {
     expect.soft(home.crashPrompt).toContain(term);
   });
 
+  it("names the crash card's close control apart from a notification's in every locale", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const home = localeEntries(`./locales/${locale}/home.json`);
+      const common = localeEntries(`./locales/${locale}/common.json`);
+      expect(home.dismissCrash, locale).toBeTruthy();
+      expect(home.dismissCrash, locale).not.toBe(common["a11y.dismissNotification"]);
+    }
+  });
+
   it("adds the singular and Russian plural forms the new count copy needs", () => {
     const spanish = entriesFor("es-ES");
     for (const base of [
