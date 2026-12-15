@@ -324,6 +324,7 @@ function TaskRow({
         <LatticeProgress
           completed={progressCompleted}
           total={progressTotal}
+          bytesPerSecond={runningRate}
           status={latticeStatus(task.status)}
           label={progressLabel}
           unit={progressBasis === "bytes" ? "bytes" : "items"}

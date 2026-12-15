@@ -1,12 +1,18 @@
 import { useEffect, useState } from "react";
 
 const staticQueries = ["(prefers-reduced-motion: reduce)", "(prefers-contrast: more)", "(forced-colors: active)"];
-export function readStaticMotion(): boolean {
-  if (typeof document === "undefined") return true;
+export type LatticeMotion = "full" | "lite" | "none";
+
+function readLatticeMotion(): LatticeMotion {
+  if (typeof document === "undefined") return "none";
   const { dataset } = document.documentElement;
-  return dataset.motionTier === "none" || dataset.effects === "lite" ||
-    dataset.reducedMotion === "true" || dataset.highContrast === "true" ||
-    (typeof window.matchMedia === "function" && staticQueries.some(query => window.matchMedia(query).matches));
+  if (dataset.motionTier === "none" || dataset.reducedMotion === "true" || dataset.highContrast === "true" ||
+    (typeof window.matchMedia === "function" && staticQueries.some(query => window.matchMedia(query).matches))) return "none";
+  return dataset.effects === "lite" ? "lite" : "full";
+}
+
+export function readStaticMotion(): boolean {
+  return readLatticeMotion() !== "full";
 }
 
 const listeners = new Set<() => void>();
@@ -37,10 +43,14 @@ export function watchLatticeMotion(update: () => void): () => void {
   };
 }
 
+export function useLatticeMotion(): LatticeMotion {
+  const [motion, setMotion] = useState(readLatticeMotion);
+  useEffect(() => watchLatticeMotion(() => setMotion(readLatticeMotion())), []);
+  return motion;
+}
+
 export function useLatticeStaticMotion(): boolean {
-  const [staticMotion, setStaticMotion] = useState(readStaticMotion);
-  useEffect(() => watchLatticeMotion(() => setStaticMotion(readStaticMotion())), []);
-  return staticMotion;
+  return useLatticeMotion() !== "full";
 }
 
 type Measurement = (rect: DOMRect, dpr: number) => void;

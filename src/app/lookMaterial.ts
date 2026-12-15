@@ -21,3 +21,7 @@ export const PANEL_MATERIAL: "solid" | "frosted" = "frosted";
 export const DRAWER_BANDS: "panel" | "sheet" = "sheet";
 export const LIGHT_SCRIM: "cream" | "ink" = "ink";
 export const MENU_TINT: "adaptive" | "dense" = "dense";
+
+// PROGRESS_FLOW: "merge" draws nearby dots into the head as fine accent
+// threads. "drift" (the look before 0.7.0) floats dots across the unfilled groove.
+export const PROGRESS_FLOW: "drift" | "merge" = "merge";

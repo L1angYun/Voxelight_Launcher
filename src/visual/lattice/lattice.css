@@ -75,6 +75,20 @@
     background: linear-gradient(90deg, transparent 50%, var(--accent-ink));
     transition: opacity var(--duration-normal) var(--ease-out);
   }
+  /* The field drives translate and confines each arrival to the rounded end. */
+  .vx-lattice-progress[data-merge] > .vx-lattice-progress__fill {
+    transition: background-color var(--duration-normal) var(--ease-out);
+  }
+  .vx-lattice-progress__tip {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: calc(var(--space-5) + var(--space-half));
+    background: linear-gradient(90deg, transparent, var(--text-primary));
+    opacity: 0;
+  }
+  [data-theme="light"] .vx-lattice-progress__tip {
+    background: linear-gradient(90deg, transparent, var(--surface-overlay));
+  }
   .vx-lattice-progress[data-status="paused"] > .vx-lattice-progress__fill { background-color: var(--text-tertiary); }
   .vx-lattice-progress[data-status="error"] > .vx-lattice-progress__fill { background-color: var(--danger); }
   .vx-lattice-progress:is([data-status="paused"], [data-status="error"]) > .vx-lattice-progress__fill::before { opacity: 0; }
@@ -96,7 +110,7 @@
      unknown total is a light that travels the groove and back. The sheen takes
      the text colour, which always lies on the far side of the fill from the
      groove: brighter on dark, deeper on light, so it never hides the share. */
-  :root[data-motion-tier="full"]:not([data-effects="lite"]) .vx-lattice-progress[data-status="active"][data-determinate="true"] > .vx-lattice-progress__fill::after {
+  :root[data-motion-tier="full"]:not([data-effects="lite"]) .vx-lattice-progress[data-status="active"][data-determinate="true"]:not([data-merge]) > .vx-lattice-progress__fill::after {
     content: "";
     position: absolute;
     inset-block: 0;

@@ -25,7 +25,7 @@ export function QueueIndicator({
 }: {
   activeCount: number;
   attentionCount: number;
-  progress?: Pick<DownloadTask, "bytesCompleted" | "bytesTotal" | "completed" | "total" | "status">;
+  progress?: Pick<DownloadTask, "bytesCompleted" | "bytesTotal" | "completed" | "total" | "status"> & { id?: string };
   recentlyCompleted: boolean;
   selected: boolean;
   onOpen: () => void;
@@ -102,6 +102,7 @@ export function QueueIndicator({
       </span>
       <span className="vx-topbar__progress" data-visible={activeCount > 0} aria-hidden="true">
         {lastWork.count > 0 || activeCount > 0 ? <LatticeProgress variant="compact"
+          taskId={displayProgress?.id}
           completed={activeCount > 0 ? completed : (displayBytes ? displayProgress?.bytesCompleted : displayProgress?.completed) ?? 0}
           total={activeCount > 0 ? total : (displayBytes ? displayProgress?.bytesTotal : displayProgress?.total) ?? 0}
           unit={displayBytes ? "bytes" : "items"} label={label} status={displayProgress?.status === "paused" ? "paused" : "active"} /> : null}
