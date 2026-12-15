@@ -1133,13 +1133,34 @@ pub fn redact(text: &str) -> String {
         }
     }).into_owned()
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewedDiagnosis {
+    #[serde(flatten)]
+    diagnosis: Diagnosis,
+    review_hash: String,
+}
+
+fn reviewed_diagnosis(
+    state: &LauncherState,
+    version_id: &str,
+    instance_id: Option<&str>,
+) -> Result<ReviewedDiagnosis, String> {
+    use sha2::{Digest, Sha256};
+    let diagnosis = diagnose_instance_inner(state, version_id.to_owned(), instance_id.map(str::to_owned))?;
+    // Bind the redacted content and its source to the target shown in the dialog.
+    let bytes = serde_json::to_vec(&(version_id, instance_id, &diagnosis)).map_err(|error| error.to_string())?;
+    Ok(ReviewedDiagnosis { diagnosis, review_hash: format!("{:x}", Sha256::digest(bytes)) })
+}
+
 #[tauri::command]
 pub fn diagnose_instance(
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
     instance_id: Option<String>,
-) -> AppResult<Diagnosis> {
-    diagnose_instance_inner(state.inner().as_ref(), version_id, instance_id).map_err(expected)
+) -> AppResult<ReviewedDiagnosis> {
+    reviewed_diagnosis(&state, &version_id, instance_id.as_deref()).map_err(expected)
 }
 
 pub(crate) fn diagnose_instance_inner(
@@ -1388,10 +1409,11 @@ pub fn export_diagnostics(
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
     instance_id: Option<String>,
+    review_hash: String,
     output_path: String,
 ) -> crate::errors::AppResult<String> {
     let output_path = grants.consume(PathUse::Diagnostics, &output_path, &window)?.to_string_lossy().into_owned();
-    let report = diagnostic_export_text(state.inner().as_ref(), &version_id, instance_id.as_deref(),
+    let report = diagnostic_export_text(&state, &version_id, instance_id.as_deref(), &review_hash,
         &chrono::Utc::now().to_rfc3339())?;
     write_diagnostics_file(Path::new(&output_path), report.as_bytes())?;
     Ok(output_path)
@@ -1402,9 +1424,15 @@ fn diagnostic_export_text(
     state: &LauncherState,
     version_id: &str,
     instance_id: Option<&str>,
+    review_hash: &str,
     generated_at: &str,
-) -> Result<String, String> {
-    let diagnosis = diagnose_instance_inner(state, version_id.to_owned(), instance_id.map(str::to_owned))?;
+) -> AppResult<String> {
+    let current = reviewed_diagnosis(state, version_id, instance_id)?;
+    if current.review_hash != review_hash {
+        return Err(crate::errors::AppError::new("diagnostics.changed"));
+    }
+    // Render this exact checked value, even if more lines arrive during export.
+    let diagnosis = current.diagnosis;
     Ok(render_diagnostic_report_for_locale(
         diagnosis.kind,
         interface_locale(&state.snapshot()?.config),
@@ -1768,11 +1796,32 @@ mod tests {
         std::fs::File::options().write(true).open(fixture.game.join("logs/latest.log")).unwrap()
             .set_modified((launch - chrono::Duration::seconds(3)).into()).unwrap();
         let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
-        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), "now").unwrap();
+        let review = reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &review.review_hash, "now").unwrap();
         fixture.cleanup();
         assert_eq!(diagnosis.kind, DiagnosisKind::Empty);
         assert!(diagnosis.log_path.is_none() && diagnosis.excerpt.is_empty());
         assert!(!report.contains("OutOfMemoryError"));
+    }
+
+    #[test]
+    fn diagnostic_export_never_includes_unreviewed_log_or_crash_content() {
+        let fixture = GameLogFixture::new(Some(b"Reviewed log line"));
+        let review = || reviewed_diagnosis(&fixture.state, "1.21.1", None).unwrap();
+        let reviewed = review();
+        let export = |hash: &str| diagnostic_export_text(&fixture.state, "1.21.1", None, hash, "now");
+        assert!(export(&reviewed.review_hash).unwrap().contains("Reviewed log line"));
+        std::fs::write(fixture.game.join("logs/latest.log"), "Reviewed log line\nUnreviewed log line").unwrap();
+        assert_eq!(export(&reviewed.review_hash).unwrap_err().code, "diagnostics.changed");
+        let updated = review();
+        assert!(export(&updated.review_hash).unwrap().contains("Unreviewed log line"));
+        let crashes = fixture.game.join("crash-reports");
+        std::fs::create_dir(&crashes).unwrap();
+        std::fs::write(crashes.join("new.txt"), "OutOfMemoryError: Unreviewed crash").unwrap();
+        assert_eq!(export(&updated.review_hash).unwrap_err().code, "diagnostics.changed");
+        let crash = review();
+        assert!(export(&crash.review_hash).unwrap().contains("Unreviewed crash"));
+        fixture.cleanup();
     }
 
     #[test]
@@ -2480,8 +2529,9 @@ mod tests {
             profile.config.version_isolation = false;
             Ok(())
         }).unwrap();
-        let diagnosis = diagnose_instance_inner(&state, "1.21.1".into(), None).unwrap();
+        let diagnosis = reviewed_diagnosis(&state, "1.21.1", None).unwrap();
         let payload = serde_json::to_value(diagnosis).unwrap();
+        assert_eq!(payload["reviewHash"].as_str().unwrap().len(), 64);
         drop(state);
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(payload["kind"], "memory");
@@ -2520,7 +2570,8 @@ mod tests {
                 profile.config.language = language.into();
                 Ok(())
             }).unwrap();
-            diagnostic_export_text(&state, "1.21.1", None, "2026-11-20T00:00:00Z").unwrap()
+            let review = reviewed_diagnosis(&state, "1.21.1", None).unwrap();
+            diagnostic_export_text(&state, "1.21.1", None, &review.review_hash, "2026-11-20T00:00:00Z").unwrap()
         };
         let zh = report("zh-CN");
         let en = report("en-US");

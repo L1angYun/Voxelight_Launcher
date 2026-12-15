@@ -181,11 +181,12 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   };
 
   const exportReport = async () => {
+    if (!diagnosis) return;
     setExported(null);
     try {
       const outputPath = await pickLauncherPath("diagnostics", `minecraft-${versionId}-diagnostics.txt`);
       if (!outputPath) return;
-      await command("export_diagnostics", { versionId, instanceId, outputPath });
+      await command("export_diagnostics", { versionId, instanceId, reviewHash: diagnosis.reviewHash, outputPath });
       setExported({ tone: "success", text: t("library:notice.diagnosticsExported") });
     } catch (cause) {
       setExported({ tone: "danger", text: errorText(normalizeError(cause).code, t) });

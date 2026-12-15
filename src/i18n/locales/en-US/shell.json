@@ -320,6 +320,7 @@
     "download.retryOtherFolder": "This download was for another game folder: {{path}}. Switch to that folder in the library, then retry.",
     "instance.running": "This instance is already running. Do not launch it twice.",
     "install.gameRunning": "A game from the same game directory is running. Exit the game before installing a version or loader.",
+    "diagnostics.changed": "The diagnostic report has changed. Analyze the error again and review the new report before exporting.",
     "game.recoveryPending": "Voxelight is still checking whether a game from the last session is running. Try again in a moment.",
     "instance.notFound": "The instance no longer exists. Refresh the library.",
     "instance.restorePending": "This instance has an unfinished backup restore or modpack update. Recover it from the instance's backups before launching or changing it.",
