@@ -31,7 +31,9 @@ test("the interface resets settings to what a new installation starts with", () 
     .map(([, key, text]) => [key.replace(/_(\w)/g, (_, letter) => letter.toUpperCase()), value(text)]));
   let compared = 0;
   for (const [key, expected] of native) {
-    if (expected === undefined || key === "gameDirectory") continue;
+    // Lumen's saved profiles are data, not a setting a section resets: a new
+    // installation has none, and the interface's defaults leave them out.
+    if (expected === undefined || key === "gameDirectory" || key === "assistant") continue;
     assert.deepEqual(ours.get(key), expected, key);
     compared += 1;
   }

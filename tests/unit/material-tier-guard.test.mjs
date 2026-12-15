@@ -30,6 +30,8 @@ const GLASS_OWNERS = new Set([
   "src/features/home/HomeHotbar.tsx:vx-home-hotbar__bar",
   "src/components/ui/AnchoredListbox.tsx:{className}",
   "src/components/ui/AnchoredListbox.tsx:vx-listbox-surface",
+  // Lumen's model field suggests the service's models in the same listbox surface.
+  "src/features/settings/ModelPicker.tsx:vx-listbox-surface",
   "src/components/ui/Menu.tsx:{surfaceClass}",
   // The Add content menu handles its own keys and wears the shared menu surface.
   "src/features/library/InstanceContent.tsx:vx-menu__surface",
