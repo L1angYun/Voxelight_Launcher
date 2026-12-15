@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import "./step-trajectory.css";
 
@@ -12,6 +12,8 @@ export interface StepTrajectoryItem {
   rawStatus?: string;
   statusLabel: string;
   summary?: string;
+  /** More about this step, under its summary (a sub-agent's report). */
+  detail?: ReactNode;
 }
 
 export type PartitionedTrajectoryEntry =
@@ -189,6 +191,7 @@ export function StepTrajectory({
                   {step.summary}
                 </span>
               ) : null}
+              {step.detail}
             </div>
           </li>
         );

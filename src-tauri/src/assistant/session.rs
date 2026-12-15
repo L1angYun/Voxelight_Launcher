@@ -21,7 +21,7 @@ const IDLE: Duration = Duration::from_secs(1800);
 const INVALID: &str = "assistant.invalidSession";
 const HANDLE: &str = "assistant.invalidHandle";
 const LIMIT: &str = "assistant.sessionLimit";
-const SLOT_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const SLOT_BYTES: usize = 8 * 1024 * 1024;
 const SLOTS: usize = 32 * 1024 * 1024 / SLOT_BYTES;
 
 #[derive(Deserialize)]
@@ -60,8 +60,11 @@ pub enum Input {
 pub struct Reply {
     session_id: String,
     session_ended: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    condensed: Option<super::compact::Condensed>,
     wake_context_available: bool,
     turn_id: String,
+    turn_generation: u64,
     profile_label: String,
     reply: String,
     traces: Vec<llm::ToolTraceItem>,
@@ -77,6 +80,7 @@ pub struct Reply {
 #[derive(Default)]
 pub(crate) struct Signal {
     stopped: AtomicBool,
+    publication: Mutex<()>,
     pub(super) reservations: super::tools::TurnReservations,
     // Only a running worker or blocking scan should extend the slot lifetime.
     pub(super) permit: std::sync::Weak<tokio::sync::OwnedSemaphorePermit>,
@@ -87,8 +91,17 @@ impl Signal {
     pub fn stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
-    fn stop(&self) {
-        self.stopped.store(true, Ordering::Release);
+    pub(super) fn while_active(&self, publish: impl FnOnce()) {
+        let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.stopped() {
+            publish();
+        }
+    }
+    pub(super) fn stop(&self) {
+        {
+            let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());
+            self.stopped.store(true, Ordering::Release);
+        }
         self.notify.notify_one();
         self.reservations.cancel();
     }
@@ -120,6 +133,11 @@ pub(super) struct Conversation {
     pub deadline: Instant,
     pub permission: PermissionTier,
     pub calls: usize,
+    pub children: usize,
+    pub generation: u64,
+    pub session_id: String,
+    pub owner: String,
+    pub ledger: super::compact::Ledger,
     turn_id: String,
     pending: Option<(String, llm::PendingContinuation)>,
 }
@@ -135,6 +153,11 @@ impl Conversation {
             deadline: Instant::now() + llm::TURN_TIMEOUT,
             permission: PermissionTier::FullAccess,
             calls: 0,
+            children: 0,
+            generation: 0,
+            session_id: String::new(),
+            owner: String::new(),
+            ledger: Default::default(),
             turn_id: token(),
             pending: None,
         }
@@ -159,6 +182,9 @@ impl Conversation {
                 self.turn_id = token();
                 self.deadline = Instant::now() + llm::TURN_TIMEOUT;
                 self.calls = 0;
+                self.children = 0;
+                self.generation += 1;
+                self.ledger.begin();
                 self.permission = if request.wake {
                     PermissionTier::ReadOnly
                 } else {
@@ -340,6 +366,8 @@ impl Sessions {
         let id = token();
         let permit = Arc::new(permit);
         let mut conversation = Conversation::new(snapshot);
+        conversation.owner = owner.to_owned();
+        conversation.session_id = id.clone();
         conversation.signal = Arc::new(Signal {
             permit: Arc::downgrade(&permit),
             ..Signal::default()
@@ -431,6 +459,7 @@ impl Sessions {
             let request = turn.prepare(input)?;
             if let Some(diagnosis) = diagnosis {
                 turn.history.push(diagnosis.context());
+                turn.ledger.close(&turn.history);
             }
             slot.expires = turn.deadline;
             let (turn, registry) = slot.data.take().ok_or(INVALID)?;
@@ -483,12 +512,17 @@ impl Sessions {
         }
         let response = Reply {
             session_id: id.clone(),
+            condensed: turn.ledger.take_notice(),
             wake_context_available: slot.diagnosis.is_some(),
-            session_ended: answer
-                .error
-                .as_ref()
-                .is_some_and(|error| error.code == LIMIT),
+            // Only a committed prefix or a pending handle can carry a chat
+            // forward. A visible truncated answer commits, a local error does not.
+            session_ended: if wake {
+                answer.error.as_ref().is_some_and(|error| error.code == LIMIT)
+            } else {
+                turn.pending.is_none() && !answer.history_committed
+            },
             turn_id: turn.turn_id.clone(),
+            turn_generation: turn.generation,
             profile_label: turn.snapshot.profile.name.clone(),
             reply: answer.reply,
             traces: answer.traces,
@@ -526,3 +560,11 @@ mod tests;
 #[cfg(test)]
 #[path = "session_admission_tests.rs"]
 mod admission_tests;
+
+#[cfg(test)]
+#[path = "compact_tests.rs"]
+mod compact_tests;
+
+#[cfg(test)]
+#[path = "delegation_session_tests.rs"]
+mod delegation_tests;

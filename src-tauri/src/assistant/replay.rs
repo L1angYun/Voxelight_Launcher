@@ -11,6 +11,14 @@ const INVALID: &str = "assistant.invalidReplay";
 const MAX_DISPLAY_BYTES: usize = 32 * 1024;
 const MAX_CALLS: usize = super::llm::MAX_RESPONSE_CALLS;
 
+// Display uses the first reported count. Budget settlement checks every count.
+pub(super) const REASONING_TOKEN_PATHS: &[&str] = &[
+    "/usage/completion_tokens_details/reasoning_tokens",
+    "/usage/output_tokens_details/reasoning_tokens",
+    "/usage/reasoning_tokens",
+    "/usage/thinking_tokens",
+];
+
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Kind {
@@ -64,12 +72,7 @@ impl ReasoningRecord {
                 .iter()
                 .find_map(|path| body.pointer(path)?.as_u64().filter(|n| *n < 1 << 53))
         };
-        let tokens = reported(&[
-            "/usage/completion_tokens_details/reasoning_tokens",
-            "/usage/output_tokens_details/reasoning_tokens",
-            "/usage/reasoning_tokens",
-            "/usage/thinking_tokens",
-        ]);
+        let tokens = reported(REASONING_TOKEN_PATHS);
         let duration_ms = reported(&[
             "/usage/completion_tokens_details/reasoning_duration_ms",
             "/usage/reasoning_duration_ms",
@@ -96,7 +99,7 @@ impl ReasoningRecord {
 }
 
 /// The renderer must treat the result as plain text, including any markup.
-fn display_text(raw: &str) -> Option<String> {
+pub(super) fn display_text(raw: &str) -> Option<String> {
     if raw.trim().is_empty() {
         return None;
     }

@@ -282,7 +282,9 @@
 }
 
 .vx-assistant-reasoning__toggle,
-.vx-assistant-reasoning__summary {
+.vx-assistant-reasoning__summary,
+.vx-assistant-child__toggle,
+.vx-assistant-condensed__toggle {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -292,7 +294,9 @@
   font: inherit;
 }
 
-.vx-assistant-reasoning__toggle {
+.vx-assistant-reasoning__toggle,
+.vx-assistant-child__toggle,
+.vx-assistant-condensed__toggle {
   margin-inline-start: calc(var(--space-1) * -1);
   padding: var(--space-half) var(--space-1);
   border: 0;
@@ -303,18 +307,24 @@
 }
 
 @media (hover: hover) {
-  .vx-assistant-reasoning__toggle:hover {
+  .vx-assistant-reasoning__toggle:hover,
+  .vx-assistant-child__toggle:hover,
+  .vx-assistant-condensed__toggle:hover {
     color: var(--text-primary);
     background: var(--surface-control-hover);
   }
 }
 
-.vx-assistant-reasoning__chevron {
+.vx-assistant-reasoning__chevron,
+.vx-assistant-child__chevron,
+.vx-assistant-condensed__chevron {
   flex: none;
   transition: rotate var(--duration-fast) var(--ease-out);
 }
 
-.vx-assistant-reasoning[data-open="true"] .vx-assistant-reasoning__chevron {
+.vx-assistant-reasoning[data-open="true"] .vx-assistant-reasoning__chevron,
+.vx-assistant-child[data-open="true"] .vx-assistant-child__chevron,
+.vx-assistant-condensed[data-open="true"] .vx-assistant-condensed__chevron {
   rotate: 90deg;
 }
 
@@ -376,6 +386,143 @@
   background: var(--border-strong);
 }
 
+/* A sub-agent's report hangs under the step that started it, set off by an
+   accent rule like a branch of the step rail; it is text, never a card. */
+.vx-assistant-child {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+  margin-block-start: var(--space-2);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--accent-border);
+  font: var(--type-meta);
+  animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
+}
+
+.vx-assistant-child__head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.vx-assistant-child__tag {
+  color: var(--accent-ink);
+  font: var(--type-caption-strong);
+}
+
+.vx-assistant-child__state {
+  color: var(--text-secondary);
+}
+
+.vx-assistant-child__state[data-tone="ok"] { color: var(--success-on-soft); }
+.vx-assistant-child__state[data-tone="warn"] { color: var(--warning-on-soft); }
+.vx-assistant-child__state[data-tone="error"] { color: var(--danger); }
+
+/* A long task keeps to three lines. */
+.vx-assistant-child__task {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.vx-assistant-child__summary {
+  margin: 0;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.vx-assistant-child__toggle {
+  color: var(--text-secondary);
+}
+
+.vx-assistant-child__details {
+  display: grid;
+  gap: var(--space-3);
+  inline-size: 100%;
+  min-width: 0;
+  padding-block-start: var(--space-1);
+  animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
+}
+
+.vx-assistant-child__group {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.vx-assistant-child__heading {
+  margin: 0;
+  color: var(--text-tertiary);
+}
+
+.vx-assistant-child__list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* A finding reads first; the tool it came from follows in the quiet voice. */
+.vx-assistant-child__fact {
+  display: grid;
+  gap: var(--space-half);
+  color: var(--text-primary);
+}
+
+.vx-assistant-child__source {
+  color: var(--text-tertiary);
+}
+
+/* While a sub-agent works, Lumen's busy line says what it checks. */
+.vx-assistant-thinking__child {
+  min-width: 0;
+  color: var(--text-secondary);
+  animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
+}
+
+.vx-assistant-thinking__child::before {
+  content: "";
+  display: inline-block;
+  inline-size: 1px;
+  block-size: 0.8em;
+  margin-inline-end: var(--space-3);
+  background: var(--border-strong);
+  vertical-align: -0.05em;
+}
+
+/* Where Rust folded older steps: the divider opens to the record it kept. */
+.vx-assistant-condensed {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-assistant-condensed__toggle {
+  color: var(--text-tertiary);
+}
+
+.vx-assistant-condensed__recap {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
+}
+
 /* The profile menu in the header stays narrow beside the close button. */
 .vx-assistant-profile {
   inline-size: var(--field-width-md);
@@ -385,6 +532,7 @@
 /* While Lumen works, three of its square dots rise in turn beside its star. */
 .vx-assistant-thinking {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   justify-self: start;

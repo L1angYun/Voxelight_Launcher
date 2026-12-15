@@ -894,20 +894,35 @@ fn poll_with<F: Future + ?Sized>(future: Pin<&mut F>, waker: &Waker) -> Poll<F::
     future.poll(&mut Context::from_waker(waker))
 }
 
-pub(super) async fn run_version_scan(
+pub(super) async fn run_blocking_scan<T: Send + 'static>(
     ctx: &ToolContext,
-    scan: impl FnOnce() -> bool + Send + 'static,
-) -> Result<bool, ToolExecError> {
+    scan: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ToolExecError> {
     // Cancelling the await cannot stop blocking filesystem work. Hold
     // capacity inside that work without retaining the transcript or key.
-    let permit = ctx.turn.as_ref().and_then(|turn| turn.permit.upgrade());
+    let turn = ctx.turn.clone();
+    let permit = turn.as_ref().and_then(|turn| turn.permit.upgrade());
     let scan = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        scan()
+        // Stop may have returned while the async waiter still owns AbortQueued.
+        // Check at admission without holding a lock through the scan.
+        if turn.is_some_and(|turn| turn.stopped()) {
+            return Err(ToolExecError::PermissionDenied("Lumen session closed.".into()));
+        }
+        Ok(scan())
     });
+    // A child timeout can drop the waiter while the parent is still active.
+    // Abort queued jobs. Started blocking jobs retain their permit to exit.
+    struct AbortQueued(tokio::task::AbortHandle);
+    impl Drop for AbortQueued {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _abort = AbortQueued(scan.abort_handle());
     before_write(ctx, scan)
         .await?
-        .map_err(|error| ToolExecError::Failed(format!("Version scan failed: {error}")))
+        .map_err(|error| ToolExecError::Failed(format!("Diagnostic scan failed: {error}")))?
 }
 
 /// Only the work before admission can be dropped. Once a write has started,
@@ -1191,10 +1206,7 @@ async fn run_tool(
         }
         "list_installed_versions" => {
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
-            let versions =
-                tokio::task::spawn_blocking(move || crate::minecraft::scan_versions(&config))
-                    .await
-                    .map_err(|error| ToolExecError::Failed(format!("Version scan failed: {error}")))?;
+            let versions = run_blocking_scan(ctx, move || crate::minecraft::scan_versions(&config)).await?;
             Ok(json!({ "count": versions.len(), "versions": versions }))
         }
         "list_accounts" => {
@@ -1245,9 +1257,10 @@ async fn run_tool(
             let instance_id = optional_string(args, "instanceId")?
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty());
-            let overview = crate::memory::memory_overview_for_state(&ctx.state, instance_id)
-                .await
-                .map_err(ToolExecError::Failed)?;
+            let data = ctx.state.snapshot().map_err(ToolExecError::Failed)?;
+            let overview = run_blocking_scan(ctx, move || {
+                crate::memory::memory_overview_from_snapshot(&data, instance_id.as_deref())
+            }).await?.map_err(ToolExecError::Failed)?;
             serde_json::to_value(overview)
                 .map_err(|error| ToolExecError::Failed(error.to_string()))
         }
@@ -1620,7 +1633,7 @@ async fn run_tool(
             let version_id = require_string(args, "versionId")?;
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
             let version_check = version_id.clone();
-            let installed = run_version_scan(ctx, move || {
+            let installed = run_blocking_scan(ctx, move || {
                 crate::minecraft::scan_versions(&config)
                     .into_iter()
                     .any(|item| item.id == version_check && item.installed)

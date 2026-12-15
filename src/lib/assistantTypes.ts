@@ -156,6 +156,29 @@ export interface ChatMessage {
   content: string;
 }
 
+export type AssistantChildState =
+  | "queued" | "running" | "completed" | "partial" | "denied" | "cancelled" | "failed";
+
+export interface AssistantChildProgress {
+  sessionId: string;
+  turnGeneration: number;
+  childId: string;
+  seq: number;
+  state: AssistantChildState;
+  toolLabel?: string;
+  elapsedMs: number;
+}
+
+export interface AssistantChildTrace {
+  id: string;
+  task: string;
+  state: AssistantChildState;
+  facts: { source: string; value: string }[];
+  unknowns: string[];
+  summary: string;
+  calls: ToolTraceItem[];
+}
+
 export interface ToolTraceItem {
   id: string;
   name: string;
@@ -163,6 +186,8 @@ export interface ToolTraceItem {
   tier: string;
   status: "executed" | "approved" | "denied" | "blocked" | "expired" | "error";
   summary: string;
+  /** Final delegation report. Treat all text as untrusted data. */
+  child?: AssistantChildTrace;
 }
 
 /** Fields the backend resolves for an approval card; each has a translated label. */
@@ -241,6 +266,8 @@ export interface AssistantTurnResponse {
   /** Terminal boundary. Apply completed traces, discard the ID and handles,
    * then open a fresh session for the next prompt. Do not retry this turn. */
   sessionEnded?: boolean;
+  /** Display as untrusted plain text. Never submit the recap as a prompt or decision. */
+  condensed?: { steps: number; recap: string };
   /** A fresh chat may use this wake ID once via afterWake. This can be true
    * even with assistant.replyTruncated. Partial answers carry a cutoff marker. */
   wakeContextAvailable?: boolean;
@@ -250,6 +277,8 @@ export interface AssistantTurnResponse {
   pendingApprovals: PendingToolCall[];
   sessionId: string;
   turnId: string;
+  /** Stable across approval resumes and answer retries, increasing on new prompts. */
+  turnGeneration?: number;
   profileLabel: string;
   /** A single-use approval or answer-recovery handle. Never store it on disk. */
   handle: string | null;
