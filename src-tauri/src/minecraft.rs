@@ -1785,15 +1785,11 @@ pub(crate) fn mirror_download_client(data_dir: &Path, config: &Config) -> Result
         .user_agent(concat!("VoxelightLauncher/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(180))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                attempt.error("too many redirects")
-            } else if validate_mirror_file_redirect(attempt.url().as_str()).is_ok() {
-                attempt.follow()
-            } else {
-                attempt.error("unsafe mirror file redirect")
-            }
-        }));
+        .redirect(crate::request_pacing::redirect_policy(
+            |next, _| validate_mirror_file_redirect(next).is_ok(),
+            "too many redirects",
+            "unsafe mirror file redirect",
+        ));
     crate::network::for_config_builder(data_dir, config, builder)?
         .build()
         .map_err(|_| "proxy.connection".into())

@@ -131,8 +131,9 @@ pub(crate) fn origin(url: &reqwest::Url) -> String {
 
 /// Keeps the wait a refused answer asks for. Its message carries only the
 /// status, and the wait holds for every request to that server.
-fn keep_wait(requested: &reqwest::Url, response: &reqwest::Response) {
-    crate::request_pacing::HttpFailure::from_response(response).record(&origin(requested), Duration::ZERO);
+fn keep_wait(response: &reqwest::Response) {
+    crate::request_pacing::HttpFailure::from_response(response)
+        .record(&origin(response.url()), Duration::from_millis(500));
 }
 
 /// Waits, cancellably, for a short wait a server asked for to pass before a
@@ -1294,7 +1295,7 @@ pub(crate) async fn transfer<H: Hooks>(
             return Err(message);
         }
         Reply::Fail(message) => {
-            keep_wait(requested, &response);
+            keep_wait(&response);
             return Err(message);
         }
     };
@@ -1603,7 +1604,7 @@ async fn continue_rest<H: Hooks>(
             return Err(message);
         }
         Reply::Fail(message) => {
-            keep_wait(requested, &response);
+            keep_wait(&response);
             return Err(message);
         }
     };
@@ -1737,7 +1738,7 @@ impl Fetcher<'_, '_, '_> {
             Reply::Continue => {}
             // A failed request (a 5xx, a 429) says nothing about ranges.
             Reply::Fail(message) => {
-                keep_wait(self.requested, &response);
+                keep_wait(&response);
                 return Err(message);
             }
             Reply::Restart | Reply::Discard(_) => return refuse(RANGE_MISMATCH),

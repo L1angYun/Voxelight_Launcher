@@ -398,15 +398,11 @@ pub(super) fn modrinth_api() -> String {
 
 pub(super) fn client(state: &LauncherState, download: bool) -> Result<reqwest::Client, String> {
     let redirects = if download {
-        reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                attempt.error("重定向过多")
-            } else if cdn_url(attempt.url().as_str()).is_ok() {
-                attempt.follow()
-            } else {
-                attempt.error("下载地址跳转到非 Modrinth CDN")
-            }
-        })
+        crate::request_pacing::redirect_policy(
+            |next, _| cdn_url(next).is_ok(),
+            "重定向过多",
+            "下载地址跳转到非 Modrinth CDN",
+        )
     } else {
         reqwest::redirect::Policy::none()
     };

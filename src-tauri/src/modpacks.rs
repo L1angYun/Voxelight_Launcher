@@ -150,15 +150,11 @@ fn allowed_download(value: &str) -> Result<reqwest::Url, String> {
 }
 fn client(state: &LauncherState, download: bool) -> Result<reqwest::Client, String> {
     let policy = if download {
-        reqwest::redirect::Policy::custom(|a| {
-            if a.previous().len() >= 5 {
-                a.error("下载重定向过多")
-            } else if allowed_download(a.url().as_str()).is_ok() {
-                a.follow()
-            } else {
-                a.error("下载跳转到不受信任来源")
-            }
-        })
+        crate::request_pacing::redirect_policy(
+            |next, _| allowed_download(next).is_ok(),
+            "下载重定向过多",
+            "下载跳转到不受信任来源",
+        )
     } else {
         reqwest::redirect::Policy::none()
     };
@@ -650,12 +646,7 @@ async fn fetch_part(
         a.update(bytes);
         b.update(bytes);
     })
-    .await
-    .inspect_err(|error| {
-        if let Some(http) = crate::request_pacing::HttpFailure::from_part(error) {
-            http.record(&crate::parts::origin(url), Duration::from_millis(500));
-        }
-    })?;
+    .await?;
     Ok((format!("{:x}", a.finalize()), format!("{:x}", b.finalize()), size))
 }
 
@@ -683,7 +674,7 @@ async fn fetch_whole(
     if !response.status().is_success() {
         // The wait the server asks for holds for every later request to it.
         let failure = crate::request_pacing::HttpFailure::from_response(&response);
-        failure.record(&origin, Duration::from_millis(500));
+        failure.record(&crate::parts::origin(response.url()), Duration::from_millis(500));
         return Err(format!("整合包文件下载失败（HTTP {}）", failure.status));
     }
     check(&response)?;
@@ -5340,6 +5331,52 @@ mod tests {
         let record = fixture.record();
         assert_eq!(record["done"], MIB as u64, "the second origin fetched in one go and left the part alone");
         assert_eq!(record["validator"]["origin"], format!("http://{}", first.address));
+    }
+
+    #[test]
+    fn a_pack_redirect_cannot_enter_a_cooling_origin() {
+        let fixture = PackFixture::new(64);
+        let waiting = RangeServer::new(vec![Scripted::ok(&fixture.bytes, "\"w\"")]);
+        crate::request_pacing::HttpFailure { status: 429, retry_after: Some(Duration::from_secs(60)) }
+            .record(&format!("http://{}", waiting.address), Duration::ZERO);
+        let edge = RangeServer::new(vec![Scripted::status(302).with_headers(vec![("Location", local(&waiting).to_string())])]);
+        let other = RangeServer::new(vec![Scripted::ok(&fixture.bytes, "\"o\"")]);
+        fixture.run(&[local(&edge), local(&other)]).unwrap();
+        assert_eq!(edge.count(), 1);
+        assert_eq!(waiting.count(), 0);
+        assert_eq!(other.count(), 1);
+    }
+
+    fn check_redirected_pack_wait(resumable: bool) {
+        let fixture = PackFixture::new(64);
+        let destination = RangeServer::new(vec![
+            Scripted::status(429).with_headers(vec![("Retry-After", "60".into())]),
+            Scripted::ok(&fixture.bytes, "\"v\""),
+        ]);
+        let direct = local(&destination);
+        let edge = RangeServer::new(vec![Scripted::status(302).with_headers(vec![("Location", direct.to_string())])]);
+        let download = PackFileDownload {
+            network: &fixture.network, parts: &fixture.store, key: resumable.then_some(&fixture.key),
+            cache_root: &fixture.cache_root, cache: &fixture.cache, size: fixture.bytes.len() as u64,
+        };
+        let matches = |values: &(String, String, u64)| values.1 == fixture.sha512;
+        let urls = [local(&edge), direct];
+        let result = block_on(download.into_cache(&urls, &fixture.control, &any_response, &matches, None));
+        assert_eq!(destination.count(), 1, "the direct fallback must honor the redirected 429");
+        assert!(result.unwrap_err().contains("429"));
+        let wait = crate::request_pacing::cooldown(&crate::parts::origin(&urls[1])).and_then(|h| h.retry_after);
+        assert!(wait.is_some_and(|t| t > Duration::from_secs(50)));
+        assert!(crate::request_pacing::cooldown(&crate::parts::origin(&urls[0])).is_none());
+    }
+
+    #[test]
+    fn a_pack_redirect_records_the_wait_for_a_whole_file() {
+        check_redirected_pack_wait(false);
+    }
+
+    #[test]
+    fn a_pack_redirect_records_the_wait_for_a_resumable_file() {
+        check_redirected_pack_wait(true);
     }
 
     #[test]

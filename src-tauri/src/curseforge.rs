@@ -1812,15 +1812,11 @@ async fn download(
             " (Tauri desktop)"
         ))
         .connect_timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                attempt.error("重定向过多")
-            } else if download_url(attempt.url().as_str()).is_ok() {
-                attempt.follow()
-            } else {
-                attempt.error("重定向到非 CurseForge CDN")
-            }
-        }));
+        .redirect(crate::request_pacing::redirect_policy(
+            |next, _| download_url(next).is_ok(),
+            "重定向过多",
+            "重定向到非 CurseForge CDN",
+        ));
     #[cfg(test)]
     let builder = match crate::resources::test_endpoints() {
         Some(endpoints) => ["mediafilez.forgecdn.net", "edge.forgecdn.net", "media.forgecdn.net"]
