@@ -138,6 +138,10 @@ pub struct AssistantTurnRequest {
 #[cfg_attr(test, derive(Clone, Debug, Serialize))]
 #[cfg_attr(test, serde(rename_all = "camelCase"))]
 pub struct AssistantTurnResponse {
+    /// Only a final answer installed a replay prefix. A local failure can
+    /// carry the same truncation code and still have no reusable history.
+    #[cfg_attr(test, serde(skip))]
+    pub(super) history_committed: bool,
     pub reply: String,
     pub traces: Vec<ToolTraceItem>,
     pub pending_approvals: Vec<PendingToolCall>,
@@ -1116,6 +1120,7 @@ fn session_limit(
 ) -> Result<AssistantTurnResponse, String> {
     let code = "assistant.sessionLimit";
     Ok(AssistantTurnResponse {
+        history_committed: false,
         reply: session.ledger.local_answer("Context limit reached."),
         traces,
         pending_approvals: Vec::new(),
@@ -1376,6 +1381,7 @@ pub(super) async fn run_in_session(
                 let can_retry = Instant::now() < deadline
                     && within_continuation_limits(round, &provider_messages, closed_len, &[], 0, true);
                 return Ok(AssistantTurnResponse {
+                    history_committed: false,
                     reply: if can_retry { String::new() } else {
                         session.ledger.local_answer("No final answer was available.")
                     },
@@ -1409,6 +1415,7 @@ pub(super) async fn run_in_session(
             session.ledger.close(&provider_messages[closed_len..]);
             session.history = provider_messages;
             return Ok(AssistantTurnResponse {
+                history_committed: true,
                 reply: turn.text,
                 traces,
                 pending_approvals: Vec::new(),
@@ -1601,6 +1608,7 @@ pub(super) async fn run_in_session(
                 registry.issue_with_retries(&call.id, &call.name, &call.arguments, binding, retries);
             }
             return Ok(AssistantTurnResponse {
+                history_committed: false,
                 reply: turn.text,
                 traces,
                 pending_approvals: pending_calls.clone(),
