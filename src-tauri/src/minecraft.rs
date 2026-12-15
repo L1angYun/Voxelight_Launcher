@@ -3614,6 +3614,8 @@ fn java_constraint(metadata: &Value, loader: Option<&str>) -> JavaConstraint {
             libraries.iter().any(|library| {
                 library["name"]
                     .as_str()
+                    // group:artifact:version[:classifier][@extension], as maven_path reads it.
+                    .and_then(|name| name.split('@').next())
                     .and_then(|name| name.strip_prefix("net.minecraft:launchwrapper:"))
                     .and_then(|coordinate| numeric_release(coordinate.split(':').next()?))
                     .is_some_and(|version| version < (1, 13, 0))
@@ -9541,6 +9543,12 @@ mod tests {
         assert_eq!(java_constraint(&metadata, Some("forge")).hard_max, None);
         metadata["libraries"] = json!([]);
         assert_eq!(java_constraint(&metadata, Some("forge")).hard_max, None);
+
+        // An explicit extension or classifier names the same artifact version.
+        for version in ["1.12@jar", "1.12:client", "1.12:client@jar"] {
+            assert_eq!(java_constraint(&legacy_wrapper_java(version), None).hard_max, Some(8), "{version}");
+        }
+        assert_eq!(java_constraint(&legacy_wrapper_java("1.13@jar"), None).hard_max, None);
     }
 
     #[test]
