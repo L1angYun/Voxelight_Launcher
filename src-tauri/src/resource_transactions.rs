@@ -837,6 +837,17 @@ fn commit_using(
     journal: &mut Journal,
     publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
+    commit_parking_using(directory, transaction, path, journal, rename_to_vacant, publish)
+}
+
+fn commit_parking_using(
+    directory: &Path,
+    transaction: &Path,
+    path: &Path,
+    journal: &mut Journal,
+    park: impl FnOnce(&Path, &Path) -> Result<(), String>,
+    publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     let preflight = (|| -> Result<_, String> {
         checked_absolute(directory)?;
         checked_absolute(transaction)?;
@@ -867,12 +878,28 @@ fn commit_using(
         }
     };
     if journal.before_exists {
-        if let Err(error) = rename_to_vacant(directory, &before) {
+        if let Err(error) = park(directory, &before) {
             journal.status = "failed".into();
             let _ = save_journal(path, journal);
             return Err(format!(
                 "资源目录被占用或无重命名权限，原目录未改变：{error}。请关闭游戏后重试。"
             ));
+        }
+        // A concurrent edit during staging moved with the live tree. Never
+        // publish over it, and keep the actual inventory for a later recovery.
+        let parked = snapshot(&before);
+        if !matches!(&parked, Ok(Some(files)) if files == &journal.before) {
+            if rename_to_vacant(&before, directory).is_ok() {
+                journal.status = "failed".into();
+                let _ = save_journal(path, journal);
+                return Err("下载期间原资源目录发生变化，已停止提交".into());
+            }
+            if let Ok(Some(files)) = parked {
+                journal.before = files;
+            }
+            journal.status = "recoveryRequired".into();
+            save_journal(path, journal)?;
+            return Err("提交资源失败，需从事务 before 目录恢复，所有副本已保留".into());
         }
     }
     if let Err(error) = (|| {
@@ -2273,6 +2300,50 @@ mod tests {
         let reopened = reopened.unwrap();
         assert_eq!(reopened.before, journal.before);
         assert_eq!(reopened.after, journal.after);
+    }
+
+    #[test]
+    fn c12_a_file_added_after_the_check_stops_the_commit_and_stays_live() {
+        let (root, live, transaction, path, mut journal) = setup();
+        // Another launcher adds a file after the final check, just before the live tree moves.
+        let error = commit_parking_using(&live, &transaction, &path, &mut journal, |from, to| {
+            fs::write(from.join("user.jar"), b"another launcher").unwrap();
+            rename_to_vacant(from, to)
+        }, fs_rename);
+        let added = fs::read(live.join("user.jar"));
+        let old = live.join("old.jar").is_file();
+        let published = live.join("new.jar").exists();
+        let parked = transaction.join("before").exists();
+        let saved = read_journal(&path, &live).map(|saved| saved.status);
+        cleanup(&root);
+        assert!(error.is_err(), "the commit stops");
+        assert_eq!(added.unwrap(), b"another launcher");
+        assert!(old && !published && !parked, "the live tree is put back unchanged");
+        assert_eq!(journal.status, "failed");
+        assert_eq!(saved.unwrap(), "failed");
+    }
+
+    #[test]
+    fn c12_a_changed_tree_that_cannot_be_put_back_stays_recoverable() {
+        let (root, live, transaction, path, mut journal) = setup();
+        let error = commit_parking_using(&live, &transaction, &path, &mut journal, |from, to| {
+            fs::write(from.join("user.jar"), b"another launcher").unwrap();
+            rename_to_vacant(from, to)?;
+            // Something takes the live name before the tree can go back.
+            fs::create_dir(from).unwrap();
+            Ok(())
+        }, fs_rename);
+        let published = live.join("new.jar").exists();
+        fs::remove_dir(&live).unwrap();
+        let recovered = recover_one(&live, &journal.id);
+        let added = fs::read(live.join("user.jar"));
+        let old = live.join("old.jar").is_file();
+        cleanup(&root);
+        assert!(error.is_err() && !published);
+        assert_eq!(journal.status, "recoveryRequired");
+        assert_eq!(recovered.unwrap().status, "recovered");
+        assert_eq!(added.unwrap(), b"another launcher");
+        assert!(old);
     }
 
     #[test]
