@@ -3431,6 +3431,26 @@ mod tests {
     }
 
     #[test]
+    fn follow_c34_secondary_descriptor_conflicts_even_if_fabric_is_displayed() {
+        use std::io::Write;
+        let folder = c9_folder();
+        let bundle = folder.path().join("bundle.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"{"id":"alpha","name":"Fabric title"}"#).unwrap();
+        zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"[[mods]]\nmodId='alpha'\n[[mods]]\nmodId='beta'\n").unwrap();
+        drop(zip.finish().unwrap());
+        let part = folder.path().join("download.part");
+        fs::write(&part, c9_jar("beta", "2")).unwrap();
+        let error = refuse_duplicate_mod(&part, folder.path(), &folder.path().join("beta.jar")).unwrap_err();
+        assert!(error.contains("beta") && error.contains("bundle.jar"));
+        assert!(crate::mod_metadata::declared_mod_ids(&bundle).contains("beta"));
+        let display = crate::mod_metadata::cached_metadata(&bundle, &fs::metadata(&bundle).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(display).unwrap()["name"], "Fabric title");
+    }
+
+    #[test]
     fn c34_secondary_ids_block_partial_bundle_replacement_in_either_direction() {
         use std::io::Write;
         for (file, metadata) in [

@@ -408,21 +408,32 @@ mandatory = true
     }
 }
 
+fn read_descriptor(zip: &mut ZipArchive<File>, file: &str, loader: &'static str) -> Option<ModMetadata> {
+    let bytes = read_entry(zip, file, METADATA_LIMIT)?;
+    let body = String::from_utf8_lossy(json_body(&bytes));
+    if file.ends_with(".toml") {
+        let manifest = read_entry(zip, "META-INF/MANIFEST.MF", 64 * 1024).unwrap_or_default();
+        let manifest = String::from_utf8_lossy(&manifest);
+        let version = main_manifest_attribute(&manifest, "Implementation-Version");
+        return parse_toml(loader, &body, version.as_deref());
+    }
+    parse_json(loader, &serde_json::from_str(&body).ok()?)
+}
+
 fn read_metadata(zip: &mut ZipArchive<File>) -> Option<ModMetadata> {
+    // Keep the first descriptor for display, but every loader's declared
+    // IDs matter when checking an enabled JAR for conflicts.
+    let mut display: Option<ModMetadata> = None;
     for (file, loader) in [("fabric.mod.json", "fabric"), ("quilt.mod.json", "quilt"),
         ("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge"), ("mcmod.info", "legacyForge")] {
-        if zip.by_name(file).is_err() { continue; }
-        let bytes = read_entry(zip, file, METADATA_LIMIT)?;
-        let body = String::from_utf8_lossy(json_body(&bytes));
-        if file.ends_with(".toml") {
-            let manifest = read_entry(zip, "META-INF/MANIFEST.MF", 64 * 1024).unwrap_or_default();
-            let manifest = String::from_utf8_lossy(&manifest);
-            let version = main_manifest_attribute(&manifest, "Implementation-Version");
-            return parse_toml(loader, &body, version.as_deref());
+        let Some(metadata) = read_descriptor(zip, file, loader) else { continue };
+        if let Some(first) = &mut display {
+            first.declared_ids.extend(metadata.declared_ids);
+        } else {
+            display = Some(metadata);
         }
-        return parse_json(loader, &serde_json::from_str(&body).ok()?);
     }
-    None
+    display
 }
 
 pub(crate) fn cached_metadata(path: &Path, stat: &fs::Metadata) -> Option<ModMetadata> {
