@@ -4136,7 +4136,8 @@ fn java_download_unavailable(error: &str) -> bool {
     if error.contains("SHA-1") || error.contains(crate::downloads::CANCELLED) {
         return false;
     }
-    if error == "Mojang 未提供此 Java 主版本的运行时组件" {
+    // An unusable session client returns its proxy error before the first request.
+    if crate::network::Error::is_code(error) || error == "Mojang 未提供此 Java 主版本的运行时组件" {
         return true;
     }
     // The download helpers aggregate all attempts. A later timeout must never
@@ -9856,7 +9857,12 @@ mod tests {
             let constraint = java_constraint(&json!({"javaVersion":{"majorVersion":17}}), None);
             let local = || pick_java(&[java_fixture(21, true)], &constraint);
             assert!(needs_official_install(&Config::default(), &local(), &constraint));
-            for error in [index_error, file_error] {
+            let mut state = source_test_state(dir.path());
+            state.fail_client("proxy.invalidCredentials");
+            let proxy_error = java_runtime_index(&state, "java-runtime-gamma", "official", &identity_url)
+                .await.unwrap_err();
+            assert_eq!(proxy_error, "proxy.invalidCredentials");
+            for error in [index_error, file_error, proxy_error] {
                 let mut warning = String::new();
                 let java = java_install_result(Err(error.clone()), local(), &constraint, |message| warning = message).unwrap();
                 assert_eq!(java.major, 21);
