@@ -3544,11 +3544,42 @@ mod tests {
         let unregistered = DownloadControl::load(data_dir.clone(), 0, &published).unwrap();
         assert!(!unregistered.list()[0].retryable);
 
+        let game = root.join("game");
+        let offline = root.join("offline");
+        fs::rename(&game, &offline).unwrap();
+        fs::write(&journal, jobs.to_string()).unwrap();
+        let disconnected = DownloadControl::load(data_dir.clone(), 0, &registered).unwrap();
+        disconnected.set_retry_folder(&registered.config.game_directory);
+        let offered = disconnected.list()[0].retryable;
+        fs::rename(&offline, &game).unwrap();
+        assert!(disconnected.queue_retry(&task).is_err(), "the original install is back");
+        assert!(!offered && disconnected.list().len() == 1);
+        disconnected.refresh_deferred_packs(&registered);
+        assert_eq!(disconnected.list()[0].status, "completed");
+
+        let lock = Path::new(&pack.instance.game_directory).join(".launcher-pack.json");
+        let bytes = fs::read(&lock).unwrap();
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+        fs::write(&journal, jobs.to_string()).unwrap();
+        let unreadable = DownloadControl::load(data_dir.clone(), 0, &registered).unwrap();
+        unreadable.set_retry_folder(&registered.config.game_directory);
+        assert!(!unreadable.list()[0].retryable && unreadable.queue_retry(&task).is_err());
+        fs::remove_dir(&lock).unwrap();
+        fs::write(&lock, &bytes).unwrap();
+        assert!(unreadable.queue_retry(&task).is_err());
+
         // A different installation at the same path is not this task.
         fs::write(Path::new(&pack.instance.game_directory).join(".launcher-pack.json"), b"{}").unwrap();
         fs::write(&journal, jobs.to_string()).unwrap();
         let missing = DownloadControl::load(data_dir.clone(), 0, &registered).unwrap();
+        missing.set_retry_folder(&registered.config.game_directory);
         assert!(missing.list()[0].retryable);
+        fs::write(&lock, bytes).unwrap();
+        assert!(missing.queue_retry(&task).is_err(), "revalidate on admission");
+        assert!(!missing.list()[0].retryable, "hide Retry once the original installation returns");
+        fs::rename(&pack.instance.game_directory, root.join("removed")).unwrap();
+        assert!(missing.queue_retry(&task).is_ok(), "confirmed absent installation");
     }
 
     #[test]

@@ -117,24 +117,38 @@ enum Management {
     Managed(Box<ManagedPack>),
 }
 
-pub(crate) fn installed_lock_matches(directory: &Path, expected: &str) -> bool {
-    matches!(read_lock(directory), Management::Managed(pack) if pack.sha256 == expected)
+// None means the receipt could not be checked. Only an absent destination
+// or a readable, different lock establishes that this installation is gone.
+pub(crate) fn installed_lock_matches(directory: &Path, expected: &str) -> Option<bool> {
+    if !directory.try_exists().ok()? {
+        return Some(false);
+    }
+    let bytes = lock_bytes(directory).ok()?;
+    Some(format!("{:x}", Sha256::digest(bytes)) == expected)
+}
+
+fn lock_bytes(directory: &Path) -> Result<Vec<u8>, &'static str> {
+    let path = safe_join(directory, LOCK).map_err(|_| "invalidLock")?;
+    let file = fs::File::open(&path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => "noLock",
+        _ => "invalidLock",
+    })?;
+    if !file.metadata().is_ok_and(|stat| stat.is_file()) {
+        return Err("invalidLock");
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_LOCK_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "invalidLock")?;
+    if bytes.len() as u64 > MAX_LOCK_BYTES {
+        return Err("invalidLock");
+    }
+    Ok(bytes)
 }
 
 fn read_lock(directory: &Path) -> Management {
-    let Ok(path) = safe_join(directory, LOCK) else { return Management::Unmanaged("invalidLock") };
-    let mut file = match fs::File::open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Management::Unmanaged("noLock"),
-        Err(_) => return Management::Unmanaged("invalidLock"),
-    };
-    let mut bytes = Vec::new();
-    if file.metadata().map_or(true, |stat| !stat.is_file())
-        || (&mut file).take(MAX_LOCK_BYTES + 1).read_to_end(&mut bytes).is_err()
-    {
-        return Management::Unmanaged("invalidLock");
+    match lock_bytes(directory) {
+        Ok(bytes) => parse_lock(&bytes),
+        Err(reason) => Management::Unmanaged(reason),
     }
-    parse_lock(&bytes)
 }
 
 fn parse_lock(bytes: &[u8]) -> Management {

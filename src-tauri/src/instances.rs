@@ -1750,7 +1750,9 @@ pub(crate) fn sync_version_instances_reporting(
     if let Ok(_operation) = state.operation.try_lock() {
         crate::resources::recover_interrupted_deletions(state);
     }
-    sync_version_instances_using(state, || ())
+    let report = sync_version_instances_using(state, || ())?;
+    state.control.refresh_deferred_packs(&state.snapshot()?);
+    Ok(report)
 }
 
 pub(crate) fn sync_version_instances_using(
