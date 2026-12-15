@@ -1021,3 +1021,28 @@ fn old_verified_journal_preserves_proof_on_a_transient_read_error() {
     assert!(!store.journal_path().exists());
     assert!(store.read_key(&p.id).unwrap().is_some());
 }
+
+#[test]
+fn old_verified_journal_uses_the_stored_binding_after_a_route_change() {
+    for base in ["http://localhost:11434/v1", "https://different.test/v1", PLAN] {
+        let f = Fixture::new(BASE);
+        let mut config = old_verified(&f);
+        let store = f.store();
+        let p = &mut config.profiles[0];
+        p.route = Route::from_endpoint("openai", base).unwrap();
+        p.revise().unwrap();
+        store.persist(&config).unwrap();
+        f.vault.locked.lock().unwrap().insert(legacy_slot());
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded, config);
+        assert!(store.journal().unwrap().unwrap().source.is_some());
+        f.vault.locked.lock().unwrap().clear();
+        assert_eq!(store.load().unwrap(), config);
+        assert!(f.vault.stored(&legacy_slot()).unwrap().is_none());
+        assert_eq!(
+            store.read_key(&config.default_profile_id).unwrap().unwrap().origin,
+            ORIGIN
+        );
+        assert!(!store.journal_path().exists());
+    }
+}

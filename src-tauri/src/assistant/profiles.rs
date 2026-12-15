@@ -733,7 +733,7 @@ impl Store<'_> {
         fs::remove_file(path).map_err(|_| RECOVERY.to_owned())
     }
 
-    fn finish(&self, config: &AssistantConfigV2, mut journal: Journal) -> Result<(), String> {
+    fn finish(&self, mut journal: Journal) -> Result<(), String> {
         if journal.phase == Phase::Verified {
             // Upgrade a pending migration created before the journal recorded
             // its source. Save the evidence before allowing another key edit.
@@ -747,16 +747,13 @@ impl Store<'_> {
                     Ok(None) => return fs::remove_file(self.journal_path()).map_err(|_| RECOVERY.to_owned()),
                     Err(_) => return Ok(()),
                 };
-                let Ok(p) = config.get(&journal.id) else {
-                    return Ok(());
-                };
-                if is_loopback_url(&p.route.parsed()?) {
-                    return Err(RECOVERY.into());
-                }
+                // This is offline retirement of a prior remote binding. The
+                // profile may now point anywhere, including a local server.
+                // read_key validates the slot ID and its original route/origin.
                 match self.legacy() {
                     Legacy::Bound(old)
-                        if self.read_key(&p.id).ok().flatten().is_some_and(|key| {
-                            key.origin == old.endpoint && key.route == p.route && key.key == old.key.trim()
+                        if self.read_key(&journal.id).ok().flatten().is_some_and(|key| {
+                            key.origin == old.endpoint && key.key == old.key.trim()
                         }) =>
                     {
                         journal.source = Some(source);
@@ -845,7 +842,7 @@ impl Store<'_> {
         self.persist(&result)?;
         self.verify_disk(&result)?;
         // A locked old slot is still recoverable. Retry cleanup when listing.
-        self.finish(&result, journal)?;
+        self.finish(journal)?;
         Ok(result)
     }
 
@@ -905,7 +902,7 @@ impl Store<'_> {
             }
             if let Some(journal) = self.journal()? {
                 self.verify_disk(&v2)?;
-                self.finish(&v2, journal)?;
+                self.finish(journal)?;
             }
             self.cleanup(&v2);
             Ok(v2)
@@ -1140,7 +1137,7 @@ impl Store<'_> {
             Change::ClearLegacy => {
                 self.vault.remove(&legacy_slot()).map_err(|_| RECOVERY)?;
                 if let Some(journal) = self.journal()? {
-                    self.finish(&config, journal)?;
+                    self.finish(journal)?;
                 }
             }
         }
@@ -1175,7 +1172,7 @@ impl Store<'_> {
             }
             self.recover_edit(&config)?;
             if let Some(journal) = self.journal()? {
-                self.finish(&config, journal)?;
+                self.finish(journal)?;
             }
         } else {
             if let Some(id) = &deleted {
