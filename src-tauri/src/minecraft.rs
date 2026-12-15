@@ -7741,7 +7741,10 @@ mod tests {
                 let libraries = root.join("libraries");
                 assert!(library_download(&state, &library, &libraries).await.unwrap().is_none());
                 assert_eq!(native_download(&library, &libraries).unwrap().unwrap().path, libraries.join(path));
-                assert!(!build_classpath(&json!({"libraries":[library]}), &root, "fixture").unwrap().contains("lwjgl"));
+                // Only the client belongs on this classpath. The checkout path itself can contain "lwjgl".
+                let classpath = build_classpath(&json!({"libraries":[library]}), &root, "fixture").unwrap();
+                let client = client_jar_path(&root, "fixture", false).unwrap();
+                assert_eq!(classpath, process_path_text(&client).unwrap());
             }
             drop(state);
             fs::remove_dir_all(root).unwrap();
