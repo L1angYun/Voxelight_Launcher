@@ -34,7 +34,18 @@ interface LaunchRequest {
   reservation: Promise<string>;
   name: string;
   id?: string;
-  observedLaunches: Set<string>;
+  /** When the player asked (an automatic restart keeps the time of the first start). */
+  since: number;
+  /** Games that already ran then; they are not something the player did since. */
+  gamesBefore: ReadonlySet<string>;
+  /** The scheduler task of the start an automatic restart repeats. */
+  earlierTask?: string;
+  /** Tasks created since the request, seen before our own reservation id was known. */
+  observedTasks: Set<string>;
+  /** The notice of the crash an automatic restart follows. */
+  reportCrash?: () => void;
+  /** Something other than the player's own Cancel called the automatic restart off. */
+  abandoned?: boolean;
   cancelRequested: boolean;
   cancellation?: Promise<boolean>;
 }
@@ -303,7 +314,8 @@ export function useLauncherController(): LauncherContextValue {
       const taskId = await request.reservation.catch(() => undefined);
       if (!taskId) return false; // The launch itself owns the reservation error.
       await command("cancel_download_task", { taskId });
-      if (launchRequest.current === request) showNotice("preparation.cancelRequested");
+      // An abandoned restart reports its crash once it has ended (see startLaunch).
+      if (launchRequest.current === request && !request.abandoned) showNotice("preparation.cancelRequested");
       return true;
     }).then(Boolean);
     if (!await request.cancellation && launchRequest.current === request) {
@@ -314,7 +326,11 @@ export function useLauncherController(): LauncherContextValue {
 
   const abandonRetry = useCallback(() => {
     firstAttempt.current = undefined;
-    if (launchRequest.current?.graphicsRetry) void cancelPreparation();
+    const restart = launchRequest.current;
+    // The player's own Cancel, already under way, stays a cancellation.
+    if (!restart?.graphicsRetry || restart.cancellation) return;
+    restart.abandoned = true;
+    void cancelPreparation();
   }, [cancelPreparation]);
 
   const watchSelection = useCallback(() => {
@@ -343,14 +359,22 @@ export function useLauncherController(): LauncherContextValue {
     canonicalConfig.current, instancesRef.current.find(item => item.id === target.instanceId),
   ), []);
 
-  const startLaunch = useCallback(async (target: LaunchTarget, graphicsRetry = false) => {
+  const startLaunch = useCallback(async (
+    target: LaunchTarget,
+    restart?: { after: LaunchRequest; reportCrash: () => void },
+  ) => {
     if (launchRequest.current) {
       showNotice("preparation.inProgress", "info", { name: launchRequest.current.name });
       return;
     }
     const { versionId, instanceId } = target;
+    const graphicsRetry = restart !== undefined;
     const request: LaunchRequest = {
-      target, graphicsRetry, settings: settingsFor(target), observedLaunches: new Set(),
+      target, graphicsRetry, settings: settingsFor(target), observedTasks: new Set(),
+      since: restart?.after.since ?? Date.now(),
+      gamesBefore: restart?.after.gamesBefore ?? new Set(runningGameTargets.current.keys()),
+      earlierTask: restart?.after.id,
+      reportCrash: restart?.reportCrash,
       reservation: Promise.resolve().then(() =>
         command<string>("reserve_launch_task", { versionId, ...(instanceId ? { instanceId } : {}) })),
       name: resolveGameName(undefined, instanceId, versionId),
@@ -364,8 +388,8 @@ export function useLauncherController(): LauncherContextValue {
       try {
         request.id = await request.reservation;
         // A task snapshot can arrive before reserve_launch_task returns our id.
-        request.observedLaunches.delete(request.id);
-        if (request.observedLaunches.size || (graphicsRetry && request.settings !== settingsFor(target))) {
+        request.observedTasks.delete(request.id);
+        if (request.observedTasks.size || (graphicsRetry && request.settings !== settingsFor(target))) {
           abandonRetry();
         }
         if (request.cancelRequested) {
@@ -398,6 +422,8 @@ export function useLauncherController(): LauncherContextValue {
     if (!result && firstAttempt.current === request) firstAttempt.current = undefined;
     request.earlyExit?.();
     request.earlyExit = undefined;
+    // A restart called off by anything but the player's Cancel leaves the crash it followed.
+    if (!result && request.abandoned) request.reportCrash?.();
     if (result) {
       // A game can end before its launch reports back; its exit notice stays then.
       if (!recentlyExitedGames.current.includes(result.gameId)) {
@@ -514,18 +540,24 @@ export function useLauncherController(): LauncherContextValue {
       events<RunningGame[]>("launcher://games", (games) => {
         if (!active) return;
         publishGames(games);
+        // Only games that started after the player's request call a restart off.
         const first = firstAttempt.current;
         const retry = launchRequest.current;
-        if (first?.gameId && games.some(game => game.gameId !== first.gameId)) abandonRetry();
-        if (retry?.graphicsRetry && games.some(game => game.instanceId !== retry.target.instanceId)) abandonRetry();
+        if (first?.gameId && games.some(game => game.gameId !== first.gameId && !first.gamesBefore.has(game.gameId))) {
+          abandonRetry();
+        }
+        if (retry?.graphicsRetry && games.some(game =>
+          game.instanceId !== retry.target.instanceId && !retry.gamesBefore.has(game.gameId))) abandonRetry();
       }),
       events<DownloadTaskSnapshot>("launcher://tasks", ({ tasks }) => {
-        // A native launch (e.g. from Lumen) also reserves a scheduler row.
+        // Any task created since the player's request, a launch from Lumen or an
+        // install from Discover alike, can take the operation lock before a restart.
         const request = launchRequest.current ?? firstAttempt.current;
         if (!active || !request) return;
         for (const task of tasks) {
-          if (task.kind !== "launch" || !["queued", "running", "paused"].includes(task.status)) continue;
-          if (!request.id) request.observedLaunches.add(task.id);
+          if (!["queued", "running", "paused"].includes(task.status) || task.id === request.earlierTask
+            || Date.parse(task.createdAt) < request.since) continue;
+          if (!request.id) request.observedTasks.add(task.id);
           else if (task.id !== request.id) return abandonRetry();
         }
       }),
@@ -581,9 +613,11 @@ export function useLauncherController(): LauncherContextValue {
               if (!active) return;
               if (firstAttempt.current !== first) return reportCrash();
               firstAttempt.current = undefined;
-              if (!ok || first.cancelRequested || launchRequest.current || runningGameTargets.current.size
+              const newGame = [...runningGameTargets.current.keys()].some(id => !first.gamesBefore.has(id));
+              if (!ok || first.cancelRequested || launchRequest.current || newGame
                 || !first.settings || first.settings !== settingsFor(first.target)) return reportCrash();
-              void startLaunch(first.target, true);
+              // Called off later, the restart still owes the player this notice.
+              void startLaunch(first.target, { after: first, reportCrash: () => { if (active) reportCrash(); } });
             });
           };
           // A very fast exit can precede the IPC reply. Match the actual game
