@@ -64,6 +64,7 @@ pub struct Reply {
     condensed: Option<super::compact::Condensed>,
     wake_context_available: bool,
     turn_id: String,
+    turn_generation: u64,
     profile_label: String,
     reply: String,
     traces: Vec<llm::ToolTraceItem>,
@@ -79,6 +80,7 @@ pub struct Reply {
 #[derive(Default)]
 pub(crate) struct Signal {
     stopped: AtomicBool,
+    publication: Mutex<()>,
     pub(super) reservations: super::tools::TurnReservations,
     // Only a running worker or blocking scan should extend the slot lifetime.
     pub(super) permit: std::sync::Weak<tokio::sync::OwnedSemaphorePermit>,
@@ -89,8 +91,17 @@ impl Signal {
     pub fn stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
+    pub(super) fn while_active(&self, publish: impl FnOnce()) {
+        let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.stopped() {
+            publish();
+        }
+    }
     fn stop(&self) {
-        self.stopped.store(true, Ordering::Release);
+        {
+            let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());
+            self.stopped.store(true, Ordering::Release);
+        }
         self.notify.notify_one();
         self.reservations.cancel();
     }
@@ -122,6 +133,10 @@ pub(super) struct Conversation {
     pub deadline: Instant,
     pub permission: PermissionTier,
     pub calls: usize,
+    pub children: usize,
+    pub generation: u64,
+    pub session_id: String,
+    pub owner: String,
     pub ledger: super::compact::Ledger,
     turn_id: String,
     pending: Option<(String, llm::PendingContinuation)>,
@@ -138,6 +153,10 @@ impl Conversation {
             deadline: Instant::now() + llm::TURN_TIMEOUT,
             permission: PermissionTier::FullAccess,
             calls: 0,
+            children: 0,
+            generation: 0,
+            session_id: String::new(),
+            owner: String::new(),
             ledger: Default::default(),
             turn_id: token(),
             pending: None,
@@ -163,6 +182,8 @@ impl Conversation {
                 self.turn_id = token();
                 self.deadline = Instant::now() + llm::TURN_TIMEOUT;
                 self.calls = 0;
+                self.children = 0;
+                self.generation += 1;
                 self.ledger.begin();
                 self.permission = if request.wake {
                     PermissionTier::ReadOnly
@@ -345,6 +366,8 @@ impl Sessions {
         let id = token();
         let permit = Arc::new(permit);
         let mut conversation = Conversation::new(snapshot);
+        conversation.owner = owner.to_owned();
+        conversation.session_id = id.clone();
         conversation.signal = Arc::new(Signal {
             permit: Arc::downgrade(&permit),
             ..Signal::default()
@@ -498,6 +521,7 @@ impl Sessions {
                     && error.code != super::ASSISTANT_REPLY_TRUNCATED)
             }),
             turn_id: turn.turn_id.clone(),
+            turn_generation: turn.generation,
             profile_label: turn.snapshot.profile.name.clone(),
             reply: answer.reply,
             traces: answer.traces,
@@ -539,3 +563,7 @@ mod admission_tests;
 #[cfg(test)]
 #[path = "compact_tests.rs"]
 mod compact_tests;
+
+#[cfg(test)]
+#[path = "delegation_session_tests.rs"]
+mod delegation_tests;

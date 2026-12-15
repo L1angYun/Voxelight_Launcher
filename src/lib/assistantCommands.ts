@@ -1,4 +1,11 @@
 /**
+ * listenAssistantChildren(sessionId, onProgress) subscribes to lumen://child
+ * for this window. Payload is { sessionId, turnGeneration, childId, seq,
+ * state, toolLabel?, elapsedMs }. Subscribe before sending. Call reconcile
+ * with each response, including pauses. Replace progress with traces[].child,
+ * which is authoritative. Call close on Stop, session change or unmount.
+ * Show condensed.recap and child text as plain untrusted data only.
+ *
  * Turn replies include steps in provider order. Fetch plain text only when
  * expanding a step with hasText. Clear the text on collapse or session end.
  * getAssistantReasoning(sessionId, stepId) never returns replay material.
@@ -32,9 +39,10 @@
  * testProfileConnection returns reachability, field acceptance, observed
  * signal and inert tool verification separately. Auto has null acceptance.
  */
+import { listen } from "@tauri-apps/api/event";
 import { command } from "./launcher";
 import type {
-  AssistantAnswerRetry, AssistantConnectionReport, AssistantModelList, AssistantTurnRequest,
+  AssistantAnswerRetry, AssistantChildProgress, AssistantConnectionReport, AssistantModelList, AssistantTurnRequest,
   AssistantTurnResponse, AssistantTurnResume, Effort, ModelProfile, ProfileList,
   ProfileRef, ProfileTarget, Route,
 } from "./assistantTypes";
@@ -92,3 +100,40 @@ export const cancelAssistantSession = (sessionId: string) =>
 
 export const getAssistantReasoning = (sessionId: string, stepId: string) =>
   command<string | null>("get_assistant_reasoning", { sessionId, stepId });
+
+export async function listenAssistantChildren(
+  sessionId: string, onProgress: (progress: AssistantChildProgress) => void,
+) {
+  let closed = false;
+  let generation = 0;
+  const seen = new Map<string, number>();
+  function accept(turn: number) {
+    if (closed || turn < generation) return false;
+    if (turn > generation) {
+      generation = turn;
+      seen.clear();
+    }
+    return true;
+  }
+  const unlisten = await listen<AssistantChildProgress>("lumen://child", ({ payload }) => {
+    if (payload.sessionId !== sessionId || !accept(payload.turnGeneration)) return;
+    if (payload.seq <= (seen.get(payload.childId) ?? 0)) return;
+    const terminal = payload.state !== "queued" && payload.state !== "running";
+    seen.set(payload.childId, terminal ? Infinity : payload.seq);
+    onProgress(payload);
+  });
+  return {
+    reconcile(reply: AssistantTurnResponse) {
+      if (reply.sessionId !== sessionId || !accept(reply.turnGeneration ?? generation)) return;
+      for (const trace of reply.traces) {
+        if (trace.child) seen.set(trace.child.id, Infinity);
+      }
+      if (!reply.handle) generation++;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      unlisten();
+    },
+  };
+}

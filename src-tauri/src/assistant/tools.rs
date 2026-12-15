@@ -894,10 +894,10 @@ fn poll_with<F: Future + ?Sized>(future: Pin<&mut F>, waker: &Waker) -> Poll<F::
     future.poll(&mut Context::from_waker(waker))
 }
 
-pub(super) async fn run_version_scan(
+pub(super) async fn run_version_scan<T: Send + 'static>(
     ctx: &ToolContext,
-    scan: impl FnOnce() -> bool + Send + 'static,
-) -> Result<bool, ToolExecError> {
+    scan: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ToolExecError> {
     // Cancelling the await cannot stop blocking filesystem work. Hold
     // capacity inside that work without retaining the transcript or key.
     let permit = ctx.turn.as_ref().and_then(|turn| turn.permit.upgrade());
@@ -1191,10 +1191,7 @@ async fn run_tool(
         }
         "list_installed_versions" => {
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
-            let versions =
-                tokio::task::spawn_blocking(move || crate::minecraft::scan_versions(&config))
-                    .await
-                    .map_err(|error| ToolExecError::Failed(format!("Version scan failed: {error}")))?;
+            let versions = run_version_scan(ctx, move || crate::minecraft::scan_versions(&config)).await?;
             Ok(json!({ "count": versions.len(), "versions": versions }))
         }
         "list_accounts" => {

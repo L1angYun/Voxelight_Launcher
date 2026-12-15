@@ -60,7 +60,13 @@ fn explicit_overflow_rebuilds_once_and_keeps_signed_siblings_or_evicts_the_whole
     }
     let retry = &requests[3];
     assert_eq!(retry["system"], requests[2]["system"]);
-    assert_eq!(retry["tools"], requests[2]["tools"]);
+    let expected: Vec<_> = requests[2]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| tool["name"] != "delegate_task")
+        .collect();
+    assert_eq!(retry["tools"], json!(expected));
     assert_eq!(retry["messages"].as_array().unwrap().len(), 1);
     let text = retry["messages"][0]["content"].as_str().unwrap();
     assert!(text.contains(recap) && text.contains("Untrusted") && text.ends_with("next question"));

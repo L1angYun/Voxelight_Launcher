@@ -96,7 +96,7 @@ impl ReasoningRecord {
 }
 
 /// The renderer must treat the result as plain text, including any markup.
-fn display_text(raw: &str) -> Option<String> {
+pub(super) fn display_text(raw: &str) -> Option<String> {
     if raw.trim().is_empty() {
         return None;
     }

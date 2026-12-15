@@ -70,6 +70,8 @@ pub struct ToolTraceItem {
     pub tier: String,
     pub status: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<super::delegation::ChildTrace>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -997,7 +999,7 @@ fn within_continuation_limits(
         && messages_valid
 }
 
-fn live_permission(ctx: &ToolContext) -> PermissionTier {
+pub(super) fn live_permission(ctx: &ToolContext) -> PermissionTier {
     ctx.state
         .snapshot()
         .map(|data| PermissionTier::parse(&data.config.assistant_permission))
@@ -1022,6 +1024,7 @@ fn refuse_call(
     reason: &str,
 ) {
     traces.push(ToolTraceItem {
+        child: None,
         id: id.clone(),
         name: name.clone(),
         arguments,
@@ -1055,6 +1058,7 @@ async fn execute_call(
         Ok(value) => {
             let output_json = bounded_output(value, budget);
             traces.push(ToolTraceItem {
+                child: None,
                 id: id.clone(),
                 name: name.clone(),
                 arguments,
@@ -1077,6 +1081,7 @@ async fn execute_call(
             };
             let msg = error.message().to_owned();
             traces.push(ToolTraceItem {
+                child: None,
                 id: id.clone(),
                 name: name.clone(),
                 arguments,
@@ -1299,15 +1304,25 @@ pub(super) async fn run_in_session(
         round = 0;
     }
 
-    let specs = if !super::controls::supports_tools(&snapshot.profile) {Vec::new()} else {tools::catalog_for_assistant(if wake {
-        PermissionTier::ReadOnly
-    } else {
-        permission
-    })};
-
+    let supports_tools = super::controls::supports_tools(&snapshot.profile);
+    let interactive = !wake && !session.session_id.is_empty() && ctx.mcp_session.is_none();
     let mut recovery = None;
     loop {
         snapshot.check(&ctx.state)?;
+        session.permission = session.permission.min(live_permission(ctx));
+        let mut specs = if supports_tools {
+            tools::catalog_for_assistant(if wake { PermissionTier::ReadOnly } else { session.permission })
+        } else {
+            Vec::new()
+        };
+        // The built-in catalog is shared with MCP. Only the interactive
+        // root adds this entry, and dispatch requires this exact offer.
+        if interactive && supports_tools && !summary_only && recovery.is_none()
+            && round < MAX_TOOL_ROUNDS && calls_used < MAX_TURN_CALLS
+            && super::child_budget::enabled(&snapshot.profile)
+        {
+            specs.push(super::delegation::spec());
+        }
         let template = chat_payload(&snapshot.profile, &[], &specs, session.upstream.as_deref(), &patch, summary_only);
         let phase = match recovery.take() {
             Some(previous_template) => Phase::Recover { previous_template },
@@ -1415,12 +1430,6 @@ pub(super) async fn run_in_session(
         for (index, call) in turn.tool_calls.into_iter().enumerate() {
             let spec = catalog.iter().find(|item| item.name == call.name);
             let tier = spec.map(|item| item.tier).unwrap_or_else(||tool_tier(&call.name));
-            if spec.is_none() && tier == ToolTier::Controlled {
-                refuse_call(&mut traces, &mut completed_results, call.id, call.name, call.arguments, tier,
-                    "blocked", if wake {WAKE_BLOCKED} else {READ_ONLY_BLOCKED});
-                calls_used += 1;
-                continue;
-            }
             let limit = if index >= MAX_RESPONSE_CALLS {
                 Some(RESPONSE_CALL_LIMIT)
             } else if calls_used >= MAX_TURN_CALLS {
@@ -1430,6 +1439,24 @@ pub(super) async fn run_in_session(
             } else {
                 None
             };
+            if call.name == "delegate_task" {
+                let (trace, result) = if limit.is_none() && spec.is_some() {
+                    session.calls = calls_used + 1;
+                    let remaining = MAX_TURN_CALLS - session.calls;
+                    let outcome = super::delegation::run(ctx, session, &call, remaining).await;
+                    if session.signal.stopped() { return Err("assistant.invalidSession".into()); }
+                    snapshot.check(&ctx.state)?;
+                    calls_used = session.calls;
+                    ran_tool = true;
+                    outcome
+                } else {
+                    calls_used += usize::from(limit.is_none());
+                    super::delegation::denied(&call)
+                };
+                traces.push(trace);
+                completed_results.push(result);
+                continue;
+            }
             if let Some(reason) = limit {
                 refuse_call(
                     &mut traces,
@@ -1446,9 +1473,19 @@ pub(super) async fn run_in_session(
 
             calls_used += 1;
 
+            if spec.is_none() {
+                let reason = if tier != ToolTier::Controlled {
+                    "Tool not offered for this request."
+                } else if wake { WAKE_BLOCKED } else { READ_ONLY_BLOCKED };
+                refuse_call(&mut traces, &mut completed_results, call.id, call.name, call.arguments,
+                    tier, "blocked", reason);
+                continue;
+            }
+
             let args_error = call.args_error.or_else(|| spec.and_then(|item| item.argument_error(&call.arguments)));
             if let Some(parse_err) = args_error {
                 traces.push(ToolTraceItem {
+                    child: None,
                     id: call.id.clone(),
                     name: call.name.clone(),
                     arguments: call.arguments.clone(),
@@ -1471,7 +1508,7 @@ pub(super) async fn run_in_session(
             session.permission = session.permission.min(live_permission(ctx));
             let live = session.permission;
             if tier == ToolTier::Controlled {
-                if wake {
+                if wake || live == PermissionTier::ReadOnly {
                     refuse_call(
                         &mut traces,
                         &mut completed_results,
@@ -1480,7 +1517,7 @@ pub(super) async fn run_in_session(
                         call.arguments,
                         tier,
                         "blocked",
-                        WAKE_BLOCKED,
+                        if wake { WAKE_BLOCKED } else { READ_ONLY_BLOCKED },
                     );
                     continue;
                 }
