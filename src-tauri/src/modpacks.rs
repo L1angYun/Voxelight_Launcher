@@ -666,7 +666,7 @@ async fn fetch_whole(
     if response.content_length().is_some_and(|n| n != size) {
         return Err("整合包文件声明大小不一致".into());
     }
-    let mut part = crate::download_io::DownloadPart::create(safe_join(
+    let mut part = crate::download_io::DownloadPart::create_locked(safe_join(
         cache_root,
         &format!(".pack-download-{}.part", uuid::Uuid::new_v4()),
     )?)
@@ -2057,7 +2057,29 @@ fn import_folder_name(
     Ok(name)
 }
 
+/// Older launchers did not lock one-shot files. Give them the same grace
+/// period as legacy stages, and leave all resumable parts and cache hits alone.
+fn sweep_one_shot_downloads(state: &LauncherState) {
+    let Ok(cache) = checked_absolute(&state.data_dir.join("pack-cache")) else { return };
+    let Ok(entries) = fs::read_dir(cache) else { return };
+    for entry in entries.flatten() {
+        let owned = entry.file_name().to_str()
+            .and_then(|name| name.strip_suffix(".part"))
+            .and_then(|stem| instances::stage_token(stem, ".pack-download-")).is_some();
+        let path = entry.path();
+        if !owned || !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && !crate::resources::linked(&meta))
+        {
+            continue;
+        }
+        let Ok(file) = fs::OpenOptions::new().write(true).open(&path) else { continue };
+        if file.try_lock().is_ok() && instances::old_stage(&path) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
+    sweep_one_shot_downloads(state);
     crate::server_manager::import::sweep_import_stages(state);
     let Ok(data) = state.snapshot() else { return };
     let mut swept = std::collections::HashSet::new();
@@ -6137,6 +6159,36 @@ mod tests {
             import_folder_name(&state, &config, &root, "Pack", "1.21.1").unwrap(),
             "Pack-3"
         );
+    }
+
+    #[test]
+    fn c36_startup_sweeps_only_abandoned_one_shot_pack_files() {
+        let holder = instances::StagingDirectory::create(test_root()).unwrap();
+        let state = import_fixture(holder.path());
+        let cache = state.data_dir.join("pack-cache");
+        fs::create_dir_all(&cache).unwrap();
+        let part = || cache.join(format!(".pack-download-{}.part", uuid::Uuid::new_v4()));
+        let abandoned = part();
+        let active = part();
+        let unrelated = cache.join(".pack-download-not-a-uuid.part");
+        let verified = cache.join("pack.bin");
+        for path in [&abandoned, &active, &unrelated, &verified] {
+            fs::write(path, b"pack").unwrap();
+            instances::make_directory_old(path);
+        }
+        let downloading = part();
+        let writer = crate::download_io::DownloadPart::create_locked(downloading.clone()).unwrap();
+        instances::make_directory_old(&downloading);
+        let lock = fs::OpenOptions::new().write(true).open(&active).unwrap();
+        lock.lock().unwrap();
+        cleanup_stale_pack_staging(&state);
+        assert!(!abandoned.exists());
+        assert!(active.exists() && unrelated.exists() && verified.exists());
+        drop(lock);
+        cleanup_stale_pack_staging(&state);
+        assert!(downloading.exists());
+        drop(writer);
+        assert!(!active.exists());
     }
 
     #[test]
