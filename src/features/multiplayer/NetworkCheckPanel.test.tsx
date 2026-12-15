@@ -276,6 +276,30 @@ describe("NetworkCheckPanel", () => {
     expect(container.querySelector(".vx-network-addresses")).toBeNull();
   });
 
+  it("fills the direct-connect port from the port the managed server starts on", async () => {
+    const managed = {
+      id: "imported-forge", name: "Forge", versionId: "1.20.1", createdAt: "2026-01-01T00:00:00Z",
+      directory: "C:\\SyntheticFixture\\server",
+      settings: { port: 25565, maxPlayers: 20, onlineMode: true, whitelist: false, motd: "", difficulty: "normal",
+        gamemode: "survival", viewDistance: 10, maxMemoryMb: 2048, bindAddress: "" },
+      eulaAccepted: true, eulaUrl: "https://aka.ms/MinecraftEULA", installed: true, status: "stopped", pid: null,
+      exitCode: null, error: null, javaMajor: 17, source: "imported", software: "Forge", jar: null,
+      argsFile: "libraries/net/minecraftforge/forge/1.20.1-47.2.0/win_args.txt", launchPort: 25574, portOverridden: true,
+    };
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_servers") return [];
+      if (name === "list_managed_servers") return [managed];
+      if (name === "read_managed_server_logs") return [];
+      if (name === "check_network_environment") return mockReport;
+      return null;
+    });
+    await renderPage();
+    await act(async () => findButton("Network check").click());
+    await act(async () => findButton("Run network check").click());
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Direct-connect port"]')?.value).toBe("25574");
+    expect(container.textContent).toContain("198.51.100.42:25574");
+  });
+
   it("reports differing addresses through a tunnel and leaves a single answer unmeasured", async () => {
     const mirror = () => container.querySelectorAll(".vx-network-reach li")[1]?.textContent ?? "";
     mockReport = {

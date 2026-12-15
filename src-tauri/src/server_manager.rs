@@ -134,6 +134,11 @@ pub struct ManagedServerInfo {
     pub software: Option<String>,
     pub jar: Option<String>,
     pub args_file: Option<String>,
+    /// The port players connect to: the one a running server was started on,
+    /// otherwise the imported arguments file's `--port`, otherwise server-port.
+    pub launch_port: u16,
+    /// The imported arguments file sets the port, so server-port has no effect.
+    pub port_overridden: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1122,10 +1127,12 @@ fn server_info(
     };
     let process = registry.process(&definition.id)?;
     let mut previous_pid = None;
+    let mut previous_port = None;
     if process.is_none() {
         match live_record(state, &definition.id, false) {
             Ok(Some(record)) => {
                 previous_pid = Some(record.pid);
+                previous_port = Some(record.port);
                 error = Some(format!("{SERVER_STILL_RUNNING}{}", record.pid));
             }
             Ok(None) => {}
@@ -1157,6 +1164,17 @@ fn server_info(
                 "stopped".into()
             }
         });
+    // Read only: a launch, not this, reports an unusable arguments file.
+    let args_port = match (definition.source, definition.args_file.as_deref()) {
+        (ServerSource::Imported, Some(rel)) => import::load_and_validate_args_file(&dir, rel).ok().and_then(|(_, port)| port),
+        _ => None,
+    };
+    let running_port = process
+        .as_ref()
+        .filter(|entry| entry.alive.load(Ordering::SeqCst))
+        .map(|entry| entry.binding.port())
+        .or(previous_port);
+    let launch_port = running_port.or(args_port).unwrap_or(settings.port);
     Ok(ManagedServerInfo {
         id: definition.id.clone(),
         name: definition.name,
@@ -1181,6 +1199,8 @@ fn server_info(
         software: definition.software,
         jar: definition.jar,
         args_file: definition.args_file,
+        launch_port,
+        port_overridden: args_port.is_some(),
     })
 }
 async fn install_jar(
@@ -2041,6 +2061,41 @@ mod tests {
         assert_eq!(settings.max_players, 12);
         assert_eq!(settings.max_memory_mb, 4096, "the heap size is not a server property");
         assert_eq!(server_binding(&settings, settings.port).port(), 25565);
+    }
+
+    #[test]
+    fn imported_args_port_is_the_launch_port_for_connections() {
+        let root = fixture_directory();
+        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let registry = ServerRegistry::default();
+        let mut value = definition();
+        let rel = "libraries/net/neoforged/neoforge/21.1.77/win_args.txt";
+        value.source = ServerSource::Imported;
+        value.args_file = Some(rel.into());
+        let dir = server_directory(&state, &value.id).unwrap();
+        fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        save_definition(&dir, &value).unwrap();
+        atomic_write(&dir, "server.properties", b"server-port=25565\n").unwrap();
+        let shown = |registry: &ServerRegistry| {
+            let info = server_info(&state, registry, value.clone()).unwrap();
+            assert_eq!(info.settings.port, 25565, "the property stays as written");
+            let json = serde_json::to_value(&info).unwrap();
+            (json["launchPort"].as_u64(), json["portOverridden"].as_bool())
+        };
+        fs::write(dir.join(rel), "cpw.mods.bootstraplauncher.BootstrapLauncher\n--port 25574\n").unwrap();
+        assert_eq!(shown(&registry), (Some(25574), Some(true)));
+        fs::write(dir.join(rel), "cpw.mods.bootstraplauncher.BootstrapLauncher\n").unwrap();
+        assert_eq!(shown(&registry), (Some(25565), Some(false)));
+        // A running server reports the port it was started with.
+        registry.fixture_alive(&value.id);
+        {
+            let mut processes = registry.processes.lock().unwrap();
+            let entry = Arc::get_mut(processes.get_mut(&value.id).unwrap()).unwrap();
+            entry.binding = SocketAddr::from(([0, 0, 0, 0], 25580));
+        }
+        assert_eq!(shown(&registry).0, Some(25580));
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

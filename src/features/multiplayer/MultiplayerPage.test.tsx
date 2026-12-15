@@ -1394,6 +1394,27 @@ describe("multiplayer", () => {
     );
   });
 
+  it("shows the port an imported arguments file starts on and keeps the overridden property out of reach", async () => {
+    const overridden: ManagedServer = {
+      ...managedFixture(),
+      id: "imported-forge",
+      source: "imported",
+      software: "Forge",
+      jar: null,
+      argsFile: "libraries/net/minecraftforge/forge/1.20.1-47.2.0/win_args.txt",
+      launchPort: 25574,
+      portOverridden: true,
+    };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [overridden] : normal(name, args));
+    await render();
+    await click("Managed servers");
+    expect(container.querySelector(".vx-managed-rail__address")?.textContent).toBe("0.0.0.0:25574");
+    const port = container.querySelector<HTMLInputElement>('input[aria-label="Port"]')!;
+    expect(port.value).toBe("25574");
+    expect(port.disabled).toBe(true);
+  });
+
   it("names an imported server of unknown software as imported", async () => {
     const unknown: ManagedServer = { ...managedFixture(), id: "imported-server", source: "imported", software: null, jar: "custom.jar" };
     const normal = commandMock.getMockImplementation()!;

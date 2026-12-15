@@ -104,6 +104,10 @@ export interface ManagedServer {
   software: string | null;
   jar: string | null;
   argsFile?: string | null;
+  /** The port players connect to; an imported arguments file's `--port` wins over settings.port. */
+  launchPort?: number;
+  /** The imported arguments file sets the port, so settings.port has no effect. */
+  portOverridden?: boolean;
 }
 
 export type ServerImportKind = "jar" | "folder";

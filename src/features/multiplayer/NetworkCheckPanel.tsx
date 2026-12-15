@@ -21,7 +21,7 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
   const { t, i18n } = useTranslation();
   const { notify } = useToast();
   const { networkReport: report, networkBusy, runNetworkCheck, currentManaged } = model;
-  const managedPort = currentManaged?.settings.port;
+  const managedPort = currentManaged ? currentManaged.launchPort ?? currentManaged.settings.port : undefined;
   const [portInput, setPortInput] = useState(() => String(managedPort ?? 25565));
   const [copiedTarget, setCopiedTarget] = useState<string>("");
   const needsNatHelp = Boolean(
