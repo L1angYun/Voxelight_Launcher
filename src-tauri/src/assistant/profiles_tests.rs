@@ -59,8 +59,12 @@ struct Fixture {
 
 impl Fixture {
     fn new(base: &str) -> Self {
-        let root =
-            StagingDirectory::create(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/assistant-tests").join(Uuid::new_v4().to_string())).unwrap();
+        let root = StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/assistant-tests")
+                .join(Uuid::new_v4().to_string()),
+        )
+        .unwrap();
         let mut data = Persisted::default();
         data.config.assistant_base_url = base.into();
         data.config.assistant_model = "glm-5.2".into();
@@ -624,4 +628,81 @@ fn a_legacy_destination_with_a_blank_model_remains_unconfigured() {
     assert_eq!(p.route.preset_id(), Some("anthropic"));
     assert_eq!(p.model, "");
     assert!(!f.store().describe(migrated).unwrap().statuses[0].ready);
+}
+
+#[test]
+fn interrupted_staging_never_reactivates_a_superseded_credential() {
+    for case in [
+        "cleared",
+        "bare",
+        "changed",
+        "other-origin",
+        "unreadable",
+        "local",
+        "bad-stage",
+    ] {
+        let f = Fixture::new(BASE);
+        let store = f.store();
+        let mut journal = Journal::new();
+        let initial = AssistantConfigV2::migrated(&f.state.snapshot().unwrap().config, &journal.id).unwrap();
+        store.write_key(initial.default_profile().unwrap(), KEY).unwrap();
+        journal.phase = Phase::Verified;
+        store.write_journal(&journal).unwrap();
+        let staged = f.vault.stored(&slot(&journal.id)).unwrap();
+        match case {
+            "cleared" => {}
+            "bare" => f.vault.set(&legacy_slot(), KEY).unwrap(),
+            "changed" => f
+                .vault
+                .set(
+                    &legacy_slot(),
+                    &serde_json::json!({"endpoint":ORIGIN,"key":"changed"}).to_string(),
+                )
+                .unwrap(),
+            "other-origin" => f.legacy("https://elsewhere.test"),
+            "unreadable" => {
+                f.legacy(ORIGIN);
+                f.vault.broken.lock().unwrap().insert(legacy_slot());
+            }
+            "bad-stage" => {
+                f.legacy(ORIGIN);
+                f.vault.broken.lock().unwrap().insert(slot(&journal.id));
+            }
+            "local" => {
+                f.legacy(ORIGIN);
+                f.state
+                    .update(|data| {
+                        data.config.assistant_base_url = "http://localhost:11434/v1".into();
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let source = f.vault.stored(&legacy_slot()).unwrap();
+        let before = f.vault.reads.load(Ordering::SeqCst);
+        let cfg = store.load().unwrap();
+        assert_eq!(store.load().unwrap(), cfg);
+        let p = cfg.default_profile().unwrap();
+        assert_ne!(p.id, journal.id, "{case}");
+        assert_eq!(f.vault.stored(&slot(&journal.id)).unwrap(), staged);
+        assert_eq!(f.vault.stored(&legacy_slot()).unwrap(), source);
+        if case == "local" {
+            assert_eq!(before, f.vault.reads.load(Ordering::SeqCst));
+            let remote = store
+                .edit(Change::Update {
+                    id: p.id.clone(),
+                    revision: p.revision,
+                    route: Route::from_endpoint("openai", BASE).unwrap(),
+                    model: p.model.clone(),
+                    thinking: Effort::Auto,
+                    reuse_key: false,
+                })
+                .unwrap();
+            assert_eq!(remote.statuses[0].key_state, "missing");
+        }
+        let active = store.load().unwrap().default_profile().unwrap().clone();
+        let snap = store.capture(active, None).unwrap();
+        assert!(store.authorize(&snap, None).is_err(), "{case}");
+    }
 }

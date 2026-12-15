@@ -1239,7 +1239,7 @@ describe("credentials and section guards", () => {
     expect(commandMock).toHaveBeenCalledWith("test_assistant_connection", { target: expect.objectContaining({ id: "p", revision: 7, route: { kind: "preset", presetId: "deepseek", style: "openai", plan: false, baseUrl: "https://api.deepseek.com" } }) });
     const result = () => container.querySelector('[data-settings-target="assistant-test"] [role="status"]')?.textContent ?? "";
     expect(result()).toContain("Connected");
-    expect(result()).toContain("deepseek-flash can use tools; the reply took 412 ms.");
+    expect(result()).toContain("deepseek-flash replied in 412 ms.");
 
     connectionReport = { ok: false, endpoint: "https://api.deepseek.com", model: "deepseek-flash", answeredModel: null, latencyMs: 90, listed: null, tools: false,
       failure: { kind: "balance", status: 402, message: "Insufficient Balance (request_id: 9c1e-04)" } };
@@ -1252,7 +1252,7 @@ describe("credentials and section guards", () => {
     // A result belongs to the model it was made for.
     await fill("Model", "deepseek-v4-pro");
     expect(result()).not.toContain("Out of balance");
-    expect(result()).toContain("Sends one tiny request");
+    expect(result()).toContain("Up to two requests");
   });
 
   it("names the Client ID field in the interface language", async () => {

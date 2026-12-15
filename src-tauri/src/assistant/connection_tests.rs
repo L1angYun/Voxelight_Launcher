@@ -271,6 +271,7 @@ fn connection_validation_and_changed_origin_send_nothing() {
             json!({
                 "ok": false, "endpoint": endpoint, "model": model.trim(), "answeredModel": null,
                 "latencyMs": null, "listed": null, "tools": false,
+                "reachable":false,"fieldAccepted":null,"signalObserved":false,"toolExchangeVerified":false,"baselineAccepted":null,
                 "failure": {"kind": kind, "status": null, "message": ""}
             })
         );
@@ -347,7 +348,9 @@ fn connection_checks_send_one_tool_and_report_the_answering_model() {
         ),
     ] {
         let id = if listed { "models/demo" } else { "other" };
-        let server = Provider::start(vec![Json(200, json!({"data": [{"id": id}]})), Json(200, reply)]);
+        let mut responses=vec![Json(200,json!({"data":[{"id":id}]})),Json(200,reply)];
+        if provider=="anthropic" {responses.push(Json(200,json!({"content":[{"type":"text","text":"OK"}]})));}
+        let server=Provider::start(responses);
         let (_root, ctx) = fixture("openai", 9, "readOnly");
         save_key(&ctx.state.data_dir, provider, &server.origin, KEY).unwrap();
         let base = format!("{}/v1", server.origin);
@@ -358,17 +361,23 @@ fn connection_checks_send_one_tool_and_report_the_answering_model() {
             serde_json::to_value(report).unwrap(),
             json!({
                 "ok": true, "endpoint": server.origin, "model": "demo", "answeredModel": "answered",
-                "latencyMs": elapsed, "listed": listed, "tools": true, "failure": null
+                "latencyMs": elapsed, "listed": listed, "tools": true, "failure": null,
+                "reachable":true,"fieldAccepted":null,"signalObserved":false,"toolExchangeVerified":provider=="anthropic","baselineAccepted":null
             })
         );
         server.request(get, provider);
         let body = server.request(post, provider);
+        if provider=="anthropic" {
+            let follow=server.request(post,provider);
+            assert_eq!(follow["messages"][2]["content"][0]["tool_use_id"],"check");
+            assert_eq!(follow["tools"],body["tools"]);
+        }
         server.assert_no_requests();
         assert_eq!(body["model"], "demo");
         let messages = body["messages"].as_array().unwrap();
         let users: Vec<_> = messages.iter().filter(|m| m["role"] == "user").collect();
         assert_eq!(users.len(), 1);
-        assert_eq!(users[0]["content"], "Reply with the single word OK.");
+        assert!(users[0]["content"].as_str().unwrap().contains("connection_check"));
         assert_eq!(body["tools"].as_array().unwrap().len(), 1);
         let tool = &body["tools"][0];
         let (spec, schema) = if provider == "anthropic" {
@@ -538,4 +547,81 @@ fn error_envelopes_never_publish_private_material() {
         assert!(!report.ok);
         assert!(!serde_json::to_string(&report).unwrap().contains(secret));
     }
+}
+
+#[test]
+fn signal_and_verified_exchange_are_independent() {
+    for (name,verified) in [("connection_check",true),("update_instance_notes",false)] {
+        let message=json!({"role":"assistant","content":null,"reasoning_content":"private",
+            "tool_calls":[{"id":"probe","type":"function","function":{"name":name,"arguments":"{}"}}]});
+        let server=Provider::start(vec![Json(200,json!([])),Json(200,json!({"choices":[{"message":message}]})),
+            Json(200,json!({"choices":[{"message":{"content":"OK"}}]}))]);
+        let (_root,ctx)=fixture("openai",server.port,"fullAccess");
+        let report=block_on(test_connection(&ctx.state,"openai",&server.origin,"demo")).unwrap();
+        assert!(report.reachable && report.signal_observed);
+        assert_eq!(report.tool_exchange_verified,verified);
+        assert!(report.field_accepted.is_none());
+        assert!(!serde_json::to_string(&report).unwrap().contains("private"));
+        server.keyless_request("GET /models");
+        server.keyless_request("POST /chat/completions");
+        if verified {
+            let follow=server.request("POST /chat/completions","openai");
+            assert_eq!(follow["messages"][2],message);
+            assert_eq!(follow["messages"][3]["tool_call_id"],"probe");
+        }
+        server.assert_no_requests();
+    }
+}
+
+#[test]
+fn only_an_explicit_initial_rejection_spends_a_baseline_request() {
+    use crate::assistant::{controls,profiles::Effort};
+    for (status,reason,retry) in [
+        (400,"Unsupported parameter: reasoning_effort",true),
+        (422,"Invalid reasoning_effort: high",true),
+        (400,"Bad request",false),
+        (400,"Missing required reasoning_content in messages",false),
+        (422,"Context length exceeded",false),
+        (401,"Invalid reasoning_effort: high",false),
+        (403,"Invalid reasoning_effort: high",false),
+        (429,"Invalid reasoning_effort: high",false),
+        (500,"Invalid reasoning_effort: high",false),
+    ] {
+        let server=Provider::start(vec![
+            Json(200,json!([])),
+            Json(status,json!({"error":{"message":reason}})),
+            Json(200,json!({"choices":[{"message":{"content":"OK"}}]})),
+        ]);
+        let (_root,ctx)=fixture("openai",server.port,"readOnly");
+        let mut target=profiles::default_snapshot(&ctx.state).unwrap();
+        target.profile.thinking=Effort::High;
+        // An unverified local profile cannot send a control through the real command.
+        assert!(block_on(connection::test_connection(&ctx.state,&target)).is_err());
+        server.assert_no_requests();
+        // Exercise only the transport against a synthetic server with a known patch.
+        let report=block_on(connection::probe(&ctx.state,&target,json!({"reasoning_effort":"high"}))).unwrap();
+        assert!(!report.ok && report.reachable);
+        assert_eq!(report.field_accepted,retry.then_some(false));
+        assert_eq!(report.baseline_accepted,retry.then_some(true));
+        server.keyless_request("GET /v1/models");
+        let first=server.request("POST /v1/chat/completions","openai");
+        assert_eq!(first["reasoning_effort"],"high");
+        if retry {
+            let next=server.request("POST /v1/chat/completions","openai");
+            assert!(next.get("reasoning_effort").is_none());
+        }
+        server.assert_no_requests();
+        assert_eq!(controls::was_rejected(&target),retry);
+    }
+}
+
+#[test]
+fn accepted_control_can_have_no_observable_effect() {
+    let server=Provider::start(vec![Json(200,json!([])),Json(200,json!({"choices":[{"message":{"content":"OK"}}]}))]);
+    let (_root,ctx)=fixture("openai",server.port,"readOnly");
+    let mut target=profiles::default_snapshot(&ctx.state).unwrap();
+    target.profile.thinking=profiles::Effort::High;
+    let report=block_on(connection::probe(&ctx.state,&target,json!({"reasoning_effort":"high"}))).unwrap();
+    assert_eq!(report.field_accepted,Some(true));
+    assert!(report.ok && report.reachable && !report.signal_observed && !report.tool_exchange_verified);
 }

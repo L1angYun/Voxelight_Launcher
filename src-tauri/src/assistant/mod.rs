@@ -2,6 +2,7 @@
 
 pub(crate) mod approval;
 mod connection;
+mod controls;
 pub(crate) mod profiles;
 pub(crate) mod session;
 mod replay;
@@ -77,6 +78,11 @@ pub struct AssistantModelInfo {
 #[serde(rename_all = "camelCase")]
 pub struct AssistantConnectionReport {
     pub ok: bool,
+    pub reachable: bool,
+    pub field_accepted: Option<bool>,
+    pub signal_observed: bool,
+    pub tool_exchange_verified: bool,
+    pub baseline_accepted: Option<bool>,
     pub endpoint: String,
     pub model: String,
     pub answered_model: Option<String>,
@@ -289,11 +295,13 @@ pub fn open_assistant_session(
     profile_id: String,
     revision: u64,
     continue_with_recap: Option<bool>,
+    wake: Option<bool>,
+    use_auto: Option<bool>,
 ) -> AppResult<String> {
     if continue_with_recap == Some(true) { return Err(expected("assistant.recapUnavailable")); }
     let snapshot = profiles::snapshot(&state, &profile_id, revision).map_err(expected)?;
     snapshot.check(&state).map_err(expected)?;
-    state.lumen.open(window.label(), snapshot).map_err(expected)
+    state.lumen.open_with(window.label(), snapshot, wake.unwrap_or(false), use_auto.unwrap_or(false)).map_err(expected)
 }
 
 #[tauri::command]
@@ -347,8 +355,8 @@ pub async fn retry_assistant_answer(window: tauri::WebviewWindow, request: sessi
 }
 
 #[tauri::command]
-pub async fn assistant_wake(window: tauri::WebviewWindow, prompt: String) -> AppResult<session::Reply> {
-    dispatch(window, session::Input::Wake(prompt)).await
+pub async fn assistant_wake(window: tauri::WebviewWindow, request: session::Start) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Wake(request)).await
 }
 
 #[cfg(test)]

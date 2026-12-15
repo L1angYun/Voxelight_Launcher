@@ -51,7 +51,7 @@ pub enum Input {
     Start(Start),
     Resume(Resume),
     Retry(Retry),
-    Wake(String),
+    Wake(Start),
 }
 
 #[derive(Serialize)]
@@ -142,7 +142,7 @@ impl Conversation {
             wake: matches!(input, Input::Wake(_)),
         };
         match input {
-            Input::Start(Start { prompt, .. }) | Input::Wake(prompt) => {
+            Input::Start(Start { prompt, .. }) | Input::Wake(Start { prompt, .. }) => {
                 if self.pending.is_some() {
                     return Err(HANDLE.into());
                 }
@@ -203,6 +203,10 @@ impl Conversation {
 
 struct Slot {
     owner: String,
+    wake: bool,
+    // Read-only copies share the sanitized text with the worker. No provider
+    // envelope or unpublished step can be reached by the display command.
+    published: Vec<super::replay::ReasoningRecord>,
     profile: String,
     revision: u64,
     signal: Arc<Signal>,
@@ -242,13 +246,9 @@ impl Sessions {
     pub fn reasoning(&self, owner: &str, id: &str, step: &str) -> Result<Option<String>, String> {
         self.expire(Instant::now());
         let slots = self.lock();
-        let (turn, _) = slots
-            .get(id)
-            .filter(|s| s.owner == owner)
-            .and_then(|s| s.data.as_ref())
-            .ok_or(INVALID)?;
-        let record = turn
-            .steps
+        let slot = slots.get(id).filter(|s| s.owner == owner).ok_or(INVALID)?;
+        let record = slot
+            .published
             .iter()
             .find(|r| r.step_id() == step)
             .ok_or(INVALID)?;
@@ -268,7 +268,22 @@ impl Sessions {
         Ok(())
     }
 
-    pub fn open(&self, owner: &str, snapshot: profiles::Snapshot) -> Result<String, String> {
+    #[cfg(test)]
+    fn open(&self, owner: &str, snapshot: profiles::Snapshot) -> Result<String, String> {
+        self.open_with(owner, snapshot, false, false)
+    }
+
+    pub fn open_with(
+        &self,
+        owner: &str,
+        mut snapshot: profiles::Snapshot,
+        wake: bool,
+        use_auto: bool,
+    ) -> Result<String, String> {
+        if use_auto {
+            snapshot.profile.thinking = profiles::Effort::Auto;
+            super::controls::patch(&snapshot, false)?;
+        }
         self.expire(Instant::now());
         let mut slots = self.lock();
         if slots.len() >= SLOTS {
@@ -280,6 +295,8 @@ impl Sessions {
             id.clone(),
             Slot {
                 owner: owner.into(),
+                wake,
+                published: Vec::new(),
                 profile: conversation.snapshot.profile.id.clone(),
                 revision: conversation.snapshot.profile.revision,
                 signal: conversation.signal.clone(),
@@ -296,12 +313,19 @@ impl Sessions {
             Input::Start(r) => r.session_id.clone(),
             Input::Resume(r) => r.session_id.clone(),
             Input::Retry(r) => r.session_id.clone(),
-            Input::Wake(prompt) => {
-                if prompt.chars().count() > llm::MAX_MESSAGE_CHARS {
-                    return Err(LIMIT.into());
-                }
-                self.open(owner, profiles::default_snapshot(&ctx.state)?)?
-            }
+            Input::Wake(r) => r.session_id.clone(),
+        };
+        let default_id = if wake {
+            Some(
+                ctx.state
+                    .snapshot()?
+                    .config
+                    .assistant
+                    .ok_or(INVALID)?
+                    .default_profile_id,
+            )
+        } else {
+            None
         };
         let (mut turn, registry, request) = {
             self.expire(Instant::now());
@@ -310,6 +334,9 @@ impl Sessions {
                 .get_mut(&id)
                 .filter(|s| s.owner == owner)
                 .ok_or(INVALID)?;
+            if slot.wake != wake || default_id.is_some_and(|id| id != slot.profile) {
+                return Err(INVALID.into());
+            }
             let (turn, _) = slot.data.as_mut().ok_or(INVALID)?;
             let request = turn.prepare(input)?;
             slot.expires = turn.deadline;
@@ -345,6 +372,7 @@ impl Sessions {
             turn.history.clear();
             turn.pending = Some((token(), continuation));
         }
+        slot.published.extend_from_slice(&turn.steps[first_step..]);
         let response = Reply {
             session_id: id.clone(),
             turn_id: turn.turn_id.clone(),
@@ -359,7 +387,9 @@ impl Sessions {
             error: answer.error,
         };
         if wake {
-            slots.remove(&id);
+            // Drop the replay transcript and registry. Only the published
+            // projection survives until close, replacement or expiry.
+            slot.expires = Instant::now() + IDLE;
         } else {
             slot.expires = if turn.pending.is_some() {
                 turn.deadline

@@ -456,9 +456,9 @@
     "test": {
       "button": "Test connection",
       "running": "Testing…",
-      "hint": "Sends one tiny request to check the address, key and model.",
+      "hint": "Up to two requests to {{host}} may be billed. The second checks a tool result or retries a rejected setting on Auto.",
       "ok": "Connected",
-      "okDetail": "{{model}} can use tools; the reply took {{ms}} ms.",
+      "okDetail": "{{model}} replied in {{ms}} ms.",
       "notListed": "The model is not in the service's list, but the request worked."
     },
     "vendorGroups": {

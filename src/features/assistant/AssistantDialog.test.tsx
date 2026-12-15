@@ -320,6 +320,7 @@ describe("AssistantDialog", () => {
     const onConsumeWake = vi.fn();
     commandMock.mockImplementation(async (name) => {
       if (name === "get_assistant_status") return statusFixture();
+      if (name === "open_assistant_session") return "wake";
       if (name === "assistant_wake") {
         return {
           reply: "Crash caused by missing Fabric API dependency.",
@@ -343,14 +344,28 @@ describe("AssistantDialog", () => {
     });
     expect(document.querySelector('[data-testid="lumen-wake-banner"]')?.textContent).toContain("exit code 1");
     expect(onConsumeWake).toHaveBeenCalledTimes(1);
-    expect(commandMock).toHaveBeenCalledWith("assistant_wake", { prompt: "Diagnose the crash for Modded 1.21" });
-    expect(commandMock).not.toHaveBeenCalledWith("open_assistant_session", expect.anything());
+    expect(commandMock).toHaveBeenCalledWith("assistant_wake", { request: { sessionId: "wake", prompt: "Diagnose the crash for Modded 1.21" } });
+    expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, wake: true });
     expect(document.body.textContent).toContain("Crash caused by missing Fabric API dependency.");
+  });
+
+  it("cancels a running wake on close and never renders its late reply", async () => {
+    let finish!: (value: AssistantTurnResponse) => void;
+    commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("wake")
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve as typeof finish; }));
+    await renderDialog({ wakeRequest: { id: 3, reason: "Crash", prompt: "Diagnose it", autoSend: true } });
+    await renderDialog({ open: false });
+    expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "wake" });
+    await act(async () => finish({
+      reply: "Late diagnostic", traces: [], pendingApprovals: [], ...sessionMeta, handle: null, model: "m", provider: "openai",
+    }));
+    expect(document.body.textContent).not.toContain("Late diagnostic");
   });
 
   it("keeps a message the user had not sent when a crash wakes Lumen", async () => {
     commandMock.mockImplementation(async (name) => {
       if (name === "get_assistant_status") return statusFixture();
+      if (name === "open_assistant_session") return "wake";
       if (name === "assistant_wake") {
         return { reply: "Read the log.", traces: [], pendingApprovals: [], ...sessionMeta, handle: null, model: "m", provider: "openai" } satisfies AssistantTurnResponse;
       }

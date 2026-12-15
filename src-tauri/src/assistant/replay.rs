@@ -35,7 +35,7 @@ pub struct ReasoningView {
 #[derive(Clone)]
 pub(super) struct ReasoningRecord {
     view: ReasoningView,
-    text: Option<String>,
+    text: Option<std::sync::Arc<str>>,
     signal: bool,
 }
 
@@ -87,7 +87,11 @@ impl ReasoningRecord {
         };
         let signal =
             observed || text.is_some() || tokens.unwrap_or(0) > 0 || duration_ms.unwrap_or(0) > 0;
-        Self { view, text, signal }
+        Self {
+            view,
+            text: text.map(Into::into),
+            signal,
+        }
     }
 }
 

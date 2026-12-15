@@ -227,6 +227,14 @@ fn replay_includes_both_tool_steps_and_the_final_answer_after_a_denial() {
         store.reasoning("main", &id, step).unwrap().as_deref(),
         Some("private-one")
     );
+    // The worker takes the conversation while resuming. Previously published
+    // steps must remain readable throughout the follow-up.
+    let work = store.lock().get_mut(&id).unwrap().data.take();
+    assert_eq!(
+        store.reasoning("main", &id, step).unwrap().as_deref(),
+        Some("private-one")
+    );
+    store.lock().get_mut(&id).unwrap().data = work;
     let done = run(decision(&id, &pause.handle.unwrap(), &[], &["change"]));
     assert_eq!(done.steps.len(), 1);
     assert!(!serde_json::to_string(&done).unwrap().contains("private-"));
@@ -243,4 +251,104 @@ fn replay_includes_both_tool_steps_and_the_final_answer_after_a_denial() {
         .contains("private-"));
     store.cancel("main", &id).unwrap();
     assert!(store.reasoning("main", &id, step).is_err());
+}
+
+#[test]
+fn wake_sessions_are_cancellable_isolated_and_publish_one_read_only_turn() {
+    let mut body = openai_text("diagnosis");
+    body["choices"][0]["message"]["reasoning"] = json!("detail");
+    let mock = MockProvider::openai(vec![body]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let wake = |id: &str| {
+        Input::Wake(Start {
+            session_id: id.to_owned(),
+            prompt: "diagnose".into(),
+        })
+    };
+    let run = |input| block_on(store.run("main", &ctx, input));
+    let id = store
+        .open_with("main", snapshot.clone(), true, false)
+        .unwrap();
+    store.cancel("main", &id).unwrap();
+    assert!(run(wake(&id)).is_err());
+    let id = store
+        .open_with("main", snapshot.clone(), true, false)
+        .unwrap();
+    let chat = store.open("main", snapshot).unwrap();
+    assert!(run(wake(&chat)).is_err());
+    assert!(run(begin(&id)).is_err());
+    let response = run(wake(&id)).unwrap();
+    let step = serde_json::to_value(response).unwrap()["steps"][0]["stepId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        store.reasoning("main", &id, &step).unwrap().as_deref(),
+        Some("detail")
+    );
+    assert!(run(wake(&id)).is_err());
+    assert!(run(begin(&id)).is_err());
+    assert_eq!(mock.requests().len(), 1);
+    assert!(!mock.requests()[0]["tools"]
+        .to_string()
+        .contains("update_instance_notes"));
+    store.cancel("main", &id).unwrap();
+    assert!(store.reasoning("main", &id, &step).is_err());
+}
+
+#[test]
+fn a_fresh_session_can_use_auto_without_changing_the_saved_setting() {
+    let (_root, ctx) = fixture("openai", 9, "fullAccess");
+    let store = Sessions::default();
+    let mut snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    snapshot.profile.thinking = profiles::Effort::High;
+    let id = store
+        .open_with("main", snapshot.clone(), false, true)
+        .unwrap();
+    assert_eq!(
+        store.lock()[&id]
+            .data
+            .as_ref()
+            .unwrap()
+            .0
+            .snapshot
+            .profile
+            .thinking,
+        profiles::Effort::Auto
+    );
+    assert_eq!(snapshot.profile.thinking, profiles::Effort::High);
+}
+
+#[test]
+fn an_exchange_without_room_for_results_stops_before_a_write() {
+    let action = openai_calls(&[(
+        "write",
+        "update_instance_notes",
+        json!({"instanceId":"inst-1","notes":"bad"}),
+    )]);
+    let mock = MockProvider::openai(vec![action, json!({})]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let store = Sessions::default();
+    let id = store
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    store
+        .lock()
+        .get_mut(&id)
+        .unwrap()
+        .data
+        .as_mut()
+        .unwrap()
+        .0
+        .history = (0..118)
+        .map(|i| json!({"role":if i%2==0 {"user"} else {"assistant"},"content":"test"}))
+        .collect();
+    assert!(matches!(block_on(store.run("main",&ctx,begin(&id))),Err(err) if err==LIMIT));
+    assert_eq!(mock.requests().len(), 1);
+    assert_eq!(
+        ctx.state.snapshot().unwrap().instances[0].notes,
+        "Initial note"
+    );
 }

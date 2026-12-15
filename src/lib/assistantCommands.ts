@@ -14,7 +14,12 @@
  * decisions for the pending cards. retryAssistantAnswer takes the handle
  * returned with a failed answer. Each handle is single-use. Discard the ID
  * with cancelAssistantSession on clear, close or a profile change.
- * assistantWake runs a separate read-only turn on the default profile.
+ * For a separate read-only turn on the default profile, open with
+ * { wake: true }, pass its ID to assistantWake and cancel on replacement.
+ * An explicit retry with { useAuto: true } opens a fresh conversation and
+ * leaves the saved effort unchanged. Never retry a tool or approval this way.
+ * testProfileConnection returns reachability, field acceptance, observed
+ * signal and inert tool verification separately. Auto has null acceptance.
  */
 import { command } from "./launcher";
 import type {
@@ -58,16 +63,19 @@ export const listProfileModels = (p: ProfileTarget) =>
 export const testProfileConnection = (p: ProfileTarget) =>
   command<AssistantConnectionReport>("test_assistant_connection", { target: draft(p) });
 
-export const openAssistantSession = ({ id, revision }: ProfileRef) =>
-  command<string>("open_assistant_session", { profileId: id, revision });
+export const openAssistantSession = (
+  { id, revision }: ProfileRef, options: { wake?: boolean; useAuto?: boolean } = {},
+) => command<string>("open_assistant_session", {
+  profileId: id, revision, ...(options.wake && { wake: true }), ...(options.useAuto && { useAuto: true }),
+});
 export const assistantChat = ({ sessionId, prompt }: AssistantTurnRequest) =>
   command<AssistantTurnResponse>("assistant_chat", { request: { sessionId, prompt } });
 export const resumeAssistantTurn = ({ sessionId, handle, approved, denied }: AssistantTurnResume) =>
   command<AssistantTurnResponse>("resume_assistant_turn", { request: { sessionId, handle, approved, denied } });
 export const retryAssistantAnswer = ({ sessionId, handle }: AssistantAnswerRetry) =>
   command<AssistantTurnResponse>("retry_assistant_answer", { request: { sessionId, handle } });
-export const assistantWake = (prompt: string) =>
-  command<AssistantTurnResponse>("assistant_wake", { prompt });
+export const assistantWake = ({ sessionId, prompt }: AssistantTurnRequest) =>
+  command<AssistantTurnResponse>("assistant_wake", { request: { sessionId, prompt } });
 export const cancelAssistantSession = (sessionId: string) =>
   command<void>("cancel_assistant_session", { sessionId });
 

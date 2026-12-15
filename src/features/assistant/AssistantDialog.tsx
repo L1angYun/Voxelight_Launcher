@@ -172,10 +172,14 @@ export function AssistantDialog({
   const serviceRef = useRef(service);
   const generationRef = useRef(0);
   const sessionIdRef = useRef<string | null>(null);
+  const wakeIdRef = useRef<string | null>(null);
 
   const invalidateSession = useCallback(() => {
     generationRef.current += 1;
     inFlightRef.current = false;
+    const wake = wakeIdRef.current;
+    wakeIdRef.current = null;
+    if (wake) void cancelAssistantSession(wake).catch(() => {});
     const previous = sessionIdRef.current;
     sessionIdRef.current = null;
     if (previous) void cancelAssistantSession(previous).catch(() => {});
@@ -195,7 +199,9 @@ export function AssistantDialog({
       approvalTimer.current = undefined;
     }
     invalidateSession();
-    const history = entriesRef.current;
+    const history = entriesRef.current.map((entry) =>
+      entry.role === "assistant" ? { ...entry, steps: undefined, sessionId: undefined } : entry,
+    );
     if (clear) entriesRef.current = [];
     else if (history.length && history.at(-1)?.role !== "boundary") {
       entriesRef.current = [...history, { id: `boundary-${generationRef.current}`, role: "boundary" }];
@@ -364,7 +370,7 @@ export function AssistantDialog({
     const failure = response.error ? normalizeError(response.error) : null;
     // An answer without its end is still an answer, so it gets a note and no Retry.
     const cutOff = assistantText && failure ? failure : undefined;
-    if (assistantText || response.traces.length > 0) {
+    if (assistantText || response.traces.length > 0 || response.steps?.length) {
       setEntries((current) => [
         ...current,
         {
@@ -401,7 +407,19 @@ export function AssistantDialog({
     try {
       let response: AssistantTurnResponse;
       if (action.kind === "wake") {
-        response = await assistantWake(action.prompt);
+        const previous = wakeIdRef.current;
+        if (previous) {
+          void cancelAssistantSession(previous).catch(() => {});
+          setEntries((items) => items.map((entry) => entry.role === "assistant" && entry.sessionId === previous
+            ? { ...entry, steps: undefined, sessionId: undefined } : entry));
+        }
+        const sessionId = await openAssistantSession({ id: status.profileId, revision: status.revision }, { wake: true });
+        if (!mountedRef.current || generation !== generationRef.current) {
+          void cancelAssistantSession(sessionId).catch(() => {});
+          return;
+        }
+        wakeIdRef.current = sessionId;
+        response = await assistantWake({ sessionId, prompt: action.prompt });
       } else if (action.kind === "resume") {
         // Consume the handle locally even if the command fails in transit.
         setApprovalHandle(null);
@@ -704,7 +722,8 @@ export function AssistantDialog({
                 ) : null}
               </div>
             ) : (
-              entries.map((entry) => entry.role === "boundary" ? (
+              entries.map((entry) => entry.role === "assistant" && !entry.content && !entry.traces?.length ? null
+                : entry.role === "boundary" ? (
                 <p key={entry.id} role="status">{t("shell:assistant.newSession")}</p>
               ) : (
                 <article

@@ -91,7 +91,7 @@ export interface AssistantModelList {
 export type AssistantFailureKind =
   | "address" | "modelMissing" | "keyMissing" | "keyUnconfirmed"
   | "unauthorized" | "forbidden" | "balance" | "rateLimited" | "model" | "tools"
-  | "server" | "badRequest" | "timeout" | "network" | "invalidResponse";
+  | "unsupportedEffort" | "server" | "badRequest" | "timeout" | "network" | "invalidResponse";
 
 export interface AssistantFailure {
   kind: AssistantFailureKind | string;
@@ -101,6 +101,13 @@ export interface AssistantFailure {
 }
 
 export interface AssistantConnectionReport {
+  reachable: boolean;
+  /** Null for Auto or when the response does not establish acceptance. */
+  fieldAccepted: boolean | null;
+  signalObserved: boolean;
+  toolExchangeVerified: boolean;
+  /** Only the probe may retry a rejected field once without that field. */
+  baselineAccepted: boolean | null;
   ok: boolean;
   /** The origin that was contacted; empty when the address is invalid. */
   endpoint: string;

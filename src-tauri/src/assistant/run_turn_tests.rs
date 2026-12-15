@@ -495,7 +495,7 @@ fn empty_final_replies_are_retryable_even_on_a_summary_retry() {
     assert_eq!(response.traces.len(), 1);
     assert_eq!(response.error.unwrap().code, "assistant.emptyReply");
     let retry = block_on(run_turn(&ctx, continue_turn(response.continuation.unwrap(), &[], &[]))).unwrap();
-    assert_eq!(retry.error.unwrap().code, "assistant.emptyReply");
+    assert_eq!(retry.error.unwrap().code, "assistant.invalidReplay");
     assert!(retry.traces.is_empty());
     let done = block_on(run_turn(&ctx, continue_turn(retry.continuation.unwrap(), &[], &[]))).unwrap();
     assert_eq!(done.reply, "Done.");
@@ -565,11 +565,13 @@ fn provider_failure_preserves_completed_actions_and_retry_only_sends_the_follow_
         let id = cid("committed");
         let call = [(id, "update_instance_notes", json!({ "instanceId": "inst-1", "notes": "Saved" }))];
         let mock = if provider == "openai" {
-            MockProvider::openai(vec![openai_calls(&call), json!({}), openai_text("Summary.")])
+            let mut repeated = openai_calls(&call);
+            repeated["choices"][0]["message"]["content"] = json!("Invalid answer.");
+            MockProvider::openai(vec![openai_calls(&call), json!({}), repeated, openai_text("Summary.")])
         } else {
             let mut repeated = anthropic_calls(&call);
-            repeated["content"].as_array_mut().unwrap().push(json!({ "type": "text", "text": "Summary." }));
-            MockProvider::anthropic(vec![anthropic_calls(&call), json!({}), repeated])
+            repeated["content"].as_array_mut().unwrap().push(json!({ "type": "text", "text": "Invalid answer." }));
+            MockProvider::anthropic(vec![anthropic_calls(&call), json!({}), repeated, anthropic_text("Summary.")])
         };
         let (_root, ctx) = fixture(provider, mock.port, permission);
         let first = block_on(run_turn(&ctx, user_turn("Save"))).unwrap();
@@ -601,15 +603,23 @@ fn provider_failure_preserves_completed_actions_and_retry_only_sends_the_follow_
             "messages": [], "approvedCallIds": [], "deniedCallIds": [],
             "pendingContinuation": wire["continuation"]
         })).unwrap();
+        // An unsolicited call invalidates the entire answer, even when it
+        // also includes text. Another retry must still have the exact prefix.
+        let refused = block_on(run_turn(&ctx, retry)).unwrap();
+        assert_eq!(refused.error.unwrap().code, "assistant.invalidReplay");
+        assert!(refused.reply.is_empty() && refused.traces.is_empty() && refused.pending_approvals.is_empty());
+        let retry = continue_turn(refused.continuation.unwrap(), &[], &[]);
         let response = block_on(run_turn(&ctx, retry)).unwrap();
         assert_eq!(response.reply, "Summary.");
         assert!(response.traces.is_empty());
         assert!(response.error.is_none());
         assert_eq!(notes(&ctx), "Later edit");
         let requests = mock.requests();
-        assert_eq!(requests.len(), 3);
-        assert_eq!(requests[2]["messages"], requests[1]["messages"]);
-        assert!(requests[2].get("tools").is_none());
+        assert_eq!(requests.len(), 4);
+        for request in &requests[2..] {
+            assert_eq!(request["messages"], requests[1]["messages"]);
+            assert!(request.get("tools").is_none());
+        }
     }
 }
 
@@ -1352,6 +1362,49 @@ fn the_turn_deadline_covers_approvals_and_pending_provider_requests() {
         let error = before_deadline(deadline, std::future::pending::<()>()).await.unwrap_err();
         assert_eq!(crate::errors::expected(error).params["kind"], "timeout");
     });
+}
+
+#[test]
+fn an_unsolicited_call_cannot_be_accepted_with_tools_unavailable() {
+    let mut reply = openai_calls(&[("unexpected", "list_instances", json!({}))]);
+    reply["choices"][0]["message"]["content"] = json!("Invalid answer.");
+    let mock = MockProvider::openai(vec![reply]);
+    let (_root, ctx) = fixture("openai", mock.port, "readOnly");
+    let snapshot = crate::assistant::profiles::default_snapshot(&ctx.state).unwrap();
+    let url = resolve_endpoint_url("openai", snapshot.profile.route.base_url()).unwrap();
+    block_on(async {
+        let client = build_http_client(&ctx.state.data_dir, &ctx.state.snapshot().unwrap().config).unwrap();
+        let result = send_provider_request(
+            &client, &snapshot, &url, None, &[json!({"role":"user","content":"Look"})],
+            &[], None, &json!({}), true, false,
+        ).await;
+        assert_eq!(result.err().as_deref(), Some("assistant.invalidReplay"));
+    });
+    assert!(mock.requests()[0].get("tools").is_none());
+}
+
+#[test]
+fn at_the_round_cap_only_a_call_free_answer_enters_history() {
+    let mut responses: Vec<_> = (0..MAX_TOOL_ROUNDS)
+        .map(|index| openai_calls(&[(cid(&format!("read-{index}")), "list_instances", json!({}))]))
+        .collect();
+    let mut extra = openai_calls(&[("extra", "list_instances", json!({}))]);
+    extra["choices"][0]["message"]["content"] = json!("Not a final answer.");
+    responses.extend([extra, openai_text("Final answer.")]);
+    let mock = MockProvider::openai(responses);
+    let (_root, ctx) = fixture("openai", mock.port, "readOnly");
+    let snapshot = crate::assistant::profiles::default_snapshot(&ctx.state).unwrap();
+    let mut session = crate::assistant::session::Conversation::new(snapshot);
+    let registry = approval::ApprovalRegistry::default();
+    let response = block_on(run_in_session(&ctx, user_turn("Loop"), &mut session, &registry)).unwrap();
+    assert_eq!(response.reply, "Final answer.");
+    assert_eq!(response.traces.len(), MAX_TOOL_ROUNDS);
+    assert_eq!(session.history.last().unwrap()["content"], "Final answer.");
+    assert_eq!(session.history.len(), 2 + 2 * MAX_TOOL_ROUNDS);
+    let requests = mock.requests();
+    assert_eq!(requests.len(), MAX_TOOL_ROUNDS + 2);
+    assert_eq!(requests[MAX_TOOL_ROUNDS + 1]["messages"], requests[MAX_TOOL_ROUNDS]["messages"]);
+    assert!(requests.last().unwrap().get("tools").is_none());
 }
 
 #[test]

@@ -456,9 +456,9 @@
     "test": {
       "button": "Probar conexión",
       "running": "Probando…",
-      "hint": "Envía una petición mínima para comprobar la dirección, la clave y el modelo.",
+      "hint": "Se pueden cobrar hasta dos solicitudes a {{host}}. La segunda comprueba un resultado o reintenta en modo automático si se rechazó el ajuste.",
       "ok": "Conexión correcta",
-      "okDetail": "{{model}} puede usar herramientas; respondió en {{ms}} ms.",
+      "okDetail": "{{model}} respondió en {{ms}} ms.",
       "notListed": "El modelo no figura en la lista del servicio, pero la petición funcionó."
     },
     "vendorGroups": {

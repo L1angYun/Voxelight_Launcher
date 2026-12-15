@@ -531,7 +531,7 @@ pub(crate) fn tool_result_envelope(item: &CompletedToolResult) -> String {
     .to_string()
 }
 
-fn append_tool_results(
+pub(super) fn append_tool_results(
     provider: &str,
     provider_messages: &mut Vec<Value>,
     results: &mut [CompletedToolResult],
@@ -672,19 +672,31 @@ async fn before_deadline<T>(
 
 pub(super) fn chat_request(
     client: &reqwest::Client,
-    provider: &str,
+    profile: &super::profiles::ModelProfile,
     url: &reqwest::Url,
-    model: &str,
     provider_messages: &[Value],
     specs: &[ToolSpec],
     upstream: Option<&str>,
+    patch: &Value,
+    answer_only: bool,
 ) -> reqwest::RequestBuilder {
+    let provider=profile.route.style();
+    let model=profile.model.trim();
+    // Keep the signed Messages prefix stable when recovering only an answer.
+    let preserve=answer_only && profile.route.preset_id()==Some("anthropic");
+    let specs=if answer_only && !preserve {&[]} else {specs};
     let mut payload = if provider == "anthropic" {
         build_anthropic_payload(model, provider_messages, specs)
     } else {
         build_openai_payload(model, provider_messages, specs)
     };
 
+    if preserve && !specs.is_empty() {payload["tool_choice"]=json!({"type":"none"});}
+    // Only control keys may reach the top level. Model and tools belong to
+    // the snapshot and the loop, even if a future mapper adds a new key.
+    for field in ["thinking","enable_thinking","thinking_budget","reasoning_effort","output_config","max_tokens","max_completion_tokens"] {
+        if let Some(value)=patch.get(field) {payload[field]=value.clone();}
+    }
     if let Some(upstream)=upstream {
         payload["provider"]=json!({"only":[upstream],"allow_fallbacks":false});
     }
@@ -726,11 +738,9 @@ async fn read_provider_body(
     Ok(raw_bytes)
 }
 
-pub(super) async fn send_json(
-    mut request: reqwest::RequestBuilder,
-    provider: &str,
-    api_key: Option<&str>,
-) -> Result<(u16, Value), AssistantFailure> {
+pub(super) fn authenticate(
+    mut request:reqwest::RequestBuilder, provider:&str, api_key:Option<&str>,
+)->Result<reqwest::RequestBuilder,AssistantFailure> {
     if provider == "anthropic" {
         request = request.header("anthropic-version", ANTHROPIC_VERSION);
         if let Some(key) = api_key {
@@ -740,10 +750,29 @@ pub(super) async fn send_json(
     } else if let Some(key) = api_key {
         request = request.bearer_auth(key);
     }
+    Ok(request)
+}
+
+pub(super) async fn send_json(
+    request: reqwest::RequestBuilder,
+    provider: &str,
+    api_key: Option<&str>,
+    initial: Option<(&super::profiles::Snapshot,&Value)>,
+) -> Result<(u16, Value), AssistantFailure> {
+    let request=authenticate(request,provider,api_key)?;
     let response = request.send().await.map_err(|error| transport_failure(error, api_key))?;
     let status = response.status();
     let bytes = read_provider_body(response, api_key).await?;
     if !status.is_success() {
+        if let Some((snapshot, patch)) = initial {
+            if snapshot.profile.thinking != super::profiles::Effort::Auto && matches!(status.as_u16(),400|422) {
+                let body = serde_json::from_slice(&bytes).unwrap_or_else(|_|json!({"message":String::from_utf8_lossy(&bytes)}));
+                if super::controls::option_rejected(status.as_u16(),&body,patch) {
+                    super::controls::reject(snapshot);
+                    return Err(AssistantFailure {kind:"unsupportedEffort".into(),status:Some(status.as_u16()),message:String::new()});
+                }
+            }
+        }
         let message = provider_message(&String::from_utf8_lossy(&bytes), api_key);
         return Err(AssistantFailure::provider(Some(status.as_u16()), message));
     }
@@ -767,18 +796,23 @@ pub(super) fn parse_chat_response(provider: &str, body: &Value) -> Result<Provid
 
 async fn send_provider_request(
     client: &reqwest::Client,
-    profile: &super::profiles::ModelProfile,
+    snapshot: &super::profiles::Snapshot,
     url: &reqwest::Url,
     api_key: Option<&str>,
     provider_messages: &[Value],
     specs: &[ToolSpec],
     upstream: Option<&str>,
+    patch:&Value,
+    initial:bool,
+    answer_only:bool,
 ) -> Result<(ProviderTurn, super::replay::ReasoningRecord, Option<String>), String> {
+    let profile=&snapshot.profile;
     let provider=profile.route.style();
-    let request = chat_request(client, provider, url, profile.model.trim(), provider_messages, specs, upstream);
-    let (status, parsed) = send_json(request, provider, api_key)
-        .await
-        .map_err(|failure| failure.chat_error())?;
+    let request = chat_request(client,profile,url,provider_messages,specs,upstream,patch,answer_only);
+    let (status, parsed) = send_json(request,provider,api_key,initial.then_some((snapshot,patch)))
+        .await.map_err(|failure| if failure.kind=="unsupportedEffort" {
+            "assistant.unsupportedEffort".to_owned()
+        } else {failure.chat_error()})?;
     if (provider=="anthropic" && parsed["content"].is_null())
         || (provider=="openai" && parsed["choices"][0]["message"].is_null()) {
         return Err(AssistantFailure::provider(Some(status),"missing message".into()).chat_error());
@@ -789,7 +823,12 @@ async fn send_provider_request(
         ASSISTANT_REPLY_TRUNCATED => detail,
         _ => AssistantFailure::provider(Some(status), detail).chat_error(),
     })?;
-    if turn.text.trim().is_empty() && (turn.tool_calls.is_empty() || specs.is_empty()) {
+    // A reply that asks for a tool cannot close the turn. Reject it before
+    // changing the retained prefix, even when it also contains answer text.
+    if (answer_only || specs.is_empty()) && !turn.tool_calls.is_empty() {
+        return Err("assistant.invalidReplay".into());
+    }
+    if turn.text.trim().is_empty() && turn.tool_calls.is_empty() {
         return Err(ASSISTANT_EMPTY_REPLY.into());
     }
     let (message,record)=envelope.into_parts();
@@ -999,6 +1038,12 @@ pub(super) async fn run_in_session(
     session.permission = permission;
     let client = build_http_client(&ctx.state.data_dir, &config)?;
 
+    // Resolve before any send or tool. A pending exchange always keeps its
+    // original controls, even if a separate settings probe ran meanwhile.
+    let initial = request.pending_continuation.is_none();
+    let patch=if initial {super::controls::patch(&snapshot,false)?} else {
+        super::controls::resolve_controls(&snapshot.profile,snapshot.profile.thinking).map_err(|_|"assistant.unsupportedEffort")?
+    };
     let mut traces = Vec::new();
     let mut provider_messages;
     let mut round;
@@ -1132,28 +1177,37 @@ pub(super) async fn run_in_session(
         round = 0;
     }
 
-    let specs = tools::catalog_for_assistant(if wake {
+    let specs = if !super::controls::supports_tools(&snapshot.profile) {Vec::new()} else {tools::catalog_for_assistant(if wake {
         PermissionTier::ReadOnly
     } else {
         permission
-    });
+    })};
 
     loop {
         snapshot.check(&ctx.state)?;
         let request = send_provider_request(
             &client,
-            &snapshot.profile,
+            &snapshot,
             &url,
             api_key.as_deref(),
             &provider_messages,
-            if summary_only { &[] } else { &specs },
+            &specs,
             session.upstream.as_deref(),
+            &patch,
+            initial && round==0 && !summary_only,
+            summary_only,
         );
         let response = session.signal.until_cancelled(before_deadline(deadline, request)).await?
             .and_then(|result| result);
         snapshot.check(&ctx.state)?;
         session.calls = calls_used;
         let turn = match response {
+            Ok((turn, _, _)) if round >= MAX_TOOL_ROUNDS && !turn.tool_calls.is_empty() => {
+                // Keep the last fully resolved exchange. Ask once for an
+                // answer without opening another tool group.
+                summary_only = true;
+                continue;
+            }
             Ok((turn,record,pin)) => {
                 session.steps.push(record);
                 session.upstream=pin;
@@ -1166,7 +1220,9 @@ pub(super) async fn run_in_session(
                     reply: String::new(),
                     traces,
                     pending_approvals: Vec::new(),
-                    continuation: Some(PendingContinuation {
+                    continuation: (Instant::now() < deadline
+                        && within_continuation_limits(round, &provider_messages, &[], 0, true))
+                        .then_some(PendingContinuation {
                         provider: provider.to_owned(),
                         provider_messages,
                         completed_results: Vec::new(),
@@ -1184,16 +1240,12 @@ pub(super) async fn run_in_session(
             Err(error) => return Err(error),
         };
 
-        if !summary_only && round >= MAX_TOOL_ROUNDS && !turn.tool_calls.is_empty() && turn.text.trim().is_empty() {
-            summary_only = true;
-            continue;
-        }
-        if summary_only || turn.tool_calls.is_empty() || round >= MAX_TOOL_ROUNDS {
-            if turn.tool_calls.is_empty() {
-                provider_messages.push(turn.assistant_message);
-                if !session.fits(&provider_messages, 0) {return Err("assistant.sessionLimit".into());}
-                session.history = provider_messages;
+        if turn.tool_calls.is_empty() {
+            provider_messages.push(turn.assistant_message);
+            if !session.fits(&provider_messages, 0) {
+                return Err("assistant.sessionLimit".into());
             }
+            session.history = provider_messages;
             return Ok(AssistantTurnResponse {
                 reply: turn.text,
                 traces,
@@ -1207,7 +1259,12 @@ pub(super) async fn run_in_session(
         }
 
         provider_messages.push(turn.assistant_message);
-        if !session.fits(&provider_messages, MAX_MESSAGE_BYTES * 2) { return Err("assistant.sessionLimit".into()); }
+        // Reserve room for every matching result before admitting any effect.
+        let results = if provider == "anthropic" { 1 } else { turn.tool_calls.len() };
+        if provider_messages.len() + results > MAX_HISTORY_MESSAGES * 3
+            || !session.fits(&provider_messages, MAX_MESSAGE_BYTES * 2) {
+            return Err("assistant.sessionLimit".into());
+        }
         let mut completed_results = Vec::new();
         let mut pending_calls = Vec::new();
 

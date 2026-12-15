@@ -493,6 +493,7 @@ enum Legacy {
 enum Phase {
     Staging,
     Verified,
+    Unbound,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -657,31 +658,58 @@ impl Store<'_> {
     }
 
     fn migrate(&self, config: &Config) -> Result<AssistantConfigV2, String> {
-        let mut journal = match self.journal()? {
-            Some(entry) => entry,
-            None => {
-                let new = Journal::new();
-                self.write_journal(&new)?;
-                new
-            }
-        };
-        let result = AssistantConfigV2::migrated(config, &journal.id)?;
+        let previous = self.journal()?;
+        let fresh = previous.is_none();
+        let mut journal = previous.unwrap_or_else(Journal::new);
+        let mut result = AssistantConfigV2::migrated(config, &journal.id)?;
         let p = result.default_profile()?;
-        if !is_loopback_url(&p.route.parsed()?) {
-            if let Legacy::Bound(old) = self.legacy() {
-                if p.route.origin()? == old.endpoint {
-                    if matches!(self.read_key(&p.id), Ok(None)) {
+        let url = p.route.parsed()?;
+        let local = is_loopback_url(&url);
+        if fresh {
+            if local {
+                journal.phase = Phase::Unbound;
+            }
+            self.write_journal(&journal)?;
+        }
+        if journal.phase != Phase::Unbound {
+            // Before config commit the legacy source is still authoritative.
+            // A previous verification may predate a clear or edit in an older
+            // launcher. Local recovery cannot even inspect a staged secret.
+            let mut quarantine = local;
+            if !local {
+                let source = match self.legacy() {
+                    Legacy::Bound(old) if old.endpoint == url.origin().ascii_serialization() => Some(old),
+                    _ => None,
+                };
+                match (self.read_key(&p.id), source) {
+                    (Ok(None), None) => journal.phase = Phase::Staging,
+                    (Ok(None), Some(old)) => {
                         self.write_key(p, &old.key)?;
-                    }
-                    // Never overwrite or retire a newer or inaccessible record.
-                    if self.read_key(&p.id).is_ok_and(|record| {
-                        record.is_some_and(|key| key.route == p.route && key.key == old.key.trim())
-                    }) {
                         journal.phase = Phase::Verified;
-                        self.write_journal(&journal)?;
                     }
+                    (Ok(Some(key)), Some(old)) if key.route == p.route && key.key == old.key.trim() => {
+                        journal.phase = Phase::Verified;
+                    }
+                    _ => quarantine = true,
                 }
             }
+            if quarantine {
+                // Leave the original ciphertext untouched. Keep its ID for
+                // recovery under secrets/ and never attach it to a profile.
+                let marker = self.state.data_dir.join("secrets")
+                    .join(format!("assistant-quarantine-{}", p.id));
+                fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(marker)
+                    .and_then(|file| file.sync_all())
+                    .map_err(|_| RECOVERY)?;
+                journal = Journal::new();
+                journal.phase = Phase::Unbound;
+                result = AssistantConfigV2::migrated(config, &journal.id)?;
+            }
+            self.write_journal(&journal)?;
         }
         self.persist(&result)?;
         self.verify_disk(&result)?;
@@ -740,6 +768,7 @@ impl Store<'_> {
         for p in &config.profiles {
             let url = p.route.parsed()?;
             let origin = url.origin().ascii_serialization();
+            let mut generation = None;
             let (state, key_origin) = if is_loopback_url(&url) {
                 ("local", None)
             } else {
@@ -747,6 +776,7 @@ impl Store<'_> {
                 match self.read_key(&p.id) {
                     Ok(None) => ("missing", None),
                     Ok(Some(record)) => {
+                        generation=Some(record.generation);
                         let status = if record.origin != origin {
                             "elsewhere"
                         } else if !record.route.same_destination(&p.route)? {
@@ -759,14 +789,15 @@ impl Store<'_> {
                     Err(_) => ("unreadable", None),
                 }
             };
+            let caps=super::controls::available(p,generation.as_deref());
             statuses.push(ProfileStatus {
                 id: p.id.clone(),
                 origin,
-                ready: !p.model.trim().is_empty() && matches!(state, "bound" | "local"),
+                ready: !p.model.trim().is_empty() && matches!(state, "bound" | "local") && caps.allowed.contains(&p.thinking),
                 key_state: state.into(),
                 key_origin,
-                allowed: vec![Effort::Auto],
-                default_label: None,
+                allowed: caps.allowed,
+                default_label: Some(caps.default_label.into()),
             });
         }
         let legacy = if !any_remote {
@@ -852,9 +883,11 @@ impl Store<'_> {
             } => {
                 let p = config.checked(&id, revision)?;
                 route.validate()?;
-                if thinking != Effort::Auto {
-                    return Err(INVALID.into());
-                }
+                let mut candidate=p.clone();
+                candidate.route=route.clone();
+                candidate.model=model.trim().to_owned();
+                candidate.thinking=thinking;
+                super::controls::resolve_controls(&candidate,thinking).map_err(|_| "assistant.unsupportedEffort")?;
                 if reuse_key {
                     if is_loopback_url(&route.parsed()?) {
                         return Err(INVALID.into());

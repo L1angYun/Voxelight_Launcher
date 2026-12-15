@@ -48,6 +48,7 @@ function failureOf(cause: unknown): AssistantFailure {
     const error = cause as { code: string; params?: Record<string, unknown>; detail?: string };
     const kind = typeof error.params?.kind === "string" ? error.params.kind
       : error.code === "assistant.apiKeyRequired" ? "keyMissing"
+      : error.code === "assistant.unsupportedEffort" ? "unsupportedEffort"
         : error.code === "assistant.apiKeyUnconfirmed" ? "keyUnconfirmed"
           : error.code === "assistant.invalidBaseUrl" ? "address"
             : error.code === "assistant.modelRequired" ? "modelMissing"
@@ -232,6 +233,7 @@ export function AssistantSettings({
     } catch (cause) {
       if (!mountedRef.current) return;
       setConnection({ key, state: "done", report: {
+        reachable: false, fieldAccepted: null, signalObserved: false, toolExchangeVerified: false, baselineAccepted: null,
         ok: false, endpoint: currentOrigin ?? "", model: modelName, answeredModel: null, latencyMs: null, listed: null, tools: false,
         failure: failureOf(cause),
       } });
@@ -239,6 +241,7 @@ export function AssistantSettings({
   }
 
   function failureText(failure: AssistantFailure): string {
+    if (failure.kind === "unsupportedEffort") return t("shell:errors.assistant.unsupportedEffort");
     const known = i18n.exists(`shell:assistant.failures.${failure.kind}`);
     return t(known ? `shell:assistant.failures.${failure.kind}` : "shell:assistant.failures.unknown", {
       status: failure.status ?? "",
@@ -630,7 +633,7 @@ export function AssistantSettings({
                     </span>
                   </>
                 ) : (
-                  <small>{t("settings:assistant.test.hint")}</small>
+                  <small>{t("settings:assistant.test.hint", { host: currentOrigin ?? shownAddress })}</small>
                 )}
               </motion.div>
             </AnimatePresence>
