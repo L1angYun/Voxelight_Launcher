@@ -787,11 +787,15 @@ pub(super) async fn send_json(
 }
 
 pub(super) fn parse_chat_response(provider: &str, body: &Value) -> Result<ProviderTurn, String> {
-    if provider == "anthropic" {
-        parse_anthropic_response(body)
+    let turn = if provider == "anthropic" {
+        parse_anthropic_response(body)?
     } else {
-        parse_openai_response(body)
+        parse_openai_response(body)?
+    };
+    if turn.text.trim().is_empty() && turn.tool_calls.is_empty() {
+        return Err(ASSISTANT_EMPTY_REPLY.into());
     }
+    Ok(turn)
 }
 
 async fn send_provider_request(
@@ -820,16 +824,13 @@ async fn send_provider_request(
     let pin=super::replay::upstream(profile,&parsed,upstream,api_key)?;
     let envelope=super::replay::capture(profile,&parsed,api_key)?;
     let mut turn = parse_chat_response(provider, envelope.body()).map_err(|detail| match detail.as_str() {
-        ASSISTANT_REPLY_TRUNCATED => detail,
+        ASSISTANT_REPLY_TRUNCATED | ASSISTANT_EMPTY_REPLY => detail,
         _ => AssistantFailure::provider(Some(status), detail).chat_error(),
     })?;
     // A reply that asks for a tool cannot close the turn. Reject it before
     // changing the retained prefix, even when it also contains answer text.
     if (answer_only || specs.is_empty()) && !turn.tool_calls.is_empty() {
         return Err("assistant.invalidReplay".into());
-    }
-    if turn.text.trim().is_empty() && turn.tool_calls.is_empty() {
-        return Err(ASSISTANT_EMPTY_REPLY.into());
     }
     let (message,record)=envelope.into_parts();
     turn.assistant_message=message;

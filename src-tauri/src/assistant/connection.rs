@@ -39,6 +39,7 @@ impl AssistantFailure {
 
 impl AssistantConnectionReport {
     fn failed(mut self, mut failure: AssistantFailure) -> Self {
+        self.ok = false;
         self.reachable |= failure.status.is_some();
         if failure
             .status
@@ -280,10 +281,11 @@ pub(super) async fn probe(
                 )
                 .await;
                 snapshot.check(state).map_err(expected)?;
-                report.baseline_accepted = Some(
-                    baseline
-                        .is_ok_and(|(_, b)| replay::capture(profile, &b, key.as_deref()).is_ok()),
-                );
+                report.baseline_accepted = Some(baseline.is_ok_and(|(_, body)| {
+                    replay::capture(profile, &body, key.as_deref())
+                        .and_then(|envelope| llm::parse_chat_response(provider, envelope.body()))
+                        .is_ok()
+                }));
             }
             return Ok(report.failed(failure));
         }
@@ -296,41 +298,34 @@ pub(super) async fn probe(
     };
     let parsed = llm::parse_chat_response(provider, envelope.body());
     let (assistant, reasoning) = envelope.into_parts();
-    report.field_accepted = (profile.thinking != Effort::Auto).then_some(true);
     report.signal_observed = reasoning.signal();
+    let Ok(turn) = parsed else {
+        return Ok(report.failed(invalid()));
+    };
+    report.field_accepted = (profile.thinking != Effort::Auto).then_some(true);
     report.answered_model = body["model"]
         .as_str()
         .filter(|s| s.len() <= 200 && !s.chars().any(char::is_control))
         .map(|name| llm::sanitize_error(name, key.as_deref()));
     report.tools = supports_tools;
-    report.ok = true;
-    let calls = match parsed {
-        Ok(turn) => turn.tool_calls,
-        Err(error)
-            if matches!(
-                error.as_str(),
-                super::ASSISTANT_EMPTY_REPLY | super::ASSISTANT_REPLY_TRUNCATED
-            ) =>
-        {
-            return Ok(report)
-        }
-        Err(_) => {
-            report.ok = false;
-            return Ok(report.failed(invalid()));
-        }
-    };
-    let [call] = calls.as_slice() else {
+    // A text answer is usable without verifying an exchange. A provider
+    // that asks for a result must also accept it and finish the exchange.
+    if turn.tool_calls.is_empty() {
+        report.ok = true;
         return Ok(report);
+    }
+    let [call] = turn.tool_calls.as_slice() else {
+        return Ok(report.failed(invalid()));
     };
     if !supports_tools
         || call.name != "connection_check"
         || call.args_error.is_some()
         || call.arguments != json!({})
     {
-        return Ok(report);
+        return Ok(report.failed(invalid()));
     }
     let Ok(pin) = replay::upstream(profile, &body, None, key.as_deref()) else {
-        return Ok(report);
+        return Ok(report.failed(invalid()));
     };
     messages.push(assistant);
     llm::append_tool_results(
@@ -352,21 +347,22 @@ pub(super) async fn probe(
     )
     .await;
     snapshot.check(state).map_err(expected)?;
-    match second {
-        Err(failure) => report.failure = Some(failure),
-        Ok((_, body)) => {
-            let compatible =
-                replay::upstream(profile, &body, pin.as_deref(), key.as_deref()).is_ok();
-            if let Ok(envelope) = replay::capture(profile, &body, key.as_deref()) {
-                report.tool_exchange_verified = compatible
-                    && llm::parse_chat_response(provider, envelope.body()).is_ok_and(|turn| {
-                        turn.tool_calls.is_empty()
-                            && !turn.truncated
-                            && !turn.text.trim().is_empty()
-                    });
-                report.signal_observed |= envelope.into_parts().1.signal();
-            }
-        }
+    let (status, body) = match second {
+        Ok(value) => value,
+        Err(failure) => return Ok(report.failed(failure)),
+    };
+    let invalid = || AssistantFailure::provider(Some(status), "invalid response".into());
+    let Ok(envelope) = replay::capture(profile, &body, key.as_deref()) else {
+        return Ok(report.failed(invalid()));
+    };
+    let parsed = llm::parse_chat_response(provider, envelope.body());
+    report.signal_observed |= envelope.into_parts().1.signal();
+    if replay::upstream(profile, &body, pin.as_deref(), key.as_deref()).is_err()
+        || !parsed.is_ok_and(|turn| turn.tool_calls.is_empty() && !turn.truncated)
+    {
+        return Ok(report.failed(invalid()));
     }
+    report.ok = true;
+    report.tool_exchange_verified = true;
     Ok(report)
 }
