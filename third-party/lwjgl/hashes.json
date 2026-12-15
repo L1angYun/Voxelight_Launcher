@@ -1,0 +1,208 @@
+{
+  "description": "Pinned hashes for the patched Windows x64 lwjgl.dll files. Original: the lwjgl.dll inside Mojang's natives jar. Patched: windows-x64/<version>/lwjgl.dll, built from the LWJGL tag with patches/<file>.",
+  "versions": [
+    {
+      "lwjgl": "3.2.1",
+      "minecraft": [
+        "1.14",
+        "1.14.1",
+        "1.14.2"
+      ],
+      "coreJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.2.1/lwjgl-3.2.1.jar",
+        "sha1": "2bb514e444994c6fece99a21f76e0c90438e377f"
+      },
+      "nativesJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.2.1/lwjgl-3.2.1-natives-windows.jar",
+        "sha1": "e799d06b8969db0610e68776e0eff4b6191098bd",
+        "bytes": 255871
+      },
+      "original": {
+        "entry": "lwjgl.dll",
+        "bytes": 389120,
+        "sha256": "9e5ba709813b0dba6f4d7c799bbed35a67b8dcec3a27be897affbdc12744aad7"
+      },
+      "unmodifiedFromSource": {
+        "bytes": 429056,
+        "sha256": "7d871f9308e16115a6d028de31a871ffcbe96ae9ef39dc9ed786c4d99ddb1dc2"
+      },
+      "patched": {
+        "path": "windows-x64/3.2.1/lwjgl.dll",
+        "bytes": 429056,
+        "sha256": "9698279d19f8926b83b3dcc8d28ddccbab1e9e95e6ed0fd1340da96fb17b444a"
+      },
+      "patch": {
+        "path": "patches/lwjgl-3.2.1-dllmain-thread-detach.patch",
+        "sha256": "bf72fcb75ca538797ab86efe3b93d418f0d459bc1208d48a702bb3336cfeeb13"
+      }
+    },
+    {
+      "lwjgl": "3.2.2",
+      "minecraft": [
+        "1.14.3",
+        "1.14.4",
+        "1.15",
+        "1.15.1",
+        "1.15.2",
+        "1.16",
+        "1.16.1",
+        "1.16.2",
+        "1.16.3",
+        "1.16.4",
+        "1.16.5",
+        "1.17",
+        "1.17.1",
+        "1.18",
+        "1.18.1",
+        "1.18.2"
+      ],
+      "coreJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.2.2/lwjgl-3.2.2.jar",
+        "sha1": "8ad6294407e15780b43e84929c40e4c5e997972e"
+      },
+      "nativesJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.2.2/lwjgl-3.2.2-natives-windows.jar",
+        "sha1": "05359f3aa50d36352815fc662ea73e1c00d22170",
+        "bytes": 279593
+      },
+      "original": {
+        "entry": "lwjgl.dll",
+        "bytes": 449536,
+        "sha256": "207fcf6f27e60600772d202f52ba00edcd085048da30523d3ac03092dd30f873"
+      },
+      "unmodifiedFromSource": {
+        "bytes": 488960,
+        "sha256": "6ed48c3536717844a4d96f86de1e3ec40c57678f6694d708fa475953e768db6b"
+      },
+      "patched": {
+        "path": "windows-x64/3.2.2/lwjgl.dll",
+        "bytes": 488960,
+        "sha256": "026011e7eee28439773bbefa4bdc6976b159c8d691dfca9cf21742fcec6299ea"
+      },
+      "patch": {
+        "path": "patches/lwjgl-3.2.2-dllmain-thread-detach.patch",
+        "sha256": "bf72fcb75ca538797ab86efe3b93d418f0d459bc1208d48a702bb3336cfeeb13"
+      }
+    },
+    {
+      "lwjgl": "3.3.1",
+      "minecraft": [
+        "1.19",
+        "1.19.1",
+        "1.19.2",
+        "1.19.3",
+        "1.19.4",
+        "1.20",
+        "1.20.1"
+      ],
+      "coreJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1.jar",
+        "sha1": "ae58664f88e18a9bb2c77b063833ca7aaec484cb"
+      },
+      "nativesJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-windows.jar",
+        "sha1": "0036c37f16ab611b3aa11f3bcf80b1d509b4ce6b",
+        "bytes": 159361
+      },
+      "original": {
+        "entry": "windows/x64/org/lwjgl/lwjgl.dll",
+        "bytes": 457216,
+        "sha256": "1cbc8a197aea7eee710735a57a8cae6c0953ad1fe2cb6e17c2e5afebeb93b5ec"
+      },
+      "unmodifiedFromSource": {
+        "bytes": 472064,
+        "sha256": "3def549640ad43bd07a7a40712eb22cecdd298c9c9215697f4065cd64144bad5"
+      },
+      "patched": {
+        "path": "windows-x64/3.3.1/lwjgl.dll",
+        "bytes": 472576,
+        "sha256": "e8d8f305a1c302876306301ce82a4b406945bfb35da198e76e7122d4963a562b"
+      },
+      "patch": {
+        "path": "patches/lwjgl-3.3.1-dllmain-thread-detach.patch",
+        "sha256": "3987a473a464c1653840558f9e8023d5f655e0e948057b34d89e98a62180996f"
+      }
+    },
+    {
+      "lwjgl": "3.3.2",
+      "minecraft": [
+        "1.20.2",
+        "1.20.3",
+        "1.20.4"
+      ],
+      "coreJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.2/lwjgl-3.3.2.jar",
+        "sha1": "4421d94af68e35dcaa31737a6fc59136a1e61b94"
+      },
+      "nativesJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.2/lwjgl-3.3.2-natives-windows.jar",
+        "sha1": "a55169ced70ffcd15f2162daf4a9c968578f6cd5",
+        "bytes": 164993
+      },
+      "original": {
+        "entry": "windows/x64/org/lwjgl/lwjgl.dll",
+        "bytes": 476672,
+        "sha256": "4cab9ece5a2c7ec73a4ddb1c6980c5acb337aeccc470858c632bc23bfb26a698"
+      },
+      "unmodifiedFromSource": {
+        "bytes": 492544,
+        "sha256": "470720292e3070fced68e9816ce769fa0559f0b15000bff4c53a2ff04321665b"
+      },
+      "patched": {
+        "path": "windows-x64/3.3.2/lwjgl.dll",
+        "bytes": 492544,
+        "sha256": "a2ac6bd68c9b2b8af3a69186316efe7f7ad9a1485e1c345f8d6d27a914b2318d"
+      },
+      "patch": {
+        "path": "patches/lwjgl-3.3.2-dllmain-thread-detach.patch",
+        "sha256": "3987a473a464c1653840558f9e8023d5f655e0e948057b34d89e98a62180996f"
+      }
+    },
+    {
+      "lwjgl": "3.3.3",
+      "minecraft": [
+        "1.20.5",
+        "1.20.6",
+        "1.21",
+        "1.21.1",
+        "1.21.2",
+        "1.21.3",
+        "1.21.4",
+        "1.21.5",
+        "1.21.6",
+        "1.21.7",
+        "1.21.8",
+        "1.21.9",
+        "1.21.10",
+        "1.21.11"
+      ],
+      "coreJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar",
+        "sha1": "29589b5f87ed335a6c7e7ee6a5775f81f97ecb84"
+      },
+      "nativesJar": {
+        "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar",
+        "sha1": "a5ed18a2b82fc91b81f40d717cb1f64c9dcb0540",
+        "bytes": 165442
+      },
+      "original": {
+        "entry": "windows/x64/org/lwjgl/lwjgl.dll",
+        "bytes": 479232,
+        "sha256": "a39adf52947fafd954c2a86ce031abb8c59825f7ee50337ac8c41e4280abe82d"
+      },
+      "unmodifiedFromSource": {
+        "bytes": 494080,
+        "sha256": "353a99b0417af0e7614fa032f2743440271e992105088c4de0dfea9b9ba1e9de"
+      },
+      "patched": {
+        "path": "windows-x64/3.3.3/lwjgl.dll",
+        "bytes": 494080,
+        "sha256": "c6e89cb7f1f3cd341165755d3ad03d611282bfb8acc7686854780a6944f6e149"
+      },
+      "patch": {
+        "path": "patches/lwjgl-3.3.3-dllmain-thread-detach.patch",
+        "sha256": "3987a473a464c1653840558f9e8023d5f655e0e948057b34d89e98a62180996f"
+      }
+    }
+  ]
+}
