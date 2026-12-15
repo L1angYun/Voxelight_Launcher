@@ -85,14 +85,20 @@ const browserClock: GlideClock = {
 interface Run { from: number; to: number; start: number; ms: number; curve: Curve }
 
 /**
- * Drives one length (a box's height or width) from where it is to a new size,
- * one frame at a time, without React. A new target mid-way starts from the
- * length on screen and keeps its speed. `write(null)` hands the length back to
- * the layout.
+ * Drives one length (a box's height or width) one frame at a time, without
+ * React. `hold` pins the length where it is before the layout takes the new
+ * content; `to` then glides it from there, and a new target mid-way starts
+ * from the length on screen and keeps its speed. Nothing here writes a
+ * different length outside a frame callback, so a ResizeObserver that calls
+ * `to` never resizes anything inside its own callback. `write(null)` hands the
+ * length back to the layout.
  */
 export class Glide {
   private run: Run | null = null;
   private handle: number | null = null;
+  private releasing: number | null = null;
+  private shown: number | null = null;
+  private shownAt = 0;
 
   constructor(
     private readonly write: (value: number | null) => void,
@@ -101,37 +107,56 @@ export class Glide {
 
   get gliding(): boolean { return this.run !== null; }
 
-  get target(): number | null { return this.run?.to ?? null; }
+  /** Pinned or moving: the layout does not set this length now. */
+  get held(): boolean { return this.shown !== null; }
 
-  /** Glides to `target`; `from` is the size on screen when nothing is moving yet. */
-  to(target: number, from: number): void {
-    const now = this.clock.now();
-    let start = from, speed = 0;
+  /** Pins the length where it is; it goes back to the layout next frame unless a glide starts. */
+  hold(value: number): void {
+    if (this.shown !== null) return;
+    this.shown = value;
+    this.shownAt = this.clock.now();
+    this.write(value);
+    this.releaseSoon();
+  }
+
+  /** Glides a held length to `target`; a length nothing holds is already where the layout puts it. */
+  to(target: number): void {
+    const from = this.shown;
+    if (from === null) return;
+    let speed = 0, start = this.shownAt;
     if (this.run) {
       const run = this.run;
-      const x = clamp01((now - run.start) / run.ms);
-      start = run.from + (run.to - run.from) * easeAt(run.curve, x);
-      speed = (run.to - run.from) * easeSlope(run.curve, x) / run.ms;
       if (Math.abs(run.to - target) < .5) return;
-    }
-    const distance = target - start;
+      speed = (run.to - run.from) * easeSlope(run.curve, clamp01((this.shownAt - run.start) / run.ms)) / run.ms;
+    } else start = this.clock.now();
+    const distance = target - from;
     if (Math.abs(distance) < .5) {
-      this.settle();
+      this.run = null;
+      this.releaseSoon();
       return;
     }
     const ms = glideSeconds(distance) * 1000;
-    this.run = { from: start, to: target, start: now, ms, curve: curveFrom(speed * ms / distance) };
-    this.write(start);
+    this.run = { from, to: target, start, ms, curve: curveFrom(speed * ms / distance) };
     this.schedule();
   }
 
-  /** Stops where the layout wants the box, without moving. */
-  settle(): void {
-    if (this.handle !== null) this.clock.cancel(this.handle);
-    this.handle = null;
-    const was = this.run !== null;
+  /** Hands the length back to the layout at once. */
+  release(): void {
+    for (const handle of [this.handle, this.releasing]) if (handle !== null) this.clock.cancel(handle);
+    this.handle = this.releasing = null;
     this.run = null;
-    if (was) this.write(null);
+    if (this.shown === null) return;
+    this.shown = null;
+    this.write(null);
+  }
+
+  /** Hands the length back next frame, unless a glide has started by then. */
+  releaseSoon(): void {
+    if (this.releasing !== null || this.shown === null) return;
+    this.releasing = this.clock.frame(() => {
+      this.releasing = null;
+      if (!this.run) this.release();
+    });
   }
 
   private schedule() {
@@ -142,10 +167,12 @@ export class Glide {
       if (!run) return;
       const x = (time - run.start) / run.ms;
       if (x >= 1) {
-        this.settle();
+        this.release();
         return;
       }
-      this.write(run.from + (run.to - run.from) * easeAt(run.curve, Math.max(0, x)));
+      this.shown = run.from + (run.to - run.from) * easeAt(run.curve, Math.max(0, x));
+      this.shownAt = time;
+      this.write(this.shown);
       this.schedule();
     });
   }

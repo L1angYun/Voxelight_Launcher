@@ -84,8 +84,10 @@ describe("SizeGlide", () => {
   it("glides from the size on screen to the new one on the shared ease, clipping only on the way", async () => {
     await render();
     measure({ width: 300, height: 40 });
+    await render("Content with an error below it");
+    // Pinned where it was before the layout takes the new content: nothing jumps.
+    expect(height()).toBe(40);
     measure({ width: 300, height: 140 });
-    // Held where it was in the same frame the content grew: nothing jumps.
     expect(height()).toBe(40);
     expect(box().hasAttribute("data-glide-clip")).toBe(true);
     const ms = glideSeconds(100) * 1000;
@@ -102,9 +104,11 @@ describe("SizeGlide", () => {
   it("turns towards a new size from where it is without a jump or a brake", async () => {
     await render();
     measure({ width: 300, height: 40 });
+    await render("Loading");
     measure({ width: 300, height: 240 });
     clock.advance(30);
     const before = height();
+    await render("Loaded");
     measure({ width: 300, height: 400 });
     expect(height()).toBeCloseTo(before, 5);
     clock.advance(16);
@@ -117,9 +121,11 @@ describe("SizeGlide", () => {
   it("turns back when the content shrinks again mid-way", async () => {
     await render();
     measure({ width: 300, height: 40 });
+    await render("Open");
     measure({ width: 300, height: 240 });
     clock.advance(60);
     const reached = height();
+    await render("Shut");
     measure({ width: 300, height: 40 });
     expect(height()).toBeCloseTo(reached, 5);
     clock.advance(16);
@@ -133,6 +139,9 @@ describe("SizeGlide", () => {
       <SizeGlide clock={clock} style={{ boxSizing: "border-box", paddingTop: "8px", paddingBottom: "4px", borderBottom: "1px solid" }}><p>Body</p></SizeGlide>,
     )));
     measure({ width: 300, height: 40 });
+    await act(async () => root.render(live(
+      <SizeGlide clock={clock} style={{ boxSizing: "border-box", paddingTop: "8px", paddingBottom: "4px", borderBottom: "1px solid" }}><p>Body and more</p></SizeGlide>,
+    )));
     measure({ width: 300, height: 90 });
     expect(height()).toBe(40 + 13);
     expect(box().style.overflowY).toBe("clip");
@@ -143,22 +152,44 @@ describe("SizeGlide", () => {
   it("hides instead of clipping in a scroll box, so no scroll bar flashes and its position stays", async () => {
     await act(async () => root.render(live(<SizeGlide clock={clock} style={{ overflowY: "auto" }}><p>Body</p></SizeGlide>)));
     measure({ width: 300, height: 40 });
+    await act(async () => root.render(live(<SizeGlide clock={clock} style={{ overflowY: "auto" }}><p>Body and more</p></SizeGlide>)));
     measure({ width: 300, height: 90 });
     expect(box().style.overflowY).toBe("hidden");
     for (let frame = 0; frame < 30; frame++) clock.advance(16);
     expect(box().style.overflowY).toBe("auto");
   });
 
-  it("follows a window being resized at once instead of gliding after it", async () => {
+  it("follows a window being resized instead of gliding after it", async () => {
     await render();
     measure({ width: 300, height: 40 });
+    await render("Wrapped again");
     measure({ width: 220, height: 80 });
+    clock.advance(16);
     expect(box().style.height).toBe("");
+  });
+
+  it("follows what no content change brought, such as a part inside that glides on its own", async () => {
+    await render();
+    measure({ width: 300, height: 40 });
+    measure({ width: 300, height: 52 });
+    expect(box().style.height).toBe("");
+    expect(box().hasAttribute("data-glide-clip")).toBe(false);
+  });
+
+  it("lets go next frame when the content changed but not its size", async () => {
+    await render();
+    measure({ width: 300, height: 40 });
+    await render("Same size");
+    expect(height()).toBe(40);
+    clock.advance(16);
+    expect(box().style.height).toBe("");
+    expect(box().hasAttribute("data-glide-clip")).toBe(false);
   });
 
   it("does not glide out of a box that was not laid out, such as a closed dialog", async () => {
     await render();
     measure({ width: 0, height: 0 });
+    await render("Opened");
     measure({ width: 300, height: 200 });
     expect(box().style.height).toBe("");
   });
@@ -167,6 +198,7 @@ describe("SizeGlide", () => {
     delete (Element.prototype as { animate?: unknown }).animate;
     await render("Still");
     measure({ width: 300, height: 40 });
+    await render("Still more");
     measure({ width: 300, height: 140 });
     expect(box().style.height).toBe("");
   });
@@ -176,6 +208,7 @@ describe("SizeGlide", () => {
       Object.assign(appearance, setting);
       await render(`Content ${setting.effects}`);
       measure({ width: 300, height: 40 });
+      await render(`More content ${setting.effects}`);
       measure({ width: 300, height: 140 });
       expect(box().style.height).toBe("");
       expect(box().hasAttribute("data-glide-clip")).toBe(false);
@@ -186,9 +219,12 @@ describe("SizeGlide", () => {
     await act(async () => root.render(live(<SizeGlide clock={clock} axis="both"><p>Slots</p></SizeGlide>)));
     expect(box().dataset.axis).toBe("both");
     measure({ width: 200, height: 40 });
+    await act(async () => root.render(live(<SizeGlide clock={clock} axis="both"><p>More slots</p></SizeGlide>)));
     measure({ width: 260, height: 40 });
     expect(Number.parseFloat(box().style.width)).toBe(200);
+    clock.advance(16);
     expect(box().style.height).toBe("");
+    expect(Number.parseFloat(box().style.width)).toBeGreaterThan(200);
     for (let frame = 0; frame < 30; frame++) clock.advance(16);
     expect(box().style.width).toBe("");
   });

@@ -211,11 +211,12 @@ it("renders the error as one danger announcement before the footer", async () =>
 });
 
 it("lets the body follow its content, unless the dialog keeps a fixed size", async () => {
-  await act(async () => root.render(<Dialog open title="Install" onOpenChange={() => {}}><p>Body</p></Dialog>));
+  // Closed: the body is there either way, and no modal presence outlives the test.
+  await act(async () => root.render(<Dialog open={false} title="Install" onOpenChange={() => {}}><p>Body</p></Dialog>));
   const body = container.querySelector(".vx-dialog__body")!;
   expect(body.classList.contains("vx-size-glide")).toBe(true);
   expect(body.querySelector(".vx-dialog__flow > p")?.textContent).toBe("Body");
-  await act(async () => root.render(<Dialog open glide={false} title="Lumen" onOpenChange={() => {}}><p>Body</p></Dialog>));
+  await act(async () => root.render(<Dialog open={false} glide={false} title="Lumen" onOpenChange={() => {}}><p>Body</p></Dialog>));
   expect(container.querySelector(".vx-dialog__body")!.classList.contains("vx-size-glide")).toBe(false);
   expect(container.querySelector(".vx-dialog__body > p")?.textContent).toBe("Body");
 });
