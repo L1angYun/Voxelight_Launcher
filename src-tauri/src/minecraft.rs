@@ -3779,7 +3779,78 @@ async fn select_java(
 ) -> Result<JavaRuntime, JavaMismatch> {
     constraint.validate()?;
     let runtimes = detect_java(config, data_dir).await;
-    pick_configured_java(&runtimes, &config.java_path, constraint)
+    pick_intact_java(runtimes, config, data_dir, constraint).await
+}
+
+/// An automatic pick reuses a launcher-installed runtime only while its saved
+/// manifest still matches its files; a damaged one is passed over so the
+/// staged install repairs it. A Java the user chose by path is left to them.
+async fn pick_intact_java(
+    mut runtimes: Vec<JavaRuntime>,
+    config: &Config,
+    data_dir: &Path,
+    constraint: &JavaConstraint,
+) -> Result<JavaRuntime, JavaMismatch> {
+    loop {
+        let picked = pick_configured_java(&runtimes, &config.java_path, constraint);
+        let Ok(java) = &picked else { return picked };
+        if !config.java_path.trim().is_empty() {
+            return picked;
+        }
+        let Some(root) = managed_runtime_root(data_dir, &java.path) else { return picked };
+        if managed_runtime_intact(&root).await {
+            return picked;
+        }
+        let damaged = java.path.clone();
+        runtimes.retain(|runtime| runtime.path != damaged);
+    }
+}
+
+/// The folder of a runtime install_official_java published, which is
+/// runtimes/<component>/<version> with Java at bin/java.exe.
+fn managed_runtime_root(data_dir: &Path, java: &str) -> Option<PathBuf> {
+    let runtimes = to_process_path(&data_dir.join("runtimes")).ok()?;
+    let java = Path::new(java);
+    let mut parts = java.components();
+    for expected in runtimes.components() {
+        if !parts.next()?.as_os_str().eq_ignore_ascii_case(expected.as_os_str()) {
+            return None;
+        }
+    }
+    use std::path::Component::Normal;
+    let rest: Vec<_> = parts.collect();
+    let [Normal(_), Normal(_), Normal(bin), Normal(executable)] = rest[..] else {
+        return None;
+    };
+    (bin.eq_ignore_ascii_case("bin") && executable.eq_ignore_ascii_case(JAVA_EXECUTABLE))
+        .then(|| java.parent()?.parent().map(Path::to_owned))
+        .flatten()
+}
+
+/// A missing manifest, a missing file or a size or SHA-1 mismatch is damage.
+/// A file that cannot be read right now is not proof of it.
+async fn managed_runtime_intact(root: &Path) -> bool {
+    let manifest = match tokio::fs::read(root.join("runtime-manifest.json")).await {
+        Ok(bytes) => bytes,
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+    };
+    let Some(files) = serde_json::from_slice::<Value>(&manifest).ok()
+        .and_then(|manifest| manifest["files"].as_object().cloned()) else { return false };
+    let mut listed = Vec::new();
+    for (path, entry) in &files {
+        match entry["type"].as_str() {
+            Some("directory") => {}
+            Some("file") => match download_from(&entry["downloads"]["raw"], root, Some(path)) {
+                Ok(file) => listed.push(file),
+                Err(_) => return false,
+            },
+            _ => return false,
+        }
+    }
+    stream::iter(listed.iter().map(file_valid))
+        .buffer_unordered(8)
+        .all(|valid| async move { !matches!(valid, Ok(false)) })
+        .await
 }
 
 const JAVA_RUNTIME_INDEX:&str="https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
@@ -10916,5 +10987,61 @@ mod managed_runtime_path_tests {
         assert!(found.contains(&sentinels[0]));
         assert!(!found.contains(&sentinels[1]), "a game folder is not permission to probe executables");
         assert!(!found.contains(&sentinels[2]));
+    }
+
+    #[test]
+    fn a_managed_runtime_that_lost_a_listed_file_is_not_reused() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
+                    .join(format!("damaged-java-{}", uuid::Uuid::new_v4())),
+            ).unwrap();
+            let data = crate::storage::to_process_path(&fixture.path().canonicalize().unwrap()).unwrap();
+            let root = data.join("runtimes/java-runtime-gamma/17.0.8");
+            let entry = |bytes: &[u8]| json!({"type": "file", "downloads": {"raw": {
+                "url": "https://piston-data.mojang.com/v1/objects/fixture", "size": bytes.len(),
+                "sha1": format!("{:x}", Sha1::digest(bytes)),
+            }}});
+            let manifest = json!({"files": {
+                "bin": {"type": "directory"},
+                "bin/java.exe": entry(b"java"),
+                "lib/security/cacerts": entry(b"certificates"),
+            }});
+            for (path, bytes) in [
+                ("bin/java.exe", b"java".as_slice()),
+                ("lib/security/cacerts", b"certificates"),
+                ("runtime-manifest.json", &serde_json::to_vec(&manifest).unwrap()),
+            ] {
+                fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+                fs::write(root.join(path), bytes).unwrap();
+            }
+            let managed = JavaRuntime {
+                path: root.join("bin").join(JAVA_EXECUTABLE).to_string_lossy().into_owned(),
+                version: "17.0.8".into(),
+                major: 17,
+                is_64bit: true,
+            };
+            let system = JavaRuntime { path: "C:/java/21/bin/java.exe".into(), version: "21".into(), major: 21, is_64bit: true };
+            let runtimes = vec![managed.clone(), system];
+            let metadata = json!({"javaVersion": {"majorVersion": 17}});
+            let constraint = java_constraint(&metadata, None);
+            let auto = Config { java_auto_download: true, ..Config::default() };
+            let pick = |config: Config| {
+                let (runtimes, data, constraint) = (runtimes.clone(), &data, &constraint);
+                async move { pick_intact_java(runtimes, &config, data, constraint).await }
+            };
+            assert_eq!(pick(auto.clone()).await.unwrap().path, managed.path);
+
+            fs::remove_file(root.join("lib/security/cacerts")).unwrap();
+            let selected = pick(auto.clone()).await;
+            assert_eq!(selected.as_ref().unwrap().major, 21);
+            // The required runtime is installed again through the staged path.
+            assert!(needs_official_install(&auto, &selected, &constraint));
+            // A runtime the user chose by path is left to them.
+            let pinned = Config { java_path: managed.path.clone(), ..auto.clone() };
+            assert_eq!(pick(pinned).await.unwrap().path, managed.path);
+            fs::remove_file(root.join("runtime-manifest.json")).unwrap();
+            assert_eq!(pick(auto).await.unwrap().major, 21);
+        });
     }
 }
