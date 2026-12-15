@@ -1841,3 +1841,41 @@ fn managed_server_and_running_game_details_name_the_call_target() {
     assert!(call(no_game).unresolved);
     assert!(detail(call(no_game), "game").unresolved);
 }
+
+#[test]
+fn both_transports_pair_a_denied_action_with_its_original_call_id() {
+    for provider in ["openai", "anthropic"] {
+        let id = cid("denied");
+        let calls = [(id, "update_instance_notes", json!({"instanceId":"inst-1","notes":"never"}))];
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![openai_calls(&calls)])
+        } else {
+            MockProvider::anthropic(vec![anthropic_calls(&calls)])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "controlled");
+        let first = block_on(run_turn(&ctx, user_turn("change"))).unwrap();
+        let pending = first.continuation.unwrap();
+        assert_eq!(pending.pending_calls[0].id, id);
+        assert!(pending.completed_results.is_empty());
+        let last = block_on(run_turn(&ctx, continue_turn(pending, &[], &[id]))).unwrap();
+        assert_eq!(trace(&last, id).status, "denied");
+        assert_eq!(notes(&ctx), "Initial note");
+        let sent = mock.requests();
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|body| body.get("temperature").is_none()));
+        let messages = sent[1]["messages"].as_array().unwrap();
+        let result = messages.last().unwrap();
+        let call = &messages[messages.len() - 2];
+        assert_eq!(call["role"], "assistant");
+        if provider == "anthropic" {
+            assert_eq!(sent[1]["max_tokens"], 4096);
+            assert_eq!(call["content"][0]["id"], id);
+            assert_eq!(result["role"], "user");
+            assert_eq!(result["content"][0]["tool_use_id"], id);
+        } else {
+            assert_eq!(call["tool_calls"][0]["id"], id);
+            assert_eq!(result["role"], "tool");
+            assert_eq!(result["tool_call_id"], id);
+        }
+    }
+}

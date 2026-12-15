@@ -3954,6 +3954,7 @@ mod tests {
             (OLD_PROXY_KEY, "{\"username\":\"old\",\"password\":\"old\"}"),
             (crate::curseforge_key::CURSEFORGE_SECRET_KEY, "cf-fixture-key"),
             (crate::assistant::ASSISTANT_SECRET_KEY, "sk-fixture-key"),
+            ("assistant_profile_fixture", "fixture-profile"),
         ] {
             crate::secrets::save_service_secret(&state.data_dir, key, value).unwrap();
         }
@@ -3965,12 +3966,13 @@ mod tests {
         fixture.auth.sign_in_fixture(state, "microsoft-reset-a").unwrap()
     }
 
-    fn service_secret_keys() -> [String; 4] {
+    fn service_secret_keys() -> [String; 5] {
         [
             format!("service:{PROXY_KEY}"),
             format!("service:{OLD_PROXY_KEY}"),
             format!("service:{}", crate::curseforge_key::CURSEFORGE_SECRET_KEY),
             format!("service:{}", crate::assistant::ASSISTANT_SECRET_KEY),
+            "service:assistant_profile_fixture".into(),
         ]
     }
 

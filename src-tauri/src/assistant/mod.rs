@@ -883,6 +883,21 @@ mod tests {
     }
 
     #[test]
+    fn origin_binding_normalizes_default_ports_but_rejects_other_origins() {
+        let (_root, ctx) = fixture_context();
+        let dir = &ctx.state.data_dir;
+        save_key(dir, "openai", "https://EXAMPLE.test:443/api/", "fixture").unwrap();
+        for (base, matches) in [
+            ("https://example.test/other", true),
+            ("https://example.test:444/api", false),
+            ("https://example.test.invalid/api", false),
+        ] {
+            let key = key_for(dir, &validate_base_url(base).unwrap()).unwrap();
+            assert_eq!(key.is_some(), matches);
+        }
+    }
+
+    #[test]
     fn u6_config_defaults_and_old_profiles_remain_compatible() {
         let config = Config::default();
         assert_eq!(config.assistant_provider, "openai");

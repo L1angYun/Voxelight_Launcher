@@ -500,3 +500,19 @@ fn successful_chat_masks_an_echoed_key_without_shortening_the_reply() {
     assert_hidden(&response);
     assert!(response.reply.starts_with(&text));
 }
+
+#[test]
+fn a_plain_answer_to_the_probe_never_dispatches_a_launcher_action() {
+    let server = Provider::start(vec![
+        Json(200, json!({"data":[]})),
+        Json(200, json!({"choices":[{"message":{"content":"OK"}}]})),
+    ]);
+    let (_root, ctx) = fixture("openai", server.port, "fullAccess");
+    let report = block_on(test_connection(&ctx.state, "openai", &server.origin, "demo")).unwrap();
+    assert!(report.ok && report.tools);
+    server.keyless_request("GET /models");
+    let (_, body) = server.requests.try_recv().unwrap();
+    assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(body["tools"][0]["function"]["name"], "connection_check");
+    server.assert_no_requests();
+}
