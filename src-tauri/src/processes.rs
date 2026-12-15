@@ -39,6 +39,10 @@ struct TrackedGame {
 pub struct GameRegistry {
     publish: Mutex<()>,
     games: Mutex<HashMap<String, TrackedGame>>,
+    /// A record from an earlier session is not settled yet (a scanner held it,
+    /// or its process could not be checked). Its game may still be running in
+    /// any folder, so every running-game check refuses until a retry settles it.
+    unsettled: std::sync::atomic::AtomicBool,
 }
 
 pub(crate) fn restrict_java_environment(command: &mut tokio::process::Command) {
@@ -147,7 +151,15 @@ impl GameRegistry {
             .ok_or_else(|| "只能结束由本启动器启动、且仍在运行的游戏进程".into())
     }
 
+    fn require_settled(&self) -> Result<(), String> {
+        if self.unsettled.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(crate::errors::GAME_RECOVERY_PENDING.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn snapshot(&self) -> Result<Vec<RunningGame>, String> {
+        self.require_settled()?;
         self.games
             .lock()
             .map(|games| games.values().map(|game| game.info.clone()).collect())
@@ -158,6 +170,10 @@ impl GameRegistry {
             .lock()
             .map(|games| games.values().map(|game| game.info.clone()).collect())
             .unwrap_or_default()
+    }
+    #[cfg(windows)]
+    fn tracks(&self, game_id: &str) -> bool {
+        self.games.lock().unwrap_or_else(|e| e.into_inner()).contains_key(game_id)
     }
     #[cfg(test)]
     pub(crate) fn fixture_running_directory(&self, directory: &Path, instance_id: Option<&str>) {
@@ -228,6 +244,7 @@ impl GameRegistry {
         instance_id: &str,
         running_error: &str,
     ) -> Result<(), String> {
+        self.require_settled()?;
         let games = self
             .games
             .lock()
@@ -407,16 +424,42 @@ pub(crate) fn checkpoint_games(state: &LauncherState) {
     }
 }
 
+/// Restores the games of an earlier session from their records. Returns
+/// whether every record was settled: a record that could not be read, or
+/// whose process could not be checked, may belong to a live game.
 #[cfg(windows)]
 fn recover_records(
     state: &LauncherState,
     publish: impl Fn(Vec<RunningGame>),
     mut watch: impl FnMut(String, u32, crate::game_process::GameProcess),
-) {
-    let Ok(root) = safe_join(&state.data_dir, "running-games") else { return };
-    let Ok(entries) = std::fs::read_dir(root) else { return };
+) -> bool {
+    let settled = recover_each_record(state, publish, &mut watch);
+    state.games.unsettled.store(!settled, std::sync::atomic::Ordering::Release);
+    settled
+}
+
+#[cfg(windows)]
+fn recover_each_record(
+    state: &LauncherState,
+    publish: impl Fn(Vec<RunningGame>),
+    watch: &mut impl FnMut(String, u32, crate::game_process::GameProcess),
+) -> bool {
+    let Ok(root) = safe_join(&state.data_dir, "running-games") else { return false };
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        Err(error) => {
+            eprintln!("[voxelight/game] cannot list game records: {error}");
+            return false;
+        }
+    };
+    let mut settled = true;
     let mut seen = std::collections::HashSet::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            settled = false;
+            continue;
+        };
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
@@ -425,10 +468,15 @@ fn recover_records(
             Ok(record) => record,
             Err(error) => {
                 eprintln!("[voxelight/game] cannot read game record: {error}");
+                settled = false;
                 continue;
             }
         };
         if let Some(GameRecord { game, created, checkpoint, .. }) = record {
+            if state.games.tracks(&game.game_id) {
+                // Restored by an earlier pass; its watcher owns the record.
+                continue;
+            }
             let seconds = checkpoint.unwrap_or(0);
             match crate::game_process::GameProcess::recover(game.pid, created) {
                 Ok(Some((process, owner))) if seen.insert((game.pid, created)) => {
@@ -450,6 +498,7 @@ fn recover_records(
                 }
                 Err(error) => {
                     eprintln!("[voxelight/game] cannot verify game process: {error}");
+                    settled = false;
                     continue;
                 }
                 _ => {}
@@ -457,10 +506,11 @@ fn recover_records(
         }
         let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
     }
+    settled
 }
 
 #[cfg(windows)]
-pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
+fn recover_games_once(app: &AppHandle, state: &Arc<LauncherState>) -> bool {
     recover_records(state, |games| {
         let _ = app.emit("launcher://games", games);
     }, |id, pid, process| {
@@ -468,7 +518,29 @@ pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
         tauri::async_runtime::spawn(async move {
             finish_game(&app, &state, &id, pid, process.wait().await, None);
         });
-    });
+    })
+}
+
+#[cfg(windows)]
+pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
+    state.games.unsettled.store(true, std::sync::atomic::Ordering::Release);
+    if !recover_games_once(app, state) {
+        // Retry until every record is settled; the running-game checks refuse meanwhile.
+        let (app, state) = (app.clone(), Arc::downgrade(state));
+        tauri::async_runtime::spawn(async move {
+            let mut delay = std::time::Duration::from_secs(1);
+            loop {
+                tokio::time::sleep(delay).await;
+                let Some(state) = state.upgrade() else { break };
+                let app = app.clone();
+                let settled = tauri::async_runtime::spawn_blocking(move || recover_games_once(&app, &state));
+                if settled.await.unwrap_or(false) {
+                    break;
+                }
+                delay = (delay * 2).min(std::time::Duration::from_secs(10));
+            }
+        });
+    }
     let state = Arc::downgrade(state);
     tauri::async_runtime::spawn(async move {
         loop {
@@ -2211,6 +2283,57 @@ mod tests {
             assert!(child.wait().await.unwrap().success());
             recover_records(&state, |_| {}, |_, _, _| panic!("dead game restored"));
             assert!(!path.exists());
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_game_record_keeps_the_running_game_guard_until_a_retry_settles_it() {
+        use std::{fs, os::windows::fs::OpenOptionsExt};
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let holder = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
+                    .join(uuid::Uuid::new_v4().to_string()),
+            ).unwrap();
+            let data = holder.path();
+            let directory = data.join("versions/pack");
+            fs::create_dir_all(&directory).unwrap();
+            let state = LauncherState::test_fixture(data.to_owned(), Default::default(), crate::storage::test_client());
+            let mut child = spawn_stop_fixture(data);
+            let pid = child.id().unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let game = RunningGame::new(&id, pid, "pack", Some("instance".into()), &directory, data);
+            save_game(data, &game, &child, "Pack").unwrap();
+            let path = record_path(data, &id).unwrap();
+            // A scanner holds the record longer than the read retries last.
+            let locked = fs::OpenOptions::new().read(true).share_mode(4).open(&path).unwrap();
+            assert!(!recover_records(&state, |_| {}, |_, _, _| panic!("unverified record restored")));
+            let pending = crate::errors::GAME_RECOVERY_PENDING;
+            assert_eq!(state.games.require_root_stopped(data).unwrap_err(), pending);
+            assert_eq!(state.games.require_instance_stopped("other").unwrap_err(), pending);
+            for launching in [true, false] {
+                assert_eq!(state.games.require_directory_stopped(&data.join("elsewhere"), None, launching).unwrap_err(), pending);
+            }
+            assert_eq!(state.games.snapshot().err().as_deref(), Some(pending));
+            drop(locked);
+
+            let mut watched = Vec::new();
+            assert!(recover_records(&state, |_| {}, |game_id, _, actor| {
+                watched.push((game_id, tokio::spawn(actor.wait())));
+            }));
+            assert_eq!(watched.len(), 1);
+            assert!(state.games.require_root_stopped(data).is_err());
+            assert!(state.games.require_instance_stopped("instance").is_err());
+            assert!(state.games.require_instance_stopped("other").is_ok());
+            // A later pass leaves a game it already restored alone.
+            assert!(recover_records(&state, |_| {}, |_, _, _| panic!("game restored twice")));
+            assert_eq!(state.games.list().len(), 1);
+            fs::write(data.join("exit"), b"exit").unwrap();
+            let (_, wait) = watched.pop().unwrap();
+            wait.await.unwrap();
+            assert!(child.wait().await.unwrap().success());
+            assert!(unregister(&state, &id, |_| {}).unwrap());
+            assert!(state.games.require_root_stopped(data).is_ok());
         });
     }
 

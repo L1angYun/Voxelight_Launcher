@@ -319,6 +319,7 @@
     "download.retryOtherFolder": "这个下载属于另一个游戏文件夹：{{path}}。请先在游戏库中切换到该文件夹，再重试。",
     "instance.running": "此实例已在运行，请勿重复启动。",
     "install.gameRunning": "同一游戏目录中有游戏正在运行。请先退出游戏，再安装版本或加载器。",
+    "game.recoveryPending": "正在确认上次运行的游戏是否仍在运行，请稍后再试。",
     "instance.notFound": "实例不存在，请刷新实例列表。",
     "instance.restorePending": "此实例有未完成的备份恢复或整合包更新。请先在实例备份中完成恢复，再启动或修改此实例。",
     "instance.conversionPending": "上次转换未完成，暂时无法启动或修改此实例。请刷新游戏库，等 Voxelight 完成或撤销转换后再试。",

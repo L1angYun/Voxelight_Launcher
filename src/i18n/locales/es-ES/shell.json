@@ -321,6 +321,7 @@
     "download.retryOtherFolder": "Esta descarga era para otra carpeta del juego: {{path}}. Cambia a esa carpeta en la biblioteca y vuelve a intentarlo.",
     "instance.running": "Esta instancia ya está en ejecución. No la inicies dos veces.",
     "install.gameRunning": "Hay un juego en ejecución en el mismo directorio del juego. Cierra el juego antes de instalar una versión o un cargador.",
+    "game.recoveryPending": "Voxelight aún está comprobando si sigue en ejecución un juego de la sesión anterior. Vuelve a intentarlo en un momento.",
     "instance.notFound": "La instancia ya no existe. Actualiza la biblioteca.",
     "instance.restorePending": "Esta instancia tiene una restauración de copia de seguridad o una actualización de modpack sin terminar. Recupérala desde las copias de seguridad de la instancia antes de iniciarla o modificarla.",
     "instance.conversionPending": "La conversión anterior de esta instancia no terminó, así que todavía no se puede iniciar ni cambiar. Actualiza la biblioteca: Voxelight terminará o deshará la conversión; después, inténtalo de nuevo.",
