@@ -1253,11 +1253,11 @@ fn a_segment_told_to_wait_long_ends_the_transfer_without_asking_for_the_rest() {
     use range_server::{RangeServer, Scripted};
     let whole = big(32 * MIB);
     let root = Root::new();
-    // The first answer finishes its piece and stops; every segment is then
-    // answered with a 429 that asks for a minute.
+    // Cut the first answer at its piece boundary so it cannot finish the
+    // file itself if the helpers release their pieces first.
     let limited = Scripted::status(429).with_headers(vec![("Retry-After", "60".into())]).delayed(Duration::from_millis(300));
     let server = RangeServer::repeating(vec![
-        Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB),
         limited.clone(),
         limited.clone(),
         limited,
