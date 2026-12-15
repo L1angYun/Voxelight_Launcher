@@ -819,6 +819,34 @@ impl DownloadControl {
         Some(out)
     }
 
+    /// `mutate` for an edit that removes history rows (and only changes the
+    /// rows): the journal is saved before anyone sees the edit, and an edit
+    /// that cannot be saved is undone and reported, so nothing that depends
+    /// on it (a snapshot, a part removed) happens.
+    fn mutate_saved<T>(&self, edit: impl FnOnce(&mut Scheduler) -> Option<T>) -> Result<Option<T>, String> {
+        let emitter = self.emitter.lock().ok().and_then(|emit| emit.clone());
+        let (out, snapshot) = {
+            let mut state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
+            let before = state.jobs.clone();
+            let Some(out) = edit(&mut state) else { return Ok(None) };
+            if let Some(path) = &self.journal {
+                if let Err(error) = write_journal(path, &state.jobs) {
+                    state.jobs = before;
+                    return Err(format!("无法保存下载记录，历史未清除：{error}"));
+                }
+            }
+            state.last_save = Instant::now();
+            self.connections.set_owner(state.active.as_deref());
+            state.revision += 1;
+            let snapshot = emitter.as_ref().map(|_| snapshot_of(&state));
+            (out, snapshot)
+        };
+        if let (Some(snapshot), Some(emit)) = (snapshot, emitter) {
+            emit(snapshot);
+        }
+        Ok(Some(out))
+    }
+
     pub fn snapshot(&self) -> DownloadSnapshot {
         self.scheduler
             .lock()
@@ -1056,7 +1084,7 @@ impl DownloadControl {
     pub(crate) fn clear_history(&self, stores: &[crate::parts::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
         let mut resumable = std::collections::HashSet::new();
-        let tasks = self.mutate(true, |state| {
+        let tasks = self.mutate_saved(|state| {
             if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued")) {
                 refusal = Some(BUSY);
                 return None;
@@ -1077,7 +1105,7 @@ impl DownloadControl {
                 .collect();
             resumable.extend(ancestors);
             Some(before - state.jobs.len())
-        });
+        })?;
         match (tasks, refusal) {
             (Some(tasks), _) => {
                 // Nothing was kept by an empty clear: leave every part alone.
@@ -1100,7 +1128,7 @@ impl DownloadControl {
     /// Removes all finished task history when idle (used by factory reset).
     pub(crate) fn clear_all_history(&self, stores: &[crate::parts::PartStore]) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
-        let tasks = self.mutate(true, |state| {
+        let tasks = self.mutate_saved(|state| {
             if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued" | "paused")) {
                 refusal = Some(BUSY);
                 return None;
@@ -1108,7 +1136,7 @@ impl DownloadControl {
             let before = state.jobs.len();
             state.jobs.clear();
             Some(before)
-        });
+        })?;
         match (tasks, refusal) {
             (Some(tasks), _) => {
                 let bytes = crate::parts::remove_unreferenced(stores);
@@ -2772,6 +2800,40 @@ mod tests {
         assert!(paused_owned.file(store.root(), "part").is_file(), "the paused task resumes this part");
         assert!(unrecorded.file(store.root(), "part").is_file(), "a part without a record may be the paused task's");
         control.finish(&paused, Some(CANCELLED));
+    }
+
+    #[test]
+    fn a_history_clear_that_cannot_be_saved_changes_nothing() {
+        let journal = Journal::new(serde_json::json!([
+            row("failed-1", "install", "1.20.1", "failed"),
+            row("completed", "install", "1.20.1", "completed"),
+        ]));
+        let control = journal.load();
+        let store = PartStore::new(journal.0.join("parts"));
+        let failed = owned_part(&store, 41, 24, &["failed-1"]);
+        let published = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = published.clone();
+        control.set_emitter(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        // A folder where the journal is written: saving it fails.
+        let path = journal.0.join("download-jobs.json");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        assert!(control.clear_unfinished(std::slice::from_ref(&store)).is_err());
+        assert!(control.clear_history(std::slice::from_ref(&store), true).is_err());
+        assert!(control.clear_all_history(std::slice::from_ref(&store)).is_err());
+        let listed = control.list();
+        assert_eq!(listed.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["failed-1", "completed"], "the history is unchanged");
+        assert_eq!(published.load(Ordering::SeqCst), 0, "no snapshot without the rows removed");
+        assert!(!gone(&store, &failed), "the parts stay with the rows that kept them");
+
+        // Once the journal can be saved again, the same clear goes through.
+        fs::remove_dir(&path).unwrap();
+        assert_eq!(control.clear_unfinished(std::slice::from_ref(&store)).unwrap().tasks, 1);
+        assert!(gone(&store, &failed));
+        assert_eq!(journal.load().list().iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["completed"]);
     }
 
     #[test]
