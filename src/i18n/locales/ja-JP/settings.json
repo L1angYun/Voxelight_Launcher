@@ -110,7 +110,8 @@
       "permissionTier": "ツール権限",
       "proactiveWake": "クラッシュ時自動起動診断",
       "factoryReset": "初期状態にリセット",
-      "importLauncher": "インポート、他のランチャー、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge"
+      "importLauncher": "インポート、他のランチャー、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge",
+      "codingPlan": "Coding Plan Token Plan サブスクリプション プラン"
     }
   },
   "generalDescription": "サービス認証情報と移行可能なランチャープリセットを管理します。",
@@ -420,10 +421,15 @@
       "moonshot": "Kimi（Moonshot AI）",
       "zhipu": "Zhipu GLM",
       "volcengine": "Doubao（Volcengine Ark）",
-      "siliconflow": "SiliconFlow",
+      "mimo": "Xiaomi MiMo",
+      "minimax": "MiniMax",
+      "stepfun": "StepFun",
+      "qianfan": "Baidu Qianfan",
       "openai": "OpenAI",
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
+      "xai": "xAI（Grok）",
+      "siliconflow": "SiliconFlow",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
       "lmstudio": "LM Studio",
@@ -450,7 +456,19 @@
       "ok": "接続できました",
       "okDetail": "{{model}} はツールを使えます。応答時間 {{ms}} ms。",
       "notListed": "このモデルはサービスの一覧にありませんが、リクエストは成功しました。"
-    }
+    },
+    "vendorGroups": {
+      "china": "中国のサービス",
+      "global": "海外のサービス",
+      "platform": "モデルプラットフォーム",
+      "local": "このコンピューター",
+      "other": "その他"
+    },
+    "billing": "課金方式",
+    "billingUsage": "従量課金",
+    "billingPlanHint": "{{plan}} は専用のアドレスを使い、プランの枠から差し引かれます。プラン用に別のキーを発行するサービスもあるので、プランのページにあるキーを使ってください。",
+    "billingUsageHint": "従量課金のアドレスは使った分だけ課金され、プランの枠は使いません。",
+    "vendorWithPlan": "{{host}}、{{plan}} もあり"
   },
   "errors": {
     "proxy": {

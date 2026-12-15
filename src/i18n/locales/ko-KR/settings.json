@@ -110,7 +110,8 @@
       "permissionTier": "도구 권한",
       "proactiveWake": "충돌 시 자동 진단 호출",
       "factoryReset": "초기 상태 복원",
-      "importLauncher": "가져오기, 다른 런처, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge"
+      "importLauncher": "가져오기, 다른 런처, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge",
+      "codingPlan": "Coding Plan Token Plan 구독 요금제"
     }
   },
   "generalDescription": "서비스 자격 증명과 이동 가능한 런처 프리셋을 관리합니다.",
@@ -420,10 +421,15 @@
       "moonshot": "Kimi (Moonshot AI)",
       "zhipu": "Zhipu GLM",
       "volcengine": "Doubao (Volcengine Ark)",
-      "siliconflow": "SiliconFlow",
+      "mimo": "Xiaomi MiMo",
+      "minimax": "MiniMax",
+      "stepfun": "StepFun",
+      "qianfan": "Baidu Qianfan",
       "openai": "OpenAI",
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
+      "xai": "xAI (Grok)",
+      "siliconflow": "SiliconFlow",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
       "lmstudio": "LM Studio",
@@ -450,7 +456,19 @@
       "ok": "연결됨",
       "okDetail": "{{model}}에서 도구를 쓸 수 있습니다. 응답 시간 {{ms}} ms.",
       "notListed": "이 모델은 서비스 목록에 없지만 요청은 성공했습니다."
-    }
+    },
+    "vendorGroups": {
+      "china": "중국 서비스",
+      "global": "해외 서비스",
+      "platform": "모델 플랫폼",
+      "local": "이 컴퓨터",
+      "other": "기타"
+    },
+    "billing": "과금 방식",
+    "billingUsage": "종량제",
+    "billingPlanHint": "{{plan}}은(는) 전용 주소를 쓰고 요금제 한도에서 차감됩니다. 요금제용 키를 따로 발급하는 서비스도 있으니 요금제 페이지의 키를 사용하세요.",
+    "billingUsageHint": "종량제 주소는 사용한 만큼 과금되며 요금제 한도를 쓰지 않습니다.",
+    "vendorWithPlan": "{{host}}, {{plan}}도 있음"
   },
   "errors": {
     "proxy": {

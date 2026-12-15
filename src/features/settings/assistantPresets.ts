@@ -1,35 +1,81 @@
 import type { AssistantProvider } from "../../lib/assistantTypes";
 
-/** A service Lumen knows the address of. Choosing one fills in the API style and address. */
-export interface AssistantPreset {
-  id: string;
+/** One address of a service, in an API style. */
+export interface AssistantEndpoint {
   provider: AssistantProvider;
   baseUrl: string;
+}
+
+/**
+ * A subscription some services sell beside the pay-as-you-go API (a coding or
+ * token plan). It has its own address, and often its own key; calls to the
+ * ordinary address are billed by use and never count against the plan.
+ */
+export interface AssistantPlan extends AssistantEndpoint {
+  /** The service's own name for the plan; a product name, not translated. */
+  name: string;
+  aliases?: AssistantEndpoint[];
+  exampleModel?: string;
+}
+
+export type AssistantPresetGroup = "china" | "global" | "platform" | "local";
+
+/** A service Lumen knows the address of. Choosing one fills in the API style and address. */
+export interface AssistantPreset extends AssistantEndpoint {
+  id: string;
+  group: AssistantPresetGroup;
   /** Other addresses of the same service that count as this preset. */
-  aliases?: { provider: AssistantProvider; baseUrl: string }[];
+  aliases?: AssistantEndpoint[];
   /** A model name to show as an example; only names the service documents. */
   exampleModel?: string;
+  plan?: AssistantPlan;
   /** Runs on this computer and needs no key. */
   local?: boolean;
 }
 
 export const CUSTOM_PRESET = "custom";
 
+export const ASSISTANT_PRESET_GROUPS: AssistantPresetGroup[] = ["china", "global", "platform", "local"];
+
 export const ASSISTANT_PRESETS: AssistantPreset[] = [
-  { id: "deepseek", provider: "openai", baseUrl: "https://api.deepseek.com", exampleModel: "deepseek-flash",
+  { id: "deepseek", group: "china", provider: "openai", baseUrl: "https://api.deepseek.com", exampleModel: "deepseek-flash",
     aliases: [{ provider: "openai", baseUrl: "https://api.deepseek.com/v1" }, { provider: "anthropic", baseUrl: "https://api.deepseek.com/anthropic" }] },
-  { id: "dashscope", provider: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
-  { id: "moonshot", provider: "openai", baseUrl: "https://api.moonshot.cn/v1", aliases: [{ provider: "openai", baseUrl: "https://api.moonshot.ai/v1" }] },
-  { id: "zhipu", provider: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4" },
-  { id: "volcengine", provider: "openai", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
-  { id: "siliconflow", provider: "openai", baseUrl: "https://api.siliconflow.cn/v1" },
-  { id: "openai", provider: "openai", baseUrl: "https://api.openai.com/v1" },
-  { id: "anthropic", provider: "anthropic", baseUrl: "https://api.anthropic.com", exampleModel: "claude-haiku-5-5" },
-  { id: "gemini", provider: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
-  { id: "openrouter", provider: "openai", baseUrl: "https://openrouter.ai/api/v1" },
-  { id: "ollama", provider: "openai", baseUrl: "http://127.0.0.1:11434/v1", local: true,
+  { id: "dashscope", group: "china", provider: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    plan: { name: "Coding Plan", provider: "openai", baseUrl: "https://coding.dashscope.aliyuncs.com/v1",
+      aliases: [{ provider: "anthropic", baseUrl: "https://coding.dashscope.aliyuncs.com/apps/anthropic" }] } },
+  { id: "moonshot", group: "china", provider: "openai", baseUrl: "https://api.moonshot.cn/v1", aliases: [{ provider: "openai", baseUrl: "https://api.moonshot.ai/v1" }],
+    plan: { name: "Kimi Code", provider: "openai", baseUrl: "https://api.kimi.com/coding/v1", exampleModel: "kimi-for-coding",
+      aliases: [{ provider: "anthropic", baseUrl: "https://api.kimi.com/coding" }] } },
+  { id: "zhipu", group: "china", provider: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    plan: { name: "GLM Coding Plan", provider: "openai", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4" } },
+  { id: "volcengine", group: "china", provider: "openai", baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    plan: { name: "Coding Plan", provider: "openai", baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3", exampleModel: "ark-code-latest",
+      aliases: [{ provider: "anthropic", baseUrl: "https://ark.cn-beijing.volces.com/api/coding" }] } },
+  { id: "mimo", group: "china", provider: "openai", baseUrl: "https://api.xiaomimimo.com/v1",
+    aliases: [{ provider: "anthropic", baseUrl: "https://api.xiaomimimo.com/anthropic" }],
+    plan: { name: "Token Plan", provider: "openai", baseUrl: "https://token-plan-cn.xiaomimimo.com/v1",
+      aliases: [
+        { provider: "openai", baseUrl: "https://token-plan-sgp.xiaomimimo.com/v1" },
+        { provider: "openai", baseUrl: "https://token-plan-ams.xiaomimimo.com/v1" },
+        { provider: "anthropic", baseUrl: "https://token-plan-cn.xiaomimimo.com/anthropic" },
+      ] } },
+  { id: "minimax", group: "china", provider: "openai", baseUrl: "https://api.minimaxi.com/v1",
+    aliases: [{ provider: "openai", baseUrl: "https://api.minimax.io/v1" }, { provider: "anthropic", baseUrl: "https://api.minimaxi.com/anthropic" }] },
+  { id: "stepfun", group: "china", provider: "openai", baseUrl: "https://api.stepfun.com/v1",
+    plan: { name: "Step Plan", provider: "openai", baseUrl: "https://api.stepfun.com/step_plan/v1",
+      aliases: [{ provider: "anthropic", baseUrl: "https://api.stepfun.com/step_plan" }] } },
+  { id: "qianfan", group: "china", provider: "openai", baseUrl: "https://qianfan.baidubce.com/v2",
+    plan: { name: "Coding Plan", provider: "openai", baseUrl: "https://qianfan.baidubce.com/v2/coding", exampleModel: "qianfan-code-latest",
+      aliases: [{ provider: "anthropic", baseUrl: "https://qianfan.baidubce.com/anthropic/coding" }] } },
+  { id: "openai", group: "global", provider: "openai", baseUrl: "https://api.openai.com/v1" },
+  { id: "anthropic", group: "global", provider: "anthropic", baseUrl: "https://api.anthropic.com", exampleModel: "claude-haiku-5-5" },
+  { id: "gemini", group: "global", provider: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { id: "xai", group: "global", provider: "openai", baseUrl: "https://api.x.ai/v1" },
+  { id: "siliconflow", group: "platform", provider: "openai", baseUrl: "https://api.siliconflow.cn/v1" },
+  { id: "openrouter", group: "platform", provider: "openai", baseUrl: "https://openrouter.ai/api/v1" },
+  { id: "ollama", group: "local", provider: "openai", baseUrl: "http://127.0.0.1:11434/v1", local: true,
     aliases: [{ provider: "openai", baseUrl: "http://localhost:11434/v1" }] },
-  { id: "lmstudio", provider: "openai", baseUrl: "http://127.0.0.1:1234/v1", local: true,
+  { id: "lmstudio", group: "local", provider: "openai", baseUrl: "http://127.0.0.1:1234/v1", local: true,
     aliases: [{ provider: "openai", baseUrl: "http://localhost:1234/v1" }] },
 ];
 
@@ -54,13 +100,23 @@ function comparable(url: string): string {
   }
 }
 
+function matches(entries: AssistantEndpoint[], provider: AssistantProvider, address: string): boolean {
+  return entries.some((entry) => entry.provider === provider && comparable(entry.baseUrl) === address);
+}
+
+/** The service and billing the saved style and address belong to; `custom` when no preset has them. */
+export function serviceFor(provider: AssistantProvider, baseUrl: string): { id: string; plan: boolean } {
+  const address = comparable(effectiveBaseUrl(provider, baseUrl));
+  for (const preset of ASSISTANT_PRESETS) {
+    if (matches([preset, ...(preset.aliases ?? [])], provider, address)) return { id: preset.id, plan: false };
+    if (preset.plan && matches([preset.plan, ...(preset.plan.aliases ?? [])], provider, address)) return { id: preset.id, plan: true };
+  }
+  return { id: CUSTOM_PRESET, plan: false };
+}
+
 /** The preset the saved style and address belong to, or `custom`. */
 export function presetFor(provider: AssistantProvider, baseUrl: string): string {
-  const address = comparable(effectiveBaseUrl(provider, baseUrl));
-  const match = ASSISTANT_PRESETS.find((preset) =>
-    [{ provider: preset.provider, baseUrl: preset.baseUrl }, ...(preset.aliases ?? [])]
-      .some((entry) => entry.provider === provider && comparable(entry.baseUrl) === address));
-  return match?.id ?? CUSTOM_PRESET;
+  return serviceFor(provider, baseUrl).id;
 }
 
 export function presetById(id: string): AssistantPreset | undefined {

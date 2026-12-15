@@ -110,7 +110,8 @@
       "permissionTier": "工具權限",
       "proactiveWake": "崩潰主動喚醒診斷",
       "factoryReset": "還原初始狀態 重設出廠設定",
-      "importLauncher": "匯入、其他啟動器、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge"
+      "importLauncher": "匯入、其他啟動器、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge",
+      "codingPlan": "Coding Plan Token Plan 程式方案 訂閱 包月"
     }
   },
   "generalDescription": "服務認證資訊與可攜式啟動器設定組。",
@@ -420,10 +421,15 @@
       "moonshot": "Kimi（月之暗面）",
       "zhipu": "智譜 GLM",
       "volcengine": "豆包（火山方舟）",
-      "siliconflow": "矽基流動",
+      "mimo": "小米 MiMo",
+      "minimax": "MiniMax",
+      "stepfun": "階躍星辰",
+      "qianfan": "百度千帆",
       "openai": "OpenAI",
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
+      "xai": "xAI（Grok）",
+      "siliconflow": "矽基流動",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
       "lmstudio": "LM Studio",
@@ -450,7 +456,19 @@
       "ok": "連線正常",
       "okDetail": "{{model}} 可以呼叫工具，用時 {{ms}} ms。",
       "notListed": "這個模型不在服務商的清單裡，但請求成功了。"
-    }
+    },
+    "vendorGroups": {
+      "china": "中國大陸服務",
+      "global": "國際服務",
+      "platform": "聚合平台",
+      "local": "本機執行",
+      "other": "其他"
+    },
+    "billing": "計費方式",
+    "billingUsage": "按量計費",
+    "billingPlanHint": "{{plan}} 使用專屬網址，用量從方案額度扣除。有些服務商會為方案另發金鑰，請使用方案頁面上的那一把。",
+    "billingUsageHint": "按量計費的網址依用量收費，不會用到方案額度。",
+    "vendorWithPlan": "{{host}}，另有 {{plan}}"
   },
   "errors": {
     "proxy": {

@@ -111,7 +111,8 @@
       "permissionTier": "Tool permissions",
       "proactiveWake": "Proactive wake crash diagnostics",
       "factoryReset": "Factory reset initial state",
-      "importLauncher": "import, other launcher, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge"
+      "importLauncher": "import, other launcher, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge",
+      "codingPlan": "Coding Plan Token Plan subscription"
     }
   },
   "generalDescription": "Service credentials and portable launcher presets.",
@@ -423,10 +424,15 @@
       "moonshot": "Kimi (Moonshot AI)",
       "zhipu": "Zhipu GLM",
       "volcengine": "Doubao (Volcengine Ark)",
-      "siliconflow": "SiliconFlow",
+      "mimo": "Xiaomi MiMo",
+      "minimax": "MiniMax",
+      "stepfun": "StepFun",
+      "qianfan": "Baidu Qianfan",
       "openai": "OpenAI",
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
+      "xai": "xAI (Grok)",
+      "siliconflow": "SiliconFlow",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
       "lmstudio": "LM Studio",
@@ -453,7 +459,19 @@
       "ok": "Connected",
       "okDetail": "{{model}} can use tools; the reply took {{ms}} ms.",
       "notListed": "The model is not in the service's list, but the request worked."
-    }
+    },
+    "vendorGroups": {
+      "china": "China",
+      "global": "International",
+      "platform": "Model platforms",
+      "local": "On this computer",
+      "other": "Other"
+    },
+    "billing": "Billing",
+    "billingUsage": "Pay as you go",
+    "billingPlanHint": "{{plan}} uses its own address and draws on the plan's quota. Some services issue a separate key for the plan; use the one from the plan's page.",
+    "billingUsageHint": "The pay-as-you-go address is billed by use and never draws on a plan.",
+    "vendorWithPlan": "{{host}}, also {{plan}}"
   },
   "errors": {
     "proxy": {

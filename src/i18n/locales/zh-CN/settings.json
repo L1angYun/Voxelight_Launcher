@@ -110,7 +110,8 @@
       "permissionTier": "工具权限",
       "proactiveWake": "崩溃主动唤醒诊断",
       "factoryReset": "恢复出厂初始状态",
-      "importLauncher": "导入、其他启动器、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge"
+      "importLauncher": "导入、其他启动器、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge",
+      "codingPlan": "Coding Plan Token Plan 编程套餐 订阅 包月"
     }
   },
   "generalDescription": "服务接入与可迁移的启动器预设。",
@@ -420,10 +421,15 @@
       "moonshot": "Kimi（月之暗面）",
       "zhipu": "智谱 GLM",
       "volcengine": "豆包（火山方舟）",
-      "siliconflow": "硅基流动",
+      "mimo": "小米 MiMo",
+      "minimax": "MiniMax",
+      "stepfun": "阶跃星辰",
+      "qianfan": "百度千帆",
       "openai": "OpenAI",
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
+      "xai": "xAI（Grok）",
+      "siliconflow": "硅基流动",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
       "lmstudio": "LM Studio",
@@ -450,7 +456,19 @@
       "ok": "连接正常",
       "okDetail": "{{model}} 可以调用工具，用时 {{ms}} ms。",
       "notListed": "这个模型不在服务商的列表里，但请求成功了。"
-    }
+    },
+    "vendorGroups": {
+      "china": "国内服务",
+      "global": "海外服务",
+      "platform": "聚合平台",
+      "local": "本机运行",
+      "other": "其他"
+    },
+    "billing": "计费方式",
+    "billingUsage": "按量付费",
+    "billingPlanHint": "{{plan}} 走专属地址，用量从套餐额度里扣。有的服务商给套餐单独发密钥，请用套餐页面里的那个。",
+    "billingUsageHint": "按量付费的地址按用量扣费，不会用到套餐额度。",
+    "vendorWithPlan": "{{host}}，另有 {{plan}}"
   },
   "errors": {
     "proxy": {

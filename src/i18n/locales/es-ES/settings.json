@@ -111,7 +111,8 @@
       "permissionTier": "Permisos de herramientas",
       "proactiveWake": "Activación proactiva diagnóstico de fallos",
       "factoryReset": "Restablecer estado inicial de fábrica",
-      "importLauncher": "importar, otro iniciador, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge"
+      "importLauncher": "importar, otro iniciador, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge",
+      "codingPlan": "Coding Plan Token Plan suscripción plan"
     }
   },
   "generalDescription": "Credenciales de servicios y preajustes portables del iniciador.",
@@ -423,10 +424,15 @@
       "moonshot": "Kimi (Moonshot AI)",
       "zhipu": "Zhipu GLM",
       "volcengine": "Doubao (Volcengine Ark)",
-      "siliconflow": "SiliconFlow",
+      "mimo": "Xiaomi MiMo",
+      "minimax": "MiniMax",
+      "stepfun": "StepFun",
+      "qianfan": "Baidu Qianfan",
       "openai": "OpenAI",
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
+      "xai": "xAI (Grok)",
+      "siliconflow": "SiliconFlow",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
       "lmstudio": "LM Studio",
@@ -453,7 +459,19 @@
       "ok": "Conexión correcta",
       "okDetail": "{{model}} puede usar herramientas; respondió en {{ms}} ms.",
       "notListed": "El modelo no figura en la lista del servicio, pero la petición funcionó."
-    }
+    },
+    "vendorGroups": {
+      "china": "China",
+      "global": "Internacional",
+      "platform": "Plataformas de modelos",
+      "local": "En este equipo",
+      "other": "Otro"
+    },
+    "billing": "Facturación",
+    "billingUsage": "Pago por uso",
+    "billingPlanHint": "{{plan}} usa su propia dirección y descuenta del cupo del plan. Algunos servicios dan una clave aparte para el plan; usa la de la página del plan.",
+    "billingUsageHint": "La dirección de pago por uso cobra lo que usas y nunca descuenta de un plan.",
+    "vendorWithPlan": "{{host}}, también {{plan}}"
   },
   "errors": {
     "proxy": {

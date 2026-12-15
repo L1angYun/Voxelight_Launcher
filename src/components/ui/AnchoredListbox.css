@@ -95,6 +95,15 @@
   --vx-listbox-option-radius: var(--radius-sm);
 }
 .vx-select__listbox { margin: 0; padding: 0; scrollbar-gutter: stable; list-style: none; }
+/* A group's heading: quieter than its options and never highlighted. A later
+   group keeps a gap above its heading, so the groups read apart. */
+.vx-select__group {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--text-tertiary);
+  font: var(--type-caption-strong);
+  pointer-events: none;
+}
+.vx-select__option + .vx-select__group { margin-block-start: var(--space-2); }
 .vx-select__option {
   display: grid;
   grid-template-columns: minmax(0,1fr) var(--icon-md);

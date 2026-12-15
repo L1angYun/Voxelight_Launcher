@@ -43,6 +43,23 @@ async function render({ choices = options, disabled = false, dialog = false, mat
     : createElement("div", { style: { overflow: "hidden", transform: "translateX(0)" } }, control))));
 }
 
+it("shows a group's heading once above its options, and the keys pass it by", async () => {
+  await render({ choices: [
+    { value: "official", label: "Official only", group: "Mirrors" },
+    { value: "bmcl", label: "BMCLAPI", group: "Mirrors" },
+    { value: "auto", label: "Automatic", group: "Other" },
+  ] });
+  await key("ArrowDown");
+  const headings = [...listbox()!.querySelectorAll(".vx-select__group")];
+  expect(headings.map((item) => item.textContent)).toEqual(["Mirrors", "Other"]);
+  expect(headings.every((item) => item.getAttribute("role") === "presentation" && item.getAttribute("aria-hidden") === "true")).toBe(true);
+  expect(listbox()!.querySelectorAll('[role="option"]')).toHaveLength(3);
+  await key("ArrowDown");
+  await key("ArrowDown");
+  await key("Enter");
+  expect(onChange).toHaveBeenLastCalledWith("auto");
+});
+
 it("a surrounding label focuses the select without opening it, as a native one does", async () => {
   await render();
   await act(async () => root.render(createElement("label", null, createElement("span", { id: "hint" }, "Used for game files"),

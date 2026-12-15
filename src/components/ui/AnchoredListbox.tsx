@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type AriaAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type AriaAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { useAppearance } from "../../app/AppearanceProvider";
@@ -14,6 +14,8 @@ import "./AnchoredListbox.css";
 export interface ListboxOption {
   value: string; label: string; metadata?: string; metadataTitle?: string; icon?: ReactNode; disabled?: boolean;
   dataAttributes?: Record<`data-${string}`, string>;
+  /** A heading shown above the first of consecutive options that share it. Only a label: it is never chosen or focused. */
+  group?: string;
 }
 export interface AnchoredListboxProps extends AriaAttributes {
   value: string; onChange: (value: string) => void; options: ListboxOption[];
@@ -408,7 +410,10 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
     <AnchoredPopup popup={popup} className={cn("vx-listbox-popover", popupClassName)}>
       <GlassSurface variant="menu" className="vx-listbox-surface vx-overlay-motion">
         <ul ref={element => { listRef.current = element; }} id={listId} role="listbox" aria-label={label} className="vx-select__listbox vx-anchored-popup__scroll">
-          {options.map((option, index) => <li key={option.value} {...option.dataAttributes} id={`${listId}-${index}`} role="option"
+          {options.map((option, index) => <Fragment key={option.value}>
+            {option.group && option.group !== options[index - 1]?.group
+              ? <li role="presentation" aria-hidden="true" className="vx-select__group">{option.group}</li> : null}
+            <li {...option.dataAttributes} id={`${listId}-${index}`} role="option"
             aria-selected={index === selectedIndex} aria-disabled={option.disabled || undefined} data-active={index === active}
             data-value={option.value} data-has-icon={Boolean(option.icon)} className="vx-select__option"
             onPointerDown={(event) => event.preventDefault()}
@@ -417,7 +422,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
             {option.icon}<span className="vx-select__text"><span className="vx-select__value" title={option.label}>{option.label}</span>
               {option.metadata ? <span className="vx-select__metadata" title={option.metadataTitle ?? option.metadata}>{option.metadata}</span> : null}</span>
             {index === selectedIndex ? <Check size={16} data-selected-mark aria-hidden="true" /> : null}
-          </li>)}
+          </li></Fragment>)}
         </ul>
       </GlassSurface>
     </AnchoredPopup>

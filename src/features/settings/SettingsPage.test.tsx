@@ -1099,6 +1099,37 @@ describe("credentials and section guards", () => {
     expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("DeepSeek");
   });
 
+  it("switches a service between pay-as-you-go and its plan, each on its own address", async () => {
+    await render();
+    await click("Lumen & MCP");
+    await select("Service", "deepseek");
+    // A service without a plan offers no choice of billing.
+    expect(container.querySelector('[data-settings-target="assistant-billing"]')).toBeNull();
+    await select("Service", "moonshot");
+    expect(inputValue("API address")).toBe("https://api.moonshot.cn/v1");
+    const billing = () => container.querySelector<HTMLElement>('[data-settings-target="assistant-billing"]')!;
+    const option = (name: string) => [...billing().querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === name)!;
+    expect(option("Pay as you go").getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("billed by use and never draws on a plan");
+    await act(async () => option("Kimi Code").click());
+    expect(inputValue("API address")).toBe("https://api.kimi.com/coding/v1");
+    expect(inputValue("Model")).toBe("kimi-for-coding");
+    expect(option("Kimi Code").getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Kimi Code uses its own address and draws on the plan's quota");
+    // Someone on a plan most likely wants the next service's plan too.
+    await select("Service", "zhipu");
+    expect(inputValue("API address")).toBe("https://open.bigmodel.cn/api/coding/paas/v4");
+    await fill("Model", "glm-5");
+    await act(async () => option("Pay as you go").click());
+    expect(inputValue("API address")).toBe("https://open.bigmodel.cn/api/paas/v4");
+    // The same service names its models alike on both addresses.
+    expect(inputValue("Model")).toBe("glm-5");
+    // A plan address typed by hand still counts as that service's plan.
+    await fill("API address", "https://token-plan-sgp.xiaomimimo.com/v1");
+    expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("Xiaomi MiMo");
+    expect(option("Token Plan").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("shows the address an empty field uses instead of calling it optional", async () => {
     mockLauncher.config.assistantBaseUrl = "";
     await render();

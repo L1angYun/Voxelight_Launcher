@@ -113,7 +113,8 @@
       "permissionTier": "права инструментов",
       "proactiveWake": "автозапуск диагностики вылетов",
       "factoryReset": "сброс до исходного состояния",
-      "importLauncher": "импорт, другой лаунчер, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge"
+      "importLauncher": "импорт, другой лаунчер, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge",
+      "codingPlan": "Coding Plan Token Plan подписка тариф"
     }
   },
   "generalDescription": "Учётные данные сервисов и переносимые профили настроек лаунчера.",
@@ -429,10 +430,15 @@
       "moonshot": "Kimi (Moonshot AI)",
       "zhipu": "Zhipu GLM",
       "volcengine": "Doubao (Volcengine Ark)",
-      "siliconflow": "SiliconFlow",
+      "mimo": "Xiaomi MiMo",
+      "minimax": "MiniMax",
+      "stepfun": "StepFun",
+      "qianfan": "Baidu Qianfan",
       "openai": "OpenAI",
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
+      "xai": "xAI (Grok)",
+      "siliconflow": "SiliconFlow",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
       "lmstudio": "LM Studio",
@@ -459,7 +465,19 @@
       "ok": "Подключение работает",
       "okDetail": "{{model}} умеет вызывать инструменты; ответ за {{ms}} мс.",
       "notListed": "Модели нет в списке сервиса, но запрос прошёл."
-    }
+    },
+    "vendorGroups": {
+      "china": "Китай",
+      "global": "Международные",
+      "platform": "Платформы моделей",
+      "local": "На этом компьютере",
+      "other": "Другое"
+    },
+    "billing": "Оплата",
+    "billingUsage": "Оплата по факту",
+    "billingPlanHint": "{{plan}} работает через свой адрес и расходует лимит тарифа. Некоторые сервисы выдают для тарифа отдельный ключ — используйте ключ со страницы тарифа.",
+    "billingUsageHint": "Адрес с оплатой по факту списывает деньги за использование и не трогает лимит тарифа.",
+    "vendorWithPlan": "{{host}}, есть и {{plan}}"
   },
   "errors": {
     "proxy": {

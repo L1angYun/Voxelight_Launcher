@@ -24,7 +24,8 @@ import { openAssistantLabel } from "./settingsIndex";
 import { ModelPicker } from "./ModelPicker";
 import { serviceWords } from "../assistant/serviceWords";
 import {
-  ASSISTANT_PRESETS, CUSTOM_PRESET, DEFAULT_BASE_URL, effectiveBaseUrl, isLoopbackAddress, presetById, presetFor, presetHost,
+  ASSISTANT_PRESETS, CUSTOM_PRESET, DEFAULT_BASE_URL, effectiveBaseUrl, isLoopbackAddress, presetById, presetHost, serviceFor,
+  type AssistantPreset,
 } from "./assistantPresets";
 import type { SettingsSectionProps } from "./types";
 
@@ -142,9 +143,12 @@ export function AssistantSettings({
   };
 
   // The service on screen: a known one fills in the API style and address.
-  const derivedPreset = presetFor(config.assistantProvider, config.assistantBaseUrl);
+  const derivedService = serviceFor(config.assistantProvider, config.assistantBaseUrl);
+  const derivedPreset = derivedService.id;
   const presetId = customChosen ? CUSTOM_PRESET : derivedPreset;
   const preset = presetById(presetId);
+  // A service with a coding or token plan answers on a second address.
+  const onPlan = !customChosen && derivedService.plan;
   const shownAddress = effectiveBaseUrl(config.assistantProvider, config.assistantBaseUrl);
   const loopback = isLoopbackAddress(shownAddress);
   const modelName = config.assistantModel.trim();
@@ -162,9 +166,23 @@ export function AssistantSettings({
     if (!next) return;
     setCustomChosen(false);
     setAddressDraft(null);
-    if (next.id === derivedPreset && next.provider === config.assistantProvider) return;
+    if (next.id === derivedPreset) return;
     // A model name belongs to one service; the new one's list offers its own.
-    onChange({ ...config, assistantProvider: next.provider, assistantBaseUrl: next.baseUrl, assistantModel: next.exampleModel ?? "" });
+    // Someone on a plan most likely has the next service's plan too.
+    const endpoint = onPlan && next.plan ? next.plan : next;
+    onChange({ ...config, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: endpoint.exampleModel ?? next.exampleModel ?? "" });
+  }
+
+  function chooseBilling(service: AssistantPreset, plan: boolean) {
+    if (!service.plan || plan === onPlan) return;
+    setAddressDraft(null);
+    const endpoint = plan ? service.plan : service;
+    // A plan may name its models differently; an example it documents replaces
+    // the old one, and the plan's own example goes when leaving the plan.
+    const leaving = plan ? service.exampleModel : service.plan.exampleModel;
+    const model = endpoint.exampleModel
+      ?? (modelName && modelName !== leaving ? config.assistantModel : service.exampleModel ?? "");
+    onChange({ ...config, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: model });
   }
 
   useEffect(() => {
@@ -397,12 +415,33 @@ export function AssistantSettings({
                 ...ASSISTANT_PRESETS.map((item) => ({
                   value: item.id,
                   label: t(`settings:assistant.vendors.${item.id}`),
-                  metadata: item.local ? t("settings:assistant.vendorLocal", { host: presetHost(item) }) : presetHost(item),
+                  metadata: item.local
+                    ? t("settings:assistant.vendorLocal", { host: presetHost(item) })
+                    : item.plan ? t("settings:assistant.vendorWithPlan", { host: presetHost(item), plan: item.plan.name }) : presetHost(item),
+                  group: t(`settings:assistant.vendorGroups.${item.group}`),
                 })),
-                { value: CUSTOM_PRESET, label: t("settings:assistant.vendors.custom"), metadata: t("settings:assistant.vendorCustom") },
+                {
+                  value: CUSTOM_PRESET, label: t("settings:assistant.vendors.custom"), metadata: t("settings:assistant.vendorCustom"),
+                  group: t("settings:assistant.vendorGroups.other"),
+                },
               ]}
             />
           </label>
+          {preset?.plan ? (
+            <div className="vx-settings-labelled" data-settings-target="assistant-billing">
+              <span>{t("settings:assistant.billing")}</span>
+              <Segmented
+                semantic="toggle"
+                label={t("settings:assistant.billing")}
+                value={onPlan ? "plan" : "usage"}
+                onChange={(value) => chooseBilling(preset, value === "plan")}
+                options={[
+                  { value: "usage", label: t("settings:assistant.billingUsage") },
+                  { value: "plan", label: preset.plan.name },
+                ]}
+              />
+            </div>
+          ) : null}
           {presetId === CUSTOM_PRESET ? (
             <label data-settings-target="assistant-api-style">
               {t("settings:assistant.provider")}
@@ -418,6 +457,11 @@ export function AssistantSettings({
             </label>
           ) : null}
         </div>
+        {preset?.plan ? (
+          <p className="vx-assistant-billing-hint">
+            {onPlan ? t("settings:assistant.billingPlanHint", { plan: preset.plan.name }) : t("settings:assistant.billingUsageHint")}
+          </p>
+        ) : null}
 
         <label data-settings-target="assistant-base-url">
           {t("settings:assistant.baseUrl")}
