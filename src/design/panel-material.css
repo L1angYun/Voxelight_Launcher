@@ -40,6 +40,14 @@
   /* How much panel colour the frost keeps over the blurred world. Over a
      photo the panels keep more: a photo can be far brighter or darker than
      the world, and 90% holds tertiary text above 4.5:1 on any photo. */
+  /* With the layered inner material, a card or panel inside a frosted one is
+     a lighter layer of the same glass instead of an opaque plate: it takes
+     the frost's tint and keeps a lit top edge and a hairline. */
+  :root[data-inner-material="layered"][data-panel-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] :is(.vx-rail, .vx-panel, .vx-card) :is(.vx-panel, .vx-card) {
+    border-color: var(--border-subtle);
+    background: var(--layer-inner);
+    box-shadow: var(--edge-layer-inner);
+  }
   .vx-glass-provider { --vx-panel-frost: 76%; }
   :root[data-theme="light"] .vx-glass-provider { --vx-panel-frost: 70%; }
   .vx-app-body:has(> .vx-app-background[data-visible="true"]) { --vx-panel-frost: 90%; }

@@ -35,11 +35,16 @@
   min-block-size: var(--row-lg);
   min-width: 0;
   border-radius: var(--radius-pill);
-  transition: background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .vx-rail-list__item[data-selected] {
   background-color: var(--fill-selected);
+}
+/* The layered inner material lifts the current row like a segmented mark. */
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-rail-list__item[data-selected] {
+  background-color: var(--chip-raised);
+  box-shadow: var(--edge-chip-raised);
 }
 
 .vx-rail-list__item[data-selected] .vx-rail-list__title {

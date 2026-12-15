@@ -124,6 +124,11 @@
 .vx-select__option > svg { color: var(--text-secondary); }
 .vx-select__option[data-active="true"] { background: var(--fill-hover); }
 .vx-select__option[aria-selected="true"] { background: var(--fill-selected); font-weight: var(--weight-strong); }
+/* The layered inner material lifts the chosen option like a segmented control's mark. */
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-select__option[aria-selected="true"] {
+  background: var(--chip-raised);
+  box-shadow: var(--edge-chip-raised);
+}
 .vx-select__option[aria-selected="true"] > [data-selected-mark] { color: var(--accent-ink); }
 .vx-select__option[aria-disabled="true"] { opacity: 1; color: var(--text-disabled); cursor: not-allowed; }
 .vx-select__option[data-version-directory] { margin-top: var(--space-1); }

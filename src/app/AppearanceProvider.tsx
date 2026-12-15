@@ -1,5 +1,5 @@
 import { OVERLAY_MATERIAL } from "./overlayMaterial";
-import { DRAWER_BANDS, LIGHT_GLASS, LIGHT_SCRIM, MENU_TINT, PANEL_MATERIAL } from "./lookMaterial";
+import { DRAWER_BANDS, INNER_MATERIAL, LIGHT_GLASS, LIGHT_SCRIM, MENU_TINT, PANEL_MATERIAL } from "./lookMaterial";
 import {
   createContext,
   useCallback,
@@ -244,6 +244,7 @@ export function AppearanceProvider({
     setData("overlayMaterial", OVERLAY_MATERIAL);
     setData("lightGlass", LIGHT_GLASS);
     setData("panelMaterial", PANEL_MATERIAL);
+    setData("innerMaterial", INNER_MATERIAL);
     setData("drawerBands", DRAWER_BANDS);
     setData("lightScrim", LIGHT_SCRIM);
     setData("menuTint", MENU_TINT);

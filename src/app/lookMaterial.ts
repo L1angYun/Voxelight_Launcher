@@ -25,3 +25,9 @@ export const MENU_TINT: "adaptive" | "dense" = "dense";
 // PROGRESS_FLOW: "merge" draws nearby dots into the head as fine accent
 // threads. "drift" (the look before 0.7.0) floats dots across the unfilled groove.
 export const PROGRESS_FLOW: "drift" | "merge" = "merge";
+
+// INNER_MATERIAL: "layered" lets a segmented control's track inside a panel,
+// rail or dialog take that surface's tint and lifts the selected item as a lit
+// chip; "solid" (the look before 0.7.0) paints an opaque track and a flat grey
+// mark, which clashed with some accent and ambient colours.
+export const INNER_MATERIAL: "solid" | "layered" = "layered";

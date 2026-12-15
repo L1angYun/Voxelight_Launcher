@@ -73,6 +73,12 @@
   --fill-hover: rgb(237 233 224 / .06);
   --fill-selected: rgb(237 233 224 / .10);
   --fill-pressed: rgb(237 233 224 / .14);
+  /* Layered inner material: a track that takes the tint of the surface under
+     it, and a selected item lifted as a lit chip (INNER_MATERIAL). */
+  --layer-inner: rgb(237 233 224 / .05);
+  --edge-layer-inner: inset 0 1px 0 rgb(237 233 224 / .06);
+  --chip-raised: rgb(237 233 224 / .12);
+  --edge-chip-raised: inset 0 1px 0 rgb(237 233 224 / .1), 0 1px 3px rgb(0 0 0 / .35);
   /* 文字：暖光 h≈85 */
   --text-primary: #efede9;
   --text-secondary: #b6b4b0;
@@ -338,6 +344,10 @@
   --fill-hover: rgb(32 35 40 / .05);
   --fill-selected: rgb(32 35 40 / .08);
   --fill-pressed: rgb(32 35 40 / .12);
+  --layer-inner: rgb(255 255 255 / .38);
+  --edge-layer-inner: inset 0 1px 0 rgb(255 255 255 / .7);
+  --chip-raised: rgb(255 255 255 / .86);
+  --edge-chip-raised: inset 0 1px 0 rgb(255 255 255 / .95), 0 1px 3px rgb(50 45 36 / .14), 0 0 0 1px rgb(50 45 36 / .05);
   --text-primary: #202328;
   --text-secondary: #484c52;
   --text-tertiary: #5c6065;

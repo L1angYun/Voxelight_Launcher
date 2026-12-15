@@ -63,7 +63,7 @@
     display: flex; align-items: center; gap: var(--space-3); inline-size: 100%;
     min-block-size: var(--row-md); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill);
     background: transparent; color: var(--text-secondary); font: var(--type-body); text-align: start;
-    transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+    transition: background-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
   }
   .vx-library-rail__action-icon {
     display: inline-grid; place-items: center; inline-size: var(--vx-library-folder-icon);
@@ -73,6 +73,9 @@
     background: var(--fill-selected); color: var(--text-primary); font-weight: var(--weight-strong);
   }
   .vx-library-rail__action[data-selected] .vx-library-rail__action-icon { color: var(--text-primary); }
+  :root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-library-rail__action[data-selected] {
+    background: var(--chip-raised); box-shadow: var(--edge-chip-raised);
+  }
 
   /* Header, toolbar and strip */
   /* The page header owns 66 px and leaves 24 px to the toolbar, so the whole
