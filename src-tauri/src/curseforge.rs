@@ -1070,7 +1070,8 @@ fn plan_version(file: &CfFile) -> Version {
 /// fingerprint service identified in the target folder (project id → sorted
 /// `(file name, file)` entries). `other_installed` lazily caches scans of
 /// sibling class folders (e.g. `mods/` when installing a resource pack or
-/// shader) for check-only cross-category dependencies.
+/// shader) for check-only cross-category dependencies and incompatible
+/// projects of another class.
 struct CurseforgeDependencySource<'a> {
     state: &'a LauncherState,
     client: &'a reqwest::Client,
@@ -1155,27 +1156,7 @@ impl CurseforgeDependencySource<'_> {
         if dep_kind == ResourceKind::Mod && dep_loader.is_none() {
             return Err(dependency_install_first_error(project, Some(dep_kind)));
         }
-        let cached = self
-            .other_installed
-            .lock()
-            .ok()
-            .and_then(|map| map.get(&dep_class).cloned());
-        let found = match cached {
-            Some(found) => found,
-            None => {
-                let dep_dir = safe_join(game_dir, dep_kind.folder())?;
-                let scanned = if dep_dir.exists() {
-                    installed_dependencies(self.state, self.client, self.key, &dep_dir, dep_kind, None)
-                        .await?
-                } else {
-                    HashMap::new()
-                };
-                if let Ok(mut map) = self.other_installed.lock() {
-                    map.insert(dep_class, scanned.clone());
-                }
-                scanned
-            }
-        };
+        let found = self.installed_in_class(game_dir, dep_class, dep_kind).await?;
         let present = found.get(&project.id).is_some_and(|files| {
             files
                 .iter()
@@ -1186,6 +1167,52 @@ impl CurseforgeDependencySource<'_> {
         } else {
             Err(dependency_install_first_error(project, Some(dep_kind)))
         }
+    }
+
+    /// The enabled files identified in the folder of `class` under
+    /// `game_dir`, scanned at most once per install.
+    async fn installed_in_class(
+        &self,
+        game_dir: &Path,
+        class: u64,
+        kind: ResourceKind,
+    ) -> Result<HashMap<u64, Vec<(String, CfFile)>>, String> {
+        let cached = self
+            .other_installed
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&class).cloned());
+        if let Some(found) = cached {
+            return Ok(found);
+        }
+        let directory = safe_join(game_dir, kind.folder())?;
+        let scanned = if directory.exists() {
+            installed_dependencies(self.state, self.client, self.key, &directory, kind, None)
+                .await?
+        } else {
+            HashMap::new()
+        };
+        if let Ok(mut map) = self.other_installed.lock() {
+            map.insert(class, scanned.clone());
+        }
+        Ok(scanned)
+    }
+
+    /// The local file name of an enabled copy of `id`, in the target folder
+    /// first, then in another class folder already scanned.
+    fn local_name(&self, id: u64) -> Option<String> {
+        let first = |found: &HashMap<u64, Vec<(String, CfFile)>>| {
+            found
+                .get(&id)
+                .and_then(|files| files.first())
+                .map(|(name, _)| name.clone())
+        };
+        first(&self.installed).or_else(|| {
+            self.other_installed
+                .lock()
+                .ok()
+                .and_then(|map| map.values().find_map(first))
+        })
     }
 
     /// Newest compatible release first, then the newest beta, and only then
@@ -1255,15 +1282,37 @@ impl DependencySource for CurseforgeDependencySource<'_> {
             .unwrap_or_default()
     }
 
+    /// A project of another class is looked for in its own folder: a shader
+    /// that names an enabled mod incompatible conflicts with it too. A
+    /// project CurseForge no longer has cannot be identified locally either.
+    async fn installed_anywhere(&self, project: &str) -> Result<Vec<Version>, String> {
+        let here = self.installed(project);
+        let Some(game_dir) = self.game_dir.filter(|_| here.is_empty()) else {
+            return Ok(here);
+        };
+        let id = project_id(project)?;
+        let project = match self.project(id).await {
+            Ok(project) => project,
+            Err(error) if error == dependency_request_error(id, NOT_FOUND.into()) => return Ok(here),
+            Err(error) => return Err(error),
+        };
+        let class = project.class_id.unwrap_or(0);
+        let expected = class_id(self.resource_type)?;
+        let Some(kind) = kind_for_class(class).filter(|_| class != expected) else {
+            return Ok(here);
+        };
+        let found = self.installed_in_class(game_dir, class, kind).await?;
+        Ok(found
+            .get(&id)
+            .map(|files| files.iter().map(|(_, file)| plan_version(file)).collect())
+            .unwrap_or_default())
+    }
+
     async fn project_label(&self, project: &str) -> String {
         let Ok(id) = project_id(project) else {
             return project.to_owned();
         };
-        let local_name = self
-            .installed
-            .get(&id)
-            .and_then(|files| files.first())
-            .map(|(name, _)| name.clone());
+        let local_name = self.local_name(id);
         let project_name = if let Some(cached) = self
             .projects
             .lock()

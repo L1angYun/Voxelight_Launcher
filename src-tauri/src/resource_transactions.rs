@@ -44,6 +44,11 @@ pub(crate) trait DependencySource {
     /// Every enabled local version of `project`; the planner decides whether
     /// one is compatible or conflicts.
     fn installed(&self, project: &str) -> Vec<Version>;
+    /// Every enabled local version of `project` wherever it belongs, such as a
+    /// mod an incompatible shader names; by default only `installed`.
+    async fn installed_anywhere(&self, project: &str) -> Result<Vec<Version>, String> {
+        Ok(self.installed(project))
+    }
     /// A human-readable project label for error messages (such as incompatible
     /// or cyclic dependencies).
     async fn project_label(&self, project: &str) -> String {
@@ -498,7 +503,8 @@ pub(crate) async fn resolve_dependency_plan(
             .values()
             .any(|node| node.enabled && conflicts(&node.version))
             || source
-                .installed(&project)
+                .installed_anywhere(&project)
+                .await?
                 .into_iter()
                 .any(|version| {
                     !nodes.get(&version.project_id).is_some_and(|node| node.enabled) && conflicts(&version)

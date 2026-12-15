@@ -8594,6 +8594,60 @@ mod tests {
     }
 
     #[test]
+    fn a_curseforge_shader_refuses_an_incompatible_mod_that_is_enabled() {
+        let (root, state) = resource_fixture();
+        save_curseforge_key(&state);
+        let mods_dir = mods(&state);
+        let shaders_dir = resource_target(&state, "fabric-test", None, ResourceKind::Shader)
+            .unwrap()
+            .directory;
+        fs::create_dir_all(&mods_dir).unwrap();
+        let mod_bytes = b"enabled mod the shader conflicts with".as_slice();
+        fs::write(mods_dir.join("incompatible.jar"), mod_bytes).unwrap();
+        let shader_bytes = b"shader pack zip".as_slice();
+        let cdn = RangeServer::new(vec![Scripted::ok(shader_bytes, "\"s\"")]);
+        let shader_project = json(serde_json::json!({"data": {
+            "id": 456, "gameId": 432, "name": "Shader", "slug": "shader",
+            "summary": "Shader", "classId": 6552, "downloadCount": 0.0, "authors": [],
+            "allowModDistribution": true
+        }}));
+        let mut shader_file = curseforge_file(29051, "shader.zip", 2, &cdn, shader_bytes);
+        shader_file["gameVersions"] = serde_json::json!(["1.21.1"]);
+        shader_file["dependencies"] = serde_json::json!([curseforge_dependency(999, 5)]);
+        let mod_file = c8_fingerprint_of(
+            curseforge_dependency_file(29052, 999, "incompatible.jar", 1, &cdn, mod_bytes, serde_json::json!([])),
+            mod_bytes,
+        );
+        let api = RangeServer::new(vec![
+            shader_project,
+            json(serde_json::json!({"data": shader_file})),
+            curseforge_project_for(999, "Incompatible Mod"),
+            curseforge_fingerprint_answer(999, mod_file),
+        ]);
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let request = ResourceRequest {
+            source: ResourceSource::Curseforge,
+            project_id: "456".into(),
+            resource_type: "shader".into(),
+            target: ReservedTarget::Existing {
+                version_id: "fabric-test".into(),
+                instance_id: None,
+                file_id: Some(29051),
+                resource_version_id: None,
+            },
+        };
+        let task = state.control.reserve_resource(request.clone()).unwrap();
+        let error = run(&state, &task, request).err().unwrap();
+        assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+        assert_eq!(error.params["project"], "Incompatible Mod (incompatible.jar)");
+        assert_eq!(cdn.count(), 0);
+        assert!(!shaders_dir.join("shader.zip").exists());
+        assert_eq!(fs::read(mods_dir.join("incompatible.jar")).unwrap(), mod_bytes);
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
     fn c9_curseforge_cross_category_dependency_refuses_when_missing_or_disabled() {
         let (root, state) = resource_fixture();
         save_curseforge_key(&state);
@@ -8821,11 +8875,13 @@ mod tests {
         );
         // Because all local files are disabled, installed_dependencies skips fingerprinting them
         // (0 fingerprint calls) and resolves 789 from the API while ignoring disabled 999.
+        // 999 is looked up once to learn its class: a mod, so only mods/ counts.
         let api = RangeServer::new(vec![
             curseforge_project(),
             json(serde_json::json!({"data": main})),
             curseforge_project_for(789, "Dependency"),
             json(serde_json::json!({"data": [dep]})),
+            curseforge_project_for(999, "Incompatible"),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
         let request = curseforge_existing_request("456", Some(29201));
