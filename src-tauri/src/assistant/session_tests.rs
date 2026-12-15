@@ -391,7 +391,11 @@ fn diagnosis_followup_carries_only_the_plain_prompt_and_final_answer_once() {
         .open_with("main", snapshot.clone(), true, false)
         .unwrap();
     let wake_start = serde_json::from_value(json!({"sessionId":wake,"prompt":"Diagnose"})).unwrap();
-    block_on(store.run("main", &ctx, Input::Wake(wake_start))).unwrap();
+    let reply = block_on(store.run("main", &ctx, Input::Wake(wake_start))).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap()["wakeContextAvailable"],
+        true
+    );
     let id = store.open("main", snapshot.clone()).unwrap();
     let follow = |session: &str| {
         Input::Start(
@@ -486,4 +490,59 @@ fn a_terminal_limit_after_approval_closes_the_session_but_returns_write_traces()
     let requests = mock.requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[2]["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
+    let mut answer = openai_text("First cause. Second");
+    answer["choices"][0]["finish_reason"] = json!("length");
+    answer["choices"][0]["message"]["reasoning_content"] = json!("private reasoning");
+    let mock = MockProvider::openai(vec![answer, openai_text("follow-up")]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let wake = store
+        .open_with("main", snapshot.clone(), true, false)
+        .unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    let reply = run(Input::Wake(Start {
+        session_id: wake.clone(),
+        prompt: "Diagnose".into(),
+        after_wake: None,
+    }))
+    .unwrap();
+    assert_eq!(
+        reply.error.as_ref().unwrap().code,
+        "assistant.replyTruncated"
+    );
+    assert_eq!(reply.reply, "First cause. Second");
+    let follow = || {
+        Input::Start(Start {
+            session_id: store.open("main", snapshot.clone()).unwrap(),
+            prompt: "What was the second cause?".into(),
+            after_wake: Some(wake.clone()),
+        })
+    };
+    run(follow()).unwrap();
+    assert!(run(follow()).is_err());
+    assert_eq!(
+        serde_json::to_value(reply).unwrap()["wakeContextAvailable"],
+        true
+    );
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[1]["role"], "user");
+    let (_, quote) = messages[1]["content"]
+        .as_str()
+        .unwrap()
+        .split_once('\n')
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(quote).unwrap(),
+        json!({
+            "prompt": "Diagnose", "answer": "First cause. Second", "truncated": true,
+        })
+    );
 }

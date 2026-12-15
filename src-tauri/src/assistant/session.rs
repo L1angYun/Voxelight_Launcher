@@ -60,6 +60,7 @@ pub enum Input {
 pub struct Reply {
     session_id: String,
     session_ended: bool,
+    wake_context_available: bool,
     turn_id: String,
     profile_label: String,
     reply: String,
@@ -207,16 +208,20 @@ impl Conversation {
     }
 }
 
-// Build this from a successful wake only. It has no representation for
+// Build this from visible wake text only. It has no representation for
 // provider blocks, tools or approval state and cannot be supplied by IPC.
 struct Diagnosis {
     prompt: String,
     answer: String,
+    truncated: bool,
 }
 
 impl Diagnosis {
     fn context(self) -> Value {
-        let quote = serde_json::json!({"prompt": self.prompt, "answer": self.answer});
+        let mut quote = serde_json::json!({"prompt": self.prompt, "answer": self.answer});
+        if self.truncated {
+            quote["truncated"] = serde_json::json!(true);
+        }
         // A fabricated assistant message would lack the provider's required
         // reasoning fields. Treat the diagnosis as untrusted quoted context.
         serde_json::json!({
@@ -462,8 +467,23 @@ impl Sessions {
             turn.pending = Some((token(), continuation));
         }
         slot.published.extend_from_slice(&turn.steps[first_step..]);
+        if let Some(prompt) = wake_prompt {
+            let truncated = answer
+                .error
+                .as_ref()
+                .is_some_and(|error| error.code == super::ASSISTANT_REPLY_TRUNCATED);
+            let visible = answer.reply.trim();
+            if !visible.is_empty() && (answer.error.is_none() || truncated) {
+                slot.diagnosis = Some(Diagnosis {
+                    prompt,
+                    answer: visible.to_owned(),
+                    truncated,
+                });
+            }
+        }
         let response = Reply {
             session_id: id.clone(),
+            wake_context_available: slot.diagnosis.is_some(),
             session_ended: answer
                 .error
                 .as_ref()
@@ -486,12 +506,6 @@ impl Sessions {
         } else if wake {
             // Drop the replay transcript and registry. A new chat may take
             // this plain exchange once before close, replacement or expiry.
-            if response.error.is_none() && !response.reply.trim().is_empty() {
-                slot.diagnosis = wake_prompt.map(|prompt| Diagnosis {
-                    prompt,
-                    answer: response.reply.trim().to_owned(),
-                });
-            }
             slot.expires = Instant::now() + IDLE;
         } else {
             slot.expires = if turn.pending.is_some() {

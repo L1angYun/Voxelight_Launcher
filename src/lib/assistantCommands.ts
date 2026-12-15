@@ -17,7 +17,8 @@
  * For a separate read-only turn on the default profile, open with
  * { wake: true }, pass its ID to assistantWake and cancel on replacement.
  * Send that ID as afterWake on the first prompt of a fresh matching chat
- * to quote the diagnosis once. Rust supplies only the prompt and answer.
+ * when wakeContextAvailable is true, including assistant.replyTruncated.
+ * Rust quotes only the prompt and answer with a cutoff marker if partial.
  * An explicit retry with { useAuto: true } opens a fresh conversation and
  * leaves the saved effort unchanged. Never retry a tool or approval this way.
  * testProfileConnection returns reachability, field acceptance, observed
