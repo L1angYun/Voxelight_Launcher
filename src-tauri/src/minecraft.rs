@@ -4143,7 +4143,7 @@ const UNUSED_NATIVES: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Unpacks the native libraries where the last start with the same libraries left them.
 ///
-/// `lwjgl.dll` of LWJGL 3.2 and 3.3 crashes the game when a thread ends while Windows
+/// `lwjgl.dll` in LWJGL 3.2.x through 3.3.4 can crash when a thread ends while Windows
 /// still loads the file, and a virus scanner makes that time long for a file it has not
 /// seen before. With a new folder for every start, about 4 in 100 starts of a test pack
 /// crashed on such a PC; with the same folder, under 1 in 100 did. The threads that ended
@@ -4175,16 +4175,19 @@ fn prepare_natives(
     }
 }
 
-/// Whether the game's LWJGL is 3.2 or 3.3, whose `lwjgl.dll` crashes when a thread ends
-/// while it loads (3.4.1 checks first; see `GameExit::graphics_load_hint`).
+/// In LWJGL 3.2.x and 3.3.0 through 3.3.4, a thread exiting during load can make
+/// `DllMain` query the JVM before `JNI_OnLoad` sets its pointer. Since 3.3.5, LWJGL
+/// only queries the JVM on detach for threads it attached itself (upstream 9a485c1).
 fn lwjgl_load_race(metadata: &Value) -> bool {
     metadata["libraries"].as_array().into_iter().flatten().any(|library| {
         let mut parts = library["name"].as_str().unwrap_or_default().split(':');
         if (parts.next(), parts.next()) != (Some("org.lwjgl"), Some("lwjgl")) {
             return false;
         }
-        let mut version = parts.next().unwrap_or_default().split('.');
-        version.next() == Some("3") && matches!(version.next(), Some("2" | "3"))
+        let Some((series, patch)) = parts.next().and_then(|version| version.rsplit_once('.')) else {
+            return false;
+        };
+        matches!((series, patch.parse::<u32>()), ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
     })
 }
 
@@ -7673,12 +7676,28 @@ mod tests {
     }
 
     #[test]
-    fn lwjgl_3_2_and_3_3_are_at_risk_of_the_load_race() {
+    fn lwjgl_load_race_only_affects_3_2_and_3_3_before_3_3_5() {
         let meta = |name: &str| json!({"libraries":[{"name":"org.ow2.asm:asm:9.2"},{"name": name}]});
-        for name in ["org.lwjgl:lwjgl:3.3.1", "org.lwjgl:lwjgl:3.3.3:natives-windows", "org.lwjgl:lwjgl:3.2.2"] {
+        for name in [
+            "org.lwjgl:lwjgl:3.2.0",
+            "org.lwjgl:lwjgl:3.2.2",
+            "org.lwjgl:lwjgl:3.2.10",
+            "org.lwjgl:lwjgl:3.3.0",
+            "org.lwjgl:lwjgl:3.3.1",
+            "org.lwjgl:lwjgl:3.3.2",
+            "org.lwjgl:lwjgl:3.3.3:natives-windows",
+            "org.lwjgl:lwjgl:3.3.4",
+        ] {
             assert!(lwjgl_load_race(&meta(name)), "{name}");
         }
         for name in [
+            "org.lwjgl:lwjgl:3.3.5",
+            "org.lwjgl:lwjgl:3.3.6:natives-windows",
+            "org.lwjgl:lwjgl:3.3.10",
+            "org.lwjgl:lwjgl:3.3",
+            "org.lwjgl:lwjgl:3.3.unknown",
+            "org.lwjgl:lwjgl:3.2",
+            "org.lwjgl:lwjgl:3.1.6",
             "org.lwjgl:lwjgl:3.4.1",
             "org.lwjgl:lwjgl-glfw:3.3.1",
             "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
