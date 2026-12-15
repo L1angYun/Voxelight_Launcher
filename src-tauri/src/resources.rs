@@ -3932,6 +3932,25 @@ mod tests {
     }
 
     #[test]
+    fn follow_retained_deletion_never_enters_an_update_inventory() {
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = interrupted_delete_stage(&directory);
+        fs::rename(directory.join("B.jar"), stage.join("mods/B.jar")).unwrap();
+        fs::write(stage.join(DELETE_COMMITTED), b"").unwrap();
+        let state = Arc::new(fixture.state);
+        let (id, ()) = tauri::async_runtime::block_on(resource_transactions::stage_commit_checked(
+            &state, &directory, "update", vec![], None, None, |_, _, _| true,
+            |next, _| async move {
+                fs::write(next.join("new.jar"), b"new").unwrap();
+                Ok(())
+            },
+        )).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+        resource_transactions::rollback(&directory, &id).unwrap();
+        assert!(!stage.exists() && !directory.join("new.jar").exists());
+    }
+
+    #[test]
     fn u2_delete_refuses_a_running_instance_or_same_root_game_without_deleting_any_file() {
         let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
         fs::write(directory.join("alpha.jar"), b"fixture").unwrap();

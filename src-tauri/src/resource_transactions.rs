@@ -1490,6 +1490,9 @@ where
     F: FnOnce(PathBuf, PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    // An older committed batch may still be waiting for a scanner to
+    // release a staged file. Never include its transient stage in either hash.
+    super::recover_game_deletions(state, directory.parent().ok_or("资源目录无效")?)?;
     let root = history_root(directory)?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     sweep_unjournaled(&root, std::time::Duration::from_secs(24 * 60 * 60));
