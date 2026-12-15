@@ -471,7 +471,7 @@ export function useLauncherController(): LauncherContextValue {
       events<LogEntry>("launcher://log", (item) =>
         setLogs((previous) => [...previous.slice(-399), item]),
       ),
-      events<{ gameId: string; pid: number; code: number | null; requestedStop?: boolean }>("launcher://game-exit", (result) => {
+      events<{ gameId: string; pid: number; code: number | null; requestedStop?: boolean; hint?: string }>("launcher://game-exit", (result) => {
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
         setRunningGames(games => games.filter((game) => game.gameId !== result.gameId));
@@ -487,7 +487,15 @@ export function useLauncherController(): LauncherContextValue {
           showNotice(
             name ? "game.crashed" : "game.exited",
             "error",
-            { ...(name ? { name } : {}), instanceId: target?.instanceId, gameDirectory: target?.gameDirectory, code: result.code, requestedStop: false },
+            {
+              ...(name ? { name } : {}),
+              instanceId: target?.instanceId,
+              gameDirectory: target?.gameDirectory,
+              code: result.code,
+              requestedStop: false,
+              // Only hints this build can explain reach the notice.
+              ...(result.hint === "graphicsLibraryRace" ? { hint: result.hint } : {}),
+            },
           );
           return;
         }

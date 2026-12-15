@@ -749,6 +749,17 @@ describe("launcher controller", () => {
     expect(current.data.instances[0].totalPlayTime).toBe(3600);
   });
 
+  it("passes a known exit hint to the crash notice and drops an unknown one", async () => {
+    await render();
+    const game = { gameId: "race-game", pid: 77, versionId: "Pack", instanceId: "elsewhere", gameDirectory: "D:\\Games\\Packs\\versions\\Pack" };
+    act(() => listeners.get("launcher://games")?.([game]));
+    await act(async () => listeners.get("launcher://game-exit")?.({ gameId: game.gameId, pid: game.pid, code: -1073741819, hint: "graphicsLibraryRace" }));
+    expect(current.notice).toMatchObject({ code: "game.crashed", params: { code: -1073741819, hint: "graphicsLibraryRace" } });
+    act(() => listeners.get("launcher://games")?.([{ ...game, gameId: "odd-game" }]));
+    await act(async () => listeners.get("launcher://game-exit")?.({ gameId: "odd-game", pid: game.pid, code: 1, hint: "<b>made up</b>" }));
+    expect(current.notice?.params).not.toHaveProperty("hint");
+  });
+
   it("keeps a started game a success when the read after it fails", async () => {
     const normal = commandMock.getMockImplementation()!;
     let started = false;

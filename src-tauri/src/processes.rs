@@ -466,7 +466,7 @@ pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
     }, |id, pid, process| {
         let (app, state) = (app.clone(), state.clone());
         tauri::async_runtime::spawn(async move {
-            finish_game(&app, &state, &id, pid, process.wait().await);
+            finish_game(&app, &state, &id, pid, process.wait().await, None);
         });
     });
     let state = Arc::downgrade(state);
@@ -665,7 +665,14 @@ fn unregister(
     Ok(true)
 }
 
-pub(crate) fn finish_game(app: &AppHandle, state: &LauncherState, game_id: &str, pid: u32, exit: crate::game_process::GameExit) {
+pub(crate) fn finish_game(
+    app: &AppHandle,
+    state: &LauncherState,
+    game_id: &str,
+    pid: u32,
+    exit: crate::game_process::GameExit,
+    hint: Option<&str>,
+) {
     match unregister(state, game_id, |games| {
         let _ = app.emit("launcher://games", games);
     }) {
@@ -688,7 +695,7 @@ pub(crate) fn finish_game(app: &AppHandle, state: &LauncherState, game_id: &str,
         if exit.success() { "info" } else { "error" },
         format!("Minecraft PID {pid} 已退出，退出码 {code:?}"),
     );
-    let _ = app.emit("launcher://game-exit", exit.event_payload(game_id, pid));
+    let _ = app.emit("launcher://game-exit", exit.event_payload(game_id, pid, hint));
 }
 
 #[tauri::command]

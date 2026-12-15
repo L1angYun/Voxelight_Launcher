@@ -20,6 +20,9 @@ const CLOSE_GRACE: Duration = Duration::from_secs(8);
 /// included). A game that keeps running past it and exits later ended on its own.
 const REQUESTED_STOP_WINDOW: Duration = Duration::from_secs(120);
 
+/// The exit hint for a crash while the graphics library loads; see `GameExit::graphics_load_hint`.
+pub(crate) const GRAPHICS_LOAD_RACE: &str = "graphicsLibraryRace";
+
 /// How an owned game process ended.
 pub(crate) struct GameExit {
     status: Option<ExitStatus>,
@@ -37,14 +40,30 @@ impl GameExit {
         self.status.as_ref().is_some_and(ExitStatus::success)
     }
 
+    /// Names the crash of LWJGL 3.2 and 3.3 while Windows loads `lwjgl.dll`: a thread that
+    /// ends in that moment runs the library's `DllMain` before the library knows the Java VM,
+    /// which ends the game with an access violation and no crash report. Threads of mods (a
+    /// helper process's log readers, for one) can end there by chance, so a new start usually
+    /// works. `at_risk` is the game's LWJGL version; `graphics_started` is the game's own line
+    /// that its graphics backend is up, after which the library has long been loaded.
+    pub fn graphics_load_hint(&self, at_risk: bool, graphics_started: bool) -> Option<&'static str> {
+        const ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
+        (at_risk && !graphics_started && !self.requested_stop && self.code() == Some(ACCESS_VIOLATION))
+            .then_some(GRAPHICS_LOAD_RACE)
+    }
+
     /// The launcher://game-exit payload.
-    pub fn event_payload(&self, game_id: &str, pid: u32) -> serde_json::Value {
-        serde_json::json!({
+    pub fn event_payload(&self, game_id: &str, pid: u32, hint: Option<&str>) -> serde_json::Value {
+        let mut payload = serde_json::json!({
             "gameId": game_id,
             "pid": pid,
             "code": self.code(),
             "requestedStop": self.requested_stop,
-        })
+        });
+        if let Some(hint) = hint {
+            payload["hint"] = hint.into();
+        }
+        payload
     }
 }
 
@@ -456,7 +475,7 @@ mod stop_request_tests {
                 }
                 let exit = tokio::time::timeout(Duration::from_secs(3), wait).await.unwrap().unwrap();
                 assert_eq!(exit.requested_stop, force);
-                assert!(exit.event_payload("game", 42)["code"].is_null());
+                assert!(exit.event_payload("game", 42, None)["code"].is_null());
                 assert_eq!(owner.request(false).await.unwrap(), StopStatus::Stopped);
                 fs::remove_dir_all(directory).unwrap();
             }
@@ -474,7 +493,7 @@ mod stop_request_tests {
             let exit = wait.await.unwrap();
             assert!(!exit.success());
             assert!(exit.requested_stop);
-            let payload = exit.event_payload("g-1", 42);
+            let payload = exit.event_payload("g-1", 42, None);
             assert_eq!(payload["gameId"], "g-1");
             assert_eq!(payload["pid"], 42);
             assert_eq!(payload["code"], serde_json::json!(exit.code()));
@@ -494,7 +513,7 @@ mod stop_request_tests {
             let exit = wait.await.unwrap();
             assert!(exit.success());
             assert!(exit.requested_stop);
-            assert_eq!(exit.event_payload("g-2", 7)["requestedStop"], true);
+            assert_eq!(exit.event_payload("g-2", 7, None)["requestedStop"], true);
             fs::remove_dir_all(directory).unwrap();
         });
     }
@@ -511,7 +530,7 @@ mod stop_request_tests {
             fs::write(directory.join("exit"), b"exit").unwrap();
             let exit = wait.await.unwrap();
             assert!(!exit.requested_stop);
-            assert_eq!(exit.event_payload("g-3", 8)["requestedStop"], false);
+            assert_eq!(exit.event_payload("g-3", 8, None)["requestedStop"], false);
             fs::remove_dir_all(directory).unwrap();
         });
     }
@@ -529,6 +548,23 @@ mod stop_request_tests {
         });
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn an_access_violation_before_the_graphics_backend_names_the_library_load_race() {
+        use std::os::windows::process::ExitStatusExt;
+        let exit = |code: u32, requested_stop| GameExit { status: Some(ExitStatus::from_raw(code)), requested_stop };
+        let crash = exit(0xC000_0005, false);
+        assert_eq!(crash.graphics_load_hint(true, false), Some(GRAPHICS_LOAD_RACE));
+        let payload = crash.event_payload("g-5", 10, crash.graphics_load_hint(true, false));
+        assert_eq!(payload["hint"], "graphicsLibraryRace");
+        // The backend line came, so the library had loaded; or this LWJGL checks first.
+        assert_eq!(crash.graphics_load_hint(true, true), None);
+        assert_eq!(crash.graphics_load_hint(false, false), None);
+        assert_eq!(exit(0xC000_0005, true).graphics_load_hint(true, false), None);
+        assert_eq!(exit(1, false).graphics_load_hint(true, false), None);
+        assert!(exit(1, false).event_payload("g-6", 11, None).get("hint").is_none());
+    }
+
     #[test]
     fn an_exit_without_a_stop_request_is_not_requested() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -539,7 +575,7 @@ mod stop_request_tests {
             let exit = wait.await.unwrap();
             assert!(exit.success());
             assert!(!exit.requested_stop);
-            assert_eq!(exit.event_payload("g-4", 9)["requestedStop"], false);
+            assert_eq!(exit.event_payload("g-4", 9, None)["requestedStop"], false);
             fs::remove_dir_all(directory).unwrap();
         });
     }

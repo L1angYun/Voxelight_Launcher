@@ -515,6 +515,9 @@ export function HomePage({
     return typeof value === "string" && value ? value : undefined;
   };
   const crashInstanceId = crashParam("instanceId");
+  // The game stopped while its graphics library loaded: a timing fault, so a new start usually works.
+  const graphicsRace = crashParam("hint") === "graphicsLibraryRace";
+  const canStartAgain = graphicsRace && crashInstanceId === currentInstance?.id && !anyRunning && !preparing;
 
   function openLogs() {
     if (currentInstance && onOpenInstance) onOpenInstance(currentInstance.id, "logs");
@@ -644,6 +647,9 @@ export function HomePage({
       title={t("home:crashed", { code: noticeCode })}
       actions={(
         <>
+          {canStartAgain ? (
+            <Button size="sm" variant="secondary" onClick={() => void beginLaunch()}>{t("home:startAgain")}</Button>
+          ) : null}
           {onOpenInstance && crashInstanceId ? (
             <Button size="sm" variant="secondary" onClick={() => void showInstance(crashInstanceId, crashParam("gameDirectory"), "logs")}>{t("home:openCrashReport")}</Button>
           ) : null}
@@ -656,7 +662,7 @@ export function HomePage({
         </>
       )}
     >
-      <span className="vx-home__crash-line">{firstError ?? t("home:crashBody")}</span>
+      <span className="vx-home__crash-line">{graphicsRace ? t("home:crashGraphicsRace") : firstError ?? t("home:crashBody")}</span>
     </Notice>
   ) : null;
 

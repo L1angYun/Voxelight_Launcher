@@ -4145,9 +4145,10 @@ const UNUSED_NATIVES: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 ///
 /// `lwjgl.dll` of LWJGL 3.2 and 3.3 crashes the game when a thread ends while Windows
 /// still loads the file, and a virus scanner makes that time long for a file it has not
-/// seen before. With a new folder for every start, about 2 in 100 starts crashed on such
-/// a PC; with the same folder, none of 250 did. A folder that cannot be used, or a file
-/// that another game holds and that differs, gives this start a folder of its own as before.
+/// seen before. With a new folder for every start, about 4 in 100 starts of a test pack
+/// crashed on such a PC; with the same folder, under 1 in 100 did. The threads that ended
+/// there were a mod's (log readers of a helper process). A folder that cannot be used, or
+/// a file that another game holds and that differs, gives this start a folder of its own.
 fn prepare_natives(
     metadata: &Value,
     root: &Path,
@@ -4172,6 +4173,24 @@ fn prepare_natives(
             Ok(natives)
         }
     }
+}
+
+/// Whether the game's LWJGL is 3.2 or 3.3, whose `lwjgl.dll` crashes when a thread ends
+/// while it loads (3.4.1 checks first; see `GameExit::graphics_load_hint`).
+fn lwjgl_load_race(metadata: &Value) -> bool {
+    metadata["libraries"].as_array().into_iter().flatten().any(|library| {
+        let mut parts = library["name"].as_str().unwrap_or_default().split(':');
+        if (parts.next(), parts.next()) != (Some("org.lwjgl"), Some("lwjgl")) {
+            return false;
+        }
+        let mut version = parts.next().unwrap_or_default().split('.');
+        version.next() == Some("3") && matches!(version.next(), Some("2" | "3"))
+    })
+}
+
+/// The game's own line that its graphics backend is up, so `lwjgl.dll` has loaded.
+fn graphics_backend_line(line: &str) -> bool {
+    line.contains("Backend library:") || line.contains("LWJGL Version:")
 }
 
 /// What tells one set of native libraries from another, and the names of the files that
@@ -4961,6 +4980,7 @@ async fn launch_prepared(
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
     let mut launch_scratch = crate::process_output::LaunchScratch::create(&game_dir)?;
     let natives = prepare_natives(&metadata, &root, &launch_scratch)?;
+    let load_race_risk = lwjgl_load_race(&metadata);
     let game_assets = materialize_legacy_assets(&metadata, &root, &game_dir)?;
     let classpath = build_classpath(&metadata, &root, &id)?;
     let assets = safe_join(&root, "assets")?;
@@ -5167,13 +5187,22 @@ async fn launch_prepared(
             );
         }
     }
+    // Whether the game said its graphics backend is up, and when both readers are done.
+    let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (readers, mut readers_done) = tokio::sync::mpsc::channel::<()>(1);
     if let Some(stdout) = child.stdout.take() {
         let app = app.clone();
         let state = state.clone();
         let sensitive = access_token.to_owned();
+        let graphics_started = graphics_started.clone();
+        let reader = readers.clone();
         tauri::async_runtime::spawn(async move {
+            let _reader = reader;
             let mut lines = BufReader::new(stdout);
             while let Ok(Some(line)) = next_process_line(&mut lines).await {
+                if graphics_backend_line(&line) {
+                    graphics_started.store(true, std::sync::atomic::Ordering::Release);
+                }
                 let line = if sensitive.len() > 8 {
                     line.replace(&sensitive, "[已隐藏]")
                 } else {
@@ -5187,9 +5216,15 @@ async fn launch_prepared(
         let app = app.clone();
         let state = state.clone();
         let sensitive = access_token.to_owned();
+        let graphics_started = graphics_started.clone();
+        let reader = readers.clone();
         tauri::async_runtime::spawn(async move {
+            let _reader = reader;
             let mut lines = BufReader::new(stderr);
             while let Ok(Some(line)) = next_process_line(&mut lines).await {
+                if graphics_backend_line(&line) {
+                    graphics_started.store(true, std::sync::atomic::Ordering::Release);
+                }
                 let line = if sensitive.len() > 8 {
                     line.replace(&sensitive, "[已隐藏]")
                 } else {
@@ -5199,6 +5234,7 @@ async fn launch_prepared(
             }
         });
     }
+    drop(readers);
     let (process, owner) = crate::game_process::GameProcess::new(child);
     crate::processes::register(&app, &state, game, owner);
     let app_for_exit = app.clone();
@@ -5208,7 +5244,12 @@ async fn launch_prepared(
         let exit = process.wait().await;
         launch_scratch.finished();
         drop(launch_scratch);
-        crate::processes::finish_game(&app_for_exit, &state_for_exit, &id_for_exit, pid, exit);
+        // Read the game's last lines first. A helper process that kept the pipes open must
+        // not hold the exit back for long.
+        let _ = tokio::time::timeout(Duration::from_secs(2), readers_done.recv()).await;
+        let graphics_started = graphics_started.load(std::sync::atomic::Ordering::Acquire);
+        let hint = exit.graphics_load_hint(load_race_risk, graphics_started);
+        crate::processes::finish_game(&app_for_exit, &state_for_exit, &id_for_exit, pid, exit, hint);
     });
     Ok(LaunchResult {
         game_id,
@@ -7629,6 +7670,30 @@ mod tests {
             drop(state);
             fs::remove_dir_all(root).unwrap();
         });
+    }
+
+    #[test]
+    fn lwjgl_3_2_and_3_3_are_at_risk_of_the_load_race() {
+        let meta = |name: &str| json!({"libraries":[{"name":"org.ow2.asm:asm:9.2"},{"name": name}]});
+        for name in ["org.lwjgl:lwjgl:3.3.1", "org.lwjgl:lwjgl:3.3.3:natives-windows", "org.lwjgl:lwjgl:3.2.2"] {
+            assert!(lwjgl_load_race(&meta(name)), "{name}");
+        }
+        for name in [
+            "org.lwjgl:lwjgl:3.4.1",
+            "org.lwjgl:lwjgl-glfw:3.3.1",
+            "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",
+            "org.lwjgl:lwjgl:3.30.0",
+        ] {
+            assert!(!lwjgl_load_race(&meta(name)), "{name}");
+        }
+        assert!(!lwjgl_load_race(&json!({})));
+    }
+
+    #[test]
+    fn the_graphics_backend_line_marks_a_loaded_library() {
+        assert!(graphics_backend_line("[12:57:20] [Render thread/INFO]: Backend library: LWJGL version 3.3.1 build 7"));
+        assert!(graphics_backend_line("[main/INFO]: LWJGL Version: 3.2.1 build 12"));
+        assert!(!graphics_backend_line("[12:57:14] [main/INFO]: Searching for graphics cards..."));
     }
 
     #[test]

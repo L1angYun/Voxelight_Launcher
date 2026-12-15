@@ -678,6 +678,27 @@ describe("HomePage stage", () => {
     expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", "logs");
   });
 
+  it("explains a crash while the graphics library loads and starts the same instance again", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: -1073741819, instanceId: "fixture-world", hint: "graphicsLibraryRace" } };
+    mockLauncher.logs = [{ level: "error", message: "java.lang.Exception: fixture", timestamp: "2026-12-05T12:00:00Z" }];
+    await render();
+    const notice = container.querySelector<HTMLElement>(".vx-home__dock-notice")!;
+    expect(notice.textContent).toContain("游戏在加载图形库时停止了");
+    expect(notice.textContent).not.toContain("java.lang.Exception: fixture");
+    const again = Array.from(notice.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === "重新启动")!;
+    await act(async () => again.click());
+    expect(mockLauncher.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no new start from the notice when another instance crashed", async () => {
+    mockLauncher.data.instances.push(instance("fixture-other", "其他世界"));
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: -1073741819, instanceId: "fixture-other", hint: "graphicsLibraryRace" } };
+    await render();
+    const labels = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).map(item => item.textContent);
+    expect(container.querySelector(".vx-home__dock-notice")?.textContent).toContain("游戏在加载图形库时停止了");
+    expect(labels()).not.toContain("重新启动");
+  });
+
   it("says whether the crash log reached the clipboard", async () => {
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
     mockLauncher.logs = [{ level: "error", message: "java.lang.Exception: fixture", timestamp: "2026-12-05T12:00:00Z" }];
