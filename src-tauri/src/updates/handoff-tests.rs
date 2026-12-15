@@ -465,6 +465,66 @@ fn the_sweep_removes_only_known_files_of_finished_hand_offs() {
     assert!(running.exists() && foreign.exists());
 }
 
+#[cfg(windows)]
+fn creation_time(child: &std::process::Child) -> u64 {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{FILETIME, HANDLE};
+    use windows::Win32::System::Threading::GetProcessTimes;
+    let (mut created, mut exit, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    unsafe { GetProcessTimes(HANDLE(child.as_raw_handle()), &mut created, &mut exit, &mut kernel, &mut user) }.unwrap();
+    (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime)
+}
+
+/// R1: the helper is force-killed after the installer ran but before it
+/// cleaned up. The next start removes what the update created, and only that.
+#[cfg(windows)]
+#[test]
+fn a_hand_off_killed_after_installing_is_cleaned_up_by_a_later_start() {
+    let stage = Stage::new();
+    let root = stage.root.path().to_owned();
+    std::fs::write(stage.directory.join(helper::HELPER_EXE), b"copy of the old launcher").unwrap();
+    std::fs::write(stage.directory.join("download.bin"), b"part").unwrap();
+    // A folder that is not a staging folder, holding the same names.
+    let installer = installer_name((0, 7, 0));
+    let foreign = root.join("not-ours");
+    std::fs::create_dir(&foreign).unwrap();
+    for name in [helper::HELPER_EXE, helper::OWNER, installer.as_str()] {
+        std::fs::write(foreign.join(name), b"user file").unwrap();
+    }
+    // A real process stands in for the helper and records itself as owner.
+    let mut helper_process = std::process::Command::new("ping.exe")
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    owner_file(&stage.directory, Identity { pid: helper_process.id(), created: creation_time(&helper_process) });
+
+    // The launcher the installer started (/R) sweeps while the helper still runs.
+    sweep(&root, super::process::liveness, SystemTime::now());
+    assert_eq!(stage.names().len(), 4, "a running helper keeps its files: {:?}", stage.names());
+
+    helper_process.kill().unwrap();
+    helper_process.wait().unwrap();
+    // The next start, at once: no age needed for a dead owner.
+    sweep(&root, super::process::liveness, SystemTime::now());
+    assert!(!stage.directory.exists(), "left: {:?}", stage.names());
+    for name in [helper::HELPER_EXE, helper::OWNER, installer.as_str()] {
+        assert!(foreign.join(name).exists(), "{name} outside a staging folder is kept");
+    }
+
+    // A helper that finished cleans up all but its own running copy; a later
+    // start removes that once the folder is an hour old.
+    let stage = Stage::new();
+    std::fs::write(stage.directory.join(helper::HELPER_EXE), b"copy of the old launcher").unwrap();
+    std::fs::write(stage.directory.join("user-notes.txt"), b"keep").unwrap();
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &FakeDeps::working()), Outcome::Installed);
+    assert_eq!(stage.names(), [helper::HELPER_EXE, "user-notes.txt"]);
+    sweep(stage.root.path(), |_| Liveness::Alive, SystemTime::now());
+    assert_eq!(stage.names(), [helper::HELPER_EXE, "user-notes.txt"], "the helper may still be exiting");
+    sweep(stage.root.path(), |_| Liveness::Alive, SystemTime::now() + Duration::from_secs(2 * 60 * 60));
+    assert_eq!(stage.names(), ["user-notes.txt"], "only the update's own file goes");
+}
+
 #[test]
 fn a_failure_log_is_kept_for_a_week() {
     let stage = Stage::new();
