@@ -3827,17 +3827,13 @@ fn managed_runtime_root(data_dir: &Path, java: &str) -> Option<PathBuf> {
         .flatten()
 }
 
-/// A missing manifest, a missing file or a size or SHA-1 mismatch is damage.
-/// A file that cannot be read right now is not proof of it.
+/// Automatic reuse requires a readable manifest and verified regular files.
 async fn managed_runtime_intact(root: &Path) -> bool {
-    let manifest = match tokio::fs::read(root.join("runtime-manifest.json")).await {
-        Ok(bytes) => bytes,
-        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
-    };
-    let Some(files) = serde_json::from_slice::<Value>(&manifest).ok()
-        .and_then(|manifest| manifest["files"].as_object().cloned()) else { return false };
+    let Ok(bytes) = tokio::fs::read(root.join("runtime-manifest.json")).await else { return false };
+    let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else { return false };
+    let Some(files) = manifest["files"].as_object() else { return false };
     let mut listed = Vec::new();
-    for (path, entry) in &files {
+    for (path, entry) in files {
         match entry["type"].as_str() {
             Some("directory") => {}
             Some("file") => match download_from(&entry["downloads"]["raw"], root, Some(path)) {
@@ -3847,9 +3843,12 @@ async fn managed_runtime_intact(root: &Path) -> bool {
             _ => return false,
         }
     }
+    if listed.is_empty() {
+        return false;
+    }
     stream::iter(listed.iter().map(file_valid))
         .buffer_unordered(8)
-        .all(|valid| async move { !matches!(valid, Ok(false)) })
+        .all(|valid| async move { matches!(valid, Ok(true)) })
         .await
 }
 
@@ -11042,7 +11041,18 @@ mod managed_runtime_path_tests {
             // A runtime the user chose by path is left to them.
             let pinned = Config { java_path: managed.path.clone(), ..auto.clone() };
             assert_eq!(pick(pinned).await.unwrap().path, managed.path);
-            fs::remove_file(root.join("runtime-manifest.json")).unwrap();
+            // A path can still exist and no longer be a readable file.
+            fs::create_dir(root.join("lib/security/cacerts")).unwrap();
+            assert_eq!(pick(auto.clone()).await.unwrap().major, 21);
+            fs::remove_dir(root.join("lib/security/cacerts")).unwrap();
+            fs::write(root.join("lib/security/cacerts"), b"certificates").unwrap();
+            let manifest = root.join("runtime-manifest.json");
+            fs::remove_file(&manifest).unwrap();
+            assert_eq!(pick(auto.clone()).await.unwrap().major, 21);
+            fs::write(&manifest, br#"{"files":{}}"#).unwrap();
+            assert_eq!(pick(auto.clone()).await.unwrap().major, 21);
+            fs::remove_file(&manifest).unwrap();
+            fs::create_dir(&manifest).unwrap();
             assert_eq!(pick(auto).await.unwrap().major, 21);
         });
     }
