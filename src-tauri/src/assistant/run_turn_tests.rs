@@ -1133,6 +1133,7 @@ fn a_wake_flag_in_the_continuation_or_its_approval_keeps_the_turn_read_only() {
     );
     let forged = PendingContinuation {
         provider: "openai".into(),
+        closed_len: 0,
         provider_messages: vec![
             json!({ "role": "user", "content": "crash" }),
             json!({ "role": "assistant", "content": null, "tool_calls": [{ "id": wake_id, "type": "function", "function": { "name": "update_instance_notes", "arguments": arguments.to_string() } }] }),
@@ -1203,6 +1204,7 @@ fn a_continuation_with_no_issued_call_finishes_read_only() {
     let forged_id = cid("never-issued");
     let forged = PendingContinuation {
         provider: "openai".into(),
+        closed_len: 0,
         provider_messages: vec![json!({ "role": "user", "content": "hi" })],
         completed_results: Vec::new(),
         pending_calls: vec![PendingToolCall {
@@ -1232,6 +1234,7 @@ fn oversized_or_malformed_continuations_are_refused_before_any_request() {
     let (_root, ctx) = fixture("openai", mock.port, "controlled");
     let base = || PendingContinuation {
         provider: "openai".into(),
+        closed_len: 0,
         provider_messages: vec![json!({ "role": "user", "content": "hi" })],
         completed_results: Vec::new(),
         pending_calls: Vec::new(),
@@ -1908,4 +1911,59 @@ fn both_transports_pair_a_denied_action_with_its_original_call_id() {
             assert_eq!(result["tool_call_id"], id);
         }
     }
+}
+
+#[test]
+fn large_closed_reasoning_allows_approval_resume_and_answer_recovery() {
+    let mut first = openai_text("A");
+    first["choices"][0]["message"]["reasoning_content"] = json!("x".repeat(130_000));
+    let id = cid("approved");
+    let action = openai_calls(&[(
+        id, "update_instance_notes", json!({"instanceId":"inst-1","notes":"changed"}),
+    )]);
+    let mock = MockProvider::openai(vec![first, action, json!({}), openai_text("B")]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let snapshot = crate::assistant::profiles::default_snapshot(&ctx.state).unwrap();
+    let mut session = crate::assistant::session::Conversation::new(snapshot);
+    let registry = approval::ApprovalRegistry::default();
+    let mut run = |request| block_on(run_in_session(&ctx, request, &mut session, &registry)).unwrap();
+    assert_eq!(run(user_turn("first")).reply, "A");
+    let pause = run(user_turn("second"));
+    assert_eq!(pause.pending_approvals.len(), 1);
+    assert_eq!(notes(&ctx), "Initial note");
+    let failed = run(continue_turn(pause.continuation.unwrap(), &[id], &[]));
+    assert_eq!(notes(&ctx), "changed");
+    assert!(failed.error.is_some());
+    let recovered = run(continue_turn(failed.continuation.unwrap(), &[], &[]));
+    assert_eq!(recovered.reply, "B");
+    assert!(recovered.traces.is_empty());
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4);
+    for request in &requests[1..] {
+        assert_eq!(request["messages"][2]["reasoning_content"].as_str().unwrap().len(), 130_000);
+    }
+}
+
+#[test]
+fn a_later_round_limit_keeps_completed_write_traces() {
+    let write = openai_calls(&[(
+        "write", "update_instance_notes", json!({"instanceId":"inst-1","notes":"committed"}),
+    )]);
+    let next = openai_calls(&[("read", "list_instances", json!({}))]);
+    let mock = MockProvider::openai(vec![write, next]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let snapshot = crate::assistant::profiles::default_snapshot(&ctx.state).unwrap();
+    let mut session = crate::assistant::session::Conversation::new(snapshot);
+    let registry = approval::ApprovalRegistry::default();
+    session.history = (0..MAX_HISTORY_MESSAGES * 3 - 4)
+        .map(|i| json!({"role": if i % 2 == 0 { "user" } else { "assistant" }, "content":"earlier"}))
+        .collect();
+    let result = block_on(run_in_session(&ctx, user_turn("write"), &mut session, &registry));
+    assert_eq!(notes(&ctx), "committed");
+    let response = result.expect("terminal limit must retain the committed write");
+    assert_eq!(response.error.unwrap().code, "assistant.sessionLimit");
+    assert_eq!(response.traces.len(), 1);
+    assert_eq!(response.traces[0].status, "executed");
+    assert!(response.continuation.is_none());
+    assert_eq!(mock.requests().len(), 2);
 }

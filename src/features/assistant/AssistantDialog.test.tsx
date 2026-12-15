@@ -519,6 +519,18 @@ describe("AssistantDialog", () => {
     const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
     const transcript = () => document.querySelector(".vx-assistant-transcript")?.textContent;
 
+    it("refreshes after a cancelled in-flight request rejects without traces", async () => {
+      let fail!: (cause: unknown) => void;
+      const onMutated = vi.fn(async () => {});
+      commandMock.mockResolvedValueOnce(statusFixture({ permission: "fullAccess" })).mockResolvedValueOnce("session")
+        .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+      await renderDialog({ onMutated });
+      await askStarter();
+      await renderDialog({ onMutated, open: false });
+      await act(async () => fail({ code: "assistant.invalidSession" }));
+      expect(onMutated).toHaveBeenCalledTimes(1);
+    });
+
     it("reuses one ID, sends only the new prompt, and cancels on clear and unmount", async () => {
       commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
         .mockResolvedValueOnce(answer("First answer")).mockResolvedValueOnce(answer("Another answer"));

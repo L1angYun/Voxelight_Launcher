@@ -357,11 +357,10 @@ export function AssistantDialog({
   }, [onMutated]);
 
   const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number) => {
-    if (!mountedRef.current) return;
     if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
       refreshNeededRef.current = true;
     }
-    if (session !== generationRef.current) {
+    if (!mountedRef.current || session !== generationRef.current) {
       // The answer belongs to a closed conversation; what its tools changed is real.
       await refreshChanges();
       return;
@@ -404,6 +403,7 @@ export function AssistantDialog({
     lastRequestRef.current = null;
     setError(null);
     setBusy(true);
+    let writePossible = false;
     try {
       let response: AssistantTurnResponse;
       if (action.kind === "wake") {
@@ -425,6 +425,7 @@ export function AssistantDialog({
         setApprovalHandle(null);
         setPendingApprovals([]);
         setAllowedIds(new Set());
+        writePossible = true;
         response = await resumeAssistantTurn(action.request);
       } else if (action.kind === "retry") {
         response = await retryAssistantAnswer(action.request);
@@ -436,10 +437,17 @@ export function AssistantDialog({
           return;
         }
         sessionIdRef.current = sessionId;
+        writePossible = status.permission !== "readOnly";
         response = await assistantChat({ sessionId, prompt: action.prompt });
       }
       await applyResponse(response, generation);
     } catch (cause) {
+      // A cancelled or lost reply can hide a committed write. Refresh after
+      // the worker settles, even if its conversation has already closed.
+      if (writePossible) {
+        refreshNeededRef.current = true;
+        await refreshChanges();
+      }
       if (!mountedRef.current || generation !== generationRef.current) return;
       const failure = normalizeError(cause);
       // Only known pre-tool failures can repeat a prompt. A lost IPC reply
@@ -461,7 +469,7 @@ export function AssistantDialog({
         if (mountedRef.current) setBusy(false);
       }
     }
-  }, [applyResponse, status, startSession, managed, refreshStatus, loadLocalStatus]);
+  }, [applyResponse, status, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges]);
 
   const sendPrompt = useCallback(async (rawPrompt: string, options: { wake?: boolean } = {}) => {
     const content = rawPrompt.trim();

@@ -104,6 +104,8 @@ pub struct CompletedToolResult {
 pub struct PendingContinuation {
     pub provider: String,
     pub provider_messages: Vec<Value>,
+    /// Complete turns count only toward the overall session budget.
+    closed_len: usize,
     pub completed_results: Vec<CompletedToolResult>,
     pub pending_calls: Vec<PendingToolCall>,
     pub round: usize,
@@ -871,12 +873,16 @@ fn validate_chat_history(messages: &[ChatMessage]) -> Result<Vec<Value>, String>
 fn within_continuation_limits(
     round: usize,
     provider_messages: &[Value],
+    closed_len: usize,
     completed_results: &[CompletedToolResult],
     pending_calls: usize,
     summary_only: bool,
 ) -> bool {
+    let Some(active) = provider_messages.get(closed_len..) else {
+        return false;
+    };
     let mut large_replies = 0;
-    let messages_valid = provider_messages.iter().all(|msg| {
+    let messages_valid = active.iter().all(|msg| {
         let role_ok = msg
             .get("role")
             .and_then(Value::as_str)
@@ -1002,6 +1008,30 @@ async fn execute_call(
     }
 }
 
+// A completed write must reach the renderer even if the next provider
+// message cannot fit. Never offer a retry of the request that performed it.
+fn session_limit(
+    model: String,
+    provider: &str,
+    traces: Vec<ToolTraceItem>,
+    consumed_approval_ids: Vec<String>,
+) -> Result<AssistantTurnResponse, String> {
+    let code = "assistant.sessionLimit";
+    if traces.is_empty() {
+        return Err(code.into());
+    }
+    Ok(AssistantTurnResponse {
+        reply: String::new(),
+        traces,
+        pending_approvals: Vec::new(),
+        continuation: None,
+        model,
+        provider: provider.to_owned(),
+        error: Some(crate::errors::expected(code)),
+        consumed_approval_ids,
+    })
+}
+
 #[cfg(test)]
 pub async fn run_turn(ctx: &ToolContext, request: AssistantTurnRequest) -> Result<AssistantTurnResponse, String> {
     let snapshot = super::profiles::default_snapshot(&ctx.state)?;
@@ -1047,6 +1077,7 @@ pub(super) async fn run_in_session(
     };
     let mut traces = Vec::new();
     let mut provider_messages;
+    let closed_len;
     let mut round;
     let mut wake = request.wake;
     let mut unapproved_writes = 0usize;
@@ -1066,13 +1097,17 @@ pub(super) async fn run_in_session(
                 message["role"] == "tool"
                     || (message["role"] == "user" && message["content"][0]["type"] == "tool_result")
             });
-        if !within_continuation_limits(
-            continuation.round,
-            &continuation.provider_messages,
-            &continuation.completed_results,
-            continuation.pending_calls.len(),
-            summary_only,
-        ) {
+        closed_len = continuation.closed_len;
+        if !session.fits(&continuation.provider_messages, 0)
+            || !within_continuation_limits(
+                continuation.round,
+                &continuation.provider_messages,
+                closed_len,
+                &continuation.completed_results,
+                continuation.pending_calls.len(),
+                summary_only,
+            )
+        {
             return Err(CONTINUATION_LIMIT.into());
         }
         ran_tool = summary_only;
@@ -1169,6 +1204,7 @@ pub(super) async fn run_in_session(
             round += 1;
         }
     } else {
+        closed_len = session.history.len();
         provider_messages = session.history.clone();
         super::replay::close_turn(&snapshot.profile, &mut provider_messages);
         provider_messages.extend(validate_chat_history(&request.messages)?);
@@ -1222,16 +1258,17 @@ pub(super) async fn run_in_session(
                     traces,
                     pending_approvals: Vec::new(),
                     continuation: (Instant::now() < deadline
-                        && within_continuation_limits(round, &provider_messages, &[], 0, true))
+                        && within_continuation_limits(round, &provider_messages, closed_len, &[], 0, true))
                         .then_some(PendingContinuation {
-                        provider: provider.to_owned(),
-                        provider_messages,
-                        completed_results: Vec::new(),
-                        pending_calls: Vec::new(),
-                        round,
-                        wake,
-                        unapproved_writes,
-                    }),
+                            provider: provider.to_owned(),
+                            provider_messages,
+                            closed_len,
+                            completed_results: Vec::new(),
+                            pending_calls: Vec::new(),
+                            round,
+                            wake,
+                            unapproved_writes,
+                        }),
                     model,
                     provider: provider.to_owned(),
                     error: Some(error),
@@ -1243,8 +1280,9 @@ pub(super) async fn run_in_session(
 
         if turn.tool_calls.is_empty() {
             provider_messages.push(turn.assistant_message);
-            if !session.fits(&provider_messages, 0) {
-                return Err("assistant.sessionLimit".into());
+            if provider_messages.len() > MAX_HISTORY_MESSAGES * 3 || !session.fits(&provider_messages, 0) {
+                session.steps.pop();
+                return session_limit(model, provider, traces, consumed_approval_ids);
             }
             session.history = provider_messages;
             return Ok(AssistantTurnResponse {
@@ -1263,8 +1301,10 @@ pub(super) async fn run_in_session(
         // Reserve room for every matching result before admitting any effect.
         let results = if provider == "anthropic" { 1 } else { turn.tool_calls.len() };
         if provider_messages.len() + results > MAX_HISTORY_MESSAGES * 3
-            || !session.fits(&provider_messages, MAX_MESSAGE_BYTES * 2) {
-            return Err("assistant.sessionLimit".into());
+            || !session.fits(&provider_messages, MAX_MESSAGE_BYTES * 2)
+        {
+            session.steps.pop();
+            return session_limit(model, provider, traces, consumed_approval_ids);
         }
         let mut completed_results = Vec::new();
         let mut pending_calls = Vec::new();
@@ -1384,6 +1424,7 @@ pub(super) async fn run_in_session(
             && within_continuation_limits(
                 round,
                 &provider_messages,
+                closed_len,
                 &completed_results,
                 pending_calls.len(),
                 false,
@@ -1423,6 +1464,7 @@ pub(super) async fn run_in_session(
                 continuation: Some(PendingContinuation {
                     provider: provider.to_owned(),
                     provider_messages,
+                    closed_len,
                     completed_results,
                     pending_calls,
                     round,
