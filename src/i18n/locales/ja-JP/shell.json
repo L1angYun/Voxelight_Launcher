@@ -674,7 +674,7 @@
     "continuedFromWake": "自動診断の続き",
     "reasoning": {
       "thoughtFor": "{{seconds}} 秒考えました",
-      "thought": "先に考えました",
+      "thought": "思考の過程",
       "tokens": "{{tokens}} トークン",
       "gone": "推論の内容はもう表示できません。"
     },

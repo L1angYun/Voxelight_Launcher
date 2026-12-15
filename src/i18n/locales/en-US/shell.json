@@ -677,7 +677,7 @@
     "continuedFromWake": "Continued from the automatic diagnosis",
     "reasoning": {
       "thoughtFor": "Thought for {{seconds}} s",
-      "thought": "Thought first",
+      "thought": "Reasoning",
       "tokens_one": "{{tokens}} token",
       "tokens_other": "{{tokens}} tokens",
       "gone": "The reasoning is no longer available."

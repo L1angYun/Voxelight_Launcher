@@ -788,6 +788,7 @@ describe("AssistantDialog", () => {
         const turns = [
           thought([{ stepId: "s1", kind: "summary", hasText: false, durationMs: 1500 }]),
           thought([{ stepId: "s2", kind: "none", hasText: false }]),
+          thought([{ stepId: "s3", kind: "full", hasText: true, tokens: 36 }]),
         ];
         commandMock.mockImplementation(async (name) => {
           if (name === "get_assistant_status") return statusFixture();
@@ -801,6 +802,9 @@ describe("AssistantDialog", () => {
         expect(row()?.querySelector("button")).toBeNull();
         await askTyped("Again");
         expect(document.querySelectorAll(".vx-assistant-reasoning")).toHaveLength(1);
+        // A service that does not time its thinking still names the row.
+        await askTyped("Once more");
+        expect(document.querySelectorAll(".vx-assistant-reasoning")[1]?.textContent).toBe("Reasoning36 tokens");
       });
 
       it("says when the reasoning text is no longer available", async () => {
@@ -813,6 +817,7 @@ describe("AssistantDialog", () => {
         });
         await renderDialog();
         await askStarter();
+        expect(row()?.textContent).toContain("Thought for 0.9\u00a0s");
         await act(async () => row()!.querySelector<HTMLButtonElement>("button")!.click());
         expect(row()?.textContent).toContain("The reasoning is no longer available.");
       });

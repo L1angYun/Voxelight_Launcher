@@ -680,7 +680,7 @@
     "continuedFromWake": "Continúa desde el diagnóstico automático",
     "reasoning": {
       "thoughtFor": "Pensó durante {{seconds}} s",
-      "thought": "Pensó primero",
+      "thought": "Razonamiento",
       "tokens_one": "{{tokens}} token",
       "tokens_other": "{{tokens}} tokens",
       "gone": "El razonamiento ya no está disponible."

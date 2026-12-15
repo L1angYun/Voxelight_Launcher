@@ -674,7 +674,7 @@
     "continuedFromWake": "接續自動診斷",
     "reasoning": {
       "thoughtFor": "思考了 {{seconds}} 秒",
-      "thought": "先思考了一下",
+      "thought": "思考過程",
       "tokens": "{{tokens}} 個 token",
       "gone": "推理內容已無法查看。"
     },

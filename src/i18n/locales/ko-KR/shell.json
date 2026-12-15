@@ -674,7 +674,7 @@
     "continuedFromWake": "자동 진단에서 이어짐",
     "reasoning": {
       "thoughtFor": "{{seconds}} 초 동안 생각함",
-      "thought": "먼저 생각함",
+      "thought": "사고 과정",
       "tokens": "토큰 {{tokens}}개",
       "gone": "추론 내용을 더 이상 볼 수 없습니다."
     },

@@ -693,7 +693,7 @@
     "continuedFromWake": "Продолжение автоматической диагностики",
     "reasoning": {
       "thoughtFor": "Размышлял {{seconds}} с",
-      "thought": "Сначала подумал",
+      "thought": "Ход рассуждений",
       "tokens": "{{tokens}} токенов",
       "tokens_one": "{{tokens}} токен",
       "tokens_few": "{{tokens}} токена",
