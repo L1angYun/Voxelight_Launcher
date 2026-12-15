@@ -22,6 +22,7 @@ import { LauncherError } from "../../lib/errors";
 import { SettingsFieldError } from "./FieldFeedback";
 import { openAssistantLabel } from "./settingsIndex";
 import { ModelPicker } from "./ModelPicker";
+import { serviceWords } from "../assistant/serviceWords";
 import {
   ASSISTANT_PRESETS, CUSTOM_PRESET, DEFAULT_BASE_URL, effectiveBaseUrl, isLoopbackAddress, presetById, presetFor, presetHost,
 } from "./assistantPresets";
@@ -336,7 +337,11 @@ export function AssistantSettings({
       ? t("settings:assistant.models.loading")
       : currentList.state === "ready"
         ? (currentList.models.length ? t("settings:assistant.models.ready", { count: currentList.models.length }) : t("settings:assistant.models.empty"))
-        : t("settings:assistant.models.failed", { reason: failureText(currentList.failure) });
+        // A service that answers chats but has no list (404, or not a list)
+        // is not a wrong address: the test says whether the address works.
+        : ["address", "invalidResponse", "badRequest"].includes(String(currentList.failure.kind))
+          ? t("settings:assistant.models.unavailable")
+          : t("settings:assistant.models.failed", { reason: failureText(currentList.failure) });
   const readOnlyCount = tools.filter((item) => item.tier === "readOnly").length;
   const controlledCount = tools.filter((item) => item.tier === "controlled").length;
   const lumenActive = ready && (!lumen.managed || lumen.configured);
@@ -543,7 +548,7 @@ export function AssistantSettings({
                 transition={{ duration: motionDuration(tier, "enter"), ease: [0.23, 1, 0.32, 1] }}>
                 {currentTest?.state === "done" && currentTest.report.ok ? (
                   <>
-                    <StatusMark state="ok" size="sm" />
+                    <span className="vx-assistant-test__mark"><StatusMark state="ok" /></span>
                     <span>
                       <strong>{t("settings:assistant.test.ok")}</strong>
                       <small>
@@ -557,11 +562,11 @@ export function AssistantSettings({
                   </>
                 ) : currentTest?.state === "done" ? (
                   <>
-                    <StatusMark state="error" size="sm" />
+                    <span className="vx-assistant-test__mark"><StatusMark state="error" /></span>
                     <span>
                       <strong>{currentTest.report.failure ? failureText(currentTest.report.failure) : t("shell:assistant.failures.unknown")}</strong>
                       {currentTest.report.failure?.message ? (
-                        <small className="vx-assistant-test__said">{t("shell:assistant.failureSaid", { message: currentTest.report.failure.message })}</small>
+                        <small className="vx-assistant-test__said">{t("shell:assistant.failureSaid", { message: serviceWords(currentTest.report.failure.message) })}</small>
                       ) : null}
                     </span>
                   </>

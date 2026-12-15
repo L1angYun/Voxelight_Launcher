@@ -369,7 +369,7 @@
   },
   "assistant": {
     "description": "使用你自己的 AI API Key 配置 Lumen，或通过仅限本机的 MCP 服务开放启动器工具。在完成配置之前，Lumen 不会出现在启动器的任何其他位置。",
-    "providerTitle": "Lumen 提供商与密钥",
+    "providerTitle": "Lumen 服务商与密钥",
     "providerDescription": "仅在你主动与 Lumen 对话，或开启崩溃自动唤醒并触发异常退出时，直接向你配置的接口地址发包。",
     "provider": "接口格式",
     "providers": {
@@ -440,7 +440,8 @@
       "empty": "服务商返回的模型列表是空的，请直接填写模型名称。",
       "failed": "没有拿到模型列表：{{reason}} 也可以直接填写模型名称。",
       "refresh": "刷新",
-      "retry": "重试"
+      "retry": "重试",
+      "unavailable": "服务商没有提供模型列表，请直接填写模型名称；点“测试连接”可以确认地址是否可用。"
     },
     "test": {
       "button": "测试连接",

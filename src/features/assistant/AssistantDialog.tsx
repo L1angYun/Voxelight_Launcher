@@ -24,6 +24,8 @@ import type {
   PendingToolCall,
   ToolTraceItem,
 } from "../../lib/assistantTypes";
+import { serviceWords } from "./serviceWords";
+import { CUSTOM_PRESET, presetFor } from "../settings/assistantPresets";
 import "./assistant.css";
 
 interface TranscriptEntry extends ChatMessage {
@@ -291,7 +293,7 @@ export function AssistantDialog({
         if (kind && i18n.exists(`shell:assistant.failures.${kind}`)) {
           const reason = t(`shell:assistant.failures.${kind}`, { status: code ?? "", style: t(`settings:assistant.providers.${status?.provider ?? "openai"}`) });
           return cause.detail && code !== null && (code < 200 || code >= 300)
-            ? `${reason} ${t("shell:assistant.failureSaid", { message: cause.detail })}`
+            ? `${reason} ${t("shell:assistant.failureSaid", { message: serviceWords(cause.detail) })}`
             : reason;
         }
         if (cause.detail) return `${translated} (${cause.detail})`;
@@ -551,10 +553,13 @@ export function AssistantDialog({
   const ready = Boolean(status?.ready);
   const permission = status?.permission ?? "readOnly";
   const provider = status?.provider ?? "openai";
+  // A known service is named; any other address keeps its API format.
+  const servicePreset = status ? presetFor(provider, status.baseUrl) : CUSTOM_PRESET;
+  const serviceLabel = servicePreset === CUSTOM_PRESET ? providerLabels[provider] : t(`settings:assistant.vendors.${servicePreset}`);
   const headerMeta = status
     ? status.model
-      ? `${providerLabels[provider]} ${status.model}`
-      : providerLabels[provider]
+      ? `${serviceLabel} ${status.model}`
+      : serviceLabel
     : "";
   const locked = pendingApprovals.length > 0;
   const sendVariant = ready && !locked ? "primary" : "secondary";

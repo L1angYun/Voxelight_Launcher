@@ -1161,6 +1161,18 @@ describe("credentials and section guards", () => {
     expect(inputValue("Model")).toBe("flash");
   });
 
+  it("does not call an address wrong only because it has no model list", async () => {
+    savedKeyEndpoint = "https://api.deepseek.com";
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "anthropic", assistantBaseUrl: "https://api.deepseek.com/anthropic", assistantModel: "deepseek-flash" };
+    modelListResult = { code: "assistant.providerError", params: { kind: "address", status: 404 }, detail: "Not Found" };
+    await render();
+    await click("Lumen & MCP");
+    await wait(500);
+    await settle();
+    expect(container.textContent).toContain("The service offers no model list; type the model name.");
+    expect(container.textContent).not.toContain("No AI API at this address");
+  });
+
   it("says why there is no model list and still takes a typed name", async () => {
     savedKeyEndpoint = "https://api.deepseek.com";
     mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "" };
@@ -1189,11 +1201,12 @@ describe("credentials and section guards", () => {
     expect(result()).toContain("deepseek-flash can use tools; the reply took 412 ms.");
 
     connectionReport = { ok: false, endpoint: "https://api.deepseek.com", model: "deepseek-flash", answeredModel: null, latencyMs: 90, listed: null, tools: false,
-      failure: { kind: "balance", status: 402, message: "Insufficient Balance" } };
+      failure: { kind: "balance", status: 402, message: "Insufficient Balance (request_id: 9c1e-04)" } };
     await click("Test connection");
     await settle();
     expect(result()).toContain("Out of balance: top up at the service and try again.");
     expect(result()).toContain("The service said: Insufficient Balance");
+    expect(result()).not.toContain("request_id");
 
     // A result belongs to the model it was made for.
     await fill("Model", "deepseek-v4-pro");

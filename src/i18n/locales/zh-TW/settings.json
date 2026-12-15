@@ -369,7 +369,7 @@
   },
   "assistant": {
     "description": "使用你自己的 AI API Key 設定 Lumen，或透過僅限本機的 MCP 服務開放啟動器工具。在完成設定之前，Lumen 不會出現在啟動器的任何其他位置。",
-    "providerTitle": "Lumen 供應商與金鑰",
+    "providerTitle": "Lumen 服務商與金鑰",
     "providerDescription": "僅在你主動與 Lumen 對話，或開啟崩潰自動喚醒並觸發異常結束時，直接向你設定的端點網址傳送請求。",
     "provider": "介面格式",
     "providers": {
@@ -440,7 +440,8 @@
       "empty": "服務商回傳的模型清單是空的，請直接填寫模型名稱。",
       "failed": "沒有取得模型清單：{{reason}} 也可以直接填寫模型名稱。",
       "refresh": "重新整理",
-      "retry": "重試"
+      "retry": "重試",
+      "unavailable": "服務商沒有提供模型清單，請直接填寫模型名稱；按「測試連線」可確認網址是否可用。"
     },
     "test": {
       "button": "測試連線",

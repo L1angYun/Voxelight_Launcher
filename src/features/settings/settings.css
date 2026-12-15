@@ -622,7 +622,7 @@
 .vx-assistant-test {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2) var(--space-3);
   padding-block: var(--space-2);
 }
@@ -631,10 +631,14 @@
   flex: none;
 }
 
+/* As tall as the button at least: a short result centres on it, a long one
+   starts level with its top. */
 .vx-assistant-test__result {
   display: grid;
   flex: 1 1 240px;
+  align-content: center;
   min-width: 0;
+  min-block-size: var(--control-md);
 }
 
 .vx-assistant-test__line {
@@ -646,8 +650,13 @@
   font: var(--type-meta);
 }
 
-.vx-assistant-test__line > .vx-status-mark {
-  margin-block-start: var(--space-half);
+/* The mark sits in a box one label line tall, so it centres on the verdict. */
+.vx-assistant-test__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  block-size: 1lh;
+  font: var(--type-label);
 }
 
 .vx-assistant-test__line > span {

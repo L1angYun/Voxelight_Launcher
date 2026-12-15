@@ -132,11 +132,12 @@ describe("AssistantDialog", () => {
     expect(onConfigure).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the provider and model in the header and the readiness, context and tool count in the strip", async () => {
+  it("keeps the service and model in the header and the readiness, context and tool count in the strip", async () => {
     commandMock.mockResolvedValueOnce(statusFixture());
     await renderDialog();
     const headerMeta = document.querySelector<HTMLElement>(".vx-dialog__header p")!;
-    expect(headerMeta.textContent).toBe("OpenAI-compatible gpt-4o-mini");
+    // An empty address is OpenAI's own, so the service is named.
+    expect(headerMeta.textContent).toBe("OpenAI gpt-4o-mini");
     const status = document.querySelector<HTMLElement>(".vx-assistant-status")!;
     expect(status.textContent).toBe("Ready");
     expect(status.querySelector(".vx-status-mark")).not.toBeNull();
@@ -149,11 +150,18 @@ describe("AssistantDialog", () => {
 
     await act(async () => root.unmount());
     root = createRoot(container);
-    commandMock.mockResolvedValueOnce(statusFixture({ model: "", ready: false }));
+    commandMock.mockResolvedValueOnce(statusFixture({ model: "", ready: false, baseUrl: "https://llm.example.test/v1" }));
     await renderDialog();
     expect(document.querySelector(".vx-assistant-status")?.textContent).toBe("Model not configured");
     expect(document.querySelector(".vx-assistant-status .vx-status-mark")?.getAttribute("data-state")).toBe("warning");
+    // An address of no listed service keeps its API format.
     expect(document.querySelector(".vx-dialog__header p")?.textContent).toBe("OpenAI-compatible");
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    commandMock.mockResolvedValueOnce(statusFixture({ model: "deepseek-flash", baseUrl: "https://api.deepseek.com/v1" }));
+    await renderDialog();
+    expect(document.querySelector(".vx-dialog__header p")?.textContent).toBe("DeepSeek deepseek-flash");
   });
 
   it("shows the current page and instance in the context strip and follows a page change", async () => {
@@ -651,7 +659,7 @@ describe("AssistantDialog", () => {
 
   it("says in plain words why the service refused, and quotes the service only for an HTTP error", async () => {
     const failures = [
-      new LauncherError("assistant.providerError", { kind: "balance", status: 402 }, "Insufficient Balance"),
+      new LauncherError("assistant.providerError", { kind: "balance", status: 402 }, "Insufficient Balance (request_id: 3f2a-77)"),
       new LauncherError("assistant.providerError", { kind: "invalidResponse", status: 200 }, "missing choices"),
       new LauncherError("assistant.providerError", {}, "Settings changed"),
     ];

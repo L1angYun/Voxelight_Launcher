@@ -443,7 +443,8 @@
       "empty": "The service returned an empty model list; type the model name.",
       "failed": "No model list: {{reason}} You can still type the model name.",
       "refresh": "Refresh",
-      "retry": "Retry"
+      "retry": "Retry",
+      "unavailable": "The service offers no model list; type the model name. Test connection tells whether the address works."
     },
     "test": {
       "button": "Test connection",

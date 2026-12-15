@@ -443,7 +443,8 @@
       "empty": "El servicio devolvió una lista vacía; escribe el nombre del modelo.",
       "failed": "No se obtuvo la lista: {{reason}} También puedes escribir el nombre del modelo.",
       "refresh": "Actualizar",
-      "retry": "Reintentar"
+      "retry": "Reintentar",
+      "unavailable": "El servicio no ofrece lista de modelos; escribe el nombre del modelo. Probar conexión indica si la dirección funciona."
     },
     "test": {
       "button": "Probar conexión",
