@@ -121,6 +121,23 @@ function Format-Size([long]$Bytes) {
     return "$Bytes B"
 }
 
+# Runs a build tool with each argument passed on its own, so a non-ASCII user
+# or checkout folder reaches it intact, and copies its output to the console
+# and the build log. Its stderr (Cargo and npm report progress there) is kept
+# as plain text: under 'Stop', Windows PowerShell 5 would end the build at the
+# first such line. Returns the tool's exit code.
+function Invoke-LoggedTool([string]$Tool, [string[]]$Arguments, [string]$LogPath) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = -1
+    try {
+        & $Tool @Arguments 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $LogPath -Append | Out-Host
+        return $global:LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
 function Test-FileLocked([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
     try {
@@ -226,16 +243,8 @@ if (-not (Test-Path -LiteralPath $logDir)) {
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 }
 
-$tauriArgs = 'build'
-if ($NoBundle) { $tauriArgs = 'build --no-bundle' }
-
-# Run through a scratch .cmd so npm's stderr stays plain text and PowerShell
-# does not turn it into terminating NativeCommandError records.
-$launcher = Join-Path $env:TEMP ('voxelight-build-{0}.cmd' -f $PID)
-@(
-    '@echo off',
-    "`"$npmCmd`" run tauri -- $tauriArgs 2>&1"
-) | Set-Content -LiteralPath $launcher -Encoding ASCII
+$tauriArgs = @('build')
+if ($NoBundle) { $tauriArgs += '--no-bundle' }
 
 $header = @(
     "# Voxelight Launcher build log",
@@ -253,9 +262,7 @@ $header | Tee-Object -FilePath $logPath | Out-Null
 
 Write-Step "Building (log: $logPath)"
 
-& cmd.exe /c $launcher | Tee-Object -FilePath $logPath -Append
-$code = $LASTEXITCODE
-Remove-Item -LiteralPath $launcher -Force -ErrorAction SilentlyContinue
+$code = Invoke-LoggedTool -Tool $npmCmd -Arguments (@('run', 'tauri', '--') + $tauriArgs) -LogPath $logPath
 
 # --------------------------------------------------------------------------
 # Result
@@ -320,14 +327,7 @@ if (-not $NoBundle) {
     $artifactDirectories = @(Get-ArtifactDirectories)
     $setupBuiltCount = 0
 
-    $setupUiLauncher = Join-Path $env:TEMP ('voxelight-setup-ui-{0}.cmd' -f $PID)
-    @(
-        '@echo off',
-        "`"$npmCmd`" run setup:build 2>&1"
-    ) | Set-Content -LiteralPath $setupUiLauncher -Encoding ASCII
-    & cmd.exe /c $setupUiLauncher | Tee-Object -FilePath $logPath -Append
-    $setupUiCode = $LASTEXITCODE
-    Remove-Item -LiteralPath $setupUiLauncher -Force -ErrorAction SilentlyContinue
+    $setupUiCode = Invoke-LoggedTool -Tool $npmCmd -Arguments @('run', 'setup:build') -LogPath $logPath
     if ($setupUiCode -ne 0) {
         Write-Fail "Voxelight Setup frontend build exited with $setupUiCode"
         Write-Host "  full log: $logPath" -ForegroundColor DarkGray
@@ -386,14 +386,7 @@ if (-not $NoBundle) {
             if ($targetTriple) {
                 $cargoArgs += @('--target', $targetTriple)
             }
-            $cargoCmdLine = "`"$($cargo.Source)`" " + (($cargoArgs | ForEach-Object {
-                if ($_ -match '\s') { "`"$_`"" } else { $_ }
-            }) -join ' ') + ' 2>&1'
-            $setupCargoLauncher = Join-Path $env:TEMP ('voxelight-setup-cargo-{0}.cmd' -f $PID)
-            @('@echo off', $cargoCmdLine) | Set-Content -LiteralPath $setupCargoLauncher -Encoding ASCII
-            & cmd.exe /c $setupCargoLauncher | Tee-Object -FilePath $logPath -Append
-            $setupCargoCode = $LASTEXITCODE
-            Remove-Item -LiteralPath $setupCargoLauncher -Force -ErrorAction SilentlyContinue
+            $setupCargoCode = Invoke-LoggedTool -Tool $cargo.Source -Arguments $cargoArgs -LogPath $logPath
             if ($setupCargoCode -ne 0) {
                 Write-Fail "Voxelight Setup Cargo build exited with $setupCargoCode"
                 Write-Host "  full log: $logPath" -ForegroundColor DarkGray
