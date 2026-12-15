@@ -1553,6 +1553,34 @@ fn progress_follows_the_bytes_in_place_not_the_in_order_hash() {
 }
 
 #[test]
+fn a_pause_during_a_range_cooldown_rechecks_the_deadline_on_resume() {
+    use crate::request_pacing::{cooldown, HttpFailure};
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let control = crate::downloads::DownloadControl::default();
+        let task = control.begin("install", "fixture", "Fixture").unwrap();
+        let url = reqwest::Url::parse(&format!("https://{}.example/file", uuid::Uuid::new_v4())).unwrap();
+        let origin = origin(&url);
+        let wait = |duration| HttpFailure { status: 429, retry_after: Some(duration) }.record(&origin, Duration::ZERO);
+        let hooks = &control;
+        let ready = origin_ready(&hooks, &url);
+        tokio::pin!(ready);
+        wait(Duration::from_millis(100));
+        assert!(futures_util::poll!(&mut ready).is_pending());
+        control.set_paused(&task, true);
+        let paused = tokio::time::timeout(Duration::from_millis(250), &mut ready).await;
+        assert!(cooldown(&origin).is_none());
+        assert!(paused.is_err(), "the request became ready while paused: {paused:?}");
+
+        // Another request was rate limited while this task was paused.
+        wait(Duration::from_secs(60));
+        control.set_paused(&task, false);
+        let error = tokio::time::timeout(Duration::from_secs(1), ready).await.unwrap().unwrap_err();
+        assert!(error.contains("429"), "{error}");
+        control.finish(&task, Some(&error));
+    });
+}
+
+#[test]
 fn a_task_download_is_split_on_the_task_connections() {
     use range_server::{RangeServer, Scripted};
     // The hooks the modpack, Modrinth and CurseForge downloads pass.

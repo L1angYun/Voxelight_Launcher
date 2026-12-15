@@ -142,8 +142,14 @@ fn keep_wait(response: &reqwest::Response) {
 /// source decides.
 async fn origin_ready<H: Hooks>(hooks: &H, requested: &reqwest::Url) -> Result<(), String> {
     let origin = origin(requested);
-    let wait = crate::request_pacing::wait_for_origin(&origin, crate::request_pacing::RETRY_BUDGET);
-    hooks.cancellable(wait).await?.map_err(|failure| format!("下载失败（HTTP {}）", failure.status))
+    while crate::request_pacing::cooldown(&origin).is_some() {
+        let wait = crate::request_pacing::wait_for_origin(&origin, crate::request_pacing::RETRY_BUDGET);
+        hooks.cancellable(wait).await?.map_err(|failure| format!("下载失败（HTTP {}）", failure.status))?;
+        // A pause may start during the wait, and another response may set
+        // a new deadline before the task resumes.
+        hooks.checkpoint().await?;
+    }
+    Ok(())
 }
 
 /// The record of a part received from the start: `done` bytes in place.
