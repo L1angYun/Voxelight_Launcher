@@ -81,9 +81,28 @@
 [data-theme="dark"] [data-bar-material="clear"] .vx-topbar__instance-meta { color: var(--text-primary); }
 .vx-topbar__instance-meta > span + span { margin-inline-start: var(--space-1); }
 .vx-topbar__instance-chevron { flex: none; }
-.vx-topbar__queue {
+.vx-topbar__queue,
+.vx-topbar__lumen {
   inline-size: var(--row-md);
   padding: 0;
+}
+/* Lumen's entry arrives when Lumen is set up: it grows in from its core. */
+.vx-topbar__lumen {
+  transition: opacity var(--duration-slow) var(--ease-out), scale var(--duration-slow) var(--ease-out),
+    color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+}
+@starting-style {
+  .vx-topbar__lumen { opacity: 0; scale: 0.6; }
+}
+.vx-topbar__lumen .vx-lumen-mark rect {
+  fill: currentColor;
+  opacity: 0.72;
+  transition: opacity var(--duration-fast) var(--ease-out), fill var(--duration-fast) var(--ease-out);
+}
+.vx-topbar__lumen .vx-lumen-mark rect[data-core] { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .vx-topbar__lumen:hover .vx-lumen-mark rect { opacity: 1; }
+  .vx-topbar__lumen:hover .vx-lumen-mark rect[data-core] { fill: var(--accent-ink); }
 }
 .vx-topbar__queue > .vx-button__icon {
   transition: transform var(--duration-slow) var(--ease-out), color var(--duration-exit) var(--ease-out);

@@ -31,6 +31,7 @@ import { isLayerPage, type DestinationPage, type NavigationPage } from "./naviga
 import { SearchTrigger } from "./topbar/SearchTrigger";
 import { InstanceAnchor } from "./topbar/InstanceAnchor";
 import { QueueIndicator } from "./topbar/QueueIndicator";
+import { LumenTrigger } from "./topbar/LumenTrigger";
 import { AccountChip } from "./topbar/AccountChip";
 import "./shell.css";
 import "./topbar/topbar.css";
@@ -564,6 +565,7 @@ export function FloatingNav({
   selectedInstance,
   onOpenInstance,
   onSearch,
+  onOpenLumen,
   onManageFolders,
   onLibraryArrival,
   flightTasks = NO_TASKS,
@@ -587,6 +589,8 @@ export function FloatingNav({
   selectedInstance?: Instance;
   onOpenInstance: (id: string) => void;
   onSearch: () => void;
+  /** Set once Lumen is configured; the top bar then offers it on every page. */
+  onOpenLumen?: () => void;
   /** Opens the Library's folder list; the callback runs once the page is there. */
   onManageFolders: (onCommit: () => void) => void;
   onLibraryArrival?: () => void;
@@ -925,6 +929,7 @@ export function FloatingNav({
         preparing={flightTasks.some(task => task.kind === "launch" && ["queued", "running", "paused"].includes(task.status))}
         onManageFolders={onManageFolders} onDownloads={() => onNavigate("downloads")} />
       <SearchTrigger onOpen={onSearch} />
+      {onOpenLumen ? <LumenTrigger onOpen={onOpenLumen} /> : null}
       {implemented.has("downloads") ? <QueueIndicator activeCount={activeTaskCount} attentionCount={attentionTaskCount}
         progress={taskProgress} recentlyCompleted={recentlyCompleted} selected={page === "downloads"}
         onOpen={() => onNavigate("downloads")} onBrowse={() => onNavigate("discover")} onOpenInstance={onOpenInstance}

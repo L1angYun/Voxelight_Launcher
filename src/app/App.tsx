@@ -601,6 +601,7 @@ function AppShellContent() {
           inert={scenicActive}
           onNavigate={navigate}
           onSearch={openPalette}
+          onOpenLumen={lumen.configured ? () => lumen.openLumen() : undefined}
           onOpenInstance={onOpenInstance}
           onManageFolders={(onCommit) => navigate("library", undefined, () => {
             // The list may be hidden behind an instance's full page.

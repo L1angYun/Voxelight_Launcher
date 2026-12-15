@@ -13,6 +13,25 @@ const DOTS = Array.from({ length: (REACH * 2 + 1) ** 2 }, (_, index) => {
   return { x, y, distance: Math.abs(x) + Math.abs(y), onArm: x === 0 || y === 0 };
 }).filter(({ distance, onArm }) => onArm || distance === 2 || distance === 4);
 
+/** The same star at icon size: a core, two dots down each arm, four small diagonals. */
+const MARK = [
+  { x: 0, y: 0, size: 4 },
+  ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => ({ x, y, size: 3 })),
+  ...[[2, 0], [-2, 0], [0, 2], [0, -2], [1, 1], [-1, 1], [1, -1], [-1, -1]].map(([x, y]) => ({ x, y, size: 2 })),
+];
+
+/** Lumen's mark where an icon goes (the top bar). It takes the current colour. */
+export function LumenMark({ className, width = 16, height = 16 }: { className?: string; width?: number | string; height?: number | string }) {
+  return (
+    <svg className={cn("vx-lumen-mark", className)} width={width} height={height} viewBox="0 0 20 20" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
+      {MARK.map(({ x, y, size }) => (
+        <rect key={`${x},${y}`} data-core={x === 0 && y === 0 || undefined}
+          x={10 + x * 4 - size / 2} y={10 + y * 4 - size / 2} width={size} height={size} />
+      ))}
+    </svg>
+  );
+}
+
 /** Lumen's mark over an empty conversation; its light spreads from the middle once. */
 export function LumenStar({ className }: { className?: string }) {
   return (

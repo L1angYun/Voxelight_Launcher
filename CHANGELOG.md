@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Lumen opens from the top bar.** Once Lumen is set up, a button with its star sits beside the search on every page and grows in when it first appears. Ctrl+Shift+K opens Lumen as before.
 - **Versions show the icon another launcher gave them.** When you have not picked an icon for a version here, its card shows the one PCL keeps in the version folder (`PCL/Logo.png`) or an `icon.png` next to the version, as HMCL uses. The launcher only reads these files. Small pixel icons stay sharp, and pictures with a transparent outline keep their shape.
 - **Lumen's settings start from a list of AI services.** Pick DeepSeek, Qwen, Kimi, Zhipu GLM, Doubao, SiliconFlow, OpenAI, Anthropic, Gemini, OpenRouter, Ollama or LM Studio, and the API format, address and an example model are filled in. **Custom** still takes any address. The address field now shows the address in use, where it used to be an empty field marked optional.
 - **The model field lists the service's models.** Once the key for the address is saved, the launcher asks the service which models it offers. Pick one from the list or type any name; when the service sends no list, the page says why.
