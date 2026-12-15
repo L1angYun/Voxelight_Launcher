@@ -18,8 +18,9 @@ export interface AssistantPlan extends AssistantEndpoint {
   exampleModel?: string;
 }
 
-/** Where a service's company is, or what kind of service it is. Named without a point of view, as "abroad" depends on the reader. */
-export type AssistantPresetGroup = "china" | "us" | "platform" | "local";
+/** What kind of service it is: a company's own models, a platform that serves many, or a program on this computer.
+ * Never a country: services come from many places, and "abroad" depends on the reader. */
+export type AssistantPresetGroup = "makers" | "platform" | "local";
 
 /** A service Lumen knows the address of. Choosing one fills in the API style and address. */
 export interface AssistantPreset extends AssistantEndpoint {
@@ -32,30 +33,39 @@ export interface AssistantPreset extends AssistantEndpoint {
   plan?: AssistantPlan;
   /** Runs on this computer and needs no key. */
   local?: boolean;
+  /** From a company in China. Only the order uses it: Chinese readers see these first. */
+  china?: boolean;
 }
 
 export const CUSTOM_PRESET = "custom";
 
-/** Chinese readers see the services from China first, everyone else those from the US. */
-export function presetGroupOrder(language: string): AssistantPresetGroup[] {
-  return language.toLowerCase().startsWith("zh") ? ["china", "us", "platform", "local"] : ["us", "china", "platform", "local"];
+const GROUP_ORDER: AssistantPresetGroup[] = ["makers", "platform", "local"];
+
+/** The presets by kind. Inside a kind, Chinese readers see the services from China first, as those are the ones
+ * they reach without trouble; every other reader sees them after the rest. */
+export function orderedPresets(language: string): AssistantPreset[] {
+  const chineseFirst = language.toLowerCase().startsWith("zh");
+  const rank = (item: AssistantPreset) => GROUP_ORDER.indexOf(item.group) * 2 + (Boolean(item.china) === chineseFirst ? 0 : 1);
+  return ASSISTANT_PRESETS.map((item, index) => ({ item, index }))
+    .sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index)
+    .map(({ item }) => item);
 }
 
 export const ASSISTANT_PRESETS: AssistantPreset[] = [
-  { id: "deepseek", group: "china", provider: "openai", baseUrl: "https://api.deepseek.com", exampleModel: "deepseek-flash",
+  { id: "deepseek", group: "makers", china: true, provider: "openai", baseUrl: "https://api.deepseek.com", exampleModel: "deepseek-flash",
     aliases: [{ provider: "openai", baseUrl: "https://api.deepseek.com/v1" }, { provider: "anthropic", baseUrl: "https://api.deepseek.com/anthropic" }] },
-  { id: "dashscope", group: "china", provider: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  { id: "dashscope", group: "makers", china: true, provider: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     plan: { name: "Coding Plan", provider: "openai", baseUrl: "https://coding.dashscope.aliyuncs.com/v1",
       aliases: [{ provider: "anthropic", baseUrl: "https://coding.dashscope.aliyuncs.com/apps/anthropic" }] } },
-  { id: "moonshot", group: "china", provider: "openai", baseUrl: "https://api.moonshot.cn/v1", aliases: [{ provider: "openai", baseUrl: "https://api.moonshot.ai/v1" }],
+  { id: "moonshot", group: "makers", china: true, provider: "openai", baseUrl: "https://api.moonshot.cn/v1", aliases: [{ provider: "openai", baseUrl: "https://api.moonshot.ai/v1" }],
     plan: { name: "Kimi Code", provider: "openai", baseUrl: "https://api.kimi.com/coding/v1", exampleModel: "kimi-for-coding",
       aliases: [{ provider: "anthropic", baseUrl: "https://api.kimi.com/coding" }] } },
-  { id: "zhipu", group: "china", provider: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+  { id: "zhipu", group: "makers", china: true, provider: "openai", baseUrl: "https://open.bigmodel.cn/api/paas/v4",
     plan: { name: "GLM Coding Plan", provider: "openai", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4" } },
-  { id: "volcengine", group: "china", provider: "openai", baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+  { id: "volcengine", group: "makers", china: true, provider: "openai", baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
     plan: { name: "Coding Plan", provider: "openai", baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3", exampleModel: "ark-code-latest",
       aliases: [{ provider: "anthropic", baseUrl: "https://ark.cn-beijing.volces.com/api/coding" }] } },
-  { id: "mimo", group: "china", provider: "openai", baseUrl: "https://api.xiaomimimo.com/v1",
+  { id: "mimo", group: "makers", china: true, provider: "openai", baseUrl: "https://api.xiaomimimo.com/v1",
     aliases: [{ provider: "anthropic", baseUrl: "https://api.xiaomimimo.com/anthropic" }],
     plan: { name: "Token Plan", provider: "openai", baseUrl: "https://token-plan-cn.xiaomimimo.com/v1",
       aliases: [
@@ -63,19 +73,20 @@ export const ASSISTANT_PRESETS: AssistantPreset[] = [
         { provider: "openai", baseUrl: "https://token-plan-ams.xiaomimimo.com/v1" },
         { provider: "anthropic", baseUrl: "https://token-plan-cn.xiaomimimo.com/anthropic" },
       ] } },
-  { id: "minimax", group: "china", provider: "openai", baseUrl: "https://api.minimaxi.com/v1",
+  { id: "minimax", group: "makers", china: true, provider: "openai", baseUrl: "https://api.minimaxi.com/v1",
     aliases: [{ provider: "openai", baseUrl: "https://api.minimax.io/v1" }, { provider: "anthropic", baseUrl: "https://api.minimaxi.com/anthropic" }] },
-  { id: "stepfun", group: "china", provider: "openai", baseUrl: "https://api.stepfun.com/v1",
+  { id: "stepfun", group: "makers", china: true, provider: "openai", baseUrl: "https://api.stepfun.com/v1",
     plan: { name: "Step Plan", provider: "openai", baseUrl: "https://api.stepfun.com/step_plan/v1",
       aliases: [{ provider: "anthropic", baseUrl: "https://api.stepfun.com/step_plan" }] } },
-  { id: "qianfan", group: "china", provider: "openai", baseUrl: "https://qianfan.baidubce.com/v2",
+  { id: "qianfan", group: "makers", china: true, provider: "openai", baseUrl: "https://qianfan.baidubce.com/v2",
     plan: { name: "Coding Plan", provider: "openai", baseUrl: "https://qianfan.baidubce.com/v2/coding", exampleModel: "qianfan-code-latest",
       aliases: [{ provider: "anthropic", baseUrl: "https://qianfan.baidubce.com/anthropic/coding" }] } },
-  { id: "openai", group: "us", provider: "openai", baseUrl: "https://api.openai.com/v1" },
-  { id: "anthropic", group: "us", provider: "anthropic", baseUrl: "https://api.anthropic.com", exampleModel: "claude-haiku-5-5" },
-  { id: "gemini", group: "us", provider: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
-  { id: "xai", group: "us", provider: "openai", baseUrl: "https://api.x.ai/v1" },
-  { id: "siliconflow", group: "platform", provider: "openai", baseUrl: "https://api.siliconflow.cn/v1" },
+  { id: "openai", group: "makers", provider: "openai", baseUrl: "https://api.openai.com/v1" },
+  { id: "anthropic", group: "makers", provider: "anthropic", baseUrl: "https://api.anthropic.com", exampleModel: "claude-haiku-5-5" },
+  { id: "gemini", group: "makers", provider: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { id: "xai", group: "makers", provider: "openai", baseUrl: "https://api.x.ai/v1" },
+  { id: "mistral", group: "makers", provider: "openai", baseUrl: "https://api.mistral.ai/v1" },
+  { id: "siliconflow", group: "platform", china: true, provider: "openai", baseUrl: "https://api.siliconflow.cn/v1" },
   { id: "openrouter", group: "platform", provider: "openai", baseUrl: "https://openrouter.ai/api/v1" },
   { id: "ollama", group: "local", provider: "openai", baseUrl: "http://127.0.0.1:11434/v1", local: true,
     aliases: [{ provider: "openai", baseUrl: "http://localhost:11434/v1" }] },

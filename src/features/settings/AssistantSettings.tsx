@@ -24,7 +24,7 @@ import { openAssistantLabel } from "./settingsIndex";
 import { ModelPicker } from "./ModelPicker";
 import { serviceWords } from "../assistant/serviceWords";
 import {
-  ASSISTANT_PRESETS, CUSTOM_PRESET, DEFAULT_BASE_URL, effectiveBaseUrl, isLoopbackAddress, presetById, presetGroupOrder, presetHost, serviceFor,
+  CUSTOM_PRESET, DEFAULT_BASE_URL, effectiveBaseUrl, isLoopbackAddress, orderedPresets, presetById, presetHost, serviceFor,
   type AssistantPreset,
 } from "./assistantPresets";
 import type { SettingsSectionProps } from "./types";
@@ -412,8 +412,7 @@ export function AssistantSettings({
               value={presetId}
               onChange={choosePreset}
               options={[
-                ...presetGroupOrder(i18n.resolvedLanguage ?? i18n.language).flatMap((group) =>
-                  ASSISTANT_PRESETS.filter((item) => item.group === group)).map((item) => ({
+                ...orderedPresets(i18n.resolvedLanguage ?? i18n.language).map((item) => ({
                   value: item.id,
                   label: t(`settings:assistant.vendors.${item.id}`),
                   metadata: item.local

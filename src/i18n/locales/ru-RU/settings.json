@@ -438,6 +438,7 @@
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
       "xai": "xAI (Grok)",
+      "mistral": "Mistral AI",
       "siliconflow": "SiliconFlow",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
@@ -467,8 +468,7 @@
       "notListed": "Модели нет в списке сервиса, но запрос прошёл."
     },
     "vendorGroups": {
-      "china": "Сервисы из Китая",
-      "us": "Сервисы из США",
+      "makers": "Разработчики моделей",
       "platform": "Платформы моделей",
       "local": "На этом компьютере",
       "other": "Другое"

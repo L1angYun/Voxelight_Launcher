@@ -429,6 +429,7 @@
       "anthropic": "Anthropic (Claude)",
       "gemini": "Google Gemini",
       "xai": "xAI（Grok）",
+      "mistral": "Mistral AI",
       "siliconflow": "矽基流動",
       "openrouter": "OpenRouter",
       "ollama": "Ollama",
@@ -458,8 +459,7 @@
       "notListed": "這個模型不在服務商的清單裡，但請求成功了。"
     },
     "vendorGroups": {
-      "china": "中國大陸服務",
-      "us": "美國服務",
+      "makers": "模型廠商",
       "platform": "聚合平台",
       "local": "本機執行",
       "other": "其他"
