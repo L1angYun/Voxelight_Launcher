@@ -1417,7 +1417,7 @@ pub(crate) fn read_game_log_inner(
     let instance = crate::minecraft::target_instance(&data, version_id, instance_id)?;
     let root = crate::minecraft::game_directory(&data.config, version_id, instance)?;
     let patched = instance.and_then(|row| row.last_patched_lwjgl.as_ref());
-    let start = instance.filter(|_| patched.is_some()).and_then(launch_time);
+    let start = instance.and_then(launch_time);
     let mut log = read_game_log_file(&root, start, next_shared_launch(&data, instance))?;
     // latest.log belongs to Minecraft. Keep the header in the launcher's
     // view and copied log, including when Minecraft never opened that file.
@@ -2024,6 +2024,24 @@ mod tests {
         assert_eq!(diagnosis.excerpt, PATCH_LINE);
         assert!(report.contains(PATCH_LINE));
         assert_eq!(log.lines[0].message, PATCH_LINE);
+    }
+
+    #[test]
+    fn original_fallback_does_not_present_the_previous_patched_log_as_its_own() {
+        let fixture = patched_session(Some(b"previous patched launch"));
+        let path = fixture.game.join("logs/latest.log");
+        std::fs::File::options().write(true).open(&path).unwrap()
+            .set_modified((chrono::Utc::now() - chrono::Duration::seconds(30)).into()).unwrap();
+        assert_eq!(fixture.read().unwrap().lines[0].message, PATCH_LINE);
+        let original = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
+        save_launch_history(&fixture.state, &original).unwrap();
+        let stale = fixture.read().unwrap();
+        std::fs::write(&path, "original launch").unwrap();
+        let current = fixture.read().unwrap();
+        fixture.cleanup();
+        assert!(stale.path.is_none() && stale.lines.is_empty());
+        assert_eq!(current.lines.len(), 1);
+        assert_eq!(current.lines[0].message, "original launch");
     }
 
     #[test]
