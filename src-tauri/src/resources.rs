@@ -8697,8 +8697,8 @@ mod tests {
         let api = RangeServer::new(vec![
             shader_project,
             json(serde_json::json!({"data": shader_file})),
-            curseforge_project_for(999, "Incompatible Mod"),
             curseforge_fingerprint_answer(999, mod_file),
+            curseforge_project_for(999, "Incompatible Mod"),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
         let request = ResourceRequest {
@@ -8951,18 +8951,17 @@ mod tests {
         );
         // Because all local files are disabled, installed_dependencies skips fingerprinting them
         // (0 fingerprint calls) and resolves 789 from the API while ignoring disabled 999.
-        // 999 is looked up once to learn its class: a mod, so only mods/ counts.
         let api = RangeServer::new(vec![
             curseforge_project(),
             json(serde_json::json!({"data": main})),
             curseforge_project_for(789, "Dependency"),
             json(serde_json::json!({"data": [dep]})),
-            curseforge_project_for(999, "Incompatible"),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
         let request = curseforge_existing_request("456", Some(29201));
         let task = state.control.reserve_resource(request.clone()).unwrap();
         let installed = run(&state, &task, request).unwrap().installed().unwrap();
+        assert_eq!(api.count(), 4, "a disabled conflict needs no metadata lookup");
         assert_eq!(installed.file_name, "main.jar");
         assert_eq!(fs::read(directory.join("main.jar")).unwrap(), main_bytes);
         assert_eq!(fs::read(directory.join("dependency.jar")).unwrap(), dep_bytes);

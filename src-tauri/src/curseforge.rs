@@ -1290,30 +1290,34 @@ impl DependencySource for CurseforgeDependencySource<'_> {
             .unwrap_or_default()
     }
 
-    /// A project of another class is looked for in its own folder: a shader
-    /// that names an enabled mod incompatible conflicts with it too. A
-    /// project CurseForge no longer has cannot be identified locally either.
+    /// A fingerprint match remains a conflict even when the project page
+    /// disappears or loses its class. Scan each sibling folder only once,
+    /// regardless of how many incompatible projects the file declares.
     async fn installed_anywhere(&self, project: &str) -> Result<Vec<Version>, String> {
         let here = self.installed(project);
         let Some(game_dir) = self.game_dir.filter(|_| here.is_empty()) else {
             return Ok(here);
         };
         let id = project_id(project)?;
-        let project = match self.project(id).await {
-            Ok(project) => project,
-            Err(error) if error == dependency_request_error(id, NOT_FOUND.into()) => return Ok(here),
-            Err(error) => return Err(error),
+        let versions = |files: &[(String, CfFile)]| files.iter().map(|(_, file)| plan_version(file)).collect();
+        let pending = {
+            let cache = self.other_installed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(files) = cache.values().find_map(|found| found.get(&id)) {
+                return Ok(versions(files));
+            }
+            let target = class_id(self.resource_type)?;
+            [6, 12, 6552].into_iter()
+                .filter(|class| *class != target && !cache.contains_key(class))
+                .collect::<Vec<_>>()
         };
-        let class = project.class_id.unwrap_or(0);
-        let expected = class_id(self.resource_type)?;
-        let Some(kind) = kind_for_class(class).filter(|_| class != expected) else {
-            return Ok(here);
-        };
-        let found = self.installed_in_class(game_dir, class, kind).await?;
-        Ok(found
-            .get(&id)
-            .map(|files| files.iter().map(|(_, file)| plan_version(file)).collect())
-            .unwrap_or_default())
+        for class in pending {
+            let Some(kind) = kind_for_class(class) else { continue };
+            let found = self.installed_in_class(game_dir, class, kind).await?;
+            if let Some(files) = found.get(&id) {
+                return Ok(versions(files));
+            }
+        }
+        Ok(here)
     }
 
     async fn project_label(&self, project: &str) -> String {
@@ -3440,6 +3444,67 @@ mod tests {
         let details = curseforge_details(project, files, "mod", "1.21.1");
         assert_eq!(details.versions.len(), 1);
         assert_eq!(details.versions[0].id, "4567");
+    }
+
+    #[test]
+    fn cached_incompatible_mod_blocks_a_shader_without_project_class_metadata() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mods = folder.path().join("mods");
+        fs::create_dir(&mods).unwrap();
+        let local = |id: u64, name: &str, bytes: &[u8]| {
+            fs::write(mods.join(name), bytes).unwrap();
+            let mut file = u27_file(Some(U27_CDN));
+            file["id"] = (id + 1000).into();
+            file["modId"] = id.into();
+            file["fileName"] = name.into();
+            file["fileFingerprint"] = fingerprint::fingerprint_bytes(bytes).into();
+            file["hashes"] = serde_json::json!([{"algo": 1, "value": format!("{:x}", Sha1::digest(bytes))}]);
+            serde_json::json!({"id": id, "file": file})
+        };
+        let matches = api_answer(serde_json::json!({"exactMatches": [
+            local(789, "required.jar", b"abc"), local(999, "conflict.jar", b"xyz"),
+        ]}));
+        let mut project: Project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        project.class_id = Some(6552);
+        let mut shader = example();
+        shader.file_name = "shader.zip".into();
+        shader.dependencies.push(Dependency { mod_id: 999, relation_type: 5 });
+        let mut required = u27_project(Some(true), None);
+        required["id"] = 789.into();
+        let mut unknown = u27_project(Some(true), None);
+        unknown["id"] = 999.into();
+        unknown["classId"] = serde_json::Value::Null;
+
+        for metadata in [api_answer(unknown), Scripted::status(404)] {
+            let api = RangeServer::new(vec![api_answer(required.clone()), matches.clone(), metadata]);
+            let result = run_api(&api, prepare_install(
+                &state, &client, "fixture-key", &project, &shader, Some(&folder.path().join("shaderpacks")),
+                "1.21.1", None, Some("fabric"), ResourceKind::Shader, "shader",
+            ));
+            let error = expected(result.err().expect("the required mod scan already identified the conflict"));
+            assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+            assert!(error.params["project"].as_str().unwrap().contains("conflict.jar"));
+            assert_eq!(api.header(1, ":path").as_deref(), Some("/fingerprints/432"));
+            assert_eq!(api.count(), 3, "one shared fingerprint scan and one lookup per label");
+        }
+    }
+
+    #[test]
+    fn many_incompatible_projects_need_no_lookups_in_an_empty_instance() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let mut file = example();
+        file.dependencies = (1000..1080).map(|mod_id| Dependency { mod_id, relation_type: 5 }).collect();
+        // Stop at the first unexpected lookup rather than waiting out the pacer.
+        let api = RangeServer::new(vec![Scripted::status(403)]);
+        let result = run_api(&api, prepare_install(
+            &state, &client, "fixture-key", &project, &file, Some(&folder.path().join("mods")),
+            "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod",
+        ));
+        assert_eq!(api.count(), 0, "no installed files can conflict");
+        result.unwrap();
     }
 
     #[test]
