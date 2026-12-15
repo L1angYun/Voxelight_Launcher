@@ -322,10 +322,11 @@ function Repair-SetupArtifactIntegrity([string]$RepairScript, [string[]]$Targets
     return 0
 }
 
+# The profile folders where this run built Voxelight Setup.
+$setupDirectories = @()
 if (-not $NoBundle) {
     Write-Step 'Building Voxelight Setup'
     $artifactDirectories = @(Get-ArtifactDirectories)
-    $setupBuiltCount = 0
 
     $setupUiCode = Invoke-LoggedTool -Tool $npmCmd -Arguments @('run', 'setup:build') -LogPath $logPath
     if ($setupUiCode -ne 0) {
@@ -411,7 +412,7 @@ if (-not $NoBundle) {
             if ($repairCode -ne 0) {
                 exit $repairCode
             }
-            $setupBuiltCount += 1
+            $setupDirectories += $directory
         }
     } finally {
         $env:VOXELIGHT_SETUP_PAYLOAD = $previousPayload
@@ -419,7 +420,7 @@ if (-not $NoBundle) {
         $env:CARGO_TARGET_DIR = $previousSetupTarget
         Remove-Item -LiteralPath $remapConfig -Force -ErrorAction SilentlyContinue
     }
-    if ($setupBuiltCount -eq 0) {
+    if ($setupDirectories.Count -eq 0) {
         Write-Fail "No NSIS installer written by this build was found to embed in Voxelight Setup. Refusing to wrap a stale payload."
         exit 1
     }
@@ -468,11 +469,37 @@ if ($NoBundle) {
 }
 
 # The launcher and this version's Setup must not name this machine's folders.
-$pathCheckFiles = @($artifacts | Where-Object { $_.Name -eq 'voxelight-launcher.exe' -or $_.Name -eq $releaseSetupName } | ForEach-Object { $_.FullName })
-& $nodeCmd (Join-Path $root 'scripts\check-binary-paths.mjs') --root $targetDir @pathCheckFiles
-if ($LASTEXITCODE -ne 0) {
-    Write-Fail 'A build output names a folder of this machine (listed above). Either a local Cargo config with target.<triple>.rustflags overrides the remapping (move those flags to build.rustflags), or release code compiles in a path the remapping never rewrites, such as env!("CARGO_MANIFEST_DIR").'
-    exit 1
+# The artifact listing also includes cached outputs from other target triples.
+$pathCheckFiles = @()
+if ($NoBundle) {
+    # Cargo may reuse an unchanged executable. Prefer the path Tauri reports,
+    # and fall back to write times if the log doesn't identify a candidate.
+    $reported = @(Get-Content -LiteralPath $logPath | ForEach-Object {
+        if (($_ -replace '\x1b\[[0-9;]*m', '') -match '^\s*Built application at:\s*(.+?\.exe)\s*$') { $Matches[1] }
+    })
+    $launchers = @($artifacts | Where-Object Name -eq 'voxelight-launcher.exe')
+    $pathCheckFiles = @($launchers | Where-Object { $reported -contains $_.FullName } | ForEach-Object { $_.FullName })
+    if ($pathCheckFiles.Count -eq 0) {
+        $pathCheckFiles = @($launchers | Where-Object { $_.LastWriteTime -ge $started } | ForEach-Object { $_.FullName })
+    }
+} else {
+    # Only profiles whose NSIS payload was confirmed in this build's log.
+    foreach ($directory in $setupDirectories) {
+        $pathCheckFiles += Join-Path $directory 'voxelight-launcher.exe'
+        $pathCheckFiles += Join-Path $directory "bundle\nsis\$releaseSetupName"
+    }
+}
+foreach ($item in $artifacts) {
+    if (($item.Name -eq 'voxelight-launcher.exe' -or $item.Name -eq $releaseSetupName) -and $pathCheckFiles -notcontains $item.FullName) {
+        Write-Warning "Skipping path check for an output outside this build: $($item.FullName)"
+    }
+}
+if ($pathCheckFiles.Count -gt 0) {
+    & $nodeCmd (Join-Path $root 'scripts\check-binary-paths.mjs') --root $targetDir @pathCheckFiles
+    if ($LASTEXITCODE -ne 0) {
+        Write-Fail 'A build output names a folder of this machine (listed above). Either a local Cargo config with target.<triple>.rustflags overrides the remapping (move those flags to build.rustflags), or release code compiles in a path the remapping never rewrites, such as env!("CARGO_MANIFEST_DIR").'
+        exit 1
+    }
 }
 if ($PrepareSigning) {
     $receiptArguments = @((Join-Path $root 'scripts\signing-receipt.mjs'), 'create', $targetDir)

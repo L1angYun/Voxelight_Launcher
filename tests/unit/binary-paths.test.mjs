@@ -2,7 +2,7 @@
 // The release check for build-machine folders in binaries, on authored bytes.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,6 +88,97 @@ test("the command line exits 1 naming the file, 0 when clean and 2 on bad usage"
     assert.equal(run().status, 2);
     assert.equal(run("--root").status, 2);
     assert.equal(run(join(directory, "missing.exe")).status, 2);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// Run just the production post-build check with synthetic executables. The
+// artifact listing includes outputs from other target triples in the cache.
+test("build.ps1 fails only on the outputs this run wrote and reports older ones", { skip: process.platform !== "win32" }, () => {
+  const directory = mkdtempSync(join(tmpdir(), "voxelight-build-path-check-"));
+  try {
+    const quote = value => `'${String(value).replaceAll("'", "''")}'`;
+    const target = join(directory, "target");
+    const release = join(target, "release");
+    const triple = join(target, "x86_64-pc-windows-msvc", "release");
+    const setupName = "VoxelightLauncher-9.9.9-x64-setup.exe";
+    const setupPath = folder => join(folder, "bundle", "nsis", setupName);
+    for (const folder of [release, triple]) mkdirSync(join(folder, "bundle", "nsis"), { recursive: true });
+    const launcher = join(release, "voxelight-launcher.exe");
+    const stale = join(triple, "voxelight-launcher.exe");
+    const clean = binary(utf8("cargo\\registry\\src\\index.crates.io-0000\\tauri-2.0.0\\src\\app.rs"));
+    const leaking = binary(utf16(`${target}\\build\\voxelight-launcher\\out\\generated.rs`));
+    const started = new Date(Date.now() - 60_000);
+    const earlier = new Date(started.getTime() - 86_400_000);
+    writeFileSync(launcher, clean);
+    writeFileSync(setupPath(release), clean);
+    for (const file of [stale, setupPath(triple)]) {
+      writeFileSync(file, leaking);
+      utimesSync(file, earlier, earlier);
+    }
+    const source = readFileSync(join(repositoryRoot, "scripts", "build.ps1"), "utf8");
+    const postBuild = source.match(/^\$pathCheckFiles = [\s\S]*?(?=^if \(\$PrepareSigning\))/m)?.[0];
+    assert.ok(postBuild?.includes("check-binary-paths.mjs"), "post-build binary check");
+    const check = (noBundle, reported = "") => {
+      const probe = join(directory, "probe.ps1");
+      const log = join(directory, "build.log");
+      writeFileSync(log, `\uFEFF    \u001b[32mBuilt\u001b[0m application at: ${reported}\r\n`, "utf16le");
+      const files = noBundle ? [launcher, stale] : [launcher, setupPath(release), stale, setupPath(triple)];
+      writeFileSync(probe, `\uFEFF$ErrorActionPreference = 'Stop'
+function Write-Fail([string]$Message) { Write-Host $Message }
+$root = ${quote(repositoryRoot)}
+$nodeCmd = ${quote(process.execPath)}
+$targetDir = ${quote(target)}
+$started = [datetime]::Parse(${quote(started.toISOString())}).ToLocalTime()
+$logPath = ${quote(log)}
+$releaseSetupName = ${quote(setupName)}
+$NoBundle = ${noBundle ? "$true" : "$false"}
+$setupDirectories = @(${noBundle ? "" : quote(release)})
+$artifacts = @(${files.map(file => `(Get-Item -LiteralPath ${quote(file)})`).join(", ")})
+${postBuild}
+exit 0
+`, "utf8");
+      const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const run = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe], { encoding: "utf8", windowsHide: true });
+      // Windows PowerShell wraps long paths in Write-Warning at the console width.
+      return { code: run.status, output: (run.stdout + run.stderr).replace(/\r?\n/g, "") };
+    };
+
+    let result = check(false);
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /no build machine folders in 2 file/);
+    assert.match(result.output, /x86_64-pc-windows-msvc\\release\\voxelight-launcher\.exe/);
+    assert.match(result.output, /x86_64-pc-windows-msvc\\release\\bundle\\nsis\\VoxelightLauncher/);
+    assert.doesNotMatch(result.output, /names a folder/);
+    result = check(true);
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /no build machine folders in 1 file/);
+
+    writeFileSync(launcher, leaking);
+    for (const noBundle of [false, true]) {
+      result = check(noBundle);
+      assert.equal(result.code, 1, result.output);
+      assert.match(result.output, /target\\release\\voxelight-launcher\.exe names a folder/);
+    }
+    writeFileSync(launcher, clean);
+    writeFileSync(setupPath(release), leaking);
+    result = check(false);
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /9\.9\.9-x64-setup\.exe names a folder/);
+
+    // Cargo can reuse a launcher with an old timestamp, while another build
+    // writes a fresh one under a different triple. Prefer Tauri's named output.
+    utimesSync(launcher, earlier, earlier);
+    assert.equal(check(true).code, 0, "no new outputs and no named launcher");
+    writeFileSync(stale, leaking);
+    result = check(true, launcher);
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /no build machine folders in 1 file/);
+    utimesSync(stale, earlier, earlier);
+    result = check(true, stale);
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /x86_64-pc-windows-msvc\\release\\voxelight-launcher\.exe names a folder/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
