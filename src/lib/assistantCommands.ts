@@ -3,6 +3,11 @@
  * expanding a step with hasText. Clear the text on collapse or session end.
  * getAssistantReasoning(sessionId, stepId) never returns replay material.
  *
+ * For confirmDefault, show defaultConfirmation.saved and .recovered.
+ * If saved is null, offer .candidates alongside recovered. Each choice
+ * carries name, host, model, id and revision. Pass the explicit choice
+ * to setDefaultProfile. No profile is ready until the choice commits.
+ *
  * listProfiles returns config.profiles and statuses joined by id. Use the
  * selected profile's revision for edits and tests. Replace both lists from
  * the mutation result. Only offer status.allowed and label Auto with

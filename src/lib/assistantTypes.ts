@@ -15,6 +15,7 @@ export interface AssistantConfigV2 {
   schemaVersion: 2;
   defaultProfileId: string;
   needsDefaultConfirmation?: boolean;
+  savedDefaultProfileId?: string;
   profiles: ModelProfile[];
 }
 export interface KeyInfo {
@@ -42,7 +43,19 @@ export interface ProfileCleanup {
   /** A legacy key cannot be linked to its original slot. Only an explicit clear may remove it. */
   retirementNeedsReview?: boolean;
 }
+export interface DefaultChoice extends ProfileRef {
+  name: string;
+  host: string;
+  model: string;
+}
+export interface DefaultConfirmation {
+  saved: DefaultChoice | null;
+  recovered: DefaultChoice;
+  /** Only populated for older pending conflicts with no identifiable saved default. */
+  candidates: DefaultChoice[];
+}
 export interface ProfileList extends ProfileCleanup {
+  defaultConfirmation?: DefaultConfirmation | null;
   config: AssistantConfigV2;
   statuses: ProfileStatus[];
   legacy: KeyInfo | null;
@@ -67,6 +80,7 @@ export interface ToolSummary {
 export interface AssistantStatus extends ProfileReadiness, ProfileCleanup {
   profileId: string;
   revision: number;
+  defaultConfirmation?: DefaultConfirmation | null;
   legacyRecovery?: boolean;
   legacyKeyOrigin?: string | null;
   allowed: Effort[];

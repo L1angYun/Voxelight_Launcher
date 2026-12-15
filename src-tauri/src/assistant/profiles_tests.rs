@@ -1133,3 +1133,85 @@ fn a_scanner_lock_on_retirement_is_retryable_after_commit() {
     assert!(!list.cleanup_pending);
     assert_eq!(list.config, config);
 }
+
+#[test]
+fn confirm_default_names_the_exact_saved_and_recovered_profiles_across_restart() {
+    let f = Fixture::new(BASE);
+    let store = f.store();
+    let original = store.load().unwrap();
+    let list = store
+        .edit(Change::Duplicate {
+            id: original.default_profile_id.clone(),
+            revision: 1,
+            name: "Saved account".into(),
+        })
+        .unwrap();
+    let id = list.config.profiles[1].id.clone();
+    store
+        .edit(Change::SetDefault {
+            id: id.clone(),
+            revision: 1,
+        })
+        .unwrap();
+    store
+        .edit(Change::SaveKey {
+            id: id.clone(),
+            revision: 1,
+            expected_origin: ORIGIN.into(),
+            secret: KEY.into(),
+            route: None,
+            model: None,
+        })
+        .unwrap();
+    f.state
+        .update(|data| {
+            data.config.assistant_base_url = "http://localhost:11434/v1".into();
+            data.config.assistant_model = "local".into();
+            Ok(())
+        })
+        .unwrap();
+    for _ in 0..2 {
+        let list = store.describe(store.load().unwrap()).unwrap();
+        let json = serde_json::to_value(&list).unwrap();
+        let pair = &json["defaultConfirmation"];
+        assert_eq!(pair["saved"]["id"], id);
+        assert_eq!(pair["saved"]["name"], "Saved account");
+        assert_eq!(pair["saved"]["host"], "open.bigmodel.cn");
+        assert_eq!(pair["saved"]["model"], "glm-5.2");
+        assert_eq!(pair["saved"]["revision"], 2);
+        assert_eq!(pair["recovered"]["id"], list.config.default_profile_id);
+        assert_eq!(pair["recovered"]["host"], "localhost:11434");
+        assert_eq!(pair["recovered"]["model"], "local");
+        assert_eq!(pair["recovered"]["name"], "Recovered settings");
+        assert!(!json.to_string().contains(KEY));
+        assert!(!pair.to_string().contains("key"));
+        let bytes = fs::read(f.state.data_dir.join("state.json")).unwrap();
+        let disk: Persisted = serde_json::from_slice(crate::storage::json_body(&bytes)).unwrap();
+        let reloaded = disk.config.assistant.unwrap();
+        assert_eq!(reloaded.saved_default_profile_id.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            &serde_json::to_value(reloaded.default_confirmation().unwrap()).unwrap(),
+            pair
+        );
+    }
+    let restored = store.edit(Change::SetDefault { id, revision: 2 }).unwrap();
+    assert!(serde_json::to_value(restored).unwrap()["defaultConfirmation"].is_null());
+}
+
+#[test]
+fn older_pending_conflicts_do_not_guess_the_previous_default() {
+    let f = Fixture::new(BASE);
+    let mut config = f.store().load().unwrap();
+    let mut old = config.profiles[0].clone();
+    old.id = Uuid::new_v4().to_string();
+    config.profiles.push(old.clone());
+    config.needs_default_confirmation = true;
+    let one = config.default_confirmation().unwrap().unwrap();
+    assert_eq!(one.saved.unwrap().id, old.id);
+    old.id = Uuid::new_v4().to_string();
+    config.profiles.push(old);
+    let several = config.default_confirmation().unwrap().unwrap();
+    assert!(several.saved.is_none());
+    assert_eq!(several.candidates.len(), 2);
+    assert!(several.candidates.iter().all(|p| p.id != several.recovered.id));
+}

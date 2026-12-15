@@ -276,6 +276,11 @@ pub struct AssistantConfigV2 {
     // this whole object. Only an explicit default selection resolves that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_default_confirmation: bool,
+    // The older flat settings become a new, keyless profile. Keep the
+    // identity of the last confirmed default through restarts and edits
+    // from the older launcher while the choice is pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_default_profile_id: Option<String>,
 }
 
 pub fn deserialize_config<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<AssistantConfigV2>, D::Error> {
@@ -290,6 +295,7 @@ impl AssistantConfigV2 {
             schema_version: 2,
             default_profile_id: id.to_owned(),
             needs_default_confirmation: false,
+            saved_default_profile_id: None,
             profiles: vec![ModelProfile {
                 id: id.to_owned(),
                 revision: 1,
@@ -314,10 +320,44 @@ impl AssistantConfigV2 {
                 return Err(INVALID.into());
             }
         }
+        if self
+            .saved_default_profile_id
+            .as_ref()
+            .is_some_and(|id| !self.needs_default_confirmation || id == &self.default_profile_id || !ids.contains(id))
+        {
+            return Err(INVALID.into());
+        }
         if !ids.contains(&self.default_profile_id) {
             return Err(INVALID.into());
         }
         Ok(())
+    }
+
+    fn default_confirmation(&self) -> Result<Option<DefaultConfirmation>, String> {
+        if !self.needs_default_confirmation {
+            return Ok(None);
+        }
+        let recovered = DefaultChoice::from_profile(self.default_profile()?)?;
+        // Builds before savedDefaultProfileId only retained the recovered ID.
+        // With several possible saved profiles, never guess the previous one.
+        let mut candidates = Vec::new();
+        let saved = if let Some(id) = &self.saved_default_profile_id {
+            Some(DefaultChoice::from_profile(self.get(id)?)?)
+        } else {
+            for p in self.profiles.iter().filter(|p| p.id != recovered.id) {
+                candidates.push(DefaultChoice::from_profile(p)?);
+            }
+            if candidates.len() == 1 {
+                candidates.pop()
+            } else {
+                None
+            }
+        };
+        Ok(Some(DefaultConfirmation {
+            saved,
+            recovered,
+            candidates,
+        }))
     }
 
     fn matches_mirror(&self, config: &Config) -> Result<bool, String> {
@@ -423,7 +463,44 @@ pub struct KeyInfo {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DefaultChoice {
+    id: String,
+    revision: u64,
+    name: String,
+    host: String,
+    model: String,
+}
+
+impl DefaultChoice {
+    fn from_profile(p: &ModelProfile) -> Result<Self, String> {
+        let url = p.route.parsed()?;
+        let host = url.host_str().ok_or(INVALID)?;
+        let host = match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        Ok(Self {
+            id: p.id.clone(),
+            revision: p.revision,
+            name: p.name.clone(),
+            host,
+            model: p.model.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultConfirmation {
+    saved: Option<DefaultChoice>,
+    recovered: DefaultChoice,
+    candidates: Vec<DefaultChoice>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProfileList {
+    pub default_confirmation: Option<DefaultConfirmation>,
     pub config: AssistantConfigV2,
     pub statuses: Vec<ProfileStatus>,
     pub legacy: Option<KeyInfo>,
@@ -939,6 +1016,9 @@ impl Store<'_> {
                 let recovered = AssistantConfigV2::migrated(&config, &Uuid::new_v4().to_string())?;
                 let mut p = recovered.default_profile()?.clone();
                 p.name = "Recovered settings".into();
+                if !v2.needs_default_confirmation {
+                    v2.saved_default_profile_id = Some(v2.default_profile_id.clone());
+                }
                 v2.default_profile_id = p.id.clone();
                 v2.profiles.push(p);
                 v2.needs_default_confirmation = true;
@@ -1043,6 +1123,7 @@ impl Store<'_> {
             }
         };
         Ok(ProfileList {
+            default_confirmation: config.default_confirmation()?,
             config,
             statuses,
             legacy,
@@ -1104,6 +1185,7 @@ impl Store<'_> {
                 config.checked(&id, revision)?;
                 config.default_profile_id = id;
                 config.needs_default_confirmation = false;
+                config.saved_default_profile_id = None;
             }
             Change::Update {
                 id,
