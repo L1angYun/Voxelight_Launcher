@@ -89,7 +89,15 @@ export async function readLargeReadingFills(page: Page) {
     const context = canvas.getContext("2d")!;
     const rgba = (color: string) => { context.clearRect(0, 0, 1, 1); context.fillStyle = color; context.fillRect(0, 0, 1, 1); return [...context.getImageData(0, 0, 1, 1).data]; };
     const probe = document.createElement("span"); probe.style.display = "none"; document.body.append(probe);
-    const allowed = tokens.map(token => { probe.style.color = `var(${token})`; return { token, rgba: rgba(getComputedStyle(probe).color) }; });
+    const resolve = (token: string) => {
+      probe.style.color = `var(${token})`;
+      return { token, rgba: rgba(getComputedStyle(probe).color) };
+    };
+    const allowed = tokens.map(resolve);
+    // The smoky layer belongs only to reading wells. Panels and cards keep
+    // their own palette even when they contain a well.
+    const layered = document.documentElement.matches('[data-inner-material="layered"]:not([data-high-contrast="true"])');
+    const well = [resolve(layered ? "--layer-well" : "--surface-sunken")];
     probe.remove();
     // Frosted content panels (the default material) fill with the panel colour
     // at the frost amount; the probe resolves it where the panels live.
@@ -108,9 +116,10 @@ export async function readLargeReadingFills(page: Page) {
         && bounds.width >= 200 && bounds.height >= 64 && bounds.bottom > 100 && bounds.top < innerHeight;
     }).map(element => {
       const css = getComputedStyle(element), color = rgba(css.backgroundColor);
+      const palette = element.classList.contains("vx-well") ? well : allowed;
       return { classes: element.className, bounds: element.getBoundingClientRect().toJSON(), background: css.backgroundColor,
-        rgba: color, allowedTokens: allowed.filter(row => row.rgba.every((value, index) => value === color[index])).map(row => row.token) };
+        rgba: color, allowedTokens: palette.filter(row => row.rgba.every((value, index) => value === color[index])).map(row => row.token) };
     });
-    return { selectors, allowed, rows: rows.filter(row => row.rgba[3] > 0), transparentContainers: rows.filter(row => row.rgba[3] === 0) };
+    return { selectors, allowed, well, rows: rows.filter(row => row.rgba[3] > 0), transparentContainers: rows.filter(row => row.rgba[3] === 0) };
   });
 }

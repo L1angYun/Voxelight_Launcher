@@ -128,14 +128,20 @@ async function selectionAppearance(target: Locator) {
       const style = getComputedStyle(root, name);
       return { name, content: style.content, display: style.display, width: style.width, height: style.height, background: style.backgroundColor };
     });
-    return { classes: root.className, background: css.backgroundColor, selection: resolve("var(--fill-selected)"),
+    // Layered rails, segmented marks and listbox choices lift the selected
+    // item. The Home instance switcher still uses the flat selection fill.
+    const layered = document.documentElement.matches('[data-inner-material="layered"]:not([data-high-contrast="true"])');
+    const raised = layered && surface.matches(".vx-rail-list__item, .vx-selection__mark, .vx-select__option");
+    const token = raised ? "--chip-raised" : "--fill-selected";
+    return { classes: root.className, background: css.backgroundColor, token, selection: resolve(`var(${token})`),
       accentSoft: resolve("var(--accent-soft)"), bounds: bounds.toJSON(), mark: mark?.getBoundingClientRect().toJSON() ?? null,
-      borderLeft: getComputedStyle(root).borderLeftWidth, shadow: getComputedStyle(root).boxShadow, pseudo };
+      borderLeft: getComputedStyle(root).borderLeftWidth, shadow: css.boxShadow, pseudo };
   });
 }
 
 function checkSelection(row: Awaited<ReturnType<typeof selectionAppearance>>, label: string) {
-  expect.soft(row.background, `${label}: resolved selection fill`).toBe(row.selection);
+  expect.soft(row.background, `${label}: resolved ${row.token}`).toBe(row.selection);
+  if (row.token === "--chip-raised") expect.soft(row.shadow, `${label}: raised chip edge`).not.toBe("none");
   expect.soft(row.background, `${label}: no accent-soft selection`).not.toBe(row.accentSoft);
   expect.soft(row.borderLeft, `${label}: no 3px side border`).not.toBe("3px");
   if (row.mark) {
@@ -202,7 +208,7 @@ for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440,
       if (theme === "dark" && id !== "home") {
         const reading = await readLargeReadingFills(page); fills.push({ page: id, ...reading });
         for (const surface of reading.rows)
-          expect.soft(surface.allowedTokens.length, `${id}/${surface.classes}: page, panel, card or selection fill`).toBeGreaterThan(0);
+          expect.soft(surface.allowedTokens.length, `${id}/${surface.classes}: page, panel, card, well or selection fill`).toBeGreaterThan(0);
       }
     }
     await writeFile(info.outputPath("design-audit.json"), JSON.stringify({ theme, width, rows, fills, errors }, null, 2));
@@ -328,11 +334,12 @@ nativeTest("R2-04 current accounts and selected instances expose their state on 
   await page.keyboard.press("Enter");
   expect(await countCalls()).toBe(before);
   await expect(page.locator(accountSelector)).toBeFocused();
-  const current = await page.locator(accountSelector).evaluate(element => ({
-    label: element.getAttribute("aria-label"), current: element.getAttribute("aria-current"),
-    selectedFill: getComputedStyle(element.closest(".vx-account-row")!).backgroundColor,
-    token: getComputedStyle(document.documentElement).getPropertyValue("--fill-selected"),
-  }));
+  const appearance = await selectionAppearance(page.locator('.vx-account-row[data-selected="true"]'));
+  const current = {
+    label: await page.locator(accountSelector).getAttribute("aria-label"),
+    current: await page.locator(accountSelector).getAttribute("aria-current"),
+    selectedFill: appearance.background, token: appearance.selection,
+  };
   await page.screenshot({ path: info.outputPath("account-current-keyboard.png"), scale: "css" });
   await writeFile(info.outputPath("current-semantics.json"), JSON.stringify({ current, selectionCallsBefore: before, selectionCallsAfter: await countCalls() }, null, 2));
 });
