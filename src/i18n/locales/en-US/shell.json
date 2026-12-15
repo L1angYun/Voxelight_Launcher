@@ -225,7 +225,7 @@
     "game.stopped": "Game stopped.",
     "game.stopRequested": "Waiting for the game to close…",
     "game.notRunning": "No running game matches the current selection.",
-    "game.exited": "Game exited (code {{code}}).",
+    "game.exited": "Game exited (exit code {{code}}).",
     "game.exitedNamed": "{{name}} closed",
     "game.crashed": "{{name}} quit unexpectedly (exit code {{code}})",
     "preparation.cancelRequested": "Canceling game preparation…",

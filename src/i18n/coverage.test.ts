@@ -134,6 +134,23 @@ describe("launcher i18n", () => {
     }
   });
 
+  it.each([
+    ["en-US", "exit code"],
+    ["es-ES", "código de salida"],
+    ["ja-JP", "終了コード"],
+    ["ko-KR", "종료 코드"],
+    ["ru-RU", "код выхода"],
+    ["zh-CN", "退出码"],
+    ["zh-TW", "結束碼"],
+  ])("names a game's exit code with one term on Home, in notifications and for Lumen in %s", (locale, term) => {
+    const home = localeEntries(`./locales/${locale}/home.json`);
+    const shell = localeEntries(`./locales/${locale}/shell.json`);
+    for (const text of [home.crashed, home.exited, shell["notifications.game.crashed"], shell["notifications.game.exited"]]) {
+      expect.soft(text).toContain(`${term} {{code}}`);
+    }
+    expect.soft(home.crashPrompt).toContain(term);
+  });
+
   it("adds the singular and Russian plural forms the new count copy needs", () => {
     const spanish = entriesFor("es-ES");
     for (const base of [

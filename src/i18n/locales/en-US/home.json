@@ -65,7 +65,7 @@
   "anim.run": "Run",
   "anotherRunning": "Another instance is running",
   "show": "Show",
-  "crashed": "Game crashed (code {{code}})",
+  "crashed": "Game crashed (exit code {{code}})",
   "crashBody": "Check the game log for details or copy it to ask for help.",
   "crashGraphicsRace": "The game stopped while it loaded its graphics library. This is most likely a known timing fault of this LWJGL version that some mods set off, not a problem with your files. Starting again usually works.",
   "crashPrompt": "{{name}} crashed with exit code {{code}}. Explain the likely cause and the safest fix from the log.",
@@ -74,6 +74,6 @@
   "copyLog": "Copy log",
   "logCopied": "Log copied.",
   "askLumen": "Ask Lumen to analyze",
-  "exited": "Game exited (code {{code}})",
+  "exited": "Game exited (exit code {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

@@ -65,15 +65,15 @@
   "anim.run": "奔跑",
   "anotherRunning": "另一个实例正在运行",
   "show": "查看",
-  "crashed": "游戏异常退出（代码 {{code}}）",
+  "crashed": "游戏异常退出（退出码 {{code}}）",
   "crashBody": "请查看游戏日志，需要求助时可以复制日志。",
   "crashGraphicsRace": "游戏在加载图形库时停止了。这很可能是这个 LWJGL 版本的一个已知时序问题，某些模组会触发它，不是你的文件出了问题。重新启动通常就能进入游戏。",
-  "crashPrompt": "{{name}} 以退出代码 {{code}} 异常退出，请根据日志说明可能原因和最安全的修复方式。",
+  "crashPrompt": "{{name}} 以退出码 {{code}} 异常退出，请根据日志说明可能原因和最安全的修复方式。",
   "openCrashReport": "打开崩溃报告",
   "startAgain": "重新启动",
   "copyLog": "复制日志",
   "logCopied": "日志已复制。",
   "askLumen": "让 Lumen 分析",
-  "exited": "游戏已退出（代码 {{code}}）",
+  "exited": "游戏已退出（退出码 {{code}}）",
   "progressMilestone": "{{stage}}，{{percent}}"
 }

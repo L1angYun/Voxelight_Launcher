@@ -728,7 +728,7 @@ describe("HomePage stage", () => {
     await render({ onOpenInstance });
     const notice = container.querySelector<HTMLElement>(".vx-home__dock-notice")!;
     expect(notice.closest("[data-home-dock]")).toBe(dock());
-    expect(notice.textContent).toContain("游戏异常退出（代码 1）");
+    expect(notice.textContent).toContain("游戏异常退出（退出码 1）");
     expect(notice.textContent).toContain("java.lang.Exception: fixture");
     const open = Array.from(notice.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "打开崩溃报告")!;
     await act(async () => open.click());
