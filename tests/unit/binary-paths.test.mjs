@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { buildRoots, findBuildPaths } from "../../scripts/check-binary-paths.mjs";
+import { releasePathRemaps } from "../../scripts/build-runtime.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const script = join(repositoryRoot, "scripts", "check-binary-paths.mjs");
@@ -63,12 +64,30 @@ test("ignores remapped, relative and other machines' folders and a longer folder
 });
 
 test("the default folders are the user profile and the checkout, never a drive root", () => {
-  const roots = buildRoots({ environment: { USERPROFILE: `${PROFILE}\\`, CARGO_HOME: "D:\\Rust Home\\cargo" }, repositoryRoot: CHECKOUT, homeDirectory: PROFILE, extra: ["C:\\", "", "E:\\Builds\\target\\"] });
-  for (const root of [PROFILE, CHECKOUT, "D:\\Rust Home\\cargo", "E:\\Builds\\target"]) {
+  const roots = buildRoots({
+    platform: "win32", repositoryRoot: CHECKOUT, homeDirectory: PROFILE,
+    environment: { USERPROFILE: `${PROFILE}\\`, CARGO_HOME: "D:\\Rust Home\\cargo" },
+    target: "E:\\Builds\\target", sysroot: "D:\\Rust Home\\stable", extra: ["C:\\", "", "E:\\Other\\"],
+  });
+  for (const root of [PROFILE, CHECKOUT, "D:\\Rust Home\\cargo", "E:\\Builds\\target", "E:\\Other"]) {
     assert.ok(roots.includes(root), `${root} in ${JSON.stringify(roots)}`);
   }
   assert.equal(roots.filter(root => root === PROFILE).length, 1, "listed once");
   assert.ok(!roots.some(root => /^[A-Za-z]:\\?$/.test(root)), "a drive root would match every path on it");
+});
+
+test("the scanner covers every release remap including an external sysroot and target", () => {
+  const options = {
+    platform: "win32", repositoryRoot: CHECKOUT, homeDirectory: PROFILE,
+    environment: { USERPROFILE: PROFILE, CARGO_TARGET_DIR: "D:\\External Target" },
+    sysroot: "F:\\Rust Toolchains\\stable",
+  };
+  const roots = buildRoots(options);
+  const remaps = releasePathRemaps({ ...options, target: options.environment.CARGO_TARGET_DIR });
+  for (const [from] of remaps) assert.ok(roots.includes(from), `missing remapped root ${from}`);
+  for (const encode of [utf8, utf16]) {
+    assert.ok(findBuildPaths(binary(encode(`${options.sysroot}\\lib\\rustlib`)), roots).length);
+  }
 });
 
 test("the command line exits 1 naming the file, 0 when clean and 2 on bad usage", () => {

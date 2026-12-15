@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Release binaries must not name folders of the machine that built them: the
-// user profile (with the Cargo registry and the Rust toolchain below it), the
-// checkout, and any other folder given with --root. Scans each file for such a
-// folder as UTF-8 or UTF-16LE text, with either slash and in any letter case.
+// release remap sources, the user profile and any folder given with --root.
+// Scan UTF-8 and UTF-16LE text with either slash and in any letter case.
 // scripts/build.ps1 builds with those folders remapped (build-runtime.mjs).
 //
 // Usage: node scripts/check-binary-paths.mjs [--root <folder>]... <file>...
@@ -12,6 +11,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { releasePathRemaps, rustSysroot, targetDirectory } from "./build-runtime.mjs";
 
 const checkoutRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -32,22 +32,39 @@ function resolvedForm(value) {
   }
 }
 
-/**
- * The folders a release binary must not name: the user profile, the checkout,
- * a custom Cargo or rustup home and `extra`, each as given and as resolved.
- */
+/** Use the build's remap sources, including the real paths of redirected homes. */
 export function buildRoots({
+  platform = process.platform,
   environment = process.env,
   repositoryRoot = checkoutRoot,
   homeDirectory = homedir(),
+  target,
+  sysroot,
   extra = [],
 } = {}) {
+  // Staging can run without a Rust installation. Prefer an explicit target
+  // and ask the local tools for any remaining paths without downloading.
+  const tools = {
+    platform, repositoryRoot,
+    environment: { ...environment, CARGO_NET_OFFLINE: "true", RUSTUP_AUTO_INSTALL: "0" },
+  };
+  if (!target && environment.CARGO_TARGET_DIR) {
+    const paths = platform === "win32" ? path.win32 : path.posix;
+    target = paths.resolve(repositoryRoot, "src-tauri", environment.CARGO_TARGET_DIR);
+  }
+  if (!target) {
+    try { target = targetDirectory(tools); } catch { /* no Cargo metadata available */ }
+  }
+  if (!sysroot) {
+    try { sysroot = rustSysroot(tools); } catch { /* no local compiler available */ }
+  }
+  const remaps = releasePathRemaps({ platform, environment, repositoryRoot, homeDirectory, target, sysroot });
+  const forms = remaps.map(([from]) => from);
+  for (const value of [homeDirectory, ...extra]) forms.push(value, value && resolvedForm(value));
   const roots = [];
-  for (const value of [environment.USERPROFILE, homeDirectory, repositoryRoot, environment.CARGO_HOME, environment.RUSTUP_HOME, ...extra]) {
-    for (const form of [value, value ? resolvedForm(value) : null]) {
-      const normal = folder(form);
-      if (normal && !roots.some(root => root.toLowerCase() === normal.toLowerCase())) roots.push(normal);
-    }
+  for (const form of forms) {
+    const normal = folder(form);
+    if (normal && !roots.some(root => root.toLowerCase() === normal.toLowerCase())) roots.push(normal);
   }
   return roots;
 }
