@@ -125,10 +125,14 @@ export async function listenAssistantChildren(
   return {
     reconcile(reply: AssistantTurnResponse) {
       if (reply.sessionId !== sessionId || !accept(reply.turnGeneration ?? generation)) return;
+      if (!reply.handle) {
+        generation++;
+        seen.clear();
+        return;
+      }
       for (const trace of reply.traces) {
         if (trace.child) seen.set(trace.child.id, Infinity);
       }
-      if (!reply.handle) generation++;
     },
     close() {
       if (closed) return;
