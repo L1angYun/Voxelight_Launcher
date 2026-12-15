@@ -1482,6 +1482,16 @@ impl DownloadControl {
         }
     }
 
+    /// Capture this task's signal before spawning a blocking scan. A worker
+    /// that outlives its caller must never start following the next task.
+    pub(crate) fn blocking_checkpoint(&self) -> impl Fn() -> Result<(), String> + Send + 'static {
+        let signal = self.active_signal();
+        move || match &signal {
+            Some(signal) => tokio::runtime::Handle::current().block_on(checkpoint(signal.clone())),
+            None => Ok(()),
+        }
+    }
+
     /// How long a transfer may go without data (crate::parts::STALL).
     pub(crate) fn stall_limit(&self) -> Duration {
         match self.stall_ms.load(Ordering::Relaxed) {

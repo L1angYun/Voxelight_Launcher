@@ -928,12 +928,20 @@ fn expected_hashes(file: &CfFile) -> Result<Vec<(u32, String)>, String> {
     Ok(values)
 }
 fn file_hashes(path: &Path) -> Result<(String, String, u64), String> {
+    file_hashes_checked(path, &|| Ok(()))
+}
+
+fn file_hashes_checked(
+    path: &Path,
+    checkpoint: &dyn Fn() -> Result<(), String>,
+) -> Result<(String, String, u64), String> {
     let mut file = fs::File::open(path).map_err(|_| "无法读取本地资源文件")?;
     let mut sha1 = Sha1::new();
     let mut md5 = md5::Context::new();
     let mut size = 0u64;
     let mut buffer = [0u8; 128 * 1024];
     loop {
+        checkpoint()?;
         let count = file.read(&mut buffer).map_err(|_| "读取本地资源失败")?;
         if count == 0 {
             break;
@@ -1559,17 +1567,22 @@ pub async fn search_curseforge(
     .await
 }
 
-fn local_enabled_hashes(game_dir: &Path) -> Result<HashMap<u64, HashSet<String>>, String> {
+fn local_enabled_hashes(
+    game_dir: &Path,
+    checkpoint: &dyn Fn() -> Result<(), String>,
+) -> Result<HashMap<u64, HashSet<String>>, String> {
     let mut output = HashMap::new();
     for (class, folder, extension) in [
         (6, "mods", ".jar"),
         (12, "resourcepacks", ".zip"),
         (6552, "shaderpacks", ".zip"),
     ] {
+        checkpoint()?;
         let directory = safe_join(game_dir, folder)?;
         let mut known = HashSet::new();
         if directory.exists() {
             for entry in fs::read_dir(&directory).map_err(|_| "无法读取本地依赖目录")? {
+                checkpoint()?;
                 let path = entry.map_err(|_| "读取本地依赖失败")?.path();
                 let metadata = fs::symlink_metadata(&path).map_err(|_| "读取依赖信息失败")?;
                 if !metadata.is_file() {
@@ -1589,7 +1602,7 @@ fn local_enabled_hashes(game_dir: &Path) -> Result<HashMap<u64, HashSet<String>>
                 {
                     continue;
                 }
-                let (a, b, _) = file_hashes(&path)?;
+                let (a, b, _) = file_hashes_checked(&path, checkpoint)?;
                 known.insert(format!("1:{a}"));
                 known.insert(format!("2:{b}"));
             }
@@ -1616,7 +1629,8 @@ async fn check_dependencies(
         return Ok(());
     }
     let directory = game_dir.to_owned();
-    let installed = tokio::task::spawn_blocking(move || local_enabled_hashes(&directory))
+    let checkpoint = state.control.blocking_checkpoint();
+    let installed = tokio::task::spawn_blocking(move || local_enabled_hashes(&directory, &checkpoint))
         .await
         .map_err(|_| "读取依赖时出现异常")??;
     let mut pending: VecDeque<Dependency> = selected.dependencies.clone().into();
@@ -3536,6 +3550,38 @@ mod tests {
         assert_eq!(error.params["file"], "fixture-1.0.jar");
         assert_eq!(error.params["folder"], "mods");
         assert_eq!(error.params["url"], U27_PAGE);
+    }
+
+    #[test]
+    fn update_dependency_scan_stops_when_cancelled() {
+        let (folder, state) = u27_state();
+        let mods = folder.path().join("mods");
+        fs::create_dir_all(&mods).unwrap();
+        // Hashing these takes seconds in a test build; a cancel ends it within a read.
+        for index in 0..4 {
+            let file = fs::File::create(mods.join(format!("large-{index}.jar"))).unwrap();
+            file.set_len(64 << 20).unwrap();
+        }
+        let client = api_client(&state).unwrap();
+        let task = state.control.begin("resource-update", "large-0.jar", "更新资源及必需前置").unwrap();
+        let api = RangeServer::new(Vec::new());
+        let (result, cancelled) = run_api(&api, async {
+            let selected = example();
+            let check = check_dependencies(
+                &state, &client, "fixture-key", &selected, folder.path(), "1.21.1", Some("fabric"),
+            );
+            let cancel = async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                state.control.cancel(&task);
+                Instant::now()
+            };
+            futures_util::future::join(check, cancel).await
+        });
+        let elapsed = cancelled.elapsed();
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+        assert!(elapsed < Duration::from_secs(1), "the cancel waited {elapsed:?}");
+        assert_eq!(api.count(), 0);
+        state.control.finish(&task, Some(crate::downloads::CANCELLED));
     }
 
     #[test]
