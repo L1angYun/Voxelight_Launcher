@@ -19,6 +19,49 @@ test("build.ps1 writes no command wrappers that carry build paths as ASCII text"
   assert.ok(!/cmd\.exe\s+\/c\s+\$/i.test(source), "tools run with an argument array, not through a scratch command file");
 });
 
+test("PowerShell 5 reads Unicode target, profile and NSIS paths from Node on a CP437 console", windowsOnly, () => {
+  const directory = mkdtempSync(join(tmpdir(), "voxelight-build-output-"));
+  try {
+    const target = join(directory, "用户 Ünïcode R&D");
+    const profile = join(target, "release");
+    const installer = join(profile, "bundle", "nsis", "Voxelight Launcher.exe");
+    mkdirSync(join(directory, "scripts"));
+    writeFileSync(join(directory, "scripts", "build-runtime.mjs"), `
+const replies = {
+  "--print-target-dir": ${JSON.stringify(target)},
+  "--print-artifact-dirs": JSON.stringify([${JSON.stringify(profile)}]),
+  "--fresh-nsis": JSON.stringify({ path: ${JSON.stringify(installer)} }),
+};
+console.log(replies[process.argv[2]]);
+`);
+    // Exercise the real reads and cleanup without running the build.
+    const source = readFileSync(buildScript, "utf8");
+    const lookup = source.slice(source.indexOf("Set-Location -LiteralPath $root"), source.indexOf("$exePaths ="));
+    const fresh = source.match(/^\s*\$freshArtifactJson = .+$/m)[0];
+    const cleanup = source.slice(source.lastIndexOf("} finally {"));
+    const probe = join(directory, "probe.ps1");
+    const result = join(directory, "paths.json");
+    writeFileSync(probe, `\uFEFF$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+$root = ${quote(directory)}
+$started = Get-Date
+${lookup}
+$bundleDir = $tauriNsisName = $rawNsisName = $logPath = 'fixture'
+${fresh}
+${cleanup}
+@{ target = $targetDir; profiles = $artifactDirectories; installer = ($freshArtifactJson | ConvertFrom-Json).path; codePage = [Console]::OutputEncoding.CodePage } |
+  ConvertTo-Json -Compress | Set-Content -LiteralPath ${quote(result)} -Encoding UTF8
+`);
+    const run = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe], { encoding: "utf8", windowsHide: true });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(result, "utf8").replace(/^\uFEFF/, "")), {
+      target, profiles: [profile], installer, codePage: 437,
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 // Runs Invoke-LoggedTool exactly as scripts/build.ps1 defines it (taken from
 // the script's AST) under Windows PowerShell 5 with ErrorActionPreference
 // Stop, against a tool in a non-ASCII folder and non-ASCII arguments.

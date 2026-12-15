@@ -69,9 +69,14 @@ if (-not (Test-Path -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json')))
 Set-Location -LiteralPath $root
 
 $nodeCmd = (Get-Command node.exe -ErrorAction Stop).Source
+$previousTarget = $env:CARGO_TARGET_DIR
+$previousEncoding = [Console]::OutputEncoding
+try {
+# Windows PowerShell decodes native stdout with the console code page.
+# Node writes UTF-8 paths, including the JSON returned by build-runtime.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $targetDir = & $nodeCmd (Join-Path $root 'scripts\build-runtime.mjs') --print-target-dir
 if ($LASTEXITCODE -ne 0 -or -not $targetDir) { throw 'Could not resolve the Windows build output directory.' }
-$previousTarget = $env:CARGO_TARGET_DIR
 if ($PrepareSigning) {
     $signingRoot = Join-Path $targetDir 'signing-builds'
     foreach ($directory in @($targetDir, $signingRoot)) {
@@ -89,7 +94,6 @@ if ($PrepareSigning) {
     New-Item -ItemType Directory -Path $targetDir | Out-Null
     $env:CARGO_TARGET_DIR = $targetDir
 }
-try {
 function Get-ArtifactDirectories {
     $json = & $nodeCmd (Join-Path $root 'scripts\build-runtime.mjs') --print-artifact-dirs
     if ($LASTEXITCODE -ne 0) { throw 'Could not locate the Cargo artifact profile directories.' }
@@ -513,5 +517,6 @@ Write-Host ''
 Write-Host "  log: $logPath" -ForegroundColor DarkGray
 exit 0
 } finally {
+    [Console]::OutputEncoding = $previousEncoding
     if ($PrepareSigning) { $env:CARGO_TARGET_DIR = $previousTarget }
 }
