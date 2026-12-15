@@ -59,6 +59,7 @@ pub enum Input {
 #[serde(rename_all = "camelCase")]
 pub struct Reply {
     session_id: String,
+    session_ended: bool,
     turn_id: String,
     profile_label: String,
     reply: String,
@@ -446,7 +447,7 @@ impl Sessions {
         let answer = match result {
             Ok(value) => value,
             Err(err) => {
-                if wake || turn.calls > 0 {
+                if wake || err == LIMIT || turn.calls > 0 {
                     slots.remove(&id);
                 } else {
                     slot.expires = Instant::now() + IDLE;
@@ -463,6 +464,10 @@ impl Sessions {
         slot.published.extend_from_slice(&turn.steps[first_step..]);
         let response = Reply {
             session_id: id.clone(),
+            session_ended: answer
+                .error
+                .as_ref()
+                .is_some_and(|error| error.code == LIMIT),
             turn_id: turn.turn_id.clone(),
             profile_label: turn.snapshot.profile.name.clone(),
             reply: answer.reply,
@@ -474,7 +479,11 @@ impl Sessions {
             provider: answer.provider,
             error: answer.error,
         };
-        if wake {
+        // A terminal limit can follow a completed write. Return its traces
+        // for refresh, but never resume from the cleared or stale prefix.
+        if response.session_ended {
+            slots.remove(&id);
+        } else if wake {
             // Drop the replay transcript and registry. A new chat may take
             // this plain exchange once before close, replacement or expiry.
             if response.error.is_none() && !response.reply.trim().is_empty() {

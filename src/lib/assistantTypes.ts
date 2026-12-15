@@ -218,6 +218,9 @@ export interface ReasoningView {
 }
 
 export interface AssistantTurnResponse {
+  /** Terminal boundary. Apply completed traces, discard the ID and handles,
+   * then open a fresh session for the next prompt. Do not retry this turn. */
+  sessionEnded?: boolean;
   steps: ReasoningView[];
   reply: string;
   traces: ToolTraceItem[];
