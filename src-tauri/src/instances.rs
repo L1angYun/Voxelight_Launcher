@@ -3218,6 +3218,8 @@ fn clone_inner(state: &LauncherState, instance_id: &str, name: &str) -> Result<I
             ("gameDirectory".into(), json!(destination.to_string_lossy())),
             ("createdAt".into(), json!(chrono::Utc::now().to_rfc3339())),
             ("lastPlayed".into(), Value::Null),
+            ("lastPatchedLwjgl".into(), Value::Null),
+            ("failedPatchedLwjglSha256".into(), Value::Null),
             ("totalPlayTime".into(), json!(0)),
             ("playDays".into(), json!({})),
         ],
@@ -5175,7 +5177,13 @@ mod backup_recovery_tests {
         let source = root.path().join("game/instances/source");
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("options.txt"), b"test").unwrap();
-        let original = backup_manifest("source", &source, vec![]).instance;
+        let mut original = backup_manifest("source", &source, vec![]).instance;
+        original.last_played = Some("2026-12-01T10:00:00Z".into());
+        original.last_patched_lwjgl = Some(crate::processes::PatchedLwjgl {
+            version: "3.3.1".into(),
+            sha256: "a".repeat(64),
+        });
+        original.failed_patched_lwjgl_sha256 = Some("a".repeat(64));
         let state = Arc::new(fixture_state(root.path(), &original));
         let copy = tokio::runtime::Runtime::new().unwrap()
             .block_on(crate::commands::copy_instance_inner(&state, &original.id, Some("Pine Copy")))
@@ -5185,6 +5193,14 @@ mod backup_recovery_tests {
         assert_eq!(task.display_target.as_deref(), Some("Pine Copy"));
         assert_ne!(copy.id, original.id);
         assert_eq!(serde_json::to_value(task).unwrap()["resultInstanceId"], copy.id);
+        let saved = state.snapshot().unwrap();
+        let source = instance(&saved, &original.id).unwrap();
+        assert_eq!(source.last_patched_lwjgl, original.last_patched_lwjgl);
+        assert_eq!(source.failed_patched_lwjgl_sha256, original.failed_patched_lwjgl_sha256);
+        for clone in [instance(&saved, &copy.id).unwrap(), copy] {
+            assert_eq!(clone.last_played, None);
+            assert_eq!((clone.last_patched_lwjgl, clone.failed_patched_lwjgl_sha256), (None, None));
+        }
     }
 
     #[test]
