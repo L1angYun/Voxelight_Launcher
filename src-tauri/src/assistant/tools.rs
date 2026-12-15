@@ -801,13 +801,24 @@ pub(crate) struct Admission {
 /// still allowed: the permission is read from the saved settings and may not be lower than the
 /// tier the call was admitted under (a write let in by Full access is not approved by anyone,
 /// so it does not run under Controlled), and a call that came through MCP also needs its server
-/// to be running with no stop or restart since the call arrived.
+/// to be running with no stop or restart since the call arrived. A Lumen write also needs its
+/// turn to be within its deadline.
 pub(crate) fn recheck_write(
     ctx: &ToolContext,
     name: &str,
     admitted: Admission,
 ) -> Result<(), ToolExecError> {
-    check_admission(&ctx.state, ctx.mcp_session.as_ref(), ctx.turn.as_deref(), name, admitted)
+    check_admission(&ctx.state, ctx.mcp_session.as_ref(), ctx.turn.as_deref(), name, admitted)?;
+    // The scheduler enforces the deadline up to activation. Later permission
+    // checks at process start still use check_admission for an active task.
+    if ctx.turn.as_ref().is_some_and(|turn| turn.expired()) {
+        return Err(turn_expired());
+    }
+    Ok(())
+}
+
+fn turn_expired() -> ToolExecError {
+    ToolExecError::PermissionDenied(super::llm::TURN_EXPIRED.into())
 }
 
 fn check_admission(
@@ -927,12 +938,21 @@ pub(super) async fn run_blocking_scan<T: Send + 'static>(
 
 /// Only the work before admission can be dropped. Once a write has started,
 /// keep awaiting its outcome so the caller can account for its effects.
+/// The wait ends at Stop or at the turn's deadline.
 async fn before_write<T>(ctx: &ToolContext, wait: impl Future<Output = T>) -> Result<T, ToolExecError> {
-    match &ctx.turn {
-        Some(turn) => turn.until_cancelled(wait).await.map_err(|_| {
-            ToolExecError::PermissionDenied("Lumen session closed.".into())
-        }),
-        None => Ok(wait.await),
+    let Some(turn) = &ctx.turn else {
+        return Ok(wait.await);
+    };
+    let bounded = async {
+        match turn.deadline() {
+            Some(deadline) => tokio::time::timeout_at(deadline.into(), wait).await.ok(),
+            None => Some(wait.await),
+        }
+    };
+    match turn.until_cancelled(bounded).await {
+        Ok(Some(value)) => Ok(value),
+        Ok(None) => Err(turn_expired()),
+        Err(_) => Err(ToolExecError::PermissionDenied("Lumen session closed.".into())),
     }
 }
 
@@ -1009,7 +1029,7 @@ pub(super) async fn run_queued_write<T>(
             session.track_queued(control, id);
         }
         if let Some(turn) = &turn {
-            turn.reservations.track(control, id);
+            turn.reservations.track(control, id, turn.deadline());
         }
     };
     let owner = (queued_admission(ctx, name, admitted), Box::new(notify) as _);
@@ -1822,7 +1842,7 @@ async fn run_tool(
                     session.track_queued(control, &id);
                 }
                 if let Some(turn) = &ctx.turn {
-                    turn.reservations.track(control, &id);
+                    turn.reservations.track(control, &id, turn.deadline());
                 }
                 ids.push(id.clone());
                 crate::downloads::spawn_retry(app.clone(), ctx.state.clone(), id, request);

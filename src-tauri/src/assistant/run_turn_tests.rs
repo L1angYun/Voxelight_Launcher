@@ -1369,6 +1369,37 @@ fn the_turn_deadline_covers_approvals_and_pending_provider_requests() {
 }
 
 #[test]
+fn an_approved_write_waiting_past_the_turn_deadline_never_runs() {
+    let id = cid("late-wait");
+    let args = json!({ "instanceId": "inst-1", "notes": "After the deadline" });
+    let mock = MockProvider::openai(vec![openai_calls(&[(id, "update_instance_notes", args.clone())])]);
+    let (_root, mut ctx) = fixture("openai", mock.port, "controlled");
+    let registry = approval::ApprovalRegistry::default();
+    let mut session = crate::assistant::session::Conversation::new(
+        crate::assistant::profiles::default_snapshot(&ctx.state).unwrap(),
+    );
+    ctx.turn = Some(session.signal.clone());
+    let first = block_on(run_in_session(&ctx, user_turn("Edit"), &mut session, &registry)).unwrap();
+    let mut binding = registry.consume(id, "update_instance_notes", &args).unwrap();
+    binding.deadline = Some(Instant::now() + Duration::from_millis(300));
+    registry.issue(id, "update_instance_notes", &args, binding);
+    let late = block_on(async {
+        // Another operation holds the lock until after the deadline, then lets the write in.
+        let held = ctx.state.operation.lock().await;
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            drop(held);
+        };
+        let resume = continue_turn(first.continuation.unwrap(), &[id], &[]);
+        futures_util::future::join(run_in_session(&ctx, resume, &mut session, &registry), release).await.0
+    })
+    .unwrap();
+    assert_eq!(trace(&late, id).summary, TURN_EXPIRED);
+    assert_eq!(notes(&ctx), "Initial note");
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[test]
 fn an_unsolicited_call_cannot_be_accepted_with_tools_unavailable() {
     let mut reply = openai_calls(&[("unexpected", "list_instances", json!({}))]);
     reply["choices"][0]["message"]["content"] = json!("Invalid answer.");

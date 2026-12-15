@@ -42,6 +42,158 @@ fn cancelling_lumen_releases_a_waiting_write_without_the_operation_lock() {
 }
 
 #[test]
+fn a_write_still_waiting_for_the_operation_lock_at_the_turn_deadline_never_runs() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        ctx.turn = Some(turn.clone());
+        let held = ctx.state.operation.lock().await;
+        let args = json!({"instanceId":"inst-1","notes":"after the deadline"});
+        let write = tools::execute_tool(
+            &ctx,
+            "update_instance_notes",
+            &args,
+            PermissionTier::FullAccess,
+            true,
+        );
+        // The lock is released only after the deadline, as when a paused install resumes.
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            drop(held);
+        };
+        let (outcome, ()) = futures_util::future::join(
+            tokio::time::timeout(Duration::from_secs(2), write),
+            release,
+        )
+        .await;
+        assert!(
+            matches!(outcome, Ok(Err(ToolExecError::PermissionDenied(_)))),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            ctx.state.snapshot().unwrap().instances[0].notes,
+            "Initial note"
+        );
+    });
+}
+
+#[test]
+fn the_turn_deadline_cancels_a_waiting_reservation_but_not_a_started_task() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        ctx.turn = Some(turn.clone());
+        let control = &ctx.state.control;
+        let held = ctx.state.operation.lock().await;
+        let launch = tools::run_queued_write(&ctx, "launch_instance", ADMITTED, async {
+            let task = control
+                .reserve_launch("1.21.1", Some("inst-1".into()))
+                .unwrap();
+            control
+                .claim_launch(&task, "1.21.1", Some("inst-1"))
+                .unwrap();
+            control
+                .wait_for_turn(&ctx.state.operation, &task)
+                .await
+                .map(drop)
+                .map_err(ToolExecError::Failed)
+        });
+        // The reservation is still queued at the deadline: it ends at once, unrun.
+        let outcome = tokio::time::timeout(Duration::from_secs(1), launch).await;
+        assert!(
+            matches!(outcome, Ok(Err(ToolExecError::PermissionDenied(_)))),
+            "{outcome:?}"
+        );
+        assert_eq!(control.list()[0].status, "cancelled");
+        drop(held);
+        assert!(control.is_idle());
+
+        // A task that started before the deadline runs to its end.
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        let result = tools::run_queued_write(&ctx, "launch_instance", ADMITTED, async {
+            let task = control
+                .reserve_launch("1.21.1", Some("inst-1".into()))
+                .unwrap();
+            control
+                .claim_launch(&task, "1.21.1", Some("inst-1"))
+                .unwrap();
+            let _held = control
+                .wait_for_turn(&ctx.state.operation, &task)
+                .await
+                .unwrap();
+            assert!(control.activate(&task));
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            control.checkpoint().await.unwrap();
+            control.finish(&task, None);
+            Ok(1)
+        })
+        .await;
+        assert_eq!(result.unwrap(), 1);
+        assert_eq!(control.list().last().unwrap().status, "completed");
+    });
+}
+
+#[test]
+fn a_ready_operation_lock_cannot_admit_an_expired_launch() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        ctx.turn = Some(turn);
+        let control = &ctx.state.control;
+        let held = ctx.state.operation.lock().await;
+        let mut launch = std::pin::pin!(tools::run_queued_write(
+            &ctx,
+            "launch_instance",
+            ADMITTED,
+            async {
+                let task = control.reserve_launch("1.21.1", Some("inst-1".into())).unwrap();
+                control.claim_launch(&task, "1.21.1", Some("inst-1")).unwrap();
+                control
+                    .run_queued(&ctx.state.operation, &task, || async { Ok(()) })
+                    .await
+                    .unwrap_or_else(|| Err(crate::downloads::CANCELLED.into()))
+                    .map_err(ToolExecError::Failed)
+            }
+        ));
+        assert!(futures_util::poll!(&mut launch).is_pending());
+        // The next poll sees both a ready lock and an elapsed timer.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(held);
+        assert!(matches!(launch.await, Err(ToolExecError::PermissionDenied(_))));
+        assert_eq!(control.list()[0].status, "cancelled");
+        assert!(control.is_idle());
+    });
+}
+
+#[test]
+fn an_approved_retry_retains_its_issuing_turn_deadline() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        ctx.turn = Some(turn.clone());
+        let control = &ctx.state.control;
+        let failed = control.enqueue("install", "1.20.1", "Minecraft").unwrap();
+        control.finish(&failed, Some("failed"));
+        let _held = ctx.state.operation.lock().await;
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        let check = tools::queued_admission(&ctx, "retry_failed_downloads", ADMITTED);
+        let (mut queued, _) = control.queue_approved_retries(control.failed_retry_snapshot().1, check);
+        let (id, _) = queued.pop().unwrap();
+        turn.reservations.track(control, &id, turn.deadline());
+        // The retry runs separately and a new turn can start while it is queued.
+        turn.set_deadline(std::time::Instant::now() + Duration::from_secs(60));
+        let run = control.run_queued(&ctx.state.operation, &id, || async { Ok(()) });
+        let result = tokio::time::timeout(Duration::from_secs(2), run).await;
+        assert!(matches!(result, Ok(None)), "{result:?}");
+        assert_eq!(control.list().last().unwrap().status, "cancelled");
+        assert!(control.is_idle());
+    });
+}
+
+#[test]
 fn cancelling_lumen_releases_only_its_own_queued_launch() {
     block_on(async {
         let (_root, mut ctx) = fixture("openai", 9, "fullAccess");

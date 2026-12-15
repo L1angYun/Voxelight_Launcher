@@ -285,11 +285,13 @@ struct ReservationSignals {
 }
 
 impl TurnReservations {
-    pub(crate) fn track(&self, control: &DownloadControl, id: &str) {
+    pub(crate) fn track(&self, control: &DownloadControl, id: &str, deadline: Option<Instant>) {
         let signal = {
             let Ok(mut scheduler) = control.scheduler.lock() else { return };
             let Some(task) = scheduler.live.get_mut(id) else { return };
             task.check_at_spawn = true;
+            // A detached retry can still be queued when the next turn starts.
+            task.start_deadline = deadline;
             task.signal.clone()
         };
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -381,6 +383,7 @@ struct PendingTask {
     network_bytes: u64,
     result_instance: Option<(String, String)>,
     admission: Option<AdmissionCheck>,
+    start_deadline: Option<Instant>,
     signal: Arc<TaskSignal>,
     reservation: Option<Reservation>,
     claimed: bool,
@@ -670,6 +673,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
             network_bytes: 0,
             result_instance: None,
             admission: None,
+            start_deadline: None,
             signal: Arc::new(watch::channel(RunSignal::Ready).0),
             reservation: job.reservation,
             claimed: false,
@@ -1222,8 +1226,11 @@ impl DownloadControl {
             if job.status != "queued" {
                 return None;
             }
-            // Cancellation may win between receiving the lock and activation.
-            if *state.live.get(id)?.signal.borrow() == RunSignal::Cancelled {
+            // Cancellation or expiry can win between receiving the lock and activation.
+            let task = state.live.get(id)?;
+            if *task.signal.borrow() == RunSignal::Cancelled
+                || task.start_deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            {
                 state.live.remove(id);
                 update_state(job, "cancelled", Some("cancelled"), CANCELLED);
                 return Some(false);
@@ -1389,17 +1396,23 @@ impl DownloadControl {
         operation: &'a tokio::sync::Mutex<()>,
         id: &str,
     ) -> Result<tokio::sync::MutexGuard<'a, ()>, String> {
-        let (signal, admission, retry_folder) = {
+        let (signal, admission, deadline, retry_folder) = {
             let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
             let pending = state.live.get(id).ok_or(CANCELLED)?;
             let folder = state.jobs.iter().find(|job| job.id == id).and_then(DownloadJob::retry_folder);
-            (pending.signal.subscribe(), pending.admission.clone(), folder.map(str::to_owned))
+            (pending.signal.subscribe(), pending.admission.clone(), pending.start_deadline, folder.map(str::to_owned))
         };
-        let guard = race_cancellation(signal, operation.lock()).await.inspect_err(|_| {
+        // Only bound the queue wait. Once activated, a task owns its cleanup and commit.
+        let wait = race_cancellation(signal, operation.lock());
+        let guard = match deadline {
+            Some(end) => tokio::time::timeout_at(end.into(), wait).await.unwrap_or_else(|_| Err(CANCELLED.into())),
+            None => wait.await,
+        }.inspect_err(|_| {
             // A session stop signals the waiter without taking the scheduler.
             self.cancel(id);
         })?;
-        if admission.is_some_and(|check| !check()) {
+        // A ready lock may win the timeout poll even after the deadline.
+        if admission.is_some_and(|check| !check()) || deadline.is_some_and(|end| Instant::now() >= end) {
             self.cancel(id);
             return Err(CANCELLED.into());
         }
