@@ -23,12 +23,13 @@ enum Route {
     Hang,
     /// A 200 HTML page, as a filtering proxy's sign-in page.
     Html,
+    Body(&'static str),
     /// This status with `Retry-After` of this many seconds.
     Wait(u16, u64),
 }
 
-/// What a successful route answers: the start of a version manifest.
-const MANIFEST_BODY: &str = r#"{"latest": {}, "versions": []}"#;
+/// What a successful route answers: a valid version manifest.
+const MANIFEST_BODY: &str = r#"{"latest":{"release":"1.21","snapshot":"1.21"},"versions":[]}"#;
 
 impl ProbeServer {
     fn new(official: Route, mirror: Route) -> Self {
@@ -71,6 +72,7 @@ impl ProbeServer {
                             held.lock().unwrap().push(socket);
                             return;
                         }
+                        Route::Body(body) => (200, String::new(), body),
                         Route::Html => (200, "Content-Type: text/html; charset=utf-8\r\n".into(), "<html><body>Sign in</body></html>"),
                         Route::Wait(status, seconds) => (status, format!("Retry-After: {seconds}\r\n"), ""),
                     };
@@ -258,6 +260,44 @@ fn a_probe_keeps_a_servers_wait_and_never_probes_a_server_that_asked_to_wait() {
     assert_eq!(later.unwrap(), "auto");
     assert_eq!(official.requests().len(), 1);
     assert_eq!(mirror.requests().len(), 2);
+}
+
+#[test]
+fn a_probe_requires_a_valid_manifest_even_for_a_json_response() {
+    for body in [r#"{"error":"sign in"}"#, "{truncated", r#"{"latest":{},"versions":[]}"#] {
+        let server = ProbeServer::new(Route::Body(body), Route::Status(200));
+        let fixture = fixture("auto");
+        assert_eq!(passive(&fixture, &server, Instant::now()).unwrap(), "bmclapi", "{body}");
+        assert!(verdict(&fixture).unwrap().official_ms.is_none());
+    }
+}
+
+#[test]
+fn the_proxy_probe_rejects_an_unlabelled_login_page_and_preserves_auth_errors() {
+    use crate::network::Error;
+    let server = ProbeServer::new(Route::Body("<html>Sign in</html>"), Route::Status(407));
+    let client = crate::storage::test_client();
+    let probe = |route| {
+        let url = reqwest::Url::parse(&format!("http://127.0.0.1:{}/{route}", server.port)).unwrap();
+        run(probe_manifest(&client, url, PROBE_TIMEOUT))
+    };
+    assert!(matches!(probe("official"), Err(Error::Connection)));
+    assert!(matches!(probe("mirror"), Err(Error::Authentication)));
+    assert_eq!(server.requests(), ["GET /mirror HTTP/1.1", "GET /official HTTP/1.1"]);
+}
+
+#[test]
+fn a_change_of_network_settings_discards_the_previous_source_choice() {
+    let fixture = fixture("auto");
+    let first = ProbeServer::new(Route::Status(500), Route::Status(200));
+    assert_eq!(passive(&fixture, &first, Instant::now()).unwrap(), "bmclapi");
+    fixture.state.update(|data| {
+        data.config.proxy_mode = "none".into();
+        Ok(())
+    }).unwrap();
+    let next = ProbeServer::new(Route::Status(200), Route::Status(500));
+    assert_eq!(passive(&fixture, &next, Instant::now()).unwrap(), "auto");
+    assert_eq!(next.requests().len(), 2);
 }
 
 #[test]

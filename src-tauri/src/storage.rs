@@ -523,6 +523,8 @@ pub struct LauncherState {
     /// Per-session reachability verdict for the "auto" download source. A leaf
     /// lock: never taken while holding `active`, never persisted.
     pub(crate) source_verdict: tokio::sync::Mutex<Option<crate::source_select::Verdict>>,
+    /// Invalidate even a probe in flight without taking its lock under the configuration lock.
+    pub(crate) source_settings_changed: std::sync::atomic::AtomicBool,
     /// The startup only sweep runs once per launcher process and only while it
     /// holds the operation lock. Bootstrap is called by every reload, so a
     /// later reload must never delete a stage an import is still writing.
@@ -732,6 +734,7 @@ impl LauncherState {
             control,
             games: Default::default(),
             source_verdict: tokio::sync::Mutex::new(None),
+            source_settings_changed: std::sync::atomic::AtomicBool::new(false),
             startup_sweep_attempted: std::sync::atomic::AtomicBool::new(false),
             recovery: None,
             _profile_lock: profile_lock,
@@ -808,6 +811,15 @@ impl LauncherState {
         if changed {
             state.revision =
                 Some(self.write(&next, state.revision.as_ref(), &state.retained_fields)?);
+        }
+        let previous = &state.data.config;
+        if next.config.download_source != previous.download_source
+            || next.config.proxy_mode != previous.proxy_mode
+            || next.config.proxy_scheme != previous.proxy_scheme
+            || next.config.proxy_host != previous.proxy_host
+            || next.config.proxy_port != previous.proxy_port
+        {
+            self.source_settings_changed.store(true, std::sync::atomic::Ordering::Release);
         }
         if next.config.game_directory != state.data.config.game_directory {
             self.control.set_retry_folder(&next.config.game_directory);

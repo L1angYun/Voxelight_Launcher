@@ -21,6 +21,7 @@ pub(crate) use crate::process_output::next_process_line;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const VERSION_PROFILE_BYTES: u64 = 8 * 1024 * 1024;
 const VERSION_PROFILE_TOO_LARGE: &str = "版本元数据大小超过 8 MiB";
 
@@ -496,6 +497,10 @@ async fn fetch_bytes_once_with_origin(
     if same_origin && (!response.status().is_success() || response.url().origin() != request_url.origin()) {
         return Err("官方安装器校验请求离开发布方源站".into());
     }
+    read_metadata_bytes(response, limit).await
+}
+
+async fn read_metadata_bytes(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     if response
         .content_length()
         .is_some_and(|size| size > limit as u64)
@@ -698,6 +703,16 @@ pub(crate) fn parse_json(bytes: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(bytes).map_err(|e| format!("版本元数据无效：{e}"))
 }
 
+pub(crate) async fn valid_manifest_response(response: reqwest::Response) -> bool {
+    read_metadata_bytes(response, MAX_MANIFEST_BYTES).await.and_then(|bytes| parse_manifest(&bytes)).is_ok()
+}
+
+fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
+    let value = parse_json(bytes)?;
+    validate_manifest(&value)?;
+    Ok(value)
+}
+
 fn validate_manifest(value: &Value) -> Result<(), String> {
     if value["latest"]["release"].as_str().is_none()
         || value["latest"]["snapshot"].as_str().is_none()
@@ -815,18 +830,17 @@ async fn manifest_with_resolver(
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Result<Value, String> {
-    match fetch_bytes_candidates_resolved(
+    match fetch_bytes_candidates_prefer_resolved(
         state.client()?,
         MANIFEST_URL,
-        16 * 1024 * 1024,
+        MAX_MANIFEST_BYTES,
         source,
         resolver,
         None,
-        |bytes| {
-            let value = parse_json(bytes)?;
-            validate_manifest(&value)?;
-            Ok(value)
-        },
+        |bytes, candidate| parse_manifest(bytes)
+            .inspect_err(|_| crate::source_select::invalid_manifest(state, candidate.mirror)),
+        |_, _| true,
+        None,
     )
     .await
     {
@@ -1336,14 +1350,20 @@ async fn is_official_id_in_allowed_manifests(
         let mut fetched = Vec::new();
         for candidate in download_url_candidates(MANIFEST_URL, source)? {
             let Ok(bytes) =
-                fetch_metadata_candidate(state.client()?, &candidate.url, 16 * 1024 * 1024, resolver, control).await?
+                fetch_metadata_candidate(state.client()?, &candidate.url, MAX_MANIFEST_BYTES, resolver, control).await?
             else {
                 continue;
             };
-            let Ok(manifest) = parse_json(&bytes) else { continue };
-            let valid = validate_manifest(&manifest).is_ok();
-            if !valid && candidate.mirror {
+            let Ok(manifest) = parse_json(&bytes) else {
+                crate::source_select::invalid_manifest(state, candidate.mirror);
                 continue;
+            };
+            let valid = validate_manifest(&manifest).is_ok();
+            if !valid {
+                crate::source_select::invalid_manifest(state, candidate.mirror);
+                if candidate.mirror {
+                    continue;
+                }
             }
             // Keep publisher hashes for the terminal parent even if another entry is malformed.
             let listed = valid && manifest_version(&manifest, id).is_ok();
@@ -2710,7 +2730,7 @@ async fn official_metadata_at_paths_with_prefetched(
             let bytes = match fetch_metadata_candidate(
                 state.client()?,
                 &candidate.url,
-                16 * 1024 * 1024,
+                MAX_MANIFEST_BYTES,
                 resolver,
                 control,
             )
@@ -2725,6 +2745,7 @@ async fn official_metadata_at_paths_with_prefetched(
             let value = match parse_json(&bytes) {
                 Ok(value) => value,
                 Err(error) => {
+                    crate::source_select::invalid_manifest(state, candidate.mirror);
                     errors.push(format!("{}：{error}", candidate.url));
                     continue;
                 }
@@ -2740,6 +2761,7 @@ async fn official_metadata_at_paths_with_prefetched(
             }
         }
         if let Err(error) = validate_manifest(&manifest) {
+            crate::source_select::invalid_manifest(state, candidate.mirror);
             errors.push(format!("{}：{error}", candidate.url));
             continue;
         }
@@ -8922,9 +8944,13 @@ mod tests {
                 ),
             ]);
             let resolver = server.resolver();
+            *state.source_verdict.lock().await = Some(crate::source_select::rank(
+                Some(Duration::from_millis(10)), None, std::time::Instant::now(),
+            ));
             let value = manifest_with_resolver(&state, "auto", &resolver)
                 .await
                 .unwrap();
+            assert!(state.source_verdict.lock().await.is_none(), "a bad manifest invalidates the preferred source");
             assert_eq!(value["versions"][0]["url"], metadata_url);
             assert_eq!(
                 server.requests(),
