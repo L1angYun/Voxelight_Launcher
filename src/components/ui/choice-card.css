@@ -30,7 +30,8 @@
   text-align: start;
   transition:
     background-color var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out);
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .vx-choice-card:focus-visible {
@@ -48,6 +49,17 @@
 .vx-choice-card[aria-checked="true"] {
   background: var(--fill-selected);
   border-color: var(--border-strong);
+}
+
+/* On glass the card takes the layer around it, and the chosen one is lifted
+   out of it, as rails and lists do (INNER_MATERIAL in lookMaterial.ts). */
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-choice-card:not(:disabled) {
+  background: var(--layer-inner);
+  box-shadow: var(--edge-layer-inner);
+}
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-choice-card[aria-checked="true"]:not(:disabled) {
+  background: var(--chip-raised);
+  box-shadow: var(--edge-chip-raised);
 }
 
 .vx-choice-card:disabled {
