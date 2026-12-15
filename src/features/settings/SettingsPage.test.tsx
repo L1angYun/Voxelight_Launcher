@@ -1148,6 +1148,35 @@ describe("credentials and section guards", () => {
     expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("OpenAI");
   });
 
+  it("adopts a cloned profile revision before saving a key without resubmitting the old draft", async () => {
+    const baseUrl = "https://api.deepseek.com";
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: baseUrl,
+      assistantModel: "deepseek-flash", assistant: { schemaVersion: 2, defaultProfileId: "p", profiles: [{
+        name: "Lumen", id: "p", revision: 7, model: "deepseek-flash", thinking: "auto",
+        route: { kind: "preset", presetId: "deepseek", plan: false, style: "openai", baseUrl },
+      }] } };
+    mockLauncher.data.config = mockLauncher.config;
+    saveConfigMock.mockImplementation(async (next) => {
+      if (saveConfigMock.mock.calls.length > 1) throw new Error("stale profile");
+      const saved = structuredClone(next);
+      const profile = saved.assistant!.profiles[0];
+      profile.revision += 1;
+      profile.model = saved.assistantModel;
+      return saved;
+    });
+    await render();
+    await click("Lumen & MCP");
+    await fill("Model", "deepseek-v4-pro");
+    await blurField("Model");
+    await settleSave();
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+    await fill("Lumen API key", "synthetic");
+    await click("Save key");
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", {
+      change: expect.objectContaining({ kind: "saveKey", revision: 8, model: "deepseek-v4-pro" }),
+    });
+  });
+
   it("asks for the key before it lists models or tests", async () => {
     mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "" };
     await render();

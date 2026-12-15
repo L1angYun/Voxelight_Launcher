@@ -245,7 +245,7 @@ export function SettingsPage({
     savedRef.current = launcherData.config;
     if (runningRef.current || dirtyRef.current) return;
     const next = launcherData.config;
-    if (Object.keys(configChanges(draftRef.current, next)).length) {
+    if (draftRef.current.assistant !== next.assistant || Object.keys(configChanges(draftRef.current, next)).length) {
       draftRef.current = next;
       setDraft(next);
     }
