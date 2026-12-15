@@ -146,7 +146,10 @@ function ReasoningRow({ steps, sessionId }: { steps: ReasoningView[]; sessionId?
   const ms = durations.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
   const tokens = counted.reduce((sum, step) => sum + (step.tokens ?? 0), 0);
   const seconds = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: ms < 10_000 ? 1 : 0 }).format(ms / 1000);
-  const label = durations.length ? t("shell:assistant.reasoning.thoughtFor", { seconds }) : t("shell:assistant.reasoning.thought");
+  // No time is made up: without one the row names what was kept.
+  const summaryOnly = steps.every((step) => step.kind !== "full");
+  const label = durations.length ? t("shell:assistant.reasoning.thoughtFor", { seconds })
+    : t(summaryOnly && textual.length ? "shell:assistant.reasoning.summary" : "shell:assistant.reasoning.thought");
   const tokenLabel = counted.length
     ? t("shell:assistant.reasoning.tokens", { count: tokens, tokens: new Intl.NumberFormat(i18n.language).format(tokens) })
     : null;

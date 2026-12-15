@@ -676,7 +676,8 @@
       "thoughtFor": "思考了 {{seconds}} 秒",
       "thought": "思考過程",
       "tokens": "{{tokens}} 個 token",
-      "gone": "推理內容已無法查看。"
+      "gone": "推理內容已無法查看。",
+      "summary": "思考摘要"
     },
     "profileNoModel": "未填寫模型",
     "useAutoHere": "本次對話改用自動",

@@ -789,6 +789,7 @@ describe("AssistantDialog", () => {
           thought([{ stepId: "s1", kind: "summary", hasText: false, durationMs: 1500 }]),
           thought([{ stepId: "s2", kind: "none", hasText: false }]),
           thought([{ stepId: "s3", kind: "full", hasText: true, tokens: 36 }]),
+          thought([{ stepId: "s4", kind: "summary", hasText: true }]),
         ];
         commandMock.mockImplementation(async (name) => {
           if (name === "get_assistant_status") return statusFixture();
@@ -805,6 +806,9 @@ describe("AssistantDialog", () => {
         // A service that does not time its thinking still names the row.
         await askTyped("Once more");
         expect(document.querySelectorAll(".vx-assistant-reasoning")[1]?.textContent).toBe("Reasoning36 tokens");
+        // A service that returns only a summary says so.
+        await askTyped("Last");
+        expect(document.querySelectorAll(".vx-assistant-reasoning")[2]?.textContent).toBe("Reasoning summary");
       });
 
       it("says when the reasoning text is no longer available", async () => {

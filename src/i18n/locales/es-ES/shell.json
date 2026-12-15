@@ -683,7 +683,8 @@
       "thought": "Razonamiento",
       "tokens_one": "{{tokens}} token",
       "tokens_other": "{{tokens}} tokens",
-      "gone": "El razonamiento ya no está disponible."
+      "gone": "El razonamiento ya no está disponible.",
+      "summary": "Resumen del razonamiento"
     },
     "profileNoModel": "Sin modelo",
     "useAutoHere": "Usar Automático en este chat",

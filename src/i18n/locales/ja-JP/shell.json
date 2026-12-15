@@ -676,7 +676,8 @@
       "thoughtFor": "{{seconds}} 秒考えました",
       "thought": "思考の過程",
       "tokens": "{{tokens}} トークン",
-      "gone": "推論の内容はもう表示できません。"
+      "gone": "推論の内容はもう表示できません。",
+      "summary": "思考の要約"
     },
     "profileNoModel": "モデル未設定",
     "useAutoHere": "この会話では自動にする",

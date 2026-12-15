@@ -680,7 +680,8 @@
       "thought": "Reasoning",
       "tokens_one": "{{tokens}} token",
       "tokens_other": "{{tokens}} tokens",
-      "gone": "The reasoning is no longer available."
+      "gone": "The reasoning is no longer available.",
+      "summary": "Reasoning summary"
     },
     "profileNoModel": "No model yet",
     "useAutoHere": "Use Auto in this chat",
