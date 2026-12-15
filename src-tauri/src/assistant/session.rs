@@ -1,0 +1,349 @@
+//! One owner and one active turn per conversation. The table lock protects
+//! state transitions only. No I/O or launcher lock is taken under it.
+use super::{
+    approval::ApprovalRegistry,
+    llm, profiles,
+    tools::{PermissionTier, ToolContext},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+const IDLE: Duration = Duration::from_secs(1800);
+const INVALID: &str = "assistant.invalidSession";
+const HANDLE: &str = "assistant.invalidHandle";
+const LIMIT: &str = "assistant.sessionLimit";
+const SLOT_BYTES: usize = 8 * 1024 * 1024;
+const SLOTS: usize = 32 * 1024 * 1024 / SLOT_BYTES;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Start {
+    session_id: String,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Resume {
+    session_id: String,
+    handle: String,
+    approved: Vec<String>,
+    denied: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Retry {
+    session_id: String,
+    handle: String,
+}
+
+pub enum Input {
+    Start(Start),
+    Resume(Resume),
+    Retry(Retry),
+    Wake(String),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    session_id: String,
+    turn_id: String,
+    profile_label: String,
+    reply: String,
+    traces: Vec<llm::ToolTraceItem>,
+    pending_approvals: Vec<llm::PendingToolCall>,
+    handle: Option<String>,
+    model: String,
+    provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<crate::errors::AppError>,
+}
+
+#[derive(Default)]
+pub(crate) struct Signal {
+    stopped: AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl Signal {
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.notify.notify_one();
+    }
+    pub async fn until_cancelled<T>(
+        &self,
+        future: impl std::future::Future<Output = T>,
+    ) -> Result<T, String> {
+        if self.stopped() {
+            return Err(INVALID.into());
+        }
+        match futures_util::future::select(Box::pin(self.notify.notified()), Box::pin(future)).await
+        {
+            futures_util::future::Either::Left(_) => Err(INVALID.into()),
+            futures_util::future::Either::Right((v, _)) => Ok(v),
+        }
+    }
+}
+
+fn token() -> String {
+    Uuid::new_v4().to_string()
+}
+
+pub(super) struct Conversation {
+    pub snapshot: profiles::Snapshot,
+    pub history: Vec<Value>,
+    pub signal: Arc<Signal>,
+    pub deadline: Instant,
+    pub permission: PermissionTier,
+    pub calls: usize,
+    turn_id: String,
+    pending: Option<(String, llm::PendingContinuation)>,
+}
+
+impl Conversation {
+    pub fn new(snapshot: profiles::Snapshot) -> Self {
+        Self {
+            snapshot,
+            history: vec![],
+            signal: Arc::default(),
+            deadline: Instant::now() + llm::TURN_TIMEOUT,
+            permission: PermissionTier::FullAccess,
+            calls: 0,
+            turn_id: token(),
+            pending: None,
+        }
+    }
+
+    fn prepare(&mut self, input: Input) -> Result<llm::AssistantTurnRequest, String> {
+        let mut request = llm::AssistantTurnRequest {
+            messages: vec![],
+            approved_call_ids: vec![],
+            denied_call_ids: vec![],
+            pending_continuation: None,
+            wake: matches!(input, Input::Wake(_)),
+        };
+        match input {
+            Input::Start(Start { prompt, .. }) | Input::Wake(prompt) => {
+                if self.pending.is_some() {
+                    return Err(HANDLE.into());
+                }
+                if prompt.chars().count() > llm::MAX_MESSAGE_CHARS {
+                    return Err(LIMIT.into());
+                }
+                self.turn_id = token();
+                self.deadline = Instant::now() + llm::TURN_TIMEOUT;
+                self.calls = 0;
+                self.permission = if request.wake {
+                    PermissionTier::ReadOnly
+                } else {
+                    PermissionTier::FullAccess
+                };
+                request.messages.push(llm::ChatMessage {
+                    role: "user".into(),
+                    content: prompt,
+                });
+            }
+            input => {
+                let (handle, pending) = self.pending.as_ref().ok_or(HANDLE)?;
+                if Instant::now() >= self.deadline {
+                    return Err(HANDLE.into());
+                }
+                match input {
+                    Input::Resume(r)
+                        if &r.handle == handle && !pending.pending_calls.is_empty() =>
+                    {
+                        let mut seen = HashSet::new();
+                        for id in r.approved.iter().chain(&r.denied) {
+                            if !seen.insert(id)
+                                || !pending.pending_calls.iter().any(|call| &call.id == id)
+                            {
+                                return Err(HANDLE.into());
+                            }
+                        }
+                        request.approved_call_ids = r.approved;
+                        request.denied_call_ids = r.denied;
+                    }
+                    Input::Retry(r) if &r.handle == handle && pending.pending_calls.is_empty() => {}
+                    _ => return Err(HANDLE.into()),
+                }
+                request.pending_continuation = self.pending.take().map(|(_, c)| c);
+            }
+        }
+        Ok(request)
+    }
+
+    pub fn fits(&self, messages: &[Value], reserve: usize) -> bool {
+        serde_json::to_vec(messages).is_ok_and(|v| v.len().saturating_add(reserve) <= SLOT_BYTES)
+    }
+}
+
+struct Slot {
+    owner: String,
+    profile: String,
+    revision: u64,
+    signal: Arc<Signal>,
+    expires: Instant,
+    // None while a worker owns the entire conversation and approval ledger.
+    data: Option<(Conversation, ApprovalRegistry)>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.signal.stop();
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Sessions(Mutex<HashMap<String, Slot>>);
+
+impl Sessions {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Slot>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn expire(&self, now: Instant) {
+        self.lock().retain(|_, s| s.expires > now);
+    }
+
+    pub fn invalidate(&self, config: Option<&profiles::AssistantConfigV2>) {
+        self.lock().retain(|_, s| {
+            config
+                .and_then(|c| c.get(&s.profile).ok())
+                .is_some_and(|p| p.revision == s.revision)
+        });
+    }
+
+    pub fn close_window(&self, owner: &str) {
+        self.lock().retain(|_, s| s.owner != owner);
+    }
+
+    pub fn cancel(&self, owner: &str, id: &str) -> Result<(), String> {
+        let mut slots = self.lock();
+        if slots.get(id).is_some_and(|s| s.owner != owner) {
+            return Err(INVALID.into());
+        }
+        slots.remove(id);
+        Ok(())
+    }
+
+    pub fn open(&self, owner: &str, snapshot: profiles::Snapshot) -> Result<String, String> {
+        self.expire(Instant::now());
+        let mut slots = self.lock();
+        if slots.len() >= SLOTS {
+            return Err(LIMIT.into());
+        }
+        let id = token();
+        let conversation = Conversation::new(snapshot);
+        slots.insert(
+            id.clone(),
+            Slot {
+                owner: owner.into(),
+                profile: conversation.snapshot.profile.id.clone(),
+                revision: conversation.snapshot.profile.revision,
+                signal: conversation.signal.clone(),
+                expires: Instant::now() + IDLE,
+                data: Some((conversation, ApprovalRegistry::default())),
+            },
+        );
+        Ok(id)
+    }
+
+    pub async fn run(&self, owner: &str, ctx: &ToolContext, input: Input) -> Result<Reply, String> {
+        let wake = matches!(&input, Input::Wake(_));
+        let id = match &input {
+            Input::Start(r) => r.session_id.clone(),
+            Input::Resume(r) => r.session_id.clone(),
+            Input::Retry(r) => r.session_id.clone(),
+            Input::Wake(prompt) => {
+                if prompt.chars().count() > llm::MAX_MESSAGE_CHARS {
+                    return Err(LIMIT.into());
+                }
+                self.open(owner, profiles::default_snapshot(&ctx.state)?)?
+            }
+        };
+        let (mut turn, registry, request) = {
+            self.expire(Instant::now());
+            let mut slots = self.lock();
+            let slot = slots
+                .get_mut(&id)
+                .filter(|s| s.owner == owner)
+                .ok_or(INVALID)?;
+            let (turn, _) = slot.data.as_mut().ok_or(INVALID)?;
+            let request = turn.prepare(input)?;
+            slot.expires = turn.deadline;
+            let (turn, registry) = slot.data.take().ok_or(INVALID)?;
+            (turn, registry, request)
+        };
+
+        let mut ctx = ctx.clone();
+        ctx.turn = Some(turn.signal.clone());
+        let result = llm::run_in_session(&ctx, request, &mut turn, &registry).await;
+        let current = turn.snapshot.check(&ctx.state);
+        let mut slots = self.lock();
+        let slot = slots.get_mut(&id).ok_or(INVALID)?;
+        if let Err(err) = current {
+            slots.remove(&id);
+            return Err(err);
+        }
+        let answer = match result {
+            Ok(value) => value,
+            Err(err) => {
+                if wake || turn.calls > 0 {
+                    slots.remove(&id);
+                } else {
+                    slot.expires = Instant::now() + IDLE;
+                    slot.data = Some((turn, registry));
+                }
+                return Err(err);
+            }
+        };
+        if let Some(continuation) = answer.continuation.filter(|_| !wake) {
+            // Pending holds the complete prefix, including all closed turns.
+            turn.history.clear();
+            turn.pending = Some((token(), continuation));
+        }
+        let response = Reply {
+            session_id: id.clone(),
+            turn_id: turn.turn_id.clone(),
+            profile_label: turn.snapshot.profile.name.clone(),
+            reply: answer.reply,
+            traces: answer.traces,
+            pending_approvals: answer.pending_approvals,
+            handle: turn.pending.as_ref().map(|(h, _)| h.clone()),
+            model: answer.model,
+            provider: answer.provider,
+            error: answer.error,
+        };
+        if wake {
+            slots.remove(&id);
+        } else {
+            slot.expires = if turn.pending.is_some() {
+                turn.deadline
+            } else {
+                Instant::now() + IDLE
+            };
+            slot.data = Some((turn, registry));
+        }
+        Ok(response)
+    }
+}
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

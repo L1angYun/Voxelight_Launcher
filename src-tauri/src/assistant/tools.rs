@@ -131,6 +131,7 @@ pub struct ToolContext {
     pub mcp_port: Option<u16>,
     /// Set for calls that arrive through the MCP server.
     pub mcp_session: Option<McpSession>,
+    pub(super) turn: Option<Arc<super::session::Signal>>,
 }
 
 /// The MCP server run a call was accepted under. Its writes are refused once that run has
@@ -805,15 +806,19 @@ pub(crate) fn recheck_write(
     name: &str,
     admitted: Admission,
 ) -> Result<(), ToolExecError> {
-    check_admission(&ctx.state, ctx.mcp_session.as_ref(), name, admitted)
+    check_admission(&ctx.state, ctx.mcp_session.as_ref(), ctx.turn.as_deref(), name, admitted)
 }
 
 fn check_admission(
     state: &LauncherState,
     session: Option<&McpSession>,
+    turn: Option<&super::session::Signal>,
     name: &str,
     admitted: Admission,
 ) -> Result<(), ToolExecError> {
+    if turn.is_some_and(|turn| turn.stopped()) {
+        return Err(ToolExecError::PermissionDenied("Lumen session closed.".into()));
+    }
     if session.is_some_and(|session| !session.is_current())
     {
         return Err(ToolExecError::PermissionDenied(format!(
@@ -839,9 +844,10 @@ pub(super) fn queued_admission(ctx: &ToolContext, name: &str, admitted: Admissio
     // The scheduler belongs to the state and may retain a queued task indefinitely.
     let state = Arc::downgrade(&ctx.state);
     let session = ctx.mcp_session.clone();
+    let turn = ctx.turn.clone();
     let name = name.to_owned();
     Arc::new(move || state.upgrade().is_some_and(|state| {
-        check_admission(&state, session.as_ref(), &name, admitted).is_ok()
+        check_admission(&state, session.as_ref(), turn.as_deref(), &name, admitted).is_ok()
     }))
 }
 

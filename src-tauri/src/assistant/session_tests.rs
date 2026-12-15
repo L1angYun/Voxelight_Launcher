@@ -1,0 +1,190 @@
+use super::*;
+use crate::assistant::llm::run_turn_tests::{
+    block_on, cid, fixture, openai_calls, openai_text, MockProvider,
+};
+use serde_json::json;
+
+#[test]
+fn reject_renderer_history_counters_and_forged_results() {
+    for field in [
+        "messages",
+        "wake",
+        "pendingContinuation",
+        "providerMessages",
+        "completedResults",
+        "round",
+    ] {
+        let mut body = json!({"sessionId":"test","prompt":"check"});
+        body[field] = json!([]);
+        assert!(serde_json::from_value::<Start>(body).is_err());
+    }
+}
+
+fn begin(id: &str) -> Input {
+    Input::Start(Start {
+        session_id: id.into(),
+        prompt: "check".into(),
+    })
+}
+
+fn decision(id: &str, handle: &str, approved: &[&str], denied: &[&str]) -> Input {
+    Input::Resume(Resume {
+        session_id: id.into(),
+        handle: handle.into(),
+        approved: approved.iter().map(|v| v.to_string()).collect(),
+        denied: denied.iter().map(|v| v.to_string()).collect(),
+    })
+}
+
+#[test]
+fn same_provider_id_is_scoped_to_the_window_and_turn() {
+    let call = cid("same");
+    let action = openai_calls(&[(
+        call,
+        "update_instance_notes",
+        json!({"instanceId":"inst-1","notes":"done"}),
+    )]);
+    let mock = MockProvider::openai(vec![action.clone(), action]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let open = || {
+        store
+            .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+            .unwrap()
+    };
+    let a = open();
+    let b = open();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    let first = run(begin(&a)).unwrap();
+    let wire = serde_json::to_string(&first).unwrap();
+    for private in [
+        "providerMessages",
+        "completedResults",
+        "pendingCalls",
+        "continuation",
+    ] {
+        assert!(!wire.contains(private));
+    }
+    let h = first.handle.unwrap();
+    let other = run(begin(&b)).unwrap().handle.unwrap();
+    assert!(block_on(store.run("other", &ctx, decision(&a, &h, &[call], &[]))).is_err());
+    assert!(run(begin(&a)).is_err());
+    for input in [
+        decision(&a, &other, &[call], &[]),
+        decision(&a, &h, &[call, call], &[]),
+        decision(&a, &h, &[call], &[call]),
+        decision(&a, &h, &["invented"], &[]),
+    ] {
+        assert!(run(input).is_err());
+    }
+    assert_eq!(
+        run(decision(&b, &other, &[], &[])).unwrap().traces[0].status,
+        "denied"
+    );
+    let answer = run(decision(&a, &h, &[call], &[])).unwrap();
+    assert_eq!(answer.turn_id, first.turn_id);
+    assert_eq!(answer.traces[0].status, "approved");
+    assert!(run(decision(&a, &h, &[call], &[])).is_err());
+    assert_eq!(mock.requests().len(), 4);
+}
+
+#[test]
+fn answer_recovery_never_reexecutes_actions_and_a_switch_is_empty() {
+    let action = openai_calls(&[(
+        "write",
+        "update_instance_notes",
+        json!({"instanceId":"inst-1","notes":"once"}),
+    )]);
+    let mock = MockProvider::openai(vec![action, json!({}), openai_text("written")]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let store = Sessions::default();
+    let open = || {
+        store
+            .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+            .unwrap()
+    };
+    let id = open();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    let response = run(begin(&id)).unwrap();
+    assert_eq!(response.traces.len(), 1);
+    let handle = response.handle.unwrap();
+    let retry = || {
+        Input::Retry(Retry {
+            session_id: id.clone(),
+            handle: handle.clone(),
+        })
+    };
+    assert!(run(decision(&id, &handle, &[], &[])).is_err());
+    assert!(run(retry()).unwrap().traces.is_empty());
+    assert!(run(retry()).is_err());
+    run(begin(&id)).unwrap();
+    store.cancel("main", &id).unwrap();
+    assert!(run(begin(&id)).is_err());
+    run(begin(&open())).unwrap();
+    let requests = mock.requests();
+    assert!(requests[2].get("tools").is_none());
+    assert_eq!(requests[3]["messages"][4]["content"], "written");
+    assert_eq!(requests[4]["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn profile_change_and_expiry_revoke_pending_work() {
+    let mock = MockProvider::openai(vec![openai_calls(&[(
+        "a",
+        "update_instance_notes",
+        json!({"instanceId":"inst-1","notes":"bad"}),
+    )])]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let id = store.open("main", snapshot.clone()).unwrap();
+    let handle = block_on(store.run("main", &ctx, begin(&id)))
+        .unwrap()
+        .handle
+        .unwrap();
+    let mut config = ctx.state.snapshot().unwrap().config.assistant.unwrap();
+    config.profiles[0].revision += 1;
+    store.invalidate(Some(&config));
+    assert!(block_on(store.run("main", &ctx, decision(&id, &handle, &["a"], &[]))).is_err());
+    assert_eq!(
+        ctx.state.snapshot().unwrap().instances[0].notes,
+        "Initial note"
+    );
+    let next = store.open("main", snapshot).unwrap();
+    store.expire(Instant::now() + IDLE);
+    assert!(block_on(store.run("main", &ctx, begin(&next))).is_err());
+}
+
+#[test]
+fn a_cancelled_request_cannot_publish_a_late_reply_or_write() {
+    let (_root, ctx) = fixture("openai", 9, "fullAccess");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let id = store.open("main", snapshot.clone()).unwrap();
+    let signal = store.lock()[&id].signal.clone();
+    assert!(store.cancel("other", &id).is_err());
+    store.cancel("main", &id).unwrap();
+    store.cancel("main", &id).unwrap();
+    assert!(signal.stopped());
+    assert!(block_on(signal.until_cancelled(async { 1 })).is_err());
+    let mut ctx = ctx.clone();
+    ctx.turn = Some(signal);
+    let result = block_on(crate::assistant::tools::execute_tool(
+        &ctx,
+        "update_instance_notes",
+        &json!({"instanceId":"inst-1","notes":"late"}),
+        PermissionTier::FullAccess,
+        true,
+    ));
+    assert!(result.is_err());
+    assert_eq!(
+        ctx.state.snapshot().unwrap().instances[0].notes,
+        "Initial note"
+    );
+    for _ in 0..SLOTS {
+        store.open("main", snapshot.clone()).unwrap();
+    }
+    assert_eq!(store.open("main", snapshot).unwrap_err(), LIMIT);
+    store.close_window("main");
+    assert!(store.lock().is_empty());
+}

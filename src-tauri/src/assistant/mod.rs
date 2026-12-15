@@ -3,6 +3,7 @@
 pub(crate) mod approval;
 mod connection;
 pub(crate) mod profiles;
+pub(crate) mod session;
 pub(crate) mod llm;
 pub(crate) mod mcp;
 pub(crate) mod tools;
@@ -281,26 +282,65 @@ pub async fn test_assistant_connection(
 }
 
 #[tauri::command]
-pub async fn assistant_chat(
-    app: tauri::AppHandle,
+pub fn open_assistant_session(
+    window: tauri::WebviewWindow,
     state: State<'_, Arc<LauncherState>>,
-    games: State<'_, Arc<GameRegistry>>,
-    servers: State<'_, Arc<ServerRegistry>>,
-    mcp: State<'_, Arc<McpService>>,
-    request: llm::AssistantTurnRequest,
-) -> AppResult<llm::AssistantTurnResponse> {
-    let mcp_status = mcp.status(0);
-    let ctx = tools::ToolContext {
-        state: state.inner().clone(),
-        games: games.inner().clone(),
-        servers: servers.inner().clone(),
-        app: Some(app),
-        mcp_port: mcp_status.running.then_some(mcp_status.port),
-        mcp_session: None,
-    };
-    run_chat(&ctx, request).await
+    profile_id: String,
+    revision: u64,
+    continue_with_recap: Option<bool>,
+) -> AppResult<String> {
+    if continue_with_recap == Some(true) { return Err(expected("assistant.recapUnavailable")); }
+    let snapshot = profiles::snapshot(&state, &profile_id, revision).map_err(expected)?;
+    snapshot.check(&state).map_err(expected)?;
+    state.lumen.open(window.label(), snapshot).map_err(expected)
 }
 
+#[tauri::command]
+pub fn cancel_assistant_session(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<LauncherState>>,
+    session_id: String,
+) -> AppResult<()> {
+    state.lumen.cancel(window.label(), &session_id).map_err(expected)
+}
+
+async fn dispatch(window: tauri::WebviewWindow, input: session::Input) -> AppResult<session::Reply> {
+    use tauri::Manager;
+    let state = window.state::<Arc<LauncherState>>();
+    let mcp = window.state::<Arc<McpService>>().status(0);
+    let ctx = tools::ToolContext {
+        state: state.inner().clone(),
+        games: state.games.clone(),
+        servers: window.state::<Arc<ServerRegistry>>().inner().clone(),
+        app: Some(window.app_handle().clone()),
+        mcp_port: mcp.running.then_some(mcp.port),
+        mcp_session: None,
+        turn: None,
+    };
+    state.lumen.run(window.label(), &ctx, input).await.map_err(expected)
+}
+
+#[tauri::command]
+pub async fn assistant_chat(window: tauri::WebviewWindow, request: session::Start) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Start(request)).await
+}
+
+#[tauri::command]
+pub async fn resume_assistant_turn(window: tauri::WebviewWindow, request: session::Resume) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Resume(request)).await
+}
+
+#[tauri::command]
+pub async fn retry_assistant_answer(window: tauri::WebviewWindow, request: session::Retry) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Retry(request)).await
+}
+
+#[tauri::command]
+pub async fn assistant_wake(window: tauri::WebviewWindow, prompt: String) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Wake(prompt)).await
+}
+
+#[cfg(test)]
 async fn run_chat(
     ctx: &tools::ToolContext,
     request: llm::AssistantTurnRequest,
@@ -328,7 +368,7 @@ pub async fn start_mcp_server(
         servers: servers.inner().clone(),
         app: Some(app),
         mcp_port: Some(target_port),
-        mcp_session: None,
+        mcp_session: None, turn: None,
     };
     mcp.start(ctx, target_port, tokio::runtime::Handle::current())
         .map_err(expected)
@@ -421,7 +461,7 @@ mod tests {
                 servers,
                 app: None,
                 mcp_port: None,
-                mcp_session: None,
+                mcp_session: None, turn: None,
             },
         )
     }

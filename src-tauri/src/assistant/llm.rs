@@ -24,9 +24,9 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_TOOL_ROUNDS: usize = 5;
 const MAX_RESPONSE_CALLS: usize = 16;
 const MAX_TURN_CALLS: usize = 40;
-const TURN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+pub(super) const TURN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const MAX_HISTORY_MESSAGES: usize = 40;
-const MAX_MESSAGE_CHARS: usize = 16_000;
+pub(super) const MAX_MESSAGE_CHARS: usize = 16_000;
 const MAX_MESSAGE_BYTES: usize = MAX_MESSAGE_CHARS * 8;
 const MAX_TOOL_RESULT_BYTES: usize = 48 * 1024;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -99,8 +99,8 @@ pub struct CompletedToolResult {
     pub is_error: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug, Serialize, Deserialize), serde(rename_all = "camelCase"))]
 pub struct PendingContinuation {
     pub provider: String,
     pub provider_messages: Vec<Value>,
@@ -108,30 +108,30 @@ pub struct PendingContinuation {
     pub pending_calls: Vec<PendingToolCall>,
     pub round: usize,
     /// A launcher-started turn: read-only tools only, nothing above Read-only runs.
-    #[serde(default)]
+    #[cfg_attr(test, serde(default))]
     pub wake: bool,
     /// Controlled tools already run without an approval in this user turn.
-    #[serde(default)]
+    #[cfg_attr(test, serde(default))]
     pub unapproved_writes: usize,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(Clone, Debug, Deserialize))]
+#[cfg_attr(test, serde(rename_all = "camelCase"))]
 pub struct AssistantTurnRequest {
     pub messages: Vec<ChatMessage>,
-    #[serde(default)]
+    #[cfg_attr(test, serde(default))]
     pub approved_call_ids: Vec<String>,
-    #[serde(default)]
+    #[cfg_attr(test, serde(default))]
     pub denied_call_ids: Vec<String>,
-    #[serde(default)]
+    #[cfg_attr(test, serde(default))]
     pub pending_continuation: Option<PendingContinuation>,
     /// Set only when the launcher sends a prompt by itself (crash wake-ups, help shortcuts).
-    #[serde(default)]
+    #[cfg_attr(test, serde(default))]
     pub wake: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(Clone, Debug, Serialize))]
+#[cfg_attr(test, serde(rename_all = "camelCase"))]
 pub struct AssistantTurnResponse {
     pub reply: String,
     pub traces: Vec<ToolTraceItem>,
@@ -139,9 +139,9 @@ pub struct AssistantTurnResponse {
     pub continuation: Option<PendingContinuation>,
     pub model: String,
     pub provider: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
     pub error: Option<crate::errors::AppError>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, serde(skip_serializing_if = "Vec::is_empty"))]
     pub consumed_approval_ids: Vec<String>,
 }
 
@@ -153,7 +153,7 @@ pub(crate) struct RawToolCall {
     pub(crate) args_error: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct ProviderTurn {
     pub(crate) text: String,
     pub(crate) tool_calls: Vec<RawToolCall>,
@@ -863,8 +863,7 @@ fn validate_chat_history(messages: &[ChatMessage]) -> Result<Vec<Value>, String>
     Ok(converted)
 }
 
-/// The limits a continuation must meet. The same check covers a continuation sent back by the
-/// renderer and one this process is about to hand out, so every approval card can be answered.
+/// Bound a private pause before issuing a handle and again on resume.
 fn within_continuation_limits(
     round: usize,
     provider_messages: &[Value],
@@ -999,14 +998,23 @@ async fn execute_call(
     }
 }
 
-pub async fn run_turn(
+#[cfg(test)]
+pub async fn run_turn(ctx: &ToolContext, request: AssistantTurnRequest) -> Result<AssistantTurnResponse, String> {
+    let snapshot = super::profiles::default_snapshot(&ctx.state)?;
+    let mut turn = super::session::Conversation::new(snapshot);
+    run_in_session(ctx, request, &mut turn, approval::issued()).await
+}
+
+pub(super) async fn run_in_session(
     ctx: &ToolContext,
     request: AssistantTurnRequest,
+    session: &mut super::session::Conversation,
+    registry: &approval::ApprovalRegistry,
 ) -> Result<AssistantTurnResponse, String> {
-    let mut deadline = Instant::now() + TURN_TIMEOUT;
-    let mut calls_used = 0usize;
+    let mut deadline = session.deadline;
+    let mut calls_used = session.calls;
     let config = ctx.state.snapshot()?.config;
-    let snapshot = super::profiles::default_snapshot(&ctx.state)?;
+    let snapshot = session.snapshot.clone();
     let provider = snapshot.profile.route.style();
     let model = snapshot.profile.model.trim().to_owned();
     if model.is_empty() {
@@ -1023,7 +1031,8 @@ pub async fn run_turn(
         return Err(ASSISTANT_API_KEY_REQUIRED.to_owned());
     }
 
-    let permission = PermissionTier::parse(&config.assistant_permission);
+    let permission = session.permission.min(PermissionTier::parse(&config.assistant_permission));
+    session.permission = permission;
     let client = build_http_client(&ctx.state.data_dir, &config)?;
 
     let mut traces = Vec::new();
@@ -1069,7 +1078,7 @@ pub async fn run_turn(
         let mut calls = Vec::with_capacity(continuation.pending_calls.len());
         let mut any_issued = false;
         for call in continuation.pending_calls {
-            let binding = approval::issued().consume_with_retries(&call.id, &call.name, &call.arguments);
+            let binding = registry.consume_with_retries(&call.id, &call.name, &call.arguments);
             if let Some((binding, _)) = &binding {
                 any_issued = true;
                 consumed_approval_ids.push(call.id.clone());
@@ -1096,7 +1105,10 @@ pub async fn run_turn(
         for (call, issued, retries) in calls {
             let tier = tool_tier(&call.name);
             // Re-read permission per call so a downgrade takes effect before the next action.
-            let live = live_permission(ctx);
+            if session.signal.stopped() {return Err("assistant.invalidSession".into());}
+            snapshot.check(&ctx.state)?;
+            session.permission = session.permission.min(live_permission(ctx));
+            let live = session.permission;
             let is_approved = approved.contains(&call.id) && !denied.contains(&call.id);
             let refusal = if !issued {
                 Some(("expired", APPROVAL_EXPIRED))
@@ -1148,7 +1160,11 @@ pub async fn run_turn(
             round += 1;
         }
     } else {
-        provider_messages = validate_chat_history(&request.messages)?;
+        provider_messages = session.history.clone();
+        provider_messages.extend(validate_chat_history(&request.messages)?);
+        if provider_messages.len() > MAX_HISTORY_MESSAGES * 3 || !session.fits(&provider_messages, 0) {
+            return Err("assistant.sessionLimit".into());
+        }
         round = 0;
     }
 
@@ -1169,10 +1185,12 @@ pub async fn run_turn(
             &provider_messages,
             if summary_only { &[] } else { &specs },
         );
-        let response = before_deadline(deadline, request).await.and_then(|result| result);
+        let response = session.signal.until_cancelled(before_deadline(deadline, request)).await?
+            .and_then(|result| result);
         snapshot.check(&ctx.state)?;
         trim_excess_calls(provider, &mut provider_messages, &excess);
         excess.clear();
+        session.calls = calls_used;
         let turn = match response {
             Ok(turn) => turn,
             Err(error) if ran_tool || answered_approvals => {
@@ -1205,6 +1223,11 @@ pub async fn run_turn(
             continue;
         }
         if summary_only || turn.tool_calls.is_empty() || round >= MAX_TOOL_ROUNDS {
+            if turn.tool_calls.is_empty() {
+                provider_messages.push(turn.assistant_message);
+                if !session.fits(&provider_messages, 0) {return Err("assistant.sessionLimit".into());}
+                session.history = provider_messages;
+            }
             return Ok(AssistantTurnResponse {
                 reply: turn.text,
                 traces,
@@ -1218,14 +1241,21 @@ pub async fn run_turn(
         }
 
         provider_messages.push(turn.assistant_message);
+        if !session.fits(&provider_messages, MAX_MESSAGE_BYTES * 2) { return Err("assistant.sessionLimit".into()); }
         let mut completed_results = Vec::new();
         let mut pending_calls = Vec::new();
 
         let budget = output_budget(turn.tool_calls.len());
-        let catalog = tools::catalog();
+        let catalog = &specs;
         for (index, call) in turn.tool_calls.into_iter().enumerate() {
             let spec = catalog.iter().find(|item| item.name == call.name);
-            let tier = spec.map(|item| item.tier).unwrap_or(ToolTier::ReadOnly);
+            let tier = spec.map(|item| item.tier).unwrap_or_else(||tool_tier(&call.name));
+            if spec.is_none() && tier == ToolTier::Controlled {
+                refuse_call(&mut traces, &mut completed_results, call.id, call.name, call.arguments, tier,
+                    "blocked", if wake {WAKE_BLOCKED} else {READ_ONLY_BLOCKED});
+                calls_used += 1;
+                continue;
+            }
             let limit = if index >= MAX_RESPONSE_CALLS {
                 Some(RESPONSE_CALL_LIMIT)
             } else if calls_used >= MAX_TURN_CALLS {
@@ -1271,7 +1301,10 @@ pub async fn run_turn(
             }
 
             // Re-read permission per call so a downgrade during an earlier call stops the next one.
-            let live = live_permission(ctx);
+            if session.signal.stopped() {return Err("assistant.invalidSession".into());}
+            snapshot.check(&ctx.state)?;
+            session.permission = session.permission.min(live_permission(ctx));
+            let live = session.permission;
             if tier == ToolTier::Controlled {
                 if wake {
                     refuse_call(
@@ -1344,6 +1377,7 @@ pub async fn run_turn(
             None
         };
         if let Some(described) = described {
+            session.calls = calls_used - pending_calls.len();
             let binding = TurnBinding {
                 wake,
                 unapproved_writes,
@@ -1356,7 +1390,7 @@ pub async fn run_turn(
             for (call, (details, unresolved, retries)) in pending_calls.iter_mut().zip(described) {
                 call.details = details;
                 call.unresolved = unresolved;
-                approval::issued().issue_with_retries(&call.id, &call.name, &call.arguments, binding, retries);
+                registry.issue_with_retries(&call.id, &call.name, &call.arguments, binding, retries);
             }
             return Ok(AssistantTurnResponse {
                 reply: turn.text,
@@ -1403,7 +1437,7 @@ mod connection_tests;
 
 #[cfg(test)]
 #[path = "run_turn_tests.rs"]
-mod run_turn_tests;
+pub(super) mod run_turn_tests;
 
 #[cfg(test)]
 #[path = "live_provider_tests.rs"]

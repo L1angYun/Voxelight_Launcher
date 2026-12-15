@@ -2,6 +2,9 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type K
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
+import {
+  assistantChat, assistantWake, cancelAssistantSession, openAssistantSession, resumeAssistantTurn, retryAssistantAnswer,
+} from "../../lib/assistantCommands";
 import { composing } from "../../lib/composition";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import { Badge } from "../../components/ui/Badge";
@@ -17,10 +20,10 @@ import { ICON } from "../../design/icons";
 import type {
   ApprovalDetailField,
   AssistantStatus,
-  AssistantTurnRequest,
+  AssistantAnswerRetry,
+  AssistantTurnResume,
   AssistantTurnResponse,
   ChatMessage,
-  PendingContinuation,
   PendingToolCall,
   ToolTraceItem,
 } from "../../lib/assistantTypes";
@@ -34,6 +37,10 @@ interface TranscriptEntry extends ChatMessage {
   /** The model stopped at its length limit; what it wrote is shown with this note. */
   cutOff?: LauncherError;
 }
+
+type TranscriptItem = TranscriptEntry | { id: string; role: "boundary" };
+type Retryable = { kind: "prompt" | "wake"; prompt: string } | { kind: "retry"; request: AssistantAnswerRetry };
+type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
 
 const CONTEXT_PAGES = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"] as const;
 type ContextPage = (typeof CONTEXT_PAGES)[number];
@@ -124,13 +131,13 @@ export function AssistantDialog({
   const { managed, status: contextStatus, refreshStatus } = useLumen();
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
   const status = managed ? contextStatus : localStatus;
-  const [entries, setEntries] = useState<TranscriptEntry[]>([]);
+  const [entries, setEntries] = useState<TranscriptItem[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LauncherError | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<PendingToolCall[]>([]);
   const [allowedIds, setAllowedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [continuation, setContinuation] = useState<PendingContinuation | null>(null);
+  const [approvalHandle, setApprovalHandle] = useState<string | null>(null);
   const [wakeReason, setWakeReason] = useState<string | null>(null);
   const [atLatest, setAtLatest] = useState(true);
   const [approvalSnapshot, setApprovalSnapshot] = useState<PendingToolCall[] | null>(null);
@@ -138,13 +145,13 @@ export function AssistantDialog({
   const { page, instanceName } = useDialogContext(open, t("shell:topbar.currentInstance"));
   const approvalTimer = useRef<number | undefined>(undefined);
   const prevPendingRef = useRef<PendingToolCall[]>([]);
-  const entriesRef = useRef<TranscriptEntry[]>(entries);
+  const entriesRef = useRef<TranscriptItem[]>(entries);
   entriesRef.current = entries;
   const atLatestRef = useRef(true);
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const handledWakeId = useRef<number>(0);
-  const lastRequestRef = useRef<AssistantTurnRequest | null>(null);
+  const lastRequestRef = useRef<Retryable | null>(null);
   // A change Lumen made that the rest of the launcher has not read yet. Its retry
   // reads again; it never repeats the request that made the change.
   const refreshNeededRef = useRef(false);
@@ -156,70 +163,79 @@ export function AssistantDialog({
   const lockedHintId = useId();
   const prevBusyRef = useRef(false);
   const prevPendingCountRef = useRef(0);
-  // The service the conversation belongs to. Another provider or address never
-  // receives what was said to this one, nor a late answer from it.
-  const service = status ? `${status.provider} ${status.effectiveBaseUrl}` : undefined;
+  // Backend revisions change with the destination, model, key or effort.
+  // A rename alone keeps the same session.
+  const service = status ? `${status.profileId}:${status.revision}` : undefined;
   const serviceRef = useRef(service);
-  const sessionRef = useRef(0);
-  const [newSession, setNewSession] = useState(false);
+  const generationRef = useRef(0);
+  const sessionIdRef = useRef<string | null>(null);
+
+  const invalidateSession = useCallback(() => {
+    generationRef.current += 1;
+    inFlightRef.current = false;
+    const previous = sessionIdRef.current;
+    sessionIdRef.current = null;
+    if (previous) void cancelAssistantSession(previous).catch(() => {});
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
+    return () => {
+      mountedRef.current = false;
+      invalidateSession();
+    };
+  }, [invalidateSession]);
 
-  const startSession = useCallback(() => {
+  const startSession = useCallback((clear = false) => {
     if (approvalTimer.current !== undefined) {
       window.clearTimeout(approvalTimer.current);
       approvalTimer.current = undefined;
     }
-    sessionRef.current += 1;
-    inFlightRef.current = false;
-    entriesRef.current = [];
+    invalidateSession();
+    const history = entriesRef.current;
+    if (clear) entriesRef.current = [];
+    else if (history.length && history.at(-1)?.role !== "boundary") {
+      entriesRef.current = [...history, { id: `boundary-${generationRef.current}`, role: "boundary" }];
+    }
     prevPendingRef.current = [];
     lastRequestRef.current = null;
     setBusy(false);
-    setEntries([]);
+    setEntries(entriesRef.current);
     setPendingApprovals([]);
     setAllowedIds(new Set());
-    setContinuation(null);
+    setApprovalHandle(null);
     setError(null);
     setWakeReason(null);
     setApprovalSnapshot(null);
     setApprovalClosing(false);
-    setNewSession(false);
-  }, []);
+  }, [invalidateSession]);
 
-  // Declared before the effect that sends automatic prompts, so a prompt that
-  // arrives together with a new service starts in the new session.
+  // Run before automatic prompts. Keep prior messages only for display.
   useEffect(() => {
-    if (!service) return;
     const previous = serviceRef.current;
     serviceRef.current = service;
-    if (!previous || previous === service) return;
-    const hadConversation = entriesRef.current.length > 0;
-    startSession();
-    setNewSession(hadConversation);
-  }, [service, startSession]);
+    if (!open || (previous && previous !== service)) startSession();
+  }, [open, service, startSession]);
 
   // Standalone usage (e.g. unit tests outside LumenProvider) fetches status directly.
   const loadLocalStatus = useCallback(async () => {
+    const generation = generationRef.current;
     try {
       const next = await command<AssistantStatus>("get_assistant_status");
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || generation !== generationRef.current) return;
       if (next) setLocalStatus(next);
       if (statusFailedRef.current) setError(null);
       statusFailedRef.current = false;
     } catch (cause) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || generation !== generationRef.current) return;
       statusFailedRef.current = true;
       setError(normalizeError(cause));
     }
   }, []);
 
   useEffect(() => {
-    if (!open) setWakeReason(null);
-    else if (managed) void refreshStatus();
+    if (!open) return;
+    if (managed) void refreshStatus();
     else void loadLocalStatus();
   }, [open, managed, refreshStatus, loadLocalStatus]);
 
@@ -336,7 +352,7 @@ export function AssistantDialog({
     if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
       refreshNeededRef.current = true;
     }
-    if (session !== sessionRef.current) {
+    if (session !== generationRef.current) {
       // The answer belongs to a closed conversation; what its tools changed is real.
       await refreshChanges();
       return;
@@ -359,43 +375,75 @@ export function AssistantDialog({
     }
     setPendingApprovals(response.pendingApprovals);
     setAllowedIds(new Set());
-    setContinuation(response.error ? null : response.continuation);
+    setApprovalHandle(response.pendingApprovals.length ? response.handle : null);
     // After a failed reply the tools are done: only the answer is asked for again.
-    lastRequestRef.current = response.error && response.continuation
-      ? { messages: [], approvedCallIds: [], deniedCallIds: [], pendingContinuation: response.continuation }
+    lastRequestRef.current = response.error && response.handle
+      ? { kind: "retry", request: { sessionId: response.sessionId, handle: response.handle } }
       : null;
     const unread = await refreshChanges();
-    if (!mountedRef.current || session !== sessionRef.current) return;
+    if (!mountedRef.current || session !== generationRef.current) return;
     if (failure && !cutOff) setError(failure);
     else if (unread) setError(unread);
   }, [refreshChanges]);
 
-  const runTurn = useCallback(async (request: AssistantTurnRequest) => {
-    if (inFlightRef.current) return;
-    const session = sessionRef.current;
+  const runTurn = useCallback(async (action: TurnAction) => {
+    if (inFlightRef.current || !status?.ready) return;
+    const generation = generationRef.current;
     inFlightRef.current = true;
+    lastRequestRef.current = null;
     setError(null);
-    setNewSession(false);
     setBusy(true);
     try {
-      const response = await command<AssistantTurnResponse>("assistant_chat", { request });
-      await applyResponse(response, session);
-    } catch (cause) {
-      if (mountedRef.current && session === sessionRef.current) {
-        lastRequestRef.current = request;
-        setError(normalizeError(cause));
+      let response: AssistantTurnResponse;
+      if (action.kind === "wake") {
+        response = await assistantWake(action.prompt);
+      } else if (action.kind === "resume") {
+        // Consume the handle locally even if the command fails in transit.
+        setApprovalHandle(null);
+        setPendingApprovals([]);
+        setAllowedIds(new Set());
+        response = await resumeAssistantTurn(action.request);
+      } else if (action.kind === "retry") {
+        response = await retryAssistantAnswer(action.request);
+      } else {
+        const sessionId = sessionIdRef.current
+          ?? await openAssistantSession({ id: status.profileId, revision: status.revision });
+        if (!mountedRef.current || generation !== generationRef.current) {
+          void cancelAssistantSession(sessionId).catch(() => {});
+          return;
+        }
+        sessionIdRef.current = sessionId;
+        response = await assistantChat({ sessionId, prompt: action.prompt });
       }
+      await applyResponse(response, generation);
+    } catch (cause) {
+      if (!mountedRef.current || generation !== generationRef.current) return;
+      const failure = normalizeError(cause);
+      // Only known pre-tool failures can repeat a prompt. A lost IPC reply
+      // could hide a completed action, and a spent handle is never reusable.
+      const beforeTools = [
+        "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply",
+      ].includes(failure.code);
+      if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
+        startSession();
+        if (managed) void refreshStatus();
+        else void loadLocalStatus();
+      } else {
+        lastRequestRef.current = action;
+      }
+      setError(failure);
     } finally {
-      if (session === sessionRef.current) {
+      if (generation === generationRef.current) {
         inFlightRef.current = false;
         if (mountedRef.current) setBusy(false);
       }
     }
-  }, [applyResponse]);
+  }, [applyResponse, status, startSession, managed, refreshStatus, loadLocalStatus]);
 
   const sendPrompt = useCallback(async (rawPrompt: string, options: { wake?: boolean } = {}) => {
     const content = rawPrompt.trim();
     if (!content || inFlightRef.current) return;
+    if (lastRequestRef.current?.kind === "retry") startSession();
     const currentEntries = entriesRef.current;
     const nextUser: TranscriptEntry = {
       id: `user-${Date.now()}-${currentEntries.length}`,
@@ -409,12 +457,8 @@ export function AssistantDialog({
     if (!options.wake) setInput("");
     atLatestRef.current = true;
     setAtLatest(true);
-    const messages: ChatMessage[] = nextEntries
-      .filter((item) => item.content.trim().length > 0)
-      .map(({ role, content: text }) => ({ role, content: text }));
-    const request: AssistantTurnRequest = options.wake ? { messages, wake: true } : { messages };
-    await runTurn(request);
-  }, [runTurn]);
+    await runTurn({ kind: options.wake ? "wake" : "prompt", prompt: content });
+  }, [runTurn, startSession]);
 
   useEffect(() => {
     if (!open || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
@@ -434,19 +478,19 @@ export function AssistantDialog({
   }, [open, wakeRequest, status?.ready, busy, pendingApprovals.length, onConsumeWake, sendPrompt]);
 
   async function resolveApprovals(approvedIds: readonly string[]) {
-    if (!continuation || inFlightRef.current) return;
+    const sessionId = sessionIdRef.current;
+    if (!sessionId || !approvalHandle || inFlightRef.current) return;
     const ids = pendingApprovals.map((item) => item.id);
     const approved = new Set(approvedIds);
-    const messages: ChatMessage[] = entriesRef.current
-      .filter((item) => item.content.trim().length > 0)
-      .map(({ role, content: text }) => ({ role, content: text }));
-    const request: AssistantTurnRequest = {
-      messages,
-      approvedCallIds: ids.filter((id) => approved.has(id)),
-      deniedCallIds: ids.filter((id) => !approved.has(id)),
-      pendingContinuation: continuation,
-    };
-    await runTurn(request);
+    await runTurn({
+      kind: "resume",
+      request: {
+        sessionId,
+        handle: approvalHandle,
+        approved: ids.filter((id) => approved.has(id)),
+        denied: ids.filter((id) => !approved.has(id)),
+      },
+    });
   }
 
   async function retryLastRequest() {
@@ -456,18 +500,18 @@ export function AssistantDialog({
       await runTurn(request);
       return;
     }
-    const session = sessionRef.current;
+    const session = generationRef.current;
     inFlightRef.current = true;
     setBusy(true);
     try {
       if (refreshNeededRef.current) {
         const unread = await refreshChanges();
-        if (mountedRef.current && session === sessionRef.current) setError(unread);
+        if (mountedRef.current && session === generationRef.current) setError(unread);
       } else if (!managed) {
         await loadLocalStatus();
       }
     } finally {
-      if (session === sessionRef.current) {
+      if (session === generationRef.current) {
         inFlightRef.current = false;
         if (mountedRef.current) setBusy(false);
       }
@@ -624,7 +668,6 @@ export function AssistantDialog({
             {entries.length === 0 ? (
               <div className="vx-assistant-empty">
                 <LumenStar />
-                {newSession ? <p role="status">{t("shell:assistant.newSession")}</p> : null}
                 {status ? (
                   <p>
                     {status.ready
@@ -656,7 +699,9 @@ export function AssistantDialog({
                 ) : null}
               </div>
             ) : (
-              entries.map((entry) => (
+              entries.map((entry) => entry.role === "boundary" ? (
+                <p key={entry.id} role="status">{t("shell:assistant.newSession")}</p>
+              ) : (
                 <article
                   key={entry.id}
                   className={`vx-assistant-message vx-assistant-message--${entry.role}`}
@@ -715,7 +760,7 @@ export function AssistantDialog({
               <Notice
                 tone="danger"
                 className="vx-assistant-error"
-                actions={(
+                actions={(lastRequestRef.current || refreshNeededRef.current || statusFailedRef.current) && (
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => void retryLastRequest()}>
                     {t("common:actions.retry")}
                   </Button>
@@ -904,7 +949,7 @@ export function AssistantDialog({
               size="sm"
               icon={<Trash2 size={ICON.sm} />}
               disabled={busy || locked || (entries.length === 0 && pendingApprovals.length === 0)}
-              onClick={startSession}
+              onClick={() => startSession(true)}
             >
               {t("shell:assistant.clear")}
             </Button>

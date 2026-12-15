@@ -82,7 +82,7 @@ fn fixture(live: &Live, permission: &str) -> (StagingDirectory, ToolContext) {
     // Returned first so it is dropped last, after the state that still uses its files.
     (
         root,
-        ToolContext { state, games, servers: Arc::new(ServerRegistry::default()), app: None, mcp_port: None, mcp_session: None },
+        ToolContext { state, games, servers: Arc::new(ServerRegistry::default()), app: None, mcp_port: None, mcp_session: None, turn: None },
     )
 }
 

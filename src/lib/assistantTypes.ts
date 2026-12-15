@@ -176,30 +176,30 @@ export interface PendingToolCall {
   reason: ApprovalReason;
 }
 
-export interface PendingContinuation {
-  provider: string;
-  providerMessages: unknown[];
-  completedResults: unknown[];
-  pendingCalls: PendingToolCall[];
-  round: number;
-  wake?: boolean;
-  unapprovedWrites?: number;
+export interface AssistantTurnRequest {
+  sessionId: string;
+  prompt: string;
 }
 
-export interface AssistantTurnRequest {
-  messages: ChatMessage[];
-  approvedCallIds?: string[];
-  deniedCallIds?: string[];
-  pendingContinuation?: PendingContinuation;
-  /** Set only for a prompt the launcher sends by itself; the backend keeps that turn read-only. */
-  wake?: boolean;
+export interface AssistantAnswerRetry {
+  sessionId: string;
+  handle: string;
+}
+
+export interface AssistantTurnResume extends AssistantAnswerRetry {
+  approved: string[];
+  denied: string[];
 }
 
 export interface AssistantTurnResponse {
   reply: string;
   traces: ToolTraceItem[];
   pendingApprovals: PendingToolCall[];
-  continuation: PendingContinuation | null;
+  sessionId: string;
+  turnId: string;
+  profileLabel: string;
+  /** A single-use approval or answer-recovery handle. Never store it on disk. */
+  handle: string | null;
   model: string;
   provider: string;
   /** Tools ran, then the service failed: the results are real, only the reply is missing. */
