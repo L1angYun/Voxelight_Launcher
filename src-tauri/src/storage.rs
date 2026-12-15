@@ -758,6 +758,12 @@ impl LauncherState {
         )
     }
 
+    /// As at startup when the proxy settings could not build a client.
+    #[cfg(test)]
+    pub(crate) fn fail_client(&mut self, error: &str) {
+        self.client = Err(error.to_owned());
+    }
+
     pub(crate) fn client(&self) -> Result<&reqwest::Client, String> {
         self.client.as_ref().map_err(Clone::clone)
     }

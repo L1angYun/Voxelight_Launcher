@@ -815,21 +815,25 @@ async fn manifest_with_resolver(
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Result<Value, String> {
-    match fetch_bytes_candidates_resolved(
-        state.client()?,
-        MANIFEST_URL,
-        16 * 1024 * 1024,
-        source,
-        resolver,
-        None,
-        |bytes| {
-            let value = parse_json(bytes)?;
-            validate_manifest(&value)?;
-            Ok(value)
-        },
-    )
-    .await
-    {
+    // Without a usable client (an unreadable proxy credential) the cache still answers.
+    let fetched = match state.client() {
+        Ok(client) => fetch_bytes_candidates_resolved(
+            client,
+            MANIFEST_URL,
+            16 * 1024 * 1024,
+            source,
+            resolver,
+            None,
+            |bytes| {
+                let value = parse_json(bytes)?;
+                validate_manifest(&value)?;
+                Ok(value)
+            },
+        )
+        .await,
+        Err(error) => Err(error),
+    };
+    match fetched {
         Ok((bytes, value, candidate)) => {
             cache_manifest(state, &bytes, candidate.mirror).await;
             Ok(value)
@@ -2029,7 +2033,7 @@ pub(crate) async fn ensure_download_with_source_and_control(
 ) -> Result<bool, String> {
     let policy = control.map_or(DownloadPolicy::Uncapped, DownloadPolicy::Foreground);
     ensure_download_with_policy(
-        state.client()?, state.mirror_client().map(Some), file, source, policy, &identity_url,
+        state.client(), state.mirror_client().map(Some), file, source, policy, &identity_url,
         Some(&state.data_dir), false, part_store_for(state, file).as_ref(),
     ).await
 }
@@ -2046,7 +2050,7 @@ pub(crate) async fn ensure_loader_download(
 ) -> Result<bool, String> {
     let policy = control.map_or(DownloadPolicy::Uncapped, DownloadPolicy::Foreground);
     ensure_download_with_policy(
-        state.client()?, state.mirror_client().map(Some), file, source, policy, &identity_url,
+        state.client(), state.mirror_client().map(Some), file, source, policy, &identity_url,
         Some(&state.data_dir), true, part_store_for(state, file).as_ref(),
     ).await
 }
@@ -2060,7 +2064,7 @@ async fn ensure_download_with_source_and_control_resolved(
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Result<bool, String> {
     let policy = control.map_or(DownloadPolicy::Uncapped, DownloadPolicy::Foreground);
-    ensure_download_with_policy(client, mirror, file, source, policy, resolver, None, false, None).await
+    ensure_download_with_policy(Ok(client), mirror, file, source, policy, resolver, None, false, None).await
 }
 
 pub(crate) async fn ensure_preview_download(
@@ -2070,11 +2074,13 @@ pub(crate) async fn ensure_preview_download(
 ) -> Result<bool, String> {
     // As before, default skin bytes are fetched from their verified official
     // client URL, even when official metadata came from an enabled mirror.
-    ensure_download_with_policy(client, Ok(None), file, "official", DownloadPolicy::Preview(control), &identity_url, None, false, None).await
+    ensure_download_with_policy(Ok(client), Ok(None), file, "official", DownloadPolicy::Preview(control), &identity_url, None, false, None).await
 }
 
+/// `client` is only needed when the file is not already in place, so an
+/// unusable proxy setting never stops a fully cached launch.
 async fn ensure_download_with_policy(
-    client: &reqwest::Client,
+    client: Result<&reqwest::Client, String>,
     mirror: Result<Option<&reqwest::Client>, String>,
     file: &Download,
     source: &str,
@@ -2106,6 +2112,7 @@ async fn ensure_download_with_policy(
             file.path.display()
         ));
     }
+    let client = client?;
     let candidates = download_url_candidates(&file.url, source)?;
     if candidates.iter().any(|candidate| candidate.mirror) && !valid_sha1(&file.sha1) {
         return Err("镜像文件必须具有固定且有效的预期 SHA-1".into());
@@ -2246,7 +2253,7 @@ async fn ensure_json_download_with_source_and_control(
     validate: impl Fn(&Value) -> Result<(), String>,
 ) -> Result<(Value, bool), String> {
     ensure_json_download_with_source_and_control_resolved(
-        client,
+        Ok(client),
         file,
         source,
         control,
@@ -2256,8 +2263,9 @@ async fn ensure_json_download_with_source_and_control(
     .await
 }
 
+/// Like ensure_download_with_policy, `client` is only needed on a cache miss.
 async fn ensure_json_download_with_source_and_control_resolved(
-    client: &reqwest::Client,
+    client: Result<&reqwest::Client, String>,
     file: &Download,
     source: &str,
     control: Option<&crate::downloads::DownloadControl>,
@@ -2296,6 +2304,7 @@ async fn ensure_json_download_with_source_and_control_resolved(
             file.path.display()
         ));
     }
+    let client = client?;
     if let Some(control) = control {
         control.checkpoint().await?;
     }
@@ -3247,7 +3256,7 @@ async fn install_with_effective_source_resolved(
             Some(&format!("assets/indexes/{asset_id}.json")),
         )?;
         let (assets, _) = ensure_json_download_with_source_and_control_resolved(
-            state.client()?,
+            state.client(),
             &index,
             source,
             Some(&state.control),
@@ -3307,7 +3316,7 @@ async fn install_with_effective_source_resolved(
         let completed_bytes = &completed_bytes;
         async move {
             let was_downloaded = ensure_download_with_policy(
-                state.client()?,
+                state.client(),
                 state.mirror_client().map(Some),
                 &file,
                 source,
@@ -4889,7 +4898,7 @@ async fn append_version_launch_arguments(
         let download = download_from(file, root, Some(&format!("assets/log_configs/{file_id}")))?;
         let source = logging_source.ok_or("日志配置缺少下载源")?;
         ensure_download_with_policy(
-            state.client()?,
+            state.client(),
             state.mirror_client().map(Some),
             &download,
             source,
@@ -5706,7 +5715,7 @@ mod tests {
             let task = control.begin("install", "fixture", "Fixture").unwrap();
             let resolve = |url: &str| TestServer::resolve(&address, url);
             let fetch = ensure_json_download_with_source_and_control_resolved(
-                &client, &fixture, "official", Some(&control), &resolve, |_| Ok(()),
+                Ok(&client), &fixture, "official", Some(&control), &resolve, |_| Ok(()),
             );
             tokio::pin!(fetch);
             let cancel = async {
@@ -7639,6 +7648,62 @@ mod tests {
             fs::write(&public, b"edited").unwrap();
             prepare("source-test").await.unwrap();
             assert_eq!(fs::read(&public).unwrap(), b"edited");
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_fully_cached_install_is_verified_without_a_usable_network_client() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = source_test_directory("offline-client");
+            let mut state = source_test_state(&directory);
+            // A saved proxy credential could not be read at startup.
+            state.fail_client("proxy.connection");
+            let config = state.snapshot().unwrap().config;
+            let root = PathBuf::from(&config.game_directory);
+            let sha1 = |bytes: &[u8]| format!("{:x}", Sha1::digest(bytes));
+            let (client, library, asset) = (b"client".as_slice(), b"library".as_slice(), b"asset".as_slice());
+            let index = serde_json::to_vec(&json!({
+                "objects": {"fixture.txt": {"hash": sha1(asset), "size": asset.len()}}
+            })).unwrap();
+            let profile = serde_json::to_vec(&json!({
+                "id": "source-test", "mainClass": "net.minecraft.client.main.Main",
+                "libraries": [{"name": "org.example:demo:1", "downloads": {"artifact": {
+                    "path": "org/example/demo/1/demo-1.jar",
+                    "url": "https://libraries.minecraft.net/org/example/demo/1/demo-1.jar",
+                    "sha1": sha1(library), "size": library.len(),
+                }}}],
+                "assetIndex": {"id": "fixture", "sha1": sha1(&index), "size": index.len(),
+                    "url": "https://piston-meta.mojang.com/v1/packages/fixture/fixture.json"},
+                "downloads": {"client": {"sha1": sha1(client), "size": client.len(),
+                    "url": "https://piston-data.mojang.com/v1/objects/fixture/client.jar"}},
+            })).unwrap();
+            let asset_path = root.join(format!("assets/objects/{}/{}", &sha1(asset)[..2], sha1(asset)));
+            for (path, bytes) in [
+                (root.join("versions/source-test/source-test.json"), profile.as_slice()),
+                (root.join("versions/source-test/source-test.jar"), client),
+                (root.join("libraries/org/example/demo/1/demo-1.jar"), library),
+                (root.join("assets/indexes/fixture.json"), index.as_slice()),
+                (asset_path.clone(), asset),
+            ] {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, bytes).unwrap();
+            }
+            cache_manifest(&state, &manifest_fixture(vec![json!({
+                "id": "source-test", "url": "https://piston-meta.mojang.com/v1/packages/source-test.json",
+                "sha1": sha1(&profile),
+            })]), false).await;
+            let install = || install_with_effective_source_resolved(
+                &state, None, "source-test", &config, "official", &|url| panic!("unexpected request for {url}"),
+            );
+            let (installed, _) = install().await.unwrap();
+            assert_eq!((installed.downloaded, installed.reused), (0, 3));
+            // The version list also falls back to its cache.
+            assert!(manifest_with_resolver(&state, "official", &identity_url).await.is_ok());
+            // A file that has to be fetched still reports why the client is missing.
+            fs::remove_file(&asset_path).unwrap();
+            assert_eq!(install().await.unwrap_err(), "proxy.connection");
             drop(state);
             fs::remove_dir_all(directory).unwrap();
         });
@@ -10250,7 +10315,7 @@ mod tests {
             let client = crate::storage::test_client();
             let address = server.address.clone();
             let resolve = move |url: &str| TestServer::resolve(&address, url);
-            ensure_download_with_policy(&client, Ok(Some(&client)), &self.file, source, policy, &resolve, None, false, Some(&self.store)).await
+            ensure_download_with_policy(Ok(&client), Ok(Some(&client)), &self.file, source, policy, &resolve, None, false, Some(&self.store)).await
         }
         fn parts(&self) -> Vec<String> {
             let mut names: Vec<_> = fs::read_dir(self.store.root())
@@ -10550,7 +10615,7 @@ mod tests {
 
     async fn run_routed(fixture: &U0266, resolve: &(dyn Fn(&str) -> String + Sync), source: &str) -> Result<bool, String> {
         let client = crate::storage::test_client();
-        ensure_download_with_policy(&client, Ok(Some(&client)), &fixture.file, source, DownloadPolicy::Uncapped, resolve, None, false, Some(&fixture.store)).await
+        ensure_download_with_policy(Ok(&client), Ok(Some(&client)), &fixture.file, source, DownloadPolicy::Uncapped, resolve, None, false, Some(&fixture.store)).await
     }
 
     #[test]
