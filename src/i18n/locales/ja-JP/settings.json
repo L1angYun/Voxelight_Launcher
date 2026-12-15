@@ -371,15 +371,15 @@
     "description": "ご自身の AI API キーで Lumen を設定するか、ローカルホスト限定の MCP サーバーとしてランチャーツールを公開します。設定するまで Lumen は他の画面には一切表示されません。",
     "providerTitle": "Lumen AI プロバイダーとキー",
     "providerDescription": "Lumen に話しかけたとき、またはオプションのクラッシュ時自動起動が発生したときにのみ、設定したエンドポイントへ直接リクエストを送信します。",
-    "provider": "プロバイダー",
+    "provider": "API 形式",
     "providers": {
       "openai": "OpenAI 互換",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic 互換"
     },
     "model": "モデル",
-    "modelPlaceholder": "例：gpt-4o-mini",
-    "baseUrl": "API ベース URL（任意）",
-    "baseUrlHint": "空欄でプロバイダー既定の HTTPS エンドポイントを使用します。リモート接続は HTTPS を使用し、Ollama や LM Studio などのローカルサーバーでは http://127.0.0.1 または http://localhost を使用できます。",
+    "modelPlaceholder": "一覧から選ぶか、名前を入力",
+    "baseUrl": "API アドレス",
+    "baseUrlHint": "サービスを選ぶと自動で入力され、通常は変更不要です。リモートのアドレスには HTTPS が必要です。このPC上のサービス（Ollama、LM Studio など）は http://127.0.0.1 または http://localhost を使えます。",
     "apiKey": "Lumen API キー",
     "apiKeyPlaceholder": "ご自身の API キーを入力（ローカルループバック接続時は任意）",
     "apiKeyHint": "現在の Windows ユーザー向けに Windows DPAPI で暗号化保存され、プリセットにはエクスポートされません。",
@@ -412,7 +412,44 @@
     "mcpStart": "MCP サーバーを起動",
     "mcpStop": "MCP サーバーを停止",
     "mcpCopyConfig": "MCP 設定 JSON をコピー",
-    "mcpRotateToken": "トークンを更新"
+    "mcpRotateToken": "トークンを更新",
+    "vendor": "サービス",
+    "vendors": {
+      "deepseek": "DeepSeek",
+      "dashscope": "Qwen（Alibaba Cloud Model Studio）",
+      "moonshot": "Kimi（Moonshot AI）",
+      "zhipu": "Zhipu GLM",
+      "volcengine": "Doubao（Volcengine Ark）",
+      "siliconflow": "SiliconFlow",
+      "openai": "OpenAI",
+      "anthropic": "Anthropic (Claude)",
+      "gemini": "Google Gemini",
+      "openrouter": "OpenRouter",
+      "ollama": "Ollama",
+      "lmstudio": "LM Studio",
+      "custom": "カスタム"
+    },
+    "vendorLocal": "このPC上（{{host}}）",
+    "vendorCustom": "API 形式とアドレスを自分で入力",
+    "modelExample": "例：{{model}}",
+    "modelList": "モデル一覧を表示",
+    "models": {
+      "needKey": "キーを保存すると、このサービスのモデル一覧を取得します。",
+      "loading": "モデル一覧を取得しています…",
+      "ready": "このサービスのモデルは {{count}} 件です。入力欄右の矢印で一覧を開けます。",
+      "empty": "サービスのモデル一覧が空でした。モデル名を入力してください。",
+      "failed": "モデル一覧を取得できませんでした：{{reason}} モデル名を直接入力することもできます。",
+      "refresh": "更新",
+      "retry": "再試行"
+    },
+    "test": {
+      "button": "接続をテスト",
+      "running": "テスト中…",
+      "hint": "ごく小さなリクエストを1回送り、アドレス、キー、モデルを確認します。",
+      "ok": "接続できました",
+      "okDetail": "{{model}} はツールを使えます。応答時間 {{ms}} ms。",
+      "notListed": "このモデルはサービスの一覧にありませんが、リクエストは成功しました。"
+    }
   },
   "errors": {
     "proxy": {

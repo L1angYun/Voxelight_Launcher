@@ -374,15 +374,15 @@
     "description": "Configura Lumen con tu propia clave de API de IA o expón las herramientas del iniciador mediante un servidor MCP solo en localhost. Mientras no se configure, Lumen permanece completamente oculto en el resto de la app.",
     "providerTitle": "Proveedor de IA y clave de Lumen",
     "providerDescription": "Las solicitudes se envían directamente al punto de conexión configurado cuando hablas con Lumen o cuando Lumen se abre proactivamente ante fallos.",
-    "provider": "Proveedor",
+    "provider": "Formato de API",
     "providers": {
       "openai": "Compatible con OpenAI",
-      "anthropic": "Anthropic"
+      "anthropic": "Compatible con Anthropic"
     },
     "model": "Modelo",
-    "modelPlaceholder": "p. ej. gpt-4o-mini",
-    "baseUrl": "URL base de la API (opcional)",
-    "baseUrlHint": "Déjalo vacío para usar el punto de conexión HTTPS predeterminado del proveedor. Usa HTTPS para servidores remotos, o http://127.0.0.1 / http://localhost para servidores locales como Ollama o LM Studio.",
+    "modelPlaceholder": "Elige de la lista o escribe un nombre",
+    "baseUrl": "Dirección de la API",
+    "baseUrlHint": "Se rellena al elegir un servicio; normalmente no hay que cambiarla. Las direcciones remotas deben usar HTTPS; los servicios de este equipo (como Ollama o LM Studio) pueden usar http://127.0.0.1 o http://localhost.",
     "apiKey": "Clave de API de Lumen",
     "apiKeyPlaceholder": "Introduce tu propia clave de API (opcional para servidores locales en loopback)",
     "apiKeyHint": "Cifrada con Windows DPAPI para tu usuario de Windows y nunca incluida al exportar preajustes.",
@@ -415,7 +415,44 @@
     "mcpStart": "Iniciar servidor MCP",
     "mcpStop": "Detener servidor MCP",
     "mcpCopyConfig": "Copiar JSON de config. MCP",
-    "mcpRotateToken": "Rotar token"
+    "mcpRotateToken": "Rotar token",
+    "vendor": "Servicio",
+    "vendors": {
+      "deepseek": "DeepSeek",
+      "dashscope": "Qwen (Alibaba Cloud Model Studio)",
+      "moonshot": "Kimi (Moonshot AI)",
+      "zhipu": "Zhipu GLM",
+      "volcengine": "Doubao (Volcengine Ark)",
+      "siliconflow": "SiliconFlow",
+      "openai": "OpenAI",
+      "anthropic": "Anthropic (Claude)",
+      "gemini": "Google Gemini",
+      "openrouter": "OpenRouter",
+      "ollama": "Ollama",
+      "lmstudio": "LM Studio",
+      "custom": "Personalizado"
+    },
+    "vendorLocal": "En este equipo ({{host}})",
+    "vendorCustom": "Indica tú el formato y la dirección",
+    "modelExample": "p. ej. {{model}}",
+    "modelList": "Mostrar la lista de modelos",
+    "models": {
+      "needKey": "Al guardar la clave se obtiene la lista de modelos del servicio.",
+      "loading": "Obteniendo la lista de modelos…",
+      "ready": "El servicio ofrece {{count}} modelos; abre la lista con la flecha del campo.",
+      "empty": "El servicio devolvió una lista vacía; escribe el nombre del modelo.",
+      "failed": "No se obtuvo la lista: {{reason}} También puedes escribir el nombre del modelo.",
+      "refresh": "Actualizar",
+      "retry": "Reintentar"
+    },
+    "test": {
+      "button": "Probar conexión",
+      "running": "Probando…",
+      "hint": "Envía una petición mínima para comprobar la dirección, la clave y el modelo.",
+      "ok": "Conexión correcta",
+      "okDetail": "{{model}} puede usar herramientas; respondió en {{ms}} ms.",
+      "notListed": "El modelo no figura en la lista del servicio, pero la petición funcionó."
+    }
   },
   "errors": {
     "proxy": {

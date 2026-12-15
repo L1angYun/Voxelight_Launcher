@@ -439,6 +439,8 @@ pub fn run() {
             assistant::get_assistant_status,
             assistant::confirm_assistant_api_key,
             assistant::set_assistant_api_key,
+            assistant::list_assistant_models,
+            assistant::test_assistant_connection,
             assistant::assistant_chat,
             assistant::start_mcp_server,
             assistant::stop_mcp_server,

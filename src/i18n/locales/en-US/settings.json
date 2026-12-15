@@ -374,15 +374,15 @@
     "description": "Configure Lumen with your own AI API key, or expose launcher tools over a localhost-only MCP server. Until configured, Lumen stays completely hidden everywhere else.",
     "providerTitle": "Lumen AI provider and key",
     "providerDescription": "Requests are sent directly to your configured endpoint when you chat with Lumen or when optional proactive crash wake-up triggers.",
-    "provider": "Provider",
+    "provider": "API format",
     "providers": {
       "openai": "OpenAI-compatible",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic-compatible"
     },
     "model": "Model",
-    "modelPlaceholder": "e.g. gpt-4o-mini",
-    "baseUrl": "API base URL (optional)",
-    "baseUrlHint": "Leave empty for the provider's default HTTPS endpoint. Use HTTPS for remote endpoints, or http://127.0.0.1 / http://localhost for local servers such as Ollama or LM Studio.",
+    "modelPlaceholder": "Pick from the list or type a name",
+    "baseUrl": "API address",
+    "baseUrlHint": "Filled in when you choose a service; usually there is nothing to change. Remote addresses must use HTTPS; services on this computer (such as Ollama or LM Studio) may use http://127.0.0.1 or http://localhost.",
     "apiKey": "Lumen API key",
     "apiKeyPlaceholder": "Enter your own API key (optional for local loopback endpoints)",
     "apiKeyHint": "Encrypted with Windows DPAPI for your Windows user and never exported in presets.",
@@ -415,7 +415,44 @@
     "mcpStart": "Start MCP server",
     "mcpStop": "Stop MCP server",
     "mcpCopyConfig": "Copy MCP config JSON",
-    "mcpRotateToken": "Rotate token"
+    "mcpRotateToken": "Rotate token",
+    "vendor": "Service",
+    "vendors": {
+      "deepseek": "DeepSeek",
+      "dashscope": "Qwen (Alibaba Cloud Model Studio)",
+      "moonshot": "Kimi (Moonshot AI)",
+      "zhipu": "Zhipu GLM",
+      "volcengine": "Doubao (Volcengine Ark)",
+      "siliconflow": "SiliconFlow",
+      "openai": "OpenAI",
+      "anthropic": "Anthropic (Claude)",
+      "gemini": "Google Gemini",
+      "openrouter": "OpenRouter",
+      "ollama": "Ollama",
+      "lmstudio": "LM Studio",
+      "custom": "Custom"
+    },
+    "vendorLocal": "On this computer ({{host}})",
+    "vendorCustom": "Enter the API format and address yourself",
+    "modelExample": "e.g. {{model}}",
+    "modelList": "Show the model list",
+    "models": {
+      "needKey": "Once the key is saved, the service's model list is fetched.",
+      "loading": "Fetching the model list…",
+      "ready": "The service offers {{count}} models; open the list with the arrow in the field.",
+      "empty": "The service returned an empty model list; type the model name.",
+      "failed": "No model list: {{reason}} You can still type the model name.",
+      "refresh": "Refresh",
+      "retry": "Retry"
+    },
+    "test": {
+      "button": "Test connection",
+      "running": "Testing…",
+      "hint": "Sends one tiny request to check the address, key and model.",
+      "ok": "Connected",
+      "okDetail": "{{model}} can use tools; the reply took {{ms}} ms.",
+      "notListed": "The model is not in the service's list, but the request worked."
+    }
   },
   "errors": {
     "proxy": {

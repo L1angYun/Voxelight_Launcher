@@ -371,15 +371,15 @@
     "description": "使用你自己的 AI API Key 設定 Lumen，或透過僅限本機的 MCP 服務開放啟動器工具。在完成設定之前，Lumen 不會出現在啟動器的任何其他位置。",
     "providerTitle": "Lumen 供應商與金鑰",
     "providerDescription": "僅在你主動與 Lumen 對話，或開啟崩潰自動喚醒並觸發異常結束時，直接向你設定的端點網址傳送請求。",
-    "provider": "供應商",
+    "provider": "介面格式",
     "providers": {
       "openai": "OpenAI 相容介面",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic 相容介面"
     },
     "model": "模型名稱",
-    "modelPlaceholder": "例如 gpt-4o-mini",
-    "baseUrl": "API 基礎網址（選填）",
-    "baseUrlHint": "留空以使用供應商預設 HTTPS 網址。遠端介面必須使用 HTTPS；本機服務（如 Ollama 或 LM Studio）允許 http://127.0.0.1 或 http://localhost。",
+    "modelPlaceholder": "從清單選擇，或直接填寫",
+    "baseUrl": "API 網址",
+    "baseUrlHint": "選擇服務商後會自動填寫，一般不必修改。遠端網址必須使用 HTTPS；本機服務（如 Ollama、LM Studio）可使用 http://127.0.0.1 或 http://localhost。",
     "apiKey": "Lumen API Key",
     "apiKeyPlaceholder": "填寫你自己的 API Key（本機回送介面可留空）",
     "apiKeyHint": "透過 Windows DPAPI 按目前 Windows 使用者加密儲存，匯出設定組時不會包含。",
@@ -412,7 +412,44 @@
     "mcpStart": "啟動 MCP 服務",
     "mcpStop": "停止 MCP 服務",
     "mcpCopyConfig": "複製 MCP 設定 JSON",
-    "mcpRotateToken": "輪替權杖"
+    "mcpRotateToken": "輪替權杖",
+    "vendor": "服務商",
+    "vendors": {
+      "deepseek": "DeepSeek",
+      "dashscope": "通義千問（阿里雲百煉）",
+      "moonshot": "Kimi（月之暗面）",
+      "zhipu": "智譜 GLM",
+      "volcengine": "豆包（火山方舟）",
+      "siliconflow": "矽基流動",
+      "openai": "OpenAI",
+      "anthropic": "Anthropic (Claude)",
+      "gemini": "Google Gemini",
+      "openrouter": "OpenRouter",
+      "ollama": "Ollama",
+      "lmstudio": "LM Studio",
+      "custom": "自訂"
+    },
+    "vendorLocal": "本機服務（{{host}}）",
+    "vendorCustom": "自行填寫介面格式與網址",
+    "modelExample": "例如 {{model}}",
+    "modelList": "顯示模型清單",
+    "models": {
+      "needKey": "儲存金鑰後，會自動取得這個服務商的模型清單。",
+      "loading": "正在取得模型清單…",
+      "ready": "服務商提供了 {{count}} 個模型，點輸入框右側的箭頭查看。",
+      "empty": "服務商回傳的模型清單是空的，請直接填寫模型名稱。",
+      "failed": "沒有取得模型清單：{{reason}} 也可以直接填寫模型名稱。",
+      "refresh": "重新整理",
+      "retry": "重試"
+    },
+    "test": {
+      "button": "測試連線",
+      "running": "正在測試…",
+      "hint": "傳送一個很小的請求，檢查網址、金鑰和模型能否使用。",
+      "ok": "連線正常",
+      "okDetail": "{{model}} 可以呼叫工具，用時 {{ms}} ms。",
+      "notListed": "這個模型不在服務商的清單裡，但請求成功了。"
+    }
   },
   "errors": {
     "proxy": {

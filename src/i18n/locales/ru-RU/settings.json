@@ -380,15 +380,15 @@
     "description": "Настройте Lumen с вашим собственным ключом API ИИ или откройте инструменты лаунчера через локальный MCP-сервер на localhost. До настройки Lumen полностью скрыт во всём интерфейсе.",
     "providerTitle": "ИИ-провайдер и ключ Lumen",
     "providerDescription": "Запросы отправляются напрямую на указанный вами адрес, когда вы общаетесь с Lumen или когда срабатывает необязательный автоматический запуск Lumen при вылете игры.",
-    "provider": "Провайдер",
+    "provider": "Формат API",
     "providers": {
       "openai": "Совместимый с OpenAI",
-      "anthropic": "Anthropic"
+      "anthropic": "Совместимый с Anthropic"
     },
     "model": "Модель",
-    "modelPlaceholder": "например, gpt-4o-mini",
-    "baseUrl": "Базовый URL API (необязательно)",
-    "baseUrlHint": "Оставьте пустым для стандартного HTTPS-адреса провайдера. Используйте HTTPS для удалённых серверов или http://127.0.0.1 / http://localhost для локальных серверов вроде Ollama или LM Studio.",
+    "modelPlaceholder": "Выберите из списка или введите имя",
+    "baseUrl": "Адрес API",
+    "baseUrlHint": "Заполняется при выборе сервиса, обычно менять не нужно. Удалённые адреса должны использовать HTTPS; сервисы на этом компьютере (например, Ollama или LM Studio) могут использовать http://127.0.0.1 или http://localhost.",
     "apiKey": "Ключ API Lumen",
     "apiKeyPlaceholder": "Введите свой ключ API (необязательно для локальных loopback-адресов)",
     "apiKeyHint": "Шифруется с помощью Windows DPAPI для вашей учётной записи Windows и никогда не попадает в профили.",
@@ -421,7 +421,44 @@
     "mcpStart": "Запустить MCP",
     "mcpStop": "Остановить MCP",
     "mcpCopyConfig": "Копировать JSON MCP",
-    "mcpRotateToken": "Сменить токен"
+    "mcpRotateToken": "Сменить токен",
+    "vendor": "Сервис",
+    "vendors": {
+      "deepseek": "DeepSeek",
+      "dashscope": "Qwen (Alibaba Cloud Model Studio)",
+      "moonshot": "Kimi (Moonshot AI)",
+      "zhipu": "Zhipu GLM",
+      "volcengine": "Doubao (Volcengine Ark)",
+      "siliconflow": "SiliconFlow",
+      "openai": "OpenAI",
+      "anthropic": "Anthropic (Claude)",
+      "gemini": "Google Gemini",
+      "openrouter": "OpenRouter",
+      "ollama": "Ollama",
+      "lmstudio": "LM Studio",
+      "custom": "Другой"
+    },
+    "vendorLocal": "На этом компьютере ({{host}})",
+    "vendorCustom": "Формат и адрес вводятся вручную",
+    "modelExample": "например, {{model}}",
+    "modelList": "Показать список моделей",
+    "models": {
+      "needKey": "После сохранения ключа загрузится список моделей сервиса.",
+      "loading": "Загрузка списка моделей…",
+      "ready": "Моделей у сервиса: {{count}}. Список открывается стрелкой в поле.",
+      "empty": "Сервис вернул пустой список; введите имя модели.",
+      "failed": "Список не получен: {{reason}} Имя модели можно ввести вручную.",
+      "refresh": "Обновить",
+      "retry": "Повторить"
+    },
+    "test": {
+      "button": "Проверить подключение",
+      "running": "Проверка…",
+      "hint": "Отправляет один маленький запрос, чтобы проверить адрес, ключ и модель.",
+      "ok": "Подключение работает",
+      "okDetail": "{{model}} умеет вызывать инструменты; ответ за {{ms}} мс.",
+      "notListed": "Модели нет в списке сервиса, но запрос прошёл."
+    }
   },
   "errors": {
     "proxy": {

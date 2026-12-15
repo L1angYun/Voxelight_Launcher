@@ -219,6 +219,8 @@ description = "Allow the built-in assistant and local MCP server commands in the
 commands.allow = [
   "get_assistant_status",
   "set_assistant_api_key",
+  "list_assistant_models",
+  "test_assistant_connection",
   "confirm_assistant_api_key",
   "assistant_chat",
   "start_mcp_server",

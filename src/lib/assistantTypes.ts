@@ -34,6 +34,46 @@ export interface AssistantStatus {
   tools: ToolSummary[];
 }
 
+/** One model the provider lists for the key and address on screen. */
+export interface AssistantModelInfo {
+  id: string;
+  name: string | null;
+  ownedBy: string | null;
+}
+
+export interface AssistantModelList {
+  /** The origin the list came from. */
+  endpoint: string;
+  models: AssistantModelInfo[];
+}
+
+/** Why a request to the AI service failed, as the backend classifies it. */
+export type AssistantFailureKind =
+  | "address" | "modelMissing" | "keyMissing" | "keyUnconfirmed"
+  | "unauthorized" | "forbidden" | "balance" | "rateLimited" | "model" | "tools"
+  | "server" | "badRequest" | "timeout" | "network" | "invalidResponse";
+
+export interface AssistantFailure {
+  kind: AssistantFailureKind | string;
+  status: number | null;
+  /** The provider's own words, without the key; empty when it said nothing. */
+  message: string;
+}
+
+export interface AssistantConnectionReport {
+  ok: boolean;
+  /** The origin that was contacted; empty when the address is invalid. */
+  endpoint: string;
+  model: string;
+  answeredModel: string | null;
+  latencyMs: number | null;
+  /** Whether the model is in the provider's list; null when no list could be read. */
+  listed: boolean | null;
+  /** The model accepted a request that carries a tool definition. */
+  tools: boolean;
+  failure: AssistantFailure | null;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;

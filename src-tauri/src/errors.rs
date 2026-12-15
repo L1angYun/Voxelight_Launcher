@@ -183,6 +183,29 @@ fn megabytes(value: &str) -> u64 {
     bytes.saturating_add(1024 * 1024 - 1) / (1024 * 1024)
 }
 
+fn assistant_provider_error(detail: &str) -> AppError {
+    let detail = detail.strip_prefix(crate::assistant::ASSISTANT_PROVIDER_ERROR)
+        .unwrap_or(detail)
+        .trim_start_matches([':', '：'])
+        .trim();
+    let http = detail.strip_prefix("HTTP ").and_then(|rest| {
+        let (code, message) = rest.split_once(' ').unwrap_or((rest, ""));
+        let status = code.parse::<u16>().ok().filter(|n| (100..=599).contains(n))?;
+        Some((status, message.trim_start_matches('—').trim()))
+    });
+    let (status, message) = match http {
+        Some((status, message)) => (Some(status), message),
+        None => (None, detail),
+    };
+    let mut error = AppError::new("assistant.providerError")
+        .with_param("kind", crate::assistant::llm::classify_failure(status, message))
+        .with_detail(message);
+    if let Some(status) = status {
+        error = error.with_param("status", status);
+    }
+    error
+}
+
 pub fn expected(detail: impl Into<String>) -> AppError {
     let detail = detail.into();
     if crate::network::Error::is_code(&detail) {
@@ -517,7 +540,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     } else if detail.starts_with(crate::modpacks::PLATFORM_REFUSED) {
         "modpack.platformUnavailable"
     } else if detail.starts_with(crate::assistant::ASSISTANT_PROVIDER_ERROR) {
-        "assistant.providerError"
+        return assistant_provider_error(&detail);
     } else if detail.starts_with(RESET_CREDENTIALS_PENDING) {
         "reset.credentialsPending"
     } else if detail.starts_with(RESET_SECRETS_LOCKED) {
@@ -532,6 +555,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             crate::assistant::ASSISTANT_INVALID_BASE_URL => "assistant.invalidBaseUrl",
             crate::assistant::ASSISTANT_EMPTY_MESSAGE => "assistant.emptyMessage",
             crate::assistant::mcp::MCP_NOT_RUNNING => "assistant.mcpNotRunning",
+            // The launcher's own words, not the service's: no reason to classify.
             "助手提供商配置已变更，请重新发送消息"
             | "助手工具调用上下文已达上限，请重新发送消息" => "assistant.providerError",
             STORAGE_STATE_CHANGED => "storage.stateChanged",
@@ -1170,6 +1194,31 @@ mod tests {
         assert_eq!(error.code, "server.importProperties");
         assert_eq!(error.params["key"], "view-distance", "the page names the key");
         assert_eq!(error.detail.as_deref(), Some(detail.as_str()));
+    }
+
+    #[test]
+    fn assistant_provider_errors_expose_kind_status_and_message() {
+        let error = expected("AI 服务请求失败: HTTP 400 — Model Not Exist (request_id: 123)");
+        assert_eq!(error.code, "assistant.providerError");
+        assert_eq!(error.params["kind"], "model");
+        assert_eq!(error.params["status"], 400);
+        assert_eq!(error.detail.as_deref(), Some("Model Not Exist (request_id: 123)"));
+
+        let error = expected("AI 服务请求失败: HTTP 401 — ");
+        assert_eq!(error.params["kind"], "unauthorized");
+        assert_eq!(error.params["status"], 401);
+        assert_eq!(error.detail.as_deref(), Some(""));
+
+        let error = expected("助手提供商配置已变更，请重新发送消息");
+        assert_eq!(error.code, "assistant.providerError");
+        assert!(!error.params.contains_key("kind"));
+
+        for (message, kind) in [("request timed out", "timeout"), ("connection refused", "network")] {
+            let error = expected(format!("AI 服务请求失败: {message}"));
+            assert_eq!(error.params["kind"], kind);
+            assert!(!error.params.contains_key("status"));
+            assert_eq!(error.detail.as_deref(), Some(message));
+        }
     }
 
     #[test]

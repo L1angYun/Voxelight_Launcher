@@ -8,9 +8,9 @@ use super::{
     approval::{self, ApprovalDetail, ApprovalReason, TurnBinding},
     is_loopback_url,
     tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier},
-    validate_base_url, ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE, ASSISTANT_EMPTY_REPLY,
-    ASSISTANT_INVALID_BASE_URL, ASSISTANT_MODEL_REQUIRED, ASSISTANT_PROVIDER_ERROR,
-    ASSISTANT_REPLY_TRUNCATED,
+    validate_base_url, AssistantFailure, ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE,
+    ASSISTANT_EMPTY_REPLY, ASSISTANT_INVALID_BASE_URL, ASSISTANT_MODEL_REQUIRED,
+    ASSISTANT_PROVIDER_ERROR, ASSISTANT_REPLY_TRUNCATED,
 };
 use crate::models::Config;
 use serde::{Deserialize, Serialize};
@@ -193,7 +193,18 @@ pub fn resolve_endpoint_url(provider: &str, base: &str) -> Result<reqwest::Url, 
     reqwest::Url::parse(&full).map_err(|_| ASSISTANT_INVALID_BASE_URL.to_owned())
 }
 
-fn build_http_client(
+pub(super) fn resolve_models_url(provider: &str, base: &str) -> Result<reqwest::Url, String> {
+    let mut url = resolve_endpoint_url(provider, base)?;
+    let suffix = if provider == "anthropic" { "/messages" } else { "/chat/completions" };
+    let path = url.path().strip_suffix(suffix).ok_or(ASSISTANT_INVALID_BASE_URL)?;
+    url.set_path(&format!("{path}/models"));
+    if provider == "anthropic" {
+        url.set_query(Some("limit=1000"));
+    }
+    Ok(url)
+}
+
+pub(super) fn build_http_client(
     data_dir: &std::path::Path,
     config: &Config,
 ) -> Result<reqwest::Client, String> {
@@ -208,18 +219,87 @@ fn build_http_client(
         .map_err(|_| ASSISTANT_PROVIDER_ERROR.to_owned())
 }
 
-fn sanitize_error(text: &str, api_key: Option<&str>) -> String {
+pub(super) fn sanitize_error(text: &str, api_key: Option<&str>) -> String {
     let mut cleaned = crate::processes::redact(text);
-    if let Some(key) = api_key.filter(|value| value.len() >= 6) {
+    if let Some(key) = api_key.filter(|value| !value.is_empty()) {
         cleaned = cleaned.replace(key, "[redacted]");
     }
-    let chars: Vec<char> = cleaned.chars().collect();
-    if chars.len() > 240 {
-        let head: String = chars[..240].iter().collect();
-        format!("{head}…")
-    } else {
-        cleaned
+    if let Some((end, _)) = cleaned.char_indices().nth(240) {
+        cleaned.truncate(end);
+        cleaned.pop();
+        cleaned.push('…');
     }
+    cleaned
+}
+
+pub(crate) fn classify_failure(status: Option<u16>, message: &str) -> &'static str {
+    let text = message.to_ascii_lowercase();
+    let has = |terms: &[&str]| terms.iter().any(|term| text.contains(term));
+    if has(&[
+        "insufficient balance", "insufficient_balance", "insufficient funds",
+        "quota", "credit", "余额", "欠费", "额度不足",
+    ]) {
+        return "balance";
+    }
+    let Some(status) = status else {
+        return if has(&["api key", "密钥"]) {
+            "unauthorized"
+        } else if has(&["timed out", "timeout", "超时"]) {
+            "timeout"
+        } else if text.is_empty() || has(&[
+            "dns", "connect", "reset", "tls", "certificate", "proxy", "network",
+            "request", "response body", "builder error", "网络", "连接", "代理",
+        ]) {
+            "network"
+        } else {
+            "invalidResponse"
+        };
+    };
+    if status == 400
+        && has(&["tool", "function calling", "function_call", "function-calling", "工具", "函数调用"])
+        && has(&[
+            "not support", "n't support", "unsupported", "no support", "not allowed",
+            "not available", "not enabled", "unavailable", "不支持",
+        ])
+    {
+        return "tools";
+    }
+    if matches!(status, 400 | 404 | 422)
+        && (has(&[
+            "model_not_found", "model not found", "does not exist", "model not exist",
+            "supported api model names", "invalid model", "invalid_model", "unknown model",
+            "no endpoints found", "not a valid model", "model:", "模型",
+        ]) || (text.contains("model") && has(&["not found", "not available", "unsupported", "not supported"])))
+    {
+        return "model";
+    }
+    if (200..300).contains(&status) && (text.trim_start().starts_with('<') || has(&["invalid json", "not json"])) {
+        return "address";
+    }
+    // Specific statuses take priority over their class.
+    [
+        (401..=401, "unauthorized"),
+        (402..=402, "balance"),
+        (403..=403, "forbidden"),
+        (404..=405, "address"),
+        (429..=429, "rateLimited"),
+        (300..=399, "address"),
+        (400..=499, "badRequest"),
+        (500..=599, "server"),
+    ]
+        .into_iter()
+        .find_map(|(range, kind)| range.contains(&status).then_some(kind))
+        .unwrap_or("invalidResponse")
+}
+
+fn provider_message(raw: &str, api_key: Option<&str>) -> String {
+    let body = serde_json::from_str::<Value>(raw).ok();
+    let message = body.as_ref().and_then(|value| {
+        ["/error/message", "/message", "/error", "/detail"]
+            .iter()
+            .find_map(|path| value.pointer(path)?.as_str().filter(|text| !text.trim().is_empty()))
+    });
+    sanitize_error(message.unwrap_or(raw).trim(), api_key)
 }
 
 pub(crate) fn build_openai_payload(
@@ -608,7 +688,7 @@ fn summarize_output(text: &str) -> String {
 /// `bearer_auth` marks its header sensitive; this does the same for `x-api-key`.
 fn sensitive_key_header(key: &str) -> Result<reqwest::header::HeaderValue, String> {
     let mut value = reqwest::header::HeaderValue::from_str(key)
-        .map_err(|_| format!("{ASSISTANT_PROVIDER_ERROR}: API Key 格式无效"))?;
+        .map_err(|_| "API Key 格式无效".to_owned())?;
     value.set_sensitive(true);
     Ok(value)
 }
@@ -617,14 +697,111 @@ async fn before_deadline<T>(
     deadline: Instant,
     future: impl std::future::Future<Output = T>,
 ) -> Result<T, String> {
+    let timed_out = || format!("{ASSISTANT_PROVIDER_ERROR}: request timed out");
     if Instant::now() >= deadline {
-        return Err(ASSISTANT_PROVIDER_ERROR.into());
+        return Err(timed_out());
     }
     let result = tokio::time::timeout_at(deadline.into(), future).await;
     if Instant::now() >= deadline {
-        return Err(ASSISTANT_PROVIDER_ERROR.into());
+        return Err(timed_out());
     }
-    result.map_err(|_| ASSISTANT_PROVIDER_ERROR.to_owned())
+    result.map_err(|_| timed_out())
+}
+
+pub(super) fn chat_request(
+    client: &reqwest::Client,
+    provider: &str,
+    url: &reqwest::Url,
+    model: &str,
+    provider_messages: &[Value],
+    specs: &[ToolSpec],
+) -> reqwest::RequestBuilder {
+    let payload = if provider == "anthropic" {
+        build_anthropic_payload(model, provider_messages, specs)
+    } else {
+        build_openai_payload(model, provider_messages, specs)
+    };
+
+    client.post(url.clone()).json(&payload)
+}
+
+fn transport_failure(error: reqwest::Error, api_key: Option<&str>) -> AssistantFailure {
+    let message = if error.is_timeout() {
+        "request timed out".to_owned()
+    } else {
+        sanitize_error(&error.without_url().to_string(), api_key)
+    };
+    AssistantFailure::provider(None, message)
+}
+
+async fn read_provider_body(
+    mut response: reqwest::Response,
+    api_key: Option<&str>,
+) -> Result<Vec<u8>, AssistantFailure> {
+    let status = response.status().as_u16();
+    let too_large = || AssistantFailure::provider(Some(status), "response exceeds 4 MiB limit".into());
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_RESPONSE_BYTES as u64)
+    {
+        return Err(too_large());
+    }
+    let mut raw_bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| transport_failure(error, api_key))?
+    {
+        if raw_bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err(too_large());
+        }
+        raw_bytes.extend_from_slice(&chunk);
+    }
+    Ok(raw_bytes)
+}
+
+pub(super) async fn send_json(
+    mut request: reqwest::RequestBuilder,
+    provider: &str,
+    api_key: Option<&str>,
+) -> Result<(u16, Value), AssistantFailure> {
+    if provider == "anthropic" {
+        request = request.header("anthropic-version", ANTHROPIC_VERSION);
+        if let Some(key) = api_key {
+            let header = sensitive_key_header(key).map_err(|message| AssistantFailure::provider(None, message))?;
+            request = request.header("x-api-key", header);
+        }
+    } else if let Some(key) = api_key {
+        request = request.bearer_auth(key);
+    }
+    let response = request.send().await.map_err(|error| transport_failure(error, api_key))?;
+    let status = response.status();
+    let bytes = read_provider_body(response, api_key).await?;
+    if !status.is_success() {
+        let message = provider_message(&String::from_utf8_lossy(&bytes), api_key);
+        return Err(AssistantFailure::provider(Some(status.as_u16()), message));
+    }
+    let body = serde_json::from_slice(&bytes)
+        .map_err(|_| AssistantFailure::provider(Some(status.as_u16()), "invalid JSON".into()))?;
+    Ok((status.as_u16(), body))
+}
+
+pub(super) fn parse_chat_response(provider: &str, body: &Value) -> Result<ProviderTurn, String> {
+    if provider == "anthropic" {
+        parse_anthropic_response(body)
+    } else {
+        parse_openai_response(body)
+    }
+}
+
+// A successful reply can echo a key in text or in a call kept for a later turn.
+fn mask_chat_key(value: &mut Value, key: &str) {
+    match value {
+        Value::String(text) if text.contains(key) => *text = text.replace(key, "[redacted]"),
+        Value::Array(items) => items.iter_mut().for_each(|item| mask_chat_key(item, key)),
+        Value::Object(fields) => fields.values_mut().for_each(|item| mask_chat_key(item, key)),
+        _ => {}
+    }
 }
 
 async fn send_provider_request(
@@ -636,64 +813,16 @@ async fn send_provider_request(
     provider_messages: &[Value],
     specs: &[ToolSpec],
 ) -> Result<ProviderTurn, String> {
-    let payload = if provider == "anthropic" {
-        build_anthropic_payload(model, provider_messages, specs)
-    } else {
-        build_openai_payload(model, provider_messages, specs)
-    };
-
-    let mut request = client.post(url.clone()).json(&payload);
-    if provider == "anthropic" {
-        request = request.header("anthropic-version", ANTHROPIC_VERSION);
-        if let Some(key) = api_key.filter(|k| !k.is_empty()) {
-            request = request.header("x-api-key", sensitive_key_header(key)?);
-        }
-    } else if let Some(key) = api_key.filter(|k| !k.is_empty()) {
-        request = request.bearer_auth(key);
-    }
-
-    let mut response = request
-        .send()
+    let request = chat_request(client, provider, url, model, provider_messages, specs);
+    let (status, mut parsed) = send_json(request, provider, api_key)
         .await
-        .map_err(|error| format!("{ASSISTANT_PROVIDER_ERROR}: {}", sanitize_error(&error.to_string(), api_key)))?;
-    let status = response.status();
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_RESPONSE_BYTES as u64)
-    {
-        return Err(format!("{ASSISTANT_PROVIDER_ERROR}: response exceeds 4 MiB limit"));
+        .map_err(|failure| failure.chat_error())?;
+    if let Some(key) = api_key {
+        mask_chat_key(&mut parsed, key);
     }
-    let mut raw_bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| format!("{ASSISTANT_PROVIDER_ERROR}: {}", sanitize_error(&error.to_string(), api_key)))?
-    {
-        if raw_bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-            return Err(format!("{ASSISTANT_PROVIDER_ERROR}: response exceeds 4 MiB limit"));
-        }
-        raw_bytes.extend_from_slice(&chunk);
-    }
-    let raw_body = String::from_utf8_lossy(&raw_bytes).into_owned();
-
-    if !status.is_success() {
-        let preview = sanitize_error(&raw_body, api_key);
-        return Err(format!(
-            "{ASSISTANT_PROVIDER_ERROR}: HTTP {} — {preview}",
-            status.as_u16()
-        ));
-    }
-
-    let parsed: Value = serde_json::from_str(&raw_body)
-        .map_err(|error| format!("{ASSISTANT_PROVIDER_ERROR}: invalid JSON ({error})"))?;
-    let turn = if provider == "anthropic" {
-        parse_anthropic_response(&parsed)
-    } else {
-        parse_openai_response(&parsed)
-    }
-    .map_err(|detail| match detail.as_str() {
+    let turn = parse_chat_response(provider, &parsed).map_err(|detail| match detail.as_str() {
         ASSISTANT_REPLY_TRUNCATED => detail,
-        _ => format!("{ASSISTANT_PROVIDER_ERROR}: {detail}"),
+        _ => AssistantFailure::provider(Some(status), sanitize_error(&detail, api_key)).chat_error(),
     })?;
     // A summary retry has no tools, even if the model asks to call one again.
     if turn.text.trim().is_empty() && (turn.tool_calls.is_empty() || specs.is_empty()) {
@@ -1268,6 +1397,10 @@ pub async fn run_turn(
         round += 1;
     }
 }
+
+#[cfg(test)]
+#[path = "connection_tests.rs"]
+mod connection_tests;
 
 #[cfg(test)]
 #[path = "run_turn_tests.rs"]

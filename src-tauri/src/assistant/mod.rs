@@ -1,6 +1,7 @@
 //! Built-in BYO-API assistant and opt-in localhost-only MCP server.
 
 pub(crate) mod approval;
+mod connection;
 pub(crate) mod llm;
 pub(crate) mod mcp;
 pub(crate) mod tools;
@@ -47,6 +48,42 @@ pub struct AssistantStatus {
     pub ready: bool,
     pub mcp: McpStatus,
     pub tools: Vec<tools::ToolSummary>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantModelList {
+    pub endpoint: String,
+    pub models: Vec<AssistantModelInfo>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantModelInfo {
+    pub id: String,
+    pub name: Option<String>,
+    pub owned_by: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantConnectionReport {
+    pub ok: bool,
+    pub endpoint: String,
+    pub model: String,
+    pub answered_model: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub listed: Option<bool>,
+    pub tools: bool,
+    pub failure: Option<AssistantFailure>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantFailure {
+    pub kind: String,
+    pub status: Option<u16>,
+    pub message: String,
 }
 
 pub(crate) fn is_loopback_url(url: &reqwest::Url) -> bool {
@@ -143,10 +180,15 @@ pub(crate) fn save_key(
     crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &record)
 }
 
-pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
-    if !matches!(config.assistant_provider.as_str(), "openai" | "anthropic") {
+fn validate_provider(provider: &str) -> Result<(), String> {
+    if !matches!(provider, "openai" | "anthropic") {
         return Err("助手服务提供商无效".into());
     }
+    Ok(())
+}
+
+pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
+    validate_provider(&config.assistant_provider)?;
     if !matches!(
         config.assistant_permission.as_str(),
         "readOnly" | "controlled" | "fullAccess"
@@ -260,6 +302,25 @@ pub fn set_assistant_api_key(
     // The address on screen, which may not be saved yet, is the one the key is for.
     save_key(&state.data_dir, &provider, &base_url, trimmed).map_err(expected)?;
     Ok(!trimmed.is_empty())
+}
+
+#[tauri::command]
+pub async fn list_assistant_models(
+    state: State<'_, Arc<LauncherState>>,
+    provider: String,
+    base_url: String,
+) -> AppResult<AssistantModelList> {
+    connection::list_models(&state, &provider, &base_url).await
+}
+
+#[tauri::command]
+pub async fn test_assistant_connection(
+    state: State<'_, Arc<LauncherState>>,
+    provider: String,
+    base_url: String,
+    model: String,
+) -> AppResult<AssistantConnectionReport> {
+    connection::test_connection(&state, &provider, &base_url, &model).await
 }
 
 #[tauri::command]

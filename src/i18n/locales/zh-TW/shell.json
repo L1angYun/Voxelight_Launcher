@@ -615,7 +615,26 @@
       "askNetwork": "向 Lumen 詢問連線建議",
       "networkReason": "正在評估目前的 NAT 與直連可達性。",
       "networkPrompt": "我的網路偵測結果顯示為 {{natType}} / 直連受限。請結合網路偵測結果，提供適合我的 Minecraft 連線開服或直連建議。"
-    }
+    },
+    "failures": {
+      "address": "這個網址找不到 AI 介面，請檢查 API 網址。",
+      "modelMissing": "還沒有填寫模型名稱。",
+      "keyMissing": "這個網址還沒有儲存金鑰。",
+      "keyUnconfirmed": "舊版本儲存的金鑰尚未確認。",
+      "unauthorized": "金鑰被拒絕：請確認金鑰正確，且屬於這個服務商。",
+      "forbidden": "沒有權限：這個金鑰不能使用該服務，或不支援你所在的地區。",
+      "balance": "餘額不足：請到服務商那裡儲值後再試。",
+      "rateLimited": "請求太頻繁，請稍後再試。",
+      "model": "服務商不認得這個模型名稱，請從清單中選擇。",
+      "tools": "這個模型不支援工具呼叫，Lumen 需要能呼叫工具的模型。",
+      "server": "服務商那邊出錯了（{{status}}），請稍後再試。",
+      "badRequest": "請求被服務商拒絕（{{status}}）。",
+      "timeout": "連線逾時：請檢查網路或代理設定。",
+      "network": "連不上這個網址：請檢查網路、代理和網址。",
+      "invalidResponse": "看不懂服務商的回覆，這個網址可能不是{{style}}。",
+      "unknown": "請求失敗。"
+    },
+    "failureSaid": "服務商的原話：{{message}}"
   },
   "storage": {
     "fallbackTitle": "目前使用備用資料檔",

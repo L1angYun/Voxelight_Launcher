@@ -283,8 +283,18 @@ export function AssistantDialog({
     ].find((candidate) => i18n.exists(candidate));
     if (key) {
       const translated = t(key, localizedErrorParams(cause.code, cause.params, t));
-      if (cause.code === "assistant.providerError" && cause.detail) {
-        return `${translated} (${cause.detail})`;
+      if (cause.code === "assistant.providerError") {
+        // The backend names why the service refused. Only an HTTP error has the
+        // service's own words; anything else stays a plain detail.
+        const kind = typeof cause.params?.kind === "string" ? cause.params.kind : "";
+        const code = typeof cause.params?.status === "number" ? cause.params.status : null;
+        if (kind && i18n.exists(`shell:assistant.failures.${kind}`)) {
+          const reason = t(`shell:assistant.failures.${kind}`, { status: code ?? "", style: t(`settings:assistant.providers.${status?.provider ?? "openai"}`) });
+          return cause.detail && code !== null && (code < 200 || code >= 300)
+            ? `${reason} ${t("shell:assistant.failureSaid", { message: cause.detail })}`
+            : reason;
+        }
+        if (cause.detail) return `${translated} (${cause.detail})`;
       }
       return translated;
     }

@@ -562,6 +562,114 @@
   flex: 0 0 auto;
 }
 
+/* Lumen's model field: the provider's list opens from an arrow inside the
+   field's end, and any name can still be typed. */
+.vx-model-picker {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+
+.vx-model-picker input {
+  min-width: 0;
+}
+
+.vx-model-picker:has(.vx-model-picker__toggle) input {
+  padding-inline-end: calc(var(--icon-lg) + var(--space-3));
+}
+
+.vx-model-picker__toggle {
+  position: absolute;
+  inset-block: var(--space-1);
+  inset-inline-end: var(--space-1);
+  display: grid;
+  place-items: center;
+  inline-size: calc(var(--icon-lg) + var(--space-1));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.vx-model-picker__toggle:hover,
+.vx-model-picker__toggle[aria-expanded="true"] {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+
+.vx-model-picker__id {
+  font-family: var(--font-mono);
+}
+
+.vx-settings-group > .vx-assistant-model-hint,
+.vx-settings-group > .vx-assistant-test {
+  max-inline-size: 640px;
+}
+
+.vx-assistant-model-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+}
+
+/* The test sits on one line with its result: the mark, a bold verdict, then
+   the measured detail or the service's own words. */
+.vx-assistant-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding-block: var(--space-2);
+}
+
+.vx-assistant-test > .vx-button {
+  flex: none;
+}
+
+.vx-assistant-test__result {
+  display: grid;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.vx-assistant-test__line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-assistant-test__line > .vx-status-mark {
+  margin-block-start: var(--space-half);
+}
+
+.vx-assistant-test__line > span {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.vx-assistant-test__line strong {
+  color: var(--text-primary);
+  font: var(--type-label);
+}
+
+.vx-assistant-test__line small {
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
+.vx-assistant-test__said {
+  color: var(--text-tertiary);
+}
+
 /* One row at 1050: the icon stays beside a two-line sentence and the Library
    button stays on the line; only the sentence takes the available width. */
 .vx-settings-folder-line {

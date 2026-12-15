@@ -105,6 +105,9 @@ function fixture(): LauncherContextValue {
 let savedKeyEndpoint: string | null = null;
 let savedKeyUnconfirmed = false;
 let savedKeyUnreadable = false;
+/** What the service on screen lists, or why it could not. */
+let modelListResult: { endpoint: string; models: { id: string; name: string | null; ownedBy: string | null }[] } | object = { endpoint: "", models: [] };
+let connectionReport: object = {};
 
 async function render(props: Parameters<typeof SettingsPage>[0] = {}, language: "en-US" | "zh-CN" = "en-US") {
   const i18n = createLauncherI18n(language, language);
@@ -313,6 +316,11 @@ beforeEach(() => {
     guardInstall: vi.fn(),
   };
   commandMock.mockReset();
+  modelListResult = { endpoint: "https://api.deepseek.com", models: [
+    { id: "deepseek-flash", name: null, ownedBy: "deepseek" },
+    { id: "deepseek-v4-pro", name: null, ownedBy: "deepseek" },
+  ] };
+  connectionReport = {};
   commandMock.mockImplementation(async (name, args) => {
     if (name === "choose_launcher_path") {
       const picked = args?.purpose === "presetWrite" ? await mocks.save() : await mocks.open();
@@ -342,6 +350,11 @@ beforeEach(() => {
       savedKeyUnreadable = false;
       return Boolean(args?.secret);
     }
+    if (name === "list_assistant_models") {
+      if ("code" in modelListResult) throw modelListResult;
+      return modelListResult;
+    }
+    if (name === "test_assistant_connection") return connectionReport;
     if (name === "confirm_assistant_api_key") {
       savedKeyUnconfirmed = false;
       savedKeyEndpoint = "https://api.openai.com";
@@ -370,7 +383,8 @@ beforeEach(() => {
   mocks.save.mockReset();
   mocks.openUrl.mockReset();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return this.getAttribute("role") === "combobox" ? new DOMRect(24, 200, 320, 44) : new DOMRect();
+    // The model field's list opens from the whole field, not only its input.
+    return this.getAttribute("role") === "combobox" || this.classList.contains("vx-model-picker") ? new DOMRect(24, 200, 320, 44) : new DOMRect();
   });
   scrollIntoView = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
@@ -1018,7 +1032,7 @@ describe("credentials and section guards", () => {
     expect(container.textContent).not.toContain("is not sent to any other address");
 
     // The address on screen decides, before the settings are saved.
-    await fill("API base URL (optional)", "https://relay.example.invalid/v1");
+    await fill("API address", "https://relay.example.invalid/v1");
     expect(keyInput().placeholder).not.toContain("Encrypted key saved");
     expect(container.textContent).toContain("The saved key is for https://api.openai.com and is not sent to any other address.");
     await fill("Lumen API key", "fixture-relay-key");
@@ -1038,10 +1052,10 @@ describe("credentials and section guards", () => {
     const actions = () => [...container.querySelectorAll("button")].map((item) => item.textContent);
     expect(field().placeholder).not.toContain("Encrypted key saved");
     // The unsaved address on screen is not the one a confirmation uses.
-    await fill("API base URL (optional)", "https://relay.example.invalid/v1");
+    await fill("API address", "https://relay.example.invalid/v1");
     expect(container.textContent).toContain("Confirm to send it only to https://api.openai.com, or clear it.");
     expect(button("Use it for this address").disabled).toBe(true);
-    await fill("API base URL (optional)", "");
+    await fill("API address", "");
     await click("Use it for this address");
     expect(commandMock).toHaveBeenCalledWith("confirm_assistant_api_key", { expectedOrigin: "https://api.openai.com" });
     expect(field().placeholder).toContain("Encrypted key saved");
@@ -1066,6 +1080,125 @@ describe("credentials and section guards", () => {
     await click("Clear saved key");
     expect(commandMock).toHaveBeenCalledWith("set_assistant_api_key", expect.objectContaining({ secret: "" }));
     expect(container.textContent).not.toContain("was saved by an earlier version");
+  });
+
+  it("fills in a known service's API format, address and model, and asks for the format only for another one", async () => {
+    await render();
+    await click("Lumen & MCP");
+    await select("Service", "deepseek");
+    expect(inputValue("API address")).toBe("https://api.deepseek.com");
+    expect(inputValue("Model")).toBe("deepseek-flash");
+    expect(container.querySelector('[data-settings-target="assistant-api-style"]')).toBeNull();
+    await select("Service", "custom");
+    expect(container.querySelector('[data-settings-target="assistant-api-style"]')).not.toBeNull();
+    expect(inputValue("API address")).toBe("https://api.deepseek.com");
+    // Another spelling of a known address still names its service.
+    await fill("API address", "https://api.deepseek.com/v1/");
+    await select("Service", "deepseek");
+    expect(inputValue("Model")).toBe("deepseek-flash");
+    expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("DeepSeek");
+  });
+
+  it("shows the address an empty field uses instead of calling it optional", async () => {
+    mockLauncher.config.assistantBaseUrl = "";
+    await render();
+    await click("Lumen & MCP");
+    expect(inputValue("API address")).toBe("https://api.openai.com/v1");
+    expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("OpenAI");
+  });
+
+  it("asks for the key before it lists models or tests", async () => {
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "" };
+    await render();
+    await click("Lumen & MCP");
+    await wait(500);
+    expect(commandMock).not.toHaveBeenCalledWith("list_assistant_models", expect.anything());
+    expect(container.textContent).toContain("Once the key is saved, the service's model list is fetched.");
+    expect(button("Test connection").disabled).toBe(true);
+  });
+
+  it("lists the service's models when its key is saved, and a model picked there is used", async () => {
+    savedKeyEndpoint = "https://api.deepseek.com";
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "" };
+    await render();
+    await click("Lumen & MCP");
+    await wait(500);
+    await settle();
+    expect(commandMock).toHaveBeenCalledWith("list_assistant_models", { provider: "openai", baseUrl: "https://api.deepseek.com" });
+    expect(container.textContent).toContain("The service offers 2 models");
+    await click("Show the model list");
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent?.includes("deepseek-v4-pro"));
+    expect(option).toBeDefined();
+    await act(async () => option!.click());
+    expect(inputValue("Model")).toBe("deepseek-v4-pro");
+  });
+
+  it("picks a model with the keyboard, narrows the list by what is typed, and closes it on Escape", async () => {
+    savedKeyEndpoint = "https://api.deepseek.com";
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "" };
+    await render();
+    await click("Lumen & MCP");
+    await wait(500);
+    await settle();
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Model"]')!;
+    const key = (name: string) => act(async () => {
+      input.focus();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+    });
+    const shown = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .filter((item) => !item.closest('[aria-hidden="true"]')).map((item) => item.textContent);
+    await key("ArrowDown");
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    expect(shown()).toHaveLength(2);
+    await key("ArrowDown");
+    await key("Enter");
+    expect(inputValue("Model")).toBe("deepseek-v4-pro");
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    await fill("Model", "flash");
+    expect(shown()).toEqual(["deepseekdeepseek-flash"].map((text) => expect.stringContaining("deepseek-flash")));
+    await key("Escape");
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(inputValue("Model")).toBe("flash");
+  });
+
+  it("says why there is no model list and still takes a typed name", async () => {
+    savedKeyEndpoint = "https://api.deepseek.com";
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "" };
+    modelListResult = { code: "assistant.providerError", params: { kind: "unauthorized", status: 401 }, detail: "Authentication Fails" };
+    await render();
+    await click("Lumen & MCP");
+    await wait(500);
+    await settle();
+    expect(container.textContent).toContain("No model list: The key was refused.");
+    expect(container.querySelector('button[aria-label="Show the model list"]')).toBeNull();
+    await fill("Model", "typed-model");
+    expect(inputValue("Model")).toBe("typed-model");
+  });
+
+  it("tests the service on screen and says what failed in plain words", async () => {
+    savedKeyEndpoint = "https://api.deepseek.com";
+    mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "deepseek-flash" };
+    connectionReport = { ok: true, endpoint: "https://api.deepseek.com", model: "deepseek-flash", answeredModel: "deepseek-flash", latencyMs: 412, listed: true, tools: true, failure: null };
+    await render();
+    await click("Lumen & MCP");
+    await click("Test connection");
+    await settle();
+    expect(commandMock).toHaveBeenCalledWith("test_assistant_connection", { provider: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-flash" });
+    const result = () => container.querySelector('[data-settings-target="assistant-test"] [role="status"]')?.textContent ?? "";
+    expect(result()).toContain("Connected");
+    expect(result()).toContain("deepseek-flash can use tools; the reply took 412 ms.");
+
+    connectionReport = { ok: false, endpoint: "https://api.deepseek.com", model: "deepseek-flash", answeredModel: null, latencyMs: 90, listed: null, tools: false,
+      failure: { kind: "balance", status: 402, message: "Insufficient Balance" } };
+    await click("Test connection");
+    await settle();
+    expect(result()).toContain("Out of balance: top up at the service and try again.");
+    expect(result()).toContain("The service said: Insufficient Balance");
+
+    // A result belongs to the model it was made for.
+    await fill("Model", "deepseek-v4-pro");
+    expect(result()).not.toContain("Out of balance");
+    expect(result()).toContain("Sends one tiny request");
   });
 
   it("names the Client ID field in the interface language", async () => {

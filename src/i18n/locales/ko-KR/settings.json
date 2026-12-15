@@ -371,15 +371,15 @@
     "description": "본인의 AI API 키로 Lumen을 구성하거나 localhost 전용 MCP 서버를 통해 런처 도구를 노출합니다. 구성하기 전까지 Lumen은 다른 모든 곳에서 완전히 숨겨집니다.",
     "providerTitle": "Lumen AI 제공자 및 키",
     "providerDescription": "Lumen과 대화할 때나 충돌 시 자동 호출(선택 사항)이 실행될 때 설정한 엔드포인트로 직접 요청을 보냅니다.",
-    "provider": "제공자",
+    "provider": "API 형식",
     "providers": {
       "openai": "OpenAI 호환",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic 호환"
     },
     "model": "모델",
-    "modelPlaceholder": "예: gpt-4o-mini",
-    "baseUrl": "API 기본 URL(선택)",
-    "baseUrlHint": "비워 두면 제공자의 기본 HTTPS 엔드포인트를 사용합니다. 원격 엔드포인트는 HTTPS를, Ollama 또는 LM Studio 같은 로컬 서버는 http://127.0.0.1 또는 http://localhost를 사용하세요.",
+    "modelPlaceholder": "목록에서 고르거나 이름을 입력",
+    "baseUrl": "API 주소",
+    "baseUrlHint": "서비스를 고르면 자동으로 채워지며 보통 바꿀 필요가 없습니다. 원격 주소는 HTTPS를 써야 하고, 이 PC의 서비스(Ollama, LM Studio 등)는 http://127.0.0.1 또는 http://localhost를 쓸 수 있습니다.",
     "apiKey": "Lumen API 키",
     "apiKeyPlaceholder": "본인의 API 키 입력(로컬 루프백 엔드포인트에서는 선택)",
     "apiKeyHint": "현재 Windows 사용자용 Windows DPAPI로 암호화되며 프리셋 내보내기에 포함되지 않습니다.",
@@ -412,7 +412,44 @@
     "mcpStart": "MCP 서버 시작",
     "mcpStop": "MCP 서버 중지",
     "mcpCopyConfig": "MCP 설정 JSON 복사",
-    "mcpRotateToken": "토큰 교체"
+    "mcpRotateToken": "토큰 교체",
+    "vendor": "서비스",
+    "vendors": {
+      "deepseek": "DeepSeek",
+      "dashscope": "Qwen (Alibaba Cloud Model Studio)",
+      "moonshot": "Kimi (Moonshot AI)",
+      "zhipu": "Zhipu GLM",
+      "volcengine": "Doubao (Volcengine Ark)",
+      "siliconflow": "SiliconFlow",
+      "openai": "OpenAI",
+      "anthropic": "Anthropic (Claude)",
+      "gemini": "Google Gemini",
+      "openrouter": "OpenRouter",
+      "ollama": "Ollama",
+      "lmstudio": "LM Studio",
+      "custom": "사용자 지정"
+    },
+    "vendorLocal": "이 PC ({{host}})",
+    "vendorCustom": "API 형식과 주소를 직접 입력",
+    "modelExample": "예: {{model}}",
+    "modelList": "모델 목록 표시",
+    "models": {
+      "needKey": "키를 저장하면 이 서비스의 모델 목록을 가져옵니다.",
+      "loading": "모델 목록을 가져오는 중…",
+      "ready": "이 서비스의 모델은 {{count}}개입니다. 입력란 오른쪽 화살표로 목록을 엽니다.",
+      "empty": "서비스가 빈 모델 목록을 돌려주었습니다. 모델 이름을 입력하세요.",
+      "failed": "모델 목록을 가져오지 못했습니다: {{reason}} 모델 이름을 직접 입력해도 됩니다.",
+      "refresh": "새로 고침",
+      "retry": "다시 시도"
+    },
+    "test": {
+      "button": "연결 테스트",
+      "running": "테스트 중…",
+      "hint": "아주 작은 요청 하나로 주소, 키, 모델을 확인합니다.",
+      "ok": "연결됨",
+      "okDetail": "{{model}}에서 도구를 쓸 수 있습니다. 응답 시간 {{ms}} ms.",
+      "notListed": "이 모델은 서비스 목록에 없지만 요청은 성공했습니다."
+    }
   },
   "errors": {
     "proxy": {

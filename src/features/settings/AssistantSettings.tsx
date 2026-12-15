@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { useTranslation } from "react-i18next";
-import { Bot, Copy, KeyRound, Play, RefreshCw, Square } from "lucide-react";
+import { Activity, Bot, Copy, KeyRound, Play, RefreshCw, Square } from "lucide-react";
 import { command } from "../../lib/launcher";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { Badge } from "../../components/ui/Badge";
@@ -11,24 +12,54 @@ import { Segmented } from "../../components/ui/Segmented";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useLumen } from "../../app/controller/LumenProvider";
-import type { AssistantPermission, AssistantProvider, AssistantStatus, McpStatus } from "../../lib/assistantTypes";
+import { motionDuration } from "../../design/motion";
+import { useMotionTier } from "../../design/useMotionTier";
+import type {
+  AssistantConnectionReport, AssistantFailure, AssistantModelInfo, AssistantModelList, AssistantPermission, AssistantProvider,
+  AssistantStatus, McpStatus,
+} from "../../lib/assistantTypes";
+import { LauncherError } from "../../lib/errors";
 import { SettingsFieldError } from "./FieldFeedback";
 import { openAssistantLabel } from "./settingsIndex";
+import { ModelPicker } from "./ModelPicker";
+import {
+  ASSISTANT_PRESETS, CUSTOM_PRESET, DEFAULT_BASE_URL, effectiveBaseUrl, isLoopbackAddress, presetById, presetFor, presetHost,
+} from "./assistantPresets";
 import type { SettingsSectionProps } from "./types";
-
-const DEFAULT_BASE_URL: Record<AssistantProvider, string> = {
-  openai: "https://api.openai.com/v1",
-  anthropic: "https://api.anthropic.com",
-};
 
 /** The origin an API address sends the key to; null for text that is not an address yet. */
 function endpointOrigin(provider: AssistantProvider, baseUrl: string): string | null {
   try {
-    return new URL(baseUrl.trim() || DEFAULT_BASE_URL[provider] || DEFAULT_BASE_URL.openai).origin;
+    return new URL(effectiveBaseUrl(provider, baseUrl)).origin;
   } catch {
     return null;
   }
 }
+
+/** A failed list or test as the backend classified it; a refusal before any request has its own code. */
+function failureOf(cause: unknown): AssistantFailure {
+  if (cause instanceof LauncherError || (typeof cause === "object" && cause !== null && "code" in cause)) {
+    const error = cause as { code: string; params?: Record<string, unknown>; detail?: string };
+    const kind = typeof error.params?.kind === "string" ? error.params.kind
+      : error.code === "assistant.apiKeyRequired" ? "keyMissing"
+        : error.code === "assistant.apiKeyUnconfirmed" ? "keyUnconfirmed"
+          : error.code === "assistant.invalidBaseUrl" ? "address"
+            : error.code === "assistant.modelRequired" ? "modelMissing"
+              : "unknown";
+    const status = Number(error.params?.status);
+    return { kind, status: Number.isFinite(status) && status > 0 ? status : null, message: error.code === "assistant.providerError" ? error.detail ?? "" : "" };
+  }
+  return { kind: "unknown", status: null, message: "" };
+}
+
+type ModelListState =
+  | { key: string; state: "loading" }
+  | { key: string; state: "ready"; models: AssistantModelInfo[] }
+  | { key: string; state: "failed"; failure: AssistantFailure };
+
+type ConnectionTest =
+  | { key: string; state: "running" }
+  | { key: string; state: "done"; report: AssistantConnectionReport };
 
 export function AssistantSettings({
   config,
@@ -37,7 +68,8 @@ export function AssistantSettings({
   onNotice,
   onOpenAssistant,
 }: SettingsSectionProps & { onOpenAssistant?: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const { tier } = useMotionTier();
   const lumen = useLumen();
   const { dismiss } = useToast();
   const apiKeyInputId = useId();
@@ -49,6 +81,12 @@ export function AssistantSettings({
   const mountedRef = useRef(true);
   const loadGenRef = useRef(0);
   const keySave = useSharedSave<boolean>();
+  const modelHintId = useId();
+  const [customChosen, setCustomChosen] = useState(false);
+  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const [modelList, setModelList] = useState<ModelListState | null>(null);
+  const [listTick, setListTick] = useState(0);
+  const [connection, setConnection] = useState<ConnectionTest | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -101,6 +139,79 @@ export function AssistantSettings({
     url: null,
     tokenMasked: null,
   };
+
+  // The service on screen: a known one fills in the API style and address.
+  const derivedPreset = presetFor(config.assistantProvider, config.assistantBaseUrl);
+  const presetId = customChosen ? CUSTOM_PRESET : derivedPreset;
+  const preset = presetById(presetId);
+  const shownAddress = effectiveBaseUrl(config.assistantProvider, config.assistantBaseUrl);
+  const loopback = isLoopbackAddress(shownAddress);
+  const modelName = config.assistantModel.trim();
+  // A list or test result belongs to the style, address and model it was made for.
+  const listKey = `${config.assistantProvider}|${shownAddress}`;
+  const testKey = `${listKey}|${modelName}`;
+  const canList = currentOrigin !== null && (apiKeyConfigured || loopback);
+
+  function choosePreset(id: string) {
+    if (id === CUSTOM_PRESET) {
+      setCustomChosen(true);
+      return;
+    }
+    const next = presetById(id);
+    if (!next) return;
+    setCustomChosen(false);
+    setAddressDraft(null);
+    if (next.id === derivedPreset && next.provider === config.assistantProvider) return;
+    // A model name belongs to one service; the new one's list offers its own.
+    onChange({ ...config, assistantProvider: next.provider, assistantBaseUrl: next.baseUrl, assistantModel: next.exampleModel ?? "" });
+  }
+
+  useEffect(() => {
+    if (!canList) return;
+    let cancelled = false;
+    // Typing an address waits for a pause before the list is asked for.
+    const timer = window.setTimeout(() => {
+      setModelList({ key: listKey, state: "loading" });
+      command<AssistantModelList>("list_assistant_models", { provider: config.assistantProvider, baseUrl: config.assistantBaseUrl })
+        .then((list) => { if (!cancelled && mountedRef.current) setModelList({ key: listKey, state: "ready", models: list.models }); })
+        .catch((cause) => { if (!cancelled && mountedRef.current) setModelList({ key: listKey, state: "failed", failure: failureOf(cause) }); });
+    }, 450);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+    // The list depends on the address and key, not on every other setting.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canList, listKey, listTick]);
+
+  const currentList = canList && modelList?.key === listKey ? modelList : null;
+  const listedModels = currentList?.state === "ready" ? currentList.models : [];
+  const currentTest = connection?.key === testKey ? connection : null;
+  const testResultKey = currentTest?.state === "done" ? `${testKey}|${currentTest.report.ok}|${currentTest.report.failure?.kind ?? ""}` : "hint";
+
+  async function testConnection() {
+    const key = testKey;
+    setConnection({ key, state: "running" });
+    try {
+      const report = await command<AssistantConnectionReport>("test_assistant_connection", {
+        provider: config.assistantProvider,
+        baseUrl: config.assistantBaseUrl,
+        model: config.assistantModel,
+      });
+      if (mountedRef.current) setConnection({ key, state: "done", report });
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      setConnection({ key, state: "done", report: {
+        ok: false, endpoint: currentOrigin ?? "", model: modelName, answeredModel: null, latencyMs: null, listed: null, tools: false,
+        failure: failureOf(cause),
+      } });
+    }
+  }
+
+  function failureText(failure: AssistantFailure): string {
+    const known = i18n.exists(`shell:assistant.failures.${failure.kind}`);
+    return t(known ? `shell:assistant.failures.${failure.kind}` : "shell:assistant.failures.unknown", {
+      status: failure.status ?? "",
+      style: t(`settings:assistant.providers.${config.assistantProvider}`),
+    });
+  }
 
   function saveApiKey(secret: string): Promise<boolean> {
     return keySave.run(async () => {
@@ -216,6 +327,16 @@ export function AssistantSettings({
   }
 
   const baseUrlPlaceholder = DEFAULT_BASE_URL[config.assistantProvider] ?? DEFAULT_BASE_URL.openai;
+  const modelPlaceholder = preset?.exampleModel
+    ? t("settings:assistant.modelExample", { model: preset.exampleModel })
+    : t("settings:assistant.modelPlaceholder");
+  const modelHint = !canList
+    ? (currentOrigin === null ? null : t("settings:assistant.models.needKey"))
+    : currentList === null || currentList.state === "loading"
+      ? t("settings:assistant.models.loading")
+      : currentList.state === "ready"
+        ? (currentList.models.length ? t("settings:assistant.models.ready", { count: currentList.models.length }) : t("settings:assistant.models.empty"))
+        : t("settings:assistant.models.failed", { reason: failureText(currentList.failure) });
   const readOnlyCount = tools.filter((item) => item.tier === "readOnly").length;
   const controlledCount = tools.filter((item) => item.tier === "controlled").length;
   const lumenActive = ready && (!lumen.managed || lumen.configured);
@@ -262,35 +383,50 @@ export function AssistantSettings({
 
         <div className="vx-settings-fields">
           <label data-settings-target="assistant-provider">
-            {t("settings:assistant.provider")}
+            {t("settings:assistant.vendor")}
             <Select
-              aria-label={t("settings:assistant.provider")}
-              value={config.assistantProvider}
-              onChange={(value) => onChange({ ...config, assistantProvider: value as AssistantProvider })}
+              aria-label={t("settings:assistant.vendor")}
+              value={presetId}
+              onChange={choosePreset}
               options={[
-                { value: "openai", label: t("settings:assistant.providers.openai") },
-                { value: "anthropic", label: t("settings:assistant.providers.anthropic") },
+                ...ASSISTANT_PRESETS.map((item) => ({
+                  value: item.id,
+                  label: t(`settings:assistant.vendors.${item.id}`),
+                  metadata: item.local ? t("settings:assistant.vendorLocal", { host: presetHost(item) }) : presetHost(item),
+                })),
+                { value: CUSTOM_PRESET, label: t("settings:assistant.vendors.custom"), metadata: t("settings:assistant.vendorCustom") },
               ]}
             />
           </label>
-          <label data-settings-target="assistant-model">
-            {t("settings:assistant.model")}
-            <input
-              aria-label={t("settings:assistant.model")}
-              value={config.assistantModel}
-              placeholder={t("settings:assistant.modelPlaceholder")}
-              onChange={(event) => onChange({ ...config, assistantModel: event.target.value })}
-            />
-          </label>
+          {presetId === CUSTOM_PRESET ? (
+            <label data-settings-target="assistant-api-style">
+              {t("settings:assistant.provider")}
+              <Select
+                aria-label={t("settings:assistant.provider")}
+                value={config.assistantProvider}
+                onChange={(value) => onChange({ ...config, assistantProvider: value as AssistantProvider })}
+                options={[
+                  { value: "openai", label: t("settings:assistant.providers.openai") },
+                  { value: "anthropic", label: t("settings:assistant.providers.anthropic") },
+                ]}
+              />
+            </label>
+          ) : null}
         </div>
 
         <label data-settings-target="assistant-base-url">
           {t("settings:assistant.baseUrl")}
           <input
             aria-label={t("settings:assistant.baseUrl")}
-            value={config.assistantBaseUrl}
+            value={addressDraft ?? shownAddress}
             placeholder={baseUrlPlaceholder}
-            onChange={(event) => onChange({ ...config, assistantBaseUrl: event.target.value })}
+            spellCheck={false}
+            onFocus={() => setAddressDraft(shownAddress)}
+            onBlur={() => setAddressDraft(null)}
+            onChange={(event) => {
+              setAddressDraft(event.target.value);
+              onChange({ ...config, assistantBaseUrl: event.target.value });
+            }}
           />
         </label>
         <p>{t("settings:assistant.baseUrlHint")}</p>
@@ -359,6 +495,83 @@ export function AssistantSettings({
             </Button>
           </p>
         ) : null}
+
+        <div className="vx-settings-labelled" data-settings-target="assistant-model">
+          <label htmlFor={`${modelHintId}-input`}>{t("settings:assistant.model")}</label>
+          <ModelPicker
+            id={`${modelHintId}-input`}
+            value={config.assistantModel}
+            onChange={(value) => onChange({ ...config, assistantModel: value })}
+            models={listedModels}
+            label={t("settings:assistant.model")}
+            listLabel={t("settings:assistant.modelList")}
+            placeholder={modelPlaceholder}
+            describedBy={modelHint ? modelHintId : undefined}
+          />
+        </div>
+        {modelHint ? (
+          <p id={modelHintId} className="vx-assistant-model-hint" role="status">
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span key={modelHint} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                transition={{ duration: motionDuration(tier, "enter"), ease: [0.23, 1, 0.32, 1] }}>
+                {modelHint}
+              </motion.span>
+            </AnimatePresence>
+            {canList && currentList && currentList.state !== "loading" ? (
+              <Button variant="ghost" size="sm" icon={<RefreshCw size={14} />} data-settings-target="assistant-model-refresh"
+                onClick={() => setListTick((tick) => tick + 1)}>
+                {currentList.state === "failed" ? t("settings:assistant.models.retry") : t("settings:assistant.models.refresh")}
+              </Button>
+            ) : null}
+          </p>
+        ) : null}
+
+        <div className="vx-assistant-test" data-settings-target="assistant-test">
+          <Button
+            variant="secondary"
+            icon={<Activity size={14} />}
+            loading={currentTest?.state === "running"}
+            disabled={currentOrigin === null || !modelName || (!apiKeyConfigured && !loopback)}
+            onClick={() => void testConnection()}
+          >
+            {currentTest?.state === "running" ? t("settings:assistant.test.running") : t("settings:assistant.test.button")}
+          </Button>
+          <div className="vx-assistant-test__result" role="status" aria-live="polite">
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.div key={testResultKey} className="vx-assistant-test__line"
+                initial={{ opacity: 0, y: tier === "full" ? 3 : 0 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                transition={{ duration: motionDuration(tier, "enter"), ease: [0.23, 1, 0.32, 1] }}>
+                {currentTest?.state === "done" && currentTest.report.ok ? (
+                  <>
+                    <StatusMark state="ok" size="sm" />
+                    <span>
+                      <strong>{t("settings:assistant.test.ok")}</strong>
+                      <small>
+                        {t("settings:assistant.test.okDetail", {
+                          model: currentTest.report.answeredModel || currentTest.report.model,
+                          ms: currentTest.report.latencyMs ?? 0,
+                        })}
+                        {currentTest.report.listed === false ? ` ${t("settings:assistant.test.notListed")}` : ""}
+                      </small>
+                    </span>
+                  </>
+                ) : currentTest?.state === "done" ? (
+                  <>
+                    <StatusMark state="error" size="sm" />
+                    <span>
+                      <strong>{currentTest.report.failure ? failureText(currentTest.report.failure) : t("shell:assistant.failures.unknown")}</strong>
+                      {currentTest.report.failure?.message ? (
+                        <small className="vx-assistant-test__said">{t("shell:assistant.failureSaid", { message: currentTest.report.failure.message })}</small>
+                      ) : null}
+                    </span>
+                  </>
+                ) : (
+                  <small>{t("settings:assistant.test.hint")}</small>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </div>
 
         <div className="vx-settings-labelled" data-settings-target="assistant-permission">
           <span>{t("settings:assistant.permission")}</span>

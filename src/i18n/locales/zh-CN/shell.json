@@ -615,7 +615,26 @@
       "askNetwork": "向 Lumen 询问联机建议",
       "networkReason": "正在评估当前 NAT 与直连可达性。",
       "networkPrompt": "我的网络检测结果显示为 {{natType}} / 直连受限。请结合网络检测结果，给出适合我的 Minecraft 联机开服或直连建议。"
-    }
+    },
+    "failures": {
+      "address": "这个地址找不到 AI 接口，请检查 API 地址。",
+      "modelMissing": "还没有填写模型名称。",
+      "keyMissing": "这个地址还没有保存密钥。",
+      "keyUnconfirmed": "旧版本保存的密钥还没有确认。",
+      "unauthorized": "密钥被拒绝：请确认密钥正确，并且属于这个服务商。",
+      "forbidden": "没有权限：这个密钥不能使用该服务，或不支持你所在的地区。",
+      "balance": "余额不足：请到服务商那里充值后再试。",
+      "rateLimited": "请求太频繁，请稍后再试。",
+      "model": "服务商不认这个模型名称，请从列表中选择。",
+      "tools": "这个模型不支持工具调用，Lumen 需要能调用工具的模型。",
+      "server": "服务商那边出错了（{{status}}），请稍后再试。",
+      "badRequest": "请求被服务商拒绝（{{status}}）。",
+      "timeout": "连接超时：请检查网络或代理设置。",
+      "network": "连不上这个地址：请检查网络、代理和地址。",
+      "invalidResponse": "看不懂服务商的回复，这个地址可能不是{{style}}。",
+      "unknown": "请求失败。"
+    },
+    "failureSaid": "服务商的原话：{{message}}"
   },
   "storage": {
     "fallbackTitle": "当前使用备用数据档",

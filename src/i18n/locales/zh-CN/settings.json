@@ -371,15 +371,15 @@
     "description": "使用你自己的 AI API Key 配置 Lumen，或通过仅限本机的 MCP 服务开放启动器工具。在完成配置之前，Lumen 不会出现在启动器的任何其他位置。",
     "providerTitle": "Lumen 提供商与密钥",
     "providerDescription": "仅在你主动与 Lumen 对话，或开启崩溃自动唤醒并触发异常退出时，直接向你配置的接口地址发包。",
-    "provider": "提供商",
+    "provider": "接口格式",
     "providers": {
       "openai": "OpenAI 兼容接口",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic 兼容接口"
     },
     "model": "模型名称",
-    "modelPlaceholder": "例如 gpt-4o-mini",
-    "baseUrl": "API 基础地址（可选）",
-    "baseUrlHint": "留空使用提供商默认 HTTPS 地址。远程接口必须使用 HTTPS；本机服务（如 Ollama 或 LM Studio）允许 http://127.0.0.1 或 http://localhost。",
+    "modelPlaceholder": "从列表中选择，或直接填写",
+    "baseUrl": "API 地址",
+    "baseUrlHint": "选择服务商后会自动填写，一般不用改。远程地址必须使用 HTTPS；本机服务（如 Ollama、LM Studio）可以用 http://127.0.0.1 或 http://localhost。",
     "apiKey": "Lumen API Key",
     "apiKeyPlaceholder": "填写你自己的 API Key（本机回环接口可留空）",
     "apiKeyHint": "通过 Windows DPAPI 按当前 Windows 用户加密保存，导出配置预设时不会包含。",
@@ -412,7 +412,44 @@
     "mcpStart": "启动 MCP 服务",
     "mcpStop": "停止 MCP 服务",
     "mcpCopyConfig": "复制 MCP 配置 JSON",
-    "mcpRotateToken": "轮换令牌"
+    "mcpRotateToken": "轮换令牌",
+    "vendor": "服务商",
+    "vendors": {
+      "deepseek": "DeepSeek",
+      "dashscope": "通义千问（阿里云百炼）",
+      "moonshot": "Kimi（月之暗面）",
+      "zhipu": "智谱 GLM",
+      "volcengine": "豆包（火山方舟）",
+      "siliconflow": "硅基流动",
+      "openai": "OpenAI",
+      "anthropic": "Anthropic (Claude)",
+      "gemini": "Google Gemini",
+      "openrouter": "OpenRouter",
+      "ollama": "Ollama",
+      "lmstudio": "LM Studio",
+      "custom": "自定义"
+    },
+    "vendorLocal": "本机服务（{{host}}）",
+    "vendorCustom": "自己填写接口格式和地址",
+    "modelExample": "例如 {{model}}",
+    "modelList": "显示模型列表",
+    "models": {
+      "needKey": "保存密钥后，会自动获取这个服务商的模型列表。",
+      "loading": "正在获取模型列表…",
+      "ready": "服务商提供了 {{count}} 个模型，点输入框右侧的箭头查看。",
+      "empty": "服务商返回的模型列表是空的，请直接填写模型名称。",
+      "failed": "没有拿到模型列表：{{reason}} 也可以直接填写模型名称。",
+      "refresh": "刷新",
+      "retry": "重试"
+    },
+    "test": {
+      "button": "测试连接",
+      "running": "正在测试…",
+      "hint": "发一个很小的请求，检查地址、密钥和模型能不能用。",
+      "ok": "连接正常",
+      "okDetail": "{{model}} 可以调用工具，用时 {{ms}} ms。",
+      "notListed": "这个模型不在服务商的列表里，但请求成功了。"
+    }
   },
   "errors": {
     "proxy": {

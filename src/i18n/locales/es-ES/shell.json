@@ -621,7 +621,26 @@
       "askNetwork": "Pedir consejo sobre NAT a Lumen",
       "networkReason": "Revisando el NAT y la conectividad de conexión directa.",
       "networkPrompt": "Mi comprobación de red informó {{natType}} / conectividad directa restringida. Ejecuta o revisa mi comprobación de red y sugiere opciones prácticas para alojar o unirse a partidas multijugador en Minecraft."
-    }
+    },
+    "failures": {
+      "address": "No hay ninguna API de IA en esta dirección. Revisa la dirección de la API.",
+      "modelMissing": "Todavía no hay nombre de modelo.",
+      "keyMissing": "No hay ninguna clave guardada para esta dirección.",
+      "keyUnconfirmed": "La clave guardada por una versión anterior aún no está confirmada.",
+      "unauthorized": "La clave fue rechazada. Comprueba que es correcta y de este servicio.",
+      "forbidden": "Sin permiso: esta clave no puede usar el servicio o no desde tu región.",
+      "balance": "Saldo insuficiente: recarga en el servicio y vuelve a intentarlo.",
+      "rateLimited": "Demasiadas peticiones. Inténtalo de nuevo en un momento.",
+      "model": "El servicio no reconoce este nombre de modelo. Elige uno de la lista.",
+      "tools": "Este modelo no puede usar herramientas, y Lumen las necesita.",
+      "server": "El servicio tuvo un error ({{status}}). Inténtalo más tarde.",
+      "badRequest": "El servicio rechazó la petición ({{status}}).",
+      "timeout": "La conexión agotó el tiempo. Revisa la red o el proxy.",
+      "network": "No se puede llegar a esta dirección. Revisa la red, el proxy y la dirección.",
+      "invalidResponse": "No se pudo leer la respuesta; puede que esta dirección no sea {{style}}.",
+      "unknown": "La petición falló."
+    },
+    "failureSaid": "El servicio respondió: {{message}}"
   },
   "storage": {
     "fallbackTitle": "Usando un perfil de datos alternativo",

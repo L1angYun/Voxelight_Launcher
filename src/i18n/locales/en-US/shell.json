@@ -618,7 +618,26 @@
       "askNetwork": "Ask Lumen for NAT advice",
       "networkReason": "Reviewing NAT and direct-connect reachability.",
       "networkPrompt": "My network environment check reported {{natType}} / restricted direct-connect reachability. Please run or review my network check and suggest practical options for hosting or joining Minecraft multiplayer."
-    }
+    },
+    "failures": {
+      "address": "No AI API at this address. Check the API address.",
+      "modelMissing": "No model name yet.",
+      "keyMissing": "No key is saved for this address.",
+      "keyUnconfirmed": "The key saved by an earlier version is not confirmed yet.",
+      "unauthorized": "The key was refused. Check that it is right and belongs to this service.",
+      "forbidden": "Not allowed: this key cannot use the service, or not from your region.",
+      "balance": "Out of balance: top up at the service and try again.",
+      "rateLimited": "Too many requests. Try again in a moment.",
+      "model": "The service does not know this model name. Pick one from the list.",
+      "tools": "This model cannot use tools, which Lumen needs.",
+      "server": "The service had an error ({{status}}). Try again later.",
+      "badRequest": "The service refused the request ({{status}}).",
+      "timeout": "The connection timed out. Check the network or proxy settings.",
+      "network": "Cannot reach this address. Check the network, proxy and address.",
+      "invalidResponse": "The reply could not be read; this address may not be {{style}}.",
+      "unknown": "The request failed."
+    },
+    "failureSaid": "The service said: {{message}}"
   },
   "storage": {
     "fallbackTitle": "Using a fallback data profile",

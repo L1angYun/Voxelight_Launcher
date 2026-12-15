@@ -1,0 +1,502 @@
+//! On-screen settings against loopback providers.
+
+use super::run_turn_tests::{block_on, fixture, read_http_with_headers, user_turn, write_json};
+use super::*;
+use crate::assistant::connection::{list_models, test_connection};
+use crate::assistant::{save_key, ASSISTANT_SECRET_KEY};
+use std::io::Write;
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc;
+use Reply::{Json, Raw};
+
+const KEY: &str = "Lumen-fixture-Check42";
+
+#[test]
+fn models_urls_preserve_the_provider_base_path() {
+    for (provider, base, expected) in [
+        ("openai", "", "https://api.openai.com/v1/models"),
+        ("openai", "https://api.deepseek.com/v1", "https://api.deepseek.com/v1/models"),
+        ("openai", "https://api.deepseek.com/chat/completions/", "https://api.deepseek.com/models"),
+        (
+            "openai",
+            "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "https://generativelanguage.googleapis.com/v1beta/openai/models",
+        ),
+        ("openai", "http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1/models"),
+        ("openai", "https://relay.test/path/v1/chat/completions", "https://relay.test/path/v1/models"),
+        ("anthropic", "", "https://api.anthropic.com/v1/models?limit=1000"),
+        ("anthropic", "https://api.deepseek.com/anthropic", "https://api.deepseek.com/anthropic/v1/models?limit=1000"),
+        ("anthropic", "https://relay.test/v1/", "https://relay.test/v1/models?limit=1000"),
+        ("anthropic", "https://relay.test/api/v1/messages/", "https://relay.test/api/v1/models?limit=1000"),
+    ] {
+        let url = resolve_models_url(provider, &effective_base_url(provider, base)).unwrap();
+        assert_eq!(url.as_str(), expected, "{base}");
+    }
+    for invalid in ["http://remote.test", "https://relay.test/?x=1", "https://user@relay.test"] {
+        assert!(resolve_models_url("openai", invalid).is_err());
+    }
+}
+
+#[test]
+fn provider_failure_classification_covers_common_services() {
+    for (status, body, kind) in [
+        (
+            400,
+            r#"{"error":{"message":"The supported API model names are deepseek-flash, deepseek-v4-pro, but you passed deepseek-no-such-model. (request_id: …)","type":"invalid_request_error"}}"#,
+            "model",
+        ),
+        (404, r#"{"error":{"message":"Not Found (request_id: …)"}}"#, "address"),
+        (401, r#"{"error":{"message":"Incorrect API key provided"}}"#, "unauthorized"),
+        (403, r#"{"type":"error","error":{"type":"permission_error","message":"Permission denied"}}"#, "forbidden"),
+        (402, "Insufficient Balance", "balance"),
+        (429, "You exceeded your current quota, please check your plan and billing details.", "balance"),
+        (400, "Your credit balance is too low to access the Anthropic API.", "balance"),
+        (402, "This request requires more credits, or fewer max_tokens.", "balance"),
+        (429, "余额不足", "balance"),
+        (403, "账号欠费", "balance"),
+        (429, "Too many requests", "rateLimited"),
+        (404, "model_not_found", "model"),
+        (404, "The model `gpt-example` does not exist or you do not have access to it.", "model"),
+        (400, "Model Not Exist", "model"),
+        (400, "The supported API model names are a, b, but you passed my-tool-model.", "model"),
+        (400, "Tools only support valid JSON schemas.", "badRequest"),
+        (422, "Invalid model ID", "model"),
+        (404, "model: claude-unknown", "model"),
+        (404, "No endpoints found for vendor/model-name.", "model"),
+        (404, r#"{"error":"model 'llama3' not found, try pulling it first"}"#, "model"),
+        (400, "不支持此模型", "model"),
+        (400, "This model does not support tools", "tools"),
+        (400, "Function calling is not supported", "tools"),
+        (400, "Unsupported parameter: 'tool_choice'", "tools"),
+        (405, "Method not allowed", "address"),
+        (302, "", "address"),
+        (200, "<!DOCTYPE html><html>Login</html>", "address"),
+        (503, "Service Unavailable", "server"),
+        (400, "Invalid request body", "badRequest"),
+        (200, "Missing content array in Anthropic response", "invalidResponse"),
+        (200, "{}", "invalidResponse"),
+    ] {
+        assert_eq!(classify_failure(Some(status), &provider_message(body, None)), kind, "{body}");
+    }
+    for (message, kind) in [
+        ("operation timed out", "timeout"),
+        ("Timeout", "timeout"),
+        ("dns error", "network"),
+        ("Connection refused", "network"),
+        ("connection reset by peer", "network"),
+        ("TLS certificate invalid", "network"),
+        ("proxy connect failed", "network"),
+        ("API Key 格式无效", "unauthorized"),
+    ] {
+        assert_eq!(classify_failure(None, message), kind, "{message}");
+    }
+}
+
+#[test]
+fn provider_messages_use_the_first_available_field_and_redact_before_truncation() {
+    for (body, message) in [
+        (r#"{"error":{"message":"nested"},"message":"top","detail":"last"}"#, "nested"),
+        (r#"{"error":"simple","message":"top","detail":"last"}"#, "top"),
+        (r#"{"error":"simple","detail":"last"}"#, "simple"),
+        (r#"{"error":{"message":""},"detail":"last"}"#, "last"),
+        (r#"{"reason":"unknown"}"#, r#"{"reason":"unknown"}"#),
+        (" Bad Gateway ", "Bad Gateway"),
+    ] {
+        assert_eq!(provider_message(body, None), message);
+    }
+    let body = json!({"error": {"message": format!("{}abc42{}", "文".repeat(237), "文".repeat(100))}});
+    let message = provider_message(&body.to_string(), Some("abc42"));
+    assert_eq!(message.chars().count(), 240);
+    assert!(message.ends_with('…') && !message.contains("ab"));
+}
+
+enum Reply {
+    Json(u16, Value),
+    Raw(String),
+}
+
+struct Provider {
+    port: u16,
+    origin: String,
+    requests: mpsc::Receiver<(String, Value)>,
+}
+
+impl Provider {
+    fn start(replies: Vec<Reply>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (record, requests) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut replies = replies.into_iter();
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let Some((head, body)) = read_http_with_headers(&mut stream) else { break };
+                let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                if record.send((head, body)).is_err() {
+                    break;
+                }
+                match replies.next() {
+                    Some(Json(status, body)) => write_json(&mut stream, status, &body),
+                    Some(Raw(response)) => {
+                        let _ = stream.write_all(response.as_bytes());
+                    }
+                    None => write_json(&mut stream, 500, &json!({})),
+                }
+            }
+        });
+        Self { port: address.port(), origin: format!("http://{address}"), requests }
+    }
+
+    fn request(&self, method_path: &str, provider: &str) -> Value {
+        let (head, body) = self.requests.try_recv().expect("missing request");
+        assert_eq!(head.lines().next().unwrap(), format!("{method_path} HTTP/1.1"));
+        let header = |name: &str| {
+            head.lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.trim())
+        };
+        if provider == "anthropic" {
+            assert!(header("x-api-key") == Some(KEY));
+            assert_eq!(header("anthropic-version"), Some(ANTHROPIC_VERSION));
+            assert!(header("authorization").is_none());
+        } else {
+            assert!(header("authorization") == Some(format!("Bearer {KEY}").as_str()));
+            assert!(header("x-api-key").is_none());
+            assert!(header("anthropic-version").is_none());
+        }
+        assert_hidden(&body);
+        body
+    }
+
+    fn keyless_request(&self, method_path: &str) {
+        let (head, _) = self.requests.try_recv().expect("missing request");
+        assert_eq!(head.lines().next().unwrap(), format!("{method_path} HTTP/1.1"));
+        let lower = head.to_ascii_lowercase();
+        assert!(!lower.contains("authorization:") && !lower.contains("x-api-key:") && !head.contains(KEY));
+    }
+
+    fn assert_no_requests(&self) {
+        assert!(matches!(self.requests.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
+}
+
+impl Drop for Provider {
+    fn drop(&mut self) {
+        // An empty connection ends the accept loop.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+    }
+}
+
+fn assert_hidden(value: &impl Serialize) {
+    assert!(!serde_json::to_string(value).unwrap().contains(KEY));
+}
+
+#[test]
+fn model_lists_use_saved_origin_headers_and_clean_ids() {
+    for (provider, path, expected) in [
+        ("openai", "/v1/chat/completions/", "GET /v1/models"),
+        ("anthropic", "/anthropic/v1/messages", "GET /anthropic/v1/models?limit=1000"),
+    ] {
+        let server = Provider::start(vec![Json(
+            200,
+            json!({"data": [
+                {"id": "Beta"}, {"id": " models/alpha ", "display_name": "Alpha", "owned_by": "team"},
+                {"id": "alpha"}, {"id": "models/"}, {"id": " "}, {"id": "bad\nid"},
+                {"id": "x".repeat(201)}, {"id": null}
+            ]}),
+        )]);
+        let (_root, ctx) = fixture("openai", 9, "readOnly");
+        save_key(&ctx.state.data_dir, "openai", &server.origin, KEY).unwrap();
+        let base = format!("{}{path}", server.origin);
+        let list = block_on(list_models(&ctx.state, provider, &base)).unwrap();
+        assert_hidden(&list);
+        assert_eq!(
+            serde_json::to_value(list).unwrap(),
+            json!({
+                "endpoint": server.origin,
+                "models": [
+                    {"id": "alpha", "name": "Alpha", "ownedBy": "team"},
+                    {"id": "Beta", "name": null, "ownedBy": null}
+                ]
+            })
+        );
+        assert!(server.request(expected, provider).is_null());
+        server.assert_no_requests();
+    }
+}
+
+#[test]
+fn model_lists_accept_alternate_shapes_and_cap_results() {
+    let many: Vec<_> = (0..1001).rev().map(|n| json!({"id": format!("id-{n:04}")})).collect();
+    let server = Provider::start(vec![
+        Json(200, json!({"models": [{"id": "one"}, {"name": "models/two"}]})),
+        Json(200, Value::Array(many)),
+    ]);
+    let (_root, ctx) = fixture("openai", 9, "readOnly");
+    let list = block_on(list_models(&ctx.state, "openai", &server.origin)).unwrap();
+    assert_eq!(list.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["one", "two"]);
+    let list = block_on(list_models(&ctx.state, "openai", &server.origin)).unwrap();
+    assert_eq!(list.models.len(), 1000);
+    assert_eq!(list.models[0].id, "id-0000");
+    assert_eq!(list.models[999].id, "id-0999");
+}
+
+#[test]
+fn connection_validation_and_changed_origin_send_nothing() {
+    let saved = Provider::start(vec![]);
+    let other = Provider::start(vec![]);
+    let (_root, ctx) = fixture("openai", saved.port, "readOnly");
+    let state = &ctx.state;
+    let early_stop = |base: &str, model: &str, endpoint: &str, kind: &str| {
+        let report = block_on(test_connection(state, "openai", base, model)).unwrap();
+        assert_hidden(&report);
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            json!({
+                "ok": false, "endpoint": endpoint, "model": model.trim(), "answeredModel": null,
+                "latencyMs": null, "listed": null, "tools": false,
+                "failure": {"kind": kind, "status": null, "message": ""}
+            })
+        );
+    };
+    let invalid = format!("{}?query=bad", saved.origin);
+    early_stop(&invalid, "demo", "", "address");
+    early_stop(&saved.origin, "  ", &saved.origin, "modelMissing");
+    early_stop("https://example.invalid/v1", "demo", "https://example.invalid", "keyMissing");
+    assert!(block_on(list_models(state, "unknown", &saved.origin)).is_err());
+    assert!(block_on(test_connection(state, "unknown", &saved.origin, "demo")).is_err());
+    save_key(&state.data_dir, "openai", &saved.origin, KEY).unwrap();
+    early_stop("https://example.invalid/v1", "demo", "https://example.invalid", "keyMissing");
+    // A service on this computer at another port is asked without the saved key,
+    // as a chat turn would be.
+    let error = block_on(list_models(state, "openai", &other.origin)).unwrap_err();
+    assert_hidden(&error);
+    assert_eq!(error.params["kind"], "server");
+    other.keyless_request("GET /models");
+    let report = block_on(test_connection(state, "openai", &other.origin, "demo")).unwrap();
+    assert_hidden(&report);
+    assert_eq!(report.failure.unwrap().kind, "server");
+    other.keyless_request("GET /models");
+    other.keyless_request("POST /chat/completions");
+    crate::secrets::save_service_secret(&state.data_dir, ASSISTANT_SECRET_KEY, KEY).unwrap();
+    let error = block_on(list_models(state, "openai", &saved.origin)).unwrap_err();
+    assert_hidden(&error);
+    assert_eq!(error.code, "assistant.apiKeyUnconfirmed");
+    early_stop(&saved.origin, "demo", &saved.origin, "keyUnconfirmed");
+    saved.assert_no_requests();
+    other.assert_no_requests();
+}
+
+#[test]
+fn list_denials_stop_before_chat_and_hide_the_key() {
+    for (status, kind) in [(401, "unauthorized"), (403, "forbidden"), (402, "balance")] {
+        let body = json!({"error": {"message": format!("Refused {KEY}")}});
+        let server = Provider::start(vec![Json(status, body.clone()), Json(status, body)]);
+        let (_root, ctx) = fixture("openai", 9, "readOnly");
+        save_key(&ctx.state.data_dir, "openai", &server.origin, KEY).unwrap();
+        let error = block_on(list_models(&ctx.state, "openai", &server.origin)).unwrap_err();
+        assert_hidden(&error);
+        assert_eq!(error.code, "assistant.providerError");
+        assert_eq!(error.params["kind"], kind);
+        assert_eq!(error.params["status"], status);
+        assert!(error.detail.unwrap().starts_with("Refused "));
+        let report = block_on(test_connection(&ctx.state, "openai", &server.origin, "demo")).unwrap();
+        assert_hidden(&report);
+        assert!(!report.ok && !report.tools && report.listed.is_none() && report.latency_ms.is_none());
+        let failure = report.failure.unwrap();
+        assert_eq!(failure.kind, kind);
+        assert_eq!(failure.status, Some(status));
+        server.request("GET /models", "openai");
+        server.request("GET /models", "openai");
+        server.assert_no_requests();
+    }
+}
+
+#[test]
+fn connection_checks_send_one_tool_and_report_the_answering_model() {
+    for (provider, listed, get, post, reply) in [
+        (
+            "openai",
+            true,
+            "GET /v1/models",
+            "POST /v1/chat/completions",
+            json!({"choices": [{"message": {"content": ""}}], "model": "answered"}),
+        ),
+        (
+            "anthropic",
+            false,
+            "GET /v1/models?limit=1000",
+            "POST /v1/messages",
+            json!({"content": [{"type": "tool_use", "name": "connection_check", "id": "check", "input": {}}], "model": "answered"}),
+        ),
+    ] {
+        let id = if listed { "models/demo" } else { "other" };
+        let server = Provider::start(vec![Json(200, json!({"data": [{"id": id}]})), Json(200, reply)]);
+        let (_root, ctx) = fixture("openai", 9, "readOnly");
+        save_key(&ctx.state.data_dir, provider, &server.origin, KEY).unwrap();
+        let base = format!("{}/v1", server.origin);
+        let report = block_on(test_connection(&ctx.state, provider, &base, " demo ")).unwrap();
+        assert_hidden(&report);
+        let elapsed = report.latency_ms.unwrap();
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            json!({
+                "ok": true, "endpoint": server.origin, "model": "demo", "answeredModel": "answered",
+                "latencyMs": elapsed, "listed": listed, "tools": true, "failure": null
+            })
+        );
+        server.request(get, provider);
+        let body = server.request(post, provider);
+        server.assert_no_requests();
+        assert_eq!(body["model"], "demo");
+        let messages = body["messages"].as_array().unwrap();
+        let users: Vec<_> = messages.iter().filter(|m| m["role"] == "user").collect();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0]["content"], "Reply with the single word OK.");
+        assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+        let tool = &body["tools"][0];
+        let (spec, schema) = if provider == "anthropic" {
+            (tool, &tool["input_schema"])
+        } else {
+            (&tool["function"], &tool["function"]["parameters"])
+        };
+        assert_eq!(spec["name"], "connection_check");
+        assert_eq!(spec["description"].as_str().unwrap().lines().count(), 1);
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["properties"], json!({}));
+    }
+}
+
+#[test]
+fn connection_checks_allow_missing_lists_and_truncated_replies() {
+    let server = Provider::start(vec![
+        Json(404, json!({"error": "Not Found"})),
+        Json(200, json!({"choices": [{"message": {}, "finish_reason": "length"}], "model": KEY})),
+        Json(200, json!({"data": [{"id": KEY}, {"id": "safe", "display_name": KEY, "owned_by": KEY}]})),
+    ]);
+    let (_root, ctx) = fixture("openai", 9, "readOnly");
+    save_key(&ctx.state.data_dir, "openai", &server.origin, KEY).unwrap();
+    let report = block_on(test_connection(&ctx.state, "openai", &server.origin, "demo")).unwrap();
+    assert_hidden(&report);
+    assert!(report.ok && report.tools && report.listed.is_none() && report.failure.is_none());
+    let list = block_on(list_models(&ctx.state, "openai", &server.origin)).unwrap();
+    assert_hidden(&list);
+    assert_eq!(list.models.len(), 1);
+    assert_eq!(list.models[0].id, "safe");
+}
+
+#[test]
+fn connection_checks_classify_chat_failures_and_hide_the_key() {
+    for (status, kind, reply) in [
+        (400, "model", Json(400, json!({"error": {"message": "Model Not Exist"}}))),
+        (402, "balance", Json(402, json!({"error": "Insufficient Balance"}))),
+        (
+            400,
+            "tools",
+            Json(400, json!({"message": format!("This model does not support tools {KEY} {}", "很".repeat(300))})),
+        ),
+        (200, "invalidResponse", Json(200, json!({}))),
+        (
+            200,
+            "address",
+            Raw(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html>{KEY}</html>")),
+        ),
+    ] {
+        let server = Provider::start(vec![Json(200, json!([])), reply]);
+        let (_root, ctx) = fixture("openai", 9, "readOnly");
+        save_key(&ctx.state.data_dir, "openai", &server.origin, KEY).unwrap();
+        let report = block_on(test_connection(&ctx.state, "openai", &server.origin, "demo")).unwrap();
+        assert_hidden(&report);
+        assert!(!report.ok && !report.tools && report.latency_ms.is_some());
+        assert_eq!(report.listed, Some(false));
+        let failure = report.failure.unwrap();
+        assert_eq!(failure.kind, kind);
+        assert_eq!(failure.status, Some(status));
+        assert!(failure.message.chars().count() <= 240);
+        if kind == "model" {
+            assert_eq!(failure.message, "Model Not Exist");
+        }
+    }
+}
+
+#[test]
+fn chunked_model_lists_and_chat_share_the_four_mib_cap() {
+    // A chunk of trailing spaces takes valid JSON over the cap.
+    let oversized = |json: &str| {
+        Raw(format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+         {:x}\r\n{json}\r\n400000\r\n{}\r\n0\r\n\r\n",
+            json.len(),
+            " ".repeat(4 * 1024 * 1024)
+        ))
+    };
+    let server = Provider::start(vec![
+        oversized("[]"),
+        Json(200, json!([])),
+        oversized(r#"{"choices":[{"message":{"content":"OK"}}]}"#),
+    ]);
+    let (_root, ctx) = fixture("openai", 9, "readOnly");
+    let error = block_on(list_models(&ctx.state, "openai", &server.origin)).unwrap_err();
+    assert_eq!(error.code, "assistant.providerError");
+    let report = block_on(test_connection(&ctx.state, "openai", &server.origin, "demo")).unwrap();
+    assert_eq!(report.listed, Some(false));
+    assert!(!report.ok && report.failure.is_some());
+}
+
+#[test]
+fn provider_redirects_are_never_followed() {
+    let other = Provider::start(vec![]);
+    let redirect = format!(
+        "HTTP/1.1 302 Found\r\nLocation: {}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        other.origin
+    );
+    let server = Provider::start(vec![Raw(redirect.clone()), Raw(redirect)]);
+    let (_root, ctx) = fixture("openai", 9, "readOnly");
+    save_key(&ctx.state.data_dir, "anthropic", &server.origin, KEY).unwrap();
+    let report = block_on(test_connection(&ctx.state, "anthropic", &server.origin, "demo")).unwrap();
+    assert_hidden(&report);
+    assert!(!report.ok && report.listed.is_none());
+    assert_eq!(report.failure.unwrap().status, Some(302));
+    server.request("GET /v1/models?limit=1000", "anthropic");
+    server.request("POST /v1/messages", "anthropic");
+    server.assert_no_requests();
+    other.assert_no_requests();
+}
+
+#[test]
+fn chat_errors_extract_the_provider_message_and_mask_the_key() {
+    let server = Provider::start(vec![Json(
+        400,
+        json!({
+            "error": {"message": format!("Model Not Exist (request_id: {KEY})"), "type": "invalid_request_error"}
+        }),
+    )]);
+    let (_root, ctx) = fixture("openai", server.port, "readOnly");
+    save_key(&ctx.state.data_dir, "openai", &server.origin, KEY).unwrap();
+    let error = block_on(run_turn(&ctx, user_turn("Hello"))).unwrap_err();
+    assert_hidden(&error);
+    assert!(error.starts_with("AI 服务请求失败: HTTP 400 — Model Not Exist (request_id: "));
+    assert!(!error.contains("invalid_request_error"));
+    let mapped = crate::errors::expected(error);
+    assert_hidden(&mapped);
+    assert_eq!(mapped.params["kind"], "model");
+    assert_eq!(mapped.params["status"], 400);
+    assert!(mapped.detail.unwrap().starts_with("Model Not Exist"));
+}
+
+#[test]
+fn successful_chat_masks_an_echoed_key_without_shortening_the_reply() {
+    let text = "Hello ".repeat(80);
+    let server = Provider::start(vec![Json(
+        200,
+        json!({
+            "choices": [{"message": {"content": format!("{text}{KEY}")}}]
+        }),
+    )]);
+    let (_root, ctx) = fixture("openai", server.port, "readOnly");
+    save_key(&ctx.state.data_dir, "openai", &server.origin, KEY).unwrap();
+    let response = block_on(run_turn(&ctx, user_turn("Hello"))).unwrap();
+    assert_hidden(&response);
+    assert!(response.reply.starts_with(&text));
+}

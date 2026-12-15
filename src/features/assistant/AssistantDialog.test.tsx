@@ -649,6 +649,29 @@ describe("AssistantDialog", () => {
       .toEqual(["Summarize my instances and installed versions.", "Retried successfully."]);
   });
 
+  it("says in plain words why the service refused, and quotes the service only for an HTTP error", async () => {
+    const failures = [
+      new LauncherError("assistant.providerError", { kind: "balance", status: 402 }, "Insufficient Balance"),
+      new LauncherError("assistant.providerError", { kind: "invalidResponse", status: 200 }, "missing choices"),
+      new LauncherError("assistant.providerError", {}, "Settings changed"),
+    ];
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_assistant_status") return statusFixture();
+      if (name === "assistant_chat") throw failures.shift();
+      return null;
+    });
+    await renderDialog();
+    const alert = () => document.querySelector('[role="alert"]')?.textContent ?? "";
+    await askStarter();
+    expect(alert()).toContain("Out of balance: top up at the service and try again. The service said: Insufficient Balance");
+    await act(async () => { buttonByText("Retry").click(); await Promise.resolve(); });
+    expect(alert()).toContain("The reply could not be read; this address may not be OpenAI-compatible.");
+    expect(alert()).not.toContain("missing choices");
+    await act(async () => { buttonByText("Retry").click(); await Promise.resolve(); });
+    expect(alert()).toContain("returned an error");
+    expect(alert()).toContain("(Settings changed)");
+  });
+
   describe("when something fails after an approval decision", () => {
     const call: PendingToolCall = {
       id: "c1", name: "update_instance_notes", arguments: {}, description: "", details: [], unresolved: false, reason: "controlled",
