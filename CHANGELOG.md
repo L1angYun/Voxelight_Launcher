@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Test connection** sends one small request and says whether the address, the key and the model work, and how long the reply took. When something is wrong it says what in plain words (the key was refused, the balance is used up, the model name is unknown, the address has no AI API, the model cannot use tools, the connection timed out), followed by what the service itself answered. A failed reply in Lumen's chat names the same reasons.
 
 ### Changed
+- **Lumen's chat has a new look.** Lumen's answers sit beside its star instead of in cards, and only what you send is a bubble. While Lumen works, three of its dots rise in turn beside the word "Thinking". The message field holds Clear, a reminder that Enter sends and Shift+Enter starts a new line, and Send, and the dialog's title carries Lumen's mark.
 - **Download progress draws its dots into the bar.** The dots used to drift across the empty part of the groove on their own. Now they appear just ahead of the bar's end, speed up as they come closer, stretch into fine threads that turn from grey to the accent colour, and disappear into the end of the bar with a short glint. A faster download sends more of them. A late report can no longer pull the bar back; it starts again from the beginning only for a new or restarted download. With reduced effects fewer, round dots arrive; with reduced motion the bar stands alone.
 
 ### Fixed
