@@ -26,6 +26,7 @@
   "javaVersion": "Java {{major}}",
   "ready": "就绪",
   "preparing": "准备中",
+  "startingAgain": "正在重新启动游戏…",
   "startingSlow": "仍在启动。首次加载光影可能需要一分钟。",
   "lastPlayed": "上次游玩 {{time}}",
   "running": "正在运行",

@@ -749,6 +749,212 @@ describe("launcher controller", () => {
     expect(current.data.instances[0].totalPlayTime).toBe(3600);
   });
 
+  describe("automatic graphics restart", () => {
+    const game = { gameId: "game-1", pid: 1, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world" };
+    const race = { code: -1073741819, hint: "graphicsLibraryRace" };
+    const launches = () => commandMock.mock.calls.filter(([name]) => name === "launch_game").map(([, args]) => args);
+    const exit = (id = 1, ending: object = race) => act(async () => {
+      listeners.get("launcher://game-exit")?.({ gameId: `game-${id}`, pid: id, ...ending });
+    });
+
+    beforeEach(async () => {
+      bootstrap.instances.push(instanceFixture("other", "1.21.1"));
+      const normal = commandMock.getMockImplementation()!;
+      let tasks = 0, starts = 0;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "reserve_launch_task") return `task-${++tasks}`;
+        if (name === "launch_game") return { gameId: `game-${++starts}`, pid: starts };
+        if (name === "stop_game") return { status: "stopped" };
+        return normal(name, args);
+      });
+      await render();
+    });
+
+    it("reuses the original account and server exactly once, then shows the existing crash notice", async () => {
+      await act(async () => current.launchMultiplayer("fixture-world", "play.example.invalid:25566"));
+      bootstrap.accounts[0].isSelected = false;
+      bootstrap.accounts.push({ ...bootstrap.accounts[0], id: "another-account", isSelected: true });
+      await act(async () => current.reload());
+      act(() => listeners.get("launcher://games")?.([game]));
+      act(() => listeners.get("launcher://games")?.([]));
+      await exit();
+      const target = { instanceId: "fixture-world", versionId: "1.21.1", accountId: "fixture-classic", serverAddress: "play.example.invalid:25566" };
+      expect(launches()).toEqual([{ ...target, taskId: "task-1" }, { ...target, taskId: "task-2", graphicsRetry: true }]);
+      expect(current.notice?.code).not.toBe("game.crashed");
+      await exit(); // late duplicate for the first process
+      expect(current.notice?.code).not.toBe("game.crashed");
+      await exit(2);
+      expect(launches()).toHaveLength(2);
+      expect(current.notice).toMatchObject({ code: "game.crashed", params: { ...race, instanceId: "fixture-world" } });
+      await act(async () => current.launch());
+      await exit(3);
+      expect(launches()).toHaveLength(4);
+    });
+
+    it("shows the restart status before dispatch and reports a different second crash normally", async () => {
+      await act(async () => current.launch());
+      const normal = commandMock.getMockImplementation()!;
+      let release!: (id: string) => void;
+      commandMock.mockImplementation((name, args) => name === "reserve_launch_task"
+        ? new Promise(resolve => { release = resolve; }) : normal(name, args));
+      await exit();
+      expect(current.startingAgain).toBe(true);
+      act(() => listeners.get("launcher://tasks")?.({
+        revision: 2, tasks: [{ kind: "launch", id: "task-2", status: "queued" }],
+      }));
+      expect(current.notice?.code).not.toBe("game.crashed");
+      await act(async () => release("task-2"));
+      expect(current.startingAgain).toBe(false);
+      await exit(2, { code: 1 });
+      expect(current.notice).toMatchObject({ code: "game.crashed", params: { code: 1 } });
+      expect(current.notice?.params).not.toHaveProperty("hint");
+      expect(launches()).toHaveLength(2);
+    });
+
+    it("waits for the matching launch result if the hinted exit arrives first", async () => {
+      const normal = commandMock.getMockImplementation()!;
+      let started!: (value: unknown) => void;
+      commandMock.mockImplementation((name, args) => name === "launch_game" && !args?.graphicsRetry
+        ? new Promise(resolve => { started = resolve; }) : normal(name, args));
+      await act(async () => { void current.launch(); });
+      act(() => listeners.get("launcher://games")?.([game]));
+      await exit();
+      expect(current.notice?.code).not.toBe("game.crashed");
+      await act(async () => started(game));
+      expect(launches()).toHaveLength(2);
+    });
+
+    it.each(["native stop", "local stop", "stop pending", "switch", "switch back", "version", "closed",
+      "unmounted", "other game", "other preparation", "other task", "superseded", "settings changed", "no hint"])("does not restart after %s", async reason => {
+      await act(async () => current.launch());
+      act(() => listeners.get("launcher://games")?.([game]));
+      const onExit = listeners.get("launcher://game-exit")!;
+      if (reason === "local stop") await act(async () => current.stop());
+      if (reason === "stop pending" || reason === "other preparation") {
+        const hold = reason === "stop pending" ? "stop_game" : "reserve_launch_task";
+        const normal = commandMock.getMockImplementation()!;
+        commandMock.mockImplementation((name, args) => name === hold ? new Promise(() => {}) : normal(name, args));
+        await act(async () => { void (reason === "stop pending" ? current.stop() : current.launch("other")); });
+      }
+      if (reason === "switch" || reason === "switch back") act(() => current.selectInstance("other"));
+      if (reason === "switch back") act(() => current.selectInstance("fixture-world"));
+      if (reason === "version") act(() => current.selectVersion("1.21.1"));
+      if (reason === "closed") act(() => { window.dispatchEvent(new Event("pagehide")); });
+      if (reason === "unmounted") await act(async () => root.render(null));
+      if (reason === "other game") act(() => listeners.get("launcher://games")?.([{ ...game, gameId: "external", instanceId: "other" }]));
+      // A modpack install started from Discover while the game loads.
+      if (reason === "other task") act(() => listeners.get("launcher://tasks")?.({
+        revision: 2, tasks: [{ kind: "modpack", id: "pack-install", status: "running", createdAt: new Date().toISOString() }],
+      }));
+      if (reason === "superseded") await act(async () => current.launch("other"));
+      if (reason === "settings changed") {
+        bootstrap.instances[0] = { ...bootstrap.instances[0], jvmArguments: "-Dupdated=true" };
+        await act(async () => current.reload());
+      }
+      const before = commandMock.mock.calls.filter(([name]) => name === "reserve_launch_task").length;
+      await act(async () => onExit({ gameId: game.gameId, pid: game.pid, code: race.code,
+        hint: reason === "no hint" ? undefined : race.hint, requestedStop: reason === "native stop" }));
+      expect(commandMock.mock.calls.filter(([name]) => name === "reserve_launch_task")).toHaveLength(before);
+      expect(launches()).toHaveLength(reason === "superseded" ? 2 : 1);
+    });
+
+    it("ignores later exits while another launch is preparing outside the controller", async () => {
+      await act(async () => current.launch());
+      act(() => listeners.get("launcher://tasks")?.({ revision: 2, tasks: [{ kind: "launch", id: "outside", status: "queued" }] }));
+      await exit();
+      expect(launches()).toHaveLength(1);
+    });
+
+    it.each(["close", "switch", "another game", "another reservation", "another task", "new settings"])("releases an automatic reservation on %s before dispatch", async reason => {
+      await act(async () => current.launch());
+      let release!: (id: string) => void;
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation((name, args) => name === "reserve_launch_task"
+        ? new Promise(resolve => { release = resolve; }) : normal(name, args));
+      await exit();
+      expect(current.preparing).toBe(true);
+      act(() => {
+        if (reason === "close") window.dispatchEvent(new Event("pagehide"));
+        else if (reason === "switch") current.selectInstance("other");
+        else if (reason === "another game") listeners.get("launcher://games")?.([{ ...game, gameId: "external", instanceId: "other" }]);
+        else if (reason === "another reservation") listeners.get("launcher://tasks")?.({
+          revision: 3, tasks: [{ kind: "launch", id: "outside", status: "queued" }],
+        });
+        else if (reason === "another task") listeners.get("launcher://tasks")?.({
+          revision: 3, tasks: [{ kind: "backup", id: "backup", status: "queued", createdAt: new Date().toISOString() }],
+        });
+      });
+      if (reason === "new settings") {
+        bootstrap.instances[0] = { ...bootstrap.instances[0], jvmArguments: "-Dupdated=true" };
+        await act(async () => current.reload());
+      }
+      await act(async () => release("task-2"));
+      expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });
+      expect(launches()).toHaveLength(1);
+      // The crash really happened: it keeps its notice, with Start again and the hint.
+      expect(current.preparing).toBe(false);
+      expect(current.notice).toMatchObject({ code: "game.crashed", kind: "error", params: { ...race, instanceId: "fixture-world" } });
+    });
+
+    it("reports the crash when a restart is called off after it was dispatched", async () => {
+      await act(async () => current.launch());
+      const normal = commandMock.getMockImplementation()!;
+      let refuse!: (error: LauncherError) => void;
+      commandMock.mockImplementation((name, args) => name === "launch_game"
+        ? new Promise((_resolve, reject) => { refuse = reject; }) : normal(name, args));
+      await exit();
+      expect(launches()).toHaveLength(2);
+      act(() => listeners.get("launcher://games")?.([{ ...game, gameId: "external", instanceId: "other" }]));
+      await flush();
+      expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });
+      await act(async () => refuse(new LauncherError("download.cancelled")));
+      expect(current.preparing).toBe(false);
+      expect(current.notice).toMatchObject({ code: "game.crashed", params: { ...race, instanceId: "fixture-world" } });
+    });
+
+    it("keeps the player's own Cancel of a restart a cancellation", async () => {
+      await act(async () => current.launch());
+      let release!: (id: string) => void;
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation((name, args) => name === "reserve_launch_task"
+        ? new Promise(resolve => { release = resolve; }) : normal(name, args));
+      await exit();
+      await act(async () => { void current.cancelPreparation(); });
+      // Switching away afterwards does not turn the player's Cancel into a crash report.
+      act(() => current.selectInstance("other"));
+      await act(async () => release("task-2"));
+      expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });
+      expect(launches()).toHaveLength(1);
+      expect(current.notice?.code).toBe("preparation.cancelRequested");
+    });
+
+    it("restarts beside a game and a task that were there before the request", async () => {
+      const earlier = { ...game, gameId: "earlier", instanceId: "other" };
+      const paused = { kind: "install", id: "paused-install", status: "paused", createdAt: "2020-01-01T00:00:00Z" };
+      act(() => listeners.get("launcher://games")?.([earlier]));
+      act(() => listeners.get("launcher://tasks")?.({ revision: 1, tasks: [paused] }));
+      await act(async () => current.launch());
+      act(() => listeners.get("launcher://games")?.([earlier, game]));
+      act(() => listeners.get("launcher://tasks")?.({ revision: 2, tasks: [paused] }));
+      let release!: (id: string) => void;
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation((name, args) => name === "reserve_launch_task"
+        ? new Promise(resolve => { release = resolve; }) : normal(name, args));
+      await exit();
+      expect(current.startingAgain).toBe(true);
+      act(() => listeners.get("launcher://games")?.([earlier]));
+      act(() => listeners.get("launcher://tasks")?.({
+        revision: 3, tasks: [paused, { kind: "launch", id: "task-2", status: "queued", createdAt: new Date().toISOString() }],
+      }));
+      await act(async () => release("task-2"));
+      expect(launches()).toEqual([
+        expect.objectContaining({ taskId: "task-1" }),
+        expect.objectContaining({ taskId: "task-2", graphicsRetry: true }),
+      ]);
+      expect(current.notice?.code).not.toBe("game.crashed");
+    });
+  });
+
   it("passes a known exit hint to the crash notice and drops an unknown one", async () => {
     await render();
     const game = { gameId: "race-game", pid: 77, versionId: "Pack", instanceId: "elsewhere", gameDirectory: "D:\\Games\\Packs\\versions\\Pack" };

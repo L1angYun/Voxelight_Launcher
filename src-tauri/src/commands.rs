@@ -3086,6 +3086,7 @@ pub(crate) async fn launch_instance_for_state(
         Some(instance.id),
         Some(account.id),
         server_address,
+        false,
     )
     .await
     {
@@ -3272,6 +3273,7 @@ pub async fn launch_game(
     instance_id: Option<String>,
     account_id: Option<String>,
     server_address: Option<String>,
+    graphics_retry: Option<bool>,
 ) -> AppResult<LaunchResult> {
     let state = state.inner().clone();
     match minecraft::launch(
@@ -3282,6 +3284,7 @@ pub async fn launch_game(
         instance_id,
         account_id,
         server_address,
+        graphics_retry.unwrap_or(false),
     )
     .await
     {
