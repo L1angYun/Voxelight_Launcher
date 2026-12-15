@@ -2046,7 +2046,10 @@ fn import_folder_name(
     desired: &str,
     fallback: &str,
 ) -> Result<String, String> {
-    let name = crate::commands::unique_version_folder_name(root, desired, fallback);
+    // An unfinished restore or pack update keeps its parked folder's name.
+    let name = crate::commands::unique_version_folder_name_unless(root, desired, fallback, |name| {
+        instances::require_version_available(state, root, name).is_err()
+    });
     crate::commands::require_non_official_folder_name(state, config, &name)?;
     instances::require_version_available(state, root, &name)?;
     Ok(name)
@@ -6064,6 +6067,50 @@ mod tests {
             import_folder_name(&state, &config, &root, "Pack", "1.21.1").unwrap(),
             "Pack-3"
         );
+    }
+
+    #[test]
+    fn c07_an_import_passes_over_the_path_of_a_parked_restore() {
+        let holder = instances::StagingDirectory::create(test_root()).unwrap();
+        let root = holder.path().join("game");
+        std::fs::create_dir_all(root.join("versions")).unwrap();
+        let config = crate::models::Config {
+            game_directory: root.to_string_lossy().into_owned(),
+            ..crate::models::Config::default()
+        };
+        let parked = Instance {
+            id: "parked".into(),
+            name: "Pack".into(),
+            version_id: "Pack".into(),
+            kind: "version".into(),
+            game_folder: config.game_directory.clone(),
+            game_directory: root.join("versions/Pack").to_string_lossy().into_owned(),
+            isolated: true,
+            ..Instance::default()
+        };
+        let state = LauncherState::test_fixture(
+            holder.path().join("data"),
+            crate::models::Persisted {
+                config: config.clone(),
+                instances: vec![parked.clone()],
+                ..Default::default()
+            },
+            crate::storage::test_client(),
+        );
+        // A restore of versions/Pack stopped with the folder parked elsewhere.
+        let folder = state.data_dir.join("instance-backups/parked");
+        std::fs::create_dir_all(&folder).unwrap();
+        let identity = serde_json::json!({ "id": uuid::Uuid::new_v4(), "manifestSha256": "0" });
+        let intent = serde_json::json!({
+            "token": uuid::Uuid::new_v4(),
+            "kind": "backup",
+            "before": parked,
+            "after": parked,
+            "original": identity,
+            "selected": identity,
+        });
+        std::fs::write(folder.join("restore-in-progress.json"), intent.to_string()).unwrap();
+        assert_eq!(import_folder_name(&state, &config, &root, "Pack", "1.21.1").unwrap(), "Pack-2");
     }
 
     #[test]

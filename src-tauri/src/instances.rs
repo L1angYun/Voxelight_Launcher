@@ -776,7 +776,39 @@ pub(crate) fn require_directory_available(state: &LauncherState, directory: &Pat
     if pending_conversions(state)?.iter().any(|journal| journal.reserves_directory(directory)) {
         return Err(crate::errors::CONVERSION_PENDING.into());
     }
+    if restore_reserves_directory(state, directory)? {
+        return Err(crate::errors::RESTORE_PENDING.into());
+    }
     Ok(())
+}
+
+/// An unfinished restore or pack update can have parked its live directory.
+/// Another instance published at that path would make its recovery refuse.
+/// An intent nobody can read reserves its registered instance's directory.
+fn restore_reserves_directory(state: &LauncherState, directory: &Path) -> Result<bool, String> {
+    let root = checked_absolute(&state.data_dir.join("instance-backups"))?;
+    if !directory_present(&root)? {
+        return Ok(false);
+    }
+    let data = state.snapshot()?;
+    for entry in fs::read_dir(&root).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry.file_type().map_err(|error| error.to_string())?.is_dir() {
+            continue;
+        }
+        let folders = match read_intent(&entry.path()) {
+            Ok(None) => continue,
+            Ok(Some(intent)) => vec![intent.before.game_directory, intent.after.game_directory],
+            Err(_) => data.instances.iter()
+                .filter(|item| entry.file_name().to_str() == Some(item.id.as_str()))
+                .map(|item| item.game_directory.clone())
+                .collect(),
+        };
+        if folders.iter().any(|folder| conversion_folder_matches(folder, directory)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Move every entry that is not launcher runtime scratch into the new version
@@ -5889,6 +5921,46 @@ mod backup_recovery_tests {
         fs::write(folder.join(RESTORE_INTENT), b"unfinished").unwrap();
         assert!(require_no_pending_restore(&state, &registered.id).is_err());
         assert!(!restore_instance_inner(&state, &registered.id).unwrap().hidden);
+    }
+
+    #[test]
+    fn c07_a_parked_restore_keeps_its_version_folder_reserved() {
+        let root = fixture_folder("c07-reserved");
+        let game = root.path().join("game");
+        let live = game.join("versions").join("Pack");
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        let token = Uuid::new_v4();
+        let paths = RestorePaths::new(&live, token).unwrap();
+        fs::create_dir_all(paths.previous.parent().unwrap()).unwrap();
+        // The restore stopped after parking versions/Pack: the live path is vacant.
+        let before = backup_manifest("test", &live, place(&paths.previous, b"parked files"));
+        let mut registered = before.instance.clone();
+        registered.kind = "version".into();
+        registered.version_id = "Pack".into();
+        registered.game_folder = game.to_string_lossy().into_owned();
+        let state = fixture_state(root.path(), &registered);
+        let folder = backup_folder(&state, "test").unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        let intent = RestoreIntent {
+            token,
+            kind: RestoreKind::Backup,
+            before: registered.clone(),
+            after: registered.clone(),
+            original: Some(identify_archive(Uuid::new_v4(), &before).unwrap()),
+            selected: identify_archive(Uuid::new_v4(), &before).unwrap(),
+        };
+        write_intent(&folder, &intent).unwrap();
+        assert!(!live.exists());
+        assert_eq!(
+            require_version_available(&state, &game, "Pack").unwrap_err(),
+            crate::errors::RESTORE_PENDING,
+            "a new instance must not take the parked instance's path"
+        );
+        require_version_available(&state, &game, "Other").unwrap();
+        // An intent nobody can read still reserves its registered instance.
+        fs::write(folder.join(RESTORE_INTENT), b"unfinished").unwrap();
+        assert!(require_version_available(&state, &game, "Pack").is_err());
+        require_version_available(&state, &game, "Other").unwrap();
     }
 
     fn c10_change_stage(stage: &Path) -> Vec<FileRecord> {

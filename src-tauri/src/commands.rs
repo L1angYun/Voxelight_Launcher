@@ -1273,6 +1273,18 @@ fn replace_profile_bytes(directory: &Path, folder: &str, bytes: &[u8]) -> Result
 
 /// Turn a pack or instance display name into a safe, unique version folder name.
 pub(crate) fn unique_version_folder_name(root: &Path, desired: &str, fallback: &str) -> String {
+    unique_version_folder_name_unless(root, desired, fallback, |_| false)
+}
+
+/// As `unique_version_folder_name`, also passing over the names `reserved`
+/// holds although no folder has them now.
+pub(crate) fn unique_version_folder_name_unless(
+    root: &Path,
+    desired: &str,
+    fallback: &str,
+    reserved: impl Fn(&str) -> bool,
+) -> String {
+    let taken = |name: &str| folder_name_taken(root, name) || reserved(name);
     let mut cleaned = [desired, fallback].into_iter().find_map(|name| {
         let mut stem = String::new();
         for mut character in name.trim().chars().take(MAX_FOLDER_CHARS) {
@@ -1286,7 +1298,7 @@ pub(crate) fn unique_version_folder_name(root: &Path, desired: &str, fallback: &
         }
         validate_version_folder_name(stem.trim_end_matches(['.', ' '])).ok()
     }).unwrap_or_else(|| "instance".into());
-    if !folder_name_taken(root, &cleaned) {
+    if !taken(&cleaned) {
         return cleaned;
     }
     for suffix in 2..=999 {
@@ -1297,7 +1309,7 @@ pub(crate) fn unique_version_folder_name(root: &Path, desired: &str, fallback: &
             cleaned.pop();
         }
         let candidate = format!("{cleaned}{suffix}");
-        if !folder_name_taken(root, &candidate) {
+        if !taken(&candidate) {
             return candidate;
         }
     }
