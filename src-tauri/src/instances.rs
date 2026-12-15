@@ -285,8 +285,7 @@ pub(crate) fn old_stage(path: &Path) -> bool {
         .is_some_and(|age| age > std::time::Duration::from_secs(24 * 60 * 60))
 }
 
-#[cfg(test)]
-pub(crate) fn make_directory_old(path: &Path) {
+pub(crate) fn set_directory_time(path: &Path, time: std::time::SystemTime) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -294,8 +293,17 @@ pub(crate) fn make_directory_old(path: &Path) {
         use std::os::windows::fs::OpenOptionsExt;
         options.access_mode(0x100).custom_flags(0x02000000); // FILE_WRITE_ATTRIBUTES on a directory
     }
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
-    options.open(path).unwrap().set_modified(old).unwrap();
+    options.open(path)?.set_modified(time)
+}
+
+#[cfg(test)]
+pub(crate) fn age_directory(path: &Path, age: std::time::Duration) {
+    set_directory_time(path, std::time::SystemTime::now() - age).unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn make_directory_old(path: &Path) {
+    age_directory(path, std::time::Duration::from_secs(25 * 3600));
 }
 
 // Own only a directory we created exclusively. Recursive removal on Drop skips
@@ -1879,10 +1887,10 @@ fn is_runtime_scratch(path: &Path) -> bool {
     return name == ".launcher-temp";
 }
 
-// Match scratch_owner's canonical run and quarantine names only.
+// Match scratch_owner's canonical run and quarantine names, and the kept native libraries, only.
 fn runtime_directory_name(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
-    stage_token(name, "run-").is_some() || stage_token(name, ".stale-").is_some()
+    ["run-", ".stale-", "natives-"].into_iter().any(|prefix| stage_token(name, prefix).is_some())
 }
 
 /// Snapshot a fixed list before creating staging directories; never follow directory links.
@@ -5975,12 +5983,17 @@ mod backup_recovery_tests {
     fn pack_copy_and_backup_keep_user_files_in_launcher_temp() {
         let (_fixture, live, registered, state) = c10_setup("user-temp");
         let scratch = live.join(".launcher-temp");
-        let kept = [".launcher-temp/config", ".launcher-temp/run-custom/item", ".launcher-temp/.stale-custom/item"];
+        let kept = [
+            ".launcher-temp/config",
+            ".launcher-temp/run-custom/item",
+            ".launcher-temp/.stale-custom/item",
+            ".launcher-temp/natives-custom/item",
+        ];
         for path in kept {
             fs::create_dir_all(live.join(path).parent().unwrap()).unwrap();
             fs::write(live.join(path), b"user data").unwrap();
         }
-        for prefix in ["run-", ".stale-"] {
+        for prefix in ["run-", ".stale-", "natives-"] {
             let owned = scratch.join(format!("{prefix}{}", Uuid::new_v4()));
             fs::create_dir(&owned).unwrap();
             fs::write(owned.join("launcher.args"), b"runtime").unwrap();

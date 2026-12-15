@@ -161,6 +161,30 @@ impl LaunchScratch {
         crate::storage::safe_join(self.dir.path(), "natives")
     }
 
+    /// A folder beside this start's own one, which later starts use again.
+    pub(crate) fn beside(&self, name: &str) -> Result<std::path::PathBuf, String> {
+        let root = self.dir.path().parent().ok_or("启动临时目录无效")?;
+        crate::storage::safe_join(root, name)
+    }
+
+    /// No other start of this game folder runs, or left its folder behind.
+    pub(crate) fn alone(&self) -> bool {
+        let Some(root) = self.dir.path().parent() else {
+            return false;
+        };
+        fs::read_dir(root).is_ok_and(|mut entries| {
+            entries.all(|entry| {
+                entry.is_ok_and(|entry| {
+                    entry.path() == self.dir.path()
+                        || !entry
+                            .file_name()
+                            .to_str()
+                            .is_some_and(|name| crate::instances::stage_token(name, "run-").is_some())
+                })
+            })
+        })
+    }
+
     pub(crate) fn java_temp(&self) -> Result<std::path::PathBuf, String> {
         let path = crate::storage::safe_join(self.dir.path(), "tmp")?;
         fs::create_dir(&path).map_err(|error| error.to_string())?;

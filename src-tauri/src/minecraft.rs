@@ -4138,11 +4138,127 @@ pub async fn install_java(
     result
 }
 
-fn extract_natives(metadata: &Value, root: &Path, natives: &Path) -> Result<(), String> {
+/// Native libraries that no start used for this long are removed.
+const UNUSED_NATIVES: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Unpacks the native libraries where the last start with the same libraries left them.
+///
+/// `lwjgl.dll` of LWJGL 3.2 and 3.3 crashes the game when a thread ends while Windows
+/// still loads the file, and a virus scanner makes that time long for a file it has not
+/// seen before. With a new folder for every start, about 2 in 100 starts crashed on such
+/// a PC; with the same folder, none of 250 did. A folder that cannot be used, or a file
+/// that another game holds and that differs, gives this start a folder of its own as before.
+fn prepare_natives(
+    metadata: &Value,
+    root: &Path,
+    scratch: &crate::process_output::LaunchScratch,
+) -> Result<PathBuf, String> {
+    let kept = native_set(metadata, root).and_then(|(set, mut known)| {
+        let folder = scratch.beside(&format!("natives-{set}"))?;
+        known.extend(extract_natives(metadata, root, &folder)?);
+        // Another game of this folder may hold any file in it.
+        if scratch.alone() {
+            tidy_natives(&folder, &known);
+        }
+        let _ = crate::instances::set_directory_time(&folder, std::time::SystemTime::now());
+        Ok(folder)
+    });
+    match kept {
+        Ok(folder) => Ok(folder),
+        Err(error) => {
+            eprintln!("[voxelight/natives] the kept libraries cannot be used: {error}");
+            let natives = scratch.natives()?;
+            extract_natives(metadata, root, &natives)?;
+            Ok(natives)
+        }
+    }
+}
+
+/// What tells one set of native libraries from another, and the names of the files that
+/// the game unpacks itself from libraries such as `lwjgl-3.3.1-natives-windows.jar`.
+fn native_set(metadata: &Value, root: &Path) -> Result<(uuid::Uuid, HashSet<String>), String> {
+    let libraries = safe_join(root, "libraries")?;
+    let mut hash = sha2::Sha256::new();
+    let mut known = HashSet::new();
+    for library in metadata["libraries"].as_array().ok_or("依赖列表无效")? {
+        if !rules_allow(library.get("rules")) {
+            continue;
+        }
+        let name = library["name"].as_str().unwrap_or_default();
+        if let Some(entry) = native_classifier(library)? {
+            hash.update(format!("{name}\0{}\0", entry["sha1"].as_str().unwrap_or_default()));
+            continue;
+        }
+        let artifact = &library["downloads"]["artifact"];
+        let Some(path) = artifact["path"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| maven_path(name).ok())
+            .filter(|path| path.contains("natives-windows") || name.contains(":natives-windows"))
+        else {
+            continue;
+        };
+        hash.update(format!("{name}\0{}\0", artifact["sha1"].as_str().unwrap_or_default()));
+        let archive = safe_join(&libraries, &path)
+            .ok()
+            .and_then(|path| fs::File::open(path).ok())
+            .and_then(|file| zip::ZipArchive::new(file).ok());
+        for entry in archive.iter().flat_map(|archive| archive.file_names()).flatten() {
+            if let Some(file) = entry.rsplit('/').next().filter(|file| !file.is_empty()) {
+                known.insert(file.to_lowercase());
+            }
+        }
+    }
+    let digest = hash.finalize();
+    let set = uuid::Uuid::from_slice(&digest[..16]).map_err(|error| error.to_string())?;
+    Ok((set, known))
+}
+
+/// Removes what earlier games left in the kept folder, and the libraries that no start
+/// used for a month.
+fn tidy_natives(folder: &Path, known: &HashSet<String>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if known.contains(&entry.file_name().to_string_lossy().to_lowercase()) {
+            continue;
+        }
+        let path = entry.path();
+        let _ = match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&path),
+            _ => fs::remove_file(&path),
+        };
+    }
+    let Some(scratch) = folder.parent() else {
+        return;
+    };
+    for entry in fs::read_dir(scratch).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let named = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| crate::instances::stage_token(name, "natives-").is_some());
+        let unused = fs::symlink_metadata(&path).is_ok_and(|metadata| {
+            metadata.is_dir()
+                && metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age > UNUSED_NATIVES)
+        });
+        if named && unused && path != folder {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// Unpacks the native libraries into `natives` and returns the names it holds them under.
+/// A file that is already there with the same content is left as it is.
+fn extract_natives(metadata: &Value, root: &Path, natives: &Path) -> Result<HashSet<String>, String> {
+    use std::io::Read;
     let native_libraries = metadata["libraries"].as_array().ok_or("依赖列表无效")?;
     fs::create_dir_all(natives).map_err(|e| e.to_string())?;
     let libraries = safe_join(root, "libraries")?;
     let mut expanded = 0u64;
+    let mut names = HashSet::new();
     for library in native_libraries {
         if !rules_allow(library.get("rules")) {
             continue;
@@ -4185,12 +4301,36 @@ fn extract_natives(metadata: &Value, root: &Path, natives: &Path) -> Result<(), 
                 return Err("原生依赖解压超出大小限制".into());
             }
             let path = safe_join(natives, &name)?;
+            let size = entry.size();
+            let mut bytes = Vec::new();
+            (&mut entry)
+                .take(size + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes.len() as u64 != size {
+                return Err("原生依赖的大小与记录不符".into());
+            }
+            if let Some(first) = name.split('/').next() {
+                names.insert(first.to_lowercase());
+            }
+            // Writing a file again makes it new to a virus scanner: see prepare_natives.
+            let same = fs::metadata(&path).is_ok_and(|metadata| metadata.len() == size)
+                && fs::read(&path).is_ok_and(|current| current == bytes);
+            if same {
+                continue;
+            }
             fs::create_dir_all(path.parent().ok_or("解压路径无效")?).map_err(|e| e.to_string())?;
-            let mut output = fs::File::create(path).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut output).map_err(|e| e.to_string())?;
+            // A game that runs from the same folder never sees half a file.
+            let part = safe_join(natives, &format!("{}.part", uuid::Uuid::new_v4()))?;
+            let written = fs::write(&part, &bytes)
+                .and_then(|()| crate::storage::retry_transient_io(|| fs::rename(&part, &path)));
+            if let Err(error) = written {
+                let _ = fs::remove_file(&part);
+                return Err(error.to_string());
+            }
         }
     }
-    Ok(())
+    Ok(names)
 }
 
 fn expand(text: &str, variables: &HashMap<String, String>) -> Result<String, String> {
@@ -4820,8 +4960,7 @@ async fn launch_prepared(
         .map_err(|error| name_java_pin_source(error, instance_pin))?;
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
     let mut launch_scratch = crate::process_output::LaunchScratch::create(&game_dir)?;
-    let natives = launch_scratch.natives()?;
-    extract_natives(&metadata, &root, &natives)?;
+    let natives = prepare_natives(&metadata, &root, &launch_scratch)?;
     let game_assets = materialize_legacy_assets(&metadata, &root, &game_dir)?;
     let classpath = build_classpath(&metadata, &root, &id)?;
     let assets = safe_join(&root, "assets")?;
@@ -5581,6 +5720,119 @@ mod tests {
             assert_eq!(fs::read_dir(&natives).unwrap().count(), 0, "{case}");
             assert!(!root.join("owned-outside-marker.dll").exists(), "{case}");
         }
+    }
+
+    /// A game folder with one library to unpack and one that the game unpacks itself.
+    fn native_fixture() -> (crate::instances::StagingDirectory, PathBuf, PathBuf, Value) {
+        use std::io::Write;
+        use zip::{write::SimpleFileOptions, ZipWriter};
+        let fixture = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let root = fixture.path().to_owned();
+        let libraries = root.join("libraries/fixture");
+        fs::create_dir_all(&libraries).unwrap();
+        for (jar, entry) in [("old.jar", "native.dll"), ("own.jar", "windows/x64/org/fixture/own.dll")] {
+            let mut archive = ZipWriter::new(fs::File::create(libraries.join(jar)).unwrap());
+            archive.start_file(entry, SimpleFileOptions::default()).unwrap();
+            archive.write_all(b"library").unwrap();
+            archive.finish().unwrap();
+        }
+        let file = |jar: &str| json!({
+            "url": format!("https://libraries.minecraft.net/fixture/{jar}"),
+            "path": format!("fixture/{jar}"),
+            "sha1": "1111111111111111111111111111111111111111",
+            "size": 1,
+        });
+        let metadata = json!({"libraries": [
+            {"name": "fixture:old:1", "natives": {"windows": "test"}, "downloads": {"classifiers": {"test": file("old.jar")}}},
+            {"name": "fixture:own:1:natives-windows", "downloads": {"artifact": file("own.jar")}},
+        ]});
+        let game = root.join("versions/game");
+        fs::create_dir_all(&game).unwrap();
+        (fixture, root, game, metadata)
+    }
+
+    #[test]
+    fn a_start_uses_the_library_files_of_the_one_before() {
+        let (_fixture, root, game, metadata) = native_fixture();
+        let start = || crate::process_output::LaunchScratch::create(&game).unwrap();
+        let first = {
+            let scratch = start();
+            let natives = prepare_natives(&metadata, &root, &scratch).unwrap();
+            assert_eq!(fs::read(natives.join("native.dll")).unwrap(), b"library");
+            // What the game and its mods unpack while they run.
+            for name in ["own.dll", "jna123.dll", "jna123.dll.x"] {
+                fs::write(natives.join(name), b"unpacked").unwrap();
+            }
+            fs::create_dir(natives.join("mod")).unwrap();
+            fs::write(natives.join("mod/native.dll"), b"unpacked").unwrap();
+            natives
+        };
+        assert!(first.join("own.dll").is_file(), "the folder stays after the game");
+        let scratch = start();
+        // Nothing may write a library that has not changed: a file that is new to a virus
+        // scanner takes longer to load, and LWJGL crashes when a thread ends meanwhile.
+        #[cfg(windows)]
+        let _loaded = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::File::options().read(true).share_mode(1).open(first.join("native.dll")).unwrap()
+        };
+        assert_eq!(prepare_natives(&metadata, &root, &scratch).unwrap(), first);
+        let mut names: Vec<_> = fs::read_dir(&first).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["native.dll", "own.dll"], "other files go, as they did before");
+    }
+
+    #[test]
+    fn a_changed_library_file_is_put_right_or_left_for_the_game_that_holds_it() {
+        let (_fixture, root, game, metadata) = native_fixture();
+        let start = || crate::process_output::LaunchScratch::create(&game).unwrap();
+        let running = start();
+        let kept = prepare_natives(&metadata, &root, &running).unwrap();
+        fs::write(kept.join("native.dll"), b"changed").unwrap();
+        fs::write(kept.join("mod.dll"), b"in use by the other game").unwrap();
+        let second = start();
+        assert_eq!(prepare_natives(&metadata, &root, &second).unwrap(), kept);
+        assert_eq!(fs::read(kept.join("native.dll")).unwrap(), b"library");
+        assert!(kept.join("mod.dll").is_file(), "another game may need it");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::write(kept.join("native.dll"), b"changed").unwrap();
+            let _loaded = fs::File::options().read(true).share_mode(1).open(kept.join("native.dll")).unwrap();
+            let third = start();
+            let own = prepare_natives(&metadata, &root, &third).unwrap();
+            assert_ne!(own, kept);
+            assert_eq!(fs::read(own.join("native.dll")).unwrap(), b"library");
+            drop(third);
+            assert!(!own.exists(), "a folder of its own goes with the start");
+        }
+    }
+
+    #[test]
+    fn other_libraries_get_a_folder_of_their_own() {
+        let (_fixture, root, game, metadata) = native_fixture();
+        let prepare = |metadata: &Value| {
+            let scratch = crate::process_output::LaunchScratch::create(&game).unwrap();
+            prepare_natives(metadata, &root, &scratch).unwrap()
+        };
+        let first = prepare(&metadata);
+        let mut updated = metadata.clone();
+        updated["libraries"][1]["name"] = json!("fixture:own:2:natives-windows");
+        let second = prepare(&updated);
+        assert_ne!(first, second);
+        // Two versions can share one game folder and take turns.
+        assert!(first.join("native.dll").is_file());
+        let custom = first.with_file_name("natives-custom");
+        fs::create_dir(&custom).unwrap();
+        for folder in [&first, &custom] {
+            crate::instances::age_directory(folder, std::time::Duration::from_secs(31 * 24 * 60 * 60));
+        }
+        prepare(&updated);
+        assert!(!first.exists(), "unused for a month");
+        assert!(custom.is_dir() && second.is_dir());
     }
 
     #[test]
