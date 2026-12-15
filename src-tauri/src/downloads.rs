@@ -131,6 +131,10 @@ pub struct DownloadJob {
     /// The task this one retried.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retried_from: Option<String>,
+    /// Earlier attempts this task came from whose rows were cleared: the
+    /// parts they recorded are still this task's to resume.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherited_parts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     superseded: Option<bool>,
     /// Computed for every snapshot from the payload and the history; a stored
@@ -202,8 +206,9 @@ fn resumes_parts(job: &DownloadJob, jobs: &[DownloadJob]) -> bool {
     }
 }
 
-/// The rows a task was retried from, nearest first; bounded so a corrupt
-/// journal with a cycle cannot loop.
+/// The rows a task was retried from, nearest first, then the cleared
+/// attempts it and those rows inherited; bounded so a corrupt journal with a
+/// cycle cannot loop.
 fn retry_ancestors(id: &str, jobs: &[DownloadJob]) -> Vec<String> {
     let mut chain = Vec::new();
     let mut current = id;
@@ -216,6 +221,16 @@ fn retry_ancestors(id: &str, jobs: &[DownloadJob]) -> Vec<String> {
         }
         chain.push(parent.to_owned());
         current = parent;
+    }
+    let inherited: Vec<String> = std::iter::once(id)
+        .chain(chain.iter().map(String::as_str))
+        .filter_map(|row| jobs.iter().find(|job| job.id == row))
+        .flat_map(|job| job.inherited_parts.iter().cloned())
+        .collect();
+    for attempt in inherited {
+        if attempt != id && !chain.contains(&attempt) {
+            chain.push(attempt);
+        }
     }
     chain
 }
@@ -660,6 +675,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         updated_at: time,
         retry: job.retry.as_ref().map(|request| request.stored_in(folder)),
         retried_from: job.retried_from,
+        inherited_parts: Vec::new(),
         superseded: None,
         retryable: false,
         cause: None,
@@ -1090,7 +1106,25 @@ impl DownloadControl {
                 return None;
             }
             let before = state.jobs.len();
+            // Each row's earlier attempts, found before any row goes.
+            let chains: Vec<(String, Vec<String>)> = state
+                .jobs
+                .iter()
+                .map(|job| (job.id.clone(), retry_ancestors(&job.id, &state.jobs)))
+                .collect();
             state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled") || include_completed && job.status == "completed"));
+            // A kept row inherits the attempts it came from whose rows go now,
+            // so this clear and every later one (after a restart too) keeps
+            // the parts they recorded.
+            let kept: std::collections::HashSet<String> = state.jobs.iter().map(|job| job.id.clone()).collect();
+            for job in &mut state.jobs {
+                let Some((_, chain)) = chains.iter().find(|(id, _)| *id == job.id) else { continue };
+                for attempt in chain {
+                    if !kept.contains(attempt) && !job.inherited_parts.contains(attempt) {
+                        job.inherited_parts.push(attempt.clone());
+                    }
+                }
+            }
             resumable = state
                 .jobs
                 .iter()
@@ -2800,6 +2834,33 @@ mod tests {
         assert!(paused_owned.file(store.root(), "part").is_file(), "the paused task resumes this part");
         assert!(unrecorded.file(store.root(), "part").is_file(), "a part without a record may be the paused task's");
         control.finish(&paused, Some(CANCELLED));
+    }
+
+    #[test]
+    fn clear_keeps_the_part_of_every_attempt_an_interrupted_retry_came_from() {
+        // "a" failed after writing bytes; its retry "b" was cancelled before
+        // it opened the part; b's retry "c" was interrupted by a shutdown.
+        let mut b = retry_row("b", "install", "1.20.1", "cancelled", payload("install"));
+        b["retriedFrom"] = serde_json::json!("a");
+        let mut c = retry_row("c", "install", "1.20.1", "interrupted", payload("install"));
+        c["retriedFrom"] = serde_json::json!("b");
+        let journal = Journal::new(serde_json::json!([retry_row("a", "install", "1.20.1", "failed", payload("install")), b, c]));
+        let control = journal.load();
+        let store = PartStore::new(journal.0.join("parts"));
+        let first = owned_part(&store, 51, 9, &["a"]);
+        assert_eq!(control.clear_unfinished(std::slice::from_ref(&store)).unwrap().tasks, 2);
+        assert!(!gone(&store, &first), "c resumes the part a wrote");
+
+        // After a restart a later clear still keeps it: c carries what it inherited.
+        let path = journal.0.join("download-jobs.json");
+        let mut rows: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        rows.push(row("failed-later", "install", "1.20.1", "failed"));
+        fs::write(&path, serde_json::to_vec(&rows).unwrap()).unwrap();
+        let control = journal.load();
+        let later = owned_part(&store, 52, 7, &["failed-later"]);
+        assert_eq!(control.clear_unfinished(std::slice::from_ref(&store)).unwrap().tasks, 1);
+        assert!(gone(&store, &later));
+        assert!(!gone(&store, &first), "c still resumes the part a wrote");
     }
 
     #[test]
