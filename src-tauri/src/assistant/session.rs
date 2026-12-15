@@ -76,6 +76,8 @@ pub struct Reply {
 pub(crate) struct Signal {
     stopped: AtomicBool,
     pub(super) reservations: super::tools::TurnReservations,
+    // Only a running worker or blocking scan should extend the slot lifetime.
+    pub(super) permit: std::sync::Weak<tokio::sync::OwnedSemaphorePermit>,
     notify: tokio::sync::Notify,
 }
 
@@ -330,11 +332,16 @@ impl Sessions {
             .try_acquire_owned()
             .map_err(|_| LIMIT)?;
         let id = token();
-        let conversation = Conversation::new(snapshot);
+        let permit = Arc::new(permit);
+        let mut conversation = Conversation::new(snapshot);
+        conversation.signal = Arc::new(Signal {
+            permit: Arc::downgrade(&permit),
+            ..Signal::default()
+        });
         slots.insert(
             id.clone(),
             Slot {
-                permit: Arc::new(permit),
+                permit,
                 owner: owner.into(),
                 wake,
                 diagnosis: None,
