@@ -254,9 +254,69 @@ fn expired_and_invalidated_turns_cannot_publish_progress() {
     let (_root, ctx) = fixture("openai", 9, "readOnly");
     let mut parent = Conversation::new(profiles::default_snapshot(&ctx.state).unwrap());
     let mut count = 0;
-    publish(&ctx, &parent, parent.deadline, |_| count += 1);
-    publish(&ctx, &parent, Instant::now(), |_| count += 1);
+    publish(&ctx, &parent, parent.deadline, State::Running, |_| {
+        count += 1
+    });
+    publish(&ctx, &parent, Instant::now(), State::Running, |_| {
+        count += 1
+    });
     parent.snapshot.profile.revision += 1;
-    publish(&ctx, &parent, parent.deadline, |_| count += 1);
+    publish(&ctx, &parent, parent.deadline, State::Running, |_| {
+        count += 1
+    });
     assert_eq!(count, 1);
+}
+
+#[test]
+fn r9_ready_report_at_child_deadline_is_partial() {
+    use crate::assistant::llm::run_turn_tests::block_on;
+    block_on(async {
+        let now = Instant::now();
+        let signal = Signal::default();
+        for (deadline, expected) in [
+            (now, State::Partial),
+            (now + Duration::from_secs(60), State::Completed),
+        ] {
+            // A ready future wins the timeout poll even at the deadline.
+            let report = await_report(&signal, deadline, async {
+                Ok(Report {
+                    status: State::Completed,
+                    summary: "finished".into(),
+                    facts: vec![],
+                    unknowns: vec![],
+                })
+            })
+            .await;
+            assert_eq!(report.status, expected);
+            if expected == State::Partial {
+                assert_ne!(report.summary, "finished");
+            }
+        }
+    });
+}
+
+#[test]
+fn r9_timeout_reports_partial_before_the_next_child_while_parent_is_active() {
+    use crate::assistant::{llm::run_turn_tests::fixture, profiles};
+    let (_root, ctx) = fixture("openai", 9, "readOnly");
+    let mut parent = Conversation::new(profiles::default_snapshot(&ctx.state).unwrap());
+    let expired = Instant::now();
+    let mut states = vec![];
+    for (deadline, state) in [
+        (expired, State::Running),
+        (expired, State::Partial),
+        (parent.deadline, State::Queued),
+    ] {
+        publish(&ctx, &parent, deadline, state, |_| states.push(state));
+    }
+    assert_eq!(states, [State::Partial, State::Queued]);
+    parent.deadline = expired;
+    publish(&ctx, &parent, expired, State::Partial, |_| {
+        panic!("expired parent")
+    });
+    parent.deadline = expired + Duration::from_secs(60);
+    parent.signal.stop();
+    publish(&ctx, &parent, expired, State::Partial, |_| {
+        panic!("stopped parent")
+    });
 }

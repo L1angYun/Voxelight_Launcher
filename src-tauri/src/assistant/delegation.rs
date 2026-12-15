@@ -5,7 +5,7 @@ use super::{
     controls,
     llm::{self, CompletedToolResult, RawToolCall, ToolTraceItem},
     replay,
-    session::Conversation,
+    session::{Conversation, Signal},
     tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier},
 };
 use serde::{Deserialize, Serialize};
@@ -256,7 +256,7 @@ impl Progress {
         label: Option<&str>,
     ) {
         let Some(app) = ctx.app.as_ref() else { return };
-        publish(ctx, parent, deadline, |now| {
+        publish(ctx, parent, deadline, state, |now| {
             let _ = app.emit_to(
                 parent.owner.as_str(),
                 "lumen://child",
@@ -272,6 +272,7 @@ fn publish(
     ctx: &ToolContext,
     parent: &Conversation,
     deadline: Instant,
+    state: State,
     emit: impl FnOnce(Instant),
 ) {
     if ctx.mcp_session.is_some()
@@ -280,6 +281,13 @@ fn publish(
     {
         return;
     }
+    // A timeout is a terminal outcome issued by the still-active parent.
+    // Worker progress must continue to respect the shorter child deadline.
+    let deadline = if state == State::Partial {
+        parent.deadline
+    } else {
+        deadline.min(parent.deadline)
+    };
     parent.signal.while_active(|| {
         let now = Instant::now();
         if now < deadline {
@@ -480,6 +488,22 @@ impl Child<'_> {
     }
 }
 
+async fn await_report(
+    signal: &Signal,
+    deadline: Instant,
+    work: impl std::future::Future<Output = Result<Report, State>>,
+) -> Report {
+    let work = tokio::time::timeout_at(deadline.into(), Box::pin(work));
+    match signal.until_cancelled(work).await {
+        Err(_) => Report::stopped(State::Cancelled),
+        // A ready future wins a timeout poll even when synchronous processing
+        // of its final response has already used the remaining time.
+        Ok(_) if Instant::now() >= deadline => Report::stopped(State::Partial),
+        Ok(Err(_)) => Report::stopped(State::Partial),
+        Ok(Ok(result)) => result.unwrap_or_else(Report::stopped),
+    }
+}
+
 pub(super) async fn run(
     ctx: &ToolContext,
     parent: &mut Conversation,
@@ -513,12 +537,7 @@ pub(super) async fn run(
         };
         // No detached child worker. Dropping this single future cancels the
         // entire sequence, including reads, HTTP bodies and transport waits.
-        let work = tokio::time::timeout_at(deadline.into(), Box::pin(child.diagnose()));
-        match signal.until_cancelled(work).await {
-            Err(_) => Report::stopped(State::Cancelled),
-            Ok(Err(_)) => Report::stopped(State::Partial),
-            Ok(Ok(result)) => result.unwrap_or_else(Report::stopped),
-        }
+        await_report(&signal, deadline, child.diagnose()).await
     } else {
         Report::stopped(State::Denied)
     };

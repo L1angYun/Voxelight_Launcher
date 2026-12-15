@@ -97,7 +97,7 @@ impl Signal {
             publish();
         }
     }
-    fn stop(&self) {
+    pub(super) fn stop(&self) {
         {
             let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());
             self.stopped.store(true, Ordering::Release);
