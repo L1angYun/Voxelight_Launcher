@@ -1377,13 +1377,40 @@ pub async fn set_managed_server_eula(
     let mut definition = load_definition(&dir)?;
     definition.eula_accepted = accepted;
     definition.eula_accepted_at = accepted.then(|| chrono::Utc::now().to_rfc3339());
-    atomic_write(
-        &dir,
-        "eula.txt",
-        format!("# Minecraft EULA: {EULA_URL}\neula={accepted}\n").as_bytes(),
-    )?;
-    save_definition(&dir, &definition)?;
+    save_eula(&dir, &definition)?;
     server_info(&state, &registry, definition)
+}
+/// Saves both EULA records, or neither: a failed server.json puts the
+/// previous eula.txt (or its absence) back, as `save_settings` does.
+fn save_eula(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
+    let previous = match fs::File::open(safe_join(dir, "eula.txt")?) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take(MAX_PROPERTIES_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "无法读取服务端配置")?;
+            if bytes.len() as u64 > MAX_PROPERTIES_BYTES {
+                return Err("服务端配置过大".into());
+            }
+            Some(bytes)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err("无法读取服务端配置".into()),
+    };
+    let text = format!("# Minecraft EULA: {EULA_URL}\neula={}\n", definition.eula_accepted);
+    let eula = StagedFile::prepare(dir, "eula.txt", text.as_bytes())?;
+    let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
+    let config = StagedFile::prepare(dir, "server.json", &json)?;
+    let rollback = previous.map(|bytes| StagedFile::prepare(dir, "eula.txt", &bytes)).transpose()?;
+    eula.publish()?;
+    if let Err(error) = config.publish() {
+        // If eula.txt cannot be put back either, the records disagree and
+        // require_eula still refuses to start the server.
+        let _ = match rollback {
+            Some(old) => old.publish(),
+            None => fs::remove_file(&eula.target).map_err(|_| String::new()),
+        };
+        return Err(error);
+    }
+    Ok(())
 }
 async fn start_managed_server_inner(
     app: AppHandle,
@@ -1968,6 +1995,31 @@ mod tests {
         save_settings(&dir, &value).unwrap();
         assert!(properties(&dir).unwrap().contains("server-port=25570"));
         assert_eq!(load_definition(&dir).unwrap().settings.port, 25570);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn failed_eula_save_restores_the_previous_eula_file_or_its_absence() {
+        let dir = fixture_directory();
+        let mut value = definition();
+        value.id = dir.file_name().unwrap().to_str().unwrap().into();
+        value.eula_accepted = true;
+        let json = dir.join("server.json");
+        fs::create_dir(&json).unwrap();
+        let path = dir.join("eula.txt");
+        for text in [None, Some("# kept\r\neula=false\r\n")] {
+            if let Some(text) = text {
+                fs::write(&path, text).unwrap();
+            }
+            assert!(save_eula(&dir, &value).is_err());
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), text);
+            assert!(!eula_file_accepted(&dir));
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1 + usize::from(text.is_some()));
+        }
+        fs::remove_dir(json).unwrap();
+        save_eula(&dir, &value).unwrap();
+        assert!(eula_file_accepted(&dir));
+        assert!(load_definition(&dir).unwrap().eula_accepted);
         cleanup(&dir);
     }
 
