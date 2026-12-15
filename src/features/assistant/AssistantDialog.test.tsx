@@ -30,6 +30,26 @@ vi.mock("../../visual/glass/GlassSystem", async (importOriginal) => ({
   GlassSurface: ({ children, className }: { children: React.ReactNode; className?: string }) => createElement("div", { className }, children),
 }));
 
+// Rust's events reach the dialog through this stand-in: a test emits them by name.
+const tauriEvents = vi.hoisted(() => {
+  const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>();
+  return {
+    handlers,
+    count: (name: string) => handlers.get(name)?.size ?? 0,
+    emit(name: string, payload: unknown) {
+      for (const handler of [...(handlers.get(name) ?? [])]) handler({ payload });
+    },
+  };
+});
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
+    const set = tauriEvents.handlers.get(name) ?? new Set();
+    set.add(handler);
+    tauriEvents.handlers.set(name, set);
+    return () => { set.delete(handler); };
+  }),
+}));
+
 let root: Root;
 let container: HTMLDivElement;
 let appBody: HTMLDivElement | null = null;
@@ -128,6 +148,7 @@ async function askTyped(prompt: string) {
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   commandMock.mockReset().mockResolvedValue(undefined);
+  tauriEvents.handlers.clear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -824,6 +845,136 @@ describe("AssistantDialog", () => {
         expect(row()?.textContent).toContain("Thought for 0.9\u00a0s");
         await act(async () => row()!.querySelector<HTMLButtonElement>("button")!.click());
         expect(row()?.textContent).toContain("The reasoning is no longer available.");
+      });
+    });
+
+    describe("sub-agents", () => {
+      const progress = (patch: Record<string, unknown>) => act(async () => tauriEvents.emit("lumen://child", {
+        sessionId: "session", turnGeneration: 1, childId: "c1", seq: 1, state: "running", elapsedMs: 200, ...patch,
+      }));
+      const live = () => document.querySelector(".vx-assistant-thinking__child")?.textContent ?? null;
+      const report = {
+        id: "c1",
+        task: "Check <b>installed</b> versions and free memory",
+        state: "partial" as const,
+        facts: [{ source: "list_installed_versions", value: "1.21.1 and 1.20.4 are installed" }],
+        unknowns: ["Free memory was not reported"],
+        summary: "Two versions are installed.",
+        calls: [
+          { id: "k1", name: "list_installed_versions", arguments: {}, tier: "readOnly", status: "executed" as const, summary: "[]" },
+          { id: "k2", name: "get_memory_overview", arguments: {}, tier: "readOnly", status: "error" as const, summary: "Timed out" },
+        ],
+      };
+      const delegated = answer("Two versions are installed.", [
+        { id: "t1", name: "delegate_task", arguments: {}, tier: "readOnly", status: "executed", summary: "{}", child: report },
+      ]);
+
+      it("says what a sub-agent is checking while the turn runs, ignoring other sessions and stale events", async () => {
+        let finish!: (reply: AssistantTurnResponse) => void;
+        commandMock.mockImplementation(async (name) => {
+          if (name === "get_assistant_status") return statusFixture();
+          if (name === "open_assistant_session") return "session";
+          if (name === "assistant_chat") return new Promise((resolve) => { finish = resolve; });
+          return null;
+        });
+        await renderDialog();
+        await askStarter();
+        expect(tauriEvents.count("lumen://child")).toBe(1);
+        expect(live()).toBeNull();
+        await progress({ seq: 1, state: "queued" });
+        expect(live()).toBe("Sub-agent starting");
+        await progress({ seq: 2, toolLabel: "list_installed_versions" });
+        expect(live()).toBe("Sub-agent: List installed versions");
+        await progress({ sessionId: "other", seq: 3, toolLabel: "get_memory_overview" });
+        await progress({ seq: 1, toolLabel: "get_memory_overview" });
+        expect(live()).toBe("Sub-agent: List installed versions");
+        await progress({ seq: 3, state: "partial" });
+        expect(live()).toBeNull();
+        await act(async () => finish(delegated));
+        expect(document.querySelector(".vx-assistant-thinking")).toBeNull();
+        // A late event of the finished turn shows nothing.
+        await progress({ childId: "c2", seq: 1 });
+        expect(live()).toBeNull();
+      });
+
+      it("shows the report under its step as plain text, with the findings closed until asked", async () => {
+        commandMock.mockImplementation(async (name) => {
+          if (name === "get_assistant_status") return statusFixture();
+          if (name === "open_assistant_session") return "session";
+          if (name === "assistant_chat") return delegated;
+          return null;
+        });
+        await renderDialog();
+        await askStarter();
+        const block = document.querySelector<HTMLElement>(".vx-assistant-trace .vx-assistant-child")!;
+        expect(block).not.toBeNull();
+        expect(block.dataset.state).toBe("partial");
+        expect(block.textContent).toContain("Sub-agent");
+        expect(block.textContent).toContain("Partly answered");
+        expect(block.querySelector(".vx-assistant-child__task")?.textContent).toBe("Check <b>installed</b> versions and free memory");
+        expect(block.querySelector("b")).toBeNull();
+        expect(block.querySelector(".vx-assistant-child__summary")?.textContent).toBe("Two versions are installed.");
+        const toggle = block.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
+        expect(block.textContent).not.toContain("1.21.1 and 1.20.4 are installed");
+        await act(async () => toggle.click());
+        expect(toggle.getAttribute("aria-expanded")).toBe("true");
+        const panel = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+        const fact = panel.querySelector(".vx-assistant-child__fact")!;
+        expect(fact.textContent).toContain("1.21.1 and 1.20.4 are installed");
+        expect(fact.textContent).toContain("List installed versions");
+        expect(panel.textContent).toContain("Not found");
+        expect(panel.textContent).toContain("Free memory was not reported");
+        const calls = [...panel.querySelectorAll<HTMLElement>(".vx-step-trajectory__item")];
+        expect(calls.map((item) => item.dataset.stepStatus)).toEqual(["ok", "error"]);
+        expect(calls[1].textContent).toContain("Timed out");
+        await act(async () => toggle.click());
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
+        expect(document.getElementById(toggle.getAttribute("aria-controls")!)).toBeNull();
+      });
+
+      it("stops listening when the conversation ends", async () => {
+        commandMock.mockImplementation(async (name) => {
+          if (name === "get_assistant_status") return statusFixture();
+          if (name === "open_assistant_session") return "session";
+          if (name === "assistant_chat") return answer("Done");
+          return null;
+        });
+        await renderDialog();
+        await askStarter();
+        expect(tauriEvents.count("lumen://child")).toBe(1);
+        await renderDialog({ open: false });
+        expect(tauriEvents.count("lumen://child")).toBe(0);
+      });
+
+      it("marks where earlier steps were condensed and shows what was kept on request", async () => {
+        const turns: AssistantTurnResponse[] = [
+          { ...answer("First"), condensed: { steps: 6, recap: "Listed 2 instances. Read the memory overview." } },
+          { ...answer("Second"), condensed: { steps: 0, recap: "Listed 2 instances. Read the memory overview." } },
+        ];
+        commandMock.mockImplementation(async (name) => {
+          if (name === "get_assistant_status") return statusFixture();
+          if (name === "open_assistant_session") return "session";
+          if (name === "assistant_chat") return turns.shift();
+          return null;
+        });
+        await renderDialog();
+        await askStarter();
+        const marks = () => document.querySelectorAll<HTMLElement>(".vx-assistant-condensed");
+        expect(marks()).toHaveLength(1);
+        const toggle = marks()[0].querySelector<HTMLButtonElement>("button")!;
+        expect(toggle.textContent).toBe("Earlier steps condensed");
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
+        expect(transcript()).not.toContain("Listed 2 instances.");
+        await act(async () => toggle.click());
+        expect(document.getElementById(toggle.getAttribute("aria-controls")!)?.textContent)
+          .toBe("Listed 2 instances. Read the memory overview.");
+        // The mark sits above the answer it belongs to.
+        const order = [...document.querySelectorAll(".vx-assistant-condensed, .vx-assistant-message__body")];
+        expect(order.findIndex((node) => node.classList.contains("vx-assistant-condensed")))
+          .toBe(order.findIndex((node) => node.textContent === "First") - 1);
+        await askTyped("Again");
+        expect(marks()).toHaveLength(1);
       });
     });
 

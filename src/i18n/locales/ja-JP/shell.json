@@ -510,6 +510,7 @@
       "list_accounts": "アカウント一覧",
       "get_launcher_config": "ランチャー設定を読み取る",
       "get_memory_overview": "メモリ概要を読み取る",
+      "delegate_task": "サブエージェントに任せる",
       "detect_java_runtimes": "Java ランタイムを検出",
       "list_remote_versions": "リモートバージョン一覧",
       "list_loader_versions": "ローダーバージョン一覧",
@@ -679,6 +680,26 @@
       "gone": "推論の内容はもう表示できません。",
       "summary": "思考の要約"
     },
+    "child": {
+      "label": "サブエージェント",
+      "starting": "サブエージェントを起動中",
+      "working": "サブエージェントが処理中",
+      "checking": "サブエージェント：{{tool}}",
+      "states": {
+        "queued": "待機中",
+        "running": "処理中",
+        "completed": "完了",
+        "partial": "一部のみ回答",
+        "denied": "許可されていません",
+        "cancelled": "停止しました",
+        "failed": "失敗"
+      },
+      "details": "詳細",
+      "found": "確認できたこと",
+      "notFound": "確認できなかったこと",
+      "calls": "サブエージェントの手順"
+    },
+    "condensed": "以前の手順を圧縮しました",
     "profileNoModel": "モデル未設定",
     "useAutoHere": "この会話では自動にする",
     "autoHere": "この会話では思考の強さを自動にしています。"

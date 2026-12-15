@@ -512,6 +512,7 @@
       "list_accounts": "List accounts",
       "get_launcher_config": "Read launcher settings",
       "get_memory_overview": "Read memory overview",
+      "delegate_task": "Hand off to a sub-agent",
       "detect_java_runtimes": "Detect Java runtimes",
       "list_remote_versions": "List remote versions",
       "list_loader_versions": "List loader versions",
@@ -683,6 +684,26 @@
       "gone": "The reasoning is no longer available.",
       "summary": "Reasoning summary"
     },
+    "child": {
+      "label": "Sub-agent",
+      "starting": "Sub-agent starting",
+      "working": "Sub-agent working",
+      "checking": "Sub-agent: {{tool}}",
+      "states": {
+        "queued": "Waiting",
+        "running": "Working",
+        "completed": "Done",
+        "partial": "Partly answered",
+        "denied": "Not allowed",
+        "cancelled": "Stopped",
+        "failed": "Failed"
+      },
+      "details": "Details",
+      "found": "Found",
+      "notFound": "Not found",
+      "calls": "Sub-agent steps"
+    },
+    "condensed": "Earlier steps condensed",
     "profileNoModel": "No model yet",
     "useAutoHere": "Use Auto in this chat",
     "autoHere": "Thinking is on Auto in this conversation."

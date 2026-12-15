@@ -526,6 +526,7 @@
       "list_accounts": "Список аккаунтов",
       "get_launcher_config": "Чтение настроек лаунчера",
       "get_memory_overview": "Обзор памяти",
+      "delegate_task": "Передать субагенту",
       "detect_java_runtimes": "Обнаружение Java",
       "list_remote_versions": "Список удалённых версий",
       "list_loader_versions": "Список версий загрузчиков",
@@ -702,6 +703,26 @@
       "gone": "Ход рассуждений больше недоступен.",
       "summary": "Краткий ход рассуждений"
     },
+    "child": {
+      "label": "Субагент",
+      "starting": "Субагент запускается",
+      "working": "Субагент работает",
+      "checking": "Субагент: {{tool}}",
+      "states": {
+        "queued": "Ожидает",
+        "running": "Выполняется",
+        "completed": "Готово",
+        "partial": "Частичный ответ",
+        "denied": "Не разрешено",
+        "cancelled": "Остановлено",
+        "failed": "Ошибка"
+      },
+      "details": "Подробности",
+      "found": "Найдено",
+      "notFound": "Не найдено",
+      "calls": "Шаги субагента"
+    },
+    "condensed": "Ранние шаги сжаты",
     "profileNoModel": "Модель не указана",
     "useAutoHere": "Авто в этом диалоге",
     "autoHere": "В этом диалоге рассуждения в режиме «Авто»."
