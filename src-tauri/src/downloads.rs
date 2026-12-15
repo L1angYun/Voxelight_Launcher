@@ -1476,6 +1476,41 @@ impl DownloadControl {
         Ok(())
     }
 
+    /// Starts a helper process (an installer or a patcher) for the active task
+    /// unless it was cancelled. The check and the start hold the task signal,
+    /// so a cancel that returned first stops the start, and a later one waits
+    /// for it and then ends the process through the task's cancellable wait.
+    pub(crate) async fn spawn_unless_cancelled<T>(
+        &self,
+        spawn: impl FnOnce() -> std::io::Result<T>,
+    ) -> Result<std::io::Result<T>, String> {
+        let mut spawn = Some(spawn);
+        loop {
+            self.checkpoint().await?;
+            let signal = {
+                let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
+                match state.active.as_ref().and_then(|id| state.live.get(id)) {
+                    Some(task) => task.signal.clone(),
+                    None => return Ok(spawn.take().ok_or(CANCELLED)?()),
+                }
+            };
+            let (mut started, mut paused) = (None, false);
+            signal.send_if_modified(|current| {
+                match *current {
+                    RunSignal::Ready | RunSignal::Starting => started = spawn.take().map(|spawn| spawn()),
+                    RunSignal::Paused => paused = true,
+                    RunSignal::Cancelled | RunSignal::Finished => {}
+                }
+                false
+            });
+            match started {
+                Some(result) => return Ok(result),
+                None if paused => continue,
+                None => return Err(CANCELLED.into()),
+            }
+        }
+    }
+
     /// Cancellation and starting the operating-system process have one ordering.
     /// If spawning won already, the normal Stop action owns that live game.
     pub async fn start_game<T>(
@@ -2019,6 +2054,55 @@ mod tests {
             let next = control.begin("install", "next", "Next").unwrap();
             assert!(control.checkpoint().await.is_ok());
             control.finish(&next, None);
+        });
+    }
+
+    #[test]
+    fn a_helper_process_starts_only_while_its_task_runs_and_in_one_order_with_cancel() {
+        use std::sync::atomic::AtomicUsize;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = Arc::new(DownloadControl::default());
+            let starts = AtomicUsize::new(0);
+            let start = || {
+                starts.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            };
+            // A cancel that returned before the start wins.
+            let task = control.begin("install", "test", "Test").unwrap();
+            control.cancel(&task);
+            assert_eq!(control.spawn_unless_cancelled(start).await.unwrap_err(), CANCELLED);
+            assert_eq!(starts.load(Ordering::SeqCst), 0);
+            control.finish(&task, Some(CANCELLED));
+
+            // A paused task starts once it is resumed.
+            let task = control.begin("install", "next", "Next").unwrap();
+            control.set_paused(&task, true);
+            let waiter = control.spawn_unless_cancelled(start);
+            tokio::pin!(waiter);
+            assert!(tokio::time::timeout(Duration::from_millis(20), &mut waiter).await.is_err());
+            control.set_paused(&task, false);
+            assert!(waiter.await.unwrap().is_ok());
+            assert_eq!(starts.load(Ordering::SeqCst), 1);
+
+            // A cancel that comes during the start waits for it, so the task's
+            // cancellable wait sees the process and ends it.
+            let (inside, entered) = std::sync::mpsc::channel();
+            let canceller = {
+                let (control, task) = (control.clone(), task.clone());
+                std::thread::spawn(move || {
+                    entered.recv().unwrap();
+                    control.cancel(&task);
+                    std::time::Instant::now()
+                })
+            };
+            let finished = control.spawn_unless_cancelled(|| {
+                inside.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+                Ok(std::time::Instant::now())
+            }).await.unwrap().unwrap();
+            assert!(canceller.join().unwrap() >= finished);
+            assert_eq!(control.checkpoint().await.unwrap_err(), CANCELLED);
+            control.finish(&task, Some(CANCELLED));
         });
     }
 

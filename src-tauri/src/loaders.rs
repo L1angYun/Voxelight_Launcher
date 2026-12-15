@@ -1018,8 +1018,7 @@ async fn run_installer(
     let temp = crate::storage::runtime_temp_directory(stage)?;
     let proxy = crate::network::Settings::from_config(&state.snapshot()?.config).map_err(|error| error.code().to_owned())?;
     let mut command = installer_command(java, jar, stage, &temp, &proxy)?;
-    let mut child = command
-        .spawn()
+    let mut child = state.control.spawn_unless_cancelled(|| command.spawn()).await?
         .map_err(|e| format!("启动 {loader} 官方安装器失败：{e}"))?;
     let stdout = child.stdout.take().ok_or("无法读取安装器输出")?;
     let stderr = child.stderr.take().ok_or("无法读取安装器错误输出")?;
@@ -1780,8 +1779,7 @@ async fn install_optifine_from_jar(
         0,
         "生成 OptiFine 补丁客户端库",
     );
-    let mut child = command
-        .spawn()
+    let mut child = state.control.spawn_unless_cancelled(|| command.spawn()).await?
         .map_err(|e| format!("无法启动 OptiFine Patcher：{e}"))?;
     let stdout = child.stdout.take().ok_or("无法读取 OptiFine Patcher 输出")?;
     let stderr = child.stderr.take().ok_or("无法读取 OptiFine Patcher 错误输出")?;
@@ -4387,6 +4385,21 @@ mod tests {
             assert!(compatible_loader_profile(&existing, &profile), "{name}");
             profile["launcherMetadata"]["loaderVersion"] = json!("other");
             assert!(!compatible_loader_profile(&existing, &profile), "{name}");
+        }
+    }
+
+    #[test]
+    fn installer_and_patcher_start_only_through_the_cancel_gate() {
+        let source = crate::storage::executable_source(include_str!("loaders.rs"));
+        let (production, _) = source.split_once("#[cfg(test)]").unwrap();
+        let body = |name: &str| {
+            let (_, rest) = production.split_once(name).expect(name);
+            rest.split_once("\n}").expect(name).0.to_owned()
+        };
+        for name in ["async fn install_optifine_from_jar(", "async fn run_installer("] {
+            let body = body(name);
+            assert_eq!(body.matches(".spawn()").count(), 1, "{name}");
+            assert!(body.contains("state.control.spawn_unless_cancelled(|| command.spawn()"), "{name}");
         }
     }
 

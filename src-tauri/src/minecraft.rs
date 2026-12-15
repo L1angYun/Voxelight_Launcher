@@ -4098,7 +4098,8 @@ async fn select_or_install_java_constrained(
     metadata: &Value,
     constraint: JavaConstraint,
 ) -> Result<JavaRuntime, String> {
-    let selected = select_java(config, &state.data_dir, &constraint).await;
+    // Probing installed runtimes can take seconds each; a cancel ends the wait.
+    let selected = state.control.during_cancellable_io(select_java(config, &state.data_dir, &constraint)).await?;
     let java = if needs_official_install(config, &selected, &constraint) {
         let installed = install_official_java(state, app, metadata, config, &constraint).await;
         state.control.checkpoint().await?;
