@@ -256,9 +256,12 @@ fn the_update_is_installed_where_the_running_launcher_is_installed() {
     // NSIS would install a second copy in its default folder instead.
     let stage = Stage::new();
     let installation = stage.root.path().join("moved Voxelight");
-    std::fs::create_dir(&installation).unwrap();
-    std::fs::write(installation.join("voxelight-launcher.exe"), b"launcher").unwrap();
-    std::fs::write(installation.join("uninstall.exe"), b"uninstaller").unwrap();
+    std::fs::create_dir_all(installation.join("licenses")).unwrap();
+    for name in ["voxelight-launcher.exe", "uninstall.exe", "licenses/THIRD_PARTY_NOTICES.md"] {
+        std::fs::write(installation.join(name), b"installed").unwrap();
+    }
+    let inventory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../licenses/dependency-inventory.json");
+    std::fs::copy(inventory, installation.join("licenses/dependency-inventory.json")).unwrap();
     let mut inputs = stage.inputs();
     inputs.relaunch = installation.join("voxelight-launcher.exe");
     let deps = FakeDeps::working();
@@ -280,6 +283,45 @@ fn the_update_is_installed_where_the_running_launcher_is_installed() {
     std::fs::create_dir(loose.join("uninstall.exe")).unwrap();
     assert_eq!(helper::install_destination(&inputs.relaunch), None, "a folder named like the uninstaller");
     assert_eq!(helper::install_destination(Path::new("voxelight-launcher.exe")), None, "a relative path");
+}
+
+#[test]
+fn a_loose_launcher_cannot_redirect_the_update_into_another_app() {
+    // Other NSIS installers also write uninstall.exe. Installing there would overwrite it.
+    let stage = Stage::new();
+    let other = stage.root.path().join("Other App");
+    std::fs::create_dir_all(other.join("licenses")).unwrap();
+    std::fs::write(other.join("voxelight-launcher.exe"), b"loose copy").unwrap();
+    std::fs::write(other.join("uninstall.exe"), b"another program's uninstaller").unwrap();
+    let launcher = other.join("voxelight-launcher.exe");
+    assert_eq!(helper::install_destination(&launcher), None, "only another program's uninstaller");
+    std::fs::write(other.join("licenses/THIRD_PARTY_NOTICES.md"), b"notices").unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "without the dependency inventory");
+    std::fs::create_dir(other.join("licenses/dependency-inventory.json")).unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "a folder named like the inventory");
+    std::fs::remove_dir(other.join("licenses/dependency-inventory.json")).unwrap();
+    let inventory = other.join("licenses/dependency-inventory.json");
+    std::fs::write(&inventory, b"invalid").unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "unreadable inventory format");
+    std::fs::write(&inventory, br#"{"project":"Other App"}"#).unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "another program's inventory");
+    std::fs::write(&inventory, br#"{"project":"Voxelight Launcher","version":"0.6.0"}"#).unwrap();
+    let expected: PathBuf = other.components().collect();
+    assert_eq!(helper::install_destination(&launcher), Some(expected), "an older Voxelight installation");
+    std::fs::remove_file(other.join("licenses/THIRD_PARTY_NOTICES.md")).unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "without third-party notices");
+}
+
+/// Voxelight's installer writes the files the helper takes as proof of an
+/// installation: they are bundle resources.
+#[test]
+fn the_installation_proof_files_are_bundle_resources() {
+    let config: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let resources = &config["bundle"]["resources"];
+    assert_eq!(resources["../THIRD_PARTY_NOTICES.md"], "licenses/THIRD_PARTY_NOTICES.md");
+    assert_eq!(resources["../licenses/"], "licenses/");
+    let template = include_str!("../../installer/windows/installer.nsi");
+    assert!(template.contains(r#"WriteUninstaller "$INSTDIR\uninstall.exe""#));
 }
 
 #[cfg(windows)]

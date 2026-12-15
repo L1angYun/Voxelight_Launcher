@@ -134,13 +134,11 @@ pub(crate) fn validate_staging(installer: &Path, root: &Path) -> Result<(), Stri
     Ok(())
 }
 
-/// The folder the installer must update: the one the running launcher was
-/// started from, when the installer wrote it (its uninstaller is there; a
-/// moved installation keeps it). Without it NSIS installs where the registry
-/// points, or into its default folder when that location is gone, and the
-/// launcher the user started stays old. `None` keeps that default for a loose
-/// copy. NSIS takes `/D=` unquoted and only as an absolute path with `\`.
+/// A moved installation keeps its uninstaller and bundled license files.
+/// A loose copy leaves the destination to NSIS. NSIS takes `/D=` unquoted
+/// and only as an absolute path with `\`.
 pub(crate) fn install_destination(launcher: &Path) -> Option<PathBuf> {
+    use std::io::{BufReader, Read};
     use std::path::Component;
     let folder: PathBuf = launcher.parent()?.components().collect();
     let mut components = folder.components();
@@ -161,8 +159,21 @@ pub(crate) fn install_destination(launcher: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let uninstaller = std::fs::symlink_metadata(folder.join("uninstall.exe")).ok()?;
-    (uninstaller.is_file() && !uninstaller.file_type().is_symlink()).then_some(folder)
+    // Other NSIS apps also ship uninstall.exe. Identify our bundle by the
+    // project in its license inventory, independent of the installed version.
+    let inventory = folder.join("licenses/dependency-inventory.json");
+    for path in [folder.join("uninstall.exe"), folder.join("licenses/THIRD_PARTY_NOTICES.md"), inventory.clone()] {
+        if !crate::instances::checked_absolute(&path).ok()?.is_file() {
+            return None;
+        }
+    }
+    #[derive(serde::Deserialize)]
+    struct Inventory {
+        project: String,
+    }
+    let file = std::fs::File::open(inventory).ok()?.take(1024 * 1024);
+    let inventory: Inventory = serde_json::from_reader(BufReader::new(file)).ok()?;
+    (inventory.project == "Voxelight Launcher").then_some(folder)
 }
 
 fn hash_matches(file: &mut std::fs::File, size: u64, sha256: &str) -> bool {
