@@ -517,8 +517,8 @@ fn creation_time(child: &std::process::Child) -> u64 {
     (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime)
 }
 
-/// R1: the helper is force-killed after the installer ran but before it
-/// cleaned up. The next start removes what the update created, and only that.
+/// The launcher self-update helper is killed after installation. The next
+/// startup sweep removes only the files owned by that hand-off.
 #[cfg(windows)]
 #[test]
 fn a_hand_off_killed_after_installing_is_cleaned_up_by_a_later_start() {
