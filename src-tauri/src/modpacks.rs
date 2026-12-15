@@ -2264,6 +2264,7 @@ async fn import_inner(
     let StagedPack { downloaded, skipped, warnings, .. } = staged;
     // Cancelling while the lock is written must still leave only the disposable stage.
     state.control.checkpoint().await?;
+    instances::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_stage(&mut owned_stage, &final_dir) {
         return Err(format!("{PACK_STAGE_KEPT} {}：{error}", kept.display()));
     }
@@ -2365,6 +2366,7 @@ async fn import_personal_backup(
         }
     }
     state.control.checkpoint().await?;
+    instances::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_stage(owned_stage, &final_dir) {
         return Err(format!(
             "无法提交个人备份，完整暂存目录保留在 {}：{error}",

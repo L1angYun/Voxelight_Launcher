@@ -1516,7 +1516,9 @@ where
         if name != game_version && official_version_name(state, &config, &name) {
             return Err(crate::errors::INSTANCE_OFFICIAL_NAME.into());
         }
-        if !registers_vanilla_folder {
+        if registers_vanilla_folder {
+            crate::instances::require_version_available(state, &root, &name)?;
+        } else {
             write_instance_profile(state, &root, &name, &base_id, &installed_id, &loader)?;
         }
         let (detected_loader, detected_version) = if loader == "vanilla" {
@@ -1932,6 +1934,7 @@ fn copy_version_folder(
     if destination.exists() {
         return Err("实例文件夹名已存在，请换一个名称".into());
     }
+    crate::instances::require_version_available(state, root, name)?;
     staging
         .publish(&destination)
         .map_err(|error| format!("无法提交复制实例文件夹：{error}"))?;

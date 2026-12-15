@@ -1350,6 +1350,7 @@ fn convert_managed_instance_using(
     let mut stage = crate::modpacks::pack_staging_directory(&root)?;
     write_profile(stage.path(), &name, &bytes)?;
     let profile_path = conversion_profile_path(&journal, &target)?;
+    require_version_available(state, &root, &name)?;
     write_conversion_journal(state, &journal)?;
     let mut moving = journal.clone();
     moving.phase = "moving".into();
@@ -8691,6 +8692,35 @@ mod backup_recovery_tests {
             validated: false,
             profile_sha256: None,
         }
+    }
+
+    #[test]
+    fn c07_conversion_rechecks_the_destination_after_staging() {
+        let (_holder, root, source, state) = conversion_fixture("legacy", "1.21.1");
+        blocking(&runtime(), move || {
+            let result = convert_managed_instance_using(&state, "legacy", Some("Pack"), |dir, name, bytes| {
+                crate::commands::write_instance_profile_bytes(dir, name, bytes)?;
+                let folder = backup_folder(&state, "other")?;
+                fs::create_dir_all(&folder).unwrap();
+                let parked = Instance {
+                    id: "other".into(),
+                    game_directory: root.join("versions/Pack").to_string_lossy().into_owned(),
+                    ..Default::default()
+                };
+                write_intent(&folder, &RestoreIntent {
+                    token: Uuid::new_v4(),
+                    kind: RestoreKind::PackUpdate,
+                    before: parked.clone(),
+                    after: parked,
+                    original: None,
+                    selected: RestoreIdentity { id: Uuid::new_v4(), manifest_sha256: "0".repeat(64) },
+                })
+            });
+            assert_eq!(result.unwrap_err(), crate::errors::RESTORE_PENDING);
+            assert!(source.join("mods/sodium.jar").is_file());
+            assert!(!root.join("versions/Pack").exists());
+            assert!(read_conversion_journal(&state, "legacy").unwrap().is_none());
+        });
     }
 
     #[test]
