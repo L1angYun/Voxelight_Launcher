@@ -172,6 +172,7 @@
     "manualOnlyHint":  "作者只允许在 CurseForge 下载此文件。",
     "curseforgeSkipped":  "未设置 CurseForge API Key，未检查 CurseForge 文件的更新。",
     "curseforgeFailed":  "未能检查 CurseForge 文件的更新，下面只有 Modrinth 的结果。",
+    "updatesIncomplete":  "部分文件没能检查完整，下面可能缺少一些更新。",
     "worlds":  "世界",
     "worldName":  "导入后的名称",
     "worldNamePlaceholder":  "保留原名称",

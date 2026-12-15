@@ -202,6 +202,17 @@ async fn scan(
     directory: &Path,
     kind: ResourceKind,
 ) -> Result<Vec<LocalEntry>, String> {
+    let mut entries = local_entries(state, directory, kind).await?;
+    identify_entries(api, &mut entries).await?;
+    Ok(entries)
+}
+
+/// The resource files of `directory` with their SHA-512, not yet identified.
+async fn local_entries(
+    state: &LauncherState,
+    directory: &Path,
+    kind: ResourceKind,
+) -> Result<Vec<LocalEntry>, String> {
     if !directory.exists() {
         return Ok(Vec::new());
     }
@@ -225,15 +236,19 @@ async fn scan(
             version: None,
         });
     }
+    Ok(entries)
+}
+
+async fn identify_entries(api: &reqwest::Client, entries: &mut [LocalEntry]) -> Result<(), String> {
     let values = identify(
         api,
         &entries.iter().map(|v| v.hash.clone()).collect::<Vec<_>>(),
     )
     .await?;
-    for entry in &mut entries {
+    for entry in entries {
         entry.version = values.get(&entry.hash).cloned();
     }
-    Ok(entries)
+    Ok(())
 }
 
 fn latest(versions: Vec<Version>) -> Option<Version> {
@@ -1499,28 +1514,36 @@ where
     Ok((id, output))
 }
 
+/// The Modrinth update rows of `directory`, every file Modrinth identified,
+/// and why Modrinth could not be checked in full.
 pub(super) async fn updates(
     state: &LauncherState,
     directory: &Path,
     minecraft: &str,
     loader: Option<&str>,
     kind: ResourceKind,
-) -> Result<(Vec<ResourceUpdate>, HashSet<String>), String> {
+) -> Result<(Vec<ResourceUpdate>, HashSet<String>, Option<String>), String> {
     require_no_pending(directory)?;
     let api = client(state, false)?;
-    let locals = scan(state, &api, directory, kind).await?;
+    let mut locals = local_entries(state, directory, kind).await?;
     let mut results = Vec::new();
     // Every file Modrinth identified, updatable or not: CurseForge skips them.
     let mut identified = HashSet::new();
+    if let Err(error) = identify_entries(&api, &mut locals).await {
+        return modrinth_failed(error, results, identified);
+    }
+    identified.extend(locals.iter().filter(|entry| entry.version.is_some()).map(|entry| entry.file_name.clone()));
     let mut cache = HashMap::<String, Option<Version>>::new();
     for entry in locals {
         state.control.checkpoint().await?;
         let Some(current) = entry.version else {
             continue;
         };
-        identified.insert(entry.file_name.clone());
         if !cache.contains_key(&current.project_id) {
-            let versions = project_versions(&api, &current.project_id, minecraft, loader).await?;
+            let versions = match project_versions(&api, &current.project_id, minecraft, loader).await {
+                Ok(versions) => versions,
+                Err(error) => return modrinth_failed(error, results, identified),
+            };
             let candidate = versions.into_iter()
                 .filter(|version| version.project_id == current.project_id)
                 .filter_map(|version| {
@@ -1534,14 +1557,13 @@ pub(super) async fn updates(
         let Some(new) = cache.get(&current.project_id).and_then(Option::as_ref) else {
             continue;
         };
-        if new.id == current.id
-            || !published_later(&new.date_published, &current.date_published)
-            || primary_file(new)?
-                .hashes
-                .sha512
-                .eq_ignore_ascii_case(&entry.hash)
-        {
+        if new.id == current.id || !published_later(&new.date_published, &current.date_published) {
             continue;
+        }
+        match primary_file(new) {
+            Ok(file) if file.hashes.sha512.eq_ignore_ascii_case(&entry.hash) => continue,
+            Ok(_) => {}
+            Err(error) => return modrinth_failed(error, results, identified),
         }
         results.push(ResourceUpdate {
             file_name: entry.file_name,
@@ -1569,7 +1591,21 @@ pub(super) async fn updates(
             project_url: None,
         });
     }
-    Ok((results, identified))
+    Ok((results, identified, None))
+}
+
+/// A Modrinth failure keeps the rows found so far and leaves every file it
+/// did not identify to CurseForge; a cancel or a proxy failure still ends the
+/// whole check.
+fn modrinth_failed(
+    error: String,
+    results: Vec<ResourceUpdate>,
+    identified: HashSet<String>,
+) -> Result<(Vec<ResourceUpdate>, HashSet<String>, Option<String>), String> {
+    if error == CANCELLED || error.starts_with("proxy.") {
+        return Err(error);
+    }
+    Ok((results, identified, Some(error)))
 }
 
 pub(super) async fn update_one(

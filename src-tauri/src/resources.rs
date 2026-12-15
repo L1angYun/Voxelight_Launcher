@@ -2663,6 +2663,10 @@ pub struct ResourceUpdateCheck {
     /// CurseForge could not be checked; the Modrinth rows are still complete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curseforge_error: Option<String>,
+    /// Modrinth could not be checked in full; CurseForge checked every file
+    /// Modrinth did not identify.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modrinth_error: Option<String>,
 }
 
 /// A CurseForge failure keeps the Modrinth rows (reported beside them); a
@@ -2691,7 +2695,7 @@ pub async fn check_resource_updates(
         .begin("resource-check", &version_id, "检查资源更新")?;
     let result: AppResult<ResourceUpdateCheck> = async {
         let target = resource_target(&state, &version_id, instance_id.as_deref(), kind)?;
-        let (mut updates, identified) = resource_transactions::updates(
+        let (mut updates, identified, modrinth_error) = resource_transactions::updates(
             &state,
             &target.directory,
             &target.minecraft,
@@ -2715,7 +2719,7 @@ pub async fn check_resource_updates(
         state.control.checkpoint().await.map_err(expected)?;
         let (curseforge, curseforge_skipped, curseforge_error) = curseforge_part(curseforge)?;
         updates.extend(curseforge);
-        Ok(ResourceUpdateCheck { updates, curseforge_skipped, curseforge_error })
+        Ok(ResourceUpdateCheck { updates, curseforge_skipped, curseforge_error, modrinth_error })
     }
     .await;
     state.control.finish(
@@ -5071,7 +5075,7 @@ mod tests {
                 json(serde_json::json!([current, release])),
             ]);
             let _endpoints = Endpoints::set(&state, &api, &cdn);
-            let (rows, identified) = runtime.block_on(resource_transactions::updates(
+            let (rows, identified, _) = runtime.block_on(resource_transactions::updates(
                 &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod,
             )).unwrap();
             assert!(identified.contains("beta.jar"));
@@ -5080,6 +5084,76 @@ mod tests {
         drop(state);
         cleanup_fixture(root);
         assert_eq!(offers, [0, 0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn a_modrinth_outage_still_leaves_its_unidentified_files_to_curseforge() {
+        let (root, state) = resource_fixture();
+        save_curseforge_key(&state);
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        let bytes = b"curseforge only while modrinth is down".as_slice();
+        fs::write(directory.join("a.jar"), bytes).unwrap();
+        let cdn = RangeServer::new(Vec::new());
+        let runtime = c8_runtime();
+
+        // Identification itself fails: nothing is Modrinth's, so CurseForge checks every file.
+        let api = RangeServer::new(vec![Scripted::status(503)]);
+        let endpoints = Endpoints::set(&state, &api, &cdn);
+        let (rows, identified, modrinth_error) = runtime
+            .block_on(resource_transactions::updates(&state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod))
+            .expect("a Modrinth outage is not a failed check");
+        assert!(rows.is_empty() && identified.is_empty());
+        assert!(modrinth_error.as_deref().is_some_and(|error| error.contains("503")), "{modrinth_error:?}");
+        drop(endpoints);
+
+        let current = c8_fingerprint_of(curseforge_file(1300, "a.jar", 1, &cdn, bytes), bytes);
+        let mut current_page = current.clone();
+        current_page["releaseType"] = serde_json::json!(1);
+        let mut newest = curseforge_file(1301, "a-new.jar", 2, &cdn, b"newer curseforge only file".as_slice());
+        newest["releaseType"] = serde_json::json!(1);
+        let api = RangeServer::new(vec![
+            c8_fingerprint_answer(current),
+            c8_project_list(),
+            json(serde_json::json!({"data": [current_page, newest]})),
+        ]);
+        let endpoints = Endpoints::set(&state, &api, &cdn);
+        let (rows, _) = runtime
+            .block_on(crate::curseforge::curseforge_updates(
+                &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "mod", &identified,
+            ))
+            .unwrap();
+        assert_eq!(rows.iter().map(|row| row.new_file_id).collect::<Vec<_>>(), [Some(1301)]);
+        drop(endpoints);
+
+        // A project's versions fail after identification: its file stays Modrinth's.
+        let version = modrinth_version("identified-before-outage", 1, &cdn, bytes);
+        let api = RangeServer::new(vec![
+            json(serde_json::json!({ format!("{:x}", Sha512::digest(bytes)): version })),
+            Scripted::status(500),
+        ]);
+        let endpoints = Endpoints::set(&state, &api, &cdn);
+        let (rows, identified, modrinth_error) = runtime
+            .block_on(resource_transactions::updates(&state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod))
+            .expect("a Modrinth outage is not a failed check");
+        assert!(rows.is_empty());
+        assert_eq!(identified, HashSet::from(["a.jar".to_owned()]));
+        assert!(modrinth_error.as_deref().is_some_and(|error| error.contains("500")), "{modrinth_error:?}");
+        drop(endpoints);
+
+        // A cancel still ends the whole check.
+        let api = RangeServer::new(vec![Scripted::status(503)]);
+        let endpoints = Endpoints::set(&state, &api, &cdn);
+        let task = state.control.begin("resource-check", "fixture", "检查资源更新").unwrap();
+        state.control.cancel(&task);
+        let result = runtime.block_on(resource_transactions::updates(
+            &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod,
+        ));
+        assert_eq!(result.map(|_| ()).unwrap_err(), CANCELLED);
+        state.control.finish(&task, Some(CANCELLED));
+        drop(endpoints);
+        drop(state);
+        cleanup_fixture(root);
     }
 
     #[test]
@@ -7383,7 +7457,7 @@ mod tests {
         ]);
         let endpoints = Endpoints::set(&state, &api, &cdn);
         let runtime = c8_runtime();
-        let (rows, identified) = runtime
+        let (rows, identified, modrinth_error) = runtime
             .block_on(resource_transactions::updates(
                 &state,
                 &directory,
@@ -7392,7 +7466,7 @@ mod tests {
                 ResourceKind::Mod,
             ))
             .unwrap();
-        assert!(rows.is_empty());
+        assert!(rows.is_empty() && modrinth_error.is_none());
         assert_eq!(
             identified,
             ["a.jar".to_owned()].into_iter().collect::<HashSet<_>>()

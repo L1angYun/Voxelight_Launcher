@@ -555,6 +555,7 @@ export function InstanceContent({
         <div className="vx-content-updates">
           {manager.curseforgeSkipped ? <Notice tone="info" live="off" className="vx-curseforge-notice">{t("library:curseforgeSkipped")}</Notice> : null}
           {manager.curseforgeFailed ? <Notice tone="warning" live="off" className="vx-curseforge-notice">{t("library:curseforgeFailed")}</Notice> : null}
+          {manager.updatesIncomplete ? <Notice tone="warning" live="off" className="vx-curseforge-notice">{t("library:updatesIncomplete")}</Notice> : null}
           {checkingUpdates ? <p className="sr-only" role="status">{t("settings:updates.status.checking")}</p> : null}
           {(updates?.length ?? 0) > 0 && selectableUpdates.length === 0 && !checkingUpdates ? (
             <Notice tone="info" live="off">{t("library:manualOnlyHint")}</Notice>

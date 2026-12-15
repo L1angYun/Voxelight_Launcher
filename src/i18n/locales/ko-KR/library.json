@@ -172,6 +172,7 @@
     "manualOnlyHint":  "제작자가 CurseForge에서만 다운로드를 허용합니다.",
     "curseforgeSkipped":  "CurseForge API 키가 설정되지 않아 CurseForge 파일의 업데이트는 확인하지 않았습니다.",
     "curseforgeFailed":  "CurseForge 파일의 업데이트를 확인할 수 없어 Modrinth 결과만 표시됩니다.",
+    "updatesIncomplete":  "일부 파일을 끝까지 확인하지 못해 이 목록에 없는 업데이트가 있을 수 있습니다.",
     "worlds":  "월드",
     "worldName":  "가져온 후 이름",
     "worldNamePlaceholder":  "원래 이름 유지",

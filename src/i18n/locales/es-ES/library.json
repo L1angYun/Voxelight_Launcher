@@ -174,6 +174,7 @@
     "manualOnlyHint":  "El autor solo permite descargas desde CurseForge.",
     "curseforgeSkipped":  "No hay ninguna clave de API de CurseForge configurada, por lo que no se comprobaron actualizaciones de archivos de CurseForge.",
     "curseforgeFailed":  "No se pudieron comprobar actualizaciones de los archivos de CurseForge; solo se muestran resultados de Modrinth.",
+    "updatesIncomplete":  "Algunos archivos no se pudieron comprobar por completo, así que puede que falten actualizaciones en esta lista.",
     "worlds":  "Mundos",
     "worldName":  "Nombre tras importar",
     "worldNamePlaceholder":  "Conservar el nombre",

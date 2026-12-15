@@ -184,6 +184,7 @@
     "manualOnlyHint":  "Автор разрешает скачивание только с сайта CurseForge.",
     "curseforgeSkipped":  "Ключ API CurseForge не задан, поэтому файлы CurseForge не проверялись на обновления.",
     "curseforgeFailed":  "Не удалось проверить обновления файлов CurseForge; показаны только результаты Modrinth.",
+    "updatesIncomplete":  "Некоторые файлы не удалось проверить полностью, поэтому в списке могут быть не все обновления.",
     "worlds":  "Миры",
     "worldName":  "Название после импорта",
     "worldNamePlaceholder":  "Исходное название",
