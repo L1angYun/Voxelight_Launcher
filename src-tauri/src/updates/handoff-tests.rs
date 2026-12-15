@@ -328,15 +328,19 @@ fn the_installation_proof_files_are_bundle_resources() {
 #[test]
 fn the_installer_destination_is_the_last_argument_and_unquoted() {
     let stage = Stage::new();
-    // A probe batch file prints the arguments exactly as it received them.
-    let probe = stage.root.path().join("probe.cmd");
+    let checkout = stage.root.path().join("用户 R&D");
+    std::fs::create_dir(&checkout).unwrap();
+    // Only echo fixed ASCII arguments. cmd.exe interprets metacharacters in
+    // %* and encodes its output using the console's code page.
+    let probe = checkout.join("probe.cmd");
     std::fs::write(&probe, "@echo(%*\r\n").unwrap();
-    let destination = stage.root.path().join("Voxelight Launcher");
-    let output = helper::installer_command(&probe, &helper::INSTALLER_ARGS, Some(&destination), None).output().unwrap();
-    let text = String::from_utf8_lossy(&output.stdout).trim_end().to_owned();
-    assert_eq!(text, format!("/P /UPDATE /R /D={}", destination.display()));
+    let destination = Path::new(r"C:\Program Files\Voxelight Launcher");
+    let output = helper::installer_command(&probe, &helper::INSTALLER_ARGS, Some(destination), None).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout.trim_ascii_end(), br"/P /UPDATE /R /D=C:\Program Files\Voxelight Launcher");
     let output = helper::installer_command(&probe, &helper::INSTALLER_ARGS, None, None).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), "/P /UPDATE /R");
+    assert!(output.status.success());
+    assert_eq!(output.stdout.trim_ascii_end(), b"/P /UPDATE /R");
 }
 
 #[test]
