@@ -813,10 +813,8 @@ pub(super) fn authenticate(
 
 const CONTEXT_OVERFLOW: &str = "context_length_exceeded";
 
-fn explicit_overflow(status: u16, bytes: &[u8]) -> bool {
-    if !matches!(status, 400 | 413 | 422) { return false; }
-    let Ok(body) = serde_json::from_slice::<Value>(bytes) else { return false; };
-    let error = body.get("error").unwrap_or(&body);
+fn explicit_overflow(body: &Value) -> bool {
+    let error = body.get("error").unwrap_or(body);
     if ["code", "type"].iter().any(|k| matches!(error[*k].as_str(),
         Some(CONTEXT_OVERFLOW | "context_window_exceeded" | "prompt_too_long"))) {
         return true;
@@ -848,14 +846,16 @@ async fn send_json_inner(
     let status = response.status();
     let bytes = read_provider_body(response, api_key).await?;
     if !status.is_success() {
-        if chat && explicit_overflow(status.as_u16(), &bytes) {
+        let error_body = || serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| json!({"message": String::from_utf8_lossy(&bytes)}));
+        if chat && matches!(status.as_u16(), 400 | 413 | 422) && explicit_overflow(&error_body()) {
             return Err(AssistantFailure {
                 kind: CONTEXT_OVERFLOW.into(), status: Some(status.as_u16()), message: String::new(),
             });
         }
         if let Some((snapshot, patch)) = initial {
             if snapshot.profile.thinking != super::profiles::Effort::Auto && matches!(status.as_u16(),400|422) {
-                let body = serde_json::from_slice(&bytes).unwrap_or_else(|_|json!({"message":String::from_utf8_lossy(&bytes)}));
+                let body = error_body();
                 if super::controls::option_rejected(status.as_u16(),&body,patch) {
                     super::controls::reject(snapshot);
                     return Err(AssistantFailure {kind:"unsupportedEffort".into(),status:Some(status.as_u16()),message:String::new()});
@@ -870,6 +870,11 @@ async fn send_json_inner(
     if !body["error"].is_null() || body["type"] == "error"
         || body["base_resp"]["status_code"].as_i64().is_some_and(|code|code!=0)
     {
+        if chat && explicit_overflow(&body) {
+            return Err(AssistantFailure {
+                kind: CONTEXT_OVERFLOW.into(), status: Some(status.as_u16()), message: String::new(),
+            });
+        }
         return Err(AssistantFailure::provider(Some(status.as_u16()), "provider error".into()));
     }
     Ok((status.as_u16(), body))

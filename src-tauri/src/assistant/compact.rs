@@ -230,7 +230,11 @@ pub(super) fn fit(
             changed = true;
             continue;
         }
-        if session.snapshot.profile.route.preset_id() == Some("openai") {
+        let profile = &session.snapshot.profile;
+        if profile.route.preset_id() == Some("openai")
+            && super::controls::supports_tools(profile)
+            && super::controls::capabilities(profile).allowed.len() > 1
+        {
             if let Some(end) = independent_read(&messages[*closed..]) {
                 let n = end - 2;
                 messages.drain(*closed + 1..*closed + end);
@@ -274,6 +278,18 @@ fn independent_read(active: &[Value]) -> Option<usize> {
         return None;
     }
     for (call, result) in calls.iter().zip(&active[2..end]) {
+        // A signature may belong to just the first call in a parallel batch.
+        if !call
+            .as_object()?
+            .keys()
+            .all(|k| matches!(k.as_str(), "type" | "id" | "function"))
+            || !call["function"]
+                .as_object()?
+                .keys()
+                .all(|k| matches!(k.as_str(), "name" | "arguments"))
+        {
+            return None;
+        }
         let spec = tools::find_tool(call["function"]["name"].as_str()?)?;
         if spec.tier != tools::ToolTier::ReadOnly
             || result["role"] != "tool"

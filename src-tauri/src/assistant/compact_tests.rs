@@ -289,3 +289,89 @@ fn byte_pressure_on_multibyte_turns_keeps_the_newest_group_and_current_question(
     assert_eq!(turn.calls, 19);
     assert_eq!(turn.deadline, deadline);
 }
+
+#[test]
+fn explicit_structured_provider_error_in_success_envelope_can_rebuild_once() {
+    let mock = MockProvider::openai(vec![
+        openai_text("old"),
+        json!({"error":{"type":"context_window_exceeded"}}),
+        openai_text("recovered"),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "readOnly");
+    let sessions = Sessions::default();
+    let id = sessions
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    let run = |text: &str| block_on(sessions.run("main", &ctx, start(&id, text)));
+    run("earlier").unwrap();
+    let answer = run("question").unwrap();
+    assert_eq!(answer.reply, "recovered");
+    assert_eq!(mock.requests().len(), 3);
+    assert!(answer.condensed.is_some());
+}
+
+#[test]
+fn only_plain_independent_read_groups_can_fold_during_an_active_turn() {
+    use crate::assistant::{
+        compact::{fit, Phase},
+        profiles::Route,
+    };
+    let (_root, ctx) = fixture("openai", 9, "controlled");
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let read = json!({"role":"assistant","tool_calls":[
+        {"id":"a","function":{"name":"list_instances"}},{"id":"b","function":{"name":"get_memory_overview"}}
+    ]});
+    let complete = vec![
+        json!({"role":"user","content":"check"}),
+        read,
+        json!({"role":"tool","tool_call_id":"a","content":"private"}),
+        json!({"role":"tool","tool_call_id":"b","content":"private"}),
+        json!({"role":"assistant","tool_calls":[{"id":"c","function":{"name":"list_instances"}}]}),
+        json!({"role":"tool","tool_call_id":"c","content":"current"}),
+    ];
+    for scenario in [
+        "read", "missing", "partial", "signed", "opaque", "write", "strict", "unknown",
+    ] {
+        let mut session = Conversation::new(snapshot.clone());
+        let mut messages = complete.clone();
+        session.snapshot.profile.route =
+            Route::from_endpoint("openai", "https://api.openai.com/v1").unwrap();
+        session.snapshot.profile.model = "gpt-5.4".into();
+        match scenario {
+            "missing" => messages[3]["tool_call_id"] = json!("mismatch"),
+            "partial" => messages.truncate(3),
+            "signed" => messages[1]["reasoning_content"] = json!("private"),
+            "opaque" => {
+                messages[1]["tool_calls"][0]["extra_content"] = json!({"signature":"private"})
+            }
+            "write" => {
+                messages[1]["tool_calls"][0]["function"]["name"] = json!("update_instance_notes")
+            }
+            "strict" => {
+                session.snapshot.profile.route =
+                    Route::from_endpoint("openai", "https://api.deepseek.com").unwrap()
+            }
+            "unknown" => session.snapshot.profile.model = "unknown-deployment".into(),
+            _ => {}
+        }
+        let original = messages.clone();
+        let mut closed = 0;
+        let ok = fit(
+            &mut session,
+            &mut messages,
+            &mut closed,
+            &json!({}),
+            Phase::Recover {
+                previous_template: 2,
+            },
+        );
+        if scenario == "read" {
+            assert!(ok);
+            assert_eq!(messages[0], original[0]);
+            assert_eq!(messages[1..], original[4..]);
+        } else {
+            assert!(!ok, "{scenario}");
+            assert_eq!(messages, original);
+        }
+    }
+}
