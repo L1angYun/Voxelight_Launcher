@@ -912,19 +912,51 @@ describe("launcher controller", () => {
       expect(current.notice).toMatchObject({ code: "game.crashed", params: { ...race, instanceId: "fixture-world" } });
     });
 
-    it("keeps the player's own Cancel of a restart a cancellation", async () => {
+    it("shows the crash a restart followed when the player cancels the restart", async () => {
       await act(async () => current.launch());
       let release!: (id: string) => void;
       const normal = commandMock.getMockImplementation()!;
       commandMock.mockImplementation((name, args) => name === "reserve_launch_task"
         ? new Promise(resolve => { release = resolve; }) : normal(name, args));
       await exit();
+      expect(current.startingAgain).toBe(true);
       await act(async () => { void current.cancelPreparation(); });
-      // Switching away afterwards does not turn the player's Cancel into a crash report.
+      // Switching away afterwards changes nothing: the Cancel already called the restart off.
       act(() => current.selectInstance("other"));
       await act(async () => release("task-2"));
       expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });
       expect(launches()).toHaveLength(1);
+      expect(current.preparing).toBe(false);
+      // The player saw "Starting the game again"; the notice now says why, with Start again and the log.
+      expect(current.notice).toMatchObject({ code: "game.crashed", kind: "error", params: { ...race, instanceId: "fixture-world" } });
+    });
+
+    it("shows the crash once when the player cancels a restart that was already dispatched", async () => {
+      await act(async () => current.launch());
+      const normal = commandMock.getMockImplementation()!;
+      let refuse!: (error: LauncherError) => void;
+      commandMock.mockImplementation((name, args) => name === "launch_game"
+        ? new Promise((_resolve, reject) => { refuse = reject; }) : normal(name, args));
+      await exit();
+      expect(launches()).toHaveLength(2);
+      await act(async () => { void current.cancelPreparation(); });
+      await flush();
+      expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });
+      expect(current.notice?.code).not.toBe("preparation.cancelRequested");
+      await act(async () => refuse(new LauncherError("download.cancelled")));
+      expect(current.preparing).toBe(false);
+      expect(current.notice).toMatchObject({ code: "game.crashed", params: { ...race, instanceId: "fixture-world" } });
+    });
+
+    it("keeps the player's own Cancel of a first start a cancellation", async () => {
+      let release!: (id: string) => void;
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation((name, args) => name === "reserve_launch_task"
+        ? new Promise(resolve => { release = resolve; }) : normal(name, args));
+      await act(async () => { void current.launch(); });
+      await act(async () => { void current.cancelPreparation(); });
+      await act(async () => release("task-1"));
+      expect(launches()).toHaveLength(0);
       expect(current.notice?.code).toBe("preparation.cancelRequested");
     });
 

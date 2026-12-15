@@ -314,8 +314,8 @@ export function useLauncherController(): LauncherContextValue {
       const taskId = await request.reservation.catch(() => undefined);
       if (!taskId) return false; // The launch itself owns the reservation error.
       await command("cancel_download_task", { taskId });
-      // An abandoned restart reports its crash once it has ended (see startLaunch).
-      if (launchRequest.current === request && !request.abandoned) showNotice("preparation.cancelRequested");
+      // A restart, cancelled or abandoned, reports its crash once it has ended (see startLaunch).
+      if (launchRequest.current === request && !request.graphicsRetry) showNotice("preparation.cancelRequested");
       return true;
     }).then(Boolean);
     if (!await request.cancellation && launchRequest.current === request) {
@@ -384,6 +384,7 @@ export function useLauncherController(): LauncherContextValue {
     launchRequest.current = request;
     setProgress(null);
     setPreparing({ instanceId, graphicsRetry });
+    let cancelled = false;
     const result = await run("game.prepare", async () => {
       try {
         request.id = await request.reservation;
@@ -394,6 +395,7 @@ export function useLauncherController(): LauncherContextValue {
         }
         if (request.cancelRequested) {
           await request.cancellation;
+          cancelled = true;
           return;
         }
         return await command<LaunchResult>("launch_game", {
@@ -409,7 +411,8 @@ export function useLauncherController(): LauncherContextValue {
           }
           throw normalized;
         }
-        if (!request.cancelRequested) showNotice("preparation.cancelRequested");
+        cancelled = true;
+        if (!request.cancelRequested && !graphicsRetry) showNotice("preparation.cancelRequested");
       }
     }).finally(() => {
       if (launchRequest.current === request) {
@@ -422,8 +425,9 @@ export function useLauncherController(): LauncherContextValue {
     if (!result && firstAttempt.current === request) firstAttempt.current = undefined;
     request.earlyExit?.();
     request.earlyExit = undefined;
-    // A restart called off by anything but the player's Cancel leaves the crash it followed.
-    if (!result && request.abandoned) request.reportCrash?.();
+    // A restart that did not start leaves the crash it followed, whoever called it off:
+    // the player saw "Starting the game again" and still has to learn why.
+    if (!result && (request.abandoned || cancelled)) request.reportCrash?.();
     if (result) {
       // A game can end before its launch reports back; its exit notice stays then.
       if (!recentlyExitedGames.current.includes(result.gameId)) {
