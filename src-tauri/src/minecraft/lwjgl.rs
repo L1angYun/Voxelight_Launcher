@@ -452,14 +452,9 @@ impl Applied {
     }
 }
 
-pub(super) fn launch_status(metadata: &Value, choice: &Result<Applied, String>) -> (String, bool) {
-    match choice {
-        Ok(patch) => (patch.info.disclosure(), false),
-        Err(reason) => (
-            format!("Voxelight LWJGL patch skipped: {reason}"),
-            super::lwjgl_load_race(metadata),
-        ),
-    }
+pub(super) fn race_warning(metadata: &Value, choice: &Result<Applied, String>) -> Option<String> {
+    let reason = choice.as_ref().err()?;
+    super::lwjgl_load_race(metadata).then(|| format!("Voxelight LWJGL patch skipped: {reason}"))
 }
 
 #[cfg(test)]

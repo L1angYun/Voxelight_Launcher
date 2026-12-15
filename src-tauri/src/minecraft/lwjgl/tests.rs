@@ -525,18 +525,11 @@ fn failure_notice_does_not_promise_fallback_if_the_state_cannot_be_saved() {
 }
 
 #[test]
-fn patched_launch_discloses_the_build_and_never_requests_a_race_restart() {
-    let launch = Ok(applied());
+fn patched_launch_never_requests_a_race_restart() {
     let f = Fixture::new();
-    let (message, risk) = launch_status(&f.metadata, &launch);
-    assert!(!risk);
-    assert_eq!(crate::processes::redact(&message), format!(
-        "Using Voxelight patched lwjgl.dll (LWJGL 3.3.3, SHA-256 {}). Source: https://github.com/L1angYun/Voxelight_Launcher/tree/main/third-party/lwjgl",
-        BUILDS[4].patched_sha256,
-    ));
-    let (message, risk) = launch_status(&f.metadata, &Err("DLL checksum mismatch".into()));
-    assert!(risk);
-    assert_eq!(message, "Voxelight LWJGL patch skipped: DLL checksum mismatch");
+    assert!(race_warning(&f.metadata, &Ok(applied())).is_none());
+    let message = race_warning(&f.metadata, &Err("DLL checksum mismatch".into()));
+    assert_eq!(message.as_deref(), Some("Voxelight LWJGL patch skipped: DLL checksum mismatch"));
 }
 
 #[test]
@@ -555,7 +548,7 @@ fn launch_verifies_the_deployed_file_and_falls_back_if_it_cannot_be_repaired() {
     fs::create_dir(&dll).unwrap();
     let result = choose();
     assert!(result.is_err());
-    assert!(launch_status(&f.metadata, &result).1);
+    assert!(race_warning(&f.metadata, &result).is_some());
 }
 
 #[test]

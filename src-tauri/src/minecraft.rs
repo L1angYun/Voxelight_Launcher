@@ -292,6 +292,10 @@ fn r4_generated_javaagent_game_dir_and_natives_are_not_verbatim() {
 }
 
 pub fn log(app: &AppHandle, state: &LauncherState, level: &str, message: impl Into<String>) {
+    log_optional(Some(app), state, level, message);
+}
+
+pub(crate) fn log_optional(app: Option<&AppHandle>, state: &LauncherState, level: &str, message: impl Into<String>) {
     let event = LogEvent {
         level: level.into(),
         message: crate::processes::redact(&message.into()),
@@ -302,7 +306,9 @@ pub fn log(app: &AppHandle, state: &LauncherState, level: &str, message: impl In
         &directory,
         &format!("{} [{}] {}\n", event.timestamp, event.level, event.message),
     );
-    let _ = app.emit("launcher://log", event);
+    if let Some(app) = app {
+        let _ = app.emit("launcher://log", event);
+    }
 }
 
 pub fn progress(
@@ -4951,7 +4957,6 @@ async fn launch_prepared(
         server_parts(address)?;
     }
     let instance = target_instance(&snapshot, &id, instance_id.as_deref())?;
-    let instance_id = instance.map(|row| row.id.clone());
     let mut config = snapshot.config.clone();
     if let Some(instance) = instance {
         // The heap comes from memory::launch_heap, not config.max_memory_mb.
@@ -5187,8 +5192,9 @@ async fn launch_prepared(
         }
     }).await?;
     launch_scratch.started();
-    let (message, load_race_risk) = lwjgl::launch_status(&metadata, &choice);
-    if choice.is_ok() || load_race_risk {
+    let skipped = lwjgl::race_warning(&metadata, &choice);
+    let load_race_risk = skipped.is_some();
+    if let Some(message) = skipped {
         log(&app, &state, "info", message);
     }
     let patch = choice.ok().map(Arc::new);
@@ -5203,7 +5209,7 @@ async fn launch_prepared(
     };
     let game_id = uuid::Uuid::new_v4().to_string();
     let (game, mut child) = crate::processes::record_game(
-        &state, &game_id, child, pid, &id, instance, &game_dir, &root,
+        Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
         patch.as_ref().map(|value| value.info.clone()),
     ).await.inspect_err(|_| launch_scratch.finished())?;
     #[cfg(windows)]
@@ -5222,22 +5228,6 @@ async fn launch_prepared(
             game_dir.display()
         ),
     );
-    if let Some(instance_id) = instance_id.as_ref() {
-        if let Err(error) = state.update(|data| {
-            if let Some(instance) = data.instances.iter_mut().find(|i| &i.id == instance_id) {
-                instance.last_played = Some(game.started_at.clone());
-                instance.last_patched_lwjgl.clone_from(&game.patched_lwjgl);
-            }
-            Ok(())
-        }) {
-            log(
-                &app,
-                &state,
-                "warn",
-                format!("游戏已启动，但最近游玩时间保存失败：{error}"),
-            );
-        }
-    }
     // Whether the game said its graphics backend is up, and when both readers are done.
     let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (readers, mut readers_done) = tokio::sync::mpsc::channel::<()>(1);
