@@ -347,7 +347,10 @@ fn an_exchange_without_room_for_results_stops_before_a_write() {
         .history = (0..118)
         .map(|i| json!({"role":if i%2==0 {"user"} else {"assistant"},"content":"test"}))
         .collect();
-    assert!(matches!(block_on(store.run("main",&ctx,begin(&id))),Err(err) if err==LIMIT));
+    let finish = block_on(store.run("main", &ctx, begin(&id))).unwrap();
+    assert!(finish.session_ended && finish.handle.is_none());
+    assert_eq!(finish.error.unwrap().code, LIMIT);
+    assert!(finish.reply.contains("new conversation"));
     assert_eq!(mock.requests().len(), 1);
     assert_eq!(
         ctx.state.snapshot().unwrap().instances[0].notes,

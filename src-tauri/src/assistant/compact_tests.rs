@@ -173,3 +173,113 @@ fn soft_count_limit_condenses_once_without_folding_model_prose_into_the_prompt()
             == 1
     );
 }
+
+#[test]
+fn an_expired_binding_cannot_leave_a_reusable_empty_prefix() {
+    let args = json!({"instanceId":"inst-1","notes":"never"});
+    let write = openai_calls(&[("w", "update_instance_notes", args.clone())]);
+    let mock = MockProvider::openai(vec![openai_text("old"), write]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let sessions = Sessions::default();
+    let id = sessions
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    let run = |input| block_on(sessions.run("main", &ctx, input));
+    run(start(&id, "earlier")).unwrap();
+    let pause = run(start(&id, "write")).unwrap();
+    {
+        let sessions = sessions.lock();
+        let (_, registry) = sessions[&id].data.as_ref().unwrap();
+        let mut b = registry
+            .consume("w", "update_instance_notes", &args)
+            .unwrap();
+        b.deadline = Some(Instant::now());
+        registry.issue("w", "update_instance_notes", &args, b);
+    }
+    let reply = run(Input::Resume(Resume {
+        session_id: id.clone(),
+        handle: pause.handle.unwrap(),
+        approved: vec!["w".into()],
+        denied: vec![],
+    }))
+    .unwrap();
+    assert!(reply.session_ended && reply.handle.is_none());
+    assert_eq!(reply.error.unwrap().code, "assistant.providerError");
+    assert_eq!(reply.traces[0].status, "error");
+    assert!(run(start(&id, "new")).is_err());
+    assert_eq!(mock.requests().len(), 2);
+}
+
+#[test]
+fn rejected_arguments_cannot_bypass_the_result_budget() {
+    let args = json!({("世界".repeat(14000)):false});
+    let mock = MockProvider::openai(vec![openai_calls(&[("a", "list_instances", args)])]);
+    let (_root, ctx) = fixture("openai", mock.port, "readOnly");
+    let sessions = Sessions::default();
+    let id = sessions
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    let reply = block_on(sessions.run("main", &ctx, start(&id, "look"))).unwrap();
+    assert_eq!(reply.traces[0].status, "error");
+    assert!(reply.traces[0].summary.chars().count() <= 161);
+    let requests = mock.requests();
+    assert!(requests[1]["messages"][3].to_string().len() <= 48 * 1024);
+}
+
+#[test]
+fn first_turn_overflow_can_drop_schemas_once_without_repeating_the_write() {
+    let write = openai_calls(&[(
+        "w",
+        "update_instance_notes",
+        json!({"instanceId":"inst-1","notes":"saved"}),
+    )]);
+    let mock = MockProvider::openai(vec![write, overflow(), overflow()]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let sessions = Sessions::default();
+    let id = sessions
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    let answer = block_on(sessions.run("main", &ctx, start(&id, "save"))).unwrap();
+    assert!(answer.session_ended && answer.handle.is_none());
+    assert_eq!(answer.error.unwrap().code, LIMIT);
+    assert!(answer.reply.contains("update_instance_notes executed"));
+    assert_eq!(ctx.state.snapshot().unwrap().instances[0].notes, "saved");
+    let sent = mock.requests();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[2].get("tools").is_none());
+    assert_eq!(sent[2]["messages"], sent[1]["messages"]);
+}
+
+#[test]
+fn byte_pressure_on_multibyte_turns_keeps_the_newest_group_and_current_question() {
+    use crate::assistant::compact::{fit, Phase};
+    let (_root, ctx) = fixture("openai", 9, "controlled");
+    let mut turn = Conversation::new(profiles::default_snapshot(&ctx.state).unwrap());
+    let deadline = turn.deadline;
+    turn.calls = 19;
+    for n in 0..4 {
+        let group = [
+            json!({"role":"user","content":format!("question {n}")}),
+            json!({"role":"assistant","content":"界".repeat(520000)}),
+        ];
+        turn.ledger.close(&group);
+        turn.history.extend(group);
+    }
+    let mut closed = turn.history.len();
+    let mut messages = turn.history.clone();
+    messages.push(json!({"role":"user","content":"最后"}));
+    let template = json!({"model":"test","tools":[{"description":"schema"}]});
+    assert!(fit(
+        &mut turn,
+        &mut messages,
+        &mut closed,
+        &template,
+        Phase::Admit(16)
+    ));
+    assert!(closed > 0 && closed < 8 && closed % 2 == 0);
+    assert_eq!(messages[closed]["content"], "最后");
+    assert_eq!(messages[closed - 2]["content"], "question 3");
+    assert_eq!(&messages[..closed], turn.history.as_slice());
+    assert_eq!(turn.calls, 19);
+    assert_eq!(turn.deadline, deadline);
+}

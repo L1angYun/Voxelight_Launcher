@@ -588,12 +588,27 @@ fn embedded_bytes(json: &str) -> usize {
 }
 
 pub(super) fn bounded_output(mut value: Value, budget: usize) -> String {
-    let original = value.to_string();
-    if embedded_bytes(&original) <= budget {
-        return original;
+    // Count the full encoded size without allocating an unbounded second copy.
+    struct Prefix {
+        data: Vec<u8>,
+        size: usize,
+        limit: usize,
     }
-    let original_bytes = original.len();
-    drop(original);
+    impl std::io::Write for Prefix {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.size += bytes.len();
+            if self.size <= self.limit { self.data.extend_from_slice(bytes); }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut prefix = Prefix { data: Vec::new(), size: 0, limit: budget };
+    if serde_json::to_writer(&mut prefix, &value).is_ok() && prefix.size <= budget {
+        if let Ok(text) = String::from_utf8(prefix.data) {
+            if embedded_bytes(&text) <= budget { return text; }
+        }
+    }
+    let original_bytes = prefix.size;
 
     if value.is_array() {
         value = Value::Object([("items".to_owned(), value)].into_iter().collect());
@@ -671,13 +686,10 @@ pub(super) fn bounded_output(mut value: Value, budget: usize) -> String {
 }
 
 fn summarize_output(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() > 160 {
-        let head: String = chars[..160].iter().collect();
-        format!("{head}…")
-    } else {
-        text.to_owned()
-    }
+    let mut chars = text.chars();
+    let mut head: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() { head.push('…'); }
+    head
 }
 
 /// `bearer_auth` marks its header sensitive; this does the same for `x-api-key`.
@@ -1070,7 +1082,7 @@ async fn execute_call(
                 arguments,
                 tier: tier.as_str().into(),
                 status: status.into(),
-                summary: msg.clone(),
+                summary: summarize_output(&msg),
             });
             results.push(CompletedToolResult {
                 id,
@@ -1087,18 +1099,14 @@ async fn execute_call(
 // message cannot fit. Never offer a retry of the request that performed it.
 fn session_limit(
     session: &super::session::Conversation,
-    explicit: bool,
     model: String,
     provider: &str,
     traces: Vec<ToolTraceItem>,
     consumed_approval_ids: Vec<String>,
 ) -> Result<AssistantTurnResponse, String> {
     let code = "assistant.sessionLimit";
-    if !explicit && traces.is_empty() && !session.ledger.has_actions() {
-        return Err(code.into());
-    }
     Ok(AssistantTurnResponse {
-        reply: session.ledger.local_answer(),
+        reply: session.ledger.local_answer("Context limit reached."),
         traces,
         pending_approvals: Vec::new(),
         continuation: None,
@@ -1297,13 +1305,16 @@ pub(super) async fn run_in_session(
         permission
     })};
 
-    let mut recovery = false;
+    let mut recovery = None;
     loop {
         snapshot.check(&ctx.state)?;
         let template = chat_payload(&snapshot.profile, &[], &specs, session.upstream.as_deref(), &patch, summary_only);
-        let phase = if recovery { Phase::Recover } else { Phase::Send };
+        let phase = match recovery.take() {
+            Some(previous_template) => Phase::Recover { previous_template },
+            None => Phase::Send,
+        };
         if !compact::fit(session, &mut provider_messages, &mut closed_len, &template, phase) {
-            return session_limit(session, recovery, model, provider, traces, consumed_approval_ids);
+            return session_limit(session, model, provider, traces, consumed_approval_ids);
         }
         let mut payload = chat_payload(&snapshot.profile, &provider_messages, &specs, session.upstream.as_deref(), &patch, summary_only);
         session.ledger.decorate(&mut payload, closed_len + usize::from(provider == "openai"));
@@ -1323,10 +1334,9 @@ pub(super) async fn run_in_session(
             .and_then(|result| result);
         snapshot.check(&ctx.state)?;
         session.calls = calls_used;
-        recovery = false;
         let turn = match response {
             Err(error) if error == CONTEXT_OVERFLOW => {
-                recovery = true;
+                recovery = Some(template.to_string().len());
                 summary_only |= ran_tool || answered_approvals || calls_used != 0;
                 continue;
             }
@@ -1344,13 +1354,15 @@ pub(super) async fn run_in_session(
             Err(error) if ran_tool || answered_approvals => {
                 let mut error = crate::errors::expected(error);
                 error.detail = None;
+                let can_retry = Instant::now() < deadline
+                    && within_continuation_limits(round, &provider_messages, closed_len, &[], 0, true);
                 return Ok(AssistantTurnResponse {
-                    reply: String::new(),
+                    reply: if can_retry { String::new() } else {
+                        session.ledger.local_answer("No final answer was available.")
+                    },
                     traces,
                     pending_approvals: Vec::new(),
-                    continuation: (Instant::now() < deadline
-                        && within_continuation_limits(round, &provider_messages, closed_len, &[], 0, true))
-                        .then_some(PendingContinuation {
+                    continuation: can_retry.then_some(PendingContinuation {
                             provider: provider.to_owned(),
                             provider_messages,
                             closed_len,
@@ -1373,7 +1385,7 @@ pub(super) async fn run_in_session(
             provider_messages.push(turn.assistant_message);
             if !compact::fit(session, &mut provider_messages, &mut closed_len, &template, Phase::Finish) {
                 session.steps.pop();
-                return session_limit(session, false, model, provider, traces, consumed_approval_ids);
+                return session_limit(session, model, provider, traces, consumed_approval_ids);
             }
             session.ledger.close(&provider_messages[closed_len..]);
             session.history = provider_messages;
@@ -1393,7 +1405,7 @@ pub(super) async fn run_in_session(
         // Reserve room for every matching result before admitting any effect.
         if !compact::fit(session, &mut provider_messages, &mut closed_len, &template, Phase::Admit(turn.tool_calls.len())) {
             session.steps.pop();
-            return session_limit(session, false, model, provider, traces, consumed_approval_ids);
+            return session_limit(session, model, provider, traces, consumed_approval_ids);
         }
         let mut completed_results = Vec::new();
         let mut pending_calls = Vec::new();
@@ -1442,12 +1454,12 @@ pub(super) async fn run_in_session(
                     arguments: call.arguments.clone(),
                     tier: tier.as_str().into(),
                     status: "error".into(),
-                    summary: parse_err.clone(),
+                    summary: summarize_output(&parse_err),
                 });
                 completed_results.push(CompletedToolResult {
                     id: call.id,
                     name: call.name,
-                    output_json: json!({ "error": parse_err }).to_string(),
+                    output_json: bounded_output(json!({ "error": parse_err }), budget),
                     is_error: true,
                 });
                 continue;

@@ -134,23 +134,19 @@ impl Ledger {
         }
     }
 
-    pub fn local_answer(&self) -> String {
-        let mut answer = "Context limit reached. Start a new conversation to continue.".to_owned();
+    pub fn local_answer(&self, reason: &str) -> String {
+        let mut answer = format!("{reason} Start a new conversation to continue.");
         for action in &self.actions {
             answer.push('\n');
             answer.push_str(action);
         }
         answer
     }
-
-    pub fn has_actions(&self) -> bool {
-        !self.actions.is_empty()
-    }
 }
 
 pub(super) enum Phase {
     Send,
-    Recover,
+    Recover { previous_template: usize },
     Admit(usize),
     Finish,
 }
@@ -165,7 +161,7 @@ pub(super) fn fit(
     template: &Value,
     phase: Phase,
 ) -> bool {
-    let recovery = matches!(phase, Phase::Recover);
+    let recovery = matches!(phase, Phase::Recover { .. });
     if recovery && std::mem::replace(&mut session.ledger.rebuilt, true) {
         return false;
     }
@@ -182,11 +178,22 @@ pub(super) fn fit(
     };
     // Count every sibling, even for Messages where all results share one
     // message on the wire. A continuation still stores them individually.
-    let reserve = answer.saturating_add(pending * (llm::output_budget(pending) + 2048));
-    let overhead = template.to_string().len() + RECAP_BYTES + 256;
+    let results = pending * (llm::output_budget(pending) + 2048);
+    let reserve = answer.saturating_add(results + results.div_ceil(8));
+    let template_bytes = template.to_string().len();
+    let smaller_template =
+        matches!(phase, Phase::Recover { previous_template } if template_bytes < previous_template);
+    let overhead = template_bytes + RECAP_BYTES + 256;
     let private = session.steps.iter().map(|step| step.bytes()).sum::<usize>();
     let mut bytes = messages_size(messages);
     let mut reducing = recovery;
+    // A provider's actual window can be much smaller than our hard cap.
+    // On its explicit rejection aim to reclaim 40% of the closed prefix.
+    let target = if recovery {
+        bytes.saturating_sub(messages_size(&messages[..*closed]) * 2 / 5)
+    } else {
+        usize::MAX
+    };
     let mut changed = false;
     loop {
         let raw = bytes + overhead;
@@ -199,6 +206,7 @@ pub(super) fn fit(
         if !reducing
             || (estimate <= SLOT_BYTES * 3 / 5
                 && count <= MESSAGES * 3 / 5
+                && bytes <= target
                 && (!recovery || changed))
         {
             return true;
@@ -240,7 +248,7 @@ pub(super) fn fit(
                 continue;
             }
         }
-        return fits && (!recovery || changed);
+        return fits && (!recovery || changed || smaller_template);
     }
 }
 
