@@ -93,6 +93,60 @@ fn original_dll(path: &Path, build: &Build) -> bool {
         && format!("{:x}", digest.finalize()) == build.original_sha256
 }
 
+// A loader can supply the same classes under any Maven coordinates. Inspect
+// each unpinned jar's directory, including versioned entries and the client jar.
+fn no_competing_lwjgl(path: &str, allowed_native: Option<&str>) -> bool {
+    let Ok(file) = fs::File::open(path) else { return false };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else { return false };
+    let mut manifest = None;
+    for entry in archive.file_names() {
+        let Ok(entry) = entry else { return false };
+        if entry.eq_ignore_ascii_case("META-INF/MANIFEST.MF") {
+            if manifest.replace(entry.into_owned()).is_some() {
+                return false;
+            }
+            continue;
+        }
+        let name: &str = &entry;
+        if Some(name) == allowed_native {
+            continue;
+        }
+        let name = name.strip_prefix("META-INF/versions/")
+            .and_then(|rest| rest.split_once('/'))
+            .map_or(name, |(_, resource)| resource);
+        if matches!(name,
+            "lwjgl.dll" | "org/lwjgl/lwjgl.dll" | "windows/x64/lwjgl.dll" | "windows/x64/org/lwjgl/lwjgl.dll"
+        ) {
+            return false;
+        }
+        if let Some(class) = name.strip_prefix("org/lwjgl/").filter(|name| name.ends_with(".class")) {
+            // Other modules (e.g. opengl and system/jemalloc) have their own packages.
+            if !class.contains('/') || (class.starts_with("system/") && !class.starts_with("system/jemalloc/")) {
+                return false;
+            }
+        }
+    }
+    // A manifest Class-Path can silently add more jars. Never follow it.
+    // Only the main section matters, even in a large signed manifest.
+    let Some(manifest) = manifest else { return true };
+    let Ok(entry) = archive.by_name(&manifest) else { return false };
+    const LIMIT: u64 = 64 * 1024;
+    let mut bytes = Vec::new();
+    if entry.take(LIMIT + 1).read_to_end(&mut bytes).is_err() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
+    for line in text.lines() {
+        if line.is_empty() {
+            return true;
+        }
+        if line.split_once(':').is_some_and(|(key, _)| key.eq_ignore_ascii_case("Class-Path")) {
+            return false;
+        }
+    }
+    bytes.len() as u64 <= LIMIT
+}
+
 pub(super) struct Launch<'a> {
     pub enabled: bool,
     pub windows_x64: bool,
@@ -198,8 +252,21 @@ impl Launch<'_> {
         if !sha1_matches(&core, build.core_sha1) {
             return Err("LWJGL core jar does not match Mojang's file");
         }
-        if !sha1_matches(&natives, build.natives_sha1) && !original_dll(&natives, build) {
+        let pinned_natives = sha1_matches(&natives, build.natives_sha1);
+        if !pinned_natives && !original_dll(&natives, build) {
             return Err("Windows natives do not match Mojang's files");
+        }
+        const AMBIGUOUS: &str = "competing or unreadable LWJGL classpath entry";
+        let core = process_path_text(&core).map_err(|_| AMBIGUOUS)?;
+        let natives = process_path_text(&natives).map_err(|_| AMBIGUOUS)?;
+        for path in self.classpath.split(';') {
+            if path == core || (path == natives && pinned_natives) {
+                continue;
+            }
+            // A repack proved the DLL's identity only. Check its other entries too.
+            if !no_competing_lwjgl(path, (path == natives).then_some(build.entry)) {
+                return Err(AMBIGUOUS);
+            }
         }
         // Another classifier could replace or exclude the extracted library.
         // Newer profiles normally load directly from the classpath instead.

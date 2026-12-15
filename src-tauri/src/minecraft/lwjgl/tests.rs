@@ -3,6 +3,14 @@ use crate::{instances::StagingDirectory, patched_lwjgl::BUILDS};
 use serde_json::json;
 use std::io::Write;
 
+fn write_jar(path: &Path, entry: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut archive = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    archive.start_file(entry, zip::write::SimpleFileOptions::default()).unwrap();
+    archive.write_all(b"fixture").unwrap();
+    archive.finish().unwrap();
+}
+
 struct Fixture {
     root: StagingDirectory,
     libraries: PathBuf,
@@ -41,9 +49,9 @@ impl Fixture {
                 {"name":"org.lwjgl:lwjgl:3.3.3:natives-linux","rules":[{"action":"allow","os":{"name":"linux"}}]}
             ]
         });
-        for name in ["arm.jar", "x86.jar"] {
-            fs::write(libraries.join(name), b"different architecture").unwrap();
-        }
+        write_jar(&libraries.join("arm.jar"), "windows/arm64/org/lwjgl/lwjgl.dll");
+        write_jar(&libraries.join("x86.jar"), "windows/x86/org/lwjgl/lwjgl.dll");
+        write_jar(&root.path().join("versions/game/game.jar"), "net/minecraft/client/main/Main.class");
         let classpath = super::super::build_classpath(&metadata, root.path(), "game").unwrap();
         Self {
             root,
@@ -115,6 +123,60 @@ fn accepts_the_resolved_windows_jars_and_ignores_other_architectures() {
 }
 
 #[test]
+fn child_with_a_different_maven_group_cannot_shadow_mojangs_lwjgl() {
+    let mut f = Fixture::new();
+    let child = json!({"id":"loader", "libraries":[{
+        "name":"example.fork:lwjgl:3.3.3", "downloads":{"artifact":{"path":"alternative.jar"}}
+    }]});
+    f.metadata = super::super::merge_metadata(&f.metadata, &child).unwrap();
+    let other = f.libraries.join("alternative.jar");
+    write_jar(&other, "example/Loader.class");
+    f.classpath = super::super::build_classpath(&f.metadata, f.root.path(), "game").unwrap();
+    assert!(f.classpath.split(';').next().unwrap().ends_with("alternative.jar"));
+    assert_eq!(f.check(), Ok("3.3.3"));
+    for entry in ["org/lwjgl/opengl/GL.class", "org/lwjgl/system/jemalloc/JEmalloc.class"] {
+        write_jar(&other, entry);
+        assert_eq!(f.check(), Ok("3.3.3"));
+    }
+    for entry in [
+        "org/lwjgl/system/Library.class",
+        "org/lwjgl/system/libffi/LibFFI.class",
+        "META-INF/versions/17/org/lwjgl/system/Library.class",
+        "windows/x64/org/lwjgl/lwjgl.dll",
+        "lwjgl.dll",
+    ] {
+        write_jar(&other, entry);
+        assert_eq!(f.check(), Err("competing or unreadable LWJGL classpath entry"), "{entry}");
+    }
+}
+
+#[test]
+fn a_manifest_cannot_extend_the_checked_classpath_silently() {
+    let f = Fixture::new();
+    let client = f.root.path().join("versions/game/game.jar");
+    let write_manifest = |body: &[u8]| {
+        let mut archive = zip::ZipWriter::new(fs::File::create(&client).unwrap());
+        archive.start_file("META-INF/MANIFEST.MF", zip::write::SimpleFileOptions::default()).unwrap();
+        archive.write_all(body).unwrap();
+        archive.finish().unwrap();
+    };
+    write_manifest(b"Manifest-Version: 1.0\r\n\r\nName: example\r\nClass-Path: ignored.jar\r\n");
+    assert_eq!(f.check(), Ok("3.3.3"));
+    write_manifest(b"Manifest-Version: 1.0\r\nClass-Path: fork.jar\r\n\r\n");
+    assert!(f.check().is_err());
+}
+
+#[test]
+fn competing_native_resource_in_the_client_jar_also_keeps_the_original() {
+    let f = Fixture::new();
+    let client = f.root.path().join("versions/game/game.jar");
+    write_jar(&client, f.build.entry);
+    assert!(f.check().is_err());
+    fs::write(client, b"unreadable jar").unwrap();
+    assert!(f.check().is_err());
+}
+
+#[test]
 fn accepts_a_repacked_native_only_for_the_exact_original_entry_and_bytes() {
     let f = Fixture::new();
     f.repack(f.build.entry, b"official dll");
@@ -125,6 +187,18 @@ fn accepts_a_repacked_native_only_for_the_exact_original_entry_and_bytes() {
     assert!(f.check().is_err());
     f.repack(f.build.entry, b"official dll!");
     assert!(f.check().is_err());
+}
+
+#[test]
+fn repacked_natives_cannot_supply_a_second_core() {
+    let f = Fixture::new();
+    let mut archive = zip::ZipWriter::new(fs::File::create(f.libraries.join("native.jar")).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    archive.start_file(f.build.entry, options).unwrap();
+    archive.write_all(b"official dll").unwrap();
+    archive.start_file("org/lwjgl/system/Library.class", options).unwrap();
+    drop(archive.finish().unwrap());
+    assert_eq!(f.check(), Err("competing or unreadable LWJGL classpath entry"));
 }
 
 #[test]
