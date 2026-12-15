@@ -4694,6 +4694,7 @@ pub async fn launch(
     instance_id: Option<String>,
     account_id: Option<String>,
     server_address: Option<String>,
+    graphics_retry: bool,
 ) -> Result<LaunchResult, String> {
     let shared = state.clone();
     let target = id.clone();
@@ -4713,6 +4714,7 @@ pub async fn launch(
                 instance_id,
                 account_id,
                 server_address,
+                graphics_retry,
                 snapshot,
             )
         },
@@ -4923,6 +4925,7 @@ async fn launch_prepared(
     instance_id: Option<String>,
     account_id: Option<String>,
     server_address: Option<String>,
+    graphics_retry: bool,
     snapshot: Persisted,
 ) -> Result<LaunchResult, String> {
     let account = snapshot
@@ -5138,6 +5141,10 @@ async fn launch_prepared(
         let mut start = || {
             // Account validation can wait past the initial start check.
             state.control.check_spawn(&task_id)?;
+            // A destroyed webview can no longer cancel its pending preparation.
+            if graphics_retry && app.get_webview_window("main").is_none() {
+                return Err(crate::downloads::CANCELLED.into());
+            }
             command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))
         };
         match &credentials {
@@ -5149,6 +5156,9 @@ async fn launch_prepared(
         }
     }).await?;
     launch_scratch.started();
+    if graphics_retry {
+        log(&app, &state, "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
+    }
     let Some(pid) = child.id() else {
         if child.wait().await.is_ok() {
             launch_scratch.finished();

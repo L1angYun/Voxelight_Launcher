@@ -3086,6 +3086,7 @@ pub(crate) async fn launch_instance_for_state(
         Some(instance.id),
         Some(account.id),
         server_address,
+        false,
     )
     .await
     {
@@ -3275,9 +3276,6 @@ pub async fn launch_game(
     graphics_retry: Option<bool>,
 ) -> AppResult<LaunchResult> {
     let state = state.inner().clone();
-    if graphics_retry == Some(true) {
-        minecraft::log(&app, &state, "info", "graphicsLibraryRace: 游戏加载图形库时退出，正在自动重新启动一次");
-    }
     match minecraft::launch(
         state.clone(),
         app.clone(),
@@ -3286,6 +3284,7 @@ pub async fn launch_game(
         instance_id,
         account_id,
         server_address,
+        graphics_retry.unwrap_or(false),
     )
     .await
     {

@@ -799,6 +799,9 @@ describe("launcher controller", () => {
         ? new Promise(resolve => { release = resolve; }) : normal(name, args));
       await exit();
       expect(current.startingAgain).toBe(true);
+      act(() => listeners.get("launcher://tasks")?.({
+        revision: 2, tasks: [{ kind: "launch", id: "task-2", status: "queued" }],
+      }));
       expect(current.notice?.code).not.toBe("game.crashed");
       await act(async () => release("task-2"));
       expect(current.startingAgain).toBe(false);
@@ -858,7 +861,7 @@ describe("launcher controller", () => {
       expect(launches()).toHaveLength(1);
     });
 
-    it.each(["close", "switch", "another game"])("releases an automatic reservation on %s before dispatch", async reason => {
+    it.each(["close", "switch", "another game", "another reservation", "new settings"])("releases an automatic reservation on %s before dispatch", async reason => {
       await act(async () => current.launch());
       let release!: (id: string) => void;
       const normal = commandMock.getMockImplementation()!;
@@ -869,8 +872,15 @@ describe("launcher controller", () => {
       act(() => {
         if (reason === "close") window.dispatchEvent(new Event("pagehide"));
         else if (reason === "switch") current.selectInstance("other");
-        else listeners.get("launcher://games")?.([{ ...game, gameId: "external", instanceId: "other" }]);
+        else if (reason === "another game") listeners.get("launcher://games")?.([{ ...game, gameId: "external", instanceId: "other" }]);
+        else if (reason === "another reservation") listeners.get("launcher://tasks")?.({
+          revision: 3, tasks: [{ kind: "launch", id: "outside", status: "queued" }],
+        });
       });
+      if (reason === "new settings") {
+        bootstrap.instances[0] = { ...bootstrap.instances[0], jvmArguments: "-Dupdated=true" };
+        await act(async () => current.reload());
+      }
       await act(async () => release("task-2"));
       expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });
       expect(launches()).toHaveLength(1);

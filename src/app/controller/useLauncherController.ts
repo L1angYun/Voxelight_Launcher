@@ -34,6 +34,7 @@ interface LaunchRequest {
   reservation: Promise<string>;
   name: string;
   id?: string;
+  observedLaunches: Set<string>;
   cancelRequested: boolean;
   cancellation?: Promise<boolean>;
 }
@@ -54,7 +55,7 @@ function launchSettings(config: Config, instance?: Instance) {
     instance.loader, instance.loaderVersion, config.gameDirectory, config.versionIsolation,
     instance.javaPath, instance.jvmArguments, instance.maxMemoryMb, instance.minMemoryMb,
     instance.memoryMode, instance.screenWidth, instance.screenHeight, instance.gameProxyMode,
-    config.javaPath, config.jvmArguments, config.maxMemoryMb, config.minMemoryMb, config.memoryMode,
+    config.javaPath, config.javaAutoDownload, config.jvmArguments, config.maxMemoryMb, config.minMemoryMb, config.memoryMode,
     config.screenWidth, config.screenHeight, config.gameProxyMode,
     config.proxyMode, config.proxyScheme, config.proxyHost, config.proxyPort,
   ]);
@@ -349,7 +350,7 @@ export function useLauncherController(): LauncherContextValue {
     }
     const { versionId, instanceId } = target;
     const request: LaunchRequest = {
-      target, graphicsRetry, settings: settingsFor(target),
+      target, graphicsRetry, settings: settingsFor(target), observedLaunches: new Set(),
       reservation: Promise.resolve().then(() =>
         command<string>("reserve_launch_task", { versionId, ...(instanceId ? { instanceId } : {}) })),
       name: resolveGameName(undefined, instanceId, versionId),
@@ -362,6 +363,11 @@ export function useLauncherController(): LauncherContextValue {
     const result = await run("game.prepare", async () => {
       try {
         request.id = await request.reservation;
+        // A task snapshot can arrive before reserve_launch_task returns our id.
+        request.observedLaunches.delete(request.id);
+        if (request.observedLaunches.size || (graphicsRetry && request.settings !== settingsFor(target))) {
+          abandonRetry();
+        }
         if (request.cancelRequested) {
           await request.cancellation;
           return;
@@ -403,7 +409,7 @@ export function useLauncherController(): LauncherContextValue {
       // The game is running whatever the next read of the launcher's data says.
       await refresh();
     }
-  }, [refresh, resolveGameName, run, settingsFor, showNotice]);
+  }, [abandonRetry, refresh, resolveGameName, run, settingsFor, showNotice]);
 
   const driveMissing = useCallback((target?: Instance) => {
     const path = target?.gameFolder || config.gameDirectory;
@@ -515,9 +521,13 @@ export function useLauncherController(): LauncherContextValue {
       }),
       events<DownloadTaskSnapshot>("launcher://tasks", ({ tasks }) => {
         // A native launch (e.g. from Lumen) also reserves a scheduler row.
-        const first = firstAttempt.current;
-        if (active && first?.id && tasks.some(task => task.kind === "launch" && task.id !== first.id
-          && ["queued", "running", "paused"].includes(task.status))) abandonRetry();
+        const request = launchRequest.current ?? firstAttempt.current;
+        if (!active || !request) return;
+        for (const task of tasks) {
+          if (task.kind !== "launch" || !["queued", "running", "paused"].includes(task.status)) continue;
+          if (!request.id) request.observedLaunches.add(task.id);
+          else if (task.id !== request.id) return abandonRetry();
+        }
       }),
       events<Progress>("launcher://progress", (event) => {
         if (!active) return;
@@ -541,7 +551,7 @@ export function useLauncherController(): LauncherContextValue {
         const target = runningGameTargets.current.get(result.gameId);
         runningGameTargets.current.delete(result.gameId);
         // The native side has just added this session's playtime to the instance.
-        void reload().catch(() => {});
+        const reloaded = reload().then(() => true, () => false);
         const crashed = result.code !== null && result.code !== 0 && !requestedStop;
         const first = firstAttempt.current;
         if (!crashed && first?.gameId === result.gameId) firstAttempt.current = undefined;
@@ -563,12 +573,18 @@ export function useLauncherController(): LauncherContextValue {
           const retryOrReport = () => {
             if (!active) return;
             if (firstAttempt.current !== first || first.gameId !== result.gameId) return reportCrash();
-            firstAttempt.current = undefined;
-            if (result.hint !== "graphicsLibraryRace" || first.cancelRequested || launchRequest.current
-              || runningGameTargets.current.size || !first.settings || first.settings !== settingsFor(first.target)) {
+            if (result.hint !== "graphicsLibraryRace") {
+              firstAttempt.current = undefined;
               return reportCrash();
             }
-            void startLaunch(first.target, true);
+            void reloaded.then(ok => {
+              if (!active) return;
+              if (firstAttempt.current !== first) return reportCrash();
+              firstAttempt.current = undefined;
+              if (!ok || first.cancelRequested || launchRequest.current || runningGameTargets.current.size
+                || !first.settings || first.settings !== settingsFor(first.target)) return reportCrash();
+              void startLaunch(first.target, true);
+            });
           };
           // A very fast exit can precede the IPC reply. Match the actual game
           // id before retrying and release the original reservation first.
