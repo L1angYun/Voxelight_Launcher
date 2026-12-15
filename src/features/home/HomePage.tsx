@@ -499,7 +499,10 @@ export function HomePage({
     return { id: game.instanceId, gameDirectory: game.gameDirectory };
   }, [currentInstance?.id, data.instances, preparing, running, runningGames]);
 
-  const crashNotice = notice?.code === "game.crashed" ? notice : null;
+  // The card does not name the game, so it shows only a crash of the instance in
+  // the dock; any other crash keeps its named notification.
+  const crashNotice = notice?.code === "game.crashed" && currentInstance
+    && notice.params?.instanceId === currentInstance.id ? notice : null;
   const exitedCode = !crashNotice && notice
     && (notice.code === "game.exited" || notice.code === "game.exitedNamed")
     && notice.params?.requestedStop !== true
@@ -510,7 +513,6 @@ export function HomePage({
   const firstError = [...logs].reverse()
     .find(entry => /error|fatal/i.test(entry.level) && !/^Minecraft PID \d+ /.test(entry.message))?.message;
   const noticeCode = String(notice?.params?.code ?? "");
-  // The game that crashed, which need not be the instance selected by now.
   const crashParam = (key: string) => {
     const value = crashNotice?.params?.[key];
     return typeof value === "string" && value ? value : undefined;
@@ -518,7 +520,7 @@ export function HomePage({
   const crashInstanceId = crashParam("instanceId");
   // The game stopped while its graphics library loaded: a timing fault, so a new start usually works.
   const graphicsRace = crashParam("hint") === "graphicsLibraryRace";
-  const canStartAgain = graphicsRace && crashInstanceId === currentInstance?.id && !anyRunning && !preparing;
+  const canStartAgain = graphicsRace && !anyRunning && !preparing;
 
   function openLogs() {
     if (currentInstance && onOpenInstance) onOpenInstance(currentInstance.id, "logs");
