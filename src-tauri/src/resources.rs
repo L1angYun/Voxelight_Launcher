@@ -1558,6 +1558,10 @@ pub(crate) fn require_resource_stopped(
     if let Some(id) = require_target_stopped(state, version_id, instance_id)? {
         crate::instances::require_no_pending_restore(state, &id)?;
     }
+    let data = state.snapshot()?;
+    let instance = crate::minecraft::target_instance(&data, version_id, instance_id)?;
+    let game = crate::minecraft::game_directory(&data.config, version_id, instance)?;
+    recover_game_deletions(state, &game)?;
     Ok(())
 }
 
@@ -3154,6 +3158,7 @@ async fn delete_local_resources_inner(
     let _operation = state.operation.lock().await;
     require_resource_stopped(state, &version_id, instance_id.as_deref())?;
     let data = state.snapshot()?;
+    let logs = state.data_dir.join("logs");
     tokio::task::spawn_blocking(move || -> AppResult<DeleteResourcesResult> {
         let mut paths = Vec::new();
         let mut file_names = Vec::new();
@@ -3178,7 +3183,7 @@ async fn delete_local_resources_inner(
             fs::remove_file(&paths[0].0).map_err(|_| format!("无法删除资源文件：{}", file_names[0]))?;
             return Ok(DeleteResourcesResult { deleted: file_names });
         }
-        delete_batch_using(&paths, &file_names, &folders, |from, to| {
+        delete_batch_using(&logs, &paths, &file_names, &folders, |from, to| {
             crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(from, to))
         })?;
         Ok(DeleteResourcesResult { deleted: file_names })
@@ -3214,10 +3219,18 @@ fn write_delete_intent(path: &Path, intent: &DeleteIntent) -> std::io::Result<fs
     Ok(file)
 }
 
+fn deletion_warning(logs: &Path, message: &str) {
+    let line = format!("{} [warn] [resources] {message}\n", chrono::Utc::now().to_rfc3339());
+    if let Err(error) = crate::process_output::append_log(logs, &line) {
+        eprintln!("[voxelight/resources] {message} (logging failed: {error})");
+    }
+}
+
 /// Move every selected file into one stage, then delete the stage's files.
 /// The stage records the batch first, so a launcher that exits midway puts
 /// it back (or finishes a committed one) at the next start.
 fn delete_batch_using(
+    logs: &Path,
     paths: &[(PathBuf, ResourceKind)],
     file_names: &[String],
     folders: &HashSet<&str>,
@@ -3295,7 +3308,7 @@ fn delete_batch_using(
         let path = staged(index);
         if let Err(error) = crate::storage::retry_transient_io(|| fs::remove_file(&path)) {
             kept = true;
-            eprintln!("[voxelight/resources] kept {} for startup cleanup: {error}", path.display());
+            deletion_warning(logs, &format!("kept {} for cleanup: {error}", path.display()));
         }
     }
     if !kept {
@@ -3305,7 +3318,7 @@ fn delete_batch_using(
     Ok(())
 }
 
-/// At startup: put back a batch deletion that stopped before it committed and
+/// Under the operation lock, put back a batch that stopped before it committed and
 /// finish the cleanup of one that committed. Whatever cannot be reclaimed is
 /// kept in its stage and logged.
 pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
@@ -3324,24 +3337,64 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
         }
     }
     for game in games {
-        for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
-            let directory = game.join(kind.folder());
-            if reject_links(&directory).is_err() {
+        let _ = recover_game_deletions(state, &game);
+    }
+}
+
+// The stage in one resource folder can hold files from all three.
+fn deletion_stages(game: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut stages = Vec::new();
+    for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
+        let directory = game.join(kind.folder());
+        reject_links(&directory)?;
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into()),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|_| crate::errors::RESOURCE_RECOVERY_REQUIRED)?;
+            if entry.file_name().to_str().and_then(|name| crate::instances::stage_token(name, DELETE_STAGE_PREFIX)).is_none() {
                 continue;
             }
-            let Ok(entries) = fs::read_dir(directory) else { continue };
-            for entry in entries.flatten() {
-                let stage = entry.file_name().to_str()
-                    .and_then(|name| name.strip_prefix(DELETE_STAGE_PREFIX))
-                    .is_some_and(|token| uuid::Uuid::parse_str(token).is_ok());
-                if stage && entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
-                    if let Err(error) = recover_deletion(&entry.path()) {
-                        eprintln!("[voxelight/resources] {error}");
-                    }
-                }
+            let stage = entry.path();
+            reject_links(&stage)?;
+            if entry.file_type().map_err(|_| crate::errors::RESOURCE_RECOVERY_REQUIRED)?.is_dir()
+                && stage.join(DELETE_INTENT).try_exists().unwrap_or(true)
+            {
+                stages.push(stage);
             }
         }
     }
+    Ok(stages)
+}
+
+fn deletion_pending(stage: &Path) -> String {
+    format!("{}{}", crate::errors::RESOURCE_DELETE_INCOMPLETE_PREFIX, stage.display())
+}
+
+fn require_no_deletions(game: &Path) -> Result<(), String> {
+    if let Some(stage) = deletion_stages(game)?.first() {
+        return Err(deletion_pending(stage));
+    }
+    Ok(())
+}
+
+/// Only callers holding the operation lock may retry a deletion.
+fn recover_game_deletions(state: &LauncherState, game: &Path) -> Result<(), String> {
+    let stages = deletion_stages(game)?;
+    if stages.is_empty() {
+        return Ok(());
+    }
+    state.games.require_directory_stopped(game, None, false)?;
+    let mut pending = None;
+    for stage in stages {
+        if let Err(error) = recover_deletion(&stage) {
+            deletion_warning(&state.data_dir.join("logs"), &format!("{}: {error}", stage.display()));
+            pending.get_or_insert_with(|| deletion_pending(&stage));
+        }
+    }
+    pending.map_or(Ok(()), Err)
 }
 
 fn recover_deletion(stage: &Path) -> Result<(), String> {
@@ -3356,7 +3409,7 @@ fn recover_deletion(stage: &Path) -> Result<(), String> {
     match intent.try_lock() {
         Ok(()) => {}
         // Another launcher is running this deletion.
-        Err(fs::TryLockError::WouldBlock) => return Ok(()),
+        Err(fs::TryLockError::WouldBlock) => return Err(deletion_pending(stage)),
         Err(fs::TryLockError::Error(error)) => {
             return Err(format!("cannot lock the deletion record in {}: {error}", stage.display()))
         }
@@ -3734,6 +3787,16 @@ mod tests {
     }
 
     #[test]
+    fn follow_c10_conflicting_file_is_reported_in_the_launcher_log() {
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = interrupted_delete_stage(&directory);
+        fs::write(directory.join("A.jar"), b"occupied").unwrap();
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&fixture.state);
+        let log = fs::read_to_string(fixture.state.data_dir.join("logs/launcher-current.log")).unwrap_or_default();
+        assert!(log.contains(stage.file_name().unwrap().to_str().unwrap()) && log.contains("A.jar"), "{log}");
+    }
+
+    #[test]
     fn c10_a_batch_deletion_stopped_midway_is_put_back_at_startup() {
         let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
         fs::write(directory.join("A.jar"), b"first").unwrap();
@@ -3742,7 +3805,7 @@ mod tests {
         let moves = std::sync::atomic::AtomicUsize::new(0);
         // The launcher exits after moving A.jar and before moving B.jar.
         let exited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            delete_batch_using(&paths, &names, &HashSet::from(["mods"]), |from, to| {
+            delete_batch_using(&fixture.state.data_dir.join("logs"), &paths, &names, &HashSet::from(["mods"]), |from, to| {
                 if moves.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
                     panic!("the launcher exited");
                 }
@@ -3755,6 +3818,54 @@ mod tests {
         assert_eq!(fs::read(directory.join("A.jar")).unwrap(), b"first", "the uncommitted deletion is put back");
         assert_eq!(fs::read(directory.join("B.jar")).unwrap(), b"second");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 2, "the stage is gone");
+    }
+
+    fn interrupted_delete_stage(directory: &Path) -> PathBuf {
+        let stage = directory.join(format!("{DELETE_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        fs::write(stage.join("mods/A.jar"), b"original").unwrap();
+        fs::write(directory.join("B.jar"), b"second").unwrap();
+        let record = DeleteIntent {
+            files: ["A.jar", "B.jar"].into_iter()
+                .map(|name| DeleteEntry { folder: "mods".into(), name: name.into() }).collect(),
+        };
+        write_delete_intent(&stage.join(DELETE_INTENT), &record).unwrap();
+        stage
+    }
+
+    #[test]
+    fn follow_c10_refresh_retries_after_reconnect_but_skips_busy_games() {
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = interrupted_delete_stage(&directory);
+        let offline = fixture.root().join("disconnected");
+        fs::rename(&fixture.game, &offline).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&fixture.state);
+        fs::rename(offline, &fixture.game).unwrap();
+        let busy = fixture.state.operation.try_lock().unwrap();
+        crate::instances::sync_version_instances_reporting(&fixture.state).unwrap();
+        assert!(stage.is_dir());
+        drop(busy);
+        crate::instances::sync_version_instances_reporting(&fixture.state).unwrap();
+        assert_eq!(fs::read(directory.join("A.jar")).unwrap(), b"original");
+        assert!(!stage.exists());
+        let stage = interrupted_delete_stage(&directory);
+        fs::remove_file(directory.join("A.jar")).unwrap();
+        fixture.mark_running();
+        crate::instances::sync_version_instances_reporting(&fixture.state).unwrap();
+        assert!(stage.is_dir() && !directory.join("A.jar").exists());
+    }
+
+    #[test]
+    fn follow_c10_unresolved_batch_blocks_launch_and_cross_folder_writes() {
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = interrupted_delete_stage(&directory);
+        fs::write(directory.join("A.jar"), b"occupied").unwrap();
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&fixture.state);
+        assert!(resource_transactions::require_launch_ready(&fixture.game).is_err());
+        assert!(resource_transactions::require_no_pending(&fixture.game.join("shaderpacks")).is_err());
+        assert!(u2_delete(&fixture, ResourceKind::Mod, &["B.jar"]).is_err());
+        assert_eq!(fs::read(directory.join("A.jar")).unwrap(), b"occupied");
+        assert!(stage.join("mods/A.jar").is_file() && directory.join("B.jar").is_file());
     }
 
     #[test]
@@ -3780,7 +3891,7 @@ mod tests {
         fs::write(directory.join("A.jar"), b"first").unwrap();
         fs::write(directory.join("B.jar"), b"second").unwrap();
         let (paths, names) = c10_batch(&directory, &["A.jar", "B.jar"]);
-        delete_batch_using(&paths, &names, &HashSet::from(["mods"]), |from, to| {
+        delete_batch_using(&fixture.state.data_dir.join("logs"), &paths, &names, &HashSet::from(["mods"]), |from, to| {
             if to.ends_with("B.jar") {
                 // Another launcher starts while this batch runs.
                 recover_interrupted_deletions(&fixture.state);
@@ -3802,7 +3913,7 @@ mod tests {
         let (paths, names) = c10_batch(&directory, &["A.jar", "B.jar"]);
         let held = std::cell::RefCell::new(Vec::new());
         // A scanner keeps the staged B.jar open, so the cleanup cannot delete it.
-        delete_batch_using(&paths, &names, &HashSet::from(["mods"]), |from, to| {
+        delete_batch_using(&fixture.state.data_dir.join("logs"), &paths, &names, &HashSet::from(["mods"]), |from, to| {
             crate::instances::publish_archive_file(from, to)?;
             if to.ends_with("B.jar") {
                 held.borrow_mut().push(fs::OpenOptions::new().read(true).share_mode(1).open(to)?);
@@ -3810,6 +3921,8 @@ mod tests {
             Ok(())
         })
         .unwrap();
+        let log = fs::read_to_string(fixture.state.data_dir.join("logs/launcher-current.log")).unwrap();
+        assert!(log.contains(DELETE_STAGE_PREFIX) && log.contains("B.jar"));
         drop(held);
         assert!(!directory.join("A.jar").exists());
         assert!(!directory.join("B.jar").exists());

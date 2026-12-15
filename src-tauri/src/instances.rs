@@ -1746,6 +1746,10 @@ fn complete_version_listing<T>(entries: impl Iterator<Item = std::io::Result<T>>
 pub(crate) fn sync_version_instances_reporting(
     state: &LauncherState,
 ) -> Result<InstanceScanReport, String> {
+    // Startup may have missed a disconnected drive or a busy operation.
+    if let Ok(_operation) = state.operation.try_lock() {
+        crate::resources::recover_interrupted_deletions(state);
+    }
     sync_version_instances_using(state, || ())
 }
 
