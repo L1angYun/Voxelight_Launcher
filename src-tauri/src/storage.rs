@@ -655,6 +655,7 @@ impl LauncherState {
             needs_write |= data.config.normalize_game_folders();
         }
         needs_write |= data.config.normalize_game_folders();
+        needs_write |= crate::instances::recover_loader_switches(&mut data);
         needs_write |= adopt_migrated_managed_folders(&mut data, &migrated_managed);
         // A hand-edited or copied profile can carry user:password@ in the proxy
         // host. Drop that before any config snapshot reaches the webview.

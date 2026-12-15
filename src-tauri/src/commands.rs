@@ -995,7 +995,7 @@ pub(crate) fn rewrite_version_folder_profile(
     installed_id: &str,
     loader: &str,
 ) -> Result<String, String> {
-    rewrite_version_folder_profile_with(state, instance, installed_id, loader, |path, bytes| {
+    rewrite_version_folder_profile_with(state, instance, installed_id, loader, |_, _, _| Ok(()), |path, bytes| {
         crate::instances::remember_owned_profile(state, path, bytes)?;
         Ok(instance.version_id.clone())
     })
@@ -1007,6 +1007,7 @@ pub(crate) fn rewrite_version_folder_profile_with<T>(
     instance: &Instance,
     installed_id: &str,
     loader: &str,
+    prepare: impl FnOnce(&Path, &[u8], &[u8]) -> Result<(), String>,
     commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
     let config = state.snapshot()?.config;
@@ -1014,7 +1015,7 @@ pub(crate) fn rewrite_version_folder_profile_with<T>(
         .or_else(|_| crate::processes::configured_game_root(Path::new(&config.game_directory)))?;
     let folder = &instance.version_id;
     let profile = version_folder_profile_value(state, &root, folder, installed_id, loader)?;
-    replace_version_folder_profile(&root, folder, &profile, commit)
+    replace_version_folder_profile(&root, folder, &profile, prepare, commit)
 }
 
 /// Write the loader's own parts of `installed_id` into an instance that already
@@ -1052,6 +1053,7 @@ pub(crate) fn replace_version_folder_profile<T>(
     root: &Path,
     folder: &str,
     profile: &Value,
+    prepare: impl FnOnce(&Path, &[u8], &[u8]) -> Result<(), String>,
     commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
     validate_version_folder_name(folder)?;
@@ -1065,6 +1067,7 @@ pub(crate) fn replace_version_folder_profile<T>(
         return Err("实例版本配置的 ID 与其文件夹不一致，已保留原文件".into());
     }
     let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
+    prepare(&path, &existing, &bytes)?;
     replace_profile_bytes(&directory, folder, &bytes)?;
     commit(&path, &bytes).map_err(|error| {
         let rollback = match std::fs::read(&path) {

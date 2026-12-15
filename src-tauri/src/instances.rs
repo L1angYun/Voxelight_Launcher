@@ -2634,6 +2634,63 @@ pub(crate) fn resolve_instance_game_version(
     Err(BASE_VERSION_UNKNOWN.into())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LoaderSwitchIntent {
+    profile: String,
+    original: String,
+    replacement: String,
+    loader: String,
+    loader_version: String,
+    derived_from: Option<String>,
+}
+
+fn set_loader_parent(data: &mut Persisted, index: usize, derived_from: Option<String>) {
+    let value = &mut data.instances[index];
+    if value.derived_from != derived_from {
+        let released = std::mem::replace(&mut value.derived_from, derived_from);
+        let game_folder = value.game_folder.clone();
+        if let Some(parent) = released {
+            release_loader_parent(data, &parent, &game_folder);
+        }
+    }
+}
+
+/// Run under the profile lock before the first scan. Never grant ownership
+/// to an external edit, or infer a switch from just the folder name.
+pub(crate) fn recover_loader_switches(data: &mut Persisted) -> bool {
+    let mut changed = false;
+    for (id, intent) in std::mem::take(&mut data.pending_loader_switches) {
+        let Some(index) = data.instances.iter().position(|item| item.id == id && item.is_version_folder()) else {
+            changed = true;
+            continue;
+        };
+        let item = &data.instances[index];
+        let folder = &item.version_id;
+        let live = crate::processes::configured_game_root(Path::new(&item.game_folder))
+            .and_then(|root| safe_join(&root, &format!("versions/{folder}/{folder}.json")))
+            .ok()
+            .filter(|path| owned_profile_key(path) == intent.profile)
+            .and_then(|path| crate::minecraft::read_local_profile(&path, folder).ok());
+        let Some(bytes) = live else {
+            // An offline game folder can be checked on a later start.
+            data.pending_loader_switches.insert(id, intent);
+            continue;
+        };
+        changed = true;
+        let hash = sha256_bytes(&bytes);
+        if hash == intent.replacement {
+            data.owned_profiles.insert(intent.profile, hash);
+            data.instances[index].loader = intent.loader;
+            data.instances[index].loader_version = intent.loader_version;
+            set_loader_parent(data, index, intent.derived_from);
+        } else if hash != intent.original {
+            eprintln!("[voxelight/instances] profile changed during loader switch for {id}");
+        }
+    }
+    changed
+}
+
 /// The loader metadata write. Only record_loader_change calls it, after the
 /// loader is installed and its pre-switch backup (if any) is on disk. Return
 /// whether the installed version or the child's own profile changed.
@@ -2644,6 +2701,21 @@ fn apply_instance_loader_update(
     new_loader: &str,
     new_loader_version: &str,
     parents: &crate::commands::LoaderParents,
+) -> Result<(Instance, bool), String> {
+    apply_instance_loader_update_using(
+        state, instance_id, new_version_id, new_loader, new_loader_version, parents,
+        || {},
+    )
+}
+
+fn apply_instance_loader_update_using(
+    state: &LauncherState,
+    instance_id: &str,
+    new_version_id: &str,
+    new_loader: &str,
+    new_loader_version: &str,
+    parents: &crate::commands::LoaderParents,
+    before_commit: impl FnOnce(),
 ) -> Result<(Instance, bool), String> {
     validate_id(new_version_id)?;
     let normalized_loader = normalize_target_loader(new_loader)?;
@@ -2690,44 +2762,62 @@ fn apply_instance_loader_update(
             json!(if normalized_loader == "vanilla" { "" } else { new_loader_version }),
         ),
     ];
-    let commit = |profile: Option<(&Path, &[u8])>| state.update(|data| {
-        if let Some((path, bytes)) = profile {
-            data.owned_profiles.insert(owned_profile_key(path), sha256_bytes(bytes));
-        }
-        let index = data
-            .instances
-            .iter()
-            .position(|i| i.id == instance_id)
-            .ok_or("实例不存在")?;
-        replace_metadata(&mut data.instances[index], &changes)?;
-        let value = &mut data.instances[index];
-        if value.derived_from != derived_from {
-            let released = std::mem::replace(&mut value.derived_from, derived_from.clone());
-            let game_folder = value.game_folder.clone();
-            if let Some(parent) = released {
-                release_loader_parent(data, &parent, &game_folder);
-            }
-        }
-        let updated = data.instances[index].clone();
-        let changed = if current.is_version_folder() {
-            repaired.is_none()
-        } else {
-            installed_loader(&updated) != installed_loader(&current)
+    let prepare = |path: &Path, original: &[u8], replacement: &[u8]| {
+        let intent = LoaderSwitchIntent {
+            profile: owned_profile_key(path),
+            original: sha256_bytes(original),
+            replacement: sha256_bytes(replacement),
+            loader: normalized_loader.clone(),
+            loader_version: if normalized_loader == "vanilla" { String::new() } else { new_loader_version.into() },
+            derived_from: derived_from.clone(),
         };
-        Ok((updated, changed))
-    });
-    if let Some((root, profile)) = &refreshed {
+        state.update(|data| {
+            data.pending_loader_switches.insert(instance_id.into(), intent);
+            Ok(())
+        })
+    };
+    let commit = |profile: Option<(&Path, &[u8])>| {
+        before_commit();
+        state.update(|data| {
+            data.pending_loader_switches.remove(instance_id);
+            if let Some((path, bytes)) = profile {
+                data.owned_profiles.insert(owned_profile_key(path), sha256_bytes(bytes));
+            }
+            let index = data
+                .instances
+                .iter()
+                .position(|i| i.id == instance_id)
+                .ok_or("实例不存在")?;
+            replace_metadata(&mut data.instances[index], &changes)?;
+            set_loader_parent(data, index, derived_from.clone());
+            let updated = data.instances[index].clone();
+            let changed = if current.is_version_folder() {
+                repaired.is_none()
+            } else {
+                installed_loader(&updated) != installed_loader(&current)
+            };
+            Ok((updated, changed))
+        })
+    };
+    let result = if let Some((root, profile)) = &refreshed {
         crate::commands::replace_version_folder_profile(
-            root, &current.version_id, profile, |path, bytes| commit(Some((path, bytes))),
+            root, &current.version_id, profile, prepare, |path, bytes| commit(Some((path, bytes))),
         )
     } else if current.is_version_folder() && !keep_child {
         crate::commands::rewrite_version_folder_profile_with(
-            state, &current, new_version_id, &normalized_loader,
+            state, &current, new_version_id, &normalized_loader, prepare,
             |path, bytes| commit(Some((path, bytes))),
         )
     } else {
-        commit(None)
+        return commit(None);
+    };
+    if result.as_ref().is_err_and(|error| !error.starts_with(crate::errors::LOADER_ROLLBACK_FAILED_PREFIX)) {
+        let _ = state.update(|data| {
+            data.pending_loader_switches.remove(instance_id);
+            Ok(())
+        });
     }
+    result
 }
 
 /// The loader folder a named instance hid becomes a normal version again once
@@ -7871,7 +7961,7 @@ mod backup_recovery_tests {
         let backup = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
         let saved = backup.path.clone();
         let failed = crate::commands::rewrite_version_folder_profile_with(
-            &state, &registered, "1.21.1", "vanilla", |path, _| {
+            &state, &registered, "1.21.1", "vanilla", |_, _, _| Ok(()), |path, _| {
                 fs::write(path, b"external edit").unwrap();
                 Err("state write failed".to_owned())
             },
@@ -9572,5 +9662,80 @@ mod backup_recovery_tests {
             &state.snapshot().unwrap(),
             &folder.join("Survival.json")
         ));
+    }
+
+    #[test]
+    fn c17_a_loader_switch_cut_short_after_its_profile_write_is_recorded_at_the_next_start() {
+        let holder = StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/conversion-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let root = holder.path().join("game");
+        for (id, metadata) in [
+            ("1.21.1", json!({ "id": "1.21.1", "mainClass": "net.minecraft.client.main.Main" })),
+            ("fabric-loader-0.16.9-1.21.1", json!({
+                "id": "fabric-loader-0.16.9-1.21.1", "inheritsFrom": "1.21.1",
+                "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.9" }]
+            })),
+        ] {
+            let directory = root.join("versions").join(id);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join(format!("{id}.json")), metadata.to_string()).unwrap();
+        }
+        let folder = root.join("versions/Survival");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Survival.json"), json!({ "id": "Survival", "inheritsFrom": "1.21.1" }).to_string()).unwrap();
+        let mut config = crate::models::Config {
+            game_directory: root.to_string_lossy().into_owned(),
+            ..crate::models::Config::default()
+        };
+        config.normalize_game_folders();
+        let state = LauncherState::test_fixture(
+            holder.path().join("data"),
+            Persisted {
+                config,
+                instances: vec![Instance {
+                    id: "vx-survival".into(),
+                    name: "Survival".into(),
+                    version_id: "Survival".into(),
+                    game_directory: folder.to_string_lossy().into_owned(),
+                    kind: "version".into(),
+                    game_folder: root.to_string_lossy().into_owned(),
+                    isolated: true,
+                    loader: "quilt".into(),
+                    loader_version: "0.26.0".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            crate::storage::test_client(),
+        );
+        // The launcher exits after the new profile is written, before the record.
+        let switched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_instance_loader_update_using(
+                &state, "vx-survival", "fabric-loader-0.16.9-1.21.1", "fabric", "0.16.9",
+                &crate::commands::LoaderParents::default(),
+                || panic!("the launcher exited"),
+            )
+        }));
+        assert!(switched.is_err());
+        let profile: serde_json::Value =
+            serde_json::from_slice(&fs::read(folder.join("Survival.json")).unwrap()).unwrap();
+        assert_eq!(profile["libraries"][0]["name"], "net.fabricmc:fabric-loader:0.16.9");
+        assert_eq!(state.snapshot().unwrap().instances[0].loader, "quilt");
+        let mut data: Persisted = serde_json::from_slice(&fs::read(state.data_dir.join("state.json")).unwrap()).unwrap();
+        let mut edited = data.clone();
+        assert!(recover_loader_switches(&mut data));
+        assert!(!recover_loader_switches(&mut data));
+        let record = &data.instances[0];
+        assert_eq!((record.loader.as_str(), record.loader_version.as_str()), ("fabric", "0.16.9"));
+        assert!(profile_is_owned(&data, &folder.join("Survival.json")));
+        fs::write(folder.join("Survival.json"), br#"{"id":"Survival","custom":true}"#).unwrap();
+        recover_loader_switches(&mut edited);
+        assert_eq!(edited.instances[0].loader, "quilt");
+        assert!(!profile_is_owned(&edited, &folder.join("Survival.json")));
     }
 }
