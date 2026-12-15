@@ -117,6 +117,10 @@ enum Management {
     Managed(Box<ManagedPack>),
 }
 
+pub(crate) fn installed_lock_matches(directory: &Path, expected: &str) -> bool {
+    matches!(read_lock(directory), Management::Managed(pack) if pack.sha256 == expected)
+}
+
 fn read_lock(directory: &Path) -> Management {
     let Ok(path) = safe_join(directory, LOCK) else { return Management::Unmanaged("invalidLock") };
     let mut file = match fs::File::open(&path) {

@@ -1563,6 +1563,8 @@ fn write_import_lock(
         "includeOptional": include_optional,
     });
     if let Some(origin) = origin {
+        // Reinstalling the same release must produce a distinct receipt.
+        payload["installationId"] = json!(uuid::Uuid::new_v4());
         payload["source"] = serde_json::to_value(origin).map_err(|e| e.to_string())?;
     }
     pack_update::write_pack_lock(stage, &payload)
@@ -2213,6 +2215,7 @@ async fn import_inner(
         return Err("整合包下载与覆盖文件合计超过 8 GiB".into());
     }
     let lock = write_import_lock(stage, &staged, origin.as_ref(), &inventory, optional)?;
+    let online_lock = origin.as_ref().map(|_| lock.sha256.clone());
     inventory.push(lock);
     let parents = crate::commands::LoaderParents::before_install(state, &root, &config.game_directory);
     let (version_id, loader, loader_version) =
@@ -2264,12 +2267,17 @@ async fn import_inner(
     let StagedPack { downloaded, skipped, warnings, .. } = staged;
     // Cancelling while the lock is written must still leave only the disposable stage.
     state.control.checkpoint().await?;
+    let task = online_lock.map(|hash| state.control.prepare_pack_install(&instance, hash)).transpose()?;
     instances::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_stage(&mut owned_stage, &final_dir) {
         return Err(format!("{PACK_STAGE_KEPT} {}：{error}", kept.display()));
     }
     let instance = instances::register_version_instance(state, instance)
         .map_err(|e| format!("{PACK_FILES_KEPT} {}，登记失败：{e}", final_dir.display()))?;
+    if let Some(id) = task {
+        // Both online callers fetch an optional icon after this returns.
+        state.control.finish_with_result(&id, Ok(&instance));
+    }
     Ok(PackImportResult {
         instance,
         downloaded,
@@ -3461,6 +3469,64 @@ mod tests {
         assert_eq!(api.count(), 0, "an unsafe prefix stops before manifest resolution");
         drop(state);
         cleanup(&root);
+    }
+
+    #[test]
+    fn c26_registered_online_pack_is_complete_before_the_icon_and_after_restart() {
+        use crate::downloads::{DownloadControl, RetryRequest};
+        let holder = instances::StagingDirectory::create(test_root()).unwrap();
+        let root = holder.path();
+        let mut state = import_fixture(root);
+        let data_dir = state.data_dir.clone();
+        Arc::get_mut(&mut state).unwrap().control = DownloadControl::load(data_dir.clone(), 0, &Default::default()).unwrap();
+        let archive = root.join("pack.mrpack");
+        let index = json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Pack",
+            "files": [], "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}
+        });
+        write_zip_entries(&archive, &[("modrinth.index.json", index.to_string().as_bytes())]);
+        let task = state.control.begin_recorded("modpack", "pack", "Pack", None, RetryRequest::ModrinthModpack {
+            project_id: "pack".into(), modpack_version_id: "v1".into(), name: None, include_optional: false,
+        }).unwrap();
+        let origin = PackOrigin::Modrinth {
+            project_id: "pack".into(), version_id: "v1".into(), version_number: "1".into(),
+        };
+        set_import_install(import_fabric_install(root.join("game")));
+        let pack = block_on(import_inner(None, &state, &archive, None, None, false, Some(origin))).unwrap();
+        let before_icon = state.control.list().remove(0);
+        let registered = state.snapshot().unwrap();
+        drop(state);
+
+        // Simulate losing the terminal journal write just after registration.
+        let journal = data_dir.join("download-jobs.json");
+        let mut jobs: Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+        jobs[0]["status"] = json!("running");
+        jobs[0]["resultInstanceId"] = Value::Null;
+        jobs[0]["resultGameFolder"] = Value::Null;
+        fs::write(&journal, jobs.to_string()).unwrap();
+        let reopened = DownloadControl::load(data_dir.clone(), 0, &registered).unwrap();
+        let row = reopened.list().remove(0);
+        assert_eq!(row.status, "completed");
+        assert!(!row.retryable && reopened.queue_retry(&task).is_err());
+        assert_eq!(row.result_instance_id.as_ref(), Some(&pack.instance.id));
+        assert_eq!(row.result_game_folder.as_ref(), Some(&pack.instance.game_folder));
+        assert_eq!(before_icon.status, "completed");
+        assert_eq!(registered.instances.len(), 1);
+        let mut published = registered.clone();
+        published.instances[0].hidden = true;
+        fs::write(&journal, jobs.to_string()).unwrap();
+        let stale = DownloadControl::load(data_dir.clone(), 0, &published).unwrap();
+        assert!(!stale.list()[0].retryable && stale.list()[0].result_instance_id.is_none());
+        published.instances.clear();
+        fs::write(&journal, jobs.to_string()).unwrap();
+        let unregistered = DownloadControl::load(data_dir.clone(), 0, &published).unwrap();
+        assert!(!unregistered.list()[0].retryable);
+
+        // A different installation at the same path is not this task.
+        fs::write(Path::new(&pack.instance.game_directory).join(".launcher-pack.json"), b"{}").unwrap();
+        fs::write(&journal, jobs.to_string()).unwrap();
+        let missing = DownloadControl::load(data_dir.clone(), 0, &registered).unwrap();
+        assert!(missing.list()[0].retryable);
     }
 
     #[test]

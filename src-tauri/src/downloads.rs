@@ -98,6 +98,14 @@ impl RetryRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct PackInstallation {
+    game_folder: String,
+    version: String,
+    lock_sha256: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DownloadJob {
     pub id: String,
     pub kind: String,
@@ -110,6 +118,8 @@ pub struct DownloadJob {
     pub result_instance_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_game_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pack_installation: Option<PackInstallation>,
     pub status: String,
     pub stage: String,
     pub completed: usize,
@@ -144,6 +154,38 @@ pub struct DownloadJob {
 }
 
 impl DownloadJob {
+    fn reconcile_pack(&mut self, data: &crate::models::Persisted) {
+        let Some(pack) = &self.pack_installation else { return };
+        if self.status != "interrupted" || self.kind != "modpack" {
+            return;
+        }
+        // Resolve only configured destinations. The journal may have been
+        // copied from another profile, and the folder name alone can recur.
+        let Some(folder) = data.config.game_folder_roots().into_iter()
+            .find(|folder| crate::models::same_game_folder_path(folder, &pack.game_folder)) else { return };
+        if crate::storage::validate_id(&pack.version).is_err() {
+            return;
+        }
+        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else { return };
+        let Ok(directory) = crate::storage::safe_join(&root, &format!("versions/{}", pack.version)) else { return };
+        if !crate::modpacks::pack_update::installed_lock_matches(&directory, &pack.lock_sha256) {
+            return;
+        }
+        if let Some(instance) = data.instances.iter()
+            .find(|item| !item.hidden && item.folder_missing_since.is_none()
+                && crate::instances::matches_version_folder(item, &folder, &pack.version))
+        {
+            self.result_instance_id = Some(instance.id.clone());
+            self.result_game_folder = Some(instance.game_folder.clone());
+            self.error = None;
+            update_state(self, "completed", Some("complete"), "任务完成");
+        } else {
+            // Publication succeeded but registration was interrupted. Keep
+            // the files for the folder scan, just like PACK_FILES_KEPT.
+            self.retry = None;
+        }
+    }
+
     fn retry_folder(&self) -> Option<&str> {
         self.retry.as_ref()?.get("gameFolder")?.as_str()
     }
@@ -612,6 +654,7 @@ fn snapshot_of(state: &Scheduler) -> DownloadSnapshot {
         if let Some(serde_json::Value::Object(payload)) = &mut task.retry {
             payload.remove("gameFolder");
         }
+        task.pack_installation = None;
         task.superseded = None; // The journal flag is private to the scheduler.
         task.cause = task.error.as_deref().map(crate::errors::expected).filter(|cause| cause.code != "internal.unexpected");
     }
@@ -645,6 +688,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         label: job.label.into(),
         display_target: job.display_target.map(str::to_owned),
         result_instance_id: None,
+        pack_installation: None,
         result_game_folder: None,
         status: if job.start_now { "running" } else { "queued" }.into(),
         stage: "queued".into(),
@@ -726,7 +770,7 @@ fn write_journal(path: &Path, jobs: &[DownloadJob]) -> Result<(), String> {
 }
 
 impl DownloadControl {
-    pub fn load(directory: PathBuf, limit: u64) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn load(directory: PathBuf, limit: u64, data: &crate::models::Persisted) -> Result<Self, Box<dyn std::error::Error>> {
         let path = directory.join("download-jobs.json");
         let mut result = Self::default();
         result.journal = Some(path.clone());
@@ -754,6 +798,7 @@ impl DownloadControl {
                                 "上次运行被中断，可重试继续复用已校验文件",
                             );
                         }
+                        job.reconcile_pack(data);
                     }
                     state.jobs = jobs;
                 }
@@ -1247,6 +1292,23 @@ impl DownloadControl {
         display_target: &str,
     ) -> Result<String, String> {
         self.create_job(kind, target, label, Some(display_target), None, true)
+    }
+
+    /// A failed journal write must stop publication. Progress saves can be
+    /// best effort, but this is the only link from Retry to the installed pack.
+    pub(crate) fn prepare_pack_install(&self, instance: &Instance, lock_sha256: String) -> Result<String, String> {
+        let mut state = self.scheduler.lock().map_err(|_| CANCELLED)?;
+        let id = state.active.clone().ok_or(CANCELLED)?;
+        let job = state.jobs.iter_mut().find(|job| job.id == id && job.kind == "modpack").ok_or(CANCELLED)?;
+        job.pack_installation = Some(PackInstallation {
+            game_folder: instance.game_folder.clone(),
+            version: instance.version_id.clone(),
+            lock_sha256,
+        });
+        if let Some(path) = &self.journal {
+            write_journal(path, &state.jobs)?;
+        }
+        Ok(id)
     }
 
     // A queued install returns to its runner before the terminal snapshot is published.
@@ -1896,7 +1958,7 @@ mod tests {
             .join("target/m04-probes")
             .join(uuid::Uuid::new_v4().to_string());
         fs::create_dir_all(&directory).unwrap();
-        let control = Arc::new(DownloadControl::load(directory.clone(), 0).unwrap());
+        let control = Arc::new(DownloadControl::load(directory.clone(), 0, &Default::default()).unwrap());
         let task = control.begin("install", "fixture", "Fixture").unwrap();
 
         // Hold an in-flight progress mutation until a terminal writer attempts to
@@ -2144,7 +2206,7 @@ mod tests {
             Self(directory)
         }
         fn load(&self) -> DownloadControl {
-            DownloadControl::load(self.0.clone(), 0).unwrap()
+            DownloadControl::load(self.0.clone(), 0, &Default::default()).unwrap()
         }
         fn corrupt_copies(&self) -> usize {
             fs::read_dir(&self.0).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("download-jobs-corrupt-")).count()

@@ -683,6 +683,7 @@ impl LauncherState {
         let control = crate::downloads::DownloadControl::load(
             data_dir.clone(),
             data.config.download_limit_kib,
+            &data,
         )
         .map_err(unavailable)?;
         control.set_concurrency(data.config.download_concurrency);
