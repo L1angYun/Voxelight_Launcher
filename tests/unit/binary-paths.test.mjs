@@ -95,7 +95,7 @@ test("the command line exits 1 naming the file, 0 when clean and 2 on bad usage"
 
 // Run just the production post-build check with synthetic executables. The
 // artifact listing includes outputs from other target triples in the cache.
-test("build.ps1 fails only on the outputs this run wrote and reports older ones", { skip: process.platform !== "win32" }, () => {
+test("build.ps1 checks reused outputs, skips unrelated profiles and rejects an ambiguous launcher", { skip: process.platform !== "win32" }, () => {
   const directory = mkdtempSync(join(tmpdir(), "voxelight-build-path-check-"));
   try {
     const quote = value => `'${String(value).replaceAll("'", "''")}'`;
@@ -120,16 +120,17 @@ test("build.ps1 fails only on the outputs this run wrote and reports older ones"
     const source = readFileSync(join(repositoryRoot, "scripts", "build.ps1"), "utf8");
     const postBuild = source.match(/^\$pathCheckFiles = [\s\S]*?(?=^if \(\$PrepareSigning\))/m)?.[0];
     assert.ok(postBuild?.includes("check-binary-paths.mjs"), "post-build binary check");
-    const check = (noBundle, reported = "") => {
+    const check = (noBundle, reported = "", launchers = [launcher, stale], buildTarget = "") => {
       const probe = join(directory, "probe.ps1");
       const log = join(directory, "build.log");
-      writeFileSync(log, `\uFEFF    \u001b[32mBuilt\u001b[0m application at: ${reported}\r\n`, "utf16le");
-      const files = noBundle ? [launcher, stale] : [launcher, setupPath(release), stale, setupPath(triple)];
+      writeFileSync(log, reported ? `\uFEFF    \u001b[32mBuilt\u001b[0m application at: ${reported}\r\n` : "\uFEFFno launcher line\r\n", "utf16le");
+      const files = noBundle ? launchers : [launcher, setupPath(release), stale, setupPath(triple)];
       writeFileSync(probe, `\uFEFF$ErrorActionPreference = 'Stop'
 function Write-Fail([string]$Message) { Write-Host $Message }
 $root = ${quote(repositoryRoot)}
 $nodeCmd = ${quote(process.execPath)}
 $targetDir = ${quote(target)}
+$env:CARGO_BUILD_TARGET = ${quote(buildTarget)}
 $started = [datetime]::Parse(${quote(started.toISOString())}).ToLocalTime()
 $logPath = ${quote(log)}
 $releaseSetupName = ${quote(setupName)}
@@ -151,13 +152,13 @@ exit 0
     assert.match(result.output, /x86_64-pc-windows-msvc\\release\\voxelight-launcher\.exe/);
     assert.match(result.output, /x86_64-pc-windows-msvc\\release\\bundle\\nsis\\VoxelightLauncher/);
     assert.doesNotMatch(result.output, /names a folder/);
-    result = check(true);
+    result = check(true, launcher);
     assert.equal(result.code, 0, result.output);
     assert.match(result.output, /no build machine folders in 1 file/);
 
     writeFileSync(launcher, leaking);
     for (const noBundle of [false, true]) {
-      result = check(noBundle);
+      result = check(noBundle, launcher);
       assert.equal(result.code, 1, result.output);
       assert.match(result.output, /target\\release\\voxelight-launcher\.exe names a folder/);
     }
@@ -167,11 +168,24 @@ exit 0
     assert.equal(result.code, 1, result.output);
     assert.match(result.output, /9\.9\.9-x64-setup\.exe names a folder/);
 
-    // Cargo can reuse a launcher with an old timestamp, while another build
-    // writes a fresh one under a different triple. Prefer Tauri's named output.
+    // Missing Tauri output must never turn a reused launcher into a skipped check.
     utimesSync(launcher, earlier, earlier);
-    assert.equal(check(true).code, 0, "no new outputs and no named launcher");
+    result = check(true, "", [stale]);
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /x86_64-pc-windows-msvc\\release\\voxelight-launcher\.exe names a folder/);
+    result = check(true, "", [launcher]);
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /no build machine folders in 1 file/);
+    result = check(true, "", [launcher, stale], "x86_64-pc-windows-msvc");
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /x86_64-pc-windows-msvc\\release\\voxelight-launcher\.exe names a folder/);
+    result = check(true);
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /could not identify/i);
+
+    // A concurrent build's fresh write cannot identify the active profile.
     writeFileSync(stale, leaking);
+    assert.match(check(true).output, /could not identify/i);
     result = check(true, launcher);
     assert.equal(result.code, 0, result.output);
     assert.match(result.output, /no build machine folders in 1 file/);

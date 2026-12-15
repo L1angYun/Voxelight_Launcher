@@ -476,16 +476,24 @@ if ($NoBundle) {
 # The artifact listing also includes cached outputs from other target triples.
 $pathCheckFiles = @()
 if ($NoBundle) {
-    # Cargo may reuse an unchanged executable. Prefer the path Tauri reports,
-    # and fall back to write times if the log doesn't identify a candidate.
+    # Cargo can reuse an old executable while a concurrent build writes a new
+    # one. Modification times cannot identify this run's launcher.
     $reported = @(Get-Content -LiteralPath $logPath | ForEach-Object {
-        if (($_ -replace '\x1b\[[0-9;]*m', '') -match '^\s*Built application at:\s*(.+?\.exe)\s*$') { $Matches[1] }
+        if (($_ -replace '\x1b\[[0-9;]*m', '') -match '^\s*Built application at:\s*(.+?\.exe)\s*$') { $Matches[1].Replace('/', '\') }
     })
     $launchers = @($artifacts | Where-Object Name -eq 'voxelight-launcher.exe')
-    $pathCheckFiles = @($launchers | Where-Object { $reported -contains $_.FullName } | ForEach-Object { $_.FullName })
-    if ($pathCheckFiles.Count -eq 0) {
-        $pathCheckFiles = @($launchers | Where-Object { $_.LastWriteTime -ge $started } | ForEach-Object { $_.FullName })
+    if ($reported.Count -gt 0) {
+        $launchers = @($launchers | Where-Object { $reported -contains $_.FullName })
+    } elseif ($env:CARGO_BUILD_TARGET) {
+        $triple = [IO.Path]::GetFileName($env:CARGO_BUILD_TARGET) -replace '\.json$', ''
+        $expected = Join-Path $targetDir "$triple\release\voxelight-launcher.exe"
+        $launchers = @($launchers | Where-Object FullName -eq $expected)
     }
+    if ($launchers.Count -ne 1) {
+        Write-Fail "Could not identify a unique launcher for the binary path check. Check the Tauri output in $logPath and CARGO_BUILD_TARGET."
+        exit 1
+    }
+    $pathCheckFiles += $launchers[0].FullName
 } else {
     # Only profiles whose NSIS payload was confirmed in this build's log.
     foreach ($directory in $setupDirectories) {
@@ -498,12 +506,10 @@ foreach ($item in $artifacts) {
         Write-Warning "Skipping path check for an output outside this build: $($item.FullName)"
     }
 }
-if ($pathCheckFiles.Count -gt 0) {
-    & $nodeCmd (Join-Path $root 'scripts\check-binary-paths.mjs') --root $targetDir @pathCheckFiles
-    if ($LASTEXITCODE -ne 0) {
-        Write-Fail 'A build output names a folder of this machine (listed above). Either a local Cargo config with target.<triple>.rustflags overrides the remapping (move those flags to build.rustflags), or release code compiles in a path the remapping never rewrites, such as env!("CARGO_MANIFEST_DIR").'
-        exit 1
-    }
+& $nodeCmd (Join-Path $root 'scripts\check-binary-paths.mjs') --root $targetDir @pathCheckFiles
+if ($LASTEXITCODE -ne 0) {
+    Write-Fail 'A build output names a folder of this machine (listed above). Either a local Cargo config with target.<triple>.rustflags overrides the remapping (move those flags to build.rustflags), or release code compiles in a path the remapping never rewrites, such as env!("CARGO_MANIFEST_DIR").'
+    exit 1
 }
 if ($PrepareSigning) {
     $receiptArguments = @((Join-Path $root 'scripts\signing-receipt.mjs'), 'create', $targetDir)
