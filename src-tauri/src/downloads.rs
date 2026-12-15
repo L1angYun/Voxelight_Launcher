@@ -275,6 +275,13 @@ type TaskSignal = watch::Sender<RunSignal>;
 pub(crate) struct TaskCancellation(Option<watch::Receiver<RunSignal>>);
 
 impl TaskCancellation {
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.0.as_ref().is_some_and(|signal| matches!(*signal.borrow(), RunSignal::Cancelled | RunSignal::Finished)) {
+            return Err(CANCELLED.into());
+        }
+        Ok(())
+    }
+
     pub(crate) async fn during<F: Future>(self, future: F) -> Result<F::Output, String> {
         match self.0 {
             Some(signal) => race_cancellation(signal, future).await,
