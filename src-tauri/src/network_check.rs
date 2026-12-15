@@ -433,12 +433,17 @@ fn run_family_probes_with(
         if !want_v6 && resolved_contains_tunnel_v4(resolved.iter().copied()) {
             tunnel_resolved = true;
         }
-        let candidates: Vec<SocketAddr> = resolved
-            .into_iter()
-            .filter(|addr| addr.is_ipv6() == want_v6)
-            .filter(|addr| seen_remote_ips.insert(addr.ip()))
-            .take(2)
-            .collect();
+        // An address counts as seen only once it is asked: one skipped after an
+        // earlier answer stays available to a later host that resolves to it.
+        let mut candidates: Vec<SocketAddr> = Vec::new();
+        for addr in resolved.into_iter().filter(|addr| addr.is_ipv6() == want_v6) {
+            if candidates.len() == 2 {
+                break;
+            }
+            if !seen_remote_ips.contains(&addr.ip()) && !candidates.iter().any(|seen| seen.ip() == addr.ip()) {
+                candidates.push(addr);
+            }
+        }
         if candidates.is_empty() {
             continue;
         }
@@ -447,6 +452,7 @@ fn run_family_probes_with(
             if Instant::now() >= deadline {
                 break 'outer;
             }
+            seen_remote_ips.insert(remote.ip());
             let result = probe(&socket, remote, deadline);
             if result.sent && !queried_hosts.contains(&endpoint_label) {
                 queried_hosts.push(endpoint_label.clone());
@@ -1253,6 +1259,34 @@ mod tests {
         assert_eq!(fake.nat_type, NatType::Proxied);
         assert_eq!(fake.direct_connect_ipv4, None);
         assert!(advice_codes(&fake).contains(&"ipv4TunnelDetected"));
+    }
+
+    #[test]
+    fn an_address_skipped_after_an_answer_stays_eligible_for_a_later_host() {
+        let a: SocketAddr = "203.0.113.1:3478".parse().unwrap();
+        let b: SocketAddr = "203.0.113.2:3478".parse().unwrap();
+        let probed = Mutex::new(Vec::new());
+        let result = run_family_probes_with(
+            false,
+            &[("first", 3478), ("second", 3478), ("third", 3478)],
+            Instant::now() + STUN_CHECK_TIMEOUT,
+            |host, _| match host {
+                "first" => Some(vec![a, b]),
+                "second" => Some(vec![b]),
+                _ => None,
+            },
+            |_, remote, _| {
+                probed.lock().unwrap().push(remote);
+                ProbeResult {
+                    sent: true,
+                    response: Some((SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 40000), 10)),
+                }
+            },
+        );
+        assert_eq!(*probed.lock().unwrap(), [a, b]);
+        assert_eq!(result.observations.len(), 2);
+        assert_eq!(classify_ipv4_nat(Some(Ipv4Addr::new(192, 168, 1, 20)), Some(50000), &result.observations).0,
+            NatType::EndpointIndependent);
     }
 
     #[test]
