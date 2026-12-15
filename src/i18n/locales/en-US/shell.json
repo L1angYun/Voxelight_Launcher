@@ -602,7 +602,7 @@
     "approvalRunAllowed": "Run allowed",
     "approvalDenyAll": "Deny all",
     "inputLabel": "Message for Lumen",
-    "inputPlaceholder": "Ask Lumen about instances, crash logs, mods, downloads, or servers… (Enter to send)",
+    "inputPlaceholder": "Ask Lumen about instances, crash logs, mods, downloads, or servers…",
     "inputUnconfiguredPlaceholder": "Configure a model and API key in Settings → Lumen & MCP first…",
     "clear": "Clear",
     "send": "Send",
@@ -637,7 +637,9 @@
       "invalidResponse": "The reply could not be read; this address may not be {{style}}.",
       "unknown": "The request failed."
     },
-    "failureSaid": "The service said: {{message}}"
+    "failureSaid": "The service said: {{message}}",
+    "sendHint": "Enter to send, Shift+Enter for a new line",
+    "thinking": "Thinking"
   },
   "storage": {
     "fallbackTitle": "Using a fallback data profile",

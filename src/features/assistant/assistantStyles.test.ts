@@ -25,10 +25,13 @@ describe("assistant stylesheet", () => {
     expect(css).toMatch(/\.vx-assistant-message__role \{ color: var\(--text-secondary\);/);
   });
 
-  it("gives the assistant and user messages the shared reading surfaces", () => {
-    expect(css).toMatch(/\.vx-assistant-message \{ [^}]*background: var\(--surface-panel\);/);
+  it("writes Lumen's answers on the well and puts only what was sent in a bubble", () => {
+    expect(css).not.toMatch(/\.vx-assistant-message \{ [^}]*background:/);
     expect(css).toMatch(/\.vx-assistant-message--user \{ [^}]*background: var\(--fill-selected\);/);
     expect(css).not.toMatch(/\.vx-assistant-message \{ [^}]*border: 1px solid/);
+    // Without fills the sent bubble keeps an outline; Lumen's answers need none.
+    expect(css).toMatch(/\[data-high-contrast="true"\] \.vx-assistant-message--user,/);
+    expect(css).not.toMatch(/\[data-high-contrast="true"\] \.vx-assistant-message,/);
   });
 
   it("moves the approval focus ring from the heading to the card", () => {

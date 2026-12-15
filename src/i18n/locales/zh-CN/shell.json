@@ -599,7 +599,7 @@
     "approvalRunAllowed": "执行已允许项",
     "approvalDenyAll": "全部拒绝",
     "inputLabel": "发给 Lumen 的消息",
-    "inputPlaceholder": "向 Lumen 询问实例、崩溃日志、模组、下载或服务端…（回车发送）",
+    "inputPlaceholder": "向 Lumen 询问实例、崩溃日志、模组、下载或服务端…",
     "inputUnconfiguredPlaceholder": "请先在「设置 → Lumen 与 MCP」中配置模型和 API Key…",
     "clear": "清空",
     "send": "发送",
@@ -634,7 +634,9 @@
       "invalidResponse": "看不懂服务商的回复，这个地址可能不是{{style}}。",
       "unknown": "请求失败。"
     },
-    "failureSaid": "服务商的原话：{{message}}"
+    "failureSaid": "服务商的原话：{{message}}",
+    "sendHint": "Enter 发送，Shift+Enter 换行",
+    "thinking": "正在思考"
   },
   "storage": {
     "fallbackTitle": "当前使用备用数据档",

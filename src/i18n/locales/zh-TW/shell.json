@@ -599,7 +599,7 @@
     "approvalRunAllowed": "執行已允許項目",
     "approvalDenyAll": "全部拒絕",
     "inputLabel": "傳送給 Lumen 的訊息",
-    "inputPlaceholder": "向 Lumen 詢問實例、崩潰日誌、模組、下載或伺服器…（按 Enter 傳送）",
+    "inputPlaceholder": "向 Lumen 詢問實例、崩潰日誌、模組、下載或伺服器…",
     "inputUnconfiguredPlaceholder": "請先在「設定 → Lumen 與 MCP」中設定模型與 API Key…",
     "clear": "清空",
     "send": "傳送",
@@ -634,7 +634,9 @@
       "invalidResponse": "看不懂服務商的回覆，這個網址可能不是{{style}}。",
       "unknown": "請求失敗。"
     },
-    "failureSaid": "服務商的原話：{{message}}"
+    "failureSaid": "服務商的原話：{{message}}",
+    "sendHint": "Enter 傳送，Shift+Enter 換行",
+    "thinking": "正在思考"
   },
   "storage": {
     "fallbackTitle": "目前使用備用資料檔",

@@ -618,7 +618,7 @@
     "approvalRunAllowed": "Выполнить разрешённые",
     "approvalDenyAll": "Отклонить все",
     "inputLabel": "Сообщение для Lumen",
-    "inputPlaceholder": "Спросите Lumen об экземплярах, логах вылетов, модах, загрузках или серверах… (Enter — отправить)",
+    "inputPlaceholder": "Спросите Lumen об экземплярах, логах вылетов, модах, загрузках или серверах…",
     "inputUnconfiguredPlaceholder": "Сначала настройте модель и ключ API в «Настройки → Lumen и MCP»…",
     "clear": "Очистить",
     "send": "Отправить",
@@ -653,7 +653,9 @@
       "invalidResponse": "Ответ не удалось прочитать; возможно, этот адрес не {{style}}.",
       "unknown": "Запрос не выполнен."
     },
-    "failureSaid": "Ответ сервиса: {{message}}"
+    "failureSaid": "Ответ сервиса: {{message}}",
+    "sendHint": "Enter — отправить, Shift+Enter — новая строка",
+    "thinking": "Думаю"
   },
   "storage": {
     "fallbackTitle": "Используется резервный профиль данных",

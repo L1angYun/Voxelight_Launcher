@@ -599,7 +599,7 @@
     "approvalRunAllowed": "허용한 작업 실행",
     "approvalDenyAll": "모두 거부",
     "inputLabel": "Lumen에게 보낼 메시지",
-    "inputPlaceholder": "인스턴스, 충돌 로그, 모드, 다운로드 또는 서버에 대해 Lumen에게 물어보세요… (Enter로 전송)",
+    "inputPlaceholder": "인스턴스, 충돌 로그, 모드, 다운로드 또는 서버에 대해 Lumen에게 물어보세요…",
     "inputUnconfiguredPlaceholder": "먼저 설정 → Lumen 및 MCP에서 모델과 API 키를 설정하세요…",
     "clear": "지우기",
     "send": "전송",
@@ -634,7 +634,9 @@
       "invalidResponse": "응답을 읽을 수 없습니다. 이 주소는 {{style}}이(가) 아닐 수 있습니다.",
       "unknown": "요청에 실패했습니다."
     },
-    "failureSaid": "서비스 응답: {{message}}"
+    "failureSaid": "서비스 응답: {{message}}",
+    "sendHint": "Enter로 전송, Shift+Enter로 줄 바꿈",
+    "thinking": "생각하는 중"
   },
   "storage": {
     "fallbackTitle": "대체 데이터 프로필 사용 중",

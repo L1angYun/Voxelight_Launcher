@@ -7,7 +7,7 @@ import { normalizeError, type LauncherError } from "../../lib/errors";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
-import { LumenStar } from "../../components/ui/LumenStar";
+import { LumenMark, LumenStar } from "../../components/ui/LumenStar";
 import { Notice } from "../../components/ui/Notice";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { StepTrajectory, type StepTrajectoryStatus } from "../../components/ui/StepTrajectory";
@@ -579,6 +579,7 @@ export function AssistantDialog({
       description={headerMeta}
       closeLabel={t("common:a11y.closeDialog")}
       className="vx-assistant-dialog"
+      titleIcon={<LumenMark width={20} height={20} />}
     >
       <div className="vx-assistant-shell" data-testid="assistant-dialog-body">
         <div className="vx-assistant-bar">
@@ -660,7 +661,12 @@ export function AssistantDialog({
                   key={entry.id}
                   className={`vx-assistant-message vx-assistant-message--${entry.role}`}
                 >
-                  <span className="vx-assistant-message__role">
+                  {entry.role === "user" ? null : (
+                    <span className="vx-assistant-avatar" aria-hidden="true"><LumenMark width={16} height={16} /></span>
+                  )}
+                  <div className="vx-assistant-message__content">
+                  {/* The bubble's side already says who wrote it; the name stays for screen readers. */}
+                  <span className={entry.role === "user" ? "vx-assistant-message__role sr-only" : "vx-assistant-message__role"}>
                     {entry.role === "user"
                       ? t("shell:assistant.roleUser")
                       : t("shell:assistant.roleAssistant")}
@@ -692,14 +698,16 @@ export function AssistantDialog({
                   {entry.cutOff ? (
                     <span className="vx-assistant-message__role">{errorMessage(entry.cutOff)}</span>
                   ) : null}
+                  </div>
                 </article>
               ))
             )}
 
             {busy ? (
-              <div className="vx-assistant-thinking">
-                <StatusMark state="busy" size="sm" />
-                <span>{t("common:status.loading")}</span>
+              <div className="vx-assistant-thinking" role="status">
+                <span className="vx-assistant-avatar" aria-hidden="true"><LumenMark width={16} height={16} /></span>
+                <span className="vx-assistant-thinking__dots" aria-hidden="true"><i /><i /><i /></span>
+                <span>{t("shell:assistant.thinking")}</span>
               </div>
             ) : null}
 
@@ -874,6 +882,7 @@ export function AssistantDialog({
               <span>{t("shell:assistant.composerLocked")}</span>
             </p>
           ) : null}
+          <div className="vx-assistant-composer__field" data-disabled={busy || locked || undefined}>
           <textarea
             ref={textareaRef}
             data-dialog-autofocus=""
@@ -892,14 +901,17 @@ export function AssistantDialog({
           <div className="vx-assistant-composer__actions">
             <Button
               variant="ghost"
+              size="sm"
               icon={<Trash2 size={ICON.sm} />}
               disabled={busy || locked || (entries.length === 0 && pendingApprovals.length === 0)}
               onClick={startSession}
             >
               {t("shell:assistant.clear")}
             </Button>
+            <span className="vx-assistant-composer__hint" aria-hidden="true">{t("shell:assistant.sendHint")}</span>
             <Button
               type="submit"
+              size="sm"
               variant={sendVariant}
               icon={<Send size={ICON.sm} />}
               loading={busy}
@@ -907,6 +919,7 @@ export function AssistantDialog({
             >
               {t("shell:assistant.send")}
             </Button>
+          </div>
           </div>
         </form>
       </div>

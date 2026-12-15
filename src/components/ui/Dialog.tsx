@@ -40,6 +40,8 @@ export interface DialogProps {
   /** Controls that belong to the whole dialog, such as a mode switch; they sit
       in the header row before the close button. */
   headerActions?: ReactNode;
+  /** A mark before the title, such as a feature's own symbol. */
+  titleIcon?: ReactNode;
 }
 
 export function Dialog({
@@ -53,6 +55,7 @@ export function Dialog({
   error,
   className,
   headerActions,
+  titleIcon,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
@@ -209,6 +212,7 @@ export function Dialog({
       onPointerDown={handleBackdropPointerDown}
     >
       <div className="vx-dialog__header">
+        {titleIcon ? <span className="vx-dialog__title-icon" aria-hidden="true">{titleIcon}</span> : null}
         <div>
           <h2 id={titleId} tabIndex={-1}>{title}</h2>
           {paragraphs.map((paragraph, index) => <p key={index} id={paragraphIds[index]}>{paragraph}</p>)}

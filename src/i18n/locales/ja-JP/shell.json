@@ -599,7 +599,7 @@
     "approvalRunAllowed": "許可した操作を実行",
     "approvalDenyAll": "すべて拒否",
     "inputLabel": "Lumen へのメッセージ",
-    "inputPlaceholder": "インスタンス、クラッシュログ、MOD、ダウンロード、サーバーについて Lumen に質問…（Enter で送信）",
+    "inputPlaceholder": "インスタンス、クラッシュログ、MOD、ダウンロード、サーバーについて Lumen に質問…",
     "inputUnconfiguredPlaceholder": "先に「設定 → Lumen & MCP」でモデルと API キーを設定してください…",
     "clear": "クリア",
     "send": "送信",
@@ -634,7 +634,9 @@
       "invalidResponse": "応答を読み取れませんでした。このアドレスは {{style}} ではない可能性があります。",
       "unknown": "リクエストに失敗しました。"
     },
-    "failureSaid": "サービスからの応答：{{message}}"
+    "failureSaid": "サービスからの応答：{{message}}",
+    "sendHint": "Enter で送信、Shift+Enter で改行",
+    "thinking": "考えています"
   },
   "storage": {
     "fallbackTitle": "フォールバックデータプロファイルを使用中",

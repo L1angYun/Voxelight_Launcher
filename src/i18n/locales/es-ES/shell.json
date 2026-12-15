@@ -603,7 +603,7 @@
     "approvalRunAllowed": "Ejecutar permitidas",
     "approvalDenyAll": "Denegar todas",
     "inputLabel": "Mensaje para Lumen",
-    "inputPlaceholder": "Pregunta a Lumen sobre instancias, registros de fallos, mods, descargas o servidores… (Intro para enviar)",
+    "inputPlaceholder": "Pregunta a Lumen sobre instancias, registros de fallos, mods, descargas o servidores…",
     "inputUnconfiguredPlaceholder": "Configura primero un modelo y una clave de API en Ajustes → Lumen y MCP…",
     "clear": "Limpiar",
     "send": "Enviar",
@@ -640,7 +640,9 @@
       "invalidResponse": "No se pudo leer la respuesta; puede que esta dirección no sea {{style}}.",
       "unknown": "La petición falló."
     },
-    "failureSaid": "El servicio respondió: {{message}}"
+    "failureSaid": "El servicio respondió: {{message}}",
+    "sendHint": "Intro para enviar, Mayús+Intro para una línea nueva",
+    "thinking": "Pensando"
   },
   "storage": {
     "fallbackTitle": "Usando un perfil de datos alternativo",

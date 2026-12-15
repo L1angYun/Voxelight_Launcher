@@ -12,6 +12,9 @@
   animation: vx-lumen-star-in var(--duration-slow) var(--ease-out) calc(var(--delay-stagger) * var(--vx-star-step)) backwards;
 }
 .vx-lumen-star rect[data-core] { fill: var(--text-primary); }
+/* The small mark takes its colour from where it sits. */
+.vx-lumen-mark { display: block; flex: none; }
+.vx-lumen-mark rect { fill: currentColor; }
 @keyframes vx-lumen-star-in { from { opacity: 0; } }
 @media (max-height: 740px) {
   .vx-lumen-star { inline-size: var(--glyph-lg); block-size: var(--glyph-lg); }
