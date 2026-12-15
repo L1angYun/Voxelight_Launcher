@@ -82,7 +82,10 @@ async function selectionGeometry(page: Page, info: TestInfo, label: string) {
   const row = await page.locator(".vx-login-dialog[open]").evaluate(dialog => {
     const tabs = dialog.querySelector('[role="tablist"]')!, tab = tabs.querySelector('[aria-selected="true"]')!;
     const mark = tab.querySelector("[data-selection-mark]")!, panel = dialog.querySelector('[role="tabpanel"]')!;
-    const probe = document.createElement("span"); probe.style.backgroundColor = "var(--fill-selected)"; dialog.append(probe);
+    const layered = document.documentElement.matches('[data-inner-material="layered"]:not([data-high-contrast="true"])');
+    const probe = document.createElement("span");
+    probe.style.backgroundColor = layered ? "var(--chip-raised)" : "var(--fill-selected)";
+    dialog.append(probe);
     const selectionFill = getComputedStyle(probe).backgroundColor; probe.remove();
     return { tab: tab.getBoundingClientRect().toJSON(), mark: mark.getBoundingClientRect().toJSON(),
       tabs: tabs.getBoundingClientRect().toJSON(), panel: panel.getBoundingClientRect().toJSON(),
