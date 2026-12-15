@@ -173,12 +173,14 @@ export function AssistantDialog({
   const generationRef = useRef(0);
   const sessionIdRef = useRef<string | null>(null);
   const wakeIdRef = useRef<string | null>(null);
+  const afterWakeRef = useRef<string | undefined>(undefined);
 
   const invalidateSession = useCallback(() => {
     generationRef.current += 1;
     inFlightRef.current = false;
     const wake = wakeIdRef.current;
     wakeIdRef.current = null;
+    afterWakeRef.current = undefined;
     if (wake) void cancelAssistantSession(wake).catch(() => {});
     const previous = sessionIdRef.current;
     sessionIdRef.current = null;
@@ -407,6 +409,7 @@ export function AssistantDialog({
     try {
       let response: AssistantTurnResponse;
       if (action.kind === "wake") {
+        afterWakeRef.current = undefined;
         const previous = wakeIdRef.current;
         if (previous) {
           void cancelAssistantSession(previous).catch(() => {});
@@ -420,6 +423,14 @@ export function AssistantDialog({
         }
         wakeIdRef.current = sessionId;
         response = await assistantWake({ sessionId, prompt: action.prompt });
+        if (mountedRef.current && generation === generationRef.current && !response.error && response.reply.trim()) {
+          // The next question starts from the diagnosis, never a previously
+          // active chat. Rust owns and consumes the two plain strings.
+          const old = sessionIdRef.current;
+          sessionIdRef.current = null;
+          if (old) void cancelAssistantSession(old).catch(() => {});
+          afterWakeRef.current = sessionId;
+        }
       } else if (action.kind === "resume") {
         // Consume the handle locally even if the command fails in transit.
         setApprovalHandle(null);
@@ -438,7 +449,9 @@ export function AssistantDialog({
         }
         sessionIdRef.current = sessionId;
         writePossible = status.permission !== "readOnly";
-        response = await assistantChat({ sessionId, prompt: action.prompt });
+        const afterWake = afterWakeRef.current;
+        afterWakeRef.current = undefined;
+        response = await assistantChat({ sessionId, prompt: action.prompt, afterWake });
       }
       await applyResponse(response, generation);
     } catch (cause) {

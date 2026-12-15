@@ -531,6 +531,27 @@ describe("AssistantDialog", () => {
       expect(onMutated).toHaveBeenCalledTimes(1);
     });
 
+    it("starts a fresh conversation with just a wake reference for the first follow-up", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("old")
+        .mockResolvedValueOnce(answer("Unrelated"));
+      await renderDialog();
+      await askStarter();
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "open_assistant_session") return args?.wake ? "diagnostic" : "next";
+        if (name === "assistant_wake") return { ...answer("Two reasons"), sessionId: "diagnostic" };
+        if (name === "assistant_chat") return { ...answer("The fix"), sessionId: "next" };
+        return null;
+      });
+      await renderDialog({ wakeRequest: { id: 9, prompt: "Crash", autoSend: true } });
+      await askTyped("Fix the second one");
+      await askTyped("Why?");
+      expect(requests().slice(1)).toEqual([
+        { sessionId: "next", prompt: "Fix the second one", afterWake: "diagnostic" },
+        { sessionId: "next", prompt: "Why?" },
+      ]);
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "old" });
+    });
+
     it("reuses one ID, sends only the new prompt, and cancels on clear and unmount", async () => {
       commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
         .mockResolvedValueOnce(answer("First answer")).mockResolvedValueOnce(answer("Another answer"));

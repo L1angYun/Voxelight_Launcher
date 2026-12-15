@@ -24,6 +24,7 @@ fn begin(id: &str) -> Input {
     Input::Start(Start {
         session_id: id.into(),
         prompt: "check".into(),
+        after_wake: None,
     })
 }
 
@@ -265,6 +266,7 @@ fn wake_sessions_are_cancellable_isolated_and_publish_one_read_only_turn() {
         Input::Wake(Start {
             session_id: id.to_owned(),
             prompt: "diagnose".into(),
+            after_wake: None,
         })
     };
     let run = |input| block_on(store.run("main", &ctx, input));
@@ -371,4 +373,65 @@ fn a_cancelled_worker_still_holds_its_permit_until_it_exits() {
         assert!(running.await.is_err());
         store.open("main", snapshot).unwrap();
     });
+}
+
+#[test]
+fn diagnosis_followup_carries_only_the_plain_prompt_and_final_answer_once() {
+    let mut answer = openai_text("First cause. Second cause.");
+    answer["choices"][0]["message"]["reasoning_content"] = json!("private analysis");
+    let mock = MockProvider::openai(vec![
+        openai_calls(&[("read", "list_instances", json!({}))]),
+        answer,
+        openai_text("fix"),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let wake = store
+        .open_with("main", snapshot.clone(), true, false)
+        .unwrap();
+    let wake_start = serde_json::from_value(json!({"sessionId":wake,"prompt":"Diagnose"})).unwrap();
+    block_on(store.run("main", &ctx, Input::Wake(wake_start))).unwrap();
+    let id = store.open("main", snapshot.clone()).unwrap();
+    let follow = |session: &str| {
+        Input::Start(
+            serde_json::from_value(json!({
+                "sessionId":session,"prompt":"Fix the second one","afterWake":wake
+            }))
+            .unwrap(),
+        )
+    };
+    let foreign = store.open("second", snapshot.clone()).unwrap();
+    assert!(block_on(store.run("second", &ctx, follow(&foreign))).is_err());
+    store.cancel("second", &foreign).unwrap();
+    let mut changed = snapshot.clone();
+    changed.profile.revision += 1;
+    let stale = store.open("main", changed).unwrap();
+    assert!(block_on(store.run("main", &ctx, follow(&stale))).is_err());
+    store.cancel("main", &stale).unwrap();
+    block_on(store.run("main", &ctx, follow(&id))).unwrap();
+    let requests = mock.requests();
+    let messages = requests[2]["messages"].as_array().unwrap();
+    // Quote the exchange as data. A synthetic assistant message without
+    // its reasoning is invalid on some tool-enabled routes.
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[1]["role"], "user");
+    let context = messages[1]["content"]
+        .as_str()
+        .unwrap()
+        .split_once('\n')
+        .unwrap()
+        .1;
+    assert_eq!(
+        serde_json::from_str::<Value>(context).unwrap(),
+        json!({
+            "prompt":"Diagnose", "answer":"First cause. Second cause.",
+        })
+    );
+    assert_eq!(
+        messages[2],
+        json!({"role":"user","content":"Fix the second one"})
+    );
+    let second = store.open("main", snapshot).unwrap();
+    assert!(block_on(store.run("main", &ctx, follow(&second))).is_err());
 }

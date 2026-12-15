@@ -16,6 +16,8 @@
  * with cancelAssistantSession on clear, close or a profile change.
  * For a separate read-only turn on the default profile, open with
  * { wake: true }, pass its ID to assistantWake and cancel on replacement.
+ * Send that ID as afterWake on the first prompt of a fresh matching chat
+ * to quote the diagnosis once. Rust supplies only the prompt and answer.
  * An explicit retry with { useAuto: true } opens a fresh conversation and
  * leaves the saved effort unchanged. Never retry a tool or approval this way.
  * testProfileConnection returns reachability, field acceptance, observed
@@ -68,13 +70,13 @@ export const openAssistantSession = (
 ) => command<string>("open_assistant_session", {
   profileId: id, revision, ...(options.wake && { wake: true }), ...(options.useAuto && { useAuto: true }),
 });
-export const assistantChat = ({ sessionId, prompt }: AssistantTurnRequest) =>
-  command<AssistantTurnResponse>("assistant_chat", { request: { sessionId, prompt } });
+export const assistantChat = ({ sessionId, prompt, afterWake }: AssistantTurnRequest) =>
+  command<AssistantTurnResponse>("assistant_chat", { request: { sessionId, prompt, ...(afterWake && { afterWake }) } });
 export const resumeAssistantTurn = ({ sessionId, handle, approved, denied }: AssistantTurnResume) =>
   command<AssistantTurnResponse>("resume_assistant_turn", { request: { sessionId, handle, approved, denied } });
 export const retryAssistantAnswer = ({ sessionId, handle }: AssistantAnswerRetry) =>
   command<AssistantTurnResponse>("retry_assistant_answer", { request: { sessionId, handle } });
-export const assistantWake = ({ sessionId, prompt }: AssistantTurnRequest) =>
+export const assistantWake = ({ sessionId, prompt }: Omit<AssistantTurnRequest, "afterWake">) =>
   command<AssistantTurnResponse>("assistant_wake", { request: { sessionId, prompt } });
 export const cancelAssistantSession = (sessionId: string) =>
   command<void>("cancel_assistant_session", { sessionId });

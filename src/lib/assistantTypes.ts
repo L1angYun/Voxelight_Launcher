@@ -194,6 +194,7 @@ export interface PendingToolCall {
 }
 
 export interface AssistantTurnRequest {
+  afterWake?: string;
   sessionId: string;
   prompt: string;
 }
