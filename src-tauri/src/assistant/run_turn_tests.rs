@@ -1878,6 +1878,34 @@ fn managed_server_and_running_game_details_name_the_call_target() {
 }
 
 #[test]
+fn managed_server_list_reports_the_port_an_imported_server_starts_on() {
+    let (_root, ctx) = fixture("openai", 9, "readOnly");
+    let id = uuid::Uuid::new_v4().to_string();
+    let rel = "libraries/net/neoforged/neoforge/21.1.77/win_args.txt";
+    let directory = ctx.state.data_dir.join("servers").join(&id);
+    std::fs::create_dir_all(directory.join(rel).parent().unwrap()).unwrap();
+    let record = json!({
+        "id": id, "name": "Imported Pack", "versionId": "1.21.1", "createdAt": "2026-01-01T00:00:00Z",
+        "settings": {}, "source": "imported", "argsFile": rel,
+    });
+    std::fs::write(directory.join("server.json"), record.to_string()).unwrap();
+    std::fs::write(directory.join("server.properties"), "server-port=25565\n").unwrap();
+    std::fs::write(directory.join(rel), "cpw.mods.bootstraplauncher.BootstrapLauncher\n--port 25574\n").unwrap();
+
+    let listed = block_on(tools::execute_tool(
+        &ctx,
+        "list_managed_servers",
+        &json!({}),
+        tools::PermissionTier::ReadOnly,
+        false,
+    ))
+    .unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["servers"][0]["port"], 25574, "the arguments file's --port, not server-port");
+    assert_eq!(listed["servers"][0]["portOverridden"], true);
+}
+
+#[test]
 fn both_transports_pair_a_denied_action_with_its_original_call_id() {
     for provider in ["openai", "anthropic"] {
         let id = cid("denied");

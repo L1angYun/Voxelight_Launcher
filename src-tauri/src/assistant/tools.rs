@@ -1538,7 +1538,10 @@ async fn run_tool(
                         "source": server.source,
                         "software": server.software,
                         "status": server.status,
-                        "port": server.settings.port,
+                        // The port players connect to; an imported arguments
+                        // file's --port overrides server-port.
+                        "port": server.launch_port,
+                        "portOverridden": server.port_overridden,
                         "eulaAccepted": server.eula_accepted,
                         "installed": server.installed,
                         "pid": server.pid,
