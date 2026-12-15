@@ -2640,13 +2640,16 @@ async fn install_modrinth(
         progress.stage(state, "resource-plan", "检查资源安装位置");
         let target = resource_target(state, &version_id, instance_id.as_deref(), kind)?;
         let api = client(state, false)?;
-        let project: Project = api_json(&api, &format!("project/{project_id}"), &[]).await?;
+        // A cancel ends a stalled lookup at once, and a late answer starts no further lookup.
+        let project: Project =
+            state.control.during_cancellable_io(api_json(&api, &format!("project/{project_id}"), &[])).await??;
         if project.project_type != kind.project_type() {
             return Err("资源项目类型与所选分类不一致，已拒绝安装".into());
         }
-        let version = select_modrinth_install_version(
+        state.control.checkpoint().await?;
+        let version = state.control.during_cancellable_io(select_modrinth_install_version(
             &api, &project.id, kind, &target.minecraft, target.loader.as_deref(), resource_version_id.as_deref(),
-        ).await?;
+        )).await??;
         if resource_version_id.is_none() {
             pin_retry(state, task, &retry, Pin::Modrinth(&version.id));
         }
@@ -5260,6 +5263,54 @@ mod tests {
         assert!(!mods(&state).exists(), "no resource file");
         assert!(journals(&state).is_empty(), "no transaction");
         assert_eq!(task_row(&state, &task).status, "failed");
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
+    fn a_cancel_drops_a_stalled_modrinth_lookup_of_an_install_at_once() {
+        let (root, state) = resource_fixture();
+        let cdn = RangeServer::new(Vec::new());
+        let runtime = c8_runtime();
+        // The install stalls at each lookup in turn: (answers, requests seen at the cancel).
+        for (label, script, stalled_at) in [
+            ("the project request", vec![Scripted::silent()], 1),
+            ("the version request", vec![modrinth_project(), Scripted::silent()], 2),
+            (
+                "a late project answer",
+                vec![modrinth_project().delayed(Duration::from_secs(1)), Scripted::silent()],
+                1,
+            ),
+        ] {
+            let api = RangeServer::new(script);
+            let endpoints = Endpoints::set(&state, &api, &cdn);
+            let request = modrinth_request(Some("older"));
+            let task = state.control.reserve_resource(request.clone()).unwrap();
+            let (result, cancelled) = runtime.block_on(async {
+                let install = run_resource_request(&state, None, &task, request);
+                let cancel = async {
+                    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+                    while api.count() < stalled_at && std::time::Instant::now() < deadline {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    state.control.cancel(&task);
+                    std::time::Instant::now()
+                };
+                futures_util::future::join(install, cancel).await
+            });
+            let elapsed = cancelled.elapsed();
+            let error = result.err().unwrap_or_else(|| panic!("{label}: installed after the cancel"));
+            assert_eq!(error.code, "download.cancelled", "{label}: {error:?}");
+            assert!(elapsed < Duration::from_secs(2), "{label}: the cancel waited {elapsed:?}");
+            // Give a late answer time to arrive: no further lookup follows it.
+            std::thread::sleep(Duration::from_millis(1200));
+            assert_eq!(api.count(), stalled_at, "{label}: nothing is sent after the cancel");
+            assert_eq!(task_row(&state, &task).status, "cancelled", "{label}");
+            assert!(state.control.is_idle(), "{label}");
+            drop(endpoints);
+        }
+        assert!(!mods(&state).exists(), "no resource file");
         drop(state);
         cleanup_fixture(root);
     }
