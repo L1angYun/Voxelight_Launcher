@@ -135,6 +135,16 @@ fn keep_wait(requested: &reqwest::Url, response: &reqwest::Response) {
     crate::request_pacing::HttpFailure::from_response(response).record(&origin(requested), Duration::ZERO);
 }
 
+/// Waits, cancellably, for a short wait a server asked for to pass before a
+/// request that already holds its connection is sent. A longer wait ends the
+/// request with the status that asked for it, so the caller's retry or next
+/// source decides.
+async fn origin_ready<H: Hooks>(hooks: &H, requested: &reqwest::Url) -> Result<(), String> {
+    let origin = origin(requested);
+    let wait = crate::request_pacing::wait_for_origin(&origin, crate::request_pacing::RETRY_BUDGET);
+    hooks.cancellable(wait).await?.map_err(|failure| format!("下载失败（HTTP {}）", failure.status))
+}
+
 /// The record of a part received from the start: `done` bytes in place.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1250,6 +1260,8 @@ pub(crate) async fn transfer<H: Hooks>(
             .header(reqwest::header::IF_RANGE, validator.as_str());
     }
     let main = connection(hooks).await?;
+    // Another request may have been asked to wait while this one waited for its connection.
+    origin_ready(hooks, requested).await?;
     let response = within_stall(hooks, request.send())
         .await?
         // reqwest errors print the request URL; keep it (and any signed query) out of logs.
@@ -1560,6 +1572,8 @@ async fn continue_rest<H: Hooks>(
     let size = part.size;
     let Some(&(from, _)) = part.missing().first() else { return Ok(()) };
     hooks.checkpoint().await?;
+    // A segment may have been told to wait: the rest is never asked for sooner.
+    origin_ready(hooks, requested).await?;
     let request = extra
         .try_clone()
         .ok_or("下载请求无法复制")?
@@ -1712,6 +1726,11 @@ impl Fetcher<'_, '_, '_> {
             .header(reqwest::header::RANGE, format!("bytes={from}-{}", to - 1))
             .header(reqwest::header::IF_RANGE, self.validator.if_range().unwrap_or_default());
         hooks.checkpoint().await?;
+        // A server that asked to wait gets no more segments; the piece is left
+        // to the stream that finishes the transfer.
+        if let Some(failure) = crate::request_pacing::cooldown(&origin(self.requested)) {
+            return Err(format!("下载失败（HTTP {}）", failure.status));
+        }
         let response = within_stall(hooks, request.send()).await?.map_err(|error| error.without_url().to_string())?;
         let content_range = response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
         match classify_range(response.status().as_u16(), content_range.as_deref(), from, to - 1, self.size) {

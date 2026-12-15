@@ -1249,6 +1249,31 @@ fn a_segment_that_fails_with_a_server_error_is_not_a_refusal() {
 }
 
 #[test]
+fn a_segment_told_to_wait_long_ends_the_transfer_without_asking_for_the_rest() {
+    use range_server::{RangeServer, Scripted};
+    let whole = big(32 * MIB);
+    let root = Root::new();
+    // The first answer finishes its piece and stops; every segment is then
+    // answered with a 429 that asks for a minute.
+    let limited = Scripted::status(429).with_headers(vec![("Retry-After", "60".into())]).delayed(Duration::from_millis(300));
+    let server = RangeServer::repeating(vec![
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
+        limited.clone(),
+        limited.clone(),
+        limited,
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
+    ]);
+    let hooks = Limited::new(4);
+    let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
+    let (result, _) = segmented_once(&server, &mut slot, whole.len() as u64, &hooks);
+    assert_eq!(result.unwrap_err(), "下载失败（HTTP 429）", "the wait goes to the caller's retry or next source");
+    assert_eq!(server.count(), 4, "the first answer and three segments; nothing more while the server asks to wait");
+    let wait = crate::request_pacing::cooldown(&format!("http://{}", server.address)).and_then(|failure| failure.retry_after);
+    assert!(wait.is_some_and(|wait| wait > Duration::from_secs(50)), "{wait:?}");
+    assert!(slot.as_ref().unwrap().done() >= 8 * MIB as u64, "the first piece is kept for the next attempt");
+}
+
+#[test]
 fn a_segment_from_an_untrusted_answer_fails_the_transfer() {
     use range_server::{RangeServer, Scripted};
     let whole = big(32 * MIB);
