@@ -14,13 +14,22 @@ export interface ModelProfile extends ProfileRef {
 export interface AssistantConfigV2 {
   schemaVersion: 2;
   defaultProfileId: string;
+  needsDefaultConfirmation?: boolean;
   profiles: ModelProfile[];
 }
 export interface KeyInfo {
   keyState: "local" | "missing" | "bound" | "elsewhere" | "unconfirmed" | "unreadable";
   keyOrigin: string | null;
 }
-export interface ProfileStatus extends KeyInfo {
+/** Resolve confirmDefault with setDefaultProfile after choosing between
+ * recovered and saved settings. For unsupportedEffort, offer recoveryEffort
+ * through updateProfile only after confirmation. */
+export interface ProfileReadiness {
+  notReadyReason?: "confirmDefault" | "unsupportedEffort" | "modelMissing" | "keyMissing"
+    | "keyElsewhere" | "keyUnconfirmed" | "keyUnreadable" | null;
+  recoveryEffort?: Effort | null;
+}
+export interface ProfileStatus extends KeyInfo, ProfileReadiness {
   id: string;
   ready: boolean;
   origin: string;
@@ -49,10 +58,11 @@ export interface ToolSummary {
   tier: "readOnly" | "controlled";
 }
 
-export interface AssistantStatus {
+export interface AssistantStatus extends ProfileReadiness {
   profileId: string;
   revision: number;
   legacyRecovery?: boolean;
+  legacyKeyOrigin?: string | null;
   allowed: Effort[];
   defaultLabel: string | null;
   /** Whether the saved key belongs to the saved API address. */

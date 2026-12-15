@@ -254,6 +254,7 @@ impl Sessions {
     pub fn invalidate(&self, config: Option<&profiles::AssistantConfigV2>) {
         self.lock().retain(|_, s| {
             config
+                .filter(|c| !c.needs_default_confirmation)
                 .and_then(|c| c.get(&s.profile).ok())
                 .is_some_and(|p| p.revision == s.revision)
         });

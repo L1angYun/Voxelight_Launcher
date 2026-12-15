@@ -164,9 +164,9 @@ impl Route {
     fn matched(&self) -> Result<Option<(&'static str, bool)>, String> {
         let url = self.parsed()?;
         let normalized = url.as_str().trim_end_matches('/');
-        Ok(PRESETS.iter().find_map(|&(id, plan, style, base)| {
-            (style == self.style() && normalized == base).then_some((id, plan))
-        }))
+        Ok(PRESETS
+            .iter()
+            .find_map(|&(id, plan, style, base)| (style == self.style() && normalized == base).then_some((id, plan))))
     }
 
     pub fn from_endpoint(style: &str, base_url: &str) -> Result<Self, String> {
@@ -207,8 +207,7 @@ impl Route {
     fn same_destination(&self, other: &Self) -> Result<bool, String> {
         Ok(self.style() == other.style()
             && self.plan() == other.plan()
-            && self.parsed()?.as_str().trim_end_matches('/')
-                == other.parsed()?.as_str().trim_end_matches('/'))
+            && self.parsed()?.as_str().trim_end_matches('/') == other.parsed()?.as_str().trim_end_matches('/'))
     }
 }
 
@@ -273,11 +272,13 @@ pub struct AssistantConfigV2 {
     pub schema_version: u8,
     pub profiles: Vec<ModelProfile>,
     pub default_profile_id: String,
+    // An older launcher may have changed the legacy mirror while preserving
+    // this whole object. Only an explicit default selection resolves that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_default_confirmation: bool,
 }
 
-pub fn deserialize_config<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<AssistantConfigV2>, D::Error> {
+pub fn deserialize_config<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<AssistantConfigV2>, D::Error> {
     let value = AssistantConfigV2::deserialize(deserializer)?;
     value.validate().map_err(serde::de::Error::custom)?;
     Ok(Some(value))
@@ -288,6 +289,7 @@ impl AssistantConfigV2 {
         let result = Self {
             schema_version: 2,
             default_profile_id: id.to_owned(),
+            needs_default_confirmation: false,
             profiles: vec![ModelProfile {
                 id: id.to_owned(),
                 revision: 1,
@@ -318,11 +320,22 @@ impl AssistantConfigV2 {
         Ok(())
     }
 
+    fn matches_mirror(&self, config: &Config) -> Result<bool, String> {
+        let p = self.default_profile()?;
+        Ok(p.route.style() == config.assistant_provider
+            && p.route.base_url() == config.assistant_base_url
+            && p.model == config.assistant_model)
+    }
+
+    fn check_dispatch(&self, config: &Config) -> Result<(), String> {
+        if self.needs_default_confirmation || !self.matches_mirror(config)? {
+            return Err(RECOVERY.into());
+        }
+        Ok(())
+    }
+
     pub fn get(&self, id: &str) -> Result<&ModelProfile, String> {
-        self.profiles
-            .iter()
-            .find(|p| p.id == id)
-            .ok_or_else(|| STALE.into())
+        self.profiles.iter().find(|p| p.id == id).ok_or_else(|| STALE.into())
     }
 
     pub fn default_profile(&self) -> Result<&ModelProfile, String> {
@@ -337,17 +350,24 @@ impl AssistantConfigV2 {
     }
 }
 
-pub(crate) fn merge_settings(
-    data_dir: &Path,
-    current: &Config,
-    incoming: &mut Config,
-) -> Result<(), String> {
+pub(crate) fn merge_settings(data_dir: &Path, current: &Config, incoming: &mut Config) -> Result<(), String> {
     let Some(mut saved) = current.assistant.clone() else {
         if incoming.assistant.is_some() {
             return Err(STALE.into());
         }
         return Ok(());
     };
+    if saved.needs_default_confirmation || !saved.matches_mirror(current)? {
+        // Unrelated Settings saves cannot implicitly confirm either service.
+        if current.assistant_provider != incoming.assistant_provider
+            || current.assistant_base_url != incoming.assistant_base_url
+            || current.assistant_model != incoming.assistant_model
+        {
+            return Err(RECOVERY.into());
+        }
+        incoming.assistant = Some(saved);
+        return Ok(());
+    }
     if let Some(draft) = incoming.assistant.as_ref() {
         let p = draft.default_profile()?;
         let edited = p.route.style() != incoming.assistant_provider
@@ -385,6 +405,8 @@ pub(crate) fn merge_settings(
 pub struct ProfileStatus {
     pub id: String,
     pub ready: bool,
+    pub not_ready_reason: Option<&'static str>,
+    pub recovery_effort: Option<Effort>,
     pub origin: String,
     pub allowed: Vec<Effort>,
     pub default_label: Option<String>,
@@ -565,9 +587,7 @@ impl Store<'_> {
                 {
                     Legacy::Bound(record)
                 }
-                Err(_) if valid_key(&value) && !value.trim_start().starts_with(['{', '[']) => {
-                    Legacy::Bare(value)
-                }
+                Err(_) if valid_key(&value) && !value.trim_start().starts_with(['{', '[']) => Legacy::Bare(value),
                 _ => Legacy::Unreadable,
             },
             Err(_) => Legacy::Unreadable,
@@ -603,14 +623,9 @@ impl Store<'_> {
         let value = serde_json::json!({
             "id":p.id, "origin":origin, "generation":generation, "route":p.route, "key":key.trim(),
         });
-        self.vault
-            .set(&slot(&p.id), &value.to_string())
-            .map_err(|_| RECOVERY)?;
+        self.vault.set(&slot(&p.id), &value.to_string()).map_err(|_| RECOVERY)?;
         let check = self.read_key(&p.id)?.ok_or(RECOVERY)?;
-        if check.generation != generation
-            || check.key != key.trim()
-            || check.origin != origin
-            || check.route != p.route
+        if check.generation != generation || check.key != key.trim() || check.origin != origin || check.route != p.route
         {
             return Err(RECOVERY.into());
         }
@@ -666,8 +681,7 @@ impl Store<'_> {
 
     fn verify_disk(&self, expected: &AssistantConfigV2) -> Result<(), String> {
         let bytes = fs::read(self.state.data_dir.join("state.json")).map_err(|_| RECOVERY)?;
-        let doc: serde_json::Value =
-            serde_json::from_slice(crate::storage::json_body(&bytes)).map_err(|_| RECOVERY)?;
+        let doc: serde_json::Value = serde_json::from_slice(crate::storage::json_body(&bytes)).map_err(|_| RECOVERY)?;
         if doc["config"]["assistant"] != serde_json::to_value(expected).map_err(|_| RECOVERY)? {
             return Err(RECOVERY.into());
         }
@@ -797,7 +811,10 @@ impl Store<'_> {
             if quarantine {
                 // Leave the original ciphertext untouched. Keep its ID for
                 // recovery under secrets/ and never attach it to a profile.
-                let marker = self.state.data_dir.join("secrets")
+                let marker = self
+                    .state
+                    .data_dir
+                    .join("secrets")
                     .join(format!("assistant-quarantine-{}", p.id));
                 fs::OpenOptions::new()
                     .create(true)
@@ -839,10 +856,7 @@ impl Store<'_> {
         };
         for file in files.flatten() {
             let name = file.file_name();
-            let Some(id) = name
-                .to_str()
-                .and_then(|name| name.strip_prefix("assistant-remove-"))
-            else {
+            let Some(id) = name.to_str().and_then(|name| name.strip_prefix("assistant-remove-")) else {
                 continue;
             };
             if valid_id(id) && (config.get(id).is_ok() || self.vault.remove(&slot(id)).is_ok()) {
@@ -853,9 +867,24 @@ impl Store<'_> {
 
     fn load(&self) -> Result<AssistantConfigV2, String> {
         let config = self.state.snapshot()?.config;
-        if let Some(v2) = config.assistant {
+        if let Some(mut v2) = config.assistant.clone() {
             v2.validate()?;
             self.recover_edit(&v2)?;
+            if !v2.matches_mirror(&config)? {
+                // Import only the flat settings. The old V2 profile and both
+                // protected slots must survive until the user chooses.
+                let recovered = AssistantConfigV2::migrated(&config, &Uuid::new_v4().to_string())?;
+                let mut p = recovered.default_profile()?.clone();
+                p.name = "Recovered settings".into();
+                v2.default_profile_id = p.id.clone();
+                v2.profiles.push(p);
+                v2.needs_default_confirmation = true;
+                self.persist(&v2)?;
+                self.verify_disk(&v2)?;
+            }
+            if v2.needs_default_confirmation {
+                return Ok(v2);
+            }
             if let Some(journal) = self.journal()? {
                 self.verify_disk(&v2)?;
                 self.finish(&v2, journal)?;
@@ -882,7 +911,7 @@ impl Store<'_> {
                 match self.read_key(&p.id) {
                     Ok(None) => ("missing", None),
                     Ok(Some(record)) => {
-                        generation=Some(record.generation);
+                        generation = Some(record.generation);
                         let status = if record.origin != origin {
                             "elsewhere"
                         } else if !record.route.same_destination(&p.route)? {
@@ -895,11 +924,29 @@ impl Store<'_> {
                     Err(_) => ("unreadable", None),
                 }
             };
-            let caps=super::controls::available(p,generation.as_deref());
+            let caps = super::controls::available(p, generation.as_deref());
+            let incompatible = !caps.allowed.contains(&p.thinking);
+            let not_ready_reason = if config.needs_default_confirmation {
+                Some("confirmDefault")
+            } else if p.model.trim().is_empty() {
+                Some("modelMissing")
+            } else if incompatible {
+                Some("unsupportedEffort")
+            } else {
+                match state {
+                    "bound" | "local" => None,
+                    "elsewhere" => Some("keyElsewhere"),
+                    "unconfirmed" => Some("keyUnconfirmed"),
+                    "unreadable" => Some("keyUnreadable"),
+                    _ => Some("keyMissing"),
+                }
+            };
             statuses.push(ProfileStatus {
                 id: p.id.clone(),
                 origin,
-                ready: !p.model.trim().is_empty() && matches!(state, "bound" | "local") && caps.allowed.contains(&p.thinking),
+                ready: not_ready_reason.is_none(),
+                not_ready_reason,
+                recovery_effort: caps.allowed.first().copied().filter(|_| incompatible),
                 key_state: state.into(),
                 key_origin,
                 allowed: caps.allowed,
@@ -912,7 +959,12 @@ impl Store<'_> {
             match self.legacy() {
                 Legacy::Missing => None,
                 Legacy::Bound(key) => Some(KeyInfo {
-                    key_state: "elsewhere".into(),
+                    key_state: if key.endpoint == config.default_profile()?.route.origin()? {
+                        "unconfirmed"
+                    } else {
+                        "elsewhere"
+                    }
+                    .into(),
                     key_origin: Some(key.endpoint),
                 }),
                 Legacy::Bare(_) => Some(KeyInfo {
@@ -934,6 +986,9 @@ impl Store<'_> {
 
     fn edit(&self, change: Change) -> Result<ProfileList, String> {
         let mut config = self.load()?;
+        if config.needs_default_confirmation && !matches!(change, Change::SetDefault { .. }) {
+            return Err(RECOVERY.into());
+        }
         // Validate the whole update before changing a protected record.
         let mut key_change = None;
         let mut retire = None;
@@ -978,6 +1033,7 @@ impl Store<'_> {
             Change::SetDefault { id, revision } => {
                 config.checked(&id, revision)?;
                 config.default_profile_id = id;
+                config.needs_default_confirmation = false;
             }
             Change::Update {
                 id,
@@ -989,11 +1045,11 @@ impl Store<'_> {
             } => {
                 let p = config.checked(&id, revision)?;
                 route.validate()?;
-                let mut candidate=p.clone();
-                candidate.route=route.clone();
-                candidate.model=model.trim().to_owned();
-                candidate.thinking=thinking;
-                super::controls::resolve_controls(&candidate,thinking).map_err(|_| "assistant.unsupportedEffort")?;
+                let mut candidate = p.clone();
+                candidate.route = route.clone();
+                candidate.model = model.trim().to_owned();
+                candidate.thinking = thinking;
+                super::controls::resolve_controls(&candidate, thinking).map_err(|_| "assistant.unsupportedEffort")?;
                 if reuse_key {
                     if is_loopback_url(&route.parsed()?) {
                         return Err(INVALID.into());
@@ -1104,6 +1160,8 @@ impl Store<'_> {
     }
 
     fn capture(&self, saved: ModelProfile, draft: Option<(Route, String)>) -> Result<Snapshot, String> {
+        let config = self.state.snapshot()?.config;
+        config.assistant.as_ref().ok_or(STALE)?.check_dispatch(&config)?;
         let mut profile = saved.clone();
         if let Some((route, model)) = draft {
             profile.apply_draft(route, model.trim().into())?;
@@ -1126,8 +1184,10 @@ impl Store<'_> {
     fn authorize(&self, snapshot: &Snapshot, url: Option<&Url>) -> Result<Option<String>, String> {
         let p = &snapshot.profile;
         let route = &p.route;
-        let config = self.state.snapshot()?.config.assistant.ok_or(STALE)?;
-        let current = config.get(&p.id)?;
+        let config = self.state.snapshot()?.config;
+        let profiles = config.assistant.as_ref().ok_or(STALE)?;
+        profiles.check_dispatch(&config)?;
+        let current = profiles.get(&p.id)?;
         if current.revision != p.revision
             || current.route != snapshot.saved.route
             || current.model != snapshot.saved.model
@@ -1235,13 +1295,7 @@ pub fn default_snapshot(state: &LauncherState) -> Result<Snapshot, String> {
     capture(state, None, None)
 }
 
-pub fn draft(
-    state: &LauncherState,
-    id: &str,
-    revision: u64,
-    route: Route,
-    model: String,
-) -> Result<Snapshot, String> {
+pub fn draft(state: &LauncherState, id: &str, revision: u64, route: Route, model: String) -> Result<Snapshot, String> {
     capture(state, Some((id, revision)), Some((route, model)))
 }
 

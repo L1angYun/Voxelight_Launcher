@@ -45,12 +45,7 @@ impl SecretBackend for Vault {
         Ok(())
     }
     fn stored(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(self
-            .entries
-            .lock()
-            .unwrap()
-            .get(key)
-            .map(|s| s.as_bytes().to_vec()))
+        Ok(self.entries.lock().unwrap().get(key).map(|s| s.as_bytes().to_vec()))
     }
     fn restore(&self, key: &str, stored: &[u8]) -> Result<(), String> {
         if self.locked.lock().unwrap().contains(key) {
@@ -122,8 +117,7 @@ fn preset_catalog_matches_every_settings_address_style_and_plan() {
         .unwrap()
         .0;
     let pattern =
-        regex::Regex::new(r#"\bid: "([^"]+)"|\b(plan): \{|\bprovider: "([^"]+)", baseUrl: "([^"]+)""#)
-            .unwrap();
+        regex::Regex::new(r#"\bid: "([^"]+)"|\b(plan): \{|\bprovider: "([^"]+)", baseUrl: "([^"]+)""#).unwrap();
     let mut id = String::new();
     let mut plan = false;
     let mut count = 0;
@@ -240,9 +234,7 @@ fn migration_keeps_newer_or_unreadable_records_and_retries_retirement() {
     let journal = Journal::new();
     store.write_journal(&journal).unwrap();
     let config = AssistantConfigV2::migrated(&f.state.snapshot().unwrap().config, &journal.id).unwrap();
-    store
-        .write_key(config.default_profile().unwrap(), "newer")
-        .unwrap();
+    store.write_key(config.default_profile().unwrap(), "newer").unwrap();
     store.load().unwrap();
     assert_eq!(store.read_key(&journal.id).unwrap().unwrap().key, "newer");
     assert!(f.vault.get(&legacy_slot()).unwrap().is_some());
@@ -308,10 +300,7 @@ fn loopback_migration_listing_snapshot_and_replay_make_no_secret_reads() {
         f.vault.broken.lock().unwrap().insert(slot(&p.id));
         let snap = store.capture(p.clone(), None).unwrap();
         assert!(store.authorize(&snap, Some(&url)).unwrap().is_none());
-        assert_eq!(
-            store.describe(cfg.clone()).unwrap().statuses[0].key_state,
-            "local"
-        );
+        assert_eq!(store.describe(cfg.clone()).unwrap().statuses[0].key_state, "local");
         assert!(store
             .edit(Change::SaveKey {
                 id: p.id.clone(),
@@ -342,10 +331,7 @@ fn profile_keys_are_isolated_rename_preserves_snapshot_and_deletion_is_retried()
             name: "  X  ".into(),
         })
         .unwrap();
-    assert_eq!(
-        store.authorize(&snapshot, Some(&url)).unwrap().as_deref(),
-        Some(KEY)
-    );
+    assert_eq!(store.authorize(&snapshot, Some(&url)).unwrap().as_deref(), Some(KEY));
     let copied = store
         .edit(Change::Duplicate {
             id: p.id.clone(),
@@ -458,10 +444,7 @@ fn stale_settings_cannot_switch_accounts_or_restore_old_routes() {
     let cfg = f.state.snapshot().unwrap().config;
     let mut stale = old.clone();
     stale.assistant_model = "unrelated".into();
-    assert_eq!(
-        merge_settings(&f.state.data_dir, &cfg, &mut stale).unwrap_err(),
-        STALE
-    );
+    assert_eq!(merge_settings(&f.state.data_dir, &cfg, &mut stale).unwrap_err(), STALE);
     let mut old_save = old.clone();
     old_save.assistant_proactive = true;
     merge_settings(&f.state.data_dir, &cfg, &mut old_save).unwrap();
@@ -478,10 +461,7 @@ fn stale_settings_cannot_switch_accounts_or_restore_old_routes() {
         edited.default_profile().unwrap().revision
     );
     assert!(edited.default_profile().unwrap().route.plan());
-    assert_eq!(
-        store.describe(edited).unwrap().statuses[0].key_state,
-        "unconfirmed"
-    );
+    assert_eq!(store.describe(edited).unwrap().statuses[0].key_state, "unconfirmed");
 }
 
 #[test]
@@ -542,14 +522,7 @@ fn keyless_local_draft_bypasses_even_an_unreadable_remote_record() {
     assert!(store.authorize(&snap, Some(&url)).unwrap().is_none());
     assert_eq!(f.vault.reads.load(Ordering::SeqCst), before);
     let _install = f.state.operation.try_lock().unwrap();
-    let local = draft(
-        &f.state,
-        &p.id,
-        p.revision,
-        snap.profile.route.clone(),
-        p.model.clone(),
-    )
-    .unwrap();
+    let local = draft(&f.state, &p.id, p.revision, snap.profile.route.clone(), p.model.clone()).unwrap();
     assert!(local.key_for(&f.state, &url).unwrap().is_none());
     assert!(local.check(&f.state).is_ok());
 }
@@ -854,4 +827,111 @@ fn interrupted_edit_cleanup_keeps_the_newly_committed_key_or_clear() {
             assert_eq!(key.as_deref(), (!clear).then_some("replacement"));
         }
     }
+}
+
+#[test]
+fn older_launcher_mirror_change_blocks_the_previous_destination() {
+    let f = Fixture::new(BASE);
+    f.legacy(ORIGIN);
+    let store = f.store();
+    let old = store.load().unwrap();
+    let p = old.default_profile().unwrap();
+    let snapshot = store.capture(p.clone(), None).unwrap();
+    f.state
+        .update(|data| {
+            data.config.assistant_base_url = "http://localhost:11434/v1".into();
+            data.config.assistant_model = "local".into();
+            Ok(())
+        })
+        .unwrap();
+    let list = store.describe(store.load().unwrap()).unwrap();
+    assert!(list.config.needs_default_confirmation);
+    assert_eq!(list.config.default_profile().unwrap().model, "local");
+    assert!(list
+        .statuses
+        .iter()
+        .all(|s| !s.ready && s.not_ready_reason == Some("confirmDefault")));
+    assert_eq!(store.load().unwrap(), list.config);
+    assert!(store.capture(p.clone(), None).is_err());
+    assert!(store.authorize(&snapshot, None).is_err());
+    assert_eq!(store.read_key(&p.id).unwrap().unwrap().key, KEY);
+    let mut saved = f.state.snapshot().unwrap().config;
+    let current = saved.clone();
+    merge_settings(&f.state.data_dir, &current, &mut saved).unwrap();
+    assert_eq!(saved.assistant_model, "local");
+    let restored = store
+        .edit(Change::SetDefault {
+            id: p.id.clone(),
+            revision: p.revision,
+        })
+        .unwrap();
+    assert!(restored.statuses[0].ready);
+    assert!(restored.config.profiles.iter().any(|p| p.model == "local"));
+}
+
+#[test]
+fn matching_retained_legacy_key_is_confirmable_after_leaving_loopback() {
+    for clear in [false, true] {
+        let f = Fixture::new("http://localhost:11434/v1");
+        f.legacy(ORIGIN);
+        let store = f.store();
+        let old = store.load().unwrap();
+        let p = old.default_profile().unwrap();
+        let list = store
+            .edit(Change::Update {
+                id: p.id.clone(),
+                revision: p.revision,
+                route: Route::from_endpoint("openai", BASE).unwrap(),
+                model: "glm-5.2".into(),
+                thinking: Effort::Auto,
+                reuse_key: false,
+            })
+            .unwrap();
+        let info = list.legacy.unwrap();
+        assert_eq!(info.key_origin.as_deref(), Some(ORIGIN));
+        assert_eq!(info.key_state, "unconfirmed");
+        let current = list.config.default_profile().unwrap();
+        let next = if clear {
+            Change::ClearLegacy
+        } else {
+            Change::ConfirmLegacy {
+                id: p.id.clone(),
+                revision: current.revision,
+                expected_origin: ORIGIN.into(),
+            }
+        };
+        let final_list = store.edit(next).unwrap();
+        assert!(final_list.legacy.is_none());
+        assert_eq!(final_list.statuses[0].ready, !clear);
+    }
+}
+
+#[test]
+fn migrated_streaming_effort_explains_the_required_off_choice() {
+    let f = Fixture::new("https://dashscope.aliyuncs.com/compatible-mode/v1");
+    f.state
+        .update(|data| {
+            data.config.assistant_model = "qwen3.5-27b".into();
+            Ok(())
+        })
+        .unwrap();
+    f.legacy("https://dashscope.aliyuncs.com");
+    let store = f.store();
+    let list = store.describe(store.load().unwrap()).unwrap();
+    assert!(!list.statuses[0].ready);
+    let status = serde_json::to_value(&list.statuses[0]).unwrap();
+    assert_eq!(status["notReadyReason"], "unsupportedEffort");
+    assert_eq!(status["recoveryEffort"], "off");
+    let p = list.config.default_profile().unwrap();
+    let updated = store
+        .edit(Change::Update {
+            id: p.id.clone(),
+            revision: p.revision,
+            route: p.route.clone(),
+            model: p.model.clone(),
+            thinking: Effort::Off,
+            reuse_key: false,
+        })
+        .unwrap();
+    assert!(updated.statuses[0].ready);
 }

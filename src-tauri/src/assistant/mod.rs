@@ -38,6 +38,9 @@ pub(crate) const ASSISTANT_EMPTY_MESSAGE: &str = "请输入消息内容";
 pub struct AssistantStatus {
     pub profile_id: String,
     pub legacy_recovery: bool,
+    pub legacy_key_origin: Option<String>,
+    pub not_ready_reason: Option<&'static str>,
+    pub recovery_effort: Option<profiles::Effort>,
     pub revision: u64,
     pub allowed: Vec<profiles::Effort>,
     pub default_label: Option<String>,
@@ -205,18 +208,27 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
     let profile = list.config.default_profile()?;
     let status = list.statuses.into_iter().find(|s| s.id == profile.id).ok_or("assistant.invalidProfile")?;
     let local = status.key_state == "local";
+    let legacy_key_origin = list.legacy.as_ref().and_then(|key| key.key_origin.clone());
     let legacy = list.legacy.filter(|_| !local && status.key_state == "missing");
     let recovery = legacy.as_ref().map(|key| key.key_state.as_str());
     Ok(AssistantStatus {
         profile_id: profile.id.clone(),
         legacy_recovery: recovery.is_some(),
+        legacy_key_origin,
+        not_ready_reason: status.not_ready_reason,
+        recovery_effort: status.recovery_effort,
         revision: profile.revision,
         allowed: status.allowed,
         default_label: status.default_label,
         api_key_configured: status.key_state == "bound",
         api_key_unconfirmed: status.key_state == "unconfirmed" || recovery == Some("unconfirmed"),
         api_key_unreadable: status.key_state == "unreadable" || recovery == Some("unreadable"),
-        api_key_endpoint: status.key_origin,
+        // The existing Settings notice can also clear an unmatched legacy
+        // record. A matching record uses the explicit confirmation notice.
+        api_key_endpoint: status.key_origin.or_else(|| {
+            legacy.as_ref().filter(|key| key.key_state == "elsewhere")
+                .and_then(|key| key.key_origin.clone())
+        }),
         provider: profile.route.style().to_owned(),
         base_url: profile.route.base_url().to_owned(),
         effective_base_url: profile.route.base_url().to_owned(),
@@ -957,6 +969,30 @@ mod tests {
             assert!(!status.api_key_configured && !status.api_key_unconfirmed && !status.api_key_unreadable);
             assert!(snapshot.key_for(&ctx.state, &url).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn retained_legacy_status_drives_the_existing_confirm_and_clear_actions() {
+        let (_root, ctx) = fixture_context();
+        let origin = "https://api.deepseek.com";
+        let legacy = serde_json::json!({"endpoint":origin, "key":"synthetic"});
+        crate::secrets::save_service_secret(&ctx.state.data_dir, ASSISTANT_SECRET_KEY, &legacy.to_string()).unwrap();
+        let mcp = McpService::default();
+        let elsewhere = build_status(&ctx.state, &mcp).unwrap();
+        assert!(elsewhere.legacy_recovery && !elsewhere.api_key_configured && !elsewhere.api_key_unconfirmed);
+        assert_eq!(elsewhere.api_key_endpoint.as_deref(), Some(origin));
+        assert_eq!(elsewhere.legacy_key_origin.as_deref(), Some(origin));
+        profiles::edit(&ctx.state, profiles::Change::Update {
+            id: elsewhere.profile_id, revision: elsewhere.revision,
+            route: profiles::Route::from_endpoint("openai", origin).unwrap(),
+            model: "deepseek-flash".into(), thinking: profiles::Effort::Auto, reuse_key: false,
+        }).unwrap();
+        let matching = build_status(&ctx.state, &mcp).unwrap();
+        assert!(matching.legacy_recovery && matching.api_key_unconfirmed && !matching.ready);
+        assert_eq!(matching.legacy_key_origin.as_deref(), Some(origin));
+        assert!(matching.api_key_endpoint.is_none());
+        profiles::edit(&ctx.state, profiles::Change::ClearLegacy).unwrap();
+        assert!(!build_status(&ctx.state, &mcp).unwrap().legacy_recovery);
     }
 
     #[test]
