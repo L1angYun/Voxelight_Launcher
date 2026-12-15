@@ -339,8 +339,16 @@ if (-not $NoBundle) {
     $previousPayload = $env:VOXELIGHT_SETUP_PAYLOAD
     $previousExpected = $env:VOXELIGHT_SETUP_EXPECTED_INSTALL_BYTES
     $previousSetupTarget = $env:CARGO_TARGET_DIR
+    # The folder remapping the launcher build gets from scripts\tauri.mjs, as a
+    # Cargo config file: Cargo adds it to rustflags from a local Cargo config.
+    $remapConfig = Join-Path $logDir ('path-remap-{0}.toml' -f $PID)
     try {
         $env:CARGO_TARGET_DIR = $targetDir
+        & $nodeCmd (Join-Path $root 'scripts\build-runtime.mjs') --write-path-remap $remapConfig
+        if ($LASTEXITCODE -ne 0) {
+            Write-Fail 'Could not prepare the build folder remapping for Voxelight Setup.'
+            exit 1
+        }
         foreach ($directory in $artifactDirectories) {
             $bundleDir = Join-Path $directory 'bundle\nsis'
             if (-not (Test-Path -LiteralPath $bundleDir -PathType Container)) {
@@ -382,7 +390,7 @@ if (-not $NoBundle) {
             }
 
             # custom-protocol embeds dist\setup; without it the window loads the devUrl.
-            $cargoArgs = @('build', '--release', '--offline', '--locked', '--features', 'custom-protocol', '--manifest-path', $setupManifest)
+            $cargoArgs = @('build', '--release', '--offline', '--locked', '--features', 'custom-protocol', '--manifest-path', $setupManifest, '--config', $remapConfig)
             if ($targetTriple) {
                 $cargoArgs += @('--target', $targetTriple)
             }
@@ -409,6 +417,7 @@ if (-not $NoBundle) {
         $env:VOXELIGHT_SETUP_PAYLOAD = $previousPayload
         $env:VOXELIGHT_SETUP_EXPECTED_INSTALL_BYTES = $previousExpected
         $env:CARGO_TARGET_DIR = $previousSetupTarget
+        Remove-Item -LiteralPath $remapConfig -Force -ErrorAction SilentlyContinue
     }
     if ($setupBuiltCount -eq 0) {
         Write-Fail "No NSIS installer written by this build was found to embed in Voxelight Setup. Refusing to wrap a stale payload."
@@ -456,6 +465,14 @@ if ($NoBundle) {
     Write-Host '  (executable only - any existing installer in bundle\nsis was left untouched)' -ForegroundColor Yellow
 } elseif (@($artifacts | Where-Object Name -Like '*-setup.exe').Count -eq 0) {
     Write-Host '  (no installer produced - check the log for the bundling step)' -ForegroundColor Yellow
+}
+
+# The launcher and this version's Setup must not name this machine's folders.
+$pathCheckFiles = @($artifacts | Where-Object { $_.Name -eq 'voxelight-launcher.exe' -or $_.Name -eq $releaseSetupName } | ForEach-Object { $_.FullName })
+& $nodeCmd (Join-Path $root 'scripts\check-binary-paths.mjs') --root $targetDir @pathCheckFiles
+if ($LASTEXITCODE -ne 0) {
+    Write-Fail 'A build output names a folder of this machine (listed above). A local Cargo config with target.<triple>.rustflags overrides the remapping; move those flags to build.rustflags.'
+    exit 1
 }
 if ($PrepareSigning) {
     $receiptArguments = @((Join-Path $root 'scripts\signing-receipt.mjs'), 'create', $targetDir)

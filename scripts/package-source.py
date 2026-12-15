@@ -108,6 +108,7 @@ REQUIRED = ROOT_FILES | {f"src-tauri/{name}" for name in TAURI_FILES} | {
     "scripts/build.ps1",
     "scripts/build-process-safety.ps1",
     "scripts/build-runtime.mjs",
+    "scripts/check-binary-paths.mjs",
     "scripts/check-public-secrets.mjs",
     "scripts/installer-safety.ps1",
     "scripts/repair-build-integrity.ps1",

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, resolve, win32 } from "node:path";
+import { homedir } from "node:os";
+import { join, posix, resolve, win32 } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -32,6 +33,15 @@ function windowsTargets(environment, currentDirectory) {
   return targets;
 }
 
+/** Adds Cargo arguments after Tauri's `--`, before a second `--` for the application. */
+function withCargoArguments(args, configuration) {
+  const separator = args.indexOf("--");
+  if (separator < 0) return [...args, "--", ...configuration];
+  const applicationSeparator = args.indexOf("--", separator + 1);
+  const insertion = applicationSeparator < 0 ? args.length : applicationSeparator;
+  return [...args.slice(0, insertion), ...configuration, ...args.slice(insertion)];
+}
+
 function developmentArguments(args, repositoryRoot, targets) {
   const runner = JSON.stringify([process.execPath, win32.join(repositoryRoot, "scripts", "run-medium.mjs")]);
   // Cargo's --config accepts a TOML array, so executable/script paths are
@@ -39,11 +49,87 @@ function developmentArguments(args, repositoryRoot, targets) {
   // Exact target tables beat cfg tables; cover every Windows target reported
   // by this toolchain as well as cfg(windows), preserving configured targets.
   const configuration = ['cfg(windows)', ...targets].flatMap(target => ["--config", `target.${JSON.stringify(target)}.runner=${runner}`]);
-  const separator = args.indexOf("--");
-  if (separator < 0) return [...args, "--", ...configuration];
-  const applicationSeparator = args.indexOf("--", separator + 1);
-  const insertion = applicationSeparator < 0 ? args.length : applicationSeparator;
-  return [...args.slice(0, insertion), ...configuration, ...args.slice(insertion)];
+  return withCargoArguments(args, configuration);
+}
+
+const isReleaseBuild = args => args[0] === "build" && !args.includes("--debug") && !args.includes("-d");
+
+/**
+ * Folders of this machine that rustc would otherwise write into a release
+ * binary (panic locations and file!() of registry crates, generated sources
+ * in the target folder), each with the neutral name it becomes: the user
+ * profile, the checkout, the target folder, the Cargo and rustup homes and
+ * the toolchain. rustc applies the last matching prefix, so the list runs
+ * from the shortest folder to the longest. Resolved forms are added because
+ * rustc compares folder names exactly.
+ */
+export function releasePathRemaps({
+  platform = process.platform,
+  repositoryRoot = checkoutRoot,
+  environment = process.env,
+  homeDirectory = homedir(),
+  target,
+  sysroot,
+} = {}) {
+  const paths = platform === "win32" ? win32 : posix;
+  const home = environment.USERPROFILE || environment.HOME || homeDirectory;
+  const entries = [
+    [home, "~"],
+    [repositoryRoot, "voxelight"],
+    [target, "target"],
+    [environment.CARGO_HOME || (home && paths.join(home, ".cargo")), "cargo"],
+    [environment.RUSTUP_HOME || (home && paths.join(home, ".rustup")), "rustup"],
+    [sysroot, "rust"],
+  ];
+  const remaps = [];
+  for (const [value, name] of entries) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    let real = null;
+    try { real = realpathSync.native(value); } catch { /* a folder that does not exist yet */ }
+    for (const form of [value, real]) {
+      if (!form) continue;
+      const resolved = paths.resolve(form);
+      const { root } = paths.parse(resolved);
+      const folder = resolved.length > root.length ? resolved.replace(/[\\/]+$/, "") : resolved;
+      // A drive root would rename every path on that drive.
+      if (folder.length > root.length && !remaps.some(([from]) => from === folder)) remaps.push([folder, name]);
+    }
+  }
+  return remaps.sort((a, b) => a[0].length - b[0].length);
+}
+
+const remapFlags = remaps => remaps.map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
+
+/**
+ * Cargo's --config adds to rustflags from a local Cargo config, where
+ * RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS would replace them. A local
+ * `target.<triple>.rustflags` table still takes precedence over
+ * build.rustflags; check-binary-paths.mjs catches that after the build.
+ */
+export function remapConfigArguments(remaps) {
+  return remaps.length ? ["--config", `build.rustflags=${JSON.stringify(remapFlags(remaps))}`] : [];
+}
+
+/** The same remapping as a Cargo configuration file, for `cargo --config <file>`. */
+export function remapConfigToml(remaps) {
+  return `[build]\nrustflags = ${JSON.stringify(remapFlags(remaps))}\n`;
+}
+
+export function rustSysroot({
+  platform = process.platform,
+  repositoryRoot = checkoutRoot,
+  environment = process.env,
+} = {}) {
+  const result = spawnSync("rustc", ["--print", "sysroot"], {
+    cwd: join(repositoryRoot, "src-tauri"), env: rustEnvironment(environment, platform), encoding: "utf8", windowsHide: true,
+  });
+  if (result.error || result.status !== 0 || !result.stdout.trim()) throw new Error("Could not ask rustc for its toolchain folder.");
+  return result.stdout.trim();
+}
+
+/** The remapping for a release build of this checkout, from Cargo and rustc. */
+export function systemPathRemaps(options = {}) {
+  return releasePathRemaps({ ...options, target: targetDirectory(options), sysroot: rustSysroot(options) });
 }
 
 export function tauriInvocation(args, {
@@ -53,11 +139,14 @@ export function tauriInvocation(args, {
   currentDirectory = process.cwd(),
   windowsTargets: targets,
   cliScript = require.resolve("@tauri-apps/cli/tauri.js"),
+  pathRemaps,
 } = {}) {
   const env = rustEnvironment(environment, platform);
-  const cliArgs = platform === "win32" && args[0] === "dev"
+  let cliArgs = platform === "win32" && args[0] === "dev"
     ? developmentArguments(args, repositoryRoot, targets ?? windowsTargets(env, currentDirectory))
     : args;
+  // Release binaries never name this machine's folders.
+  if (isReleaseBuild(args) && pathRemaps?.length) cliArgs = withCargoArguments(args, remapConfigArguments(pathRemaps));
   // Do not relocate Cargo or its cwd. The official CLI invokes Cargo in
   // src-tauri, so src-tauri/.cargo/config.toml still supplies private build
   // configuration. Only the executable's label changes immediately before run.
@@ -277,7 +366,8 @@ export function resolveSmokeArtifact(kind, {
 }
 
 export async function runTauri(args, options = {}) {
-  const invocation = tauriInvocation(args, options);
+  const pathRemaps = options.pathRemaps ?? (isReleaseBuild(args) ? systemPathRemaps(options) : undefined);
+  const invocation = tauriInvocation(args, { ...options, pathRemaps });
   const code = await execute(invocation.command, invocation.args, { currentDirectory: invocation.cwd, environment: invocation.env });
   if (code !== 0 || (options.platform ?? process.platform) !== "win32" || args[0] !== "build") return code;
   const target = targetDirectory(options);
@@ -302,8 +392,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       console.error(error.message);
       process.exitCode = 1;
     }
+  } else if (command === "--write-path-remap") {
+    // The remapping for a Cargo build that Tauri does not run (Voxelight Setup).
+    try {
+      const file = process.argv[3];
+      if (!file) throw new Error("--write-path-remap requires <file>");
+      writeFileSync(file, remapConfigToml(systemPathRemaps()));
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
   } else if (!["--print-target-dir", "--print-artifact-dirs"].includes(command)) {
-    console.error("Usage: node scripts/build-runtime.mjs --print-target-dir | --print-artifact-dirs [--debug] [--target <triple>] | --fresh-nsis <directory> <tauriName> <rawName> <start-time> <build-log>");
+    console.error("Usage: node scripts/build-runtime.mjs --print-target-dir | --print-artifact-dirs [--debug] [--target <triple>] | --write-path-remap <file> | --fresh-nsis <directory> <tauriName> <rawName> <start-time> <build-log>");
     process.exitCode = 1;
   } else {
     try {

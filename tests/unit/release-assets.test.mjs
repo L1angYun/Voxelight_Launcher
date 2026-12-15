@@ -256,6 +256,14 @@ for (const kind of ["installer", "source", "manifest"]) {
   });
 }
 
+test("rejects an installer that names a folder of the build machine", () => {
+  const f = fixture();
+  const bytes = Buffer.concat([INSTALLER, Buffer.from(join(root, "setup", "src-tauri", "src", "main.rs"), "utf16le")]);
+  writeFileSync(f.installer, bytes);
+  writeFileSync(f.manifest, JSON.stringify(manifestFor(bytes)));
+  rejected(f, /folder of the build machine/);
+});
+
 test("rejects an installer that is not named VoxelightLauncher-<version>-x64-setup.exe", () => {
   for (const name of ["Other-setup.exe", installerName(VERSION).toLowerCase(), installerName("0.7.1")]) {
     const f = fixture();

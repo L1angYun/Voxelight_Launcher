@@ -66,6 +66,62 @@ test("Tauri build preserves arguments and uses post-build repair rather than a C
   assert.deepEqual(invocation.env, fixtureOptions.environment);
 });
 
+const fixtureRemaps = () => buildRuntime.releasePathRemaps({
+  platform: "win32",
+  repositoryRoot: "E:\\Workspace With Spaces\\VoxelightLauncher\\",
+  environment: { USERPROFILE: "C:\\Users\\User\\", RUSTUP_HOME: "D:\\Rust Toolchains" },
+  homeDirectory: "C:\\Users\\User",
+  target: "E:\\configured-target",
+  sysroot: "D:\\Rust Toolchains\\toolchains\\stable-x86_64-pc-windows-msvc",
+});
+
+test("release builds remap the profile, checkout, target, registry and toolchain folders, the most specific last", () => {
+  const remaps = fixtureRemaps();
+  assert.deepEqual(remaps.map(([from]) => from).sort(), [
+    "C:\\Users\\User",
+    "C:\\Users\\User\\.cargo",
+    "D:\\Rust Toolchains",
+    "D:\\Rust Toolchains\\toolchains\\stable-x86_64-pc-windows-msvc",
+    "E:\\Workspace With Spaces\\VoxelightLauncher",
+    "E:\\configured-target",
+  ].sort());
+  // rustc applies the last matching prefix.
+  remaps.forEach(([from], index) => {
+    for (const [later] of remaps.slice(index + 1)) {
+      assert.ok(!from.toLowerCase().startsWith(`${later.toLowerCase()}\\`), `${later} must not come after ${from}`);
+    }
+  });
+  for (const [, to] of remaps) assert.match(to, /^[a-z~][a-z-]*$/, "a neutral name, no drive and no '='");
+});
+
+test("the remapping reaches Cargo as --config build.rustflags, which appends to rustflags from a local Cargo config", () => {
+  const remaps = fixtureRemaps();
+  const config = buildRuntime.remapConfigArguments(remaps);
+  assert.equal(config.length, 2);
+  assert.equal(config[0], "--config");
+  assert.ok(config[1].startsWith("build.rustflags="));
+  const flags = JSON.parse(config[1].slice("build.rustflags=".length));
+  assert.deepEqual(flags, remaps.map(([from, to]) => `--remap-path-prefix=${from}=${to}`));
+  assert.equal(buildRuntime.remapConfigToml(remaps), `[build]\nrustflags = ${JSON.stringify(flags)}\n`);
+  assert.deepEqual(buildRuntime.remapConfigArguments([]), []);
+
+  const options = { ...fixtureOptions, pathRemaps: remaps };
+  assert.deepEqual(buildRuntime.tauriInvocation(["build"], options).args.slice(1), ["build", "--", ...config]);
+  assert.deepEqual(buildRuntime.tauriInvocation(["build", "--no-bundle", "--", "--locked"], options).args.slice(1),
+    ["build", "--no-bundle", "--", "--locked", ...config]);
+  for (const debug of [["build", "--debug"], ["build", "-d", "--no-bundle"]]) {
+    assert.deepEqual(buildRuntime.tauriInvocation(debug, options).args.slice(1), debug, "debug builds keep their Cargo flags");
+  }
+});
+
+test("build.ps1 gives the Setup Cargo build the same remapping and checks its outputs for build folders", () => {
+  const source = readFileSync(join(repositoryRoot, "scripts", "build.ps1"), "utf8");
+  assert.match(source, /build-runtime\.mjs'\) --write-path-remap \$remapConfig/);
+  assert.match(source, /\$cargoArgs = @\([^)]*'--config', \$remapConfig\)/);
+  assert.match(source, /check-binary-paths\.mjs'\) --root \$targetDir @pathCheckFiles/);
+  assert.doesNotMatch(source, /RUSTFLAGS/, "an environment override would replace rustflags from a local Cargo config");
+});
+
 test("CLI wrapper forwards real child arguments, cwd, environment and a nonzero exit code", async () => {
   const directory = mkdtempSync(join(tmpdir(), "voxelight-build-wrapper-"));
   try {
