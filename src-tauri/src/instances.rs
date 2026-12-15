@@ -2570,38 +2570,88 @@ pub async fn update_instance(
     }
     // The icon picker grants a single save. Validate the other fields first.
     if let Some(icon) = icon_path.filter(|path| Some(path.as_str()) != current.icon_path.as_deref()) {
-        let value = if icon.trim().is_empty() {
-            Value::Null
+        if icon.trim().is_empty() {
+            changes.push(("iconPath".into(), Value::Null));
         } else {
             let source = grants.consume(PathUse::InstanceIcon, &icon, &window)?;
-            let extension = source
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if !["png", "jpg", "jpeg", "webp", "ico"].contains(&extension.as_str())
-                || !source.is_file()
-                || fs::metadata(&source).map_err(|e| e.to_string())?.len() > 2 * 1024 * 1024
-            {
-                return Err("图标须为不超过 2 MiB 的 PNG、JPEG、WebP 或 ICO 文件".into());
-            }
-            let root = checked_absolute(&state.data_dir.join("instance-icons"))?;
-            fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-            let target = safe_join(&root, &format!("{}.{}", uuid::Uuid::new_v4(), extension))?;
-            fs::copy(source, &target).map_err(|e| format!("保存实例图标失败：{e}"))?;
-            json!(target.to_string_lossy())
-        };
-        changes.push(("iconPath".into(), value));
+            return save_instance_changes(&state, &current, changes, Some(source));
+        }
     }
-    state.update(|data| {
-        let value = data
-            .instances
-            .iter_mut()
-            .find(|i| i.id == instance_id)
-            .ok_or("实例不存在")?;
+    save_instance_changes(&state, &current, changes, None)
+}
+
+const ICON_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "ico"];
+
+#[derive(Default)]
+struct PendingIcon(Option<PathBuf>);
+
+impl Drop for PendingIcon {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            if let Err(error) = retry_transient_io(|| fs::remove_file(path)) {
+                eprintln!("[voxelight/instances] could not remove {}: {error}", path.display());
+            }
+        }
+    }
+}
+
+fn custom_icon_path(state: &LauncherState, icon: &str) -> Option<PathBuf> {
+    let path = Path::new(icon);
+    if path.parent()? != state.data_dir.join("instance-icons")
+        || !ICON_EXTENSIONS.contains(&path.extension()?.to_str()?)
+        || stage_token(path.file_stem()?.to_str()?, "")?.get_version_num() != 4
+        || !fs::symlink_metadata(path).ok()?.is_file()
+    {
+        return None;
+    }
+    checked_absolute(path).ok()
+}
+
+fn save_instance_changes(
+    state: &LauncherState,
+    current: &Instance,
+    mut changes: Vec<(String, Value)>,
+    source: Option<PathBuf>,
+) -> AppResult<Instance> {
+    let mut pending = PendingIcon::default();
+    if let Some(source) = source {
+        let extension = source
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !ICON_EXTENSIONS.contains(&extension.as_str())
+            || !source.is_file()
+            || fs::metadata(&source).map_err(|e| e.to_string())?.len() > 2 * 1024 * 1024
+        {
+            return Err("图标须为不超过 2 MiB 的 PNG、JPEG、WebP 或 ICO 文件".into());
+        }
+        let root = checked_absolute(&state.data_dir.join("instance-icons"))?;
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let target = safe_join(&root, &format!("{}.{}", uuid::Uuid::new_v4(), extension))?;
+        let copy_error = |e: std::io::Error| format!("保存实例图标失败：{e}");
+        let mut input = fs::File::open(source).map_err(copy_error)?;
+        let mut output = fs::File::create_new(&target).map_err(copy_error)?;
+        pending.0 = Some(target.clone());
+        std::io::copy(&mut input, &mut output).map_err(copy_error)?;
+        changes.push(("iconPath".into(), json!(target.to_string_lossy())));
+    }
+    let (saved, unused) = state.update(|data| {
+        let value = data.instances.iter_mut().find(|i| i.id == current.id).ok_or("实例不存在")?;
+        let previous = value.icon_path.clone();
         replace_metadata(value, &changes)?;
-        Ok(value.clone())
-    }).map_err(crate::errors::expected)
+        let saved = value.clone();
+        let unused = previous.filter(|icon| {
+            saved.icon_path.as_ref() != Some(icon) && !data.instances.iter().any(|item| {
+                item.icon_path.as_deref().is_some_and(|other| crate::models::same_game_folder_path(icon, other))
+            })
+        });
+        Ok((saved, unused))
+    }).map_err(crate::errors::expected)?;
+    // The new copy belongs to the saved instance. Only a launcher-created
+    // icon with no remaining references can now be reclaimed.
+    pending.0 = unused.as_deref().and_then(|icon| custom_icon_path(state, icon));
+    Ok(saved)
 }
 
 fn normalize_target_loader(loader: &str) -> Result<String, String> {
@@ -5227,6 +5277,44 @@ mod backup_recovery_tests {
         )
     }
 
+    #[test]
+    fn c39_failed_save_discards_the_new_icon_only() {
+        let holder = fixture_folder("c39-failed");
+        let record = Instance { id: "test".into(), ..Default::default() };
+        let state = fixture_state(holder.path(), &record);
+        let source = holder.path().join("image.png");
+        fs::write(&source, b"selected").unwrap();
+        let saved = save_instance_changes(&state, &record, vec![], Some(source.clone())).unwrap();
+        fs::write(state.data_dir.join("state.json"), b"{}").unwrap();
+        assert!(save_instance_changes(&state, &saved, vec![], Some(source.clone())).is_err());
+        assert_eq!(fs::read_dir(state.data_dir.join("instance-icons")).unwrap().count(), 1);
+        assert!(Path::new(saved.icon_path.as_ref().unwrap()).is_file() && source.is_file());
+    }
+
+    #[test]
+    fn c39_changes_reclaim_only_unreferenced_custom_icons() {
+        let holder = fixture_folder("c39-changes");
+        let source = holder.path().join("image.png");
+        fs::write(&source, b"selected").unwrap();
+        let record = Instance {
+            id: "test".into(), icon_path: Some(source.to_string_lossy().into_owned()), ..Default::default()
+        };
+        let state = fixture_state(holder.path(), &record);
+        let change = |item: &Instance| save_instance_changes(&state, item, vec![], Some(source.clone())).unwrap();
+        let clear = |item: &Instance| save_instance_changes(&state, item, vec![("iconPath".into(), Value::Null)], None).unwrap();
+        let first = change(&record);
+        let second = change(&first);
+        assert!(!Path::new(first.icon_path.as_ref().unwrap()).exists());
+        let copy = Instance { id: "copy".into(), hidden: true, ..second.clone() };
+        state.update(|data| { data.instances.push(copy.clone()); Ok(()) }).unwrap();
+        clear(&second);
+        let shared = Path::new(second.icon_path.as_ref().unwrap());
+        assert!(shared.is_file());
+        clear(&copy);
+        assert!(!shared.exists());
+        assert!(source.is_file());
+    }
+
     fn with_instance_scratch(
         verify: impl FnOnce(&LauncherState, &Instance, &Path) + Send + 'static,
     ) {
@@ -7318,7 +7406,7 @@ mod backup_recovery_tests {
         // lock and before they write. A loader switch runs it in its plan.
         let pending = "require_no_pending_restore(";
         for (source, function, lock, guard, write) in [
-            (include_str!("instances.rs"), "pub async fn update_instance(", "let _operation = state.operation.lock().await;", pending, "state.update(|data| {"),
+            (include_str!("instances.rs"), "pub async fn update_instance(", "let _operation = state.operation.lock().await;", pending, "save_instance_changes("),
             (include_str!("instances.rs"), "pub async fn change_instance_loader(", "let _operation = state", "plan_loader_switch(", "switch_instance_loader("),
             (include_str!("instances.rs"), "pub(crate) async fn change_instance_loader_for_state(", "let _operation = state", "plan_loader_switch(", "switch_instance_loader("),
             (include_str!("instances.rs"), "pub(crate) fn plan_loader_switch(", "normalize_target_loader(", pending, "Ok(LoaderSwitchPlan {"),
