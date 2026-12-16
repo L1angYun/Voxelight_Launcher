@@ -733,5 +733,13 @@
     "copy": "複製連結",
     "copied": "已複製連結。",
     "copyFailed": "無法存取剪貼簿，請手動選取並複製網址。"
+  },
+  "patchedLwjgl": {
+    "started": "這次啟動使用了 Voxelight 修補的 lwjgl.dll，用來避免啟動崩潰。",
+    "startedNamed": "{{name}} 已啟動。這次啟動使用了 Voxelight 修補的 lwjgl.dll，用來避免啟動崩潰。",
+    "failedKept": "{{name}} 異常結束（結束碼 {{code}}）。Voxelight 修補的 lwjgl.dll 似乎沒能載入，之後啟動這個實例會改用原版檔案。",
+    "failedNotKept": "{{name}} 異常結束（結束碼 {{code}}）。Voxelight 修補的 lwjgl.dll 似乎沒能載入；如果再次發生，可以在「設定 → Java」中關閉它。",
+    "failedKeptUnnamed": "遊戲異常結束（結束碼 {{code}}）。Voxelight 修補的 lwjgl.dll 似乎沒能載入，之後啟動這個實例會改用原版檔案。",
+    "failedNotKeptUnnamed": "遊戲異常結束（結束碼 {{code}}）。Voxelight 修補的 lwjgl.dll 似乎沒能載入；如果再次發生，可以在「設定 → Java」中關閉它。"
   }
 }

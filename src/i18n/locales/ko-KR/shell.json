@@ -733,5 +733,13 @@
     "copy": "링크 복사",
     "copied": "링크가 복사되었습니다.",
     "copyFailed": "클립보드에 접근할 수 없습니다. 주소를 직접 선택해 복사하세요."
+  },
+  "patchedLwjgl": {
+    "started": "시작 시 충돌을 막기 위해 이번 실행에는 Voxelight의 패치된 lwjgl.dll을 사용했습니다.",
+    "startedNamed": "{{name}} 실행됨. 시작 시 충돌을 막기 위해 이번에는 Voxelight의 패치된 lwjgl.dll을 사용했습니다.",
+    "failedKept": "{{name}} 비정상 종료됨(종료 코드 {{code}}). Voxelight의 패치된 lwjgl.dll을 불러오지 못한 것 같습니다. 앞으로 이 인스턴스는 원래 파일을 사용합니다.",
+    "failedNotKept": "{{name}} 비정상 종료됨(종료 코드 {{code}}). Voxelight의 패치된 lwjgl.dll을 불러오지 못한 것 같습니다. 다시 발생하면 ‘설정 → Java’에서 끌 수 있습니다.",
+    "failedKeptUnnamed": "게임이 비정상 종료되었습니다(종료 코드 {{code}}). Voxelight의 패치된 lwjgl.dll을 불러오지 못한 것 같습니다. 앞으로 이 인스턴스는 원래 파일을 사용합니다.",
+    "failedNotKeptUnnamed": "게임이 비정상 종료되었습니다(종료 코드 {{code}}). Voxelight의 패치된 lwjgl.dll을 불러오지 못한 것 같습니다. 다시 발생하면 ‘설정 → Java’에서 끌 수 있습니다."
   }
 }

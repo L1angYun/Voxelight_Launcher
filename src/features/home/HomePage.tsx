@@ -28,6 +28,9 @@ import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
 import { LauncherImportDialog } from "../library/LauncherSources";
 import { folderDisplayName } from "../library/useLibraryInstances";
+import { PatchedLwjglLearnMore, usePatchedLwjgl } from "../lwjgl/PatchedLwjgl";
+import { patchedLwjglFailure } from "../lwjgl/patchedLwjglNotice";
+import { SizeGlide } from "../../components/ui/SizeGlide";
 import { LaunchConsole } from "./LaunchConsole";
 import { HomeHotbar } from "./HomeHotbar";
 import { HomeAnimationSelector } from "./HomeAnimationSelector";
@@ -514,7 +517,8 @@ export function HomePage({
   // The launcher's own exit line repeats the title and is not translated.
   const firstError = [...logs].reverse()
     .find(entry => /error|fatal/i.test(entry.level) && !/^Minecraft PID \d+ /.test(entry.message))?.message;
-  const noticeCode = String(notice?.params?.code ?? "");
+  // A failed patched LWJGL load can end the game without an exit code.
+  const noticeCode = String(notice?.params?.code ?? "—");
   const crashParam = (key: string) => {
     const value = crashNotice?.params?.[key];
     return typeof value === "string" && value ? value : undefined;
@@ -522,7 +526,17 @@ export function HomePage({
   const crashInstanceId = crashParam("instanceId");
   // The game stopped while its graphics library loaded: a timing fault, so a new start usually works.
   const graphicsRace = crashParam("hint") === "graphicsLibraryRace";
-  const canStartAgain = graphicsRace && !anyRunning && !preparing;
+  // Voxelight's patched lwjgl.dll did not load. When the launcher saved that,
+  // the next start of this instance uses the original file.
+  const lwjglFailure = patchedLwjglFailure(crashNotice);
+  const canStartAgain = (graphicsRace || lwjglFailure?.persisted === true) && !anyRunning && !preparing;
+  // The one-time note that this start used the patched lwjgl.dll, for the
+  // instance in the dock; a crash card of that instance comes first. The
+  // notice bridge records where the note was shown; once it went to a toast,
+  // the card stays away.
+  const patchedLwjgl = usePatchedLwjgl();
+  const lwjglNote = !crashNotice && currentInstance && patchedLwjgl.firstUse?.shown !== "toast"
+    && patchedLwjgl.firstUse?.instanceId === currentInstance.id ? patchedLwjgl.firstUse : null;
 
   function openLogs() {
     if (currentInstance && onOpenInstance) onOpenInstance(currentInstance.id, "logs");
@@ -650,8 +664,15 @@ export function HomePage({
     homeRef.current?.querySelector<HTMLElement>("[data-launch-primary]")?.focus({ preventScroll: true });
   }
 
-  // The collapse plays the card's way in and out, so the dock never jumps.
-  const noticeSlot = <Collapse open={Boolean(crashNotice)}>{crashNotice ? (
+  function closeLwjglNote() {
+    patchedLwjgl.closeFirstUse();
+    homeRef.current?.querySelector<HTMLElement>("[data-launch-primary]")?.focus({ preventScroll: true });
+  }
+
+  // The collapse plays the card's way in and out, so the dock never jumps; a
+  // crash that follows the note dissolves into its place.
+  const dockCard = crashNotice ? "crash" : lwjglNote ? "lwjgl" : null;
+  const noticeSlot = <Collapse open={dockCard !== null}><SizeGlide swapKey={dockCard ?? "none"}>{crashNotice ? (
     <div className="vx-home__dock-notice-slot"><Notice
       tone="danger"
       live="alert"
@@ -676,9 +697,24 @@ export function HomePage({
         </>
       )}
     >
-      <span className="vx-home__crash-line">{graphicsRace ? t("home:crashGraphicsRace") : firstError ?? t("home:crashBody")}</span>
+      {lwjglFailure ? (
+        <span>{t(lwjglFailure.persisted ? "home:crashPatchedLwjglKept" : "home:crashPatchedLwjglNotKept")} <PatchedLwjglLearnMore /></span>
+      ) : (
+        <span className="vx-home__crash-line">{graphicsRace ? t("home:crashGraphicsRace") : firstError ?? t("home:crashBody")}</span>
+      )}
     </Notice></div>
-  ) : null}</Collapse>;
+  ) : lwjglNote ? (
+    <div className="vx-home__dock-notice-slot"><Notice
+      tone="info"
+      live="status"
+      className="vx-home__dock-notice"
+      title={t("home:patchedLwjglTitle")}
+      onDismiss={closeLwjglNote}
+      dismissLabel={t("home:dismissPatchedLwjgl")}
+    >
+      {t("home:patchedLwjglBody")} <PatchedLwjglLearnMore />
+    </Notice></div>
+  ) : null}</SizeGlide></Collapse>;
 
   return (
     <div

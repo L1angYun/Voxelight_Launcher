@@ -737,5 +737,13 @@
     "copy": "Copy link",
     "copied": "Link copied.",
     "copyFailed": "Clipboard access is unavailable. Select and copy the address manually."
+  },
+  "patchedLwjgl": {
+    "started": "This start used Voxelight's patched lwjgl.dll to avoid a crash at start.",
+    "startedNamed": "{{name}} started. This start used Voxelight's patched lwjgl.dll to avoid a crash at start.",
+    "failedKept": "{{name}} quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from now on.",
+    "failedNotKept": "{{name}} quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load. If this happens again, you can turn it off in Settings → Java.",
+    "failedKeptUnnamed": "The game quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from now on.",
+    "failedNotKeptUnnamed": "The game quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load. If this happens again, you can turn it off in Settings → Java."
   }
 }

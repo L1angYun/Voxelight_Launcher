@@ -17,10 +17,11 @@ export function noticePlacement(
   params: Record<string, unknown> | undefined,
   { page, homeInstanceId }: NoticeView,
 ): NoticePlacement {
-  if (code === "game.crashed") {
+  if (code === "game.crashed" || code === "game.patchedLwjgl") {
     // Home's card reports the crash of the instance it shows, with the actions
     // for it; a toast beside it would say the same twice. The card does not name
-    // the game, so another instance's crash keeps its named toast.
+    // the game, so another instance's crash keeps its named toast. The one-time
+    // note that a start used the patched lwjgl.dll goes the same way.
     const instanceId = params?.instanceId;
     const onCard = page === "home" && typeof instanceId === "string" && instanceId === homeInstanceId;
     return onCard ? "page" : "toast";

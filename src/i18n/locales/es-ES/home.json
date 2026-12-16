@@ -75,6 +75,11 @@
   "logCopied": "Registro copiado.",
   "askLumen": "Pedir análisis a Lumen",
   "dismissCrash": "Descartar aviso de fallo",
+  "patchedLwjglTitle": "Este inicio usó un lwjgl.dll corregido",
+  "patchedLwjglBody": "Voxelight lo usa para evitar un cierre nada más iniciar en algunos PC. El juego en sí no se modifica.",
+  "dismissPatchedLwjgl": "Cerrar esta nota",
+  "crashPatchedLwjglKept": "Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar, así que esta instancia usará el archivo original a partir de ahora.",
+  "crashPatchedLwjglNotKept": "Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar. Si vuelve a ocurrir, puedes desactivarlo en Ajustes → Java.",
   "exited": "El juego se cerró (código de salida {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

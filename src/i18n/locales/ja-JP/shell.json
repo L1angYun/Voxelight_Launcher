@@ -733,5 +733,13 @@
     "copy": "リンクをコピー",
     "copied": "リンクをコピーしました。",
     "copyFailed": "クリップボードにアクセスできません。アドレスを手動で選択してコピーしてください。"
+  },
+  "patchedLwjgl": {
+    "started": "この起動では、起動時のクラッシュを防ぐため Voxelight の修正版 lwjgl.dll を使いました。",
+    "startedNamed": "{{name}} を起動しました。起動時のクラッシュを防ぐため、Voxelight の修正版 lwjgl.dll を使っています。",
+    "failedKept": "{{name}} が異常終了しました（終了コード {{code}}）。Voxelight の修正版 lwjgl.dll を読み込めなかったようです。今後このインスタンスは元のファイルを使います。",
+    "failedNotKept": "{{name}} が異常終了しました（終了コード {{code}}）。Voxelight の修正版 lwjgl.dll を読み込めなかったようです。再び起きる場合は「設定 → Java」でオフにできます。",
+    "failedKeptUnnamed": "ゲームが異常終了しました（終了コード {{code}}）。Voxelight の修正版 lwjgl.dll を読み込めなかったようです。今後このインスタンスは元のファイルを使います。",
+    "failedNotKeptUnnamed": "ゲームが異常終了しました（終了コード {{code}}）。Voxelight の修正版 lwjgl.dll を読み込めなかったようです。再び起きる場合は「設定 → Java」でオフにできます。"
   }
 }

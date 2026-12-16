@@ -763,6 +763,81 @@ describe("HomePage stage", () => {
     expect(document.activeElement).toBe(container.querySelector("[data-launch-primary]"));
   });
 
+  describe("patched lwjgl.dll", () => {
+    const patchedGame = {
+      gameId: "lwjgl-game", pid: 7, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world",
+      patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7" },
+    };
+    const failed = (persisted: boolean) => ({
+      kind: "error" as const, code: "game.crashed",
+      params: { name: "合成测试世界", code: 1, instanceId: "fixture-world", requestedStop: false, patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7", persisted } },
+    });
+    const card = () => container.querySelector<HTMLElement>(".vx-home__dock-notice");
+    const cardButtons = () => [...card()!.querySelectorAll<HTMLButtonElement>("button")];
+
+    async function renderWithNote() {
+      const { PatchedLwjglProvider } = await import("../lwjgl/PatchedLwjgl");
+      const i18n = createLauncherI18n("zh-CN", "zh-CN");
+      await i18n.initPromise;
+      await act(async () => {
+        root.render(createElement(I18nextProvider, { i18n }, createElement(PatchedLwjglProvider, null,
+          createElement(HomePage, { onOpenInstance: vi.fn() }))));
+      });
+    }
+
+    beforeEach(() => {
+      mockLauncher.markPatchedLwjglNoticeShown = vi.fn(async () => ({ ...mockLauncher.config, patchedLwjglNoticeShown: true }));
+      Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
+      commandMock.mockImplementation(async (name) => name === "get_patched_lwjgl_info"
+        ? { dataFolder: "C:\\Fixture\\patched-lwjgl", sourceUrl: "https://github.com/L1angYun/Voxelight_Launcher/tree/main/third-party/lwjgl", versions: [] }
+        : null);
+    });
+
+    it("tells in the dock, once, that the docked instance's start used the patched file", async () => {
+      mockLauncher.running = [patchedGame];
+      await renderWithNote();
+      expect(card()?.closest("[data-home-dock]")).toBe(dock());
+      expect(card()?.textContent).toContain("这次启动用了修补的 lwjgl.dll");
+      expect(card()?.textContent).toContain("游戏本身没有被修改");
+      expect(card()?.getAttribute("role")).toBe("status");
+
+      await act(async () => cardButtons().find(button => button.textContent === "了解详情")!.click());
+      expect(document.querySelector("dialog[open] h2")?.textContent).toBe("Voxelight 修补的 lwjgl.dll");
+
+      await act(async () => card()!.querySelector<HTMLButtonElement>("button[aria-label='关闭这条说明']")!.click());
+      expect(card()).toBeNull();
+    });
+
+    it("leaves another instance's patched start to its toast", async () => {
+      mockLauncher.running = [{ ...patchedGame, instanceId: "fixture-other" }];
+      await renderWithNote();
+      expect(card()).toBeNull();
+      expect(mockLauncher.markPatchedLwjglNoticeShown).not.toHaveBeenCalled();
+    });
+
+    it("explains a failed load in the crash card and starts again when the instance now keeps the original", async () => {
+      mockLauncher.notice = failed(true);
+      mockLauncher.logs = [{ level: "error", message: "java.lang.UnsatisfiedLinkError: fixture", timestamp: "2026-12-16T12:00:00Z" }];
+      await renderWithNote();
+      expect(card()?.textContent).toContain("游戏异常退出（退出码 1）");
+      expect(card()?.textContent).toContain("Voxelight 修补的 lwjgl.dll 似乎没能加载，之后启动这个实例会改用原版文件。");
+      expect(card()?.textContent).not.toContain("UnsatisfiedLinkError");
+      const labels = cardButtons().map(button => button.textContent);
+      expect(labels).toEqual(expect.arrayContaining(["重新启动", "打开崩溃报告", "了解详情"]));
+      await act(async () => cardButtons().find(button => button.textContent === "重新启动")!.click());
+      expect(mockLauncher.launch).toHaveBeenCalledTimes(1);
+    });
+
+    it("promises no saved change when the launcher saved none", async () => {
+      mockLauncher.notice = failed(false);
+      mockLauncher.running = [{ ...patchedGame, gameId: "next-game" }];
+      await renderWithNote();
+      expect(card()?.textContent).toContain("Voxelight 修补的 lwjgl.dll 似乎没能加载；如果再次发生，可以在“设置 → Java”中关闭它。");
+      expect(card()?.textContent).not.toContain("这次启动用了");
+      expect(cardButtons().map(button => button.textContent)).not.toContain("重新启动");
+    });
+  });
+
   it("leaves the launcher's own exit line out of the crash Notice", async () => {
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
     const exitLine = { level: "error" as const, message: "Minecraft PID 4812 已退出，退出码 Some(1)", timestamp: "2026-12-05T12:00:01Z" };

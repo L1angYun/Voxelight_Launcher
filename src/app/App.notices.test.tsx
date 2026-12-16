@@ -8,11 +8,17 @@ import { createLauncherI18n } from "../i18n";
 import { ToastProvider } from "../components/ui/ToastProvider";
 import type { LauncherNotice } from "./controller/types";
 import type { NavigationPage } from "./FloatingNav";
+import type { RunningGame } from "../lib/launcher";
 
 const launcher = vi.hoisted(() => ({
   notice: null as LauncherNotice | null,
   dismissNotice: vi.fn(),
   refresh: vi.fn(async () => true),
+  bootstrapped: true,
+  config: { patchedLwjglNoticeShown: false },
+  data: { config: { patchedLwjglNoticeShown: false }, instances: [{ id: "fixture-world", name: "合成测试世界" }] },
+  running: [] as RunningGame[],
+  markPatchedLwjglNoticeShown: vi.fn(async () => ({})),
 }));
 
 vi.mock("./controller/LauncherProvider", async (importOriginal) => ({
@@ -59,7 +65,10 @@ const toast = () => document.querySelector<HTMLElement>(".vx-toast[data-present=
 beforeAll(async () => {
   i18n = createLauncherI18n("zh-CN", "zh-CN");
   await i18n.initPromise;
-});
+  // The first import of the whole shell is slow on a busy machine; pay for it
+  // here, not inside the first test's time limit.
+  await import("./App");
+}, 30_000);
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -125,5 +134,100 @@ describe("crash notices beside Home's crash card", () => {
     await show("library");
     await act(async () => toast()!.querySelector<HTMLButtonElement>("button:last-of-type")!.click());
     expect(launcher.dismissNotice).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("patched lwjgl.dll notices", () => {
+  const patchedGame: RunningGame = {
+    gameId: "lwjgl-game", pid: 7, versionId: "1.21.1", instanceId: "fixture-world",
+    patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7" },
+  };
+  const launched: LauncherNotice = { kind: "success", code: "game.launchedNamed", params: { name: "合成测试世界" } };
+  const failed = (persisted: boolean, name?: string): LauncherNotice => ({
+    kind: "error",
+    code: name ? "game.crashed" : "game.exited",
+    params: { ...(name ? { name } : {}), instanceId: "fixture-world", code: 1, requestedStop: false, patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7", persisted } },
+  });
+
+  async function showWithNote(page: NavigationPage, homeInstanceId = "fixture-world") {
+    const { LauncherNoticeBridge } = await import("./App");
+    const { PatchedLwjglProvider } = await import("../features/lwjgl/PatchedLwjgl");
+    const { PatchedLwjglNoticeBridge } = await import("../features/lwjgl/PatchedLwjglNoticeBridge");
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <ToastProvider>
+            <PatchedLwjglProvider>
+              <LauncherNoticeBridge introActive={false} page={page} homeInstanceId={homeInstanceId} />
+              <PatchedLwjglNoticeBridge introActive={false} page={page} homeInstanceId={homeInstanceId} />
+            </PatchedLwjglProvider>
+          </ToastProvider>
+        </I18nextProvider>,
+      );
+    });
+  }
+
+  beforeEach(() => {
+    launcher.running = [];
+    launcher.config = { patchedLwjglNoticeShown: false };
+    launcher.markPatchedLwjglNoticeShown.mockClear();
+  });
+
+  it("says once that a start used the patched file, in place of the launch toast that came after it", async () => {
+    launcher.running = [patchedGame];
+    await showWithNote("library");
+    expect(toast()?.textContent).toContain("合成测试世界 已启动。这次启动使用了 Voxelight 修补的 lwjgl.dll，用来避免启动崩溃。");
+    expect(toast()?.querySelector("button")?.textContent).toBe("了解详情");
+    expect(launcher.markPatchedLwjglNoticeShown).toHaveBeenCalledTimes(1);
+
+    launcher.notice = launched;
+    await showWithNote("library");
+    expect(toast()?.textContent).toContain("这次启动使用了 Voxelight 修补的 lwjgl.dll");
+    expect(launcher.dismissNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces a launch toast that came first with the note", async () => {
+    launcher.notice = launched;
+    await showWithNote("library");
+    expect(toast()?.textContent).toContain("合成测试世界 已启动");
+    expect(toast()?.textContent).not.toContain("lwjgl.dll");
+    launcher.running = [patchedGame];
+    await showWithNote("library");
+    expect(toast()?.textContent).toContain("这次启动使用了 Voxelight 修补的 lwjgl.dll");
+  });
+
+  it("leaves the note to Home's card for the instance in the dock, and records it there", async () => {
+    launcher.running = [patchedGame];
+    await showWithNote("home");
+    expect(toast()).toBeNull();
+    expect(launcher.markPatchedLwjglNoticeShown).toHaveBeenCalledTimes(1);
+    // Shown once: another page or instance later raises no toast for it.
+    await showWithNote("library");
+    expect(toast()).toBeNull();
+  });
+
+  it("raises the toast when the start ends after the player has left Home", async () => {
+    await showWithNote("home");
+    launcher.running = [patchedGame];
+    await showWithNote("library");
+    expect(toast()?.textContent).toContain("这次启动使用了 Voxelight 修补的 lwjgl.dll");
+    await showWithNote("home");
+    expect(launcher.markPatchedLwjglNoticeShown).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains a failed load before the generic crash text, keeping the exit code", async () => {
+    launcher.notice = failed(true, "Pack starts");
+    await showWithNote("library");
+    expect(toast()?.textContent).toContain("Pack starts 异常退出（退出码 1）。Voxelight 修补的 lwjgl.dll 似乎没能加载，之后启动这个实例会改用原版文件。");
+    expect([...toast()!.querySelectorAll("button")].map(button => button.textContent)).toContain("了解详情");
+
+    launcher.notice = failed(false, "Pack starts");
+    await showWithNote("library");
+    expect(toast()?.textContent).toContain("Voxelight 修补的 lwjgl.dll 似乎没能加载；如果再次发生，可以在“设置 → Java”中关闭它。");
+    expect(toast()?.textContent).not.toContain("改用原版文件");
+
+    launcher.notice = failed(true);
+    await showWithNote("library");
+    expect(toast()?.textContent).toContain("游戏异常退出（退出码 1）。Voxelight 修补的 lwjgl.dll 似乎没能加载");
   });
 });
