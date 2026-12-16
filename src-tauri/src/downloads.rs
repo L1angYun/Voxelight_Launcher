@@ -201,6 +201,7 @@ impl DownloadJob {
         } else {
             // Publication succeeded but registration was interrupted. Keep
             // the files for the folder scan, just like PACK_FILES_KEPT.
+            self.pack_deferred = true;
             self.retry = None;
         }
     }
@@ -961,8 +962,9 @@ impl DownloadControl {
         self.mutate(true, |state| {
             let mut changed = false;
             for job in state.jobs.iter_mut().filter(|job| job.pack_deferred) {
+                let had_retry = job.retry.is_some();
                 job.reconcile_pack(data);
-                changed |= !job.pack_deferred;
+                changed |= !job.pack_deferred || (had_retry && job.retry.is_none());
             }
             changed.then_some(())
         });
@@ -2659,6 +2661,41 @@ mod tests {
         control.set_retry(&pack, None);
         control.finish(&pack, Some("kept"));
         assert!(!job(&control, &pack).retryable);
+    }
+
+    #[test]
+    fn a_published_pack_is_linked_when_the_startup_scan_registers_it() {
+        let journal = Journal::new(serde_json::Value::Null);
+        let game = journal.0.join("game");
+        let mut data = crate::models::Persisted::default();
+        data.config.game_directory = game.display().to_string();
+        let pack = Instance { version_id: "Pack".into(), game_folder: data.config.game_directory.clone(), ..Default::default() };
+        let control = journal.load();
+        let task = control.begin_recorded("modpack", "pack", "Pack", None, RetryRequest::ModrinthModpack {
+            project_id: "pack".into(), modpack_version_id: "v1".into(), name: None, include_optional: false,
+        }).unwrap();
+        control.prepare_pack_install(&pack, format!("{:x}", Sha256::digest(b"{}"))).unwrap();
+        let folder = game.join("versions/Pack");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(".launcher-pack.json"), b"{}").unwrap();
+        fs::write(folder.join("Pack.json"), br#"{"id":"Pack","mainClass":"net.minecraft.client.main.Main"}"#).unwrap();
+        drop(control); // Interrupted before instance registration.
+
+        let restored = DownloadControl::load(journal.0.clone(), 0, &data).unwrap();
+        let pending = job(&restored, &task);
+        assert_eq!(pending.status, "interrupted");
+        assert!(!pending.retryable && pending.result_instance_id.is_none());
+        let mut state = LauncherState::test_fixture(journal.0.clone(), data, crate::storage::test_client());
+        state.control = restored;
+        crate::instances::sync_version_instances(&state).unwrap();
+        let scanned = state.snapshot().unwrap().instances.remove(0);
+        assert_eq!(scanned.version_id, "Pack");
+        let result = job(&state.control, &task);
+        assert_eq!(result.status, "completed");
+        assert_eq!(result.result_instance_id, Some(scanned.id));
+        assert_eq!(result.result_game_folder, Some(scanned.game_folder));
+        assert!(!result.retryable);
+        assert_eq!(job(&journal.load(), &task).status, "completed");
     }
 
     #[test]
