@@ -32,6 +32,7 @@ npm run tauri -- build --no-bundle      # executable only
 - `scripts\build.ps1` builds Release and prints each artifact's size and the first 16 hex digits of its SHA-256, with a log in `<target>\build-logs\`. Switches: `-NoBundle` (executable only), `-Clean` (remove `dist\` and old bundles first), `-CloseRunning -CloseRunningPath <exact path>` (close that running build output, waiting up to 15 s before ending it), `-PrepareSigning` (see [Releasing](#releasing)). If PowerShell refuses the unsigned script, run `scripts\build.cmd` with the same arguments; don't change the system execution policy.
 - `scripts\desktop.ps1 -Action dev|build|check|test|sign` wraps the same tasks (`check`/`test` run `cargo check --locked` / `cargo test --locked`).
 - Builds never write to `releases\`; that is part of [Releasing](#releasing).
+- The app icon is drawn in `src-tauri/icons/source/drawings.mjs`: 16 and 20 px are drawn pixel by pixel, 24 to 64 px each have their own drawing on their own pixel grid, and the master covers 128 and 256 px. After changing it, run `node scripts/build-icons.mjs`. It writes the drawings as SVG files next to it and rebuilds `icon.ico` (16 to 256 px, with the 30 and 36 px taskbar sizes), `32x32.png`, `128x128.png` and the installer's `installer.ico` and `uninstaller.ico`.
 
 ## Built-in Client ID and CurseForge key
 

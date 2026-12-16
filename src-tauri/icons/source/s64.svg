@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+  <clipPath id="sil64"><path d="M30.569 0.716 Q32 0 33.431 0.716 L59.748 13.874 Q61 14.5 61 15.9 L61 46 Q61 47.5 59.658 48.171 L33.61 61.195 Q32 62 30.39 61.195 L4.342 48.171 Q3 47.5 3 46 L3 15.9 Q3 14.5 4.252 13.874 Z"/></clipPath>
+  <linearGradient id="gl64" gradientUnits="userSpaceOnUse" x1="3" y1="14.5" x2="-10.2" y2="40.9"><stop offset="0" stop-color="#70bbf9"/><stop offset="0.041" stop-color="#42a6f6"/><stop offset="0.472" stop-color="#2088e0"/><stop offset="1" stop-color="#1576d6"/></linearGradient>
+  <linearGradient id="gr64" gradientUnits="userSpaceOnUse" x1="61" y1="14.5" x2="74.2" y2="40.9"><stop offset="0" stop-color="#5689d1"/><stop offset="0.041" stop-color="#2766b9"/><stop offset="0.52" stop-color="#225dae"/><stop offset="1" stop-color="#1f5aaa"/></linearGradient>
+  <linearGradient id="gt64" gradientUnits="userSpaceOnUse" x1="32" y1="29" x2="32" y2="0"><stop offset="0" stop-color="#f7f3ec"/><stop offset="0.5" stop-color="#efede9"/><stop offset="1" stop-color="#ece9e3"/></linearGradient>
+  <filter id="sc64" x="-20%" y="-40%" width="140%" height="180%"><feGaussianBlur stdDeviation="0.6"/></filter>
+  <linearGradient id="ge64" gradientUnits="userSpaceOnUse" x1="0" y1="29" x2="0" y2="62"><stop offset="0" stop-color="#d7eaff" stop-opacity="0.25"/><stop offset="0.5" stop-color="#d7eaff" stop-opacity="0"/></linearGradient>
+  <radialGradient id="tg64" gradientUnits="userSpaceOnUse" cx="32" cy="15.225" r="29" gradientTransform="translate(0 15.225) scale(1 0.5) translate(0 -15.225)"><stop offset="0" stop-color="#fbf8f2" stop-opacity="0.5"/><stop offset="1" stop-color="#fbf8f2" stop-opacity="0"/></radialGradient>
+  <linearGradient id="bv64" gradientUnits="userSpaceOnUse" x1="3" y1="0" x2="61" y2="0"><stop offset="0" stop-color="#a6bfe2"/><stop offset="0.5" stop-color="#6a94d4"/><stop offset="0.5" stop-color="#6a94d4"/><stop offset="1" stop-color="#a6bfe2"/></linearGradient>
+  <clipPath id="rc64"><path d="M5 14.5 L-9 14.5 L-9 -12 L73 -12 L73 14.5 L59 14.5 L32 29 Z"/></clipPath>
+  <filter id="bb64" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="0.45"/></filter>
+  <filter id="be64" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="0.2"/></filter>
+  </defs>
+  <path d="M32 33.9 L59.658 47.729 Q61 48.4 59.658 49.071 L33.61 62.095 Q32 62.9 30.39 62.095 L4.342 49.071 Q3 48.4 4.342 47.729 Z" fill="#06101c" opacity="0.3" filter="url(#sc64)"/>
+  <g clip-path="url(#sil64)">
+    <path d="M30.569 0.716 Q32 0 33.431 0.716 L59.748 13.874 Q61 14.5 61 15.9 L61 46 Q61 47.5 59.658 48.171 L33.61 61.195 Q32 62 30.39 61.195 L4.342 48.171 Q3 47.5 3 46 L3 15.9 Q3 14.5 4.252 13.874 Z" fill="url(#gr64)"/>
+    <path d="M3 14.5 L32 29 L32 66 L-1 51.5 Z" fill="url(#gl64)"/>
+    <path d="M32 -4 L65 12.5 L32 29 L-1 12.5 Z" fill="url(#gt64)"/>
+    <rect x="31" y="29" width="1" height="33" fill="url(#ge64)"/>
+    <path d="M32 0 L61 14.5 L32 29 L3 14.5 Z" fill="url(#tg64)"/>
+    <g clip-path="url(#rc64)">
+      <path d="M30.569 0.716 Q32 0 33.431 0.716 L59.748 13.874 Q61 14.5 61 15.9 L61 46 Q61 47.5 59.658 48.171 L33.61 61.195 Q32 62 30.39 61.195 L4.342 48.171 Q3 47.5 3 46 L3 15.9 Q3 14.5 4.252 13.874 Z" fill="none" stroke="#d6dce6" stroke-opacity="0.75" stroke-width="4.2" filter="url(#bb64)"/>
+      <path d="M30.569 0.716 Q32 0 33.431 0.716 L59.748 13.874 Q61 14.5 61 15.9 L61 46 Q61 47.5 59.658 48.171 L33.61 61.195 Q32 62 30.39 61.195 L4.342 48.171 Q3 47.5 3 46 L3 15.9 Q3 14.5 4.252 13.874 Z" fill="none" stroke="url(#bv64)" stroke-opacity="0.5" stroke-width="3" filter="url(#bb64)"/>
+      <path d="M30.569 0.716 Q32 0 33.431 0.716 L59.748 13.874 Q61 14.5 61 15.9 L61 46 Q61 47.5 59.658 48.171 L33.61 61.195 Q32 62 30.39 61.195 L4.342 48.171 Q3 47.5 3 46 L3 15.9 Q3 14.5 4.252 13.874 Z" fill="none" stroke="url(#bv64)" stroke-opacity="1" stroke-width="1.8" filter="url(#be64)"/>
+    </g>
+  </g>
+</svg>

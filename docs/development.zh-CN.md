@@ -32,6 +32,7 @@ npm run tauri -- build --no-bundle      # 只生成可执行文件
 - `scripts\build.ps1` 进行 Release 构建，列出每个产物的大小和 SHA-256 的前 16 位，日志写到 `<target>\build-logs\`。开关：`-NoBundle`（只生成可执行文件）、`-Clean`（先删除 `dist\` 和旧安装包）、`-CloseRunning -CloseRunningPath <确切路径>`（关闭正在运行的该构建产物，最多等 15 秒后结束进程）、`-PrepareSigning`（见[发布](#发布)）。PowerShell 拒绝运行未签名脚本时，改用 `scripts\build.cmd` 加同样的参数；不要修改系统的执行策略。
 - `scripts\desktop.ps1 -Action dev|build|check|test|sign` 封装了同样的任务（`check`/`test` 分别运行 `cargo check --locked` / `cargo test --locked`）。
 - 构建从不写入 `releases\`，那是[发布](#发布)的步骤。
+- 程序图标画在 `src-tauri/icons/source/drawings.mjs` 里：16 和 20 像素逐个像素绘制，24 到 64 像素每个尺寸都有自己的画法，对齐各自的像素网格；128 和 256 像素用主图。修改后运行 `node scripts/build-icons.mjs`，它会把各个画法写成同目录下的 SVG 文件，并重新生成 `icon.ico`（16 到 256 像素，包括 30 和 36 像素的任务栏尺寸）、`32x32.png`、`128x128.png`，以及安装程序的 `installer.ico` 和 `uninstaller.ico`。
 
 ## 内置凭据
 

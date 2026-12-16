@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+  <clipPath id="sil36"><path d="M2 9 L3 9 L3 8 L5 8 L5 7 L7 7 L7 6 L9 6 L9 5 L11 5 L11 4 L13 4 L13 3 L15 3 L15 2 L17 2 L17 1 L19 1 L19 2 L21 2 L21 3 L23 3 L23 4 L25 4 L25 5 L27 5 L27 6 L29 6 L29 7 L31 7 L31 8 L33 8 L33 9 L34 9 L34 26 Q34 27 33.106 27.447 L19.073 34.463 Q18 35 16.927 34.463 L2.894 27.447 Q2 27 2 26 Z"/></clipPath>
+  <linearGradient id="gl36" gradientUnits="userSpaceOnUse" x1="2" y1="9" x2="-5.2" y2="23.4"><stop offset="0" stop-color="#6bb8f8"/><stop offset="0.062" stop-color="#42a6f6"/><stop offset="0.484" stop-color="#2088e0"/><stop offset="1" stop-color="#1576d6"/></linearGradient>
+  <linearGradient id="gr36" gradientUnits="userSpaceOnUse" x1="34" y1="9" x2="41.2" y2="23.4"><stop offset="0" stop-color="#5185ce"/><stop offset="0.062" stop-color="#2766b9"/><stop offset="0.531" stop-color="#225dae"/><stop offset="1" stop-color="#1f5aaa"/></linearGradient>
+  <linearGradient id="gt36" gradientUnits="userSpaceOnUse" x1="18" y1="17" x2="18" y2="1"><stop offset="0" stop-color="#f7f3ec"/><stop offset="0.5" stop-color="#efede9"/><stop offset="1" stop-color="#ece9e3"/></linearGradient>
+  <radialGradient id="tg36" gradientUnits="userSpaceOnUse" cx="18" cy="9.4" r="16" gradientTransform="translate(0 9.4) scale(1 0.5) translate(0 -9.4)"><stop offset="0" stop-color="#fbf8f2" stop-opacity="0.4"/><stop offset="1" stop-color="#fbf8f2" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g clip-path="url(#sil36)">
+    <path d="M2 9 L3 9 L3 8 L5 8 L5 7 L7 7 L7 6 L9 6 L9 5 L11 5 L11 4 L13 4 L13 3 L15 3 L15 2 L17 2 L17 1 L19 1 L19 2 L21 2 L21 3 L23 3 L23 4 L25 4 L25 5 L27 5 L27 6 L29 6 L29 7 L31 7 L31 8 L33 8 L33 9 L34 9 L34 26 Q34 27 33.106 27.447 L19.073 34.463 Q18 35 16.927 34.463 L2.894 27.447 Q2 27 2 26 Z" fill="url(#gr36)"/>
+    <path d="M2 9 L18 17 L18 39 L-2 31 Z" fill="url(#gl36)"/>
+    <path d="M18 -3 L38 7 L18 17 L-2 7 Z" fill="url(#gt36)"/>
+    <path d="M18 1 L34 9 L18 17 L2 9 Z" fill="url(#tg36)"/>
+    <path d="M2 9h1v1h-1zM3 8h1v1h-1zM4 8h1v1h-1zM5 7h1v1h-1zM6 7h1v1h-1zM7 6h1v1h-1zM8 6h1v1h-1zM9 5h1v1h-1zM10 5h1v1h-1zM11 4h1v1h-1zM12 4h1v1h-1zM13 3h1v1h-1zM14 3h1v1h-1zM15 2h1v1h-1zM16 2h1v1h-1zM17 1h1v1h-1zM18 1h1v1h-1zM19 2h1v1h-1zM20 2h1v1h-1zM21 3h1v1h-1zM22 3h1v1h-1zM23 4h1v1h-1zM24 4h1v1h-1zM25 5h1v1h-1zM26 5h1v1h-1zM27 6h1v1h-1zM28 6h1v1h-1zM29 7h1v1h-1zM30 7h1v1h-1zM31 8h1v1h-1zM32 8h1v1h-1zM33 9h1v1h-1z" fill="#5a8fd6"/>
+  </g>
+  <path d="M2 8h1v1h-1zM4 7h1v1h-1zM6 6h1v1h-1zM8 5h1v1h-1zM10 4h1v1h-1zM12 3h1v1h-1zM14 2h1v1h-1zM16 1h1v1h-1zM19 1h1v1h-1zM21 2h1v1h-1zM23 3h1v1h-1zM25 4h1v1h-1zM27 5h1v1h-1zM29 6h1v1h-1zM31 7h1v1h-1zM33 8h1v1h-1z" fill="#5a8fd6" fill-opacity="0.4"/>
+</svg>
