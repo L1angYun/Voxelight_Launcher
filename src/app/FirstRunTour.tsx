@@ -10,6 +10,7 @@ import { StatusMark, type StatusMarkState } from "../components/ui/StatusMark";
 import { PlayerAvatar } from "../components/PlayerAvatar";
 import { LoginDialog } from "../features/accounts/LoginDialog";
 import { Notice } from "../components/ui/Notice";
+import { Collapse } from "../components/ui/Collapse";
 import { focusOrder } from "../components/ui/focusOrder";
 import { Segmented } from "../components/ui/Segmented";
 import { Select } from "../components/ui/Select";
@@ -924,13 +925,15 @@ export function FirstRunTour({
         ) : null}
         </div>
 
-        {unsaved ? (
-          <Notice className="vx-tour__unsaved" tone="danger" actions={
-            <Button variant="secondary" size="sm" onClick={() => skip(unsaved.after)}>{t("shell:tour.leaveUnsaved")}</Button>
-          }>
-            {t("shell:tour.unsaved")}{unsaved.reason ? ` ${unsaved.reason}` : ""}
-          </Notice>
-        ) : null}
+        <Collapse open={Boolean(unsaved)} className="vx-tour__unsaved-slot">
+          {unsaved ? (
+            <Notice className="vx-tour__unsaved" tone="danger" actions={
+              <Button variant="secondary" size="sm" onClick={() => skip(unsaved.after)}>{t("shell:tour.leaveUnsaved")}</Button>
+            }>
+              {t("shell:tour.unsaved")}{unsaved.reason ? ` ${unsaved.reason}` : ""}
+            </Notice>
+          ) : null}
+        </Collapse>
         <div className="vx-tour__actions">
           <Button variant="ghost" disabled={step === 0 || finishing} onClick={goBack}>
             {t("shell:tour.back")}

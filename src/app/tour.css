@@ -441,6 +441,7 @@ button.vx-setup-progress__target { cursor: pointer; }
 .vx-oobe__map-body { color: var(--text-secondary); font: var(--type-meta); text-wrap: pretty; }
 
 /* The choices that could not be saved, above the footer that answers for them. */
+.vx-tour__unsaved-slot { flex: none; }
 .vx-tour__unsaved {
   flex: none;
   margin: 0 var(--space-5) var(--space-3);
