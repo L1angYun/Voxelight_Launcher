@@ -365,9 +365,16 @@ impl<'a> Lookups<'a> {
 
 async fn modrinth_lookup(lookups: &Lookups<'_>, endpoint: String) -> Option<Value> {
     let client = lookups.client()?;
+    let origin = crate::resources::modrinth_origin().ok()?;
     let url = format!("{}/{endpoint}", crate::resources::modrinth_api());
+    let deadline = lookups.deadline;
     let request = async move {
+        // Discover, installs and lookups share one cooldown. One that outlasts the
+        // deadline leaves the detail unresolved.
+        let budget = deadline.saturating_duration_since(tokio::time::Instant::now());
+        crate::request_pacing::wait_for_origin(&origin, budget).await.ok()?;
         let mut response = client.get(url).send().await.ok()?;
+        crate::resources::record_modrinth_limit(&origin, &response);
         if !response.status().is_success()
             || response
                 .content_length()
@@ -821,5 +828,75 @@ mod tests {
         assert!(!details.items[1].unresolved);
         assert_eq!(details.items[2].value, address);
         assert!(!details.items[2].unresolved);
+    }
+
+    /// Points this thread's Modrinth requests at `api`; returns its origin.
+    fn use_modrinth(api: &crate::parts::range_server::RangeServer) -> String {
+        crate::resources::TEST_ENDPOINTS.with(|endpoints| {
+            *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+                modrinth_api: format!("http://{}", api.address),
+                curseforge_api: format!("http://{}", api.address),
+                cdn: api.address.parse().unwrap(),
+                prepared_version: None,
+            })
+        });
+        format!("http://{}", api.address)
+    }
+
+    #[test]
+    fn approval_lookups_share_the_modrinth_cooldown() {
+        use crate::parts::range_server::{RangeServer, Scripted};
+        use crate::request_pacing::{cooldown, HttpFailure};
+        let (_root, ctx) = crate::assistant::llm::run_turn_tests::fixture("openai", 9, "fullAccess");
+        let project = || {
+            let body = json!({ "id": "AANobbMI", "slug": "sodium", "title": "Sodium" }).to_string();
+            Scripted::ok(body.as_bytes(), "\"p\"")
+        };
+        let describe = |arguments: Value| {
+            crate::assistant::llm::run_turn_tests::block_on(describe_all(
+                &ctx,
+                vec![("install_modrinth_resource".into(), arguments)],
+            ))
+            .pop()
+            .unwrap()
+        };
+        let pinned = json!({ "instanceId": "inst-1", "projectId": "AANobbMI", "resourceType": "mod", "resourceVersionId": "ver-good" });
+        let latest = json!({ "instanceId": "inst-1", "projectId": "AANobbMI", "resourceType": "mod" });
+
+        // A cooldown that outlasts the lookup deadline: nothing is sent and the card says
+        // the project and version are unconfirmed.
+        let api = RangeServer::repeating(vec![project()]);
+        let origin = use_modrinth(&api);
+        HttpFailure { status: 429, retry_after: Some(LOOKUP_TIMEOUT * 3) }.record(&origin, Duration::ZERO);
+        let (details, unresolved, _) = describe(pinned.clone());
+        assert!(unresolved);
+        for field in ["project", "resourceVersion"] {
+            assert!(details.iter().any(|item| item.field == field && item.unresolved), "{field}");
+        }
+        assert_eq!(api.count(), 0, "no lookup is sent during the cooldown");
+        drop(api);
+
+        // A rate limit answered to a lookup holds later Modrinth requests too.
+        let api = RangeServer::repeating(vec![
+            Scripted::status(429).with_headers(vec![("Retry-After", "10".into())]),
+        ]);
+        let origin = use_modrinth(&api);
+        let (_, unresolved, _) = describe(pinned);
+        assert!(unresolved);
+        assert!(api.count() >= 1);
+        assert!(cooldown(&origin).is_some_and(|failure| failure.status == 429));
+        drop(api);
+
+        // A cooldown that ends before the deadline is waited out, then the lookup resolves.
+        let api = RangeServer::repeating(vec![project()]);
+        let origin = use_modrinth(&api);
+        let wait = Duration::from_millis(400);
+        HttpFailure { status: 503, retry_after: Some(wait) }.record(&origin, Duration::ZERO);
+        let started = Instant::now();
+        let (details, unresolved, _) = describe(latest);
+        assert!(!unresolved, "{details:?}");
+        assert!(started.elapsed() >= wait - Duration::from_millis(50), "sent before the cooldown ended");
+        assert_eq!(api.count(), 1);
+        crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
     }
 }

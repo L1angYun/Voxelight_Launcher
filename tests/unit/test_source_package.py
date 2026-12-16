@@ -32,6 +32,25 @@ SETUP_INPUTS = {
     "setup/src-tauri/src/main.rs",
     "setup/src-tauri/src/lib.rs",
 }
+# The patched LWJGL libraries the Rust build embeds, with their licence texts and
+# pinned hashes, and the sources and scripts they are rebuilt from.
+LWJGL_INPUTS = {
+    *(f"third-party/lwjgl/windows-x64/{version}/lwjgl.dll" for version in ("3.2.1", "3.2.2", "3.3.1", "3.3.2", "3.3.3")),
+    "third-party/lwjgl/hashes.json",
+    "third-party/lwjgl/licenses/LICENSE.md",
+    "third-party/lwjgl/licenses/libffi_license.txt",
+    "third-party/lwjgl/licenses/dyncall_license.txt",
+}
+LWJGL_SOURCES = {
+    "third-party/lwjgl/README.md",
+    "third-party/lwjgl/SHA256SUMS",
+    "third-party/lwjgl/patches/lwjgl-3.3.1-dllmain-thread-detach.patch",
+    "third-party/lwjgl/scripts/build.mjs",
+    "third-party/lwjgl/scripts/inputs.json",
+    "third-party/lwjgl/scripts/harness.mjs",
+    "third-party/lwjgl/harness/lwjgl_detach_race.c",
+    "licenses/lwjgl/LICENSE.md",
+}
 # Build outputs and dependencies that can sit inside the Setup tree.
 SETUP_OUTPUTS = (
     "setup/src-tauri/gen/schemas/desktop-schema.json",
@@ -79,6 +98,12 @@ class SourcePackageTest(unittest.TestCase):
         self.assertTrue(shown)
         self.assertEqual(shown - self.members, set())
 
+    def test_source_zip_contains_the_patched_lwjgl_builds_and_their_sources(self):
+        self.assertEqual((LWJGL_INPUTS | LWJGL_SOURCES) - self.members, set())
+        self.assertEqual((LWJGL_INPUTS | LWJGL_SOURCES) - self.manifest_paths, set())
+        patch = (self.extracted / "third-party/lwjgl/patches/lwjgl-3.3.1-dllmain-thread-detach.patch").read_bytes()
+        self.assertNotIn(b"\r\n", patch, "git apply needs the patch with LF line endings")
+
     def test_source_zip_contains_voxelight_setup_sources(self):
         self.assertEqual(SETUP_INPUTS - self.members, set())
         self.assertEqual(SETUP_INPUTS - self.manifest_paths, set())
@@ -110,7 +135,7 @@ class SourcePackageTest(unittest.TestCase):
                 path.unlink(missing_ok=True)
 
     def test_packager_rejects_extracted_tree_missing_a_build_input(self):
-        inputs = NATIVE_INPUTS | {"src-tauri/build.rs", "src-tauri/tauri.conf.json"} | SETUP_INPUTS
+        inputs = NATIVE_INPUTS | {"src-tauri/build.rs", "src-tauri/tauri.conf.json"} | SETUP_INPUTS | LWJGL_INPUTS
         for relative in sorted(inputs):
             with self.subTest(path=relative):
                 path = self.extracted / relative

@@ -30,6 +30,9 @@ use tokio::{
 
 const EULA_URL: &str = "https://www.minecraft.net/en-us/eula";
 const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+/// The longest console line shown or saved, marker included.
+const LINE_CHARS: usize = 8192;
+const LINE_TRUNCATED: &str = " …[日志行已截断]";
 
 #[path = "server_import.rs"]
 pub(crate) mod import;
@@ -134,6 +137,11 @@ pub struct ManagedServerInfo {
     pub software: Option<String>,
     pub jar: Option<String>,
     pub args_file: Option<String>,
+    /// The port players connect to: the one a running server was started on,
+    /// otherwise the imported arguments file's `--port`, otherwise server-port.
+    pub launch_port: u16,
+    /// The imported arguments file sets the port, so server-port has no effect.
+    pub port_overridden: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,6 +269,9 @@ struct OwnedServer {
 pub struct ServerRegistry {
     processes: Mutex<HashMap<String, Arc<OwnedServer>>>,
     logs: Mutex<HashMap<String, VecDeque<ServerLog>>>,
+    /// The stdout and stderr pumps both write the console file: one rotates
+    /// and appends at a time, or a second rotation replaces the full archive.
+    console_file: Mutex<()>,
     operation: tokio::sync::Mutex<()>,
     exit: Mutex<ExitPhase>,
 }
@@ -295,6 +306,13 @@ impl ServerRegistry {
             exit_code: Mutex::new(None),
         });
         self.processes.lock().unwrap().insert(id.into(), entry);
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn with_locked_stdin<T>(&self, id: &str, work: impl std::future::Future<Output = T>) -> T {
+        let entry = self.process(id).unwrap().unwrap();
+        let _locked = entry.stdin.lock().await;
+        work.await
     }
 
     /// Holds the server operation lock, so no server starts meanwhile.
@@ -374,6 +392,7 @@ impl ServerRegistry {
             }
         }
         if let Ok(path) = safe_join(dir, "launcher-console.jsonl") {
+            let _file = self.console_file.lock().unwrap_or_else(|error| error.into_inner());
             let result = (|| -> Result<(), String> {
                 if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > LOG_LIMIT) {
                     let previous = safe_join(dir, "launcher-console.previous.jsonl")?;
@@ -427,11 +446,11 @@ impl ServerRegistry {
         // Force stop is queued and the child monitor polls every 100 ms.
         let grace = deadline - Duration::from_millis(500).min(budget);
         if tokio::time::timeout_at(grace, async {
-            futures_util::future::join_all(ids.iter().map(|id| self.stop(id, false, &None))).await;
+            futures_util::future::join_all(ids.iter().map(|id| self.stop(id, false, &None, None))).await;
             wait().await;
         }).await.is_err() {
             for id in &ids {
-                let _ = self.stop(id, true, &None).await;
+                let _ = self.stop(id, true, &None, None).await;
             }
             let _ = tokio::time::timeout_at(deadline, wait()).await;
         }
@@ -574,7 +593,7 @@ impl ServerRegistry {
                                 .trim_end_matches('\r')
                                 .to_string();
                             if truncated {
-                                text.push_str(" …[日志行已截断]");
+                                text.push_str(LINE_TRUNCATED);
                             }
                             self.process_line(&entry, &id, &dir, stream, &text, &app);
                             line.clear();
@@ -593,7 +612,11 @@ impl ServerRegistry {
             }
         }
         if !line.is_empty() {
-            self.process_line(&entry, &id, &dir, stream, &String::from_utf8_lossy(&line), &app);
+            let mut text = String::from_utf8_lossy(&line).into_owned();
+            if truncated {
+                text.push_str(LINE_TRUNCATED);
+            }
+            self.process_line(&entry, &id, &dir, stream, &text, &app);
         }
     }
     fn process_line(
@@ -672,14 +695,25 @@ impl ServerRegistry {
         self.log(&id, &dir, "launcher", &message, &app);
         self.emit_state(&id, &app);
     }
-    async fn write_command(&self, id: &str, command: &str) -> Result<(), String> {
+    async fn write_command(&self, id: &str, command: &str, deadline: Option<std::time::Instant>) -> Result<(), String> {
         let command = validate_console_command(command)?;
         let entry = self
             .process(id)?
             .filter(|entry| entry.alive.load(Ordering::SeqCst))
             .ok_or("此服务端未由当前启动器运行，无法发送命令")?;
         tokio::time::timeout(Duration::from_secs(5), async {
-            let mut stdin = entry.stdin.lock().await;
+            // Bound only the wait for stdin. A write in progress keeps the console timeout.
+            let mut stdin = match deadline {
+                Some(end) => {
+                    let guard = tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
+                        .map_err(|_| crate::assistant::llm::TURN_EXPIRED)?;
+                    if std::time::Instant::now() >= end {
+                        return Err(crate::assistant::llm::TURN_EXPIRED.into());
+                    }
+                    guard
+                }
+                None => entry.stdin.lock().await,
+            };
             let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
             stdin
                 .write_all(format!("{command}\n").as_bytes())
@@ -693,7 +727,9 @@ impl ServerRegistry {
         .await
         .map_err(|_| CONSOLE_TIMEOUT)?
     }
-    async fn stop(&self, id: &str, force: bool, app: &Option<AppHandle>) -> Result<(), String> {
+    async fn stop(
+        &self, id: &str, force: bool, app: &Option<AppHandle>, deadline: Option<std::time::Instant>,
+    ) -> Result<(), String> {
         let entry = self
             .process(id)?
             .filter(|entry| entry.alive.load(Ordering::SeqCst))
@@ -704,7 +740,7 @@ impl ServerRegistry {
                 .try_send(())
                 .map_err(|_| "强制停止请求正在处理中")?;
         } else {
-            self.write_command(id, "stop").await?;
+            self.write_command(id, "stop", deadline).await?;
         }
         if let Ok(mut status) = entry.status.lock() {
             *status = "stopping".into();
@@ -910,9 +946,16 @@ fn java_unescape(value: &str) -> Result<String, String> {
     }
     String::from_utf16(&output).map_err(|_| "Java 属性 Unicode 无效".into())
 }
+/// What a vanilla dedicated server runs with for a key server.properties
+/// leaves out. Only the difficulty differs from a new server's settings.
+fn vanilla_property_defaults() -> ServerSettings {
+    ServerSettings { difficulty: "easy".into(), ..ServerSettings::default() }
+}
 fn settings_from_properties(text: &str, base: &ServerSettings) -> Result<ServerSettings, String> {
     let map: BTreeMap<_, _> = text.lines().filter_map(property_pair).collect();
-    let mut result = base.clone();
+    // A key the file leaves out runs with the vanilla server default, never
+    // with an older saved value; only the heap size is the launcher's own setting.
+    let mut result = ServerSettings { max_memory_mb: base.max_memory_mb, ..vanilla_property_defaults() };
     macro_rules! number {
         ($key:literal,$field:ident) => {
             if let Some(value) = map.get($key) {
@@ -1120,10 +1163,12 @@ fn server_info(
     };
     let process = registry.process(&definition.id)?;
     let mut previous_pid = None;
+    let mut previous_port = None;
     if process.is_none() {
         match live_record(state, &definition.id, false) {
             Ok(Some(record)) => {
                 previous_pid = Some(record.pid);
+                previous_port = Some(record.port);
                 error = Some(format!("{SERVER_STILL_RUNNING}{}", record.pid));
             }
             Ok(None) => {}
@@ -1155,6 +1200,17 @@ fn server_info(
                 "stopped".into()
             }
         });
+    // Read only: a launch, not this, reports an unusable arguments file.
+    let args_port = match (definition.source, definition.args_file.as_deref()) {
+        (ServerSource::Imported, Some(rel)) => import::load_and_validate_args_file(&dir, rel).ok().and_then(|(_, port)| port),
+        _ => None,
+    };
+    let running_port = process
+        .as_ref()
+        .filter(|entry| entry.alive.load(Ordering::SeqCst))
+        .map(|entry| entry.binding.port())
+        .or(previous_port);
+    let launch_port = running_port.or(args_port).unwrap_or(settings.port);
     Ok(ManagedServerInfo {
         id: definition.id.clone(),
         name: definition.name,
@@ -1179,6 +1235,8 @@ fn server_info(
         software: definition.software,
         jar: definition.jar,
         args_file: definition.args_file,
+        launch_port,
+        port_overridden: args_port.is_some(),
     })
 }
 async fn install_jar(
@@ -1377,13 +1435,40 @@ pub async fn set_managed_server_eula(
     let mut definition = load_definition(&dir)?;
     definition.eula_accepted = accepted;
     definition.eula_accepted_at = accepted.then(|| chrono::Utc::now().to_rfc3339());
-    atomic_write(
-        &dir,
-        "eula.txt",
-        format!("# Minecraft EULA: {EULA_URL}\neula={accepted}\n").as_bytes(),
-    )?;
-    save_definition(&dir, &definition)?;
+    save_eula(&dir, &definition)?;
     server_info(&state, &registry, definition)
+}
+/// Saves both EULA records, or neither: a failed server.json puts the
+/// previous eula.txt (or its absence) back, as `save_settings` does.
+fn save_eula(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
+    let previous = match fs::File::open(safe_join(dir, "eula.txt")?) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take(MAX_PROPERTIES_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "无法读取服务端配置")?;
+            if bytes.len() as u64 > MAX_PROPERTIES_BYTES {
+                return Err("服务端配置过大".into());
+            }
+            Some(bytes)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err("无法读取服务端配置".into()),
+    };
+    let text = format!("# Minecraft EULA: {EULA_URL}\neula={}\n", definition.eula_accepted);
+    let eula = StagedFile::prepare(dir, "eula.txt", text.as_bytes())?;
+    let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
+    let config = StagedFile::prepare(dir, "server.json", &json)?;
+    let rollback = previous.map(|bytes| StagedFile::prepare(dir, "eula.txt", &bytes)).transpose()?;
+    eula.publish()?;
+    if let Err(error) = config.publish() {
+        // If eula.txt cannot be put back either, the records disagree and
+        // require_eula still refuses to start the server.
+        let _ = match rollback {
+            Some(old) => old.publish(),
+            None => fs::remove_file(&eula.target).map_err(|_| String::new()),
+        };
+        return Err(error);
+    }
+    Ok(())
 }
 async fn start_managed_server_inner(
     app: AppHandle,
@@ -1520,10 +1605,11 @@ pub(crate) async fn stop_managed_server_for_state(
     registry: &ServerRegistry,
     server_id: &str,
     force: bool,
+    deadline: Option<std::time::Instant>,
 ) -> Result<(), String> {
     // A blocked console must never prevent an owned server's force stop.
     if registry.running(server_id) {
-        return registry.stop(server_id, force, &app).await;
+        return registry.stop(server_id, force, &app, deadline).await;
     }
     let _guard = registry.operation.try_lock().map_err(|_| "已有服务端操作正在进行")?;
     if registry.running(server_id) {
@@ -1632,7 +1718,7 @@ pub async fn stop_managed_server(
     server_id: String,
     force: bool,
 ) -> AppResult<()> {
-    stop_managed_server_for_state(Some(app), &state, &registry, &server_id, force).await.map_err(expected)
+    stop_managed_server_for_state(Some(app), &state, &registry, &server_id, force, None).await.map_err(expected)
 }
 #[tauri::command]
 pub async fn send_managed_server_command(
@@ -1644,7 +1730,7 @@ pub async fn send_managed_server_command(
 ) -> Result<(), String> {
     let dir = server_directory(&state, &server_id)?;
     let command = validate_console_command(&command)?;
-    registry.write_command(&server_id, &command).await?;
+    registry.write_command(&server_id, &command, None).await?;
     registry.log(
         &server_id,
         &dir,
@@ -1683,10 +1769,14 @@ fn redact_console(text: &str) -> String {
         Some(prefix) => format!("{}[已隐藏]", prefix.as_str()),
         None => crate::processes::redact(text),
     };
-    safe.chars()
-        .filter(|c| !c.is_control() || *c == '\t')
-        .take(8192)
-        .collect()
+    let mut chars = safe.chars().filter(|c| !c.is_control() || *c == '\t');
+    let mut kept: String = chars.by_ref().take(LINE_CHARS).collect();
+    if chars.next().is_some() {
+        // Keep room for the marker, so a cut line still says it was cut.
+        kept = kept.chars().take(LINE_CHARS - LINE_TRUNCATED.chars().count()).collect();
+        kept.push_str(LINE_TRUNCATED);
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -1972,6 +2062,123 @@ mod tests {
     }
 
     #[test]
+    fn failed_eula_save_restores_the_previous_eula_file_or_its_absence() {
+        let dir = fixture_directory();
+        let mut value = definition();
+        value.id = dir.file_name().unwrap().to_str().unwrap().into();
+        value.eula_accepted = true;
+        let json = dir.join("server.json");
+        fs::create_dir(&json).unwrap();
+        let path = dir.join("eula.txt");
+        for text in [None, Some("# kept\r\neula=false\r\n")] {
+            if let Some(text) = text {
+                fs::write(&path, text).unwrap();
+            }
+            assert!(save_eula(&dir, &value).is_err());
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), text);
+            assert!(!eula_file_accepted(&dir));
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1 + usize::from(text.is_some()));
+        }
+        fs::remove_dir(json).unwrap();
+        save_eula(&dir, &value).unwrap();
+        assert!(eula_file_accepted(&dir));
+        assert!(load_definition(&dir).unwrap().eula_accepted);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn missing_properties_use_server_defaults_and_keep_the_launcher_heap() {
+        let saved = ServerSettings {
+            port: 25580,
+            max_players: 8,
+            motd: "Saved earlier".into(),
+            max_memory_mb: 4096,
+            ..ServerSettings::default()
+        };
+        // The user removed server-port to go back to the standard port.
+        let settings = settings_from_properties("max-players=12\n", &saved).unwrap();
+        assert_eq!(settings.port, 25565);
+        assert_eq!(settings.motd, ServerSettings::default().motd);
+        assert_eq!(settings.max_players, 12);
+        assert_eq!(settings.max_memory_mb, 4096, "the heap size is not a server property");
+        assert_eq!(server_binding(&settings, settings.port).port(), 25565);
+    }
+
+    #[test]
+    fn missing_difficulty_reads_as_the_vanilla_easy_default() {
+        let saved = ServerSettings { difficulty: "easy".into(), ..ServerSettings::default() };
+        // The user deleted the difficulty line; the server runs on easy.
+        let settings = settings_from_properties("max-players=12\n", &saved).unwrap();
+        assert_eq!(settings.difficulty, "easy");
+        // A later save of another setting writes every managed key, so it must
+        // not turn the missing line into a different difficulty.
+        let rewritten = update_properties("max-players=12\n", &settings);
+        assert!(rewritten.lines().any(|line| line == "difficulty=easy"), "{rewritten}");
+        let hard = ServerSettings { difficulty: "hard".into(), ..ServerSettings::default() };
+        assert_eq!(settings_from_properties("", &hard).unwrap().difficulty, "easy");
+    }
+
+    #[test]
+    fn imported_args_port_is_the_launch_port_for_connections() {
+        let root = fixture_directory();
+        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let registry = ServerRegistry::default();
+        let mut value = definition();
+        let rel = "libraries/net/neoforged/neoforge/21.1.77/win_args.txt";
+        value.source = ServerSource::Imported;
+        value.args_file = Some(rel.into());
+        let dir = server_directory(&state, &value.id).unwrap();
+        fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+        save_definition(&dir, &value).unwrap();
+        atomic_write(&dir, "server.properties", b"server-port=25565\n").unwrap();
+        let shown = |registry: &ServerRegistry| {
+            let info = server_info(&state, registry, value.clone()).unwrap();
+            assert_eq!(info.settings.port, 25565, "the property stays as written");
+            let json = serde_json::to_value(&info).unwrap();
+            (json["launchPort"].as_u64(), json["portOverridden"].as_bool())
+        };
+        fs::write(dir.join(rel), "cpw.mods.bootstraplauncher.BootstrapLauncher\n--port 25574\n").unwrap();
+        assert_eq!(shown(&registry), (Some(25574), Some(true)));
+        fs::write(dir.join(rel), "cpw.mods.bootstraplauncher.BootstrapLauncher\n").unwrap();
+        assert_eq!(shown(&registry), (Some(25565), Some(false)));
+        // A running server reports the port it was started with.
+        registry.fixture_alive(&value.id);
+        {
+            let mut processes = registry.processes.lock().unwrap();
+            let entry = Arc::get_mut(processes.get_mut(&value.id).unwrap()).unwrap();
+            entry.binding = SocketAddr::from(([0, 0, 0, 0], 25580));
+        }
+        assert_eq!(shown(&registry).0, Some(25580));
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_console_rotation_keeps_the_full_previous_log() {
+        let dir = fixture_directory();
+        let registry = Arc::new(ServerRegistry::default());
+        let current = dir.join("launcher-console.jsonl");
+        let previous = dir.join("launcher-console.previous.jsonl");
+        for round in 0..300 {
+            fs::File::create(&current).unwrap().set_len(LOG_LIMIT + 1).unwrap();
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let writers = ["stdout", "stderr"].map(|stream| {
+                let (registry, barrier, dir) = (registry.clone(), barrier.clone(), dir.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    registry.log("fixture", &dir, stream, "fixture line", &None);
+                })
+            });
+            for writer in writers {
+                writer.join().unwrap();
+            }
+            assert!(fs::metadata(&previous).unwrap().len() > LOG_LIMIT, "round {round} lost the archive");
+            assert_eq!(fs::read_to_string(&current).unwrap().lines().count(), 2, "round {round}");
+        }
+        cleanup(&dir);
+    }
+
+    #[test]
     fn properties_bound_growing_reads_and_reject_non_files() {
         let mut growing = std::io::repeat(b'a').take(2 * MAX_PROPERTIES_BYTES);
         assert_eq!(read_property_text(&mut growing).unwrap_err(), "server.properties 过大");
@@ -2088,8 +2295,8 @@ mod tests {
                 let owner = turn.clone();
                 let permission = allowed.clone();
                 let check: AdmissionCheck = Arc::new(move || permission.load(Ordering::Acquire));
-                let track = move |control: &DownloadControl, id: &str| owner.track(control, id);
-                RESERVATION_OWNER.scope((check, Box::new(track)), async {
+                let track = move |control: &DownloadControl, id: &str| owner.track(control, id, None);
+                RESERVATION_OWNER.scope((check, None, Box::new(track)), async {
                     let task = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
                     assert!(control.checkpoint().await.is_ok());
                     if cancel {
@@ -2122,8 +2329,8 @@ mod tests {
             let allowed = Arc::new(AtomicBool::new(true));
             let permission = allowed.clone();
             let check: AdmissionCheck = Arc::new(move || permission.load(Ordering::Acquire));
-            let track = move |control: &DownloadControl, id: &str| turn.track(control, id);
-            RESERVATION_OWNER.scope((check, Box::new(track)), async {
+            let track = move |control: &DownloadControl, id: &str| turn.track(control, id, None);
+            RESERVATION_OWNER.scope((check, None, Box::new(track)), async {
                 let task = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
                 let dir = fixture_directory();
                 let registry = Arc::new(ServerRegistry::default());
@@ -2184,11 +2391,11 @@ mod tests {
         run(async {
             let registry = ServerRegistry::default();
             assert!(registry
-                .stop("arbitrary-process", true, &None)
+                .stop("arbitrary-process", true, &None, None)
                 .await
                 .is_err());
             assert!(registry
-                .write_command("arbitrary-process", "stop")
+                .write_command("arbitrary-process", "stop", None)
                 .await
                 .is_err());
         });
@@ -2258,7 +2465,7 @@ mod tests {
         let binding = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
         let info = server_info(&state, &registry, definition.clone()).unwrap();
         let in_use = registry.binding_in_use(&state, binding).unwrap();
-        let result = stop_managed_server_for_state(None, &state, &registry, id, force).await;
+        let result = stop_managed_server_for_state(None, &state, &registry, id, force, None).await;
         let stopped = child.try_wait().unwrap().is_some();
         let worker_stopped = process::wait_held(&worker, Duration::from_millis(250));
         if !stopped {
@@ -2431,6 +2638,30 @@ mod tests {
     }
 
     #[test]
+    fn long_console_lines_keep_their_truncation_marker() {
+        run(async {
+            let dir = fixture_directory();
+            let registry = ServerRegistry::default();
+            let id = "fixture";
+            registry.fixture_alive(id);
+            let entry = registry.process(id).unwrap().unwrap();
+            let long = "a".repeat(20 * 1024);
+            // With a newline, and as a final line the server never ended.
+            for input in [format!("{long}\n"), long.clone()] {
+                registry.pump(input.as_bytes(), entry.clone(), id.into(), dir.clone(), "stdout", None).await;
+                let message = registry.logs.lock().unwrap()[id].back().unwrap().message.clone();
+                assert!(message.ends_with("…[日志行已截断]"), "{} chars, no marker", message.chars().count());
+                assert!(message.chars().count() <= 8192);
+                assert_eq!(redact_console(&message), message);
+            }
+            let short = format!("{}\n", "b".repeat(100));
+            registry.pump(short.as_bytes(), entry, id.into(), dir.clone(), "stdout", None).await;
+            assert_eq!(registry.logs.lock().unwrap()[id].back().unwrap().message, "b".repeat(100));
+            cleanup(&dir);
+        });
+    }
+
+    #[test]
     fn blocked_console_times_out_and_force_stop_bypasses_stdin() {
         run(async {
             let registry = ServerRegistry::default();
@@ -2441,9 +2672,9 @@ mod tests {
             Arc::get_mut(&mut entry).unwrap().kill = kill;
             registry.processes.lock().unwrap().insert(id.into(), entry.clone());
             let _locked = entry.stdin.lock().await;
-            let result = tokio::time::timeout(Duration::from_secs(7), registry.stop(id, false, &None)).await;
+            let result = tokio::time::timeout(Duration::from_secs(7), registry.stop(id, false, &None, None)).await;
             assert!(result.unwrap().unwrap_err().contains("超时"));
-            tokio::time::timeout(Duration::from_secs(1), registry.stop(id, true, &None)).await.unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(1), registry.stop(id, true, &None, None)).await.unwrap().unwrap();
             assert_eq!(requests.try_recv(), Ok(()));
         });
     }
@@ -2472,7 +2703,7 @@ mod tests {
                     == "running"
             })
             .await;
-            registry.write_command(&id, "list").await.unwrap();
+            registry.write_command(&id, "list", None).await.unwrap();
             wait_for(|| {
                 registry.logs.lock().unwrap().get(&id).is_some_and(|logs| {
                     logs.iter()
@@ -2480,7 +2711,7 @@ mod tests {
                 })
             })
             .await;
-            registry.stop(&id, false, &None).await.unwrap();
+            registry.stop(&id, false, &None, None).await.unwrap();
             wait_for(|| {
                 !registry.running(&id)
                     && registry.logs.lock().unwrap().get(&id).is_some_and(|logs| {
@@ -2531,7 +2762,7 @@ mod tests {
                 })
             })
             .await;
-            registry.stop(&id, true, &None).await.unwrap();
+            registry.stop(&id, true, &None, None).await.unwrap();
             wait_for(|| {
                 !registry.running(&id)
                     && registry.logs.lock().unwrap().get(&id).is_some_and(|logs| {
@@ -2541,7 +2772,7 @@ mod tests {
             })
             .await;
             assert!(!dir.join("eula.txt").exists());
-            assert!(registry.stop("not-owned", true, &None).await.is_err());
+            assert!(registry.stop("not-owned", true, &None, None).await.is_err());
             cleanup(&dir);
         });
     }

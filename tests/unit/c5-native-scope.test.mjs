@@ -15,6 +15,10 @@ test('H03 provides scoped known HTTPS URLs and no raw OS path opener to the rend
    assert.ok(open.allow.some(({url})=>url==='https://microsoft.com/devicelogin'));
    assert.ok(open.allow.some(({url})=>url==='https://github.com/L1angYun/Voxelight_Launcher'));
    assert.ok(open.allow.some(({url})=>url==='https://www.minecraft.net/store/minecraft-java-bedrock-edition-pc'));
+   // The patched lwjgl.dll explanation links its source; get_patched_lwjgl_info builds this URL.
+   const repository=/^repository = "([^"]+)"/m.exec(read('src-tauri/Cargo.toml'))[1];
+   assert.match(read('src-tauri/src/patched_lwjgl.rs'), /env!\("CARGO_PKG_REPOSITORY"\), "\/tree\/main\/third-party\/lwjgl"/);
+   assert.ok(open.allow.some(({url})=>url===`${repository}/tree/main/third-party/lwjgl`));
    assert.ok(open.allow.every(({url})=>url.startsWith('https://') && !url.startsWith('https://*')));
    assert.ok(!grants.includes('opener:allow-open-path'));
    assert.match(read('src/features/library/InstanceOverview.tsx'), /command\("open_folder",\s*\{\s*kind:\s*"instance",\s*instanceId: instance\.id/);

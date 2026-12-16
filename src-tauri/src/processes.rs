@@ -2,7 +2,7 @@ use crate::path_grants::{PathGrants, PathUse};
 use crate::{
     errors::{expected, AppResult},
     game_process::{StopHandle, StopResult, StopStatus},
-    models::{Config, LogEvent},
+    models::{Config, Instance, LogEvent},
     storage::{safe_join, LauncherState},
 };
 use serde::Serialize;
@@ -12,9 +12,38 @@ use std::{
     io::{Read, Seek},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, RwLock},
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, State};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct PatchedLwjgl {
+    pub version: String,
+    pub sha256: String,
+}
+
+impl PatchedLwjgl {
+    pub(crate) fn disclosure(&self) -> String {
+        format!(
+            "Using Voxelight patched lwjgl.dll (LWJGL {}, SHA-256 {}). Source: {}",
+            self.version, self.sha256, crate::patched_lwjgl::source_url(),
+        )
+    }
+
+    // The saved hash belongs to that launch, even after an update changes the
+    // bundle. Ignore malformed metadata without discarding a whole game record.
+    pub(crate) fn deserialize_optional<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error> {
+        let value = serde::Deserialize::deserialize(deserializer)?;
+        Ok(serde_json::from_value::<Self>(value).ok().filter(|build| {
+            build.version.split('.').count() == 3
+                && build.version.split('.').all(|s| !s.is_empty() && s.len() <= 3 && s.bytes().all(|c| c.is_ascii_digit()))
+                && build.sha256.len() == 64
+                && build.sha256.bytes().all(|c| c.is_ascii_hexdigit())
+        }))
+    }
+}
 
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -25,6 +54,8 @@ pub struct RunningGame {
     pub instance_id: Option<String>,
     pub game_directory: String,
     pub started_at: String,
+    #[serde(default, deserialize_with = "PatchedLwjgl::deserialize_optional", skip_serializing_if = "Option::is_none")]
+    pub patched_lwjgl: Option<PatchedLwjgl>,
     /// The configured root whose libraries/ and versions/ the game reads.
     /// Internal only: installs into that root must wait for the game to exit.
     #[serde(skip)]
@@ -39,6 +70,14 @@ struct TrackedGame {
 pub struct GameRegistry {
     publish: Mutex<()>,
     games: Mutex<HashMap<String, TrackedGame>>,
+    /// A watcher still owns its record after publishing the exit, until the
+    /// final play time is credited and the record is removed or left for retry.
+    #[cfg(windows)]
+    watched_records: Mutex<std::collections::HashSet<String>>,
+    /// A record from an earlier session is not settled yet (a scanner held it,
+    /// or its process could not be checked). Its game may still be running in
+    /// any folder, so every running-game check refuses until a retry settles it.
+    unsettled: std::sync::atomic::AtomicBool,
 }
 
 pub(crate) fn restrict_java_environment(command: &mut tokio::process::Command) {
@@ -147,7 +186,15 @@ impl GameRegistry {
             .ok_or_else(|| "只能结束由本启动器启动、且仍在运行的游戏进程".into())
     }
 
+    fn require_settled(&self) -> Result<(), String> {
+        if self.unsettled.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(crate::errors::GAME_RECOVERY_PENDING.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn snapshot(&self) -> Result<Vec<RunningGame>, String> {
+        self.require_settled()?;
         self.games
             .lock()
             .map(|games| games.values().map(|game| game.info.clone()).collect())
@@ -169,7 +216,7 @@ impl GameRegistry {
                 // Store the spelling as given, like register(): the comparator
                 // must resolve aliases itself rather than rely on this fixture.
                 game_directory: directory.display().to_string(), started_at: String::new(),
-                library_root: String::new() },
+                patched_lwjgl: None, library_root: String::new() },
         });
     }
 
@@ -228,6 +275,7 @@ impl GameRegistry {
         instance_id: &str,
         running_error: &str,
     ) -> Result<(), String> {
+        self.require_settled()?;
         let games = self
             .games
             .lock()
@@ -268,6 +316,7 @@ impl RunningGame {
             instance_id,
             game_directory: directory.to_string_lossy().into_owned(),
             started_at: chrono::Utc::now().to_rfc3339(),
+            patched_lwjgl: None,
             library_root: library_root.to_string_lossy().into_owned(),
         }
     }
@@ -323,8 +372,44 @@ fn write_game_record(target: &Path, record: &GameRecord) -> io::Result<()> {
     Ok(())
 }
 
+fn save_launch_history(state: &LauncherState, game: &RunningGame) -> Result<(), String> {
+    let directory = crate::storage::display_profile_path(Path::new(&game.game_directory));
+    let started = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().map_err(|e| e.to_string())?;
+    state.update(|data| {
+        let id = game.instance_id.as_deref();
+        // The launch path may resolve a junction in the configured directory.
+        let configured = data.instances.iter().find(|row| Some(row.id.as_str()) == id)
+            .map(|row| row.game_directory.as_str());
+        // Keep just one cutoff per previous session. On upgrade, capture any
+        // earlier cutoff still visible before replacing the caller's lastPlayed.
+        let mut ends = std::collections::BTreeMap::new();
+        for row in &data.instances {
+            if Some(row.id.as_str()) == id || row.last_played.is_none() {
+                continue;
+            }
+            if let Some(end) = data.shared_session_ends.get(&row.id) {
+                ends.insert(row.id.clone(), *end);
+            } else if crate::models::same_game_folder_path(&row.game_directory, &directory)
+                || configured.is_some_and(|path| crate::models::same_game_folder_path(&row.game_directory, path))
+            {
+                let end = next_shared_launch(data, Some(row))
+                    .map(chrono::DateTime::<chrono::Utc>::from)
+                    .map_or(started, |time| time.min(started));
+                ends.insert(row.id.clone(), end);
+            }
+        }
+        data.shared_session_ends = ends;
+        if let Some(instance) = data.instances.iter_mut().find(|i| Some(i.id.as_str()) == id) {
+            instance.last_played = Some(game.started_at.clone());
+            instance.last_patched_lwjgl.clone_from(&game.patched_lwjgl);
+        }
+        Ok(())
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_game(
+    app: Option<&AppHandle>,
     state: &LauncherState,
     game_id: &str,
     child: tokio::process::Child,
@@ -333,13 +418,21 @@ pub(crate) async fn record_game(
     instance: Option<&crate::models::Instance>,
     directory: &Path,
     library_root: &Path,
+    patched_lwjgl: Option<PatchedLwjgl>,
 ) -> Result<(RunningGame, tokio::process::Child), String> {
-    let game = RunningGame::new(game_id, pid, version, instance.map(|i| i.id.clone()), directory, library_root);
+    let mut game = RunningGame::new(game_id, pid, version, instance.map(|i| i.id.clone()), directory, library_root);
+    game.patched_lwjgl = patched_lwjgl;
+    if let Some(build) = &game.patched_lwjgl {
+        crate::minecraft::log_optional(app, state, "info", build.disclosure());
+    }
     #[cfg(windows)]
     if let Err(error) = save_game(&state.data_dir, &game, &child, instance.map_or(version, |i| i.name.as_str())) {
         // The launch operation still owns the directory until this process is gone.
         crate::game_process::GameProcess::abort_launch(child).await;
         return Err(format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX));
+    }
+    if let Err(error) = save_launch_history(state, &game) {
+        crate::minecraft::log_optional(app, state, "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
     }
     Ok((game, child))
 }
@@ -407,24 +500,58 @@ pub(crate) fn checkpoint_games(state: &LauncherState) {
     }
 }
 
+/// Restores the games of an earlier session from their records. Returns
+/// whether every record was settled: a record that could not be read, or
+/// whose process could not be checked, may belong to a live game.
 #[cfg(windows)]
 fn recover_records(
     state: &LauncherState,
     publish: impl Fn(Vec<RunningGame>),
     mut watch: impl FnMut(String, u32, crate::game_process::GameProcess),
-) {
-    let Ok(root) = safe_join(&state.data_dir, "running-games") else { return };
-    let Ok(entries) = std::fs::read_dir(root) else { return };
+) -> bool {
+    let settled = recover_each_record(state, publish, &mut watch);
+    state.games.unsettled.store(!settled, std::sync::atomic::Ordering::Release);
+    settled
+}
+
+#[cfg(windows)]
+fn recover_each_record(
+    state: &LauncherState,
+    publish: impl Fn(Vec<RunningGame>),
+    watch: &mut impl FnMut(String, u32, crate::game_process::GameProcess),
+) -> bool {
+    let Ok(root) = safe_join(&state.data_dir, "running-games") else { return false };
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        Err(error) => {
+            eprintln!("[voxelight/game] cannot list game records: {error}");
+            return false;
+        }
+    };
+    let mut settled = true;
     let mut seen = std::collections::HashSet::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            settled = false;
+            continue;
+        };
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
+        }
+        // Check ownership before reading. A watcher could otherwise delete
+        // the record and finish between the read and the ownership check.
+        if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
+            if state.games.watched_records.lock().unwrap_or_else(|e| e.into_inner()).contains(id) {
+                continue;
+            }
         }
         let record = match read_game_record(&path) {
             Ok(record) => record,
             Err(error) => {
                 eprintln!("[voxelight/game] cannot read game record: {error}");
+                settled = false;
                 continue;
             }
         };
@@ -450,6 +577,7 @@ fn recover_records(
                 }
                 Err(error) => {
                     eprintln!("[voxelight/game] cannot verify game process: {error}");
+                    settled = false;
                     continue;
                 }
                 _ => {}
@@ -457,18 +585,41 @@ fn recover_records(
         }
         let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
     }
+    settled
 }
 
 #[cfg(windows)]
-pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
+fn recover_games_once(app: &AppHandle, state: &Arc<LauncherState>) -> bool {
     recover_records(state, |games| {
         let _ = app.emit("launcher://games", games);
     }, |id, pid, process| {
         let (app, state) = (app.clone(), state.clone());
         tauri::async_runtime::spawn(async move {
-            finish_game(&app, &state, &id, pid, process.wait().await, None);
+            finish_game(&app, &state, &id, pid, process.wait().await, None, None);
         });
-    });
+    })
+}
+
+#[cfg(windows)]
+pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
+    state.games.unsettled.store(true, std::sync::atomic::Ordering::Release);
+    if !recover_games_once(app, state) {
+        // Retry until every record is settled; the running-game checks refuse meanwhile.
+        let (app, state) = (app.clone(), Arc::downgrade(state));
+        tauri::async_runtime::spawn(async move {
+            let mut delay = std::time::Duration::from_secs(1);
+            loop {
+                tokio::time::sleep(delay).await;
+                let Some(state) = state.upgrade() else { break };
+                let app = app.clone();
+                let settled = tauri::async_runtime::spawn_blocking(move || recover_games_once(&app, &state));
+                if settled.await.unwrap_or(false) {
+                    break;
+                }
+                delay = (delay * 2).min(std::time::Duration::from_secs(10));
+            }
+        });
+    }
     let state = Arc::downgrade(state);
     tauri::async_runtime::spawn(async move {
         loop {
@@ -514,6 +665,8 @@ impl GameRegistry {
             .unwrap_or_default()
             .max(std::time::Duration::from_secs(checkpoint));
         let clock = now.checked_sub(elapsed).unwrap_or(now);
+        #[cfg(windows)]
+        self.watched_records.lock().unwrap_or_else(|e| e.into_inner()).insert(info.game_id.clone());
         self.change(|games| {
             games.insert(info.game_id.clone(), TrackedGame { info, clock, owner });
         }, publish);
@@ -657,12 +810,17 @@ fn unregister(
         Some((game.info, seconds))
     }, publish);
     let Some((game, seconds)) = removed else { return Ok(false) };
-    credit_playtime(state, &game, seconds)?;
+    let credited = credit_playtime(state, &game, seconds);
     #[cfg(windows)]
-    if let Ok(path) = record_path(&state.data_dir, game_id) {
-        let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
+    {
+        if credited.is_ok() {
+            if let Ok(path) = record_path(&state.data_dir, game_id) {
+                let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
+            }
+        }
+        state.games.watched_records.lock().unwrap_or_else(|e| e.into_inner()).remove(game_id);
     }
-    Ok(true)
+    credited.map(|()| true)
 }
 
 pub(crate) fn finish_game(
@@ -672,6 +830,7 @@ pub(crate) fn finish_game(
     pid: u32,
     exit: crate::game_process::GameExit,
     hint: Option<&str>,
+    notice: Option<serde_json::Value>,
 ) {
     match unregister(state, game_id, |games| {
         let _ = app.emit("launcher://games", games);
@@ -695,7 +854,11 @@ pub(crate) fn finish_game(
         if exit.success() { "info" } else { "error" },
         format!("Minecraft PID {pid} 已退出，退出码 {code:?}"),
     );
-    let _ = app.emit("launcher://game-exit", exit.event_payload(game_id, pid, hint));
+    let mut payload = exit.event_payload(game_id, pid, hint);
+    if let Some(notice) = notice {
+        payload["notice"] = notice;
+    }
+    let _ = app.emit("launcher://game-exit", payload);
 }
 
 #[tauri::command]
@@ -855,6 +1018,8 @@ pub struct Diagnosis {
     kind: DiagnosisKind,
     pub log_path: Option<String>,
     pub excerpt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patched_lwjgl: Option<PatchedLwjgl>,
 }
 
 fn classify(text: &str) -> DiagnosisKind {
@@ -1061,13 +1226,61 @@ pub fn redact(text: &str) -> String {
         }
     }).into_owned()
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewedDiagnosis {
+    #[serde(flatten)]
+    diagnosis: Diagnosis,
+    review_hash: String,
+}
+
+fn reviewed_diagnosis(
+    state: &LauncherState,
+    version_id: &str,
+    instance_id: Option<&str>,
+) -> Result<ReviewedDiagnosis, String> {
+    use sha2::{Digest, Sha256};
+    let diagnosis = diagnose_instance_inner(state, version_id.to_owned(), instance_id.map(str::to_owned))?;
+    // Bind the redacted content and its source to the target shown in the dialog.
+    let bytes = serde_json::to_vec(&(version_id, instance_id, &diagnosis)).map_err(|error| error.to_string())?;
+    Ok(ReviewedDiagnosis { diagnosis, review_hash: format!("{:x}", Sha256::digest(bytes)) })
+}
+
 #[tauri::command]
 pub fn diagnose_instance(
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
     instance_id: Option<String>,
-) -> AppResult<Diagnosis> {
-    diagnose_instance_inner(state.inner().as_ref(), version_id, instance_id).map_err(expected)
+) -> AppResult<ReviewedDiagnosis> {
+    reviewed_diagnosis(&state, &version_id, instance_id.as_deref()).map_err(expected)
+}
+
+fn launch_time(instance: &Instance) -> Option<SystemTime> {
+    chrono::DateTime::parse_from_rfc3339(instance.last_played.as_deref()?).ok().map(SystemTime::from)
+}
+
+// A shared directory can hold crash reports from several instances. Do not
+// assign another instance's report to a launch using a different library.
+fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instance>) -> Option<SystemTime> {
+    let selected = selected?;
+    let start = launch_time(selected)?;
+    if let Some(end) = data.shared_session_ends.get(&selected.id) {
+        return Some((*end).into());
+    }
+    // Profiles written before session cutoffs were saved only have lastPlayed.
+    data.instances.iter()
+        .filter(|row| crate::models::same_game_folder_path(&row.game_directory, &selected.game_directory))
+        .filter_map(launch_time)
+        .filter(|time| *time > start)
+        .min()
+}
+
+// A JVM may die before rotating latest.log. FAT rounds file times down by
+// up to two seconds, so keep the existing tolerance at the start.
+fn current_log(time: SystemTime, start: Option<SystemTime>, end: Option<SystemTime>) -> bool {
+    start.is_none_or(|start| time + std::time::Duration::from_secs(2) >= start)
+        && end.is_none_or(|end| time < end)
 }
 
 pub(crate) fn diagnose_instance_inner(
@@ -1085,17 +1298,13 @@ pub(crate) fn diagnose_instance_inner(
         let metadata = path.metadata().ok()?;
         metadata.is_file().then_some((metadata.modified().ok()?, path))
     });
-    let session_start = instance
-        .and_then(|row| row.last_played.as_deref())
-        .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
-        .map(std::time::SystemTime::from)
+    let session_end = next_shared_launch(&data, instance);
+    let session_start = instance.and_then(launch_time)
         .or_else(|| {
             // Allow coarse filesystem timestamps and trailing shutdown log lines.
             latest.as_ref()?.0.checked_sub(std::time::Duration::from_secs(2))
         });
-    // The JVM can exit before it rotates the previous session's log. FAT drives
-    // round the time of a file down to two seconds.
-    let latest = latest.filter(|(time, _)| session_start.is_none_or(|start| *time + std::time::Duration::from_secs(2) >= start))
+    let latest = latest.filter(|(time, _)| current_log(*time, session_start, session_end))
         .map(|(_, path)| path);
     let mut candidates = Vec::new();
     if let Ok(entries) = std::fs::read_dir(crashes) {
@@ -1105,7 +1314,9 @@ pub(crate) fn diagnose_instance_inner(
                 && entry.file_type().is_ok_and(|t| t.is_file())
             {
                 if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
-                    if session_start.is_none_or(|start| modified >= start) {
+                    if session_start.is_none_or(|start| modified >= start)
+                        && session_end.is_none_or(|end| modified < end)
+                    {
                         candidates.push((modified, path));
                     }
                 }
@@ -1120,11 +1331,21 @@ pub(crate) fn diagnose_instance_inner(
     } else {
         String::new()
     };
-    let excerpt = redact(&text);
+    // Classify the game text alone. Add the disclosure after tail selection
+    // so a long crash report, or a crash before the first log, cannot hide it.
+    let patched_lwjgl = instance.and_then(|row| row.last_patched_lwjgl.clone());
+    let mut excerpt = redact(&text);
+    if let Some(build) = &patched_lwjgl {
+        if !excerpt.is_empty() && !excerpt.ends_with('\n') {
+            excerpt.push('\n');
+        }
+        excerpt.push_str(&build.disclosure());
+    }
     Ok(Diagnosis {
         kind: classify(&text),
         log_path: path.map(|p| p.to_string_lossy().into_owned()),
         excerpt,
+        patched_lwjgl,
     })
 }
 const DIAGNOSTIC_TAIL_BYTES: u64 = 256 * 1024;
@@ -1181,12 +1402,15 @@ pub struct GameLogLine {
     pub message: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameLog {
     pub path: Option<String>,
     pub lines: Vec<GameLogLine>,
     pub truncated: bool,
+    // The assistant takes a second, much shorter tail that can omit the header.
+    #[serde(skip)]
+    pub patched_lwjgl: Option<PatchedLwjgl>,
 }
 
 /// Split one log record header from its message. A continuation line (a stack
@@ -1246,19 +1470,22 @@ fn parse_game_log<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<GameLogLi
     records
 }
 
-fn read_game_log_file(root: &Path) -> Result<GameLog, String> {
+fn read_game_log_file(root: &Path, start: Option<SystemTime>, end: Option<SystemTime>) -> Result<GameLog, String> {
     let path = safe_join(root, "logs/latest.log")?;
     let size = match std::fs::symlink_metadata(&path) {
         Ok(metadata) if crate::resources::linked(&metadata) => {
             return Err("日志路径包含符号链接或目录联接，拒绝读取外部目标".into());
         }
-        Ok(metadata) if metadata.is_file() => metadata.len(),
-        Ok(_) => {
-            return Ok(GameLog { path: None, lines: Vec::new(), truncated: false });
+        Ok(metadata) if metadata.is_file() => {
+            if (start.is_some() || end.is_some())
+                && !metadata.modified().is_ok_and(|time| current_log(time, start, end))
+            {
+                return Ok(GameLog::default());
+            }
+            metadata.len()
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(GameLog { path: None, lines: Vec::new(), truncated: false });
-        }
+        Ok(_) => return Ok(GameLog::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(GameLog::default()),
         Err(error) => return Err(error.to_string()),
     };
     let mut file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
@@ -1277,6 +1504,7 @@ fn read_game_log_file(root: &Path) -> Result<GameLog, String> {
         path: Some(path.to_string_lossy().into_owned()),
         lines: parse_game_log(lines),
         truncated,
+        patched_lwjgl: None,
     })
 }
 
@@ -1291,7 +1519,21 @@ pub(crate) fn read_game_log_inner(
     let data = state.snapshot()?;
     let instance = crate::minecraft::target_instance(&data, version_id, instance_id)?;
     let root = crate::minecraft::game_directory(&data.config, version_id, instance)?;
-    read_game_log_file(&root)
+    let patched = instance.and_then(|row| row.last_patched_lwjgl.as_ref());
+    let start = instance.and_then(launch_time);
+    let mut log = read_game_log_file(&root, start, next_shared_launch(&data, instance))?;
+    // latest.log belongs to Minecraft. Keep the header in the launcher's
+    // view and copied log, including when Minecraft never opened that file.
+    if let Some(build) = patched {
+        log.patched_lwjgl = Some(build.clone());
+        log.lines.insert(0, GameLogLine {
+            time: None,
+            thread: None,
+            level: GameLogLevel::Info,
+            message: build.disclosure(),
+        });
+    }
+    Ok(log)
 }
 
 #[tauri::command]
@@ -1316,10 +1558,11 @@ pub fn export_diagnostics(
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
     instance_id: Option<String>,
+    review_hash: String,
     output_path: String,
 ) -> crate::errors::AppResult<String> {
     let output_path = grants.consume(PathUse::Diagnostics, &output_path, &window)?.to_string_lossy().into_owned();
-    let report = diagnostic_export_text(state.inner().as_ref(), &version_id, instance_id.as_deref(),
+    let report = diagnostic_export_text(&state, &version_id, instance_id.as_deref(), &review_hash,
         &chrono::Utc::now().to_rfc3339())?;
     write_diagnostics_file(Path::new(&output_path), report.as_bytes())?;
     Ok(output_path)
@@ -1330,9 +1573,15 @@ fn diagnostic_export_text(
     state: &LauncherState,
     version_id: &str,
     instance_id: Option<&str>,
+    review_hash: &str,
     generated_at: &str,
-) -> Result<String, String> {
-    let diagnosis = diagnose_instance_inner(state, version_id.to_owned(), instance_id.map(str::to_owned))?;
+) -> AppResult<String> {
+    let current = reviewed_diagnosis(state, version_id, instance_id)?;
+    if current.review_hash != review_hash {
+        return Err(crate::errors::AppError::new("diagnostics.changed"));
+    }
+    // Render this exact checked value, even if more lines arrive during export.
+    let diagnosis = current.diagnosis;
     Ok(render_diagnostic_report_for_locale(
         diagnosis.kind,
         interface_locale(&state.snapshot()?.config),
@@ -1681,6 +1930,230 @@ mod tests {
         }
     }
 
+    const PATCH_HASH: &str = "c6e89cb7f1f3cd341165755d3ad03d611282bfb8acc7686854780a6944f6e149";
+    const PATCH_LINE: &str = concat!(
+        "Using Voxelight patched lwjgl.dll (LWJGL 3.3.3, SHA-256 ",
+        "c6e89cb7f1f3cd341165755d3ad03d611282bfb8acc7686854780a6944f6e149). ",
+        "Source: https://github.com/L1angYun/Voxelight_Launcher/tree/main/third-party/lwjgl",
+    );
+
+    fn patched_session(contents: Option<&[u8]>) -> GameLogFixture {
+        let fixture = GameLogFixture::new(contents);
+        fixture.state.update(|data| {
+            data.instances.push(serde_json::from_value(serde_json::json!({
+                "id": "pack", "versionId": "1.21.1", "kind": "version",
+                "gameDirectory": fixture.game, "gameFolder": fixture.game,
+                "lastPlayed": (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
+                "lastPatchedLwjgl": {"version": "3.3.3", "sha256": PATCH_HASH},
+            })).unwrap());
+            Ok(())
+        }).unwrap();
+        fixture
+    }
+
+    #[test]
+    fn patched_lwjgl_running_record_round_trips_and_legacy_records_stay_unchanged() {
+        let mut saved = serde_json::json!({
+            "gameId": "test", "pid": 12, "versionId": "pack", "instanceId": "pack",
+            "gameDirectory": "C:/game", "startedAt": "2026-12-01T03:00:00Z"
+        });
+        let read = |record| serde_json::to_value(serde_json::from_value::<RunningGame>(record).unwrap()).unwrap();
+        assert_eq!(read(saved.clone()), saved);
+        // A later launcher build still reports the hash of the build that actually ran.
+        saved["patchedLwjgl"] = serde_json::json!({"version": "3.3.3", "sha256": "a".repeat(64)});
+        assert_eq!(read(saved.clone()), saved);
+    }
+
+    #[test]
+    fn patched_lwjgl_invalid_record_metadata_cannot_inject_report_lines() {
+        for (version, hash) in [("3.3.3\nforged", PATCH_HASH), ("3.3.3", "bad\nhash")] {
+            let game: RunningGame = serde_json::from_value(serde_json::json!({
+                "gameId": "test", "pid": 12, "versionId": "pack", "instanceId": "pack",
+                "gameDirectory": "C:/game", "startedAt": "2026-12-01T03:00:00Z",
+                "patchedLwjgl": {"version": version, "sha256": hash},
+            })).unwrap();
+            assert!(serde_json::to_value(game).unwrap().get("patchedLwjgl").is_none());
+        }
+    }
+
+    #[test]
+    fn patched_lwjgl_game_log_header_does_not_edit_minecrafts_log() {
+        let original = b"[09:00] [main/INFO]: starting\n";
+        let fixture = patched_session(Some(original));
+        let log = fixture.read().unwrap();
+        let after = std::fs::read(fixture.game.join("logs/latest.log")).unwrap();
+        fixture.cleanup();
+        assert_eq!(after, original);
+        assert_eq!(log.lines[0].message, PATCH_LINE);
+        assert_eq!(log.lines[0].level, GameLogLevel::Info);
+        assert_eq!(log.lines[1].message, "starting");
+        assert_eq!(log.lines.len(), 2);
+    }
+
+    #[test]
+    fn patched_lwjgl_header_does_not_label_a_previous_sessions_log() {
+        let fixture = patched_session(Some(b"before this launch"));
+        std::fs::File::options().write(true).open(fixture.game.join("logs/latest.log")).unwrap()
+            .set_modified((chrono::Utc::now() - chrono::Duration::minutes(2)).into()).unwrap();
+        let log = fixture.read().unwrap();
+        fixture.cleanup();
+        assert!(log.path.is_none());
+        assert_eq!(log.lines.len(), 1);
+        assert_eq!(log.lines[0].message, PATCH_LINE);
+    }
+
+    #[test]
+    fn patched_lwjgl_disclosure_is_scoped_to_its_session_in_a_shared_directory() {
+        let fixture = patched_session(Some(b"after another instance started"));
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        std::fs::write(reports.join("first.txt"), "OutOfMemoryError").unwrap();
+        std::fs::File::options().write(true).open(reports.join("first.txt")).unwrap()
+            .set_modified((chrono::Utc::now() - chrono::Duration::seconds(45)).into()).unwrap();
+        std::fs::write(reports.join("second.txt"), "ModResolutionException").unwrap();
+        fixture.state.update(|data| {
+            data.instances.push(crate::models::Instance {
+                id: "other".into(), version_id: "other".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                last_played: Some((chrono::Utc::now() - chrono::Duration::seconds(30)).to_rfc3339()),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        let log = fixture.read().unwrap();
+        let first = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap().review_hash, "now").unwrap();
+        let second = diagnostic_export_text(&fixture.state, "other", Some("other"), &reviewed_diagnosis(&fixture.state, "other", Some("other")).unwrap().review_hash, "now").unwrap();
+        fixture.cleanup();
+        assert!(first.contains("OutOfMemoryError") && !first.contains("ModResolutionException"));
+        assert!(second.contains("ModResolutionException") && !second.contains(PATCH_LINE));
+        assert!(first.contains(PATCH_LINE));
+        assert!(log.path.is_none());
+        assert_eq!(log.lines[0].message, PATCH_LINE);
+    }
+
+    #[test]
+    fn repeated_shared_launch_does_not_move_the_first_sessions_boundary() {
+        let fixture = patched_session(Some(b"other game log"));
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        let crash = reports.join("other.txt");
+        std::fs::write(&crash, "ModResolutionException").unwrap();
+        let now = chrono::Utc::now();
+        let at = |seconds| now - chrono::Duration::seconds(seconds);
+        for file in [crash, fixture.game.join("logs/latest.log")] {
+            std::fs::File::options().write(true).open(file).unwrap().set_modified(at(20).into()).unwrap();
+        }
+        fixture.state.update(|data| {
+            data.instances.push(Instance {
+                id: "other".into(), version_id: "other".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        // The launched path can be canonicalized through a junction, while
+        // both registered instances still refer to the same configured path.
+        let resolved = fixture.root.join("resolved-game");
+        let mut other = RunningGame::new("g", 1, "other", Some("other".into()), &resolved, &fixture.game);
+        for seconds in [30, 10] {
+            other.started_at = at(seconds).to_rfc3339();
+            save_launch_history(&fixture.state, &other).unwrap();
+        }
+        // Reopen the saved session history as a later diagnosis would.
+        let profile = fixture.state.data_dir.clone();
+        let saved = serde_json::from_slice(&std::fs::read(profile.join("state.json")).unwrap()).unwrap();
+        drop(fixture.state);
+        let state = LauncherState::test_fixture(profile, saved, crate::storage::test_client());
+        let diagnosis = diagnose_instance_inner(&state, "1.21.1".into(), Some("pack".into())).unwrap();
+        let report = diagnostic_export_text(&state, "1.21.1", Some("pack"), &reviewed_diagnosis(&state, "1.21.1", Some("pack")).unwrap().review_hash, "now").unwrap();
+        let log = read_game_log_inner(&state, "1.21.1", Some("pack")).unwrap();
+        drop(state);
+        std::fs::remove_dir_all(fixture.root).unwrap();
+        assert_eq!(diagnosis.excerpt, PATCH_LINE);
+        assert!(report.contains(PATCH_LINE) && !report.contains("ModResolutionException"));
+        assert!(log.path.is_none());
+        assert_eq!(log.lines.len(), 1);
+    }
+
+    #[test]
+    fn first_launch_after_upgrade_preserves_a_known_shared_boundary() {
+        let fixture = patched_session(Some(b"other game log"));
+        let now = chrono::Utc::now();
+        std::fs::File::options().write(true).open(fixture.game.join("logs/latest.log")).unwrap()
+            .set_modified((now - chrono::Duration::seconds(20)).into()).unwrap();
+        fixture.state.update(|data| {
+            data.instances.push(Instance {
+                id: "other".into(), version_id: "other".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                last_played: Some((now - chrono::Duration::seconds(30)).to_rfc3339()),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        assert!(fixture.read().unwrap().path.is_none());
+        let other = RunningGame::new("g", 1, "other", Some("other".into()), &fixture.game, &fixture.game);
+        save_launch_history(&fixture.state, &other).unwrap();
+        let log = fixture.read().unwrap();
+        fixture.cleanup();
+        assert!(log.path.is_none());
+    }
+
+    #[test]
+    fn patched_lwjgl_diagnosis_discloses_build_without_changing_classification_or_redaction() {
+        let fixture = patched_session(Some(b"OutOfMemoryError\naccess_token=example-secret\n"));
+        let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        fixture.cleanup();
+        assert_eq!(diagnosis.kind, DiagnosisKind::Memory);
+        assert!(!diagnosis.excerpt.contains("example-secret"));
+        assert!(diagnosis.excerpt.lines().any(|line| line == PATCH_LINE));
+        assert_eq!(serde_json::to_value(diagnosis).unwrap()["patchedLwjgl"],
+            serde_json::json!({"version": "3.3.3", "sha256": PATCH_HASH}));
+    }
+
+    #[test]
+    fn patched_lwjgl_crash_report_export_keeps_disclosure_when_tail_is_truncated() {
+        let fixture = patched_session(None);
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        let crash = format!("{}\nModResolutionException\n", "x".repeat(DIAGNOSTIC_TAIL_BYTES as usize));
+        std::fs::write(reports.join("crash.txt"), crash).unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap().review_hash, "now").unwrap();
+        fixture.cleanup();
+        assert!(report.contains("ModResolutionException"));
+        assert_eq!(report.lines().filter(|line| *line == PATCH_LINE).count(), 1);
+    }
+
+    #[test]
+    fn patched_lwjgl_early_crash_has_disclosure_even_before_the_first_log_file() {
+        let fixture = patched_session(None);
+        let log = fixture.read().unwrap();
+        let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", None, &reviewed_diagnosis(&fixture.state, "1.21.1", None).unwrap().review_hash, "now").unwrap();
+        fixture.cleanup();
+        assert_eq!(diagnosis.kind, DiagnosisKind::Empty);
+        assert_eq!(diagnosis.excerpt, PATCH_LINE);
+        assert!(report.contains(PATCH_LINE));
+        assert_eq!(log.lines[0].message, PATCH_LINE);
+    }
+
+    #[test]
+    fn original_fallback_does_not_present_the_previous_patched_log_as_its_own() {
+        let fixture = patched_session(Some(b"previous patched launch"));
+        let path = fixture.game.join("logs/latest.log");
+        std::fs::File::options().write(true).open(&path).unwrap()
+            .set_modified((chrono::Utc::now() - chrono::Duration::seconds(30)).into()).unwrap();
+        assert_eq!(fixture.read().unwrap().lines[0].message, PATCH_LINE);
+        let original = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
+        save_launch_history(&fixture.state, &original).unwrap();
+        let stale = fixture.read().unwrap();
+        std::fs::write(&path, "original launch").unwrap();
+        let current = fixture.read().unwrap();
+        fixture.cleanup();
+        assert!(stale.path.is_none() && stale.lines.is_empty());
+        assert_eq!(current.lines.len(), 1);
+        assert_eq!(current.lines[0].message, "original launch");
+    }
+
     #[test]
     fn diagnosis_skips_latest_log_written_before_the_session() {
         let fixture = GameLogFixture::new(Some(b"OutOfMemoryError"));
@@ -1696,11 +2169,32 @@ mod tests {
         std::fs::File::options().write(true).open(fixture.game.join("logs/latest.log")).unwrap()
             .set_modified((launch - chrono::Duration::seconds(3)).into()).unwrap();
         let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
-        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), "now").unwrap();
+        let review = reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &review.review_hash, "now").unwrap();
         fixture.cleanup();
         assert_eq!(diagnosis.kind, DiagnosisKind::Empty);
         assert!(diagnosis.log_path.is_none() && diagnosis.excerpt.is_empty());
         assert!(!report.contains("OutOfMemoryError"));
+    }
+
+    #[test]
+    fn diagnostic_export_never_includes_unreviewed_log_or_crash_content() {
+        let fixture = GameLogFixture::new(Some(b"Reviewed log line"));
+        let review = || reviewed_diagnosis(&fixture.state, "1.21.1", None).unwrap();
+        let reviewed = review();
+        let export = |hash: &str| diagnostic_export_text(&fixture.state, "1.21.1", None, hash, "now");
+        assert!(export(&reviewed.review_hash).unwrap().contains("Reviewed log line"));
+        std::fs::write(fixture.game.join("logs/latest.log"), "Reviewed log line\nUnreviewed log line").unwrap();
+        assert_eq!(export(&reviewed.review_hash).unwrap_err().code, "diagnostics.changed");
+        let updated = review();
+        assert!(export(&updated.review_hash).unwrap().contains("Unreviewed log line"));
+        let crashes = fixture.game.join("crash-reports");
+        std::fs::create_dir(&crashes).unwrap();
+        std::fs::write(crashes.join("new.txt"), "OutOfMemoryError: Unreviewed crash").unwrap();
+        assert_eq!(export(&updated.review_hash).unwrap_err().code, "diagnostics.changed");
+        let crash = review();
+        assert!(export(&crash.review_hash).unwrap().contains("Unreviewed crash"));
+        fixture.cleanup();
     }
 
     #[test]
@@ -1962,6 +2456,45 @@ mod tests {
         assert_eq!(events.try_iter().collect::<Vec<_>>(), [1, 0]);
     }
 
+    #[test]
+    fn recording_a_patched_game_logs_once_and_supplies_the_saved_diagnostics() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = GameLogFixture::new(None);
+            let instance = Instance {
+                id: "pack".into(), version_id: "1.21.1".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(), game_folder: fixture.game.display().to_string(),
+                ..Default::default()
+            };
+            fixture.state.update(|data| {
+                data.instances.push(instance.clone());
+                Ok(())
+            }).unwrap();
+            let child = spawn_stop_fixture(&fixture.game);
+            let pid = child.id().unwrap();
+            let patch = PatchedLwjgl { version: "3.3.3".into(), sha256: PATCH_HASH.into() };
+            let id = uuid::Uuid::new_v4().to_string();
+            let (game, mut child) = record_game(
+                None, &fixture.state, &id, child, pid, "1.21.1", Some(&instance), &fixture.game, &fixture.game,
+                Some(patch.clone()),
+            ).await.unwrap();
+            child.kill().await.unwrap();
+            let data = &fixture.state.data_dir;
+            let launcher = std::fs::read_to_string(data.join("logs/launcher-current.log")).unwrap_or_default();
+            let saved: crate::models::Persisted =
+                serde_json::from_slice(&std::fs::read(data.join("state.json")).unwrap()).unwrap();
+            let log = fixture.read().unwrap();
+            let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
+            let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap().review_hash, "now").unwrap();
+            fixture.cleanup();
+            assert_eq!(launcher.lines().filter(|line| line.ends_with(&format!(" [info] {PATCH_LINE}"))).count(), 1);
+            assert_eq!(saved.instances[0].last_played.as_ref(), Some(&game.started_at));
+            assert_eq!(saved.instances[0].last_patched_lwjgl, Some(patch));
+            assert_eq!(log.lines[0].message, PATCH_LINE);
+            assert_eq!(diagnosis.excerpt, PATCH_LINE);
+            assert_eq!(report.lines().filter(|line| *line == PATCH_LINE).count(), 1);
+        });
+    }
+
     #[cfg(windows)]
     #[test]
     fn recovered_game_guards_directories_and_credits_one_session() {
@@ -1992,13 +2525,15 @@ mod tests {
             let pid = child.id().unwrap();
             let id = uuid::Uuid::new_v4().to_string();
             let (game, mut child) = record_game(
-                &state, &id, child, pid, "pack", Some(&instance), &directory, &root,
+                None, &state, &id, child, pid, "pack", Some(&instance), &directory, &root,
+                Some(PatchedLwjgl { version: "3.3.3".into(), sha256: PATCH_HASH.into() }),
             ).await.unwrap();
             let path = record_path(&profile, &id).unwrap();
             let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             assert_eq!(saved["name"], "Pack");
             assert_eq!(saved["game"], serde_json::to_value(&game).unwrap());
-            assert_eq!(saved["game"].as_object().unwrap().len(), 6);
+            assert_eq!(saved["game"]["patchedLwjgl"], serde_json::json!({"version":"3.3.3", "sha256":PATCH_HASH}));
+            assert_eq!(saved["game"].as_object().unwrap().len(), 7);
             assert_eq!(saved.as_object().unwrap().len(), 4);
             saved["game"]["startedAt"] = (chrono::Utc::now() - chrono::Duration::seconds(30)).to_rfc3339().into();
             fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
@@ -2120,6 +2655,29 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn recovery_during_exit_publication_does_not_credit_a_session_twice() {
+        let (fixture, game, path) = ended_session();
+        let state = &fixture.state;
+        let id = game.game_id.clone();
+        let resumed = state.games.track(game.clone(), None, 0, |_| {});
+        credit_playtime(state, &game, resumed).unwrap();
+        state.games.games.lock().unwrap().get_mut(&id).unwrap().clock -= std::time::Duration::from_secs(10);
+
+        assert!(unregister(state, &id, |snapshot| {
+            assert!(snapshot.is_empty());
+            // A different, previously unreadable record caused a retry while
+            // the watcher was publishing the exit, before its final credit.
+            recover_records(state, |_| {}, |_, _, _| panic!("dead game restored"));
+        }).unwrap());
+        let saved = state.snapshot().unwrap();
+        let seconds = saved.instances[0].total_play_time;
+        assert!((resumed + 10..resumed + 30).contains(&seconds), "credited {seconds} seconds");
+        assert_eq!(saved.instances[0].play_days.values().sum::<u64>(), seconds);
+        assert!(!path.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn a_failed_playtime_save_keeps_the_final_session_for_one_retry() {
         use std::fs;
         let (fixture, game, path) = ended_session();
@@ -2169,7 +2727,7 @@ mod tests {
             let pid = child.id().unwrap();
             let created = crate::process_output::scratch_owner::child_creation_time(&child).unwrap();
             let id = uuid::Uuid::new_v4().to_string();
-            let error = record_game(&state, &id, child, pid, "pack", None, data, data).await.err().unwrap();
+            let error = record_game(None, &state, &id, child, pid, "pack", None, data, data, None).await.err().unwrap();
             assert_eq!(crate::errors::expected(error).code, "launch.gameRecordFailed");
             assert!(crate::game_process::GameProcess::recover(pid, created).unwrap().is_none());
             assert_eq!(std::fs::read(data.join("running-games")).unwrap(), b"conflict");
@@ -2214,6 +2772,57 @@ mod tests {
         });
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_game_record_keeps_the_running_game_guard_until_a_retry_settles_it() {
+        use std::{fs, os::windows::fs::OpenOptionsExt};
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let holder = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
+                    .join(uuid::Uuid::new_v4().to_string()),
+            ).unwrap();
+            let data = holder.path();
+            let directory = data.join("versions/pack");
+            fs::create_dir_all(&directory).unwrap();
+            let state = LauncherState::test_fixture(data.to_owned(), Default::default(), crate::storage::test_client());
+            let mut child = spawn_stop_fixture(data);
+            let pid = child.id().unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let game = RunningGame::new(&id, pid, "pack", Some("instance".into()), &directory, data);
+            save_game(data, &game, &child, "Pack").unwrap();
+            let path = record_path(data, &id).unwrap();
+            // A scanner holds the record longer than the read retries last.
+            let locked = fs::OpenOptions::new().read(true).share_mode(4).open(&path).unwrap();
+            assert!(!recover_records(&state, |_| {}, |_, _, _| panic!("unverified record restored")));
+            let pending = crate::errors::GAME_RECOVERY_PENDING;
+            assert_eq!(state.games.require_root_stopped(data).unwrap_err(), pending);
+            assert_eq!(state.games.require_instance_stopped("other").unwrap_err(), pending);
+            for launching in [true, false] {
+                assert_eq!(state.games.require_directory_stopped(&data.join("elsewhere"), None, launching).unwrap_err(), pending);
+            }
+            assert_eq!(state.games.snapshot().err().as_deref(), Some(pending));
+            drop(locked);
+
+            let mut watched = Vec::new();
+            assert!(recover_records(&state, |_| {}, |game_id, _, actor| {
+                watched.push((game_id, tokio::spawn(actor.wait())));
+            }));
+            assert_eq!(watched.len(), 1);
+            assert!(state.games.require_root_stopped(data).is_err());
+            assert!(state.games.require_instance_stopped("instance").is_err());
+            assert!(state.games.require_instance_stopped("other").is_ok());
+            // A later pass leaves a game it already restored alone.
+            assert!(recover_records(&state, |_| {}, |_, _, _| panic!("game restored twice")));
+            assert_eq!(state.games.list().len(), 1);
+            fs::write(data.join("exit"), b"exit").unwrap();
+            let (_, wait) = watched.pop().unwrap();
+            wait.await.unwrap();
+            assert!(child.wait().await.unwrap().success());
+            assert!(unregister(&state, &id, |_| {}).unwrap());
+            assert!(state.games.require_root_stopped(data).is_ok());
+        });
+    }
+
     #[test]
     fn m09_stop_does_not_force_a_headless_owned_child_without_explicit_consent() {
         use std::{fs, time::Duration};
@@ -2246,6 +2855,7 @@ mod tests {
                         instance_id: None,
                         game_directory: directory.to_string_lossy().into_owned(),
                         started_at: chrono::Utc::now().to_rfc3339(),
+                        patched_lwjgl: None,
                         library_root: String::new(),
                     },
                     clock: Instant::now(),
@@ -2357,8 +2967,9 @@ mod tests {
             profile.config.version_isolation = false;
             Ok(())
         }).unwrap();
-        let diagnosis = diagnose_instance_inner(&state, "1.21.1".into(), None).unwrap();
+        let diagnosis = reviewed_diagnosis(&state, "1.21.1", None).unwrap();
         let payload = serde_json::to_value(diagnosis).unwrap();
+        assert_eq!(payload["reviewHash"].as_str().unwrap().len(), 64);
         drop(state);
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(payload["kind"], "memory");
@@ -2397,7 +3008,8 @@ mod tests {
                 profile.config.language = language.into();
                 Ok(())
             }).unwrap();
-            diagnostic_export_text(&state, "1.21.1", None, "2026-11-20T00:00:00Z").unwrap()
+            let review = reviewed_diagnosis(&state, "1.21.1", None).unwrap();
+            diagnostic_export_text(&state, "1.21.1", None, &review.review_hash, "2026-11-20T00:00:00Z").unwrap()
         };
         let zh = report("zh-CN");
         let en = report("en-US");
@@ -2943,6 +3555,7 @@ mod tests {
                     instance_id: Some("running-instance".into()),
                     game_directory: "D:/fixture".into(),
                     started_at: chrono::Utc::now().to_rfc3339(),
+                    patched_lwjgl: None,
                     library_root: String::new(),
                 },
                 clock: Instant::now(),
@@ -2968,6 +3581,7 @@ mod tests {
                     instance_id: Some("running-instance".into()),
                     game_directory: "D:/fixture".into(),
                     started_at: chrono::Utc::now().to_rfc3339(),
+                    patched_lwjgl: None,
                     library_root: String::new(),
                 },
                 clock: Instant::now(),

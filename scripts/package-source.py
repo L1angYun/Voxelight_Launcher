@@ -38,6 +38,8 @@ SOURCE_DIRECTORIES = (
     "src-tauri/installer",
     # Voxelight Setup, the published installer, is built from this tree.
     "setup",
+    # The patched lwjgl.dll builds the launcher embeds, and their sources.
+    "third-party",
 )
 TAURI_FILES = ("Cargo.toml", "Cargo.lock", "app.manifest", "build.rs", "tauri.conf.json")
 BLOCKED_PARTS = {".git", ".vs", "node_modules", "target", "dist", "releases", "_backup", "__pycache__", "secrets"}
@@ -76,6 +78,16 @@ REQUIRED = ROOT_FILES | {f"src-tauri/{name}" for name in TAURI_FILES} | {
     "public/fonts/MiSans-Semibold.woff2",
     "licenses/fonts/Doto/OFL.txt",
     "licenses/fonts/MiSans/LICENSE.pdf",
+    # src-tauri/src/lwjgl_patch.rs embeds these.
+    "third-party/lwjgl/hashes.json",
+    "third-party/lwjgl/licenses/LICENSE.md",
+    "third-party/lwjgl/licenses/libffi_license.txt",
+    "third-party/lwjgl/licenses/dyncall_license.txt",
+    "third-party/lwjgl/windows-x64/3.2.1/lwjgl.dll",
+    "third-party/lwjgl/windows-x64/3.2.2/lwjgl.dll",
+    "third-party/lwjgl/windows-x64/3.3.1/lwjgl.dll",
+    "third-party/lwjgl/windows-x64/3.3.2/lwjgl.dll",
+    "third-party/lwjgl/windows-x64/3.3.3/lwjgl.dll",
     "src/components/WorldScene.tsx",
     "src-tauri/src/main.rs",
     "src-tauri/src/lib.rs",
@@ -108,6 +120,7 @@ REQUIRED = ROOT_FILES | {f"src-tauri/{name}" for name in TAURI_FILES} | {
     "scripts/build.ps1",
     "scripts/build-process-safety.ps1",
     "scripts/build-runtime.mjs",
+    "scripts/check-binary-paths.mjs",
     "scripts/check-public-secrets.mjs",
     "scripts/installer-safety.ps1",
     "scripts/repair-build-integrity.ps1",

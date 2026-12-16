@@ -44,6 +44,11 @@ pub(crate) trait DependencySource {
     /// Every enabled local version of `project`; the planner decides whether
     /// one is compatible or conflicts.
     fn installed(&self, project: &str) -> Vec<Version>;
+    /// Every enabled local version of `project` wherever it belongs, such as a
+    /// mod an incompatible shader names; by default only `installed`.
+    async fn installed_anywhere(&self, project: &str) -> Result<Vec<Version>, String> {
+        Ok(self.installed(project))
+    }
     /// A human-readable project label for error messages (such as incompatible
     /// or cyclic dependencies).
     async fn project_label(&self, project: &str) -> String {
@@ -165,15 +170,19 @@ pub struct RollbackResult {
 async fn identify(
     api: &reqwest::Client,
     hashes: &[String],
-) -> Result<HashMap<String, Version>, String> {
-    let mut output = HashMap::new();
+    output: &mut HashMap<String, Version>,
+) -> Result<(), String> {
     for batch in hashes.chunks(100) {
         let response = api
             .post(format!("{}/version_files", modrinth_api()))
             .json(&serde_json::json!({"hashes": batch, "algorithm":"sha512"}))
             .send()
             .await
-            .map_err(|_| "无法通过 Modrinth 校验本地资源身份")?;
+            .map_err(|error| crate::network::proxy_auth_code(&error)
+                .unwrap_or_else(|| "无法通过 Modrinth 校验本地资源身份".into()))?;
+        if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+            return Err(crate::network::Error::Authentication.code().into());
+        }
         if !response.status().is_success() {
             return Err(format!(
                 "Modrinth 资源识别失败（HTTP {}）",
@@ -193,12 +202,23 @@ async fn identify(
             serde_json::from_slice(&bytes).map_err(|_| "Modrinth 资源身份数据格式无效")?;
         output.extend(versions);
     }
-    Ok(output)
+    Ok(())
 }
 
 async fn scan(
     state: &LauncherState,
     api: &reqwest::Client,
+    directory: &Path,
+    kind: ResourceKind,
+) -> Result<Vec<LocalEntry>, String> {
+    let mut entries = local_entries(state, directory, kind).await?;
+    identify_entries(api, &mut entries).await?;
+    Ok(entries)
+}
+
+/// The resource files of `directory` with their SHA-512, not yet identified.
+async fn local_entries(
+    state: &LauncherState,
     directory: &Path,
     kind: ResourceKind,
 ) -> Result<Vec<LocalEntry>, String> {
@@ -225,15 +245,19 @@ async fn scan(
             version: None,
         });
     }
-    let values = identify(
-        api,
-        &entries.iter().map(|v| v.hash.clone()).collect::<Vec<_>>(),
-    )
-    .await?;
-    for entry in &mut entries {
+    Ok(entries)
+}
+
+async fn identify_entries(api: &reqwest::Client, entries: &mut [LocalEntry]) -> Result<(), String> {
+    // Even if a later batch fails, all copies of an already identified
+    // hash must stay out of the CurseForge scan.
+    let mut values = HashMap::new();
+    let hashes = entries.iter().map(|entry| entry.hash.clone()).collect::<Vec<_>>();
+    let result = identify(api, &hashes, &mut values).await;
+    for entry in entries {
         entry.version = values.get(&entry.hash).cloned();
     }
-    Ok(entries)
+    result
 }
 
 fn latest(versions: Vec<Version>) -> Option<Version> {
@@ -483,7 +507,8 @@ pub(crate) async fn resolve_dependency_plan(
             .values()
             .any(|node| node.enabled && conflicts(&node.version))
             || source
-                .installed(&project)
+                .installed_anywhere(&project)
+                .await?
                 .into_iter()
                 .any(|version| {
                     !nodes.get(&version.project_id).is_some_and(|node| node.enabled) && conflicts(&version)
@@ -621,6 +646,21 @@ where
                 }
                 if installed.written || !same_name {
                     changed += 1;
+                }
+            }
+            if kind == ResourceKind::Mod && source == InstallSource::Modrinth {
+                for entry in entries {
+                    let target = safe_join(&next, &entry.destination)?;
+                    if super::resource_file_name(&entry.destination).1 {
+                        crate::mod_metadata::refuse_duplicate_mod(&target, &next, &target)?;
+                    }
+                    for (name, _) in &entry.remove {
+                        if super::resource_file_name(name).1 {
+                            crate::mod_metadata::check_parked_bundle(
+                                &safe_join(&removed, name)?, name, &target,
+                            )?;
+                        }
+                    }
                 }
             }
             // The staged-replaced folder holds files this install moved aside.
@@ -837,6 +877,17 @@ fn commit_using(
     journal: &mut Journal,
     publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
+    commit_parking_using(directory, transaction, path, journal, rename_to_vacant, publish)
+}
+
+fn commit_parking_using(
+    directory: &Path,
+    transaction: &Path,
+    path: &Path,
+    journal: &mut Journal,
+    park: impl FnOnce(&Path, &Path) -> Result<(), String>,
+    publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     let preflight = (|| -> Result<_, String> {
         checked_absolute(directory)?;
         checked_absolute(transaction)?;
@@ -852,7 +903,7 @@ fn commit_using(
         if present(&before)? {
             return Err("事务备份目录已存在，原资源未改变".into());
         }
-        journal.status = "committing".into();
+        journal.status = if journal.before_exists { "parking" } else { "committing" }.into();
         save_journal(path, journal)?;
         Ok((next, before))
     })();
@@ -867,17 +918,38 @@ fn commit_using(
         }
     };
     if journal.before_exists {
-        if let Err(error) = rename_to_vacant(directory, &before) {
+        if let Err(error) = park(directory, &before) {
             journal.status = "failed".into();
             let _ = save_journal(path, journal);
             return Err(format!(
                 "资源目录被占用或无重命名权限，原目录未改变：{error}。请关闭游戏后重试。"
             ));
         }
+        // A concurrent edit during staging moved with the live tree. Never
+        // publish over it, and keep the actual inventory for a later recovery.
+        let parked = snapshot(&before);
+        if !matches!(&parked, Ok(Some(files)) if files == &journal.before) {
+            if rename_to_vacant(&before, directory).is_ok() {
+                journal.status = "failed".into();
+                let _ = save_journal(path, journal);
+                return Err("下载期间原资源目录发生变化，已停止提交".into());
+            }
+            if let Ok(Some(files)) = parked {
+                journal.before = files;
+                journal.status = "recoveryRequired".into();
+                save_journal(path, journal)?;
+            }
+            // An unreadable tree stays in the durable pre-publication phase.
+            return Err("提交资源失败，需从事务 before 目录恢复，所有副本已保留".into());
+        }
     }
     if let Err(error) = (|| {
         if present(directory)? {
             return Err("发布期间出现新的资源目录，已保留原有文件".into());
+        }
+        if journal.before_exists {
+            journal.status = "committing".into();
+            save_journal(path, journal)?;
         }
         publish(&next, directory).map_err(|error| error.to_string())
     })() {
@@ -946,7 +1018,7 @@ fn present(path: &Path) -> Result<bool, String> {
 
 fn recovery_kind(journal: &Journal, transaction: &Path) -> Result<Option<Recovery>, String> {
     match journal.status.as_str() {
-        "staged" | "committing" | "recoveryRequired" => Ok(Some(Recovery::Commit)),
+        "staged" | "parking" | "committing" | "recoveryRequired" => Ok(Some(Recovery::Commit)),
         "rollingBack" => Ok(Some(Recovery::Rollback)),
         // A pre-existing launcher could save "committed" even when it failed to put
         // rolled-forward back. Its nonterminal filesystem marker survives that write.
@@ -1003,7 +1075,7 @@ fn rename_to_vacant(from: &Path, to: &Path) -> Result<(), String> {
 fn plan_commit_recovery(
     live: &Path,
     transaction: &Path,
-    journal: &Journal,
+    journal: &mut Journal,
 ) -> Result<RecoveryPlan, String> {
     let mut plan = RecoveryPlan::new();
     let before = safe_join(transaction, "before")?;
@@ -1039,6 +1111,26 @@ fn plan_commit_recovery(
             .any(|copy| copy != &journal.after)
     {
         return Err("中断事务的新资源副本校验失败，已保留所有文件".into());
+    }
+
+    if journal.status == "parking" {
+        // The new tree cannot have been published in this phase. An edit
+        // after preflight belongs to the original, wherever the rename left it.
+        if journal.before_exists && present(&next)? && saved.is_none() && legacy_saved.is_none() {
+            match (original, active) {
+                (Some(files), None) => {
+                    journal.before = files;
+                    plan.restore_before = Some(before);
+                    return Ok(plan);
+                }
+                (None, Some(files)) => {
+                    journal.before = files;
+                    return Ok(plan);
+                }
+                _ => {}
+            }
+        }
+        return Err("当前资源目录与中断提交的记录不相符，已保留所有文件".into());
     }
 
     if journal.before_exists {
@@ -1152,7 +1244,7 @@ fn recover_one_using(
         };
     };
     let plan = match kind {
-        Recovery::Commit => plan_commit_recovery(live, transaction, &journal),
+        Recovery::Commit => plan_commit_recovery(live, transaction, &mut journal),
         Recovery::Rollback => plan_rollback(live, transaction, &journal),
     }
     .map_err(recovery_conflict)?;
@@ -1202,7 +1294,7 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
         }
         let journal = decode_journal(reader, &path, directory)?;
         Ok(match journal.status.as_str() {
-            "committing" | "recoveryRequired" => journal.before_exists && before,
+            "parking" | "committing" | "recoveryRequired" => journal.before_exists && before,
             "rollingBack" | "committed" => forward,
             _ => false,
         })
@@ -1212,6 +1304,7 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
 }
 
 pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
+    super::require_no_deletions(game)?;
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
         let Ok(root) = history_root(&directory) else { continue };
@@ -1229,6 +1322,7 @@ pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
+    super::require_no_deletions(directory.parent().ok_or("资源目录无效")?)?;
     if read_history(directory, true)?.iter().any(|entry| entry.can_recover) {
         return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
     }
@@ -1425,6 +1519,9 @@ where
     F: FnOnce(PathBuf, PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    // An older committed batch may still be waiting for a scanner to
+    // release a staged file. Never include its transient stage in either hash.
+    super::recover_game_deletions(state, directory.parent().ok_or("资源目录无效")?)?;
     let root = history_root(directory)?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     sweep_unjournaled(&root, std::time::Duration::from_secs(24 * 60 * 60));
@@ -1499,28 +1596,36 @@ where
     Ok((id, output))
 }
 
+/// The Modrinth update rows of `directory`, every file Modrinth identified,
+/// and why Modrinth could not be checked in full.
 pub(super) async fn updates(
     state: &LauncherState,
     directory: &Path,
     minecraft: &str,
     loader: Option<&str>,
     kind: ResourceKind,
-) -> Result<(Vec<ResourceUpdate>, HashSet<String>), String> {
+) -> Result<(Vec<ResourceUpdate>, HashSet<String>, Option<String>), String> {
     require_no_pending(directory)?;
     let api = client(state, false)?;
-    let locals = scan(state, &api, directory, kind).await?;
+    let mut locals = local_entries(state, directory, kind).await?;
     let mut results = Vec::new();
     // Every file Modrinth identified, updatable or not: CurseForge skips them.
-    let mut identified = HashSet::new();
+    let identification = identify_entries(&api, &mut locals).await;
+    let identified = locals.iter().filter(|entry| entry.version.is_some()).map(|entry| entry.file_name.clone()).collect();
+    if let Err(error) = identification {
+        return modrinth_failed(error, results, identified);
+    }
     let mut cache = HashMap::<String, Option<Version>>::new();
     for entry in locals {
         state.control.checkpoint().await?;
         let Some(current) = entry.version else {
             continue;
         };
-        identified.insert(entry.file_name.clone());
         if !cache.contains_key(&current.project_id) {
-            let versions = project_versions(&api, &current.project_id, minecraft, loader).await?;
+            let versions = match project_versions(&api, &current.project_id, minecraft, loader).await {
+                Ok(versions) => versions,
+                Err(error) => return modrinth_failed(error, results, identified),
+            };
             let candidate = versions.into_iter()
                 .filter(|version| version.project_id == current.project_id)
                 .filter_map(|version| {
@@ -1534,14 +1639,13 @@ pub(super) async fn updates(
         let Some(new) = cache.get(&current.project_id).and_then(Option::as_ref) else {
             continue;
         };
-        if new.id == current.id
-            || !published_later(&new.date_published, &current.date_published)
-            || primary_file(new)?
-                .hashes
-                .sha512
-                .eq_ignore_ascii_case(&entry.hash)
-        {
+        if new.id == current.id || !published_later(&new.date_published, &current.date_published) {
             continue;
+        }
+        match primary_file(new) {
+            Ok(file) if file.hashes.sha512.eq_ignore_ascii_case(&entry.hash) => continue,
+            Ok(_) => {}
+            Err(error) => return modrinth_failed(error, results, identified),
         }
         results.push(ResourceUpdate {
             file_name: entry.file_name,
@@ -1569,7 +1673,21 @@ pub(super) async fn updates(
             project_url: None,
         });
     }
-    Ok((results, identified))
+    Ok((results, identified, None))
+}
+
+/// A Modrinth failure keeps the rows found so far and leaves every file it
+/// did not identify to CurseForge; a cancel or a proxy failure still ends the
+/// whole check.
+fn modrinth_failed(
+    error: String,
+    results: Vec<ResourceUpdate>,
+    identified: HashSet<String>,
+) -> Result<(Vec<ResourceUpdate>, HashSet<String>, Option<String>), String> {
+    if error == CANCELLED || error.starts_with("proxy.") {
+        return Err(error);
+    }
+    Ok((results, identified, Some(error)))
 }
 
 pub(super) async fn update_one(
@@ -1641,7 +1759,7 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
         let journal = read_journal(&path, directory)?;
         let can_recover = match recovery_kind(&journal, folder)? {
             None => false,
-            Some(Recovery::Commit) if journal.status == "staged" => has_copy(folder, "next"),
+            Some(Recovery::Commit) if matches!(journal.status.as_str(), "staged" | "parking") => has_copy(folder, "next"),
             Some(Recovery::Rollback) if has_copy(folder, "rolled-forward") => true,
             Some(_) if has_copy(folder, "before") => true,
             // A first install can publish next without ever creating a backup.
@@ -2086,6 +2204,81 @@ mod tests {
     }
 
     #[test]
+    fn follow_c34_modrinth_refuses_unplanned_duplicates_in_the_remaining_stage() {
+        use std::io::Write;
+        for known in [false, true] {
+            let holder = crate::instances::StagingDirectory::create(root()).unwrap();
+            let directory = holder.path().join("mods");
+            fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("bundle.jar");
+            let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+            zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"[[mods]]\nmodId='alpha'\n[[mods]]\nmodId='beta'\n").unwrap();
+            drop(zip.finish().unwrap());
+            let local = LocalEntry {
+                file_name: "bundle.jar".into(), hash: file_sha512(&path).unwrap(), enabled: true,
+                version: known.then(|| chain_version("bundle", None)),
+            };
+            let node = Node { version: chain_version("beta", None), enabled: true };
+            let plan = actions(vec![node], &[local]).unwrap().pop().unwrap();
+            assert!(plan.remove.is_empty() && plan.keep.is_none());
+            let state = Arc::new(LauncherState::test_fixture(
+                holder.path().join("data"), Persisted::default(), crate::storage::test_client(),
+            ));
+            let entries = vec![InstallEntry {
+                source: (), destination: plan.destination, verify: |_, path| Ok(path.is_file()),
+                keep: plan.keep, remove: plan.remove,
+            }];
+            let result = tauri::async_runtime::block_on(install_entries(
+                &state, &directory, "Fixture", InstallSource::Modrinth, "beta.jar".into(),
+                vec![], entries, ResourceKind::Mod, None, None,
+                |_, next, _| async move {
+                    let path = next.join("beta.jar");
+                    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+                    zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+                    zip.write_all(br#"{"id":"beta"}"#).unwrap();
+                    drop(zip.finish().unwrap());
+                    Ok(StagedFile { path, written: true })
+                },
+            ));
+            let error = result.err().expect("a second enabled beta must be refused");
+            assert!(error.contains("bundle.jar") && error.contains("beta"));
+            assert!(path.is_file() && !directory.join("beta.jar").exists());
+        }
+    }
+
+    #[test]
+    fn c34_modrinth_reuse_cannot_drop_an_id_from_the_parked_jar() {
+        use std::io::Write;
+        let holder = crate::instances::StagingDirectory::create(root()).unwrap();
+        let directory = holder.path().join("mods");
+        fs::create_dir(&directory).unwrap();
+        for (name, declarations) in [
+            ("bundle.jar", "[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n"),
+            ("single.jar", "[[mods]]\nmodId='shared'\n"),
+        ] {
+            let mut zip = zip::ZipWriter::new(fs::File::create(directory.join(name)).unwrap());
+            zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(declarations.as_bytes()).unwrap();
+            drop(zip.finish().unwrap());
+        }
+        let state = Arc::new(LauncherState::test_fixture(
+            holder.path().join("data"), Persisted::default(), crate::storage::test_client(),
+        ));
+        let entries = vec![InstallEntry {
+            source: (), destination: "single.jar".into(), verify: |_, path| Ok(path.is_file()),
+            keep: Some("single.jar".into()), remove: vec![("bundle.jar".into(), file_sha512(&directory.join("bundle.jar")).unwrap())],
+        }];
+        let result = tauri::async_runtime::block_on(install_entries(
+            &state, &directory, "Fixture", InstallSource::Modrinth, "single.jar".into(),
+            vec![], entries, ResourceKind::Mod, None, None,
+            |_, _, _| async { panic!("already installed") },
+        ));
+        assert!(result.err().is_some_and(|error| error.contains("first")));
+        assert!(directory.join("bundle.jar").is_file());
+    }
+
+    #[test]
     fn modrinth_stage_requires_every_destination_and_retained_file_in_place() {
         for displaced in ["manual.jar", "dependency.jar", "kept.jar"] {
             let root = root();
@@ -2273,6 +2466,94 @@ mod tests {
         let reopened = reopened.unwrap();
         assert_eq!(reopened.before, journal.before);
         assert_eq!(reopened.after, journal.after);
+    }
+
+    #[test]
+    fn follow_c12_exit_while_verifying_parked_changes_is_recoverable() {
+        let (root, live, transaction, path, mut journal) = setup();
+        let exited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            commit_parking_using(&live, &transaction, &path, &mut journal, |from, to| {
+                fs::write(from.join("user.jar"), b"external").unwrap();
+                rename_to_vacant(from, to)?;
+                panic!("exit after parking");
+            }, fs_rename)
+        }));
+        assert!(exited.is_err());
+        fs::create_dir(&live).unwrap();
+        assert!(recover_one(&live, &journal.id).is_err());
+        fs::remove_dir(&live).unwrap();
+        let recovered = recover_one(&live, &journal.id);
+        let added = fs::read(live.join("user.jar"));
+        cleanup(&root);
+        assert_eq!(recovered.unwrap().status, "recovered");
+        assert_eq!(added.unwrap(), b"external");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn follow_c12_unreadable_parked_tree_can_be_restored_after_unlock() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (root, live, transaction, path, mut journal) = setup();
+        let mut held = None;
+        let error = commit_parking_using(&live, &transaction, &path, &mut journal, |from, to| {
+            fs::write(from.join("user.jar"), b"external").unwrap();
+            rename_to_vacant(from, to)?;
+            fs::create_dir(from).unwrap();
+            held = Some(fs::OpenOptions::new().read(true).share_mode(0).open(to.join("user.jar")).unwrap());
+            Ok(())
+        }, fs_rename);
+        assert!(error.is_err());
+        drop(held);
+        fs::remove_dir(&live).unwrap();
+        let recovered = recover_one(&live, &journal.id);
+        let added = fs::read(live.join("user.jar"));
+        cleanup(&root);
+        assert_eq!(recovered.unwrap().status, "recovered");
+        assert_eq!(added.unwrap(), b"external");
+    }
+
+    #[test]
+    fn c12_a_file_added_after_the_check_stops_the_commit_and_stays_live() {
+        let (root, live, transaction, path, mut journal) = setup();
+        // Another launcher adds a file after the final check, just before the live tree moves.
+        let error = commit_parking_using(&live, &transaction, &path, &mut journal, |from, to| {
+            fs::write(from.join("user.jar"), b"another launcher").unwrap();
+            rename_to_vacant(from, to)
+        }, fs_rename);
+        let added = fs::read(live.join("user.jar"));
+        let old = live.join("old.jar").is_file();
+        let published = live.join("new.jar").exists();
+        let parked = transaction.join("before").exists();
+        let saved = read_journal(&path, &live).map(|saved| saved.status);
+        cleanup(&root);
+        assert!(error.is_err(), "the commit stops");
+        assert_eq!(added.unwrap(), b"another launcher");
+        assert!(old && !published && !parked, "the live tree is put back unchanged");
+        assert_eq!(journal.status, "failed");
+        assert_eq!(saved.unwrap(), "failed");
+    }
+
+    #[test]
+    fn c12_a_changed_tree_that_cannot_be_put_back_stays_recoverable() {
+        let (root, live, transaction, path, mut journal) = setup();
+        let error = commit_parking_using(&live, &transaction, &path, &mut journal, |from, to| {
+            fs::write(from.join("user.jar"), b"another launcher").unwrap();
+            rename_to_vacant(from, to)?;
+            // Something takes the live name before the tree can go back.
+            fs::create_dir(from).unwrap();
+            Ok(())
+        }, fs_rename);
+        let published = live.join("new.jar").exists();
+        fs::remove_dir(&live).unwrap();
+        let recovered = recover_one(&live, &journal.id);
+        let added = fs::read(live.join("user.jar"));
+        let old = live.join("old.jar").is_file();
+        cleanup(&root);
+        assert!(error.is_err() && !published);
+        assert_eq!(journal.status, "recoveryRequired");
+        assert_eq!(recovered.unwrap().status, "recovered");
+        assert_eq!(added.unwrap(), b"another launcher");
+        assert!(old);
     }
 
     #[test]

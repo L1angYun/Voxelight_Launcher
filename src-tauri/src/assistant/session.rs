@@ -85,11 +85,22 @@ pub(crate) struct Signal {
     // Only a running worker or blocking scan should extend the slot lifetime.
     pub(super) permit: std::sync::Weak<tokio::sync::OwnedSemaphorePermit>,
     notify: tokio::sync::Notify,
+    // The running turn's deadline. A write that has not started by then never starts.
+    deadline: Mutex<Option<Instant>>,
 }
 
 impl Signal {
     pub fn stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
+    }
+    pub(super) fn set_deadline(&self, deadline: Instant) {
+        *self.deadline.lock().unwrap_or_else(|p| p.into_inner()) = Some(deadline);
+    }
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        *self.deadline.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    pub(super) fn expired(&self) -> bool {
+        self.deadline().is_some_and(|deadline| Instant::now() >= deadline)
     }
     pub(super) fn while_active(&self, publish: impl FnOnce()) {
         let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());

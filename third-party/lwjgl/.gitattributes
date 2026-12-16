@@ -1,0 +1,7 @@
+# The patches apply to LF sources with git apply, and sha256sum -c reads LF lines:
+# never convert their line endings. A blank context line in a patch is a single
+# space, which is part of the format, not trailing whitespace.
+*.patch text eol=lf -whitespace
+SHA256SUMS text eol=lf
+# The built libraries are binary.
+*.dll binary

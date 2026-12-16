@@ -98,6 +98,26 @@ impl RetryRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct PackInstallation {
+    game_folder: String,
+    version: String,
+    lock_sha256: String,
+}
+
+impl PackInstallation {
+    fn matches_at(&self, folder: &str) -> Option<bool> {
+        crate::storage::validate_id(&self.version).ok()?;
+        let root = crate::processes::configured_game_root(Path::new(folder)).ok()?;
+        if !root.is_dir() {
+            return None;
+        }
+        let directory = crate::storage::safe_join(&root, &format!("versions/{}", self.version)).ok()?;
+        crate::modpacks::pack_update::installed_lock_matches(&directory, &self.lock_sha256)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DownloadJob {
     pub id: String,
     pub kind: String,
@@ -110,7 +130,14 @@ pub struct DownloadJob {
     pub result_instance_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_game_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pack_installation: Option<PackInstallation>,
+    #[serde(skip)]
+    pack_deferred: bool,
     pub status: String,
+    // Only the live caller needs to distinguish queue refusal from cancellation after activation.
+    #[serde(skip)]
+    pub(crate) started: bool,
     pub stage: String,
     pub completed: usize,
     pub total: usize,
@@ -131,6 +158,10 @@ pub struct DownloadJob {
     /// The task this one retried.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retried_from: Option<String>,
+    /// Earlier attempts whose parts this task can resume even when a
+    /// link in its retry chain disappears from history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherited_parts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     superseded: Option<bool>,
     /// Computed for every snapshot from the payload and the history; a stored
@@ -144,6 +175,36 @@ pub struct DownloadJob {
 }
 
 impl DownloadJob {
+    fn reconcile_pack(&mut self, data: &crate::models::Persisted) {
+        let Some(pack) = &self.pack_installation else { return };
+        if self.status != "interrupted" || self.kind != "modpack" {
+            return;
+        }
+        // Resolve only configured destinations. The journal may have been
+        // copied from another profile, and the folder name alone can recur.
+        self.pack_deferred = true;
+        let Some(folder) = data.config.game_folder_roots().into_iter()
+            .find(|folder| crate::models::same_game_folder_path(folder, &pack.game_folder)) else { return };
+        let Some(installed) = pack.matches_at(&folder) else { return };
+        self.pack_deferred = false;
+        if !installed {
+            return;
+        }
+        if let Some(instance) = data.instances.iter()
+            .find(|item| !item.hidden && item.folder_missing_since.is_none()
+                && crate::instances::matches_version_folder(item, &folder, &pack.version))
+        {
+            self.result_instance_id = Some(instance.id.clone());
+            self.result_game_folder = Some(instance.game_folder.clone());
+            self.error = None;
+            update_state(self, "completed", Some("complete"), "任务完成");
+        } else {
+            // Publication succeeded but registration was interrupted. Keep
+            // the files for the folder scan, just like PACK_FILES_KEPT.
+            self.retry = None;
+        }
+    }
+
     fn retry_folder(&self) -> Option<&str> {
         self.retry.as_ref()?.get("gameFolder")?.as_str()
     }
@@ -202,8 +263,9 @@ fn resumes_parts(job: &DownloadJob, jobs: &[DownloadJob]) -> bool {
     }
 }
 
-/// The rows a task was retried from, nearest first; bounded so a corrupt
-/// journal with a cycle cannot loop.
+/// The rows a task was retried from, nearest first, then the cleared
+/// attempts it and those rows inherited; bounded so a corrupt journal with a
+/// cycle cannot loop.
 fn retry_ancestors(id: &str, jobs: &[DownloadJob]) -> Vec<String> {
     let mut chain = Vec::new();
     let mut current = id;
@@ -216,6 +278,16 @@ fn retry_ancestors(id: &str, jobs: &[DownloadJob]) -> Vec<String> {
         }
         chain.push(parent.to_owned());
         current = parent;
+    }
+    let inherited: Vec<String> = std::iter::once(id)
+        .chain(chain.iter().map(String::as_str))
+        .filter_map(|row| jobs.iter().find(|job| job.id == row))
+        .flat_map(|job| job.inherited_parts.iter().cloned())
+        .collect();
+    for attempt in inherited {
+        if attempt != id && !chain.contains(&attempt) {
+            chain.push(attempt);
+        }
     }
     chain
 }
@@ -270,6 +342,26 @@ enum RunSignal {
 
 type TaskSignal = watch::Sender<RunSignal>;
 
+/// A background check must follow its original task even if the queue advances.
+#[derive(Clone, Default)]
+pub(crate) struct TaskCancellation(Option<watch::Receiver<RunSignal>>);
+
+impl TaskCancellation {
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.0.as_ref().is_some_and(|signal| matches!(*signal.borrow(), RunSignal::Cancelled | RunSignal::Finished)) {
+            return Err(CANCELLED.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn during<F: Future>(self, future: F) -> Result<F::Output, String> {
+        match self.0 {
+            Some(signal) => race_cancellation(signal, future).await,
+            None => Ok(future.await),
+        }
+    }
+}
+
 /// Session cancellation can run under launcher locks. Only wake the exact
 /// reservations here. Their runners publish terminal states and do disk I/O.
 /// Weak handles cannot retain a finished task or affect a subsequent retry.
@@ -285,11 +377,13 @@ struct ReservationSignals {
 }
 
 impl TurnReservations {
-    pub(crate) fn track(&self, control: &DownloadControl, id: &str) {
+    pub(crate) fn track(&self, control: &DownloadControl, id: &str, deadline: Option<Instant>) {
         let signal = {
             let Ok(mut scheduler) = control.scheduler.lock() else { return };
             let Some(task) = scheduler.live.get_mut(id) else { return };
             task.check_at_spawn = true;
+            // A detached retry can still be queued when the next turn starts.
+            task.start_deadline = deadline;
             task.signal.clone()
         };
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -374,13 +468,14 @@ pub(crate) type AdmissionCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 tokio::task_local! {
     // Only the future reserving this task may attach its admission check.
-    pub(crate) static RESERVATION_OWNER: (AdmissionCheck, Box<dyn Fn(&DownloadControl, &str) + Send + Sync>);
+    pub(crate) static RESERVATION_OWNER: (AdmissionCheck, Option<Instant>, Box<dyn Fn(&DownloadControl, &str) + Send + Sync>);
 }
 
 struct PendingTask {
     network_bytes: u64,
     result_instance: Option<(String, String)>,
     admission: Option<AdmissionCheck>,
+    start_deadline: Option<Instant>,
     signal: Arc<TaskSignal>,
     reservation: Option<Reservation>,
     claimed: bool,
@@ -608,11 +703,13 @@ fn snapshot_of(state: &Scheduler) -> DownloadSnapshot {
         .cloned()
         .collect();
     for task in &mut tasks {
-        task.retryable = retry_plan(task, &state.jobs).is_ok();
+        task.retryable = !task.pack_deferred && retry_plan(task, &state.jobs).is_ok();
         if let Some(serde_json::Value::Object(payload)) = &mut task.retry {
             payload.remove("gameFolder");
         }
+        task.pack_installation = None;
         task.superseded = None; // The journal flag is private to the scheduler.
+        task.inherited_parts.clear();
         task.cause = task.error.as_deref().map(crate::errors::expected).filter(|cause| cause.code != "internal.unexpected");
     }
     DownloadSnapshot { revision: state.revision, tasks }
@@ -645,8 +742,11 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         label: job.label.into(),
         display_target: job.display_target.map(str::to_owned),
         result_instance_id: None,
+        pack_installation: None,
+        pack_deferred: false,
         result_game_folder: None,
         status: if job.start_now { "running" } else { "queued" }.into(),
+        started: job.start_now,
         stage: "queued".into(),
         completed: 0,
         total: 0,
@@ -660,6 +760,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         updated_at: time,
         retry: job.retry.as_ref().map(|request| request.stored_in(folder)),
         retried_from: job.retried_from,
+        inherited_parts: Vec::new(),
         superseded: None,
         retryable: false,
         cause: None,
@@ -670,6 +771,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
             network_bytes: 0,
             result_instance: None,
             admission: None,
+            start_deadline: None,
             signal: Arc::new(watch::channel(RunSignal::Ready).0),
             reservation: job.reservation,
             claimed: false,
@@ -678,7 +780,14 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
     );
     if state.jobs.len() > 200 {
         if let Some(index) = state.jobs.iter().position(|job| !state.live.contains_key(&job.id)) {
-            state.jobs.remove(index);
+            let evicted = state.jobs.remove(index);
+            for child in state.jobs.iter_mut().filter(|job| job.retried_from.as_ref() == Some(&evicted.id)) {
+                for owner in evicted.retried_from.iter().chain(&evicted.inherited_parts) {
+                    if !child.inherited_parts.contains(owner) {
+                        child.inherited_parts.push(owner.clone());
+                    }
+                }
+            }
         }
     }
     Some(())
@@ -726,7 +835,7 @@ fn write_journal(path: &Path, jobs: &[DownloadJob]) -> Result<(), String> {
 }
 
 impl DownloadControl {
-    pub fn load(directory: PathBuf, limit: u64) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn load(directory: PathBuf, limit: u64, data: &crate::models::Persisted) -> Result<Self, Box<dyn std::error::Error>> {
         let path = directory.join("download-jobs.json");
         let mut result = Self::default();
         result.journal = Some(path.clone());
@@ -754,6 +863,7 @@ impl DownloadControl {
                                 "上次运行被中断，可重试继续复用已校验文件",
                             );
                         }
+                        job.reconcile_pack(data);
                     }
                     state.jobs = jobs;
                 }
@@ -819,6 +929,45 @@ impl DownloadControl {
         Some(out)
     }
 
+    /// `mutate` for an edit that removes history rows (and only changes the
+    /// rows): the journal is saved before anyone sees the edit, and an edit
+    /// that cannot be saved is undone and reported, so nothing that depends
+    /// on it (a snapshot, a part removed) happens.
+    fn mutate_saved<T>(&self, edit: impl FnOnce(&mut Scheduler) -> Option<T>) -> Result<Option<T>, String> {
+        let emitter = self.emitter.lock().ok().and_then(|emit| emit.clone());
+        let (out, snapshot) = {
+            let mut state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
+            let before = state.jobs.clone();
+            let Some(out) = edit(&mut state) else { return Ok(None) };
+            if let Some(path) = &self.journal {
+                if let Err(error) = write_journal(path, &state.jobs) {
+                    state.jobs = before;
+                    return Err(format!("无法保存下载记录，历史未清除：{error}"));
+                }
+            }
+            state.last_save = Instant::now();
+            self.connections.set_owner(state.active.as_deref());
+            state.revision += 1;
+            let snapshot = emitter.as_ref().map(|_| snapshot_of(&state));
+            (out, snapshot)
+        };
+        if let (Some(snapshot), Some(emit)) = (snapshot, emitter) {
+            emit(snapshot);
+        }
+        Ok(Some(out))
+    }
+
+    pub(crate) fn refresh_deferred_packs(&self, data: &crate::models::Persisted) {
+        self.mutate(true, |state| {
+            let mut changed = false;
+            for job in state.jobs.iter_mut().filter(|job| job.pack_deferred) {
+                job.reconcile_pack(data);
+                changed |= !job.pack_deferred;
+            }
+            changed.then_some(())
+        });
+    }
+
     pub fn snapshot(&self) -> DownloadSnapshot {
         self.scheduler
             .lock()
@@ -862,15 +1011,25 @@ impl DownloadControl {
         // Managed servers start under the operation lock immediately. They
         // still need the same session owner as a queued game launch.
         let track_owner = job.reservation.is_some() || job.kind == "server-start";
+        let mut refusal = "已有下载或启动准备任务运行";
         self.mutate(true, |state| {
+            // Immediate starts bypass wait_for_turn and activate. Check under
+            // the scheduler lock before publishing a running task.
+            if track_owner && job.start_now {
+                let deadline = RESERVATION_OWNER.try_with(|(_, deadline, _)| *deadline).ok().flatten();
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    refusal = CANCELLED;
+                    return None;
+                }
+            }
             insert_job(state, &id, job, folder.as_deref())?;
             if track_owner {
-                state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _)| check.clone()).ok();
+                state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _, _)| check.clone()).ok();
             }
             Some(())
-        }).ok_or("已有下载或启动准备任务运行")?;
+        }).ok_or(refusal)?;
         if track_owner {
-            let _ = RESERVATION_OWNER.try_with(|(_, notify)| notify(self, &id));
+            let _ = RESERVATION_OWNER.try_with(|(_, _, notify)| notify(self, &id));
         }
         Ok(id)
     }
@@ -951,6 +1110,23 @@ impl DownloadControl {
                     return None;
                 }
             }
+            // Storage may have returned or the original install may have
+            // reappeared since the interrupted task was offered for retry.
+            if let Some(pack) = &job?.pack_installation {
+                let configured = self.retry_folder.lock().ok()?.clone();
+                let installed = configured.as_deref()
+                    .filter(|path| crate::models::same_game_folder_path(path, &pack.game_folder))
+                    .and_then(|path| pack.matches_at(path));
+                if installed != Some(false) {
+                    // Publish the refusal too. Otherwise a stale Retry button
+                    // survives until restart, even after a matching receipt.
+                    let row = state.jobs.iter_mut().find(|row| row.id == id)?;
+                    if row.status == "interrupted" {
+                        row.pack_deferred = true;
+                    }
+                    return Some(Err(RETRY_UNSUPPORTED.to_owned()));
+                }
+            }
             let (kind, target, label, display) = retry_job(&request);
             // A resource retry is claimed like a first run, with the identical request.
             let reservation = match &request {
@@ -973,10 +1149,10 @@ impl DownloadControl {
             if let Some((_, check)) = approved {
                 state.live.get_mut(&new_id)?.admission = Some(check.clone());
             }
-            Some(request)
+            Some(Ok(request))
         });
         match (request, refusal) {
-            (Some(request), _) => Ok((new_id, request)),
+            (Some(result), _) => result.map(|request| (new_id, request)),
             (None, Some(reason)) => Err(reason),
             (None, None) => Err("下载任务状态异常".into()),
         }
@@ -1054,30 +1230,42 @@ impl DownloadControl {
     /// interrupted rows stay (they can resume), and the same refusal and part
     /// rules as `clear_unfinished` apply.
     pub(crate) fn clear_history(&self, stores: &[crate::parts::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
+        self.clear_history_if(stores, include_completed, || true)
+    }
+
+    fn clear_history_if(
+        &self,
+        stores: &[crate::parts::PartStore],
+        include_completed: bool,
+        admit: impl FnOnce() -> bool,
+    ) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
         let mut resumable = std::collections::HashSet::new();
-        let tasks = self.mutate(true, |state| {
+        let tasks = self.mutate_saved(|state| {
             if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued")) {
                 refusal = Some(BUSY);
                 return None;
             }
+            if !admit() {
+                refusal = Some(CANCELLED);
+                return None;
+            }
             let before = state.jobs.len();
+            // Capture every owner before deleting links. Even a surviving
+            // ancestor can become unreachable through a cancelled retry.
+            let chains: Vec<_> = state.jobs.iter().enumerate()
+                .filter(|(_, job)| resumes_parts(job, &state.jobs))
+                .map(|(index, job)| (index, retry_ancestors(&job.id, &state.jobs)))
+                .collect();
+            for (index, chain) in chains {
+                let job = &mut state.jobs[index];
+                resumable.insert(job.id.clone());
+                resumable.extend(chain.iter().cloned());
+                job.inherited_parts = chain;
+            }
             state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled") || include_completed && job.status == "completed"));
-            resumable = state
-                .jobs
-                .iter()
-                .filter(|job| resumes_parts(job, &state.jobs))
-                .map(|job| job.id.clone())
-                .collect();
-            // A retry reopens the parts its earlier attempts recorded, so the
-            // whole chain it was retried from counts as resumable too.
-            let ancestors: Vec<String> = resumable
-                .iter()
-                .flat_map(|id| retry_ancestors(id, &state.jobs))
-                .collect();
-            resumable.extend(ancestors);
             Some(before - state.jobs.len())
-        });
+        })?;
         match (tasks, refusal) {
             (Some(tasks), _) => {
                 // Nothing was kept by an empty clear: leave every part alone.
@@ -1100,7 +1288,7 @@ impl DownloadControl {
     /// Removes all finished task history when idle (used by factory reset).
     pub(crate) fn clear_all_history(&self, stores: &[crate::parts::PartStore]) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
-        let tasks = self.mutate(true, |state| {
+        let tasks = self.mutate_saved(|state| {
             if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued" | "paused")) {
                 refusal = Some(BUSY);
                 return None;
@@ -1108,7 +1296,7 @@ impl DownloadControl {
             let before = state.jobs.len();
             state.jobs.clear();
             Some(before)
-        });
+        })?;
         match (tasks, refusal) {
             (Some(tasks), _) => {
                 let bytes = crate::parts::remove_unreferenced(stores);
@@ -1222,13 +1410,17 @@ impl DownloadControl {
             if job.status != "queued" {
                 return None;
             }
-            // Cancellation may win between receiving the lock and activation.
-            if *state.live.get(id)?.signal.borrow() == RunSignal::Cancelled {
+            // Cancellation or expiry can win between receiving the lock and activation.
+            let task = state.live.get(id)?;
+            if *task.signal.borrow() == RunSignal::Cancelled
+                || task.start_deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            {
                 state.live.remove(id);
                 update_state(job, "cancelled", Some("cancelled"), CANCELLED);
                 return Some(false);
             }
             state.active = Some(id.into());
+            job.started = true;
             update_state(job, "running", None, "正在准备");
             Some(true)
         })
@@ -1249,6 +1441,23 @@ impl DownloadControl {
         self.create_job(kind, target, label, Some(display_target), None, true)
     }
 
+    /// A failed journal write must stop publication. Progress saves can be
+    /// best effort, but this is the only link from Retry to the installed pack.
+    pub(crate) fn prepare_pack_install(&self, instance: &Instance, lock_sha256: String) -> Result<String, String> {
+        let mut state = self.scheduler.lock().map_err(|_| CANCELLED)?;
+        let id = state.active.clone().ok_or(CANCELLED)?;
+        let job = state.jobs.iter_mut().find(|job| job.id == id && job.kind == "modpack").ok_or(CANCELLED)?;
+        job.pack_installation = Some(PackInstallation {
+            game_folder: instance.game_folder.clone(),
+            version: instance.version_id.clone(),
+            lock_sha256,
+        });
+        if let Some(path) = &self.journal {
+            write_journal(path, &state.jobs)?;
+        }
+        Ok(id)
+    }
+
     // A queued install returns to its runner before the terminal snapshot is published.
     pub(crate) fn record_instance(&self, id: &str, instance: &Instance) {
         let Ok(mut state) = self.scheduler.lock() else { return };
@@ -1264,31 +1473,35 @@ impl DownloadControl {
         self.finish(id, result.err().map(String::as_str));
     }
 
-    pub fn finish(&self, id: &str, error: Option<&str>) {
+    /// Returns true when cancellation took precedence over a failure.
+    pub fn finish(&self, id: &str, error: Option<&str>) -> bool {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             let task = state.live.remove(id)?;
             job.network_bytes = task.network_bytes;
-            let signal = task.signal;
+            // Session cancellation can also set this signal outside the scheduler.
+            let previous = task.signal.send_replace(RunSignal::Finished);
+            let cancelled = error.is_some() && previous == RunSignal::Cancelled;
             if let (None, Some((instance, folder))) = (error, task.result_instance) {
                 job.result_instance_id = Some(instance);
                 job.result_game_folder = (!folder.is_empty()).then_some(folder);
             }
             let (status, stage, message) = match error {
                 None => ("completed", "complete", "任务完成"),
-                Some(_) if *signal.borrow() == RunSignal::Cancelled => {
-                    ("cancelled", "cancelled", CANCELLED)
-                }
+                Some(_) if cancelled => ("cancelled", "cancelled", CANCELLED),
                 Some(error) => ("failed", "failed", error),
             };
             update_state(job, status, Some(stage), message);
-            job.error = error.map(str::to_owned);
+            job.error = if cancelled && job.kind == "launch" {
+                Some(CANCELLED.to_owned())
+            } else {
+                error.map(str::to_owned)
+            };
             if state.active.as_deref() == Some(id) {
                 state.active = None;
             }
-            signal.send_replace(RunSignal::Finished);
-            Some(())
-        });
+            Some(cancelled)
+        }).unwrap_or(false)
     }
 
     /// Stamp progress synchronously while on the source task's stack. Do not
@@ -1389,17 +1602,23 @@ impl DownloadControl {
         operation: &'a tokio::sync::Mutex<()>,
         id: &str,
     ) -> Result<tokio::sync::MutexGuard<'a, ()>, String> {
-        let (signal, admission, retry_folder) = {
+        let (signal, admission, deadline, retry_folder) = {
             let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
             let pending = state.live.get(id).ok_or(CANCELLED)?;
             let folder = state.jobs.iter().find(|job| job.id == id).and_then(DownloadJob::retry_folder);
-            (pending.signal.subscribe(), pending.admission.clone(), folder.map(str::to_owned))
+            (pending.signal.subscribe(), pending.admission.clone(), pending.start_deadline, folder.map(str::to_owned))
         };
-        let guard = race_cancellation(signal, operation.lock()).await.inspect_err(|_| {
+        // Only bound the queue wait. Once activated, a task owns its cleanup and commit.
+        let wait = race_cancellation(signal, operation.lock());
+        let guard = match deadline {
+            Some(end) => tokio::time::timeout_at(end.into(), wait).await.unwrap_or_else(|_| Err(CANCELLED.into())),
+            None => wait.await,
+        }.inspect_err(|_| {
             // A session stop signals the waiter without taking the scheduler.
             self.cancel(id);
         })?;
-        if admission.is_some_and(|check| !check()) {
+        // A ready lock may win the timeout poll even after the deadline.
+        if admission.is_some_and(|check| !check()) || deadline.is_some_and(|end| Instant::now() >= end) {
             self.cancel(id);
             return Err(CANCELLED.into());
         }
@@ -1416,6 +1635,16 @@ impl DownloadControl {
     pub async fn checkpoint(&self) -> Result<(), String> {
         match self.active_signal() {
             Some(signal) => checkpoint(signal).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Capture this task's signal before spawning a blocking scan. A worker
+    /// that outlives its caller must never start following the next task.
+    pub(crate) fn blocking_checkpoint(&self) -> impl Fn() -> Result<(), String> + Send + 'static {
+        let signal = self.active_signal();
+        move || match &signal {
+            Some(signal) => tokio::runtime::Handle::current().block_on(checkpoint(signal.clone())),
             None => Ok(()),
         }
     }
@@ -1450,11 +1679,12 @@ impl DownloadControl {
         self.stall_ms.store(limit.as_millis().max(1) as u64, Ordering::Relaxed);
     }
 
+    pub(crate) fn task_cancellation(&self) -> TaskCancellation {
+        TaskCancellation(self.active_signal())
+    }
+
     pub async fn during_cancellable_io<F: Future>(&self, future: F) -> Result<F::Output, String> {
-        match self.active_signal() {
-            Some(signal) => race_cancellation(signal, future).await,
-            None => Ok(future.await),
-        }
+        self.task_cancellation().during(future).await
     }
 
     /// Recheck the Lumen owner outside the scheduler lock, including after
@@ -1474,6 +1704,41 @@ impl DownloadControl {
             return Err(CANCELLED.into());
         }
         Ok(())
+    }
+
+    /// Starts a helper process (an installer or a patcher) for the active task
+    /// unless it was cancelled. The check and the start hold the task signal,
+    /// so a cancel that returned first stops the start, and a later one waits
+    /// for it and then ends the process through the task's cancellable wait.
+    pub(crate) async fn spawn_unless_cancelled<T>(
+        &self,
+        spawn: impl FnOnce() -> std::io::Result<T>,
+    ) -> Result<std::io::Result<T>, String> {
+        let mut spawn = Some(spawn);
+        loop {
+            self.checkpoint().await?;
+            let signal = {
+                let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
+                match state.active.as_ref().and_then(|id| state.live.get(id)) {
+                    Some(task) => task.signal.clone(),
+                    None => return Ok(spawn.take().ok_or(CANCELLED)?()),
+                }
+            };
+            let (mut started, mut paused) = (None, false);
+            signal.send_if_modified(|current| {
+                match *current {
+                    RunSignal::Ready | RunSignal::Starting => started = spawn.take().map(|spawn| spawn()),
+                    RunSignal::Paused => paused = true,
+                    RunSignal::Cancelled | RunSignal::Finished => {}
+                }
+                false
+            });
+            match started {
+                Some(result) => return Ok(result),
+                None if paused => continue,
+                None => return Err(CANCELLED.into()),
+            }
+        }
     }
 
     /// Cancellation and starting the operating-system process have one ordering.
@@ -1747,20 +2012,16 @@ pub async fn retry_download_task(
     Ok(id)
 }
 
-pub(crate) async fn clear_unfinished_downloads_for_state(
-    state: &Arc<LauncherState>,
+pub(crate) fn clear_unfinished_downloads_for_state(
+    state: &LauncherState,
+    admit: impl FnOnce() -> bool,
 ) -> Result<ClearUnfinishedResult, String> {
-    let shared = state.clone();
-    tokio::task::spawn_blocking(move || {
-        let game_root = shared
-            .snapshot()
-            .ok()
-            .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
-        let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
-        shared.control.clear_unfinished(&stores)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let game_root = state
+        .snapshot()
+        .ok()
+        .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
+    let stores = crate::parts::startup_stores(&state.data_dir, game_root.as_deref());
+    state.control.clear_history_if(&stores, false, admit)
 }
 
 /// Retries every failed task that can still run, in history order. The new
@@ -1896,7 +2157,7 @@ mod tests {
             .join("target/m04-probes")
             .join(uuid::Uuid::new_v4().to_string());
         fs::create_dir_all(&directory).unwrap();
-        let control = Arc::new(DownloadControl::load(directory.clone(), 0).unwrap());
+        let control = Arc::new(DownloadControl::load(directory.clone(), 0, &Default::default()).unwrap());
         let task = control.begin("install", "fixture", "Fixture").unwrap();
 
         // Hold an in-flight progress mutation until a terminal writer attempts to
@@ -2023,6 +2284,55 @@ mod tests {
     }
 
     #[test]
+    fn a_helper_process_starts_only_while_its_task_runs_and_in_one_order_with_cancel() {
+        use std::sync::atomic::AtomicUsize;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = Arc::new(DownloadControl::default());
+            let starts = AtomicUsize::new(0);
+            let start = || {
+                starts.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            };
+            // A cancel that returned before the start wins.
+            let task = control.begin("install", "test", "Test").unwrap();
+            control.cancel(&task);
+            assert_eq!(control.spawn_unless_cancelled(start).await.unwrap_err(), CANCELLED);
+            assert_eq!(starts.load(Ordering::SeqCst), 0);
+            control.finish(&task, Some(CANCELLED));
+
+            // A paused task starts once it is resumed.
+            let task = control.begin("install", "next", "Next").unwrap();
+            control.set_paused(&task, true);
+            let waiter = control.spawn_unless_cancelled(start);
+            tokio::pin!(waiter);
+            assert!(tokio::time::timeout(Duration::from_millis(20), &mut waiter).await.is_err());
+            control.set_paused(&task, false);
+            assert!(waiter.await.unwrap().is_ok());
+            assert_eq!(starts.load(Ordering::SeqCst), 1);
+
+            // A cancel that comes during the start waits for it, so the task's
+            // cancellable wait sees the process and ends it.
+            let (inside, entered) = std::sync::mpsc::channel();
+            let canceller = {
+                let (control, task) = (control.clone(), task.clone());
+                std::thread::spawn(move || {
+                    entered.recv().unwrap();
+                    control.cancel(&task);
+                    std::time::Instant::now()
+                })
+            };
+            let finished = control.spawn_unless_cancelled(|| {
+                inside.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+                Ok(std::time::Instant::now())
+            }).await.unwrap().unwrap();
+            assert!(canceller.join().unwrap() >= finished);
+            assert_eq!(control.checkpoint().await.unwrap_err(), CANCELLED);
+            control.finish(&task, Some(CANCELLED));
+        });
+    }
+
+    #[test]
     fn progress_is_stamped_at_source_and_stale_pause_or_cancel_does_not_touch_the_next_job() {
         let control = DownloadControl::default();
         let first = control.begin("install", "same", "Fixture").unwrap();
@@ -2144,7 +2454,7 @@ mod tests {
             Self(directory)
         }
         fn load(&self) -> DownloadControl {
-            DownloadControl::load(self.0.clone(), 0).unwrap()
+            DownloadControl::load(self.0.clone(), 0, &Default::default()).unwrap()
         }
         fn corrupt_copies(&self) -> usize {
             fs::read_dir(&self.0).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("download-jobs-corrupt-")).count()
@@ -2772,6 +3082,90 @@ mod tests {
         assert!(paused_owned.file(store.root(), "part").is_file(), "the paused task resumes this part");
         assert!(unrecorded.file(store.root(), "part").is_file(), "a part without a record may be the paused task's");
         control.finish(&paused, Some(CANCELLED));
+    }
+
+    #[test]
+    fn a_retry_keeps_earlier_owners_when_history_reaches_its_limit() {
+        let mut parent = retry_row("b", "install", "1.20.1", "cancelled", payload("install"));
+        parent["retriedFrom"] = serde_json::json!("a");
+        let mut rows = vec![parent];
+        rows.extend((1..200).map(|i| row(&format!("failed-{i}"), "install", "1.20.1", "failed")));
+        let journal = Journal::new(serde_json::json!(rows));
+        let control = journal.load();
+        let store = PartStore::new(journal.0.join("parts"));
+        let first = owned_part(&store, 53, 9, &["a"]);
+        control.queue_retry("b").unwrap();
+        drop(control);
+        let control = journal.load();
+        assert_eq!(control.clear_unfinished(std::slice::from_ref(&store)).unwrap().tasks, 199);
+        assert!(!gone(&store, &first));
+    }
+
+    #[test]
+    fn clear_keeps_the_part_of_every_attempt_an_interrupted_retry_came_from() {
+        for (status, removed) in [("failed", 2), ("interrupted", 1)] {
+            check_retry_parts_after_clear(status, removed);
+        }
+    }
+
+    fn check_retry_parts_after_clear(first_status: &str, removed: usize) {
+        // "a" stopped after writing bytes; its retry "b" was cancelled before
+        // it opened the part; b's retry "c" was interrupted by a shutdown.
+        let mut b = retry_row("b", "install", "1.20.1", "cancelled", payload("install"));
+        b["retriedFrom"] = serde_json::json!("a");
+        let mut c = retry_row("c", "install", "1.20.1", "interrupted", payload("install"));
+        c["retriedFrom"] = serde_json::json!("b");
+        let journal = Journal::new(serde_json::json!([retry_row("a", "install", "1.20.1", first_status, payload("install")), b, c]));
+        let control = journal.load();
+        let store = PartStore::new(journal.0.join("parts"));
+        let first = owned_part(&store, 51, 9, &["a"]);
+        assert_eq!(control.clear_unfinished(std::slice::from_ref(&store)).unwrap().tasks, removed);
+        assert!(!gone(&store, &first), "c resumes the part a wrote");
+
+        // After a restart a later clear still keeps it: c carries what it inherited.
+        let path = journal.0.join("download-jobs.json");
+        let mut rows: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        rows.push(row("failed-later", "install", "1.20.1", "failed"));
+        fs::write(&path, serde_json::to_vec(&rows).unwrap()).unwrap();
+        let control = journal.load();
+        let later = owned_part(&store, 52, 7, &["failed-later"]);
+        assert_eq!(control.clear_unfinished(std::slice::from_ref(&store)).unwrap().tasks, 1);
+        assert!(gone(&store, &later));
+        assert!(!gone(&store, &first), "c still resumes the part a wrote");
+    }
+
+    #[test]
+    fn a_history_clear_that_cannot_be_saved_changes_nothing() {
+        let journal = Journal::new(serde_json::json!([
+            row("failed-1", "install", "1.20.1", "failed"),
+            row("completed", "install", "1.20.1", "completed"),
+        ]));
+        let control = journal.load();
+        let store = PartStore::new(journal.0.join("parts"));
+        let failed = owned_part(&store, 41, 24, &["failed-1"]);
+        let published = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = published.clone();
+        control.set_emitter(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        // A folder where the journal is written: saving it fails.
+        let path = journal.0.join("download-jobs.json");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        assert!(control.clear_unfinished(std::slice::from_ref(&store)).is_err());
+        assert!(control.clear_history(std::slice::from_ref(&store), true).is_err());
+        assert!(control.clear_all_history(std::slice::from_ref(&store)).is_err());
+        let listed = control.list();
+        assert_eq!(listed.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["failed-1", "completed"], "the history is unchanged");
+        assert_eq!(published.load(Ordering::SeqCst), 0, "no snapshot without the rows removed");
+        assert!(!gone(&store, &failed), "the parts stay with the rows that kept them");
+
+        // Once the journal can be saved again, the same clear goes through.
+        fs::remove_dir(&path).unwrap();
+        assert_eq!(control.clear_unfinished(std::slice::from_ref(&store)).unwrap().tasks, 1);
+        assert!(gone(&store, &failed));
+        assert_eq!(journal.load().list().iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["completed"]);
     }
 
     #[test]

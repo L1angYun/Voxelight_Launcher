@@ -1369,6 +1369,37 @@ fn the_turn_deadline_covers_approvals_and_pending_provider_requests() {
 }
 
 #[test]
+fn an_approved_write_waiting_past_the_turn_deadline_never_runs() {
+    let id = cid("late-wait");
+    let args = json!({ "instanceId": "inst-1", "notes": "After the deadline" });
+    let mock = MockProvider::openai(vec![openai_calls(&[(id, "update_instance_notes", args.clone())])]);
+    let (_root, mut ctx) = fixture("openai", mock.port, "controlled");
+    let registry = approval::ApprovalRegistry::default();
+    let mut session = crate::assistant::session::Conversation::new(
+        crate::assistant::profiles::default_snapshot(&ctx.state).unwrap(),
+    );
+    ctx.turn = Some(session.signal.clone());
+    let first = block_on(run_in_session(&ctx, user_turn("Edit"), &mut session, &registry)).unwrap();
+    let mut binding = registry.consume(id, "update_instance_notes", &args).unwrap();
+    binding.deadline = Some(Instant::now() + Duration::from_millis(300));
+    registry.issue(id, "update_instance_notes", &args, binding);
+    let late = block_on(async {
+        // Another operation holds the lock until after the deadline, then lets the write in.
+        let held = ctx.state.operation.lock().await;
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            drop(held);
+        };
+        let resume = continue_turn(first.continuation.unwrap(), &[id], &[]);
+        futures_util::future::join(run_in_session(&ctx, resume, &mut session, &registry), release).await.0
+    })
+    .unwrap();
+    assert_eq!(trace(&late, id).summary, TURN_EXPIRED);
+    assert_eq!(notes(&ctx), "Initial note");
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[test]
 fn an_unsolicited_call_cannot_be_accepted_with_tools_unavailable() {
     let mut reply = openai_calls(&[("unexpected", "list_instances", json!({}))]);
     reply["choices"][0]["message"]["content"] = json!("Invalid answer.");
@@ -1875,6 +1906,34 @@ fn managed_server_and_running_game_details_name_the_call_target() {
     assert!(detail(call(no_server), "managedServer").unresolved);
     assert!(call(no_game).unresolved);
     assert!(detail(call(no_game), "game").unresolved);
+}
+
+#[test]
+fn managed_server_list_reports_the_port_an_imported_server_starts_on() {
+    let (_root, ctx) = fixture("openai", 9, "readOnly");
+    let id = uuid::Uuid::new_v4().to_string();
+    let rel = "libraries/net/neoforged/neoforge/21.1.77/win_args.txt";
+    let directory = ctx.state.data_dir.join("servers").join(&id);
+    std::fs::create_dir_all(directory.join(rel).parent().unwrap()).unwrap();
+    let record = json!({
+        "id": id, "name": "Imported Pack", "versionId": "1.21.1", "createdAt": "2026-01-01T00:00:00Z",
+        "settings": {}, "source": "imported", "argsFile": rel,
+    });
+    std::fs::write(directory.join("server.json"), record.to_string()).unwrap();
+    std::fs::write(directory.join("server.properties"), "server-port=25565\n").unwrap();
+    std::fs::write(directory.join(rel), "cpw.mods.bootstraplauncher.BootstrapLauncher\n--port 25574\n").unwrap();
+
+    let listed = block_on(tools::execute_tool(
+        &ctx,
+        "list_managed_servers",
+        &json!({}),
+        tools::PermissionTier::ReadOnly,
+        false,
+    ))
+    .unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["servers"][0]["port"], 25574, "the arguments file's --port, not server-port");
+    assert_eq!(listed["servers"][0]["portOverridden"], true);
 }
 
 #[test]

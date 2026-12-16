@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "Algunos archivos no se pudieron comprobar por completo, así que puede que falten actualizaciones en esta lista.",
   "instanceSwitcher": {
     "search": "Buscar instancias",
     "listLabel": "Instancias",
@@ -254,6 +255,7 @@
     "proxy.tlsInheritance": "Java solo puede heredar un proxy HTTP. Usa un proxy http:// o elige «Seguir al sistema» o «Desactivado».",
     "proxy.authentication": "El proxy requiere credenciales válidas. Guárdalas e inténtalo de nuevo.",
     "proxy.connection": "No se pudo conectar mediante este proxy. Comprueba el host y el puerto.",
+    "proxy.testUnavailable": "El servidor de descargas ha pedido que esperemos. Vuelve a probar el proxy más tarde.",
     "proxy.tls": "Falló la verificación TLS. Comprueba que el protocolo y los certificados del proxy sean correctos.",
     "proxy.timeout": "Se agotó el tiempo de espera de la conexión con el proxy.",
     "proxy.saveEndpointFirst": "Guarda la dirección del proxy antes de cambiar las credenciales.",
@@ -321,6 +323,8 @@
     "download.retryOtherFolder": "Esta descarga era para otra carpeta del juego: {{path}}. Cambia a esa carpeta en la biblioteca y vuelve a intentarlo.",
     "instance.running": "Esta instancia ya está en ejecución. No la inicies dos veces.",
     "install.gameRunning": "Hay un juego en ejecución en el mismo directorio del juego. Cierra el juego antes de instalar una versión o un cargador.",
+    "diagnostics.changed": "El informe de diagnóstico ha cambiado. Vuelve a analizar el error y revisa el nuevo informe antes de exportarlo.",
+    "game.recoveryPending": "Voxelight aún está comprobando si sigue en ejecución un juego de la sesión anterior. Vuelve a intentarlo en un momento.",
     "instance.notFound": "La instancia ya no existe. Actualiza la biblioteca.",
     "instance.restorePending": "Esta instancia tiene una restauración de copia de seguridad o una actualización de modpack sin terminar. Recupérala desde las copias de seguridad de la instancia antes de iniciarla o modificarla.",
     "instance.conversionPending": "La conversión anterior de esta instancia no terminó, así que todavía no se puede iniciar ni cambiar. Actualiza la biblioteca: Voxelight terminará o deshará la conversión; después, inténtalo de nuevo.",
@@ -641,6 +645,11 @@
     "wake": {
       "crashReason": "Lumen se activó automáticamente: {{target}} se cerró de forma anómala (código de salida {{code}}).",
       "crashPrompt": "«{{target}}» acaba de cerrarse inesperadamente (código de salida {{code}}). Analiza los registros de fallos y los errores recientes, explica la causa más probable y sugiere la solución más segura.",
+      "knownCause": {
+        "graphicsLibraryRace": "El launcher reconoció este cierre como el fallo conocido de LWJGL al iniciar: ocurre dentro de lwjgl.dll y no deja informe de fallos. Parte de eso y después revisa el registro por si hay otra causa.",
+        "patchedLwjglKept": "El launcher detectó que parece que el lwjgl.dll corregido de Voxelight no se pudo cargar, así que esta instancia usará el archivo original desde el próximo inicio. Parte de eso y después revisa el registro por si hay otra causa.",
+        "patchedLwjglNotKept": "El launcher detectó que parece que el lwjgl.dll corregido de Voxelight no se pudo cargar. Si vuelve a ocurrir, se puede desactivar en Ajustes → Java. Parte de eso y después revisa el registro por si hay otra causa."
+      },
       "askLogs": "Pedir análisis a Lumen",
       "logReason": "Analizando registros y diagnósticos de fallos de {{target}}.",
       "logPrompt": "Revisa el diagnóstico de fallos y los registros de errores recientes de {{target}}, resume la causa y recomienda los próximos pasos.",
@@ -734,11 +743,22 @@
     "openAccountsForSkins": "Abre la página Jugadores para soltar una skin .png.",
     "unsupported": "Aquí solo se pueden soltar mods .jar, modpacks o paquetes .mrpack/.zip y skins .png."
   },
+  "updates": {
+    "autoBetaHint": "En esta versión de prueba, el canal Beta está activo por defecto"
+  },
   "external": {
     "openFailed": "El sistema no pudo abrir este enlace. Copia la dirección para abrirla en tu navegador.",
     "address": "Dirección del enlace",
     "copy": "Copiar enlace",
     "copied": "Enlace copiado.",
     "copyFailed": "El portapapeles no está disponible. Selecciona y copia la dirección manualmente."
+  },
+  "patchedLwjgl": {
+    "started": "Este inicio usó el lwjgl.dll corregido de Voxelight para evitar un cierre al iniciar.",
+    "startedNamed": "Se ha iniciado «{{name}}». Este inicio usó el lwjgl.dll corregido de Voxelight para evitar un cierre al iniciar.",
+    "failedKept": "{{name}} se cerró inesperadamente (código de salida {{code}}). Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar, así que esta instancia usará el archivo original a partir de ahora.",
+    "failedNotKept": "{{name}} se cerró inesperadamente (código de salida {{code}}). Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar. Si vuelve a ocurrir, puedes desactivarlo en Ajustes → Java.",
+    "failedKeptUnnamed": "El juego se cerró inesperadamente (código de salida {{code}}). Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar, así que esta instancia usará el archivo original a partir de ahora.",
+    "failedNotKeptUnnamed": "El juego se cerró inesperadamente (código de salida {{code}}). Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar. Si vuelve a ocurrir, puedes desactivarlo en Ajustes → Java."
   }
 }

@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "Some files could not be fully checked, so updates may be missing from this list.",
   "instanceSwitcher": {
     "search": "Search instances",
     "listLabel": "Instances",
@@ -253,6 +254,7 @@
     "proxy.tlsInheritance": "Java can only inherit an HTTP proxy. Use an http:// proxy, Follow system, or Off.",
     "proxy.authentication": "The proxy requires valid credentials. Save them and try again.",
     "proxy.connection": "Could not connect through this proxy. Check the host and port.",
+    "proxy.testUnavailable": "The download server asked us to wait. Try testing the proxy again later.",
     "proxy.tls": "TLS verification failed. Check that the proxy protocol and certificates are correct.",
     "proxy.timeout": "The proxy connection timed out.",
     "proxy.saveEndpointFirst": "Save the proxy address before changing credentials.",
@@ -320,6 +322,8 @@
     "download.retryOtherFolder": "This download was for another game folder: {{path}}. Switch to that folder in the library, then retry.",
     "instance.running": "This instance is already running. Do not launch it twice.",
     "install.gameRunning": "A game from the same game directory is running. Exit the game before installing a version or loader.",
+    "diagnostics.changed": "The diagnostic report has changed. Analyze the error again and review the new report before exporting.",
+    "game.recoveryPending": "Voxelight is still checking whether a game from the last session is running. Try again in a moment.",
     "instance.notFound": "The instance no longer exists. Refresh the library.",
     "instance.restorePending": "This instance has an unfinished backup restore or modpack update. Recover it from the instance's backups before launching or changing it.",
     "instance.conversionPending": "An instance conversion didn’t finish. You can’t launch or change this instance yet. Refresh the Library to finish or undo the conversion, then try again.",
@@ -640,6 +644,11 @@
     "wake": {
       "crashReason": "Lumen woke automatically: {{target}} exited abnormally (exit code {{code}}).",
       "crashPrompt": "{{target}} just exited abnormally with exit code {{code}}. Please diagnose the crash logs and recent errors, explain the likely root cause, and suggest the safest fix.",
+      "knownCause": {
+        "graphicsLibraryRace": "The launcher recognised this as the known LWJGL crash at start: it happens inside lwjgl.dll and leaves no crash report. Start from that, then check the log for any other cause.",
+        "patchedLwjglKept": "The launcher found that Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from its next start. Start from that, then check the log for any other cause.",
+        "patchedLwjglNotKept": "The launcher found that Voxelight's patched lwjgl.dll seems to have failed to load. If it happens again, it can be turned off in Settings → Java. Start from that, then check the log for any other cause."
+      },
       "askLogs": "Ask Lumen to analyze",
       "logReason": "Analyzing logs and crash diagnostics for {{target}}.",
       "logPrompt": "Please inspect the crash diagnosis and recent error logs for {{target}}, summarize the cause, and recommend next steps.",
@@ -731,11 +740,22 @@
     "openAccountsForSkins": "Open the Players page to drop a .png skin.",
     "unsupported": "Only .jar mods, .mrpack/.zip modpacks or packs, and .png skins can be dropped here."
   },
+  "updates": {
+    "autoBetaHint": "This is a test version, so test-version updates are on by default"
+  },
   "external": {
     "openFailed": "The system could not open this link. Copy the address to open it in your browser.",
     "address": "Link address",
     "copy": "Copy link",
     "copied": "Link copied.",
     "copyFailed": "Clipboard access is unavailable. Select and copy the address manually."
+  },
+  "patchedLwjgl": {
+    "started": "This start used Voxelight's patched lwjgl.dll to avoid a crash at start.",
+    "startedNamed": "{{name}} started. This start used Voxelight's patched lwjgl.dll to avoid a crash at start.",
+    "failedKept": "{{name}} quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from now on.",
+    "failedNotKept": "{{name}} quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load. If this happens again, you can turn it off in Settings → Java.",
+    "failedKeptUnnamed": "The game quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from now on.",
+    "failedNotKeptUnnamed": "The game quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load. If this happens again, you can turn it off in Settings → Java."
   }
 }

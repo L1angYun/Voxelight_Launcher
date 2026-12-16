@@ -146,12 +146,17 @@ pub(crate) fn migrate_state_json(mut value: Value) -> Result<Value, String> {
     let root = value
         .as_object_mut()
         .ok_or_else(|| "配置根节点必须是对象".to_string())?;
+    // Only the old default is ambiguous. Mark every profile before a later explicit Stable choice.
+    let migrated = root.insert("updateChannelMigrated".into(), Value::Bool(true));
     let legacy_folder = {
         let config = root
             .entry("config")
             .or_insert_with(|| Value::Object(Default::default()))
             .as_object_mut()
             .ok_or_else(|| "config 必须是对象".to_string())?;
+        if migrated != Some(Value::Bool(true)) && config.get("updateChannel").and_then(Value::as_str) == Some("stable") {
+            config.insert("updateChannel".into(), Value::String("auto".into()));
+        }
         config
             .entry("effects")
             .or_insert_with(|| Value::String("full".into()));
@@ -523,6 +528,8 @@ pub struct LauncherState {
     /// Per-session reachability verdict for the "auto" download source. A leaf
     /// lock: never taken while holding `active`, never persisted.
     pub(crate) source_verdict: tokio::sync::Mutex<Option<crate::source_select::Verdict>>,
+    /// Invalidate even a probe in flight without taking its lock under the configuration lock.
+    pub(crate) source_settings_changed: std::sync::atomic::AtomicBool,
     /// The startup only sweep runs once per launcher process and only while it
     /// holds the operation lock. Bootstrap is called by every reload, so a
     /// later reload must never delete a stage an import is still writing.
@@ -655,6 +662,7 @@ impl LauncherState {
             needs_write |= data.config.normalize_game_folders();
         }
         needs_write |= data.config.normalize_game_folders();
+        needs_write |= crate::instances::recover_loader_switches(&mut data);
         needs_write |= adopt_migrated_managed_folders(&mut data, &migrated_managed);
         // A hand-edited or copied profile can carry user:password@ in the proxy
         // host. Drop that before any config snapshot reaches the webview.
@@ -665,23 +673,18 @@ impl LauncherState {
             .user_agent(concat!("VoxelightLauncher/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(20))
             .timeout(std::time::Duration::from_secs(180))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= 5 {
-                    attempt.error("too many redirects")
-                } else if attempt.previous().first().is_some_and(|original| {
-                    trusted_client_redirect(attempt.url().as_str(), original.as_str()).is_ok()
-                }) {
-                    attempt.follow()
-                } else {
-                    attempt.error("untrusted download redirect")
-                }
-            }));
+            .redirect(crate::request_pacing::redirect_policy(
+                |next, first| trusted_client_redirect(next, first).is_ok(),
+                "too many redirects",
+                "untrusted download redirect",
+            ));
         let client = crate::network::for_config_builder(&data_dir, &data.config, builder)
             .and_then(|builder| builder.build().map_err(|_| "proxy.connection".into()));
         let mirror_client = crate::minecraft::mirror_download_client(&data_dir, &data.config);
         let control = crate::downloads::DownloadControl::load(
             data_dir.clone(),
             data.config.download_limit_kib,
+            &data,
         )
         .map_err(unavailable)?;
         control.set_concurrency(data.config.download_concurrency);
@@ -732,6 +735,7 @@ impl LauncherState {
             control,
             games: Default::default(),
             source_verdict: tokio::sync::Mutex::new(None),
+            source_settings_changed: std::sync::atomic::AtomicBool::new(false),
             startup_sweep_attempted: std::sync::atomic::AtomicBool::new(false),
             recovery: None,
             _profile_lock: profile_lock,
@@ -756,6 +760,12 @@ impl LauncherState {
             Default::default(),
             profile_lock,
         )
+    }
+
+    /// As at startup when the proxy settings could not build a client.
+    #[cfg(test)]
+    pub(crate) fn fail_client(&mut self, error: &str) {
+        self.client = Err(error.to_owned());
     }
 
     pub(crate) fn client(&self) -> Result<&reqwest::Client, String> {
@@ -808,6 +818,15 @@ impl LauncherState {
         if changed {
             state.revision =
                 Some(self.write(&next, state.revision.as_ref(), &state.retained_fields)?);
+        }
+        let previous = &state.data.config;
+        if next.config.download_source != previous.download_source
+            || next.config.proxy_mode != previous.proxy_mode
+            || next.config.proxy_scheme != previous.proxy_scheme
+            || next.config.proxy_host != previous.proxy_host
+            || next.config.proxy_port != previous.proxy_port
+        {
+            self.source_settings_changed.store(true, std::sync::atomic::Ordering::Release);
         }
         if next.config.game_directory != state.data.config.game_directory {
             self.control.set_retry_folder(&next.config.game_directory);
@@ -1125,6 +1144,8 @@ pub(crate) fn left_behind(list: impl Fn() -> Vec<String>) -> Vec<String> {
 pub(crate) fn test_client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()
+        // Fixtures use local URLs outside the release clients' allowlists.
+        .redirect(crate::request_pacing::redirect_policy(|_, _| true, "too many redirects", "untrusted redirect"))
         .build()
         .expect("test HTTP client without proxy")
 }
@@ -1666,6 +1687,28 @@ mod tests {
         assert!(!secrets.join("old").exists());
         drop(state);
         assert!(LauncherState::load_from(primary).unwrap().snapshot().unwrap().discarded_secret_folders.is_empty());
+    }
+
+    #[test]
+    fn update_channel_migrates_legacy_stable_once_and_preserves_other_choices() {
+        for (old, expected) in [("stable", "auto"), ("beta", "beta"), ("nightly", "nightly")] {
+            let (root, _, _) = bom_state_fixture();
+            let primary = root.path().join("primary");
+            let file = primary.join(STATE_FILE);
+            let raw = serde_json::json!({"schemaVersion": 2, "config": {"updateChannel": old}});
+            fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
+            let state = LauncherState::load_from(primary.clone()).unwrap();
+            assert_eq!(state.snapshot().unwrap().config.update_channel, expected, "{old}");
+            let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            assert_eq!(saved["config"]["updateChannel"], expected);
+            state.update(|data| {
+                data.config.update_channel = "stable".into();
+                Ok(())
+            }).unwrap();
+            drop(state);
+            let reopened = LauncherState::load_from(primary).unwrap();
+            assert_eq!(reopened.snapshot().unwrap().config.update_channel, "stable", "{old}");
+        }
     }
 
     #[test]

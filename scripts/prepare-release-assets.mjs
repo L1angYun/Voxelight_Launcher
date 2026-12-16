@@ -6,8 +6,10 @@
 // update.json beside it) and the source ZIP from `npm run source:package`.
 // It checks that update.json describes exactly that installer and the source
 // ZIP holds this version's SOURCE_MANIFEST.json and exactly the files it lists
-// (length, CRC and SHA-256). The extracted files must pass the public secrets
-// guard. The output must be a new or empty directory apart from the inputs.
+// (length, CRC and SHA-256), and that the installer names no folder of the
+// machine that built it (scripts/check-binary-paths.mjs). The extracted files
+// must pass the public secrets guard. The output must be a new or empty
+// directory apart from the inputs.
 // Then it copies the three reviewed files without
 // replacing anything, writes SHA256SUMS.txt (LF) and confirms that exactly those
 // four files were staged. A failed attempt removes whatever it wrote.
@@ -25,6 +27,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
+import { buildRoots, findBuildPaths } from "./check-binary-paths.mjs";
 import { assertEmptyOutput, assertNoLinks, assertSetupExecutable, installerName, MAX_INSTALLER_BYTES, PRERELEASE, STABLE, stageOutput } from "./release-metadata.mjs";
 
 export const MAX_MANIFEST_BYTES = 64 * 1024;
@@ -289,6 +292,10 @@ export function prepare({ version, installer, source, out, prerelease = false })
   const inputs = selected.map((input) => readInput(input, input.limit));
   const [installerFile, sourceFile, manifestFile] = inputs;
   assertSetupExecutable(installerFile.bytes, version);
+  const leaked = findBuildPaths(installerFile.bytes, buildRoots());
+  if (leaked.length) {
+    throw new Error(`The installer names a folder of the build machine (${leaked[0].text}); build it with scripts\\build.ps1, which remaps those folders.`);
+  }
   checkManifest(strictJson(manifestFile.bytes), version, installerFile, { prerelease });
   guardSource(checkZip(sourceFile.bytes, version), version);
 

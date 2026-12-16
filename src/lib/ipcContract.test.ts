@@ -1,7 +1,10 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { defaults } from "./launcher";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import { defaults, withConfigDefaults } from "./launcher";
+import type {
+  GameExitEvent, Instance, PatchedLwjglInfo, RunningGame, getPatchedLwjglInfo, markPatchedLwjglNoticeShown,
+} from "./launcher";
 
 const project = fileURLToPath(new URL("../../", import.meta.url));
 const backend = readFileSync(`${project}src-tauri/src/lib.rs`, "utf8");
@@ -125,6 +128,45 @@ describe("Tauri IPC registration contract", () => {
     const settings = permissions.split("[[permission]]").find((block) => block.includes('identifier = "launcher-settings"'));
     expect(registered.has("get_memory_overview")).toBe(true);
     expect(settings).toContain('"get_memory_overview"');
+  });
+
+  it("enables patched LWJGL by default and remembers the first-use notice separately", () => {
+    const initial = { usePatchedLwjgl: true, patchedLwjglNoticeShown: false };
+    expect(defaults).toMatchObject(initial);
+    expect(withConfigDefaults({})).toMatchObject(initial);
+    const saved = { usePatchedLwjgl: false, patchedLwjglNoticeShown: true };
+    expect(withConfigDefaults(saved)).toMatchObject(saved);
+  });
+
+  it("registers patched LWJGL disclosure commands only in the settings permission family", () => {
+    const permissions = readFileSync(`${project}src-tauri/permissions/launcher.toml`, "utf8");
+    const families = permissions.split("[[permission]]");
+    const commands = ["get_patched_lwjgl_info", "mark_patched_lwjgl_notice_shown"];
+    expect(commands.filter(name => !registered.has(name))).toEqual([]);
+    for (const name of commands) {
+      expect(invoked.has(name)).toBe(true);
+      const allowed = families.filter(block => block.includes(`"${name}"`));
+      expect(allowed).toHaveLength(1);
+      expect(allowed[0]).toContain('identifier = "launcher-settings"');
+    }
+  });
+
+  it("types the patched LWJGL disclosure and load failure payloads", () => {
+    type Patch = { version: string; sha256: string };
+    expectTypeOf<RunningGame["patchedLwjgl"]>().toEqualTypeOf<Patch | undefined>();
+    expectTypeOf<Instance["lastPatchedLwjgl"]>().toEqualTypeOf<Patch | undefined>();
+    expectTypeOf<Instance["failedPatchedLwjglSha256"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<GameExitEvent["notice"]>().toEqualTypeOf<{
+      code: "patchedLwjglLoadFailed";
+      params: Patch & { instanceId: string; persisted: boolean };
+    } | undefined>();
+    expectTypeOf<typeof getPatchedLwjglInfo>().toEqualTypeOf<() => Promise<PatchedLwjglInfo>>();
+    expectTypeOf<PatchedLwjglInfo>().toEqualTypeOf<{
+      dataFolder: string;
+      sourceUrl: string;
+      versions: { version: string; minecraft: string[]; originalSha256: string; patchedSha256: string }[];
+    }>();
+    expectTypeOf<typeof markPatchedLwjglNoticeShown>().toEqualTypeOf<() => Promise<typeof defaults>>();
   });
 
   it("exposes the new visual defaults and system appearance command", () => {

@@ -1819,6 +1819,7 @@ pub(crate) async fn import_launcher_source_inner(
     instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
     crate::commands::prepare_isolated_folders(owned_stage.path())?;
     state.control.checkpoint().await?;
+    instances::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_import_stage(&mut owned_stage, &final_dir) {
         return Err(format!(
             "{SOURCE_KEPT_STAGE_PREFIX} {}{SOURCE_KEPT_SEPARATOR}{error}",

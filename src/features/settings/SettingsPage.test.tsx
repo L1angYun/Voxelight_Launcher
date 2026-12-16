@@ -10,6 +10,7 @@ import { command, defaults, type Bootstrap, type Config, type Instance } from ".
 import { LauncherError } from "../../lib/errors";
 import { readAmbientDaylightEnabled } from "../../design/daylightAmbient";
 import type { LauncherContextValue } from "../../app/controller/types";
+import { useLauncherController } from "../../app/controller/useLauncherController";
 import { LeaveGuardProvider, useLeaveGuardController } from "../../app/leaveGuard";
 import { resetViewState } from "../../app/viewState";
 import { settingsSectionRegistry } from "../../app/registry";
@@ -1403,6 +1404,69 @@ describe("credentials and section guards", () => {
 });
 
 describe("section actions", () => {
+  it.each([
+    ["choose Stable", "auto", "stable"],
+    ["reset About", "stable", "auto"],
+  ] as const)("keeps the saved channel after a failed refresh and Settings remount (%s)", async (action, before, after) => {
+    const initial = mockLauncher.data;
+    initial.config.updateChannel = before;
+    initial.capabilities.launcherPrerelease = true;
+    const normal = commandMock.getMockImplementation()!;
+    let reads = 0;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "bootstrap") {
+        if (++reads === 1) return initial;
+        throw new LauncherError("config.busy");
+      }
+      if (name === "list_running_games") return [];
+      return normal(name, args);
+    });
+    // Keep the real controller alive while the player leaves and reopens Settings.
+    function Controller({ visible }: { visible: boolean }) {
+      mockLauncher = useLauncherController();
+      return visible && mockLauncher.bootstrapped ? createElement(SettingsPage, { reviewUpdates: 1 }) : null;
+    }
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    const show = (visible: boolean) => act(async () => root.render(
+      createElement(I18nextProvider, { i18n }, createElement(ToastProvider, null,
+        createElement(LeaveGuardProvider, null, createElement(Controller, { visible })))),
+    ));
+    await show(true);
+    if (action === "choose Stable") {
+      await select("Update channel", "stable");
+    } else {
+      await click("Reset section");
+      await act(async () => dialogButton("Reset section").click());
+    }
+    await settle();
+    expect(reads).toBe(2);
+    expect.soft(mockLauncher.data.config.updateChannel).toBe(after);
+    await show(false);
+    await show(true);
+    expect.soft(mockLauncher.config.updateChannel).toBe(after);
+    await toggle("Check for updates on startup");
+    expect(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", {
+      checkForUpdates: false, updateSource: "auto", updateChannel: after,
+    });
+  });
+
+  it.each(["stable", "beta"] as const)("resets About from %s to auto and clears only an incompatible result", async (previous) => {
+    mockLauncher.config.updateChannel = previous;
+    mockLauncher.data.capabilities.launcherPrerelease = true;
+    vi.mocked(mockLauncher.reload).mockRejectedValueOnce(new LauncherError("config.busy"));
+    await render();
+    await click("About");
+    await click("Reset section");
+    await act(async () => dialogButton("Reset section").click());
+    await settle();
+    expect.soft(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", {
+      checkForUpdates: defaults.checkForUpdates, updateSource: defaults.updateSource, updateChannel: "auto",
+    });
+    expect.soft(mockLauncher.config.updateChannel).toBe("auto");
+    expect(updates.current.sourceChanged).toHaveBeenCalledTimes(previous === "stable" ? 1 : 0);
+  });
+
   it("resets daylight and the custom background without changing the Players default", async () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", {
@@ -1451,6 +1515,43 @@ describe("section actions", () => {
       expect.objectContaining({ screenWidth: defaults.screenWidth, versionIsolation: defaults.versionIsolation }),
       { preserveAppearance: true },
     );
+  });
+
+  it("turns the patched LWJGL library off with its own switch and resets it with Java, never the note's flag", async () => {
+    mockLauncher.config.patchedLwjglNoticeShown = true;
+    mockLauncher.data.config.patchedLwjglNoticeShown = true;
+    await render();
+    await click("Java");
+    const row = container.querySelector<HTMLElement>('[data-settings-target="java-patched-lwjgl"]')!;
+    const input = row.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(input.checked).toBe(true);
+    expect(input.labels?.[0]?.textContent).toBe("Use the patched LWJGL core library");
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent)
+      .toContain("On some PCs, keeps Minecraft 1.14 to 1.21.x from crashing right at start by using a fixed lwjgl.dll.");
+    expect(row.querySelector("button.vx-learn-more")?.textContent).toBe("Learn more");
+
+    await toggle("Use the patched LWJGL core library");
+    await settleSave();
+    expect(saveConfigMock.mock.calls.at(-1)?.[0]).toMatchObject({ usePatchedLwjgl: false });
+    saveConfigMock.mockClear();
+
+    await click("Reset section");
+    await act(async () => dialogButton("Reset section").click());
+    await settle();
+    expect(saveConfigMock).toHaveBeenCalledWith(
+      expect.objectContaining({ usePatchedLwjgl: true, patchedLwjglNoticeShown: true }),
+      { preserveAppearance: true },
+    );
+  });
+
+  it("names LWJGL and its license on About, with the explanation one click away", async () => {
+    await render();
+    await click("About");
+    const plate = container.querySelector<HTMLElement>(".vx-settings-about dl")!;
+    const row = plate.querySelector<HTMLElement>('[data-settings-target="about-lwjgl"]')!;
+    expect(row.previousElementSibling?.textContent).toBe("LWJGL");
+    expect(row.textContent).toContain("BSD-3-Clause, for the patched lwjgl.dll");
+    expect(row.querySelector("button.vx-learn-more")?.textContent).toBe("Learn more");
   });
 
   it("imports a preset and adopts the committed configuration", async () => {

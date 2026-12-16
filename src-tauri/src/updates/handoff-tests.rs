@@ -69,6 +69,7 @@ struct FakeDeps {
     no_environment: bool,
     calls: RefCell<Vec<String>>,
     installer_args: RefCell<Vec<String>>,
+    installer_destination: RefCell<Option<PathBuf>>,
     installer_env: RefCell<Option<Env>>,
     relaunch_env: RefCell<Option<Env>>,
     message: RefCell<String>,
@@ -90,6 +91,7 @@ impl FakeDeps {
             no_environment: false,
             calls: RefCell::default(),
             installer_args: RefCell::default(),
+            installer_destination: RefCell::default(),
             installer_env: RefCell::default(),
             relaunch_env: RefCell::default(),
             message: RefCell::default(),
@@ -132,9 +134,10 @@ impl Deps for FakeDeps {
             ("VOXELIGHT_UPD_SHA256".into(), "leaked".into()),
         ])
     }
-    fn run_installer(&self, _: &Path, args: &[&str], environment: Option<&[(std::ffi::OsString, std::ffi::OsString)]>) -> Result<i32, Option<i32>> {
+    fn run_installer(&self, _: &Path, args: &[&str], destination: Option<&Path>, environment: Option<&[(std::ffi::OsString, std::ffi::OsString)]>) -> Result<i32, Option<i32>> {
         self.calls.borrow_mut().push("installer".into());
         *self.installer_args.borrow_mut() = args.iter().map(|arg| arg.to_string()).collect();
+        *self.installer_destination.borrow_mut() = destination.map(Path::to_owned);
         *self.installer_env.borrow_mut() = environment.map(<[_]>::to_vec);
         self.exit_code
     }
@@ -245,6 +248,99 @@ fn a_successful_install_runs_exactly_the_update_switches_and_cleans_up() {
     let deps = FakeDeps { exit_code: Ok(3010), ..FakeDeps::working() };
     let stage = Stage::new();
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Installed, "3010 means reboot required");
+}
+
+#[test]
+fn the_update_is_installed_where_the_running_launcher_is_installed() {
+    // Moved from the folder the registry remembers: without a destination,
+    // NSIS would install a second copy in its default folder instead.
+    let stage = Stage::new();
+    let installation = stage.root.path().join("moved Voxelight");
+    std::fs::create_dir_all(installation.join("licenses")).unwrap();
+    for name in ["voxelight-launcher.exe", "uninstall.exe", "licenses/THIRD_PARTY_NOTICES.md"] {
+        std::fs::write(installation.join(name), b"installed").unwrap();
+    }
+    let inventory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../licenses/dependency-inventory.json");
+    std::fs::copy(inventory, installation.join("licenses/dependency-inventory.json")).unwrap();
+    let mut inputs = stage.inputs();
+    inputs.relaunch = installation.join("voxelight-launcher.exe");
+    let deps = FakeDeps::working();
+    assert_eq!(run(&inputs, stage.root.path(), &deps), Outcome::Installed);
+    assert_eq!(*deps.installer_args.borrow(), ["/P", "/UPDATE", "/R"]);
+    let expected: PathBuf = installation.components().collect();
+    assert_eq!(*deps.installer_destination.borrow(), Some(expected));
+
+    // A folder the installer did not write (no uninstaller) is never made one.
+    let stage = Stage::new();
+    let loose = stage.root.path().join("loose");
+    std::fs::create_dir(&loose).unwrap();
+    std::fs::write(loose.join("voxelight-launcher.exe"), b"launcher").unwrap();
+    let mut inputs = stage.inputs();
+    inputs.relaunch = loose.join("voxelight-launcher.exe");
+    let deps = FakeDeps::working();
+    assert_eq!(run(&inputs, stage.root.path(), &deps), Outcome::Installed);
+    assert_eq!(*deps.installer_destination.borrow(), None);
+    std::fs::create_dir(loose.join("uninstall.exe")).unwrap();
+    assert_eq!(helper::install_destination(&inputs.relaunch), None, "a folder named like the uninstaller");
+    assert_eq!(helper::install_destination(Path::new("voxelight-launcher.exe")), None, "a relative path");
+}
+
+#[test]
+fn a_loose_launcher_cannot_redirect_the_update_into_another_app() {
+    // Other NSIS installers also write uninstall.exe. Installing there would overwrite it.
+    let stage = Stage::new();
+    let other = stage.root.path().join("Other App");
+    std::fs::create_dir_all(other.join("licenses")).unwrap();
+    std::fs::write(other.join("voxelight-launcher.exe"), b"loose copy").unwrap();
+    std::fs::write(other.join("uninstall.exe"), b"another program's uninstaller").unwrap();
+    let launcher = other.join("voxelight-launcher.exe");
+    assert_eq!(helper::install_destination(&launcher), None, "only another program's uninstaller");
+    std::fs::write(other.join("licenses/THIRD_PARTY_NOTICES.md"), b"notices").unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "without the dependency inventory");
+    std::fs::create_dir(other.join("licenses/dependency-inventory.json")).unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "a folder named like the inventory");
+    std::fs::remove_dir(other.join("licenses/dependency-inventory.json")).unwrap();
+    let inventory = other.join("licenses/dependency-inventory.json");
+    std::fs::write(&inventory, b"invalid").unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "unreadable inventory format");
+    std::fs::write(&inventory, br#"{"project":"Other App"}"#).unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "another program's inventory");
+    std::fs::write(&inventory, br#"{"project":"Voxelight Launcher","version":"0.6.0"}"#).unwrap();
+    let expected: PathBuf = other.components().collect();
+    assert_eq!(helper::install_destination(&launcher), Some(expected), "an older Voxelight installation");
+    std::fs::remove_file(other.join("licenses/THIRD_PARTY_NOTICES.md")).unwrap();
+    assert_eq!(helper::install_destination(&launcher), None, "without third-party notices");
+}
+
+/// Voxelight's installer writes the files the helper takes as proof of an
+/// installation: they are bundle resources.
+#[test]
+fn the_installation_proof_files_are_bundle_resources() {
+    let config: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let resources = &config["bundle"]["resources"];
+    assert_eq!(resources["../THIRD_PARTY_NOTICES.md"], "licenses/THIRD_PARTY_NOTICES.md");
+    assert_eq!(resources["../licenses/"], "licenses/");
+    let template = include_str!("../../installer/windows/installer.nsi");
+    assert!(template.contains(r#"WriteUninstaller "$INSTDIR\uninstall.exe""#));
+}
+
+#[cfg(windows)]
+#[test]
+fn the_installer_destination_is_the_last_argument_and_unquoted() {
+    let stage = Stage::new();
+    let checkout = stage.root.path().join("用户 R&D");
+    std::fs::create_dir(&checkout).unwrap();
+    // Only echo fixed ASCII arguments. cmd.exe interprets metacharacters in
+    // %* and encodes its output using the console's code page.
+    let probe = checkout.join("probe.cmd");
+    std::fs::write(&probe, "@echo(%*\r\n").unwrap();
+    let destination = Path::new(r"C:\Program Files\Voxelight Launcher");
+    let output = helper::installer_command(&probe, &helper::INSTALLER_ARGS, Some(destination), None).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout.trim_ascii_end(), br"/P /UPDATE /R /D=C:\Program Files\Voxelight Launcher");
+    let output = helper::installer_command(&probe, &helper::INSTALLER_ARGS, None, None).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout.trim_ascii_end(), b"/P /UPDATE /R");
 }
 
 #[test]
@@ -413,6 +509,66 @@ fn the_sweep_removes_only_known_files_of_finished_hand_offs() {
     sweep(&root, liveness, SystemTime::now() + Duration::from_secs(2 * 60 * 60));
     assert!(!young.exists());
     assert!(running.exists() && foreign.exists());
+}
+
+#[cfg(windows)]
+fn creation_time(child: &std::process::Child) -> u64 {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{FILETIME, HANDLE};
+    use windows::Win32::System::Threading::GetProcessTimes;
+    let (mut created, mut exit, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    unsafe { GetProcessTimes(HANDLE(child.as_raw_handle()), &mut created, &mut exit, &mut kernel, &mut user) }.unwrap();
+    (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime)
+}
+
+/// The launcher self-update helper is killed after installation. The next
+/// startup sweep removes only the files owned by that hand-off.
+#[cfg(windows)]
+#[test]
+fn a_hand_off_killed_after_installing_is_cleaned_up_by_a_later_start() {
+    let stage = Stage::new();
+    let root = stage.root.path().to_owned();
+    std::fs::write(stage.directory.join(helper::HELPER_EXE), b"copy of the old launcher").unwrap();
+    std::fs::write(stage.directory.join("download.bin"), b"part").unwrap();
+    // A folder that is not a staging folder, holding the same names.
+    let installer = installer_name((0, 7, 0));
+    let foreign = root.join("not-ours");
+    std::fs::create_dir(&foreign).unwrap();
+    for name in [helper::HELPER_EXE, helper::OWNER, installer.as_str()] {
+        std::fs::write(foreign.join(name), b"user file").unwrap();
+    }
+    // A real process stands in for the helper and records itself as owner.
+    let mut helper_process = std::process::Command::new("ping.exe")
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    owner_file(&stage.directory, Identity { pid: helper_process.id(), created: creation_time(&helper_process) });
+
+    // The launcher the installer started (/R) sweeps while the helper still runs.
+    sweep(&root, super::process::liveness, SystemTime::now());
+    assert_eq!(stage.names().len(), 4, "a running helper keeps its files: {:?}", stage.names());
+
+    helper_process.kill().unwrap();
+    helper_process.wait().unwrap();
+    // The next start, at once: no age needed for a dead owner.
+    sweep(&root, super::process::liveness, SystemTime::now());
+    assert!(!stage.directory.exists(), "left: {:?}", stage.names());
+    for name in [helper::HELPER_EXE, helper::OWNER, installer.as_str()] {
+        assert!(foreign.join(name).exists(), "{name} outside a staging folder is kept");
+    }
+
+    // A helper that finished cleans up all but its own running copy; a later
+    // start removes that once the folder is an hour old.
+    let stage = Stage::new();
+    std::fs::write(stage.directory.join(helper::HELPER_EXE), b"copy of the old launcher").unwrap();
+    std::fs::write(stage.directory.join("user-notes.txt"), b"keep").unwrap();
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &FakeDeps::working()), Outcome::Installed);
+    assert_eq!(stage.names(), [helper::HELPER_EXE, "user-notes.txt"]);
+    sweep(stage.root.path(), |_| Liveness::Alive, SystemTime::now());
+    assert_eq!(stage.names(), [helper::HELPER_EXE, "user-notes.txt"], "the helper may still be exiting");
+    sweep(stage.root.path(), |_| Liveness::Alive, SystemTime::now() + Duration::from_secs(2 * 60 * 60));
+    assert_eq!(stage.names(), ["user-notes.txt"], "only the update's own file goes");
 }
 
 #[test]

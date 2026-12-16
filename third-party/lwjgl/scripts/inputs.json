@@ -1,0 +1,101 @@
+{
+  "reference": {
+    "toolset": "14.44.35207",
+    "compiler": "cl 19.44.35230, link 14.44.35230",
+    "windowsSdk": "10.0.26100.0",
+    "jdk": "17.0.12",
+    "jniHeaderSha256": "b450319f21e3e70bb559c1b3e9febdf876c0ca282a86effa1584475090f1404a",
+    "jniMdHeaderSha256": "a0d17d1d5dda93f81d723dcec4b9b0f47c8a5f9d2a1164f3fb3f9a882bb3cd34"
+  },
+  "tags": [
+    {
+      "tag": "3.2.1",
+      "recipe": "3.2",
+      "commit": "11b7f41786d0f7c7d23bf1745c7f396e800532ba",
+      "archive": {
+        "url": "https://codeload.github.com/LWJGL/lwjgl3/zip/refs/tags/3.2.1",
+        "sha256": "b292f6792c7c6e40dfc294e1bc1b62165246c014d78793f0722f07775c6c39a7",
+        "bytes": 13189216
+      },
+      "commonToolsSha256": {
+        "original": "13beae3b474f6cf8c60b205238da07f86b632d3fc5c8b2515f0eed511761a766",
+        "patched": "4a1c427848a66ec31767e1e8978528ac2a520142ed16c6506d1ff663669bd5bd"
+      },
+      "deps": [
+        { "name": "dyncall_s.lib", "url": "https://build.lwjgl.org/release/3.2.1/windows/x64/dyncall_s.lib", "sha256": "87403ea81b74447aa9893322ede5dab2a0ccde5aec1fdcf567da82ac72e2c4ee", "bytes": 34910 },
+        { "name": "dyncallback_s.lib", "url": "https://build.lwjgl.org/release/3.2.1/windows/x64/dyncallback_s.lib", "sha256": "6c8f62f0e6ff4ad88448e232c7083243487c268992882933bd50a39fab43d5fe", "bytes": 9892 },
+        { "name": "dynload_s.lib", "url": "https://build.lwjgl.org/release/3.2.1/windows/x64/dynload_s.lib", "sha256": "23ad623051a457b79a634930327bcb0532542648a6ebdadda0423af8ff571ba9", "bytes": 4874 }
+      ]
+    },
+    {
+      "tag": "3.2.2",
+      "recipe": "3.2",
+      "commit": "330c01908605ac1b87194b36c2902d605a45e182",
+      "archive": {
+        "url": "https://codeload.github.com/LWJGL/lwjgl3/zip/refs/tags/3.2.2",
+        "sha256": "41c7f055e69d9227d71b22c57201b08cfa217394f64ae28bbc1583f371f34f55",
+        "bytes": 13766720
+      },
+      "commonToolsSha256": {
+        "original": "13beae3b474f6cf8c60b205238da07f86b632d3fc5c8b2515f0eed511761a766",
+        "patched": "4a1c427848a66ec31767e1e8978528ac2a520142ed16c6506d1ff663669bd5bd"
+      },
+      "deps": [
+        { "name": "dyncall_s.lib", "url": "https://build.lwjgl.org/release/3.2.2/windows/x64/dyncall_s.lib", "sha256": "bbcc24b6893cf3c14af195981e634f7e6a10732f83baf2cd6dff56cdf4fa7824", "bytes": 34910 },
+        { "name": "dyncallback_s.lib", "url": "https://build.lwjgl.org/release/3.2.2/windows/x64/dyncallback_s.lib", "sha256": "c699931e14ee21e1dd9d79fa7a4cd69809e33d8a2d59454e338fa72018b8f857", "bytes": 9892 },
+        { "name": "dynload_s.lib", "url": "https://build.lwjgl.org/release/3.2.2/windows/x64/dynload_s.lib", "sha256": "2bc8c43ff620d4674efed2d14711f3222e2b8cca78e376dcad00ccff58de3c95", "bytes": 4874 }
+      ]
+    },
+    {
+      "tag": "3.3.1",
+      "recipe": "3.3",
+      "commit": "ad602750ad87939276d1889b28a757061e90715b",
+      "archive": {
+        "url": "https://codeload.github.com/LWJGL/lwjgl3/zip/refs/tags/3.3.1",
+        "sha256": "6c973e451334cc24bc54eb29f189dc385e5ebcc962bda7fb078faad2d3a16905",
+        "bytes": 19656392
+      },
+      "commonToolsSha256": {
+        "original": "6e01f59456abd94f786eaaa1eaf0d94283c35da03919bb8c6802afbf0284c35a",
+        "patched": "d5efddb3ab9a269e258c1b4ebf174cbe1a86fed2840181c7416361bb71d00238"
+      },
+      "deps": [
+        { "name": "libffi.lib", "url": "https://build.lwjgl.org/release/3.3.1/windows/x64/core/libffi.lib", "sha256": "298495dc0cdf192c641e8c072bb3a4233c54b3d2309a97eb7665a8306467e52d", "bytes": 56234 }
+      ]
+    },
+    {
+      "tag": "3.3.2",
+      "recipe": "3.3",
+      "commit": "4f9767cd5eb87c0e682ec5107b3601bc409d93a9",
+      "archive": {
+        "url": "https://codeload.github.com/LWJGL/lwjgl3/zip/refs/tags/3.3.2",
+        "sha256": "cc10800a67c80b861082301caafa4ddda43fbe0f6db1286fbc176bf63d3590f1",
+        "bytes": 23257232
+      },
+      "commonToolsSha256": {
+        "original": "6e01f59456abd94f786eaaa1eaf0d94283c35da03919bb8c6802afbf0284c35a",
+        "patched": "d5efddb3ab9a269e258c1b4ebf174cbe1a86fed2840181c7416361bb71d00238"
+      },
+      "deps": [
+        { "name": "libffi.lib", "url": "https://build.lwjgl.org/release/3.3.2/windows/x64/core/libffi.lib", "sha256": "faa88dcf5b1bcd5fb372f845286c8c093dcd771e2287f4ac8e18b8a78db110f3", "bytes": 57308 }
+      ]
+    },
+    {
+      "tag": "3.3.3",
+      "recipe": "3.3",
+      "commit": "f0ec1437a6149dae00eaa27c47268e5e4efb129f",
+      "archive": {
+        "url": "https://codeload.github.com/LWJGL/lwjgl3/zip/refs/tags/3.3.3",
+        "sha256": "c9a5444577cbfa1affc5fb509efa76f96d03567db3a0aa8f517043dc28fafe85",
+        "bytes": 24048920
+      },
+      "commonToolsSha256": {
+        "original": "6e01f59456abd94f786eaaa1eaf0d94283c35da03919bb8c6802afbf0284c35a",
+        "patched": "d5efddb3ab9a269e258c1b4ebf174cbe1a86fed2840181c7416361bb71d00238"
+      },
+      "deps": [
+        { "name": "libffi.lib", "url": "https://build.lwjgl.org/release/3.3.3/windows/x64/core/libffi.lib", "sha256": "ecce36cec13b59d7e19ff99c383010ff20b893cf0b2b3a5d144444c0d6ff72e8", "bytes": 57308 }
+      ]
+    }
+  ]
+}

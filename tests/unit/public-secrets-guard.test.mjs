@@ -856,13 +856,13 @@ test("process records and hidden scratch files are rejected; the expected dotfil
   assert.equal(clean.check().status, 0);
 });
 
-test("images and fonts are accepted only in the asset, fixture, license and README image folders", t => {
+test("images, fonts and libraries are accepted only in the asset, fixture, license, README image and third-party folders", t => {
   const repo = repository(t);
   repo.write("tests/e2e/shot.png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   rejected(repo.check(), "tests/e2e/shot.png:1:media-path");
 
   const clean = repository(t);
-  for (const path of ["public/fonts/a.woff2", "src-tauri/icons/icon.ico", "src-tauri/installer/windows/assets/scene.bmp", "tests/fixtures/skin.png", "licenses/fonts/a.ttf", "docs/images/home.png"]) {
+  for (const path of ["public/fonts/a.woff2", "src-tauri/icons/icon.ico", "src-tauri/installer/windows/assets/scene.bmp", "tests/fixtures/skin.png", "licenses/fonts/a.ttf", "docs/images/home.png", "third-party/lwjgl/windows-x64/3.3.1/lwjgl.dll"]) {
     clean.write(path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   }
   assert.equal(clean.check().status, 0);

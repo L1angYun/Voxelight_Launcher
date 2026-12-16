@@ -928,12 +928,20 @@ fn expected_hashes(file: &CfFile) -> Result<Vec<(u32, String)>, String> {
     Ok(values)
 }
 fn file_hashes(path: &Path) -> Result<(String, String, u64), String> {
+    file_hashes_checked(path, &|| Ok(()))
+}
+
+fn file_hashes_checked(
+    path: &Path,
+    checkpoint: &dyn Fn() -> Result<(), String>,
+) -> Result<(String, String, u64), String> {
     let mut file = fs::File::open(path).map_err(|_| "无法读取本地资源文件")?;
     let mut sha1 = Sha1::new();
     let mut md5 = md5::Context::new();
     let mut size = 0u64;
     let mut buffer = [0u8; 128 * 1024];
     loop {
+        checkpoint()?;
         let count = file.read(&mut buffer).map_err(|_| "读取本地资源失败")?;
         if count == 0 {
             break;
@@ -1070,7 +1078,8 @@ fn plan_version(file: &CfFile) -> Version {
 /// fingerprint service identified in the target folder (project id → sorted
 /// `(file name, file)` entries). `other_installed` lazily caches scans of
 /// sibling class folders (e.g. `mods/` when installing a resource pack or
-/// shader) for check-only cross-category dependencies.
+/// shader) for check-only cross-category dependencies and incompatible
+/// projects of another class.
 struct CurseforgeDependencySource<'a> {
     state: &'a LauncherState,
     client: &'a reqwest::Client,
@@ -1155,27 +1164,7 @@ impl CurseforgeDependencySource<'_> {
         if dep_kind == ResourceKind::Mod && dep_loader.is_none() {
             return Err(dependency_install_first_error(project, Some(dep_kind)));
         }
-        let cached = self
-            .other_installed
-            .lock()
-            .ok()
-            .and_then(|map| map.get(&dep_class).cloned());
-        let found = match cached {
-            Some(found) => found,
-            None => {
-                let dep_dir = safe_join(game_dir, dep_kind.folder())?;
-                let scanned = if dep_dir.exists() {
-                    installed_dependencies(self.state, self.client, self.key, &dep_dir, dep_kind, None)
-                        .await?
-                } else {
-                    HashMap::new()
-                };
-                if let Ok(mut map) = self.other_installed.lock() {
-                    map.insert(dep_class, scanned.clone());
-                }
-                scanned
-            }
-        };
+        let found = self.installed_in_class(game_dir, dep_class, dep_kind).await?;
         let present = found.get(&project.id).is_some_and(|files| {
             files
                 .iter()
@@ -1186,6 +1175,52 @@ impl CurseforgeDependencySource<'_> {
         } else {
             Err(dependency_install_first_error(project, Some(dep_kind)))
         }
+    }
+
+    /// The enabled files identified in the folder of `class` under
+    /// `game_dir`, scanned at most once per install.
+    async fn installed_in_class(
+        &self,
+        game_dir: &Path,
+        class: u64,
+        kind: ResourceKind,
+    ) -> Result<HashMap<u64, Vec<(String, CfFile)>>, String> {
+        let cached = self
+            .other_installed
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&class).cloned());
+        if let Some(found) = cached {
+            return Ok(found);
+        }
+        let directory = safe_join(game_dir, kind.folder())?;
+        let scanned = if directory.exists() {
+            installed_dependencies(self.state, self.client, self.key, &directory, kind, None)
+                .await?
+        } else {
+            HashMap::new()
+        };
+        if let Ok(mut map) = self.other_installed.lock() {
+            map.insert(class, scanned.clone());
+        }
+        Ok(scanned)
+    }
+
+    /// The local file name of an enabled copy of `id`, in the target folder
+    /// first, then in another class folder already scanned.
+    fn local_name(&self, id: u64) -> Option<String> {
+        let first = |found: &HashMap<u64, Vec<(String, CfFile)>>| {
+            found
+                .get(&id)
+                .and_then(|files| files.first())
+                .map(|(name, _)| name.clone())
+        };
+        first(&self.installed).or_else(|| {
+            self.other_installed
+                .lock()
+                .ok()
+                .and_then(|map| map.values().find_map(first))
+        })
     }
 
     /// Newest compatible release first, then the newest beta, and only then
@@ -1255,15 +1290,41 @@ impl DependencySource for CurseforgeDependencySource<'_> {
             .unwrap_or_default()
     }
 
+    /// A fingerprint match remains a conflict even when the project page
+    /// disappears or loses its class. Scan each sibling folder only once,
+    /// regardless of how many incompatible projects the file declares.
+    async fn installed_anywhere(&self, project: &str) -> Result<Vec<Version>, String> {
+        let here = self.installed(project);
+        let Some(game_dir) = self.game_dir.filter(|_| here.is_empty()) else {
+            return Ok(here);
+        };
+        let id = project_id(project)?;
+        let versions = |files: &[(String, CfFile)]| files.iter().map(|(_, file)| plan_version(file)).collect();
+        let pending = {
+            let cache = self.other_installed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(files) = cache.values().find_map(|found| found.get(&id)) {
+                return Ok(versions(files));
+            }
+            let target = class_id(self.resource_type)?;
+            [6, 12, 6552].into_iter()
+                .filter(|class| *class != target && !cache.contains_key(class))
+                .collect::<Vec<_>>()
+        };
+        for class in pending {
+            let Some(kind) = kind_for_class(class) else { continue };
+            let found = self.installed_in_class(game_dir, class, kind).await?;
+            if let Some(files) = found.get(&id) {
+                return Ok(versions(files));
+            }
+        }
+        Ok(here)
+    }
+
     async fn project_label(&self, project: &str) -> String {
         let Ok(id) = project_id(project) else {
             return project.to_owned();
         };
-        let local_name = self
-            .installed
-            .get(&id)
-            .and_then(|files| files.first())
-            .map(|(name, _)| name.clone());
+        let local_name = self.local_name(id);
         let project_name = if let Some(cached) = self
             .projects
             .lock()
@@ -1510,17 +1571,22 @@ pub async fn search_curseforge(
     .await
 }
 
-fn local_enabled_hashes(game_dir: &Path) -> Result<HashMap<u64, HashSet<String>>, String> {
+fn local_enabled_hashes(
+    game_dir: &Path,
+    checkpoint: &dyn Fn() -> Result<(), String>,
+) -> Result<HashMap<u64, HashSet<String>>, String> {
     let mut output = HashMap::new();
     for (class, folder, extension) in [
         (6, "mods", ".jar"),
         (12, "resourcepacks", ".zip"),
         (6552, "shaderpacks", ".zip"),
     ] {
+        checkpoint()?;
         let directory = safe_join(game_dir, folder)?;
         let mut known = HashSet::new();
         if directory.exists() {
             for entry in fs::read_dir(&directory).map_err(|_| "无法读取本地依赖目录")? {
+                checkpoint()?;
                 let path = entry.map_err(|_| "读取本地依赖失败")?.path();
                 let metadata = fs::symlink_metadata(&path).map_err(|_| "读取依赖信息失败")?;
                 if !metadata.is_file() {
@@ -1540,7 +1606,7 @@ fn local_enabled_hashes(game_dir: &Path) -> Result<HashMap<u64, HashSet<String>>
                 {
                     continue;
                 }
-                let (a, b, _) = file_hashes(&path)?;
+                let (a, b, _) = file_hashes_checked(&path, checkpoint)?;
                 known.insert(format!("1:{a}"));
                 known.insert(format!("2:{b}"));
             }
@@ -1567,7 +1633,8 @@ async fn check_dependencies(
         return Ok(());
     }
     let directory = game_dir.to_owned();
-    let installed = tokio::task::spawn_blocking(move || local_enabled_hashes(&directory))
+    let checkpoint = state.control.blocking_checkpoint();
+    let installed = tokio::task::spawn_blocking(move || local_enabled_hashes(&directory, &checkpoint))
         .await
         .map_err(|_| "读取依赖时出现异常")??;
     let mut pending: VecDeque<Dependency> = selected.dependencies.clone().into();
@@ -1745,15 +1812,11 @@ async fn download(
             " (Tauri desktop)"
         ))
         .connect_timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                attempt.error("重定向过多")
-            } else if download_url(attempt.url().as_str()).is_ok() {
-                attempt.follow()
-            } else {
-                attempt.error("重定向到非 CurseForge CDN")
-            }
-        }));
+        .redirect(crate::request_pacing::redirect_policy(
+            |next, _| download_url(next).is_ok(),
+            "重定向过多",
+            "重定向到非 CurseForge CDN",
+        ));
     #[cfg(test)]
     let builder = match crate::resources::test_endpoints() {
         Some(endpoints) => ["mediafilez.forgecdn.net", "edge.forgecdn.net", "media.forgecdn.net"]
@@ -2024,14 +2087,16 @@ impl<'a> Duplicates<'a> {
 fn set_aside_duplicate_mods(
     downloaded: &Path, directory: &Path, target: &str, aside: &Path, planned: Option<&HashSet<String>>,
 ) -> Result<(), String> {
-    let Some(mod_id) = crate::mod_metadata::declared_mod_id(downloaded) else {
-        return Ok(());
-    };
-    for name in crate::mod_metadata::enabled_jars_with_mod_id(directory, &mod_id, downloaded) {
+    let ids = crate::mod_metadata::declared_mod_ids(downloaded);
+    let duplicates = crate::mod_metadata::overlapping_jars(directory, &ids, downloaded);
+    for (name, existing) in &duplicates {
         let key = name.to_lowercase();
         if planned.is_some_and(|files| files.contains(&key)) && key != target.to_lowercase() {
             return Err(format!("{}{name}", crate::errors::RESOURCE_DEPENDENCY_CONFLICT_PREFIX));
         }
+        crate::mod_metadata::check_bundle_replacement(name, existing, &ids)?;
+    }
+    for (name, _) in duplicates {
         let destination = safe_join(aside, &name)?;
         if destination.exists() {
             return Err("暂存的替换目录中已有同名文件，原目录未改变".into());
@@ -2041,20 +2106,7 @@ fn set_aside_duplicate_mods(
     Ok(())
 }
 
-/// Never leaves two enabled copies of one mod. A JAR
-/// whose mod ID cannot be read keeps the previous behaviour.
-fn refuse_duplicate_mod(downloaded: &Path, directory: &Path, target: &Path) -> Result<(), String> {
-    let Some(mod_id) = crate::mod_metadata::declared_mod_id(downloaded) else {
-        return Ok(());
-    };
-    match crate::mod_metadata::enabled_jar_with_mod_id(directory, &mod_id, target) {
-        Some(existing) => Err(format!(
-            "已启用的 {existing} 声明了同一个模组（{mod_id}），新版本未安装。请先停用或删除它，再安装这个版本"
-        )),
-        None => Ok(()),
-    }
-}
-
+use crate::mod_metadata::refuse_duplicate_mod;
 use crate::resource_targets::{ManualDownload, ManualReason, ResourceTargetPlan, TargetCandidate, VersionLite};
 
 async fn fetch_pinned_file(
@@ -2717,8 +2769,8 @@ fn other_enabled_copies(directory: &Path, file: &CfFile, kind: ResourceKind) -> 
         return Ok(false);
     }
     let target = safe_join(directory, &file.file_name)?;
-    Ok(crate::mod_metadata::declared_mod_id(&target)
-        .is_some_and(|mod_id| !crate::mod_metadata::enabled_jars_with_mod_id(directory, &mod_id, &target).is_empty()))
+    let ids = crate::mod_metadata::declared_mod_ids(&target);
+    Ok(!crate::mod_metadata::overlapping_jars(directory, &ids, &target).is_empty())
 }
 
 /// Whether the exact file is already in `directory` (same name, size and hashes).
@@ -2771,6 +2823,9 @@ async fn replace_with_file(
             }
             let duplicates = if enabled { Duplicates::SetAside(&aside) } else { Duplicates::Keep };
             let downloaded = download(state, project, file, &next, kind, duplicates, reuse, None).await?;
+            if enabled && kind == ResourceKind::Mod {
+                crate::mod_metadata::check_parked_bundle(&safe_join(&aside, &current.name)?, &current.name, &downloaded.path)?;
+            }
             if !enabled {
                 publish_disabled(&downloaded.path, &next, &file.file_name, reuse)?;
             }
@@ -3152,10 +3207,7 @@ async fn newest_release(
             return Ok(best);
         }
     }
-    if current.is_none() {
-        return Err(crate::resources::VERSION_PAGE_LIMIT.into());
-    }
-    Ok(None)
+    Err(crate::resources::VERSION_PAGE_LIMIT.into())
 }
 
 fn version_label(file: &CfFile) -> String {
@@ -3164,8 +3216,8 @@ fn version_label(file: &CfFile) -> String {
 
 /// Update rows for the CurseForge files in `directory` that Modrinth did not
 /// identify (`skip`). Without a CurseForge key nothing is checked and the
-/// second value is true. Only release files are offered (no beta or alpha
-/// fallback); a file whose author forbids third-party downloads becomes a
+/// second value is true. The third flags a project that exceeded the page
+/// limit. Only releases are offered; a file whose author forbids third-party downloads becomes a
 /// manual-download row.
 pub(crate) async fn curseforge_updates(
     state: &LauncherState,
@@ -3175,13 +3227,13 @@ pub(crate) async fn curseforge_updates(
     kind: ResourceKind,
     resource_type: &str,
     skip: &HashSet<String>,
-) -> Result<(Vec<ResourceUpdate>, bool), String> {
+) -> Result<(Vec<ResourceUpdate>, bool, bool), String> {
     let Some(key) = crate::curseforge_key::effective_cf_key(&state.data_dir, None)? else {
-        return Ok((Vec::new(), true));
+        return Ok((Vec::new(), true, false));
     };
     let names = candidate_names(directory, kind, skip);
     if names.is_empty() {
-        return Ok((Vec::new(), false));
+        return Ok((Vec::new(), false, false));
     }
     let class = class_id(resource_type)?;
     let client = api_client(state)?;
@@ -3193,6 +3245,7 @@ pub(crate) async fn curseforge_updates(
     let mut names: Vec<_> = identified.keys().cloned().collect();
     names.sort();
     let mut rows = Vec::new();
+    let mut incomplete = false;
     for name in names {
         state.control.checkpoint().await?;
         let (mod_id, current) = &identified[&name];
@@ -3204,8 +3257,11 @@ pub(crate) async fn curseforge_updates(
         let newest = match newest_release(state, &client, &key, *mod_id, minecraft, loader, Some(current)).await {
             Ok(Some(newest)) => newest,
             Ok(None) => continue,
-            // Its file list is gone: skip it; any other failure ends the check.
             Err(error) if error == NOT_FOUND => continue,
+            Err(error) if error == crate::resources::VERSION_PAGE_LIMIT => {
+                incomplete = true;
+                continue;
+            }
             Err(error) => return Err(error),
         };
         // No usable download (forbidden, missing or not the official CDN): the
@@ -3225,7 +3281,7 @@ pub(crate) async fn curseforge_updates(
             project_url: manual_only.then(|| project_page(project)),
         });
     }
-    Ok((rows, false))
+    Ok((rows, false, incomplete))
 }
 
 /// Updates one identified CurseForge file to `new_file_id` through the
@@ -3379,6 +3435,67 @@ mod tests {
     }
 
     #[test]
+    fn cached_incompatible_mod_blocks_a_shader_without_project_class_metadata() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mods = folder.path().join("mods");
+        fs::create_dir(&mods).unwrap();
+        let local = |id: u64, name: &str, bytes: &[u8]| {
+            fs::write(mods.join(name), bytes).unwrap();
+            let mut file = u27_file(Some(U27_CDN));
+            file["id"] = (id + 1000).into();
+            file["modId"] = id.into();
+            file["fileName"] = name.into();
+            file["fileFingerprint"] = fingerprint::fingerprint_bytes(bytes).into();
+            file["hashes"] = serde_json::json!([{"algo": 1, "value": format!("{:x}", Sha1::digest(bytes))}]);
+            serde_json::json!({"id": id, "file": file})
+        };
+        let matches = api_answer(serde_json::json!({"exactMatches": [
+            local(789, "required.jar", b"abc"), local(999, "conflict.jar", b"xyz"),
+        ]}));
+        let mut project: Project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        project.class_id = Some(6552);
+        let mut shader = example();
+        shader.file_name = "shader.zip".into();
+        shader.dependencies.push(Dependency { mod_id: 999, relation_type: 5 });
+        let mut required = u27_project(Some(true), None);
+        required["id"] = 789.into();
+        let mut unknown = u27_project(Some(true), None);
+        unknown["id"] = 999.into();
+        unknown["classId"] = serde_json::Value::Null;
+
+        for metadata in [api_answer(unknown), Scripted::status(404)] {
+            let api = RangeServer::new(vec![api_answer(required.clone()), matches.clone(), metadata]);
+            let result = run_api(&api, prepare_install(
+                &state, &client, "fixture-key", &project, &shader, Some(&folder.path().join("shaderpacks")),
+                "1.21.1", None, Some("fabric"), ResourceKind::Shader, "shader",
+            ));
+            let error = expected(result.err().expect("the required mod scan already identified the conflict"));
+            assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+            assert!(error.params["project"].as_str().unwrap().contains("conflict.jar"));
+            assert_eq!(api.header(1, ":path").as_deref(), Some("/fingerprints/432"));
+            assert_eq!(api.count(), 3, "one shared fingerprint scan and one lookup per label");
+        }
+    }
+
+    #[test]
+    fn many_incompatible_projects_need_no_lookups_in_an_empty_instance() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let mut file = example();
+        file.dependencies = (1000..1080).map(|mod_id| Dependency { mod_id, relation_type: 5 }).collect();
+        // Stop at the first unexpected lookup rather than waiting out the pacer.
+        let api = RangeServer::new(vec![Scripted::status(403)]);
+        let result = run_api(&api, prepare_install(
+            &state, &client, "fixture-key", &project, &file, Some(&folder.path().join("mods")),
+            "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod",
+        ));
+        assert_eq!(api.count(), 0, "no installed files can conflict");
+        result.unwrap();
+    }
+
+    #[test]
     fn curseforge_rejects_duplicate_destinations_during_planning() {
         let (_folder, state) = u27_state();
         let client = api_client(&state).unwrap();
@@ -3396,6 +3513,89 @@ mod tests {
         )).err().unwrap();
         assert_eq!(expected(error).code, "resource.dependencyConflict");
         assert_eq!(api.count(), 2);
+    }
+
+    #[test]
+    fn c34_curseforge_update_cannot_drop_an_id_from_the_parked_jar() {
+        use std::io::Write;
+        let (folder, state) = u27_state();
+        let directory = folder.path().join("mods");
+        fs::create_dir(&directory).unwrap();
+        let bundle = directory.join("bundle.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+        zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n").unwrap();
+        drop(zip.finish().unwrap());
+        let current = LocalFile {
+            name: "bundle.jar".into(), enabled: true, fingerprint: 0,
+            sha1: file_hashes(&bundle).unwrap().0, size: fs::metadata(&bundle).unwrap().len(),
+        };
+        let mut file = example();
+        let bytes = c9_jar("shared", "2");
+        file.file_length = bytes.len() as u64;
+        file.hashes[0].value = format!("{:x}", Sha1::digest(&bytes));
+        file.hashes[1].value = format!("{:x}", md5::compute(&bytes));
+        fs::write(directory.join(&file.file_name), bytes).unwrap();
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let result = tauri::async_runtime::block_on(replace_with_file(
+            &Arc::new(state), &directory, ResourceKind::Mod, &project, &file, &current, true,
+        ));
+        assert!(result.err().is_some_and(|error| error.contains("first")));
+        assert!(bundle.is_file());
+    }
+
+    #[test]
+    fn follow_c34_secondary_descriptor_conflicts_even_if_fabric_is_displayed() {
+        use std::io::Write;
+        let folder = c9_folder();
+        let bundle = folder.path().join("bundle.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"{"id":"alpha","name":"Fabric title"}"#).unwrap();
+        zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"[[mods]]\nmodId='alpha'\n[[mods]]\nmodId='beta'\n").unwrap();
+        drop(zip.finish().unwrap());
+        let part = folder.path().join("download.part");
+        fs::write(&part, c9_jar("beta", "2")).unwrap();
+        let error = refuse_duplicate_mod(&part, folder.path(), &folder.path().join("beta.jar")).unwrap_err();
+        assert!(error.contains("beta") && error.contains("bundle.jar"));
+        assert!(crate::mod_metadata::declared_mod_ids(&bundle).contains("beta"));
+        let display = crate::mod_metadata::cached_metadata(&bundle, &fs::metadata(&bundle).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(display).unwrap()["name"], "Fabric title");
+    }
+
+    #[test]
+    fn c34_secondary_ids_block_partial_bundle_replacement_in_either_direction() {
+        use std::io::Write;
+        for (file, metadata) in [
+            ("META-INF/mods.toml", "[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n"),
+            ("META-INF/neoforge.mods.toml", "[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n"),
+            ("mcmod.info", r#"[{"modid":"first"},{"modid":"shared"}]"#),
+        ] {
+            let folder = c9_folder();
+            let next = folder.path().join("next");
+            let aside = folder.path().join("aside");
+            fs::create_dir(&next).unwrap();
+            fs::create_dir(&aside).unwrap();
+            let bundle = next.join("bundle.jar");
+            let part = next.join("download.part");
+            let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+            zip.start_file(file, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(metadata.as_bytes()).unwrap();
+            drop(zip.finish().unwrap());
+            fs::write(&part, c9_jar("shared", "2")).unwrap();
+            let target = next.join("new.jar");
+            let error = refuse_duplicate_mod(&part, &next, &target).unwrap_err();
+            assert!(error.contains("shared") && error.contains("bundle.jar"));
+            let error = set_aside_duplicate_mods(&part, &next, "new.jar", &aside, None).unwrap_err();
+            assert!(error.contains("first") && error.contains("shared"));
+            assert!(bundle.exists() && !aside.join("bundle.jar").exists());
+            fs::rename(&part, next.join("single.jar")).unwrap();
+            fs::rename(&bundle, &part).unwrap();
+            assert!(refuse_duplicate_mod(&part, &next, &target).is_err());
+            set_aside_duplicate_mods(&part, &next, "new.jar", &aside, None).unwrap();
+            assert!(aside.join("single.jar").is_file());
+        }
     }
 
     #[test]
@@ -3490,6 +3690,38 @@ mod tests {
     }
 
     #[test]
+    fn update_dependency_scan_stops_when_cancelled() {
+        let (folder, state) = u27_state();
+        let mods = folder.path().join("mods");
+        fs::create_dir_all(&mods).unwrap();
+        // Hashing these takes seconds in a test build; a cancel ends it within a read.
+        for index in 0..4 {
+            let file = fs::File::create(mods.join(format!("large-{index}.jar"))).unwrap();
+            file.set_len(64 << 20).unwrap();
+        }
+        let client = api_client(&state).unwrap();
+        let task = state.control.begin("resource-update", "large-0.jar", "更新资源及必需前置").unwrap();
+        let api = RangeServer::new(Vec::new());
+        let (result, cancelled) = run_api(&api, async {
+            let selected = example();
+            let check = check_dependencies(
+                &state, &client, "fixture-key", &selected, folder.path(), "1.21.1", Some("fabric"),
+            );
+            let cancel = async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                state.control.cancel(&task);
+                Instant::now()
+            };
+            futures_util::future::join(check, cancel).await
+        });
+        let elapsed = cancelled.elapsed();
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+        assert!(elapsed < Duration::from_secs(1), "the cancel waited {elapsed:?}");
+        assert_eq!(api.count(), 0);
+        state.control.finish(&task, Some(crate::downloads::CANCELLED));
+    }
+
+    #[test]
     fn update_dependency_reports_a_missing_incompatible_project() {
         let (folder, state) = u27_state();
         let client = api_client(&state).unwrap();
@@ -3575,6 +3807,21 @@ mod tests {
         )).unwrap().unwrap();
         assert_eq!(selected.id, 103);
         assert!(api.header(1, ":path").unwrap().contains("index=50"));
+    }
+
+    #[test]
+    fn update_reports_an_incomplete_scan_at_the_page_limit() {
+        let (_folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mut beta = u27_file(Some(U27_CDN));
+        beta["releaseType"] = 2.into();
+        beta["id"] = 124.into();
+        let api = RangeServer::repeating(vec![api_answer(vec![beta; 50].into())]);
+        let result = run_api(&api, newest_release(
+            &state, &client, "fixture-key", 456, "1.21.1", Some("fabric"), Some(&example()),
+        ));
+        assert_eq!(api.count(), 10);
+        assert_eq!(result.err().as_deref(), Some(crate::resources::VERSION_PAGE_LIMIT));
     }
 
     #[test]

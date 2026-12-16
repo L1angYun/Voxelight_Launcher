@@ -58,7 +58,7 @@ beforeEach(() => {
   commandMock.mockImplementation(async (name) => {
     if (name === "read_game_log") return { path: "C:\\Fixture\\logs\\latest.log", lines, truncated: false };
     if (name === "diagnose_instance") return {
-      kind: "mods", excerpt: "Missing dependency",
+      kind: "mods", excerpt: "Missing dependency", reviewHash: "reviewed-diagnosis",
     };
     return null;
   });
@@ -161,7 +161,7 @@ describe("instance logs workspace", () => {
     const normal = commandMock.getMockImplementation()!;
     let fails = true;
     commandMock.mockImplementation(async (name, args) => {
-      if (name === "export_diagnostics" && fails) throw { code: "resource.unavailable", params: {} };
+      if (name === "export_diagnostics" && fails) throw { code: "diagnostics.changed", params: {} };
       return normal(name, args);
     });
     await render();
@@ -169,10 +169,13 @@ describe("instance logs workspace", () => {
     const exportButton = () => [...openDialog()!.querySelectorAll("button")].find((button) => button.textContent === "Export diagnostics")!;
     const press = () => act(async () => { exportButton().click(); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
     await press();
-    expect(openDialog()!.querySelector("[role=alert]")).not.toBeNull();
+    expect(openDialog()!.querySelector("[role=alert]")?.textContent).toContain("Analyze the error again");
     fails = false;
     await press();
     expect(openDialog()!.querySelector("[role=alert]")).toBeNull();
+    expect(commandMock).toHaveBeenCalledWith("export_diagnostics", {
+      versionId: "1.21.1", instanceId: "fixture", reviewHash: "reviewed-diagnosis", outputPath: "C:\\out\\report.txt",
+    });
     expect(openDialog()!.querySelector("[role=status]")?.textContent).toBe("Diagnostics saved.");
   });
 
@@ -180,6 +183,35 @@ describe("instance logs workspace", () => {
     await render();
     await act(async () => buttons().find((button) => button.textContent === "Open logs folder")!.click());
     expect(commandMock).toHaveBeenCalledWith("open_folder", { kind: "gameLogs", versionId: "1.21.1", instanceId: "fixture" });
+  });
+
+  it("shows the launcher's patched LWJGL line when the game never opened its log file", async () => {
+    const disclosure = "Using Voxelight patched lwjgl.dll (LWJGL 3.3.3, SHA-256 c6e89cb7). Source: https://github.com/L1angYun/Voxelight_Launcher/tree/main/third-party/lwjgl";
+    commandMock.mockImplementation(async (name) => name === "read_game_log"
+      ? { path: null, lines: [{ time: null, thread: null, level: "info", message: disclosure }], truncated: false }
+      : null);
+    await render();
+    expect(skipLine(container)).toEqual([expect.stringContaining(disclosure)]);
+    expect(container.querySelector(".vx-panel h2")).toBeNull();
+  });
+
+  it("names the patched lwjgl.dll and its SHA-256 where the diagnosis lists what the start used", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "diagnose_instance"
+      ? { kind: "unknown", excerpt: "Using Voxelight patched lwjgl.dll", patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7".padEnd(64, "1") } }
+      : normal(name, args));
+    await render();
+    await analyze();
+    const disclosure = openDialog()!.querySelector<HTMLElement>(".vx-logs__lwjgl")!;
+    expect(disclosure.textContent).toContain("This start used Voxelight's patched lwjgl.dll (LWJGL 3.3.3).");
+    expect(disclosure.textContent).toContain(`SHA-256 ${"c6e89cb7".padEnd(64, "1")}`);
+    expect(disclosure.querySelector("button.vx-learn-more")?.textContent).toBe("Learn more");
+  });
+
+  it("adds nothing to a diagnosis of a start without the patched file", async () => {
+    await render();
+    await analyze();
+    expect(openDialog()!.querySelector(".vx-logs__lwjgl")).toBeNull();
   });
 
   it("shows one empty panel and no search over nothing", async () => {

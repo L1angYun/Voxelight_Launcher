@@ -104,6 +104,10 @@ export interface ManagedServer {
   software: string | null;
   jar: string | null;
   argsFile?: string | null;
+  /** The port players connect to; an imported arguments file's `--port` wins over settings.port. */
+  launchPort?: number;
+  /** The imported arguments file sets the port, so settings.port has no effect. */
+  portOverridden?: boolean;
 }
 
 export type ServerImportKind = "jar" | "folder";
@@ -168,6 +172,8 @@ export interface Ipv4Report {
   probesAttempted?: number;
   resolutionFailures?: number;
   rttMs: number | null;
+  /** Whether every STUN server saw one public IPv4 address, tunnel or not; null below two answers. */
+  publicIpConsistent?: boolean | null;
 }
 
 export interface Ipv6Report {

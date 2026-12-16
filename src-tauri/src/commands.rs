@@ -96,6 +96,7 @@ fn bootstrap_capabilities(builtin: Option<&str>) -> Value {    let note = if bui
             "vanillaInstall": true, "vanillaLaunch": true, "offlineAccounts": true,
             "microsoftLogin": true, "authlibLogin": true, "modLoaders": true,
             "microsoftBuiltinClientId": builtin.is_some(),
+            "launcherPrerelease": crate::updates::current_is_prerelease(),
             "bedrock": false,
             "notes": [note],
     })
@@ -127,6 +128,18 @@ pub(crate) fn set_tour_completed_inner(state: &LauncherState, completed: bool) -
 #[tauri::command]
 pub fn set_tour_completed(state: Shared<'_>, completed: bool) -> AppResult<Config> {
     set_tour_completed_inner(&state, completed).map(Config::with_folder_availability).map_err(expected)
+}
+
+fn mark_patched_lwjgl_notice_shown_inner(state: &LauncherState) -> Result<Config, String> {
+    state.update(|data| {
+        data.config.patched_lwjgl_notice_shown = true;
+        Ok(data.config.clone())
+    })
+}
+
+#[tauri::command]
+pub fn mark_patched_lwjgl_notice_shown(state: Shared<'_>) -> AppResult<Config> {
+    mark_patched_lwjgl_notice_shown_inner(&state).map(Config::with_folder_availability).map_err(expected)
 }
 
 #[tauri::command]
@@ -403,6 +416,9 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
     config.assistant_model = config.assistant_model.trim().to_owned();
     crate::assistant::profiles::merge_settings(&state.data_dir, &state.snapshot()?.config, &mut config)?;
     crate::assistant::validate_config(&config)?;
+    // The operation lock keeps the saved proxy address as read here.
+    crate::network::forget_stale_credentials(&state.data_dir, &state.snapshot()?.config, &config)
+        .map_err(|error| error.code().to_owned())?;
     let mut replaced = None;
     let saved = state.update(|data| {
         if let Some(approved) = approved_against {
@@ -429,6 +445,8 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
         // Only set_tour_completed changes this: a Settings page opened before
         // the tour ended, or an imported preset, must not bring it back.
         config.tour_completed = data.config.tour_completed;
+        // Only the UI that displayed the first-use notice can acknowledge it.
+        config.patched_lwjgl_notice_shown = data.config.patched_lwjgl_notice_shown;
         let previous = approved_against.unwrap_or(&data.config);
         if previous.jvm_arguments != data.config.jvm_arguments && config.jvm_arguments == previous.jvm_arguments {
             return Err(crate::errors::STORAGE_STATE_CHANGED.into());
@@ -440,6 +458,13 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
             .is_empty()
         {
             return Err(crate::network::Error::TlsInheritance.code().to_owned());
+        }
+        if data.config.use_patched_lwjgl && !config.use_patched_lwjgl {
+            // An older game may still exit after the player switches the setting back on.
+            data.patched_lwjgl_generation = data.patched_lwjgl_generation.wrapping_add(1);
+            for instance in &mut data.instances {
+                instance.failed_patched_lwjgl_sha256 = None;
+            }
         }
         replaced = Some(std::mem::replace(&mut data.config, config.clone()));
         Ok(config)
@@ -738,6 +763,9 @@ fn remove_game_folder_settings_inner(
         let Some(icon) = instance.icon_path.as_deref() else {
             continue;
         };
+        if !matches!(crate::instances::icon_is_referenced(state, icon), Ok(false)) {
+            continue;
+        }
         let icon = Path::new(icon);
         if icon.parent() != Some(icon_root.as_path()) {
             continue;
@@ -995,7 +1023,7 @@ pub(crate) fn rewrite_version_folder_profile(
     installed_id: &str,
     loader: &str,
 ) -> Result<String, String> {
-    rewrite_version_folder_profile_with(state, instance, installed_id, loader, |path, bytes| {
+    rewrite_version_folder_profile_with(state, instance, installed_id, loader, |_, _, _| Ok(()), |path, bytes| {
         crate::instances::remember_owned_profile(state, path, bytes)?;
         Ok(instance.version_id.clone())
     })
@@ -1007,6 +1035,7 @@ pub(crate) fn rewrite_version_folder_profile_with<T>(
     instance: &Instance,
     installed_id: &str,
     loader: &str,
+    prepare: impl FnOnce(&Path, &[u8], &[u8]) -> Result<(), String>,
     commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
     let config = state.snapshot()?.config;
@@ -1014,7 +1043,7 @@ pub(crate) fn rewrite_version_folder_profile_with<T>(
         .or_else(|_| crate::processes::configured_game_root(Path::new(&config.game_directory)))?;
     let folder = &instance.version_id;
     let profile = version_folder_profile_value(state, &root, folder, installed_id, loader)?;
-    replace_version_folder_profile(&root, folder, &profile, commit)
+    replace_version_folder_profile(&root, folder, &profile, prepare, commit)
 }
 
 /// Write the loader's own parts of `installed_id` into an instance that already
@@ -1052,6 +1081,7 @@ pub(crate) fn replace_version_folder_profile<T>(
     root: &Path,
     folder: &str,
     profile: &Value,
+    prepare: impl FnOnce(&Path, &[u8], &[u8]) -> Result<(), String>,
     commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
     validate_version_folder_name(folder)?;
@@ -1065,6 +1095,7 @@ pub(crate) fn replace_version_folder_profile<T>(
         return Err("实例版本配置的 ID 与其文件夹不一致，已保留原文件".into());
     }
     let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
+    prepare(&path, &existing, &bytes)?;
     replace_profile_bytes(&directory, folder, &bytes)?;
     commit(&path, &bytes).map_err(|error| {
         let rollback = match std::fs::read(&path) {
@@ -1273,6 +1304,18 @@ fn replace_profile_bytes(directory: &Path, folder: &str, bytes: &[u8]) -> Result
 
 /// Turn a pack or instance display name into a safe, unique version folder name.
 pub(crate) fn unique_version_folder_name(root: &Path, desired: &str, fallback: &str) -> String {
+    unique_version_folder_name_unless(root, desired, fallback, |_| false)
+}
+
+/// As `unique_version_folder_name`, also passing over the names `reserved`
+/// holds although no folder has them now.
+pub(crate) fn unique_version_folder_name_unless(
+    root: &Path,
+    desired: &str,
+    fallback: &str,
+    reserved: impl Fn(&str) -> bool,
+) -> String {
+    let taken = |name: &str| folder_name_taken(root, name) || reserved(name);
     let mut cleaned = [desired, fallback].into_iter().find_map(|name| {
         let mut stem = String::new();
         for mut character in name.trim().chars().take(MAX_FOLDER_CHARS) {
@@ -1286,7 +1329,7 @@ pub(crate) fn unique_version_folder_name(root: &Path, desired: &str, fallback: &
         }
         validate_version_folder_name(stem.trim_end_matches(['.', ' '])).ok()
     }).unwrap_or_else(|| "instance".into());
-    if !folder_name_taken(root, &cleaned) {
+    if !taken(&cleaned) {
         return cleaned;
     }
     for suffix in 2..=999 {
@@ -1297,7 +1340,7 @@ pub(crate) fn unique_version_folder_name(root: &Path, desired: &str, fallback: &
             cleaned.pop();
         }
         let candidate = format!("{cleaned}{suffix}");
-        if !folder_name_taken(root, &candidate) {
+        if !taken(&candidate) {
             return candidate;
         }
     }
@@ -1504,7 +1547,9 @@ where
         if name != game_version && official_version_name(state, &config, &name) {
             return Err(crate::errors::INSTANCE_OFFICIAL_NAME.into());
         }
-        if !registers_vanilla_folder {
+        if registers_vanilla_folder {
+            crate::instances::require_version_available(state, &root, &name)?;
+        } else {
             write_instance_profile(state, &root, &name, &base_id, &installed_id, &loader)?;
         }
         let (detected_loader, detected_version) = if loader == "vanilla" {
@@ -1751,6 +1796,8 @@ pub(crate) async fn copy_instance_inner(
             game_directory: directory.clone(),
             created_at: chrono::Utc::now().to_rfc3339(),
             last_played: None,
+            last_patched_lwjgl: None,
+            failed_patched_lwjgl_sha256: None,
             category: source_for_record.category.clone(),
             icon_path,
             notes: source_for_record.notes.clone(),
@@ -1920,6 +1967,7 @@ fn copy_version_folder(
     if destination.exists() {
         return Err("实例文件夹名已存在，请换一个名称".into());
     }
+    crate::instances::require_version_available(state, root, name)?;
     staging
         .publish(&destination)
         .map_err(|error| format!("无法提交复制实例文件夹：{error}"))?;
@@ -3107,6 +3155,7 @@ pub(crate) async fn reset_launcher_state_inner(
     auth: &crate::auth::AuthService,
     servers: &crate::server_manager::ServerRegistry,
     mcp: &crate::assistant::McpService,
+    updates: &crate::updates::UpdateService,
 ) -> Result<Config, String> {
     let _operation = state
         .operation
@@ -3144,6 +3193,7 @@ pub(crate) async fn reset_launcher_state_inner(
     //    deleted, or a crash at this point, leaves only queued entries, which
     //    startup recovery finishes. Nothing else can be left behind.
     let fresh = Config::default();
+    let mut channel_changed = false;
     let data_dir = state.data_dir.clone();
     let mut committed = None;
     let mut discarded = Vec::new();
@@ -3160,6 +3210,8 @@ pub(crate) async fn reset_launcher_state_inner(
         let pending = account_ids.clone();
         let saved = state.update(|data| {
             data.discarded_secret_folders.extend(older.iter().chain(&aside).map(crate::secrets::SetAside::name));
+            channel_changed = crate::updates::Channel::effective(&data.config.update_channel)
+                != crate::updates::Channel::effective(&fresh.update_channel);
             data.config = fresh.clone();
             data.accounts.clear();
             data.instances.clear();
@@ -3188,6 +3240,9 @@ pub(crate) async fn reset_launcher_state_inner(
     let Some(saved) = committed else {
         return result;
     };
+    if channel_changed {
+        updates.reset_channel(&saved.update_channel).await;
+    }
     state.control.set_limit(saved.download_limit_kib);
     state.control.set_concurrency(saved.download_concurrency);
     if !discarded.is_empty() {
@@ -3247,8 +3302,9 @@ pub async fn reset_launcher_state(
     auth: State<'_, Arc<crate::auth::AuthService>>,
     servers: State<'_, Arc<crate::server_manager::ServerRegistry>>,
     mcp: State<'_, Arc<crate::assistant::McpService>>,
+    updates: State<'_, Arc<crate::updates::UpdateService>>,
 ) -> AppResult<Config> {
-    reset_launcher_state_inner(&state, &auth, &servers, &mcp).await.map_err(expected)?;
+    reset_launcher_state_inner(&state, &auth, &servers, &mcp, &updates).await.map_err(expected)?;
     crate::assistant::profiles::list(&state).map_err(expected)?;
     Ok(state.snapshot()?.config.with_folder_availability())
 }
@@ -3414,6 +3470,11 @@ mod tests {
         let launch = minecraft::game_directory(&config, &instance.version_id, Some(&instance)).unwrap();
         assert_eq!(registered_folder(&state, "instance", None, Some(&instance.id)).unwrap(), launch);
         assert!(registered_folder(&state, "instance", None, Some("unknown")).is_err());
+    }
+
+    #[test]
+    fn bootstrap_reports_the_running_build_for_auto_channel_settings() {
+        assert_eq!(bootstrap_capabilities(None)["launcherPrerelease"], crate::updates::current_is_prerelease());
     }
 
     #[test]
@@ -3651,7 +3712,7 @@ mod tests {
                 "a reset test must not reach a game directory outside its fixture: {game}"
             );
             let result =
-                reset_launcher_state_inner(&self.state, &self.auth, &self.servers, &self.mcp)
+                reset_launcher_state_inner(&self.state, &self.auth, &self.servers, &self.mcp, &Default::default())
                     .await;
             let after = self.state.snapshot().unwrap().config.game_directory;
             if !Path::new(&after).starts_with(self.root.path()) {
@@ -4126,7 +4187,7 @@ mod tests {
             raw["writeGeneration"] = serde_json::json!(raw["writeGeneration"].as_u64().unwrap() + 1);
             std::fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
             assert!(
-                reset_launcher_state_inner(&fixture.state, &fixture.auth, &fixture.servers, &fixture.mcp)
+                reset_launcher_state_inner(&fixture.state, &fixture.auth, &fixture.servers, &fixture.mcp, &Default::default())
                     .await
                     .is_err()
             );
@@ -4280,6 +4341,46 @@ mod tests {
 mod scoped_settings_save_tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn patched_lwjgl_notice_survives_a_stale_settings_save() {
+        let (root, state) = owned_profile();
+        let stale = state.snapshot().unwrap().config;
+        let held = state.operation.try_lock().unwrap();
+        let saved = mark_patched_lwjgl_notice_shown_inner(&state).unwrap();
+        assert!(saved.patched_lwjgl_notice_shown);
+        drop(held);
+        save_config_inner(&state, stale).unwrap();
+        let profile: Persisted = serde_json::from_slice(&fs::read(root.path().join("state.json")).unwrap()).unwrap();
+        assert!(profile.config.patched_lwjgl_notice_shown);
+    }
+
+    #[test]
+    fn disabling_patched_lwjgl_clears_all_failures_and_invalidates_pending_launches_once() {
+        let (root, state) = owned_profile();
+        state.update(|data| {
+            for id in ["a", "b"] {
+                data.instances.push(Instance {
+                    id: id.into(),
+                    failed_patched_lwjgl_sha256: Some("a".repeat(64)),
+                    ..Default::default()
+                });
+            }
+            Ok(())
+        }).unwrap();
+        for (enabled, generation) in [(true, 0), (false, 1), (false, 1), (true, 1)] {
+            let mut next = state.snapshot().unwrap().config;
+            next.use_patched_lwjgl = enabled;
+            save_config_inner(&state, next).unwrap();
+            let saved: Persisted = serde_json::from_slice(&fs::read(root.path().join("state.json")).unwrap()).unwrap();
+            assert_eq!(saved.config.use_patched_lwjgl, enabled);
+            assert_eq!(saved.patched_lwjgl_generation, generation);
+            assert_eq!(saved.instances.len(), 2);
+            for instance in saved.instances {
+                assert_eq!(instance.failed_patched_lwjgl_sha256.is_some(), generation == 0);
+            }
+        }
+    }
 
     #[test]
     fn u1_the_tour_flag_is_saved_on_its_own_even_during_an_install_and_a_config_save_keeps_it() {

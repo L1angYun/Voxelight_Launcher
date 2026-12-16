@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "部分檔案未能完整檢查，以下可能缺少一些更新。",
   "instanceSwitcher": {
     "search": "搜尋實例",
     "listLabel": "實例",
@@ -252,6 +253,7 @@
     "proxy.tlsInheritance": "Java 只能繼承 HTTP 代理。請改用 http:// 代理，或選擇「跟隨系統」或「關閉」。",
     "proxy.authentication": "代理伺服器需要有效的認證資訊。請儲存代理認證資訊後重試。",
     "proxy.connection": "無法透過此代理連線。請檢查代理主機與連接埠。",
+    "proxy.testUnavailable": "下載伺服器要求暫停請求，請稍後再測試代理伺服器。",
     "proxy.tls": "TLS 驗證失敗。請檢查代理通訊協定與憑證。",
     "proxy.timeout": "代理連線逾時。",
     "proxy.saveEndpointFirst": "請先儲存代理位址，再修改認證資訊。",
@@ -319,6 +321,8 @@
     "download.retryOtherFolder": "這個下載屬於另一個遊戲資料夾：{{path}}。請先在遊戲庫中切換到該資料夾，再重試。",
     "instance.running": "此實例正在執行中，請勿重複啟動。",
     "install.gameRunning": "同一遊戲資料夾中有遊戲正在執行。請先結束遊戲，再安裝版本或載入器。",
+    "diagnostics.changed": "診斷報告已變更。請重新分析錯誤，檢視新的診斷報告後再匯出。",
+    "game.recoveryPending": "正在確認上次執行的遊戲是否仍在執行，請稍後再試。",
     "instance.notFound": "實例不存在，請重新整理實例清單。",
     "instance.restorePending": "此實例有未完成的備份還原或模組包更新。請先在實例備份中完成復原，再啟動或修改此實例。",
     "instance.conversionPending": "上次轉換未完成，暫時無法啟動或修改此實例。請重新整理遊戲庫，等 Voxelight 完成或復原轉換後再試。",
@@ -637,6 +641,11 @@
     "wake": {
       "crashReason": "Lumen 已自動喚醒：{{target}} 異常結束（結束碼 {{code}}）。",
       "crashPrompt": "{{target}} 剛剛異常結束（結束碼 {{code}}）。請幫我檢查崩潰診斷與最新日誌，分析最可能的原因並提供最穩妥的修復建議。",
+      "knownCause": {
+        "graphicsLibraryRace": "啟動器判斷這次崩潰符合 LWJGL 載入時的已知啟動崩潰：它發生在 lwjgl.dll 裡，不會留下崩潰報告。請先從這一點判斷，再看日誌裡有沒有其他原因。",
+        "patchedLwjglKept": "啟動器判斷 Voxelight 修補的 lwjgl.dll 似乎沒能載入，之後啟動這個實例會改用原版檔案。請先從這一點判斷，再看日誌裡有沒有其他原因。",
+        "patchedLwjglNotKept": "啟動器判斷 Voxelight 修補的 lwjgl.dll 似乎沒能載入；如果再次發生，可以在「設定 → Java」中關閉它。請先從這一點判斷，再看日誌裡有沒有其他原因。"
+      },
       "askLogs": "讓 Lumen 分析日誌",
       "logReason": "正在分析 {{target}} 的日誌與崩潰診斷。",
       "logPrompt": "請檢查 {{target}} 的崩潰診斷與近期錯誤日誌，總結原因並提供下一步修復建議。",
@@ -727,11 +736,22 @@
     "openAccountsForSkins": "請切換至「角色」頁面，再拖放 .png 外觀檔案。",
     "unsupported": "此處僅支援拖放 .jar 模組、.mrpack / .zip 模組包或資源包，以及 .png 外觀檔案。"
   },
+  "updates": {
+    "autoBetaHint": "目前使用測試版，預設接收測試版更新"
+  },
   "external": {
     "openFailed": "系統無法開啟此連結。你可以複製網址後在瀏覽器中開啟。",
     "address": "連結網址",
     "copy": "複製連結",
     "copied": "已複製連結。",
     "copyFailed": "無法存取剪貼簿，請手動選取並複製網址。"
+  },
+  "patchedLwjgl": {
+    "started": "這次啟動使用了 Voxelight 修補的 lwjgl.dll，用來避免啟動崩潰。",
+    "startedNamed": "{{name}} 已啟動。這次啟動使用了 Voxelight 修補的 lwjgl.dll，用來避免啟動崩潰。",
+    "failedKept": "{{name}} 異常結束（結束碼 {{code}}）。Voxelight 修補的 lwjgl.dll 似乎沒能載入，之後啟動這個實例會改用原版檔案。",
+    "failedNotKept": "{{name}} 異常結束（結束碼 {{code}}）。Voxelight 修補的 lwjgl.dll 似乎沒能載入；如果再次發生，可以在「設定 → Java」中關閉它。",
+    "failedKeptUnnamed": "遊戲異常結束（結束碼 {{code}}）。Voxelight 修補的 lwjgl.dll 似乎沒能載入，之後啟動這個實例會改用原版檔案。",
+    "failedNotKeptUnnamed": "遊戲異常結束（結束碼 {{code}}）。Voxelight 修補的 lwjgl.dll 似乎沒能載入；如果再次發生，可以在「設定 → Java」中關閉它。"
   }
 }

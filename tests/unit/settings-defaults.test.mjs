@@ -29,6 +29,8 @@ test("the interface resets settings to what a new installation starts with", () 
   const native = new Map([...block(rust, "impl Default for Config {")
     .matchAll(/^            (\w+): (.+),$/gm)]
     .map(([, key, text]) => [key.replace(/_(\w)/g, (_, letter) => letter.toUpperCase()), value(text)]));
+  assert.equal(native.get("usePatchedLwjgl"), true);
+  assert.equal(native.get("patchedLwjglNoticeShown"), false);
   let compared = 0;
   for (const [key, expected] of native) {
     // Lumen's saved profiles are data, not a setting a section resets: a new

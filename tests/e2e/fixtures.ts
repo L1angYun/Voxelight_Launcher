@@ -101,6 +101,14 @@ export async function installLauncherFixture(
      * weekly chart. Off by default, so every other spec keeps a never-played instance.
      */
     playHistory?: boolean;
+    /**
+     * Starts use Voxelight's patched lwjgl.dll of this build: the running game
+     * reports it, and the game log and the diagnosis name it.
+     * `__appearanceFixtures.exitGame(code, notice)` can say that it failed to load.
+     */
+    patchedLwjgl?: { version: string; sha256: string };
+    /** The player was already told about the patched lwjgl.dll. */
+    patchedLwjglNoticeShown?: boolean;
   } = {},
 ) {
   const routes = ASSISTANT_PRESETS.flatMap(p => [p, p.plan].flatMap(endpoint => endpoint
@@ -229,6 +237,8 @@ export async function installLauncherFixture(
       assistantPermission: "readOnly" as AssistantPermission,
       assistantProactive: true,
       assistantMcpPort: 25590,
+      usePatchedLwjgl: true,
+      patchedLwjglNoticeShown: options.patchedLwjglNoticeShown ?? false,
     };
     // The bridge keeps only destinations, never API key values. Each page starts
     // with the same flat settings migration as bootstrap, including after reset.
@@ -255,6 +265,34 @@ export async function installLauncherFixture(
       return { schemaVersion: 2, profiles: [p], defaultProfileId: p.id };
     }
     const config = { ...flatConfig, assistant: migrate(flatConfig) };
+    // What get_patched_lwjgl_info reports in a release (patched_lwjgl.rs), in a synthetic profile.
+    const patchedLwjglSource = "https://github.com/L1angYun/Voxelight_Launcher/tree/main/third-party/lwjgl";
+    const patchedLwjglInfo = {
+      dataFolder: "C:\\Users\\User\\AppData\\Local\\dev.voxelight.launcher\\patched-lwjgl",
+      sourceUrl: patchedLwjglSource,
+      versions: [
+        { version: "3.2.1", minecraft: ["1.14", "1.14.1", "1.14.2"],
+          originalSha256: "9e5ba709813b0dba6f4d7c799bbed35a67b8dcec3a27be897affbdc12744aad7",
+          patchedSha256: "9698279d19f8926b83b3dcc8d28ddccbab1e9e95e6ed0fd1340da96fb17b444a" },
+        { version: "3.2.2", minecraft: ["1.14.3", "1.14.4", "1.15", "1.15.1", "1.15.2", "1.16", "1.16.1", "1.16.2", "1.16.3",
+          "1.16.4", "1.16.5", "1.17", "1.17.1", "1.18", "1.18.1", "1.18.2"],
+          originalSha256: "207fcf6f27e60600772d202f52ba00edcd085048da30523d3ac03092dd30f873",
+          patchedSha256: "026011e7eee28439773bbefa4bdc6976b159c8d691dfca9cf21742fcec6299ea" },
+        { version: "3.3.1", minecraft: ["1.19", "1.19.1", "1.19.2", "1.19.3", "1.19.4", "1.20", "1.20.1"],
+          originalSha256: "1cbc8a197aea7eee710735a57a8cae6c0953ad1fe2cb6e17c2e5afebeb93b5ec",
+          patchedSha256: "e8d8f305a1c302876306301ce82a4b406945bfb35da198e76e7122d4963a562b" },
+        { version: "3.3.2", minecraft: ["1.20.2", "1.20.3", "1.20.4"],
+          originalSha256: "4cab9ece5a2c7ec73a4ddb1c6980c5acb337aeccc470858c632bc23bfb26a698",
+          patchedSha256: "a2ac6bd68c9b2b8af3a69186316efe7f7ad9a1485e1c345f8d6d27a914b2318d" },
+        { version: "3.3.3", minecraft: ["1.20.5", "1.20.6", "1.21", "1.21.1", "1.21.2", "1.21.3", "1.21.4", "1.21.5", "1.21.6",
+          "1.21.7", "1.21.8", "1.21.9", "1.21.10", "1.21.11"],
+          originalSha256: "a39adf52947fafd954c2a86ce031abb8c59825f7ee50337ac8c41e4280abe82d",
+          patchedSha256: "c6e89cb7f1f3cd341165755d3ad03d611282bfb8acc7686854780a6944f6e149" },
+      ],
+    };
+    const patchedLwjglDisclosure = options.patchedLwjgl
+      ? `Using Voxelight patched lwjgl.dll (LWJGL ${options.patchedLwjgl.version}, SHA-256 ${options.patchedLwjgl.sha256}). Source: ${patchedLwjglSource}`
+      : "";
     let mcpRunning = false;
     let mcpPort = 25590;
     let mcpToken = "synthetic-mcp-token-000001";
@@ -768,12 +806,12 @@ export async function installLauncherFixture(
         skins,
         calls,
         releaseSettingsOperation: () => { settingsOperationLocked = false; },
-        exitGame: (code = 0) => {
+        exitGame: (code: number | null = 0, notice?: unknown) => {
           const games = [...runningGames.values()];
           runningGames.clear();
           emit("launcher://games", []);
           for (const game of games) {
-            emit("launcher://game-exit", { gameId: game.gameId, pid: game.pid, code });
+            emit("launcher://game-exit", { gameId: game.gameId, pid: game.pid, code, ...(notice ? { notice } : {}) });
           }
         },
       },
@@ -858,7 +896,7 @@ export async function installLauncherFixture(
               // Bootstrap returns only the current folder's instances, like the backend.
               instances: structuredClone(instances.filter((instance) =>
                 !instance.gameFolder || sameFolder(instance.gameFolder, config.gameDirectory))),
-              capabilities: {},
+              capabilities: { launcherPrerelease: appVersion.includes("-") },
             };
           if (name === "search_modrinth" || name === "search_curseforge") {
             const source = name === "search_modrinth" ? "modrinth" : "curseforge";
@@ -1136,6 +1174,11 @@ export async function installLauncherFixture(
             config.tourCompleted = args?.completed === true;
             return structuredClone(config);
           }
+          if (name === "mark_patched_lwjgl_notice_shown") {
+            config.patchedLwjglNoticeShown = true;
+            return structuredClone(config);
+          }
+          if (name === "get_patched_lwjgl_info") return structuredClone(patchedLwjglInfo);
           if (name === "reset_launcher_state") {
             Object.assign(config, {
               javaPath: "",
@@ -1172,7 +1215,7 @@ export async function installLauncherFixture(
               defaultSkin: "steve",
               checkForUpdates: true,
               updateSource: "auto",
-              updateChannel: "stable",
+              updateChannel: "auto",
               tourCompleted: false,
               assistantProvider: "openai",
               assistantBaseUrl: "",
@@ -1501,8 +1544,13 @@ export async function installLauncherFixture(
             return structuredClone([...importedManagedServers, vanilla]);
           }
           if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false };
-          if (name === "diagnose_instance") return { kind: "empty", logPath: null, excerpt: "" };
-          if (name === "read_game_log") return { path: null, lines: [], truncated: false };
+          if (name === "diagnose_instance") return options.patchedLwjgl
+            ? { kind: "unknown", logPath: null, excerpt: patchedLwjglDisclosure, patchedLwjgl: structuredClone(options.patchedLwjgl) }
+            : { kind: "empty", logPath: null, excerpt: "" };
+          // Minecraft never opened its log: only the launcher's own header line.
+          if (name === "read_game_log") return options.patchedLwjgl
+            ? { path: null, lines: [{ time: null, thread: null, level: "info", message: patchedLwjglDisclosure }], truncated: false }
+            : { path: null, lines: [], truncated: false };
           if (name === "get_system_appearance") return {
             accentColor: "#0078d4", animationsEnabled: true, advancedEffectsEnabled: true, locale: options.language ?? "zh-CN",
           };
@@ -1601,7 +1649,8 @@ export async function installLauncherFixture(
             const gameDirectory = instance?.gameDirectory ?? (config.versionIsolation
               ? `${config.gameDirectory}\\versions\\${reservation.versionId}` : config.gameDirectory);
             const game = { gameId, pid: 12345, versionId: reservation.versionId,
-              instanceId: reservation.instanceId ?? null, gameDirectory, startedAt: new Date().toISOString() };
+              instanceId: reservation.instanceId ?? null, gameDirectory, startedAt: new Date().toISOString(),
+              ...(options.patchedLwjgl && config.usePatchedLwjgl ? { patchedLwjgl: structuredClone(options.patchedLwjgl) } : {}) };
             runningGames.set(gameId, game);
             emit("launcher://games", [...runningGames.values()]);
             return { gameId, pid: game.pid, versionId: game.versionId, gameDirectory };

@@ -27,6 +27,7 @@ import { Collapse } from "../../components/ui/Collapse";
 import { ICON } from "../../design/icons";
 import { useMotionTier } from "../../design/useMotionTier";
 import { writeAmbientDaylightEnabled } from "../../design/daylightAmbient";
+import { updatePreferenceKey, useLauncherUpdates } from "../updates/LauncherUpdates";
 import { GeneralSettings } from "./GeneralSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { GameSettings } from "./GameSettings";
@@ -60,7 +61,8 @@ const sectionResetKeys: Record<Section, readonly (keyof Config)[]> = {
   general: ["microsoftClientId"],
   appearance: appearanceFields.filter((key) => key !== "defaultSkin"),
   game: ["versionIsolation", "screenWidth", "screenHeight"],
-  java: ["javaPath", "memoryMode", "maxMemoryMb", "minMemoryMb", "jvmArguments", "javaAutoDownload"],
+  // The patched LWJGL switch resets here; whether its first-use note was shown never does.
+  java: ["javaPath", "memoryMode", "maxMemoryMb", "minMemoryMb", "jvmArguments", "javaAutoDownload", "usePatchedLwjgl"],
   downloads: ["downloadSource", "downloadConcurrency", "downloadLimitKib", "proxyMode", "proxyScheme", "proxyHost", "proxyPort", "gameProxyMode"],
   assistant: ["assistantProvider", "assistantBaseUrl", "assistantModel", "assistantPermission", "assistantMcpPort", "assistantProactive"],
   about: ["checkForUpdates", "updateSource", "updateChannel"],
@@ -150,6 +152,7 @@ export function SettingsPage({
 }) {
   const { t, i18n } = useTranslation();
   const { config, data: launcherData, setConfig, saveConfig, reload, selectedInstance } = useLauncher();
+  const updates = useLauncherUpdates();
   const [rememberedSection, rememberSection] = useViewState<Section>("settings.section", "general");
   const [section, setShownSection] = useState<Section>(
     reviewUpdates ? "about" : focusAssistant ? "assistant" : rememberedSection,
@@ -572,7 +575,7 @@ export function SettingsPage({
     clearSaveTimers();
     savedRef.current = next;
     updateDraft(next);
-    setConfig(next);
+    setConfig(next, { persistedUpdates: true });
     setPhase("idle");
     setFailure(null);
     clearInvalid();
@@ -584,7 +587,7 @@ export function SettingsPage({
     const next = { ...draftRef.current, ...patch };
     savedRef.current = { ...savedRef.current, ...patch };
     updateDraft(next);
-    setConfig(next);
+    setConfig(next, patch.updateChannel !== undefined ? { persistedUpdates: true } : undefined);
     await refreshLauncher();
   }, [refreshLauncher, setConfig, updateDraft]);
 
@@ -867,11 +870,13 @@ export function SettingsPage({
           updateSource: defaults.updateSource,
           updateChannel: defaults.updateChannel,
         });
+        const { capabilities } = launcherData;
+        if (updatePreferenceKey(saved, capabilities) !== updatePreferenceKey(savedRef.current, capabilities)) updates.sourceChanged();
         const remaining = configChanges(saved, draftRef.current);
         for (const key of keys) delete (remaining as Record<string, unknown>)[key];
         savedRef.current = saved;
         updateDraft({ ...saved, ...remaining });
-        setConfig({ ...saved, ...remaining });
+        setConfig({ ...saved, ...remaining }, { persistedUpdates: true });
         markSaved();
         await refreshLauncher();
       } else {

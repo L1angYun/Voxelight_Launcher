@@ -60,6 +60,9 @@ import { localizedErrorParams } from "../lib/errorReasons";
 import { homeInstance } from "../lib/gameFolders";
 import { noticePlacement } from "./noticePolicy";
 import type { LauncherNotice } from "./controller/types";
+import { PatchedLwjglProvider, usePatchedLwjgl } from "../features/lwjgl/PatchedLwjgl";
+import { PatchedLwjglNoticeBridge } from "../features/lwjgl/PatchedLwjglNoticeBridge";
+import { patchedLwjglFailure, patchedLwjglFailureText } from "../features/lwjgl/patchedLwjglNotice";
 import "./shell.css";
 
 const implementedPages = new Set<NavigationPage>(["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"]);
@@ -70,6 +73,9 @@ export function LauncherNoticeBridge({ introActive, page, homeInstanceId }: {
   const { notice, dismissNotice, refresh } = useLauncher();
   const { t, i18n } = useTranslation();
   const { notify, dismiss } = useToast();
+  const patchedLwjgl = usePatchedLwjgl();
+  const firstUse = useRef(patchedLwjgl.firstUse);
+  firstUse.current = patchedLwjgl.firstUse;
   const latest = useRef(notice);
   latest.current = notice;
   // The notice a page has shown in place. It stays for that page, and leaving
@@ -88,21 +94,31 @@ export function LauncherNoticeBridge({ introActive, page, homeInstanceId }: {
       dismiss("launcher");
       return;
     }
+    // The note that this start used the patched lwjgl.dll names the game and
+    // says it started, so the launch toast gives way to it.
+    const launched = notice.code === "game.launched" || notice.code === "game.launchedNamed";
+    if (launched && firstUse.current?.shown === "toast") {
+      dismissNotice();
+      return;
+    }
     if (notice.kind !== "error" && introActive) return;
     const key = [`shell:notifications.${notice.code}`, `shell:errors.${notice.code}`, `settings:errors.${notice.code}`, `accounts:errors.${notice.code}`].find(key => i18n.exists(key));
     // A toast that leaves ends its own notice, never a newer one or one a page shows.
     const release = () => {
       if (latest.current === notice && shownInPage.current !== notice) dismissNotice();
     };
+    const lwjglFailure = patchedLwjglFailure(notice);
     notify({
       id: "launcher",
-      message: key ? t(key, localizedErrorParams(notice.code, notice.params, t)) : t("common:errors.internalUnexpected"),
+      message: lwjglFailure ? patchedLwjglFailureText(lwjglFailure, notice.params, t)
+        : key ? t(key, localizedErrorParams(notice.code, notice.params, t)) : t("common:errors.internalUnexpected"),
       kind: notice.kind,
       onDismiss: release,
       onReplace: release,
-      action: notice.code === "refresh.failed" ? { label: t("common:actions.retry"), onClick: () => void refresh() } : undefined,
+      action: notice.code === "refresh.failed" ? { label: t("common:actions.retry"), onClick: () => void refresh() }
+        : lwjglFailure ? { label: t("settings:patchedLwjgl.learnMore"), onClick: patchedLwjgl.openInfo } : undefined,
     });
-  }, [notice, introActive, page, homeInstanceId, dismissNotice, refresh, t, i18n, notify, dismiss]);
+  }, [notice, introActive, page, homeInstanceId, dismissNotice, refresh, t, i18n, notify, dismiss, patchedLwjgl.openInfo]);
   return null;
 }
 
@@ -574,6 +590,8 @@ function AppShellContent() {
       />
       {shellReady ? <LauncherNoticeBridge introActive={introStage !== "off"} page={page}
         homeInstanceId={page === "home" ? homeInstance(config, data.instances ?? [], selectedInstance)?.id : undefined} /> : null}
+      {shellReady ? <PatchedLwjglNoticeBridge introActive={introStage !== "off"} page={page}
+        homeInstanceId={page === "home" ? homeInstance(config, data.instances ?? [], selectedInstance)?.id : undefined} /> : null}
       {shellReady ? <UpdateNoticeBridge /> : null}
       {shellReady ? <a className="vx-skip-link" href="#main-content" inert={scenicActive}>{t("shell:a11y.skipToContent")}</a> : null}
       <div className="vx-app-body" data-current-page={page} data-quiet-mode={quietMode === "none" ? undefined : quietMode} data-scenic={scenicActive ? "true" : undefined}>
@@ -791,7 +809,9 @@ export function App() {
         <ConfirmProvider>
           <LauncherUpdateProvider>
             <LumenProvider>
-              <AppShell />
+              <PatchedLwjglProvider>
+                <AppShell />
+              </PatchedLwjglProvider>
             </LumenProvider>
           </LauncherUpdateProvider>
         </ConfirmProvider>

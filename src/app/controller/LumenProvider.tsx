@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { command, desktop } from "../../lib/launcher";
@@ -50,6 +51,16 @@ const inactiveContext: LumenContextValue = {
 };
 
 const LumenContext = createContext<LumenContextValue>(inactiveContext);
+
+/** The launcher already named this crash's cause to the player; Lumen starts from it. */
+function withKnownCause(prompt: string, hint: unknown, patchedLwjgl: unknown, t: TFunction): string {
+  if (patchedLwjgl && typeof patchedLwjgl === "object") {
+    const kept = (patchedLwjgl as { persisted?: unknown }).persisted === true;
+    return `${prompt} ${t(kept ? "shell:assistant.wake.knownCause.patchedLwjglKept" : "shell:assistant.wake.knownCause.patchedLwjglNotKept")}`;
+  }
+  if (hint === "graphicsLibraryRace") return `${prompt} ${t("shell:assistant.wake.knownCause.graphicsLibraryRace")}`;
+  return prompt;
+}
 
 export function LumenProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
@@ -132,14 +143,14 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     lastNotice.current = notice;
     if (!configured || !proactive || !desktop || notice?.kind !== "error") return;
     if (notice.code !== "game.crashed" && notice.code !== "game.exited") return;
-    const { code, instanceId, name, requestedStop } = notice.params ?? {};
+    const { code, instanceId, name, requestedStop, hint, patchedLwjgl } = notice.params ?? {};
     if (requestedStop || typeof code !== "number" || code === 0) return;
     if (document.querySelector("dialog[open], .vx-tour[data-present='true']")) return;
     const instance = data.instances.find((item) => item.id === instanceId);
     const target = instance?.name ?? (typeof name === "string" ? name : "Minecraft");
     openLumen({
       reason: t("shell:assistant.wake.crashReason", { target, code }),
-      prompt: t("shell:assistant.wake.crashPrompt", { target: assistantTarget(instance?.id), code }),
+      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(instance?.id), code }), hint, patchedLwjgl, t),
       autoSend: true,
     });
   }, [notice, configured, proactive, data.instances, openLumen, t]);

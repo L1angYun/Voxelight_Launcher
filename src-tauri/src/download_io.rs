@@ -25,12 +25,27 @@ pub(crate) struct DownloadPart {
 
 impl DownloadPart {
     pub(crate) fn create(path: PathBuf) -> io::Result<Self> {
+        Self::create_inner(path, false)
+    }
+
+    pub(crate) fn create_locked(path: PathBuf) -> io::Result<Self> {
+        Self::create_inner(path, true)
+    }
+
+    fn create_inner(path: PathBuf, lock: bool) -> io::Result<Self> {
         // Complete the create and adopt its ownership before the first await.
         // Async open can still create a file after its future is dropped.
         let file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)?;
+        if lock {
+            if let Err(error) = file.lock() {
+                drop(file);
+                remove_part(&path);
+                return Err(error);
+            }
+        }
         Ok(Self {
             path: Some(path),
             file: Some(tokio::fs::File::from_std(file)),

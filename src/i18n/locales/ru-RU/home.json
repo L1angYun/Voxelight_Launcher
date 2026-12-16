@@ -75,6 +75,11 @@
   "logCopied": "Лог скопирован.",
   "askLumen": "Попросить Lumen",
   "dismissCrash": "Закрыть уведомление о сбое",
+  "patchedLwjglTitle": "Этот запуск использует исправленный lwjgl.dll",
+  "patchedLwjglBody": "Voxelight использует его, чтобы на некоторых ПК игра не вылетала сразу при запуске. Сама игра не изменена.",
+  "dismissPatchedLwjgl": "Закрыть это пояснение",
+  "crashPatchedLwjglKept": "Похоже, исправленный lwjgl.dll от Voxelight не загрузился, поэтому теперь этот экземпляр будет использовать исходный файл.",
+  "crashPatchedLwjglNotKept": "Похоже, исправленный lwjgl.dll от Voxelight не загрузился. Если это повторится, его можно отключить в разделе «Настройки → Java».",
   "exited": "Игра завершилась (код выхода {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

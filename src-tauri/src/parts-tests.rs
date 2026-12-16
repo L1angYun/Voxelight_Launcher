@@ -1249,6 +1249,31 @@ fn a_segment_that_fails_with_a_server_error_is_not_a_refusal() {
 }
 
 #[test]
+fn a_segment_told_to_wait_long_ends_the_transfer_without_asking_for_the_rest() {
+    use range_server::{RangeServer, Scripted};
+    let whole = big(32 * MIB);
+    let root = Root::new();
+    // Cut the first answer at its piece boundary so it cannot finish the
+    // file itself if the helpers release their pieces first.
+    let limited = Scripted::status(429).with_headers(vec![("Retry-After", "60".into())]).delayed(Duration::from_millis(300));
+    let server = RangeServer::repeating(vec![
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB),
+        limited.clone(),
+        limited.clone(),
+        limited,
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
+    ]);
+    let hooks = Limited::new(4);
+    let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
+    let (result, _) = segmented_once(&server, &mut slot, whole.len() as u64, &hooks);
+    assert_eq!(result.unwrap_err(), "下载失败（HTTP 429）", "the wait goes to the caller's retry or next source");
+    assert_eq!(server.count(), 4, "the first answer and three segments; nothing more while the server asks to wait");
+    let wait = crate::request_pacing::cooldown(&format!("http://{}", server.address)).and_then(|failure| failure.retry_after);
+    assert!(wait.is_some_and(|wait| wait > Duration::from_secs(50)), "{wait:?}");
+    assert!(slot.as_ref().unwrap().done() >= 8 * MIB as u64, "the first piece is kept for the next attempt");
+}
+
+#[test]
 fn a_segment_from_an_untrusted_answer_fails_the_transfer() {
     use range_server::{RangeServer, Scripted};
     let whole = big(32 * MIB);
@@ -1525,6 +1550,34 @@ fn progress_follows_the_bytes_in_place_not_the_in_order_hash() {
     assert!(ahead.load(Ordering::SeqCst), "segments are reported as they land, before the hash reads them");
     assert_eq!(*last.lock().unwrap(), whole.len() as u64);
     assert_eq!(hashed.load(Ordering::SeqCst), whole.len() as u64);
+}
+
+#[test]
+fn a_pause_during_a_range_cooldown_rechecks_the_deadline_on_resume() {
+    use crate::request_pacing::{cooldown, HttpFailure};
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let control = crate::downloads::DownloadControl::default();
+        let task = control.begin("install", "fixture", "Fixture").unwrap();
+        let url = reqwest::Url::parse(&format!("https://{}.example/file", uuid::Uuid::new_v4())).unwrap();
+        let origin = origin(&url);
+        let wait = |duration| HttpFailure { status: 429, retry_after: Some(duration) }.record(&origin, Duration::ZERO);
+        let hooks = &control;
+        let ready = origin_ready(&hooks, &url);
+        tokio::pin!(ready);
+        wait(Duration::from_millis(100));
+        assert!(futures_util::poll!(&mut ready).is_pending());
+        control.set_paused(&task, true);
+        let paused = tokio::time::timeout(Duration::from_millis(250), &mut ready).await;
+        assert!(cooldown(&origin).is_none());
+        assert!(paused.is_err(), "the request became ready while paused: {paused:?}");
+
+        // Another request was rate limited while this task was paused.
+        wait(Duration::from_secs(60));
+        control.set_paused(&task, false);
+        let error = tokio::time::timeout(Duration::from_secs(1), ready).await.unwrap().unwrap_err();
+        assert!(error.contains("429"), "{error}");
+        control.finish(&task, Some(&error));
+    });
 }
 
 #[test]

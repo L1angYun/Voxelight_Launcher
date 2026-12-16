@@ -88,6 +88,7 @@
       "jvmOptions": "JVM オプション",
       "javaOptions": "Java オプション",
       "runtimeDownload": "ランタイムダウンロード",
+      "lwjgl": "lwjgl.dll 起動時のクラッシュ",
       "mirror": "ミラー",
       "official": "公式ソース",
       "parallelDownloads": "同時ダウンロード数",
@@ -175,6 +176,7 @@
     "maxMemory": "最大メモリ（MB）",
     "jvmArguments": "JVM 引数",
     "javaAutoDownload": "Java を自動で準備",
+    "usePatchedLwjgl": "修正版の LWJGL コアライブラリを使う",
     "downloadSource": "ダウンロードソース",
     "downloadConcurrency": "同時ダウンロード数",
     "downloadLimit": "ダウンロード速度上限（KiB/s）"
@@ -297,6 +299,8 @@
     "secretNotice": "プリセットにはアカウント、ログイントークン、サービスキーは含まれません。サービス認証情報は「一般」で設定します。",
     "typeface": "フォント",
     "typefaceCredit": "MiSans（Xiaomi）",
+    "lwjgl": "LWJGL",
+    "lwjglCredit": "BSD-3-Clause、修正版 lwjgl.dll に使用",
     "diagnostics": "診断",
     "diagnosticsDescription": "問題を報告する際に、ランチャーのローカルログを開けます。",
     "openLogs": "ログフォルダーを開く"
@@ -640,5 +644,33 @@
       "downloadFailed": "インストーラーをダウンロードまたは検証できませんでした。再試行するか、リリースページから手動でダウンロードしてください。",
       "installFailed": "ダウンロードは完了しましたが、インストールを開始できませんでした。再試行するか、リリースページから手動でダウンロードしてください。"
     }
+  },
+  "patchedLwjgl": {
+    "hint": "修正済みの lwjgl.dll を使い、一部の PC で Minecraft 1.14〜1.21.x が起動直後にクラッシュするのを防ぎます。",
+    "learnMore": "詳しく見る",
+    "title": "Voxelight の修正版 lwjgl.dll",
+    "lead": "LWJGL は、Minecraft がウィンドウ、描画、サウンド、入力に使うライブラリです。lwjgl.dll はその中核となるファイルです。",
+    "problemTitle": "何が起きるのか",
+    "problem": "一部の PC では、Minecraft 1.14〜1.21.x が起動直後に lwjgl.dll 内でクラッシュし、クラッシュレポートも残らないことがあります。LWJGL は 3.3.5 でこの問題を修正しましたが、これらの Minecraft バージョンにはそれより古い LWJGL が付属しています。",
+    "fixTitle": "Voxelight の対処",
+    "fix": "影響を受ける LWJGL バージョンに限り、Voxelight はこのファイル 1 つだけを、最小限の修正を加えた独自ビルドに置き換えて使います。ゲーム本体は変更せず、Minecraft のファイルもそのまま残ります。",
+    "unofficialTitle": "非公式ビルド",
+    "unofficial": "このファイルは LWJGL や Mojang が作ったものではなく、両者とは関係ありません。問題があれば LWJGL や Mojang ではなく、Voxelight に報告してください。",
+    "versionsTitle": "対象バージョン",
+    "versionsNote": "各バージョンの下は、修正版ファイルの SHA-256 です。",
+    "versionsLoading": "バージョン一覧を読み込んでいます…",
+    "versionsFailed": "バージョン一覧を読み込めませんでした。",
+    "version": "LWJGL {{version}}",
+    "minecraftRange": "Minecraft {{first}}〜{{last}}",
+    "minecraftOne": "Minecraft {{version}}",
+    "filesTitle": "ファイルとソースコード",
+    "files": "ファイルはランチャーのデータフォルダーに、説明とライセンス文と一緒に置かれます。このフォルダーは初めて必要になったときに作られます。",
+    "source": "GitHub でソースコードとビルド手順を見る",
+    "license": "LWJGL は BSD 3-Clause ライセンスです。3.2.x のビルドには dyncall、3.3.x のビルドには libffi が含まれます。",
+    "offTitle": "オフにした場合",
+    "off": "「設定 → Java」で「{{setting}}」をオフにすると、すべてのインスタンスに適用されます。ゲームは付属の元の lwjgl.dll を使い、この起動時のクラッシュが再び起きた場合も、ランチャーが自動で 1 回だけゲームを再起動します。",
+    "failures": "あるインスタンスでこのファイルを読み込めなかった場合、Voxelight はそれを記録し、以後そのインスタンスでは元のファイルを使います。この設定をオフにしてからオンに戻すと、記録は消去されます。",
+    "diagnosis": "この起動では Voxelight の修正版 lwjgl.dll（LWJGL {{version}}）を使いました。",
+    "sha256": "SHA-256 {{sha256}}"
   }
 }

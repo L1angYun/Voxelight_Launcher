@@ -8,6 +8,7 @@ import {
   withConfigDefaults,
   type Bootstrap,
   type Config,
+  type GameExitEvent,
   type LogEntry,
   type LaunchResult,
   type GameStopResult,
@@ -203,9 +204,17 @@ export function useLauncherController(): LauncherContextValue {
     setConfigValue((current) => ({ ...saved, ...configChanges(previous, current) }));
   }, []);
 
-  const setConfig = useCallback((next: Config) => {
+  const setConfig = useCallback<LauncherContextValue["setConfig"]>((next, options) => {
+    if (options?.persistedUpdates) {
+      // The following bootstrap may fail or an older read may still be in flight.
+      const { checkForUpdates, updateSource, updateChannel } = next;
+      const saved = { ...canonicalConfig.current, checkForUpdates, updateSource, updateChannel };
+      ++configRevision.current;
+      canonicalConfig.current = saved;
+      setData((data) => ({ ...data, config: saved }));
+    }
     const current = canonicalConfig.current;
-    // Preview and reset affect the visual layer. Do not reintroduce stale gameplay fields.
+    // The rest of the draft is a visual preview. Do not reintroduce stale gameplay fields.
     const visual = Object.fromEntries(
       previewFields.filter((key) => !Object.is(current[key], next[key])).map((key) => [key, next[key]]),
     );
@@ -306,6 +315,17 @@ export function useLauncherController(): LauncherContextValue {
     return value;
   }, []);
 
+  // Like the tour flag: the command owns this one flag, so a preview stays.
+  const markPatchedLwjglNoticeShown = useCallback(async () => {
+    const value = await command<Config>("mark_patched_lwjgl_notice_shown");
+    ++configRevision.current;
+    const previous = canonicalConfig.current;
+    canonicalConfig.current = value;
+    setData((current) => ({ ...current, config: value }));
+    setConfigValue((current) => ({ ...value, ...configChanges(previous, current) }));
+    return value;
+  }, []);
+
   const cancelPreparation = useCallback(async () => {
     const request = launchRequest.current;
     if (!request || request.cancellation) return;
@@ -314,8 +334,8 @@ export function useLauncherController(): LauncherContextValue {
       const taskId = await request.reservation.catch(() => undefined);
       if (!taskId) return false; // The launch itself owns the reservation error.
       await command("cancel_download_task", { taskId });
-      // An abandoned restart reports its crash once it has ended (see startLaunch).
-      if (launchRequest.current === request && !request.abandoned) showNotice("preparation.cancelRequested");
+      // A restart, cancelled or abandoned, reports its crash once it has ended (see startLaunch).
+      if (launchRequest.current === request && !request.graphicsRetry) showNotice("preparation.cancelRequested");
       return true;
     }).then(Boolean);
     if (!await request.cancellation && launchRequest.current === request) {
@@ -384,6 +404,7 @@ export function useLauncherController(): LauncherContextValue {
     launchRequest.current = request;
     setProgress(null);
     setPreparing({ instanceId, graphicsRetry });
+    let cancelled = false;
     const result = await run("game.prepare", async () => {
       try {
         request.id = await request.reservation;
@@ -394,6 +415,7 @@ export function useLauncherController(): LauncherContextValue {
         }
         if (request.cancelRequested) {
           await request.cancellation;
+          cancelled = true;
           return;
         }
         return await command<LaunchResult>("launch_game", {
@@ -409,7 +431,8 @@ export function useLauncherController(): LauncherContextValue {
           }
           throw normalized;
         }
-        if (!request.cancelRequested) showNotice("preparation.cancelRequested");
+        cancelled = true;
+        if (!request.cancelRequested && !graphicsRetry) showNotice("preparation.cancelRequested");
       }
     }).finally(() => {
       if (launchRequest.current === request) {
@@ -422,8 +445,9 @@ export function useLauncherController(): LauncherContextValue {
     if (!result && firstAttempt.current === request) firstAttempt.current = undefined;
     request.earlyExit?.();
     request.earlyExit = undefined;
-    // A restart called off by anything but the player's Cancel leaves the crash it followed.
-    if (!result && request.abandoned) request.reportCrash?.();
+    // A restart that did not start leaves the crash it followed, whoever called it off:
+    // the player saw "Starting the game again" and still has to learn why.
+    if (!result && (request.abandoned || cancelled)) request.reportCrash?.();
     if (result) {
       // A game can end before its launch reports back; its exit notice stays then.
       if (!recentlyExitedGames.current.includes(result.gameId)) {
@@ -572,19 +596,22 @@ export function useLauncherController(): LauncherContextValue {
       events<LogEntry>("launcher://log", (item) =>
         setLogs((previous) => [...previous.slice(-399), item]),
       ),
-      events<{ gameId: string; pid: number; code: number | null; requestedStop?: boolean; hint?: string }>("launcher://game-exit", (result) => {
+      events<Omit<GameExitEvent, "requestedStop"> & { requestedStop?: boolean }>("launcher://game-exit", (result) => {
         if (!active || recentlyExitedGames.current.includes(result.gameId)) return;
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
         setRunningGames(games => games.filter((game) => game.gameId !== result.gameId));
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
         const requestedStop = result.requestedStop === true || locallyRequested || stoppingGames.current.has(result.gameId);
-        const name = resolveGameName(result.gameId);
+        // Voxelight's patched lwjgl.dll did not load. This comes before the
+        // generic crash text, and names the instance even for an unlisted game.
+        const lwjglFailure = result.notice?.code === "patchedLwjglLoadFailed" ? result.notice.params : undefined;
+        const name = resolveGameName(result.gameId, lwjglFailure?.instanceId);
         const target = runningGameTargets.current.get(result.gameId);
         runningGameTargets.current.delete(result.gameId);
         // The native side has just added this session's playtime to the instance.
         const reloaded = reload().then(() => true, () => false);
-        const crashed = result.code !== null && result.code !== 0 && !requestedStop;
+        const crashed = !requestedStop && ((result.code !== null && result.code !== 0) || lwjglFailure !== undefined);
         const first = firstAttempt.current;
         if (!crashed && first?.gameId === result.gameId) firstAttempt.current = undefined;
         if (crashed) {
@@ -593,12 +620,15 @@ export function useLauncherController(): LauncherContextValue {
             "error",
             {
               ...(name ? { name } : {}),
-              instanceId: target?.instanceId,
+              instanceId: target?.instanceId ?? lwjglFailure?.instanceId,
               gameDirectory: target?.gameDirectory,
               code: result.code,
               requestedStop: false,
               // Only hints this build can explain reach the notice.
               ...(result.hint === "graphicsLibraryRace" ? { hint: result.hint } : {}),
+              ...(lwjglFailure ? {
+                patchedLwjgl: { version: lwjglFailure.version, sha256: lwjglFailure.sha256, persisted: lwjglFailure.persisted === true },
+              } : {}),
             },
           );
           if (!first) return reportCrash();
@@ -674,6 +704,7 @@ export function useLauncherController(): LauncherContextValue {
     refresh,
     saveConfig,
     setTourCompleted,
+    markPatchedLwjglNoticeShown,
     setConfig,
     selectInstance,
     selectVersion,

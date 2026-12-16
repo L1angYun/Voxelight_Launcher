@@ -13,9 +13,9 @@
 [![Rust](https://img.shields.io/badge/Rust-1.90+-b7410e?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)](https://react.dev)
 
-**English** · [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md)
 
-[Download](#download) · [Screenshots](#screenshots) · [Features](#features) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Changelog](CHANGELOG.md)
+[Download](#download) | [Screenshots](#screenshots) | [Features](#features) | [Privacy](#privacy) | [Build from source](#build-from-source) | [Changelog](CHANGELOG.md)
 
 <br>
 
@@ -42,7 +42,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry identical
 
 - **No administrator rights.** Voxelight Setup installs for the current user (default `%LOCALAPPDATA%\Voxelight Launcher`) in the launcher's own look, follows your theme and accent colour, and installs WebView2 if it is missing.
 - **Works out of the box.** Official releases include a Microsoft Client ID and a CurseForge API key, so Microsoft sign-in and CurseForge work right away. Builds from source include neither; see *Accounts and service keys* under [More details](#more-details).
-- **Updates in the app.** **Settings → About** checks, verifies (size and SHA-256) and installs updates, and never downgrades. Choose **Stable** (official releases only, the default) or **Beta** (also `-alpha.N`, `-beta.N` and `-rc.N` pre-releases) under **Update channel**. A pre-release moves on to its stable release once that is published.
+- **Updates in the app.** **Settings → About** checks, verifies (size and SHA-256) and installs updates, and never downgrades. By default, stable builds check for stable releases only. Test builds (`-alpha.N`, `-beta.N` and `-rc.N`) also check for newer test builds until you install a stable release. To keep a channel across builds, choose **Stable** or **Beta** under **Update channel**.
 
 ## Screenshots
 
@@ -69,9 +69,9 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry identical
 
 ### A launcher worth looking at
 
-- **A living world.** The home page is a 3D world of light dots. The VOXELIGHT wordmark rises out of the terrain and falls back to wake it; launches, page changes and dialogs move the camera and the sky with you.
+- **A living world.** On Home, the VOXELIGHT wordmark rises from the 3D landscape and falls back to wake it. The camera moves as you switch pages, light sweeps across the world as you launch, and the scene pauses while a dialog is open.
 - **Your character, all the way round.** Drag the character to turn it and see your skin from every side; it eases back when you let go.
-- **Make it yours.** Dark and light themes, colour presets from traditional Chinese colours, an ambient light layer behind the liquid glass, and your own background image behind the whole app.
+- **Make it yours.** Pair Horizon or Massif with Lattice (light dots) or Solid (blocks). Choose a light or dark theme and traditional Chinese colour presets. Ambient light behind the liquid glass can follow local daylight. Blur, dim or gently shift your own background image behind the world.
 - **Easy on the machine and the eyes.** Full or Lite effects (Lite unloads the 3D world). Reduced motion, high contrast and forced colours are respected, and the world pauses while the window is in the background or a game runs.
 
 ### Instances, kept the way PCL and HMCL keep them
@@ -80,50 +80,55 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry identical
 - Keep several game folders on a rail, and give any instance its own game directory.
 - **Bring your instances over** from the official launcher, PCL, HMCL, TLauncher, BakaXL, Prism Launcher, MultiMC, the Modrinth App and the CurseForge app.
 - Per-instance Java, automatic or manual memory, JVM arguments, window size and game proxy. **Compare** two or three instances side by side, and see a **launch readiness** strip (files, account, Java, memory) before you press Launch.
+- See total play time and a chart of the last eight weeks on each instance's card and overview.
 - Backup and restore, clone, personal archive or Modrinth `.mrpack` export; world import and backup, per-world data packs, screenshots, a live searchable game log with an error minimap, and crash diagnostics.
 
 ### Versions and loaders
 
 - Every release, snapshot, old Beta/Alpha and April Fools version, sorted into categories.
+- By default, Voxelight detects installed Java runtimes and automatically downloads the required version from Mojang if it is missing.
 - Fabric, Quilt, Forge, NeoForge and OptiFine (from the official installer JAR). Switch an existing instance's loader, with an automatic backup first.
+- On some PCs, Minecraft 1.14 to 1.21.x crashes inside `lwjgl.dll` right at start. For those LWJGL versions the launcher uses its own patched build of that one file, an unofficial build not made by LWJGL or Mojang ([source and build notes](third-party/lwjgl/README.md)). You can turn it off in **Settings → Java**.
 
 ### Mods and modpacks
 
-- Search and install mods, resource packs, shaders and modpacks from **Modrinth** (with required dependencies and transactional rollback) and **CurseForge**.
+- Search and install mods, resource packs, shaders and modpacks from **Modrinth** and **CurseForge**. When you install a resource from either source, Voxelight includes required dependencies of the same category and rolls back on failure.
 - Import `.mrpack`, CurseForge, MultiMC / Prism and MCBBS packs; update modpacks online with a diff plan and an automatic backup.
 - Drag and drop mods, packs and skins onto the window; enable, disable or delete local resources in batches.
+- Check installed mods, resource packs and shaders for updates from Modrinth and CurseForge. Update individually or choose **Update all** for eligible files. Roll back updates from **Update history**.
 
 ### Downloads
 
-- One resumable, hash-verified queue with pause, resume, cancel, retry all and cleanup.
+- One resumable, hash-verified queue with pause, resume, cancel, retry all and cleanup. Large files can use up to four connections. Set download concurrency and a speed limit in **Settings → Downloads**.
 - Choose the official source, an automatic latency-measured choice, or BMCLAPI first. Mirrored files are still checked against official hashes.
 - The proxy follows Windows by default, and detects system proxies, environment variables and common local HTTP proxy ports.
 
 ### Accounts and skins
 
-- Microsoft sign-in with a device code (the launcher never sees your password), offline accounts and Authlib-injector.
+- Sign in to your Microsoft account with a device code (the launcher never sees your password), use an offline account or sign in with Authlib-injector.
 - A 3D skin workshop with stage lighting presets, skin upload, classic or slim models, and cape selection.
 
 ### Multiplayer
 
 - A server list with status and a latency radar, LAN discovery, direct join, and an IPv4/IPv6 and NAT network check.
-- Local managed servers: download vanilla, or import Paper, Spigot, Fabric, Forge or NeoForge JARs and `win_args.txt` folders, with a console.
+- Manage local servers with a built-in console. Download vanilla, import server JARs (Paper, Purpur, Folia, Spigot, CraftBukkit, Fabric, Quilt, Forge or NeoForge) or import folders containing `win_args.txt`.
 
 ### Quick to drive, in your language
 
-- **Command palette** (Ctrl+P), Ctrl+1 to Ctrl+5 for the pages, Ctrl+6 for Downloads, Ctrl+7 for Players, hotbar keys 1 to 5 on Home, and settings search.
+- **Command palette** (Ctrl+K or Ctrl+P) and settings search. Use Ctrl+1 to Ctrl+5 to switch pages, Ctrl+6 for Downloads, Ctrl+J for the download queue, Ctrl+7 for Players and 1 to 5 for the Home hotbar. Press ? or F1 for shortcut help.
 - **7 languages**: Simplified Chinese, Traditional Chinese, English, Japanese, Korean, Russian and Spanish. Language, theme, accent colour and accessibility follow Windows by default.
 - An interactive first-run setup, and a one-click factory reset that never deletes Minecraft files.
 
 ### Lumen and local MCP (opt-in)
 
-- **Lumen** is an optional built-in assistant that uses your own OpenAI-compatible or Anthropic API key (or a local Ollama / LM Studio on loopback), with tiered permissions and proactive crash diagnosis.
+- Set up **Lumen**, the optional built-in assistant, on first run or later in **Settings → Lumen & MCP**. Once configured, open it from the top bar or press Ctrl+Shift+K.
+- Bring your own API key for DeepSeek, Qwen, Kimi, Zhipu GLM, OpenRouter and other presets, including coding and token plans. You can also use a custom OpenAI-compatible or Anthropic-compatible endpoint, or run Ollama or LM Studio locally.
+- Save multiple profiles, browse models and test the connection. Lumen can diagnose crashes and condense long chats. It offers three permission levels (read-only by default) and, on supported models, read-only sub-agents for version and memory checks.
 - An opt-in MCP server listens on `127.0.0.1` only.
-- Until you configure it, none of this appears anywhere outside **Settings → Lumen & MCP**.
 
 ## Privacy
 
-**No telemetry, analytics or crash reporting.** The launcher connects only to the services listed under *Network connections* below, and only when a feature needs them. Tokens, the CurseForge key, proxy credentials and the Lumen API key are encrypted for your Windows user with **Windows DPAPI**.
+**No telemetry, analytics or crash reports to Voxelight.** If you set up Lumen, it can automatically send crash diagnosis requests to your chosen service. The launcher contacts only the services listed under *Network connections* below, and only as needed. Tokens, the CurseForge key, proxy credentials and the Lumen API key are encrypted for your Windows user with **Windows DPAPI**.
 
 ## More details
 
@@ -147,7 +152,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry identical
 | Data | Location |
 | --- | --- |
 | Launcher data (settings, accounts, logs, Java runtimes, backups, servers, caches) | `%LOCALAPPDATA%\dev.voxelight.launcher` |
-| Game folders (versions, libraries, assets; each instance is `versions\<name>\`) | `%APPDATA%\.minecraft` by default; add more under **Settings → Game** |
+| Game folders (versions, libraries, assets; each instance is `versions\<name>\`) | `%APPDATA%\.minecraft` by default. Use **Add or import** in the **Library** sidebar to add more. |
 
 - Encrypted secrets (see [Privacy](#privacy)) are left out of exported presets.
 - Uninstalling keeps launcher data unless you choose to delete it. Neither uninstalling nor a factory reset (**Settings → General → Restore initial state**) ever deletes your Minecraft game directory, worlds, mods, backups or server files.
@@ -168,7 +173,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry identical
 | Content and modpacks | Modrinth, CurseForge; external links in modpacks (for example GitHub or GitLab) |
 | Launcher updates | GitHub, Gitee |
 | Multiplayer | Game servers you add; UDP 4445 (LAN); public STUN servers only when you run a network check |
-| Lumen and MCP | Only your configured AI endpoint, when you chat with Lumen or an opted-in crash diagnosis starts; local MCP binds to `127.0.0.1` only and starts off |
+| Lumen and MCP | Lumen contacts only your chosen service for chats, manual connection tests and crash diagnosis. Lumen settings can also fetch the model list automatically. Automatic diagnosis is on by default after setup and can be turned off. Local MCP is off by default and listens only on `127.0.0.1`. |
 
 </details>
 
@@ -188,9 +193,10 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry identical
 <br>
 
 - Windows x64 and Minecraft: Java Edition only.
+- Forge for Minecraft versions before 1.7.10 is marked **Not supported** and cannot be installed. For Minecraft 1.7.10, the earliest supported Forge build is 10.13.1.1217.
 - Shader packs need a shader loader mod such as Iris.
 - The built-in server download offers vanilla servers; modded and plugin servers can be imported as a JAR or a folder (including `win_args.txt` Forge/NeoForge servers).
-- Modrinth and CurseForge installs resolve required dependencies of the same category. Cross-category dependencies and CurseForge updates are checked but not installed automatically, and optional dependencies are never installed automatically.
+- Voxelight checks cross-category dependencies but leaves their installation to you. Before applying a CurseForge update, it also checks for required dependencies and asks you to install any that are missing. Optional dependencies are never installed automatically.
 - Voxelight Setup follows your Windows light/dark theme and accent colour; if the WebView2 Runtime is missing, it falls back to the classic NSIS installer (a fixed light style) to install WebView2.
 - Closing the window exits the launcher; interrupted downloads can be resumed or retried from **Downloads**.
 
@@ -206,7 +212,7 @@ npm run desktop:dev      # run in development
 npm run desktop:build    # build the installer
 ```
 
-Versioning, testing, source packages and release steps: [docs/development.md](docs/development.md) · [CHANGELOG.md](CHANGELOG.md).
+Versioning, testing, source packages and release steps: [docs/development.md](docs/development.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
@@ -217,6 +223,6 @@ Versioning, testing, source packages and release steps: [docs/development.md](do
 <br>
 
 <sub>Minecraft is a trademark of Mojang and Microsoft.</sub><br>
-<sub>Source: [GitHub](https://github.com/L1angYun/Voxelight_Launcher) · [Gitee](https://gitee.com/L1angyun/Voxelight_Launcher)</sub>
+<sub>Source: [GitHub](https://github.com/L1angYun/Voxelight_Launcher) | [Gitee](https://gitee.com/L1angyun/Voxelight_Launcher)</sub>
 
 </div>

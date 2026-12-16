@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "部分文件没能检查完整，下面可能缺少一些更新。",
   "instanceSwitcher": {
     "search": "搜索实例",
     "listLabel": "实例",
@@ -252,6 +253,7 @@
     "proxy.tlsInheritance": "Java 只能继承 HTTP 代理。请改用 http:// 代理，或选择“跟随系统”或“关闭”。",
     "proxy.authentication": "代理要求有效的凭据。请保存代理凭据后重试。",
     "proxy.connection": "无法通过此代理连接。请检查代理主机和端口。",
+    "proxy.testUnavailable": "下载服务器要求暂时停止请求，请稍后再测试代理。",
     "proxy.tls": "TLS 验证失败。请检查代理协议和证书。",
     "proxy.timeout": "代理连接超时。",
     "proxy.saveEndpointFirst": "请先保存代理地址，再修改凭据。",
@@ -319,6 +321,8 @@
     "download.retryOtherFolder": "这个下载属于另一个游戏文件夹：{{path}}。请先在游戏库中切换到该文件夹，再重试。",
     "instance.running": "此实例已在运行，请勿重复启动。",
     "install.gameRunning": "同一游戏目录中有游戏正在运行。请先退出游戏，再安装版本或加载器。",
+    "diagnostics.changed": "诊断报告已更改。请重新分析错误，查看新的诊断报告后再导出。",
+    "game.recoveryPending": "正在确认上次运行的游戏是否仍在运行，请稍后再试。",
     "instance.notFound": "实例不存在，请刷新实例列表。",
     "instance.restorePending": "此实例有未完成的备份恢复或整合包更新。请先在实例备份中完成恢复，再启动或修改此实例。",
     "instance.conversionPending": "上次转换未完成，暂时无法启动或修改此实例。请刷新游戏库，等 Voxelight 完成或撤销转换后再试。",
@@ -637,6 +641,11 @@
     "wake": {
       "crashReason": "Lumen 已自动唤醒：{{target}} 异常退出（退出码 {{code}}）。",
       "crashPrompt": "{{target}} 刚刚异常退出（退出码 {{code}}）。请帮我检查崩溃诊断与最新日志，分析最可能的原因并给出最稳妥的修复建议。",
+      "knownCause": {
+        "graphicsLibraryRace": "启动器判断这次崩溃符合 LWJGL 加载时的已知启动崩溃：它发生在 lwjgl.dll 里，不会留下崩溃报告。请先从这一点判断，再看日志里有没有别的原因。",
+        "patchedLwjglKept": "启动器判断 Voxelight 修补的 lwjgl.dll 似乎没能加载，之后启动这个实例会改用原版文件。请先从这一点判断，再看日志里有没有别的原因。",
+        "patchedLwjglNotKept": "启动器判断 Voxelight 修补的 lwjgl.dll 似乎没能加载；如果再次发生，可以在“设置 → Java”中关闭它。请先从这一点判断，再看日志里有没有别的原因。"
+      },
       "askLogs": "让 Lumen 分析日志",
       "logReason": "正在分析 {{target}} 的日志与崩溃诊断。",
       "logPrompt": "请检查 {{target}} 的崩溃诊断与近期错误日志，总结原因并给出下一步修复建议。",
@@ -727,11 +736,22 @@
     "openAccountsForSkins": "请切换到“角色”页面，再拖放 .png 皮肤文件。",
     "unsupported": "此处仅支持拖放 .jar 模组、.mrpack / .zip 整合包或资源包，以及 .png 皮肤。"
   },
+  "updates": {
+    "autoBetaHint": "当前是测试版，默认接收测试版更新"
+  },
   "external": {
     "openFailed": "系统无法打开此链接。可以复制地址后在浏览器中打开。",
     "address": "链接地址",
     "copy": "复制链接",
     "copied": "已复制链接。",
     "copyFailed": "无法访问剪贴板，请手动选择并复制地址。"
+  },
+  "patchedLwjgl": {
+    "started": "这次启动使用了 Voxelight 修补的 lwjgl.dll，用来避免启动崩溃。",
+    "startedNamed": "{{name}} 已启动。这次启动使用了 Voxelight 修补的 lwjgl.dll，用来避免启动崩溃。",
+    "failedKept": "{{name}} 异常退出（退出码 {{code}}）。Voxelight 修补的 lwjgl.dll 似乎没能加载，之后启动这个实例会改用原版文件。",
+    "failedNotKept": "{{name}} 异常退出（退出码 {{code}}）。Voxelight 修补的 lwjgl.dll 似乎没能加载；如果再次发生，可以在“设置 → Java”中关闭它。",
+    "failedKeptUnnamed": "游戏异常退出（退出码 {{code}}）。Voxelight 修补的 lwjgl.dll 似乎没能加载，之后启动这个实例会改用原版文件。",
+    "failedNotKeptUnnamed": "游戏异常退出（退出码 {{code}}）。Voxelight 修补的 lwjgl.dll 似乎没能加载；如果再次发生，可以在“设置 → Java”中关闭它。"
   }
 }

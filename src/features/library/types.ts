@@ -1,4 +1,4 @@
-import type { Instance } from "../../lib/launcher";
+import type { Instance, PatchedLwjglDisclosure } from "../../lib/launcher";
 import type { Loader, LoaderVersion } from "../../lib/loaderTypes";
 
 export type { Loader, LoaderVersion };
@@ -54,6 +54,10 @@ export interface ResourceUpdateCheck {
   curseforgeSkipped: boolean;
   /** CurseForge could not be checked (network or service failure); `updates` still holds the Modrinth rows. */
   curseforgeError?: string;
+  /** At least one project reached the file page limit before the scan could conclude. */
+  curseforgeIncomplete?: boolean;
+  /** Modrinth could not be checked in full; CurseForge still checked every file Modrinth did not identify. */
+  modrinthError?: string;
 }
 export interface ResourceHistory {
   /** The folder the history entry belongs to when all three are loaded together. */
@@ -125,8 +129,10 @@ export interface RecoverInstanceRestoreResult {
 }
 export type DiagnosisKind = "memory" | "java" | "mods" | "graphics" | "directory" | "unknown" | "empty";
 
-export interface Diagnosis {
+/** The start it read used Voxelight's patched lwjgl.dll when patchedLwjgl is set. */
+export interface Diagnosis extends PatchedLwjglDisclosure {
   kind: DiagnosisKind;
+  reviewHash: string;
   logPath?: string | null;
   excerpt: string;
 }

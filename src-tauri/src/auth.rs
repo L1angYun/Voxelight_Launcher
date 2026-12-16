@@ -967,22 +967,30 @@ impl AuthService {
         account_id: &str,
         commit: impl LoginCommit,
     ) -> Result<GameCredentials, String> {
-        let _guard = self.refresh_lock.lock().await;
+        self.game_credentials_until_cancelled(account_id, commit, Default::default()).await
+    }
+
+    /// Only the lock wait and read-only calls may be interrupted. Once a
+    /// refresh starts it must run through saving the replacement credentials.
+    pub(crate) async fn game_credentials_until_cancelled(
+        &self,
+        account_id: &str,
+        commit: impl LoginCommit,
+        cancellation: crate::downloads::TaskCancellation,
+    ) -> Result<GameCredentials, String> {
+        let _guard = cancellation.clone().during(self.refresh_lock.lock()).await?;
         let (mut record, generation) = self.record_snapshot(account_id, None)?;
+        // Reading the record can block long after the refresh lock was acquired.
+        cancellation.check()?;
         if record.account_type == "microsoft" {
             if record.expires_at.unwrap_or(0) <= chrono::Utc::now().timestamp() + 120 {
                 record = self.refresh_record(record, &generation, commit).await?.0;
             } else {
                 // A still-dated token can have been revoked. Confirm with the official profile endpoint before launch.
-                let response = self
-                    .transport
-                    .send(AuthRequest::api(
-                        "GET",
-                        "/minecraft/profile",
-                        &record.access_token,
-                    ))
-                    .await?;
+                let request = AuthRequest::api("GET", "/minecraft/profile", &record.access_token);
+                let response = cancellation.clone().during(self.transport.send(request)).await??;
                 if response.status == 401 || response.status == 403 {
+                    cancellation.check()?;
                     record = self.refresh_record(record, &generation, commit).await?.0;
                 } else if response.status != 200 {
                     return Err("无法验证账号会话，请检查网络或重新登录".into());
@@ -998,18 +1006,14 @@ impl AuthService {
                 }
             }
         } else if record.account_type == "authlib" {
-            let response = self
-                .transport
-                .send(AuthRequest::json(
-                    "POST",
-                    format!(
-                        "{}authserver/validate",
-                        record.authlib_server.as_deref().ok_or("认证服务缺失")?
-                    ),
-                    json!({"accessToken":record.access_token,"clientToken":record.client_token}),
-                ))
-                .await?;
+            let request = AuthRequest::json(
+                "POST",
+                format!("{}authserver/validate", record.authlib_server.as_deref().ok_or("认证服务缺失")?),
+                json!({"accessToken":record.access_token,"clientToken":record.client_token}),
+            );
+            let response = cancellation.clone().during(self.transport.send(request)).await??;
             if response.status == 401 || response.status == 403 {
+                cancellation.check()?;
                 record = self.refresh_record(record, &generation, commit).await?.0;
             } else if response.status != 200 && response.status != 204 {
                 return Err("无法验证第三方会话，请检查网络后重新登录".into());
@@ -1811,10 +1815,14 @@ mod tests {
     #[derive(Default)]
     struct MemorySecrets {
         entries: Mutex<HashMap<String, String>>,
+        on_get: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         fail_remove: AtomicBool,
     }
     impl SecretBackend for MemorySecrets {
         fn get(&self, key: &str) -> Result<Option<String>, String> {
+            if let Some(hook) = self.on_get.lock().unwrap().take() {
+                hook();
+            }
             Ok(self.entries.lock().unwrap().get(key).cloned())
         }
         fn set(&self, key: &str, value: &str) -> Result<(), String> {
@@ -3000,6 +3008,87 @@ mod tests {
             );
             assert_eq!(saved.uuid, original.uuid);
             transport.done();
+        });
+    }
+
+    #[test]
+    fn cancelling_during_the_credential_read_prevents_an_expired_token_refresh() {
+        run(async {
+            let (auth, transport, secrets) = service(vec![reply(TOKEN_URL, 500, json!({}))]);
+            let expired = ms_record();
+            auth.save_record(&expired).unwrap();
+            let control = Arc::new(crate::downloads::DownloadControl::default());
+            let task = control.begin("launch", "fixture", "Fixture").unwrap();
+            let cancel = control.clone();
+            *secrets.on_get.lock().unwrap() = Some(Box::new(move || cancel.cancel(&task)));
+            let result = auth.game_credentials_until_cancelled(
+                &expired.account_id, |_: &AuthenticatedAccount| Ok(()), control.task_cancellation(),
+            ).await;
+            assert!(transport.calls.lock().unwrap().is_empty(), "started a refresh after cancellation");
+            assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+            assert!(auth.refresh_lock.try_lock().is_ok());
+        });
+    }
+
+    #[test]
+    fn cancellation_with_a_rejected_profile_response_prevents_refresh() {
+        run(async {
+            for mut record in [ms_record(), auth_record()] {
+                record.expires_at = Some(chrono::Utc::now().timestamp() + 3600);
+                let control = Arc::new(crate::downloads::DownloadControl::default());
+                let task = control.begin("launch", "fixture", "Fixture").unwrap();
+                let cancel = control.clone();
+                let reject: Step = Box::new(move |_| {
+                    cancel.cancel(&task);
+                    Ok(AuthResponse { status: 401, body: json!({}) })
+                });
+                let (auth, transport, _) = service(vec![reject, Box::new(|_| Err("unexpected refresh".into()))]);
+                auth.save_record(&record).unwrap();
+                let result = auth.game_credentials_until_cancelled(
+                    &record.account_id, |_: &AuthenticatedAccount| Ok(()), control.task_cancellation(),
+                ).await;
+                assert_eq!(transport.calls.lock().unwrap().len(), 1, "started a refresh after cancellation");
+                assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+            }
+        });
+    }
+
+    #[test]
+    fn cancelling_launch_validation_releases_the_refresh_lock() {
+        struct Stalled(tokio::sync::Notify);
+        impl AuthTransport for Stalled {
+            fn send(
+                &self,
+                _: AuthRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<AuthResponse, String>> + Send + '_>> {
+                self.0.notify_one();
+                Box::pin(std::future::pending())
+            }
+        }
+
+        run(async {
+            let transport = Arc::new(Stalled(tokio::sync::Notify::new()));
+            let service = Arc::new(AuthService::with_backends(transport.clone(), Arc::new(MemorySecrets::default())));
+            let control = crate::downloads::DownloadControl::default();
+            for mut record in [ms_record(), auth_record()] {
+                record.expires_at = Some(chrono::Utc::now().timestamp() + 3600);
+                service.save_record(&record).unwrap();
+                let task = control.begin("launch", "fixture", "Fixture").unwrap();
+                let auth = service.clone();
+                let launch = crate::minecraft::cancellable_account_check(&control, |cancel| async move {
+                    auth.game_credentials_until_cancelled(&record.account_id, |_: &AuthenticatedAccount| Ok(()), cancel).await
+                });
+                let cancel = async {
+                    transport.0.notified().await;
+                    control.cancel(&task);
+                };
+                let (result, _) = tokio::time::timeout(Duration::from_secs(2),
+                    futures_util::future::join(launch, cancel)).await.unwrap();
+                assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+                control.finish(&task, Some(crate::downloads::CANCELLED));
+                let _next = tokio::time::timeout(Duration::from_secs(2), service.refresh_lock.lock())
+                    .await.expect("cancelled validation still holds the refresh lock");
+            }
         });
     }
 

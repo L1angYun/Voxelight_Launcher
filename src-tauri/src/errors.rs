@@ -78,6 +78,9 @@ pub(crate) const LOADER_INSTALLER_INCOMPLETE: &str = "loader.installerIncomplete
 pub(crate) const LOADER_ROLLBACK_FAILED_PREFIX: &str = "加载器更换失败，无法还原原版本配置：";
 pub(crate) const LOADER_ROLLBACK_BACKUP_SEPARATOR: &str = "；已保留更换前备份：";
 pub(crate) const INSTALL_GAME_RUNNING: &str = "同一游戏目录中有游戏正在运行。请先退出游戏，再安装版本或加载器。";
+/// A game record from the last session could not be checked yet, so any game
+/// folder may still be in use by that game.
+pub(crate) const GAME_RECOVERY_PENDING: &str = "正在确认上次运行的游戏是否仍在运行，请稍后再试。";
 /// Factory-reset refusals. These deliberately do not reuse the launcher-update
 /// texts: the user is restoring the launcher, not installing an update.
 pub(crate) const RESET_GAME_RUNNING: &str = "有游戏正在运行，请先退出游戏后再还原初始状态。";
@@ -594,6 +597,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             RESTORE_PENDING => "instance.restorePending",
             CONVERSION_PENDING => "instance.conversionPending",
             INSTALL_GAME_RUNNING => "install.gameRunning",
+            GAME_RECOVERY_PENDING => "game.recoveryPending",
             crate::server_manager::import::IMPORT_INSTALLER => "server.importInstaller",
             "所选参数文件不在导入的内容中" => "server.importArgsFileMismatch",
             crate::server_manager::import::IMPORT_ARGS_FILE => "server.importArgsFile",
@@ -922,6 +926,7 @@ mod tests {
     #[test]
     fn c2_install_while_a_game_runs_has_a_stable_code() {
         assert_eq!(expected(INSTALL_GAME_RUNNING).code, "install.gameRunning");
+        assert_eq!(expected(GAME_RECOVERY_PENDING).code, "game.recoveryPending");
     }
 
     #[test]

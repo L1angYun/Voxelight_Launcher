@@ -6,6 +6,7 @@ import { command } from "../../lib/launcher";
 import packageJson from "../../../package.json";
 import type { SettingsSectionProps } from "./types";
 import { UpdateSettings } from "./UpdateSettings";
+import { PatchedLwjglLearnMore } from "../lwjgl/PatchedLwjgl";
 import "../../components/ui/spec-nameplate.css";
 
 export function AboutSettings({ focusUpdates, onFocusHandled, onError, ...props }: Pick<SettingsSectionProps, "config" | "onPersistedPatch" | "onError"> & {
@@ -22,6 +23,8 @@ export function AboutSettings({ focusUpdates, onFocusHandled, onError, ...props 
           <dt>{t("settings:about.version")}</dt><dd>{packageJson.version}</dd>
           <dt>{t("settings:about.license")}</dt><dd>{packageJson.license}</dd>
           <dt>{t("settings:about.typeface")}</dt><dd>{t("settings:about.typefaceCredit")}</dd>
+          <dt>{t("settings:about.lwjgl")}</dt>
+          <dd data-settings-target="about-lwjgl">{t("settings:about.lwjglCredit")} <PatchedLwjglLearnMore /></dd>
           <dt>{t("settings:about.source")}</dt>
           <dd data-settings-target="about-source"><ExternalLink url={packageJson.homepage}>{packageJson.homepage}</ExternalLink></dd>
         </dl>

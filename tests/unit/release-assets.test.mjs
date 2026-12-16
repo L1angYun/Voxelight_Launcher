@@ -256,6 +256,44 @@ for (const kind of ["installer", "source", "manifest"]) {
   });
 }
 
+test("rejects an installer that names a folder of the build machine", () => {
+  const f = fixture();
+  const bytes = Buffer.concat([INSTALLER, Buffer.from(join(root, "setup", "src-tauri", "src", "main.rs"), "utf16le")]);
+  writeFileSync(f.installer, bytes);
+  writeFileSync(f.manifest, JSON.stringify(manifestFor(bytes)));
+  rejected(f, /folder of the build machine/);
+});
+
+for (const [kind, home, suffix, encoding] of [
+  ["redirected default Cargo home", ".cargo", "registry/src/dependency.rs", "utf8"],
+  ["redirected default rustup home", ".rustup", "toolchains/stable/lib", "utf16le"],
+  ["external CARGO_TARGET_DIR", null, "release/build/generated.rs", "utf16le"],
+]) {
+  test(`release staging rejects an installer naming the ${kind}`, () => {
+    const f = fixture();
+    const profile = join(f.base, "profile");
+    const external = join(f.base, "external");
+    mkdirSync(profile);
+    mkdirSync(external);
+    if (home) junction(external, join(profile, home));
+    const bytes = Buffer.concat([INSTALLER, Buffer.from(join(external, suffix), encoding)]);
+    writeFileSync(f.installer, bytes);
+    writeFileSync(f.manifest, JSON.stringify(manifestFor(bytes)));
+    // Stage on a machine without Rust tools. The paths must be found through
+    // the redirected homes or target, never by matching the parent profile.
+    const env = { ...process.env, USERPROFILE: profile, HOME: profile, CARGO_TARGET_DIR: home ? join(profile, "target") : external };
+    for (const key of Object.keys(env)) if (/^(CARGO_HOME|RUSTUP_HOME|PATH)$/i.test(key)) delete env[key];
+    env.PATH = "";
+    const result = spawnSync(process.execPath, [
+      join(root, "scripts", "prepare-release-assets.mjs"), "--version", VERSION,
+      "--installer", f.installer, "--source", f.source, "--out", f.out,
+    ], { env, encoding: "utf8", windowsHide: true });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /folder of the build machine/);
+    assert.equal(existsSync(f.out), false);
+  });
+}
+
 test("rejects an installer that is not named VoxelightLauncher-<version>-x64-setup.exe", () => {
   for (const name of ["Other-setup.exe", installerName(VERSION).toLowerCase(), installerName("0.7.1")]) {
     const f = fixture();

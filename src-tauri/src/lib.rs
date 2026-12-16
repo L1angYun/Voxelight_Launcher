@@ -28,6 +28,7 @@ mod network;
 mod network_check;
 mod pack_update_plan;
 mod parts;
+mod patched_lwjgl;
 mod path_grants;
 mod platform;
 mod request_pacing;
@@ -301,6 +302,8 @@ pub fn run() {
             path_grants::choose_launcher_path,
             commands::bootstrap,
             commands::get_config,
+            patched_lwjgl::get_patched_lwjgl_info,
+            commands::mark_patched_lwjgl_notice_shown,
             memory::get_memory_overview,
             commands::save_config,
             commands::set_tour_completed,
