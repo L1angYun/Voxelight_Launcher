@@ -12,6 +12,7 @@ import { Dialog } from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { LogMinimap } from "../../components/ui/LogMinimap";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { LumenHelpButton } from "../../components/LumenHelpButton";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
@@ -226,17 +227,23 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
           <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={logLoading} onClick={() => void loadGameLog()} />
         </>}
       />
-      {logError ? (
-        <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void loadGameLog()}>{t("common:actions.retry")}</Button>}>
-          {errorText(logError, t)}
-        </Notice>
-      ) : null}
-      {notice ? <Notice tone={notice.tone} live="status">{notice.text}</Notice> : null}
-      {analysisError ? (
-        <Notice tone="danger" actions={<Button variant="secondary" size="sm" loading={analyzing} onClick={() => void analyze()}>{t("common:actions.retry")}</Button>}>
-          {errorText(analysisError, t)}
-        </Notice>
-      ) : null}
+      <Collapse open={Boolean(logError)}>
+        {logError ? (
+          <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void loadGameLog()}>{t("common:actions.retry")}</Button>}>
+            {errorText(logError, t)}
+          </Notice>
+        ) : null}
+      </Collapse>
+      <Collapse open={Boolean(notice)}>
+        {notice ? <Notice tone={notice.tone} live="status">{notice.text}</Notice> : null}
+      </Collapse>
+      <Collapse open={Boolean(analysisError)}>
+        {analysisError ? (
+          <Notice tone="danger" actions={<Button variant="secondary" size="sm" loading={analyzing} onClick={() => void analyze()}>{t("common:actions.retry")}</Button>}>
+            {errorText(analysisError, t)}
+          </Notice>
+        ) : null}
+      </Collapse>
 
       {gameLog?.path && gameLog.lines.length ? (
         <div className="vx-game-log__viewport">

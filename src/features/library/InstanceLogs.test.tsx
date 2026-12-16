@@ -148,13 +148,13 @@ describe("instance logs workspace", () => {
     });
     await analyze();
     expect(openDialog()).toBeNull();
-    const alert = container.querySelector(".vx-logs > [role=alert]")!;
+    const alert = container.querySelector(".vx-logs > .vx-collapse [role=alert]")!;
     expect(alert).not.toBeNull();
 
     commandMock.mockImplementation(normal);
     await act(async () => { alert.querySelector("button")!.click(); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
     expect(openDialog()?.textContent).toContain("Mod dependencies or versions do not match");
-    expect(container.querySelector(".vx-logs > [role=alert]")).toBeNull();
+    expect(container.querySelector(".vx-logs > .vx-collapse [role=alert]")).toBeNull();
   });
 
   it("reports an export inside the dialog it was asked for in", async () => {

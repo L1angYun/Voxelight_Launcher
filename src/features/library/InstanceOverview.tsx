@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Dialog } from "../../components/ui/Dialog";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { derivePlayWeeks, PlayWeeks } from "../../components/ui/PlayWeeks";
 import {
   evaluatePreflightStatuses,
@@ -265,7 +266,9 @@ export function InstanceOverview({
               </Button>
             ) : null}
           </div>
-          {notice ? <Notice tone="success" live="status">{t(`library:notice.${notice}`)}</Notice> : null}
+          <Collapse open={Boolean(notice)}>
+            {notice ? <Notice tone="success" live="status">{t(`library:notice.${notice}`)}</Notice> : null}
+          </Collapse>
         </section>
       </div>
 

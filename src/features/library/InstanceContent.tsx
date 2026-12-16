@@ -18,6 +18,7 @@ import { ICON } from "../../design/icons";
 import { EmptyState } from "../../components/ui/Feedback";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { useToast } from "../../components/ui/ToastProvider";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
@@ -409,7 +410,7 @@ export function InstanceContent({
   return (
     <div className="vx-content vx-resource-files">
       {toolbar}
-      {error || readError ? (
+      <Collapse open={Boolean(error || readError)}>
         <Notice tone="danger" actions={<Button variant="secondary" disabled={Boolean(busy)}
           onClick={() => void errorAction.run()}>{errorAction.label}</Button>}>
           {error ? errorText(error.cause.code, t, error.cause.params) : null}
@@ -423,9 +424,11 @@ export function InstanceContent({
           }) : null}
           {readError ? " " + errorText(readError.code, t, readError.params) : null}
         </Notice>
-      ) : null}
-      {notice ? <Notice tone="success" live="status">{noticeText(notice, t, noticeParams)}</Notice> : null}
-      {view === "files" && vanilla && kind === "mod" ? (
+      </Collapse>
+      <Collapse open={Boolean(notice)}>
+        {notice ? <Notice tone="success" live="status">{noticeText(notice, t, noticeParams)}</Notice> : null}
+      </Collapse>
+      <Collapse open={view === "files" && vanilla && kind === "mod"}>
         <Notice
           tone="info"
           live="off"
@@ -433,7 +436,7 @@ export function InstanceContent({
         >
           {t("library:vanillaModsHint")}
         </Notice>
-      ) : null}
+      </Collapse>
 
       {view === "files" && busy === "files" && !files.length ? <span className="sr-only" role="status">{t("common:status.loading")}</span> : null}
       {/* The skeleton rows dissolve while the files (or the empty row) arrive under them. */}

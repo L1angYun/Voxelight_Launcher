@@ -10,6 +10,7 @@ import { EmptyState } from "../../components/ui/Feedback";
 import { Field } from "../../components/ui/Field";
 import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
 import { ICON } from "../../design/icons";
@@ -62,12 +63,16 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
         search={<SearchField label={t("library:workspace.worldsSearch")} placeholder={t("library:workspace.worldsSearchPlaceholder")} value={query} onChange={setQuery} registerCtrlF shortcutPriority={4} />}
         secondary={<Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>}
       />
-      {error ? (
-        <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void manager.retry()}>{t("common:actions.retry")}</Button>}>
-          {errorText(error, t)}
-        </Notice>
-      ) : null}
-      {notice ? <Notice tone="success" live="status">{noticeText(notice, t)}</Notice> : null}
+      <Collapse open={Boolean(error)}>
+        {error ? (
+          <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void manager.retry()}>{t("common:actions.retry")}</Button>}>
+            {errorText(error, t)}
+          </Notice>
+        ) : null}
+      </Collapse>
+      <Collapse open={Boolean(notice)}>
+        {notice ? <Notice tone="success" live="status">{noticeText(notice, t)}</Notice> : null}
+      </Collapse>
 
       {busy === "worlds" && !worlds.length ? <span className="sr-only" role="status">{t("common:status.loading")}</span> : null}
       {/* The skeleton rows dissolve while the worlds (or the empty state) arrive under them. */}

@@ -11,6 +11,7 @@ import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Dialog } from "../../components/ui/Dialog";
 import { Field } from "../../components/ui/Field";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
 import { StatusMark } from "../../components/ui/StatusMark";
@@ -441,7 +442,9 @@ export function InstanceSettings({
         ) : null}
       </div>
 
-      {saveError ? <Notice tone="danger">{saveError}</Notice> : null}
+      <Collapse open={Boolean(saveError)}>
+        {saveError ? <Notice tone="danger">{saveError}</Notice> : null}
+      </Collapse>
 
       <section className="vx-settings-group" aria-labelledby="instance-identity-heading">
         <h2 id="instance-identity-heading" ref={headingRef} tabIndex={-1}>{t("library:workspace.identity")}</h2>

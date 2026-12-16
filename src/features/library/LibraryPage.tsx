@@ -48,6 +48,7 @@ import {
 } from "../../components/ui/InstanceCompareSheet";
 import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { PageHeader, PageShell } from "../../components/ui/PageShell";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
@@ -1301,7 +1302,7 @@ export function LibraryPage({
           onLogs={() => openInstanceAtTab(model.strip?.instance, "logs")}
           onShow={() => { if (model.strip?.instance) openDetail(model.strip.instance.id); }}
         />
-        {model.folderError ? (
+        <Collapse open={Boolean(model.folderError)}>
           <Notice
             tone="danger"
             className="vx-library-error"
@@ -1318,7 +1319,7 @@ export function LibraryPage({
           >
             {model.folderError}
           </Notice>
-        ) : null}
+        </Collapse>
         <InterruptedInstances instances={data.instances} onRecovered={refresh} />
         <Workspace className="vx-library-workspace">
           <LibraryRail

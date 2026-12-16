@@ -96,7 +96,7 @@
   .vx-overview__weeks .vx-play-weeks { gap: var(--space-1); inline-size: min(100%, calc(var(--icon-tile) * 3.5)); block-size: var(--icon-tile); }
   .vx-overview__preflight { padding: var(--space-4); }
   .vx-overview__rule { border-block-start: var(--rule); }
-  .vx-overview__operations { display: grid; gap: var(--space-3); }
+  .vx-overview__operations { display: flex; flex-direction: column; gap: var(--space-3); }
   .vx-overview__operations h2 { margin: 0; font: var(--type-section); }
   @container (min-width: 900px) {
     .vx-overview { grid-template-columns: 320px minmax(0, 1fr); }
@@ -126,7 +126,8 @@
   .vx-modpack__plan h3 { margin: 0; font: var(--type-body-strong); }
   .vx-modpack__plan ul { display: grid; gap: var(--space-1); margin: 0; padding-inline-start: var(--space-5); color: var(--text-secondary); font: var(--type-meta); }
   /* Content -------------------------------------------------------------- */
-  .vx-content { display: grid; gap: var(--space-4); min-width: 0; }
+  /* The tabs are columns, not grids, so a notice that closes takes its gap with it. */
+  .vx-content { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   .vx-content-toolbar { flex-wrap: nowrap; margin-block-end: 0; }
   .vx-content-toolbar .vx-page-toolbar__search { flex: 1 1 220px; }
   .vx-content-toolbar .vx-page-toolbar__filters { flex: none; }
@@ -185,7 +186,7 @@
   .vx-switch[aria-checked="true"] .vx-switch__track { background: var(--vx-switch-on); box-shadow: none; }
   .vx-switch[aria-checked="true"] .vx-switch__track::after { transform: translateX(12px); }
   /* Worlds --------------------------------------------------------------- */
-  .vx-worlds { display: grid; gap: var(--space-4); min-width: 0; }
+  .vx-worlds { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   .vx-worlds__toolbar { flex-wrap: nowrap; margin-block-end: 0; }
   .vx-worlds__list { display: grid; min-width: 0; border-block-start: var(--rule); }
   .vx-world-row { display: grid; grid-template-columns: var(--glyph-md) minmax(0, 1fr) auto var(--control-sm) var(--control-md); align-items: center; gap: var(--space-3); min-block-size: 64px; min-width: 0; padding-block: var(--space-2); border-block-end: var(--rule); }
@@ -214,13 +215,13 @@
   .vx-worlds__skeleton-row { min-block-size: 64px; }
   .vx-worlds__no-match { margin: 0; color: var(--text-secondary); font: var(--type-control); }
   /* Logs ----------------------------------------------------------------- */
-  .vx-logs { display: grid; gap: var(--space-4); min-width: 0; }
+  .vx-logs { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   .vx-logs__toolbar { margin-block-end: 0; }
   .vx-logs__levels { flex-wrap: nowrap; }
   .vx-logs__no-match { margin: 0; color: var(--text-secondary); font: var(--type-control); }
   .vx-logs__advice { display: grid; gap: var(--space-2); margin: 0; padding-inline-start: var(--space-5); color: var(--text-secondary); font: var(--type-control); }
   /* Instance settings ---------------------------------------------------- */
-  .vx-settings-form { display: grid; gap: var(--gap-section); max-inline-size: 820px; padding-block-end: var(--space-6); }
+  .vx-settings-form { display: flex; flex-direction: column; gap: var(--gap-section); max-inline-size: 820px; padding-block-end: var(--space-6); }
   .vx-inheritance { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-block-size: var(--vx-inherit-height); padding-inline: var(--space-3); border-radius: var(--radius-md); background: var(--fill-hover); color: var(--text-secondary); font: var(--type-meta); }
   .vx-inheritance .vx-button { margin-inline-start: auto; }
   .vx-settings-group { display: grid; gap: var(--space-3); min-width: 0; padding-block-start: var(--space-5); border-block-start: var(--rule); }
