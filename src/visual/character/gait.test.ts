@@ -154,10 +154,10 @@ describe("gait pose", () => {
     const walk = play(new GaitAnimation(new Gait(GAIT.walk)), 5).filter((frame) => frame.t > 2);
     const run = play(new GaitAnimation(new Gait(GAIT.run)), 5).filter((frame) => frame.t > 2);
     const reach = (frames: typeof walk) => Math.max(...frames.map((frame) => Math.abs(frame.leftLeg)));
-    expect(reach(walk)).toBeGreaterThan(.4);
-    expect(reach(walk)).toBeLessThan(.75);
-    expect(strideCycle(walk)).toBeGreaterThan(.9);
-    expect(strideCycle(walk)).toBeLessThan(1.5);
+    // The owner's pick: a small, unhurried step (legs about 0.50 rad, a 1.31 s cycle).
+    expect(reach(walk)).toBeCloseTo(.5, 1);
+    expect(strideCycle(walk)).toBeGreaterThan(1.25);
+    expect(strideCycle(walk)).toBeLessThan(1.37);
     expect(reach(run)).toBeGreaterThan(reach(walk) * 1.5);
     expect(strideCycle(run)).toBeLessThan(strideCycle(walk) * .65);
   });

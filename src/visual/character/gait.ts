@@ -12,11 +12,12 @@ import { PlayerAnimation, type PlayerObject } from "skinview3d";
  * arms swing by cos(phase x .6662) times the amount; the arms drift on the
  * tick count alone (bobArms).
  *
- * Departures from the game, for a calm preview: the walk's pace is half the
- * game's walking speed (the game's 1.21 rad stride read as too big here); the
- * cape trails the speed on a soft spring rather than the cloak's .25-a-tick
- * lag, so it eases into its lift and settles out of it, and it sways lightly
- * on the step rhythm instead of the game's distance-driven flap.
+ * Departures from the game, for a calm preview: the walk's pace is about 40%
+ * of the game's walking speed (legs 0.50 rad over a 1.31 s cycle; the game's
+ * 1.21 rad stride read as too big here); the cape trails the speed on a soft
+ * spring rather than the cloak's .25-a-tick lag, so it eases into its lift and
+ * settles out of it, and it sways lightly on the step rhythm instead of the
+ * game's distance-driven flap.
  */
 export const GAIT_TICKS_PER_SECOND = 20;
 /** A stop eases the last of the wind-down into idle over this long. */
@@ -45,7 +46,7 @@ export interface GaitSpec {
 }
 
 export const GAIT = {
-  walk: { amount: .43 },
+  walk: { amount: .36 },
   run: { amount: 1 },
 } as const satisfies Record<"walk" | "run", GaitSpec>;
 
