@@ -64,6 +64,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The Home account picker labels a Microsoft account "Microsoft" in English, Spanish, Japanese, Korean and Russian too, as every other page does, instead of a word for a licensed copy.
 - The proxy settings say how saved proxy credentials are kept: encrypted with Windows DPAPI for your Windows user in the launcher's data folder. They used to name the Windows credential store, which the launcher does not use.
 - A skin URL for the local preview must start with https://. An http:// address used to be accepted and then stayed blank, because the window loads pictures only over https.
+- Minecraft 1.13 (LWJGL 3.1.6) also gets the automatic second start after the LWJGL crash at start.
+- The crash diagnosis no longer misses a crash report written in the same second the game started, and no longer picks up one from an earlier start.
+- A modpack install that was stopped after its folder was in place is finished and linked to its instance once the launcher finds the folder, also when only the letter case of the folder name changed.
+- A new instance never takes a folder name that a stopped restore or update still holds, and a folder that cannot be read no longer makes every name look taken: creating the instance reports the error instead.
 
 ## [0.7.0-rc.4] - 2026-12-14
 
