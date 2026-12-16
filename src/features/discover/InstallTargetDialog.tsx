@@ -222,9 +222,8 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
                     metadata: version.supported === false ? t("library:loaderVersionUnsupported") : version.recommended ? t("discover:installTarget.recommended") : undefined }))} />
               </Field>
             </Collapse>
-            <Collapse open={loader !== "vanilla" && loaderState.loading}>
-              <LoadingStatus active>{t("common:status.loading")}</LoadingStatus>
-            </Collapse>
+            {/* Its line shows only after a short wait; until then it holds no room, and the form glides when it does. */}
+            <LoadingStatus active={loader !== "vanilla" && loaderState.loading}>{t("common:status.loading")}</LoadingStatus>
             <Collapse open={loader !== "vanilla" && loaderState.key === versionsKey && Boolean(loaderState.error || loaderState.loading && loaderRetry.key === versionsKey)}>
               <div className="vx-action-row"><Button variant="secondary" size="sm" loading={loaderState.loading}
                 onClick={() => setLoaderRetry(current => ({ key: versionsKey, attempt: current.attempt + 1 }))}>{t("common:actions.retry")}</Button></div>
@@ -251,8 +250,6 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
       </div>
     </> : null}
     {flow.plan && (manual || !unsupported) && shaderWarning ? <p className="vx-install-target__warning" role="note">{t("discover:installTarget.shaderWarning")}</p> : null}
-    <Collapse open={Boolean(working)}>
-      <LoadingStatus active>{progressLabel}{progressSuffix}</LoadingStatus>
-    </Collapse>
+    <LoadingStatus active={Boolean(working)}>{progressLabel}{progressSuffix}</LoadingStatus>
   </Dialog>;
 }
