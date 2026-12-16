@@ -8,6 +8,7 @@ import { useLauncher } from "../../app/controller/LauncherProvider";
 import { downloadStageRegistry } from "../../app/registry";
 import { formatNumber } from "../../i18n/format";
 import { Button } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
 import { Dialog } from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Field } from "../../components/ui/Field";
@@ -159,8 +160,12 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
   return <Dialog open={flow.open && flow.status !== "resolving"} onOpenChange={open => { if (!open) onClose(); }}
     title={t("discover:installTarget.title", { title: flow.project.title })} className="vx-install-target" footer={footer}>
     <LoadingStatus active={flow.status === "resolving"}>{t("common:status.loading")}</LoadingStatus>
-    {flow.error ? <Notice tone="danger" live="alert">{errorText(flow.error.code, t, flow.error.params)}</Notice> : null}
-    {actionError ? <Notice tone="danger" live="alert">{actionError}</Notice> : null}
+    <Collapse open={Boolean(flow.error)}>
+      {flow.error ? <Notice tone="danger" live="alert">{errorText(flow.error.code, t, flow.error.params)}</Notice> : null}
+    </Collapse>
+    <Collapse open={Boolean(actionError)}>
+      {actionError ? <Notice tone="danger" live="alert">{actionError}</Notice> : null}
+    </Collapse>
     {flow.status === "curseforge" ? <p>{t("discover:installTarget.curseforge")}</p> : null}
     {manual ? <section className="vx-install-target__section" role="note">
       <h3>{t("discover:installTarget.manual.title")}</h3>
@@ -199,7 +204,7 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
               </button>;
             })}
           </div>
-          {choice === "create" && suggestion ? <div className="vx-install-target__create">
+          <Collapse open={choice === "create" && Boolean(suggestion)}><div className="vx-install-target__create">
             <div className="vx-install-target__folder" role="group" aria-label={t("library:installFolder")}>
               <span className="vx-install-target__folder-label"><Folder size={ICON.sm} aria-hidden="true" />{t("library:installFolder")}</span>
               <strong title={folderPath}>{folderLabel}</strong>
@@ -209,23 +214,30 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
               options={matrix.map(entry => ({ value: entry.loader, label: loaderDisplayName(entry.loader, t) }))} /></Field>
             <Field label={t("discover:installTarget.gameVersion")}><Select aria-label={t("discover:installTarget.gameVersion")} value={gameVersion} onChange={setGameVersion}
               options={(matrix.find(entry => entry.loader === loader)?.gameVersions ?? []).map(value => ({ value, label: value }))} /></Field>
-            {loader !== "vanilla" ? <Field label={t("discover:installTarget.loaderVersion")} error={loaderState.error}>
-              <Select aria-label={t("discover:installTarget.loaderVersion")} value={loaderState.key === versionsKey ? loaderState.selected : ""} disabled={loaderState.loading || working}
-                onChange={selected => setLoaderState(current => ({ ...current, selected }))}
-                options={loaderState.versions.map(version => ({ value: version.id, label: version.id, disabled: version.supported === false,
-                  metadata: version.supported === false ? t("library:loaderVersionUnsupported") : version.recommended ? t("discover:installTarget.recommended") : undefined }))} />
-            </Field> : null}
-            <LoadingStatus active={loader !== "vanilla" && loaderState.loading}>{t("common:status.loading")}</LoadingStatus>
-            {loader !== "vanilla" && loaderState.key === versionsKey && (loaderState.error || loaderState.loading && loaderRetry.key === versionsKey)
-              ? <div className="vx-action-row"><Button variant="secondary" size="sm" loading={loaderState.loading}
-                onClick={() => setLoaderRetry(current => ({ key: versionsKey, attempt: current.attempt + 1 }))}>{t("common:actions.retry")}</Button></div> : null}
-            {loader !== "vanilla" && loaderState.key === versionsKey && !loaderState.loading && !loaderState.error && !loaderState.selected ? <p role="status">{t("discover:installTarget.noLoaderVersions")}</p> : null}
+            <Collapse open={loader !== "vanilla"}>
+              <Field label={t("discover:installTarget.loaderVersion")} error={loaderState.error}>
+                <Select aria-label={t("discover:installTarget.loaderVersion")} value={loaderState.key === versionsKey ? loaderState.selected : ""} disabled={loaderState.loading || working}
+                  onChange={selected => setLoaderState(current => ({ ...current, selected }))}
+                  options={loaderState.versions.map(version => ({ value: version.id, label: version.id, disabled: version.supported === false,
+                    metadata: version.supported === false ? t("library:loaderVersionUnsupported") : version.recommended ? t("discover:installTarget.recommended") : undefined }))} />
+              </Field>
+            </Collapse>
+            <Collapse open={loader !== "vanilla" && loaderState.loading}>
+              <LoadingStatus active>{t("common:status.loading")}</LoadingStatus>
+            </Collapse>
+            <Collapse open={loader !== "vanilla" && loaderState.key === versionsKey && Boolean(loaderState.error || loaderState.loading && loaderRetry.key === versionsKey)}>
+              <div className="vx-action-row"><Button variant="secondary" size="sm" loading={loaderState.loading}
+                onClick={() => setLoaderRetry(current => ({ key: versionsKey, attempt: current.attempt + 1 }))}>{t("common:actions.retry")}</Button></div>
+            </Collapse>
+            <Collapse open={loader !== "vanilla" && loaderState.key === versionsKey && !loaderState.loading && !loaderState.error && !loaderState.selected}>
+              <p role="status">{t("discover:installTarget.noLoaderVersions")}</p>
+            </Collapse>
             <Field label={t("discover:installTarget.name")} htmlFor={id + "-name"}
               error={invalidFolder ? errorText("instance.folderNameInvalid", t) : undefined}>
               <input id={id + "-name"} name="resource-instance-name" value={name} onChange={event => setName(event.target.value)} />
             </Field>
             <p className="vx-install-target__summary">{t("discover:installTarget.summary", { loader: loaderDisplayName(loader, t), loaderVersion: loader === "vanilla" ? "" : loaderState.selected, gameVersion, title: flow.project.title })}</p>
-          </div> : null}
+          </div></Collapse>
         </section> : null}
         {requiredDependencies > 0 ? <p className="vx-install-target__deps" role="status">{t("discover:alsoDeps", { count: requiredDependencies })}</p> : null}
         {incompatible.length ? <details className="vx-install-target__section">
@@ -239,6 +251,8 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
       </div>
     </> : null}
     {flow.plan && (manual || !unsupported) && shaderWarning ? <p className="vx-install-target__warning" role="note">{t("discover:installTarget.shaderWarning")}</p> : null}
-    <LoadingStatus active={Boolean(working)}>{progressLabel}{progressSuffix}</LoadingStatus>
+    <Collapse open={Boolean(working)}>
+      <LoadingStatus active>{progressLabel}{progressSuffix}</LoadingStatus>
+    </Collapse>
   </Dialog>;
 }

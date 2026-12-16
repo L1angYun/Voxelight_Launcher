@@ -355,12 +355,16 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         <section ref={resultsRef} className="vx-discover-results" id="discover-results" role="tabpanel" aria-labelledby={"discover-type-" + resourceType}>
           <SectionHeading className="vx-discover-heading" as="h2" title={t("discover:type." + resourceType)}
             count={countText || undefined} actions={headingActions} />
-          {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
-            actions={<>
-              <Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>
-              {onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
-            </>} /> : null}
-          {error && resources.length ? <p className="vx-discover-earlier" role="status">{t("discover:results.earlier")}</p> : null}
+          <Collapse open={Boolean(error)}>
+            {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
+              actions={<>
+                <Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>
+                {onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
+              </>} /> : null}
+          </Collapse>
+          <Collapse open={Boolean(error) && resources.length > 0}>
+            <p className="vx-discover-earlier" role="status">{t("discover:results.earlier")}</p>
+          </Collapse>
           <LoadingStatus active={loading} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
           {vanillaEmpty ? <EmptyState graphic="blueprint" title={t("discover:vanillaEmpty.title")}
             description={boundInstance ? t("discover:vanillaEmpty.descriptionBound") : t("discover:vanillaEmpty.description")}
@@ -400,8 +404,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               {hasMore ? <Button variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
                 {loadingMore ? t("common:status.loading") : t("discover:loadMore", { count: DISCOVER_PAGE_SIZE })}
               </Button> : null}
-              {loadMoreError ? <ErrorBanner className="vx-discover-error" message={errorText(loadMoreError, t)}
-                actions={<Button size="sm" onClick={() => void loadMore()} disabled={loadingMore}>{t("common:actions.retry")}</Button>} /> : null}
+              <Collapse open={Boolean(loadMoreError)}>
+                {loadMoreError ? <ErrorBanner className="vx-discover-error" message={errorText(loadMoreError, t)}
+                  actions={<Button size="sm" onClick={() => void loadMore()} disabled={loadingMore}>{t("common:actions.retry")}</Button>} /> : null}
+              </Collapse>
               {!error && resources.length ? <p className="vx-discover-load-more__count">
                 {total !== undefined
                   ? t("discover:results.count", { shown: formatNumber(resources.length, i18n.language), total: formatNumber(Math.min(total, DISCOVER_RESULT_LIMIT), i18n.language) })

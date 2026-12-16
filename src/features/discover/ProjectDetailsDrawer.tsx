@@ -6,6 +6,7 @@ import type { ResourceProject } from "../../lib/launcher";
 import type { ResourceProjectDetails, ResourceSource, ResourceVersion, TargetRow } from "./types";
 import { instancesFitting, type FittableInstance } from "./versionFits";
 import { Button } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
 import { Dialog } from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
@@ -138,8 +139,10 @@ export function ProjectDetailsDrawer({
         ) : null}
       </div>
       <LoadingStatus active={view.loading} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
-      {view.error ? <Notice tone="danger" live="alert" className="vx-project-details__error"
-        actions={<Button variant="secondary" size="sm" onClick={onRetry}>{t("common:actions.retry")}</Button>}>{view.error}</Notice> : null}
+      <Collapse open={Boolean(view.error)}>
+        {view.error ? <Notice tone="danger" live="alert" className="vx-project-details__error"
+          actions={<Button variant="secondary" size="sm" onClick={onRetry}>{t("common:actions.retry")}</Button>}>{view.error}</Notice> : null}
+      </Collapse>
       {/* Without an answer nothing is known about the versions, least of all that none fits. */}
       {view.error && !view.details ? null : <section className="vx-project-details__section">
         <h3>{t("discover:versions")}</h3>

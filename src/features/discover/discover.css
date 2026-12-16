@@ -294,7 +294,8 @@
 .vx-discover-skeleton .vx-lattice-placeholder__chips { block-size: var(--lh-caption); }
 .vx-discover-skeleton .vx-lattice-placeholder__chip { block-size: var(--lh-caption); }
 
-.vx-discover-load-more { display: grid; justify-items: center; gap: var(--space-2); padding-block: var(--space-5); }
+/* A column, so a closed error takes its gap with it. */
+.vx-discover-load-more { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding-block: var(--space-5); }
 .vx-discover-load-more .vx-button { min-width: calc(var(--space-8) + var(--space-7)); }
 .vx-discover-load-more__count { margin: 0; color: var(--text-tertiary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
 
@@ -573,7 +574,8 @@
 .vx-install-target__row small { font: var(--type-meta); overflow-wrap: anywhere; }
 .vx-install-target__meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
 .vx-install-target__meta > span:last-child { color: var(--text-secondary); }
-.vx-install-target__create { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+/* A column, so a part that closes takes its gap with it. */
+.vx-install-target__create { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-4); }
 .vx-install-target__folder {
   display: grid;
   gap: var(--space-1);
