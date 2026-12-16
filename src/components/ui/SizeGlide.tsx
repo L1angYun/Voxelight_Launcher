@@ -37,9 +37,12 @@ function useTierOrStill(): MotionTier {
 }
 
 // Changes that never move the content: a glide inside writing its own size and clip,
-// accessibility state and focus order.
+// accessibility state and focus order, and a faded layer leaving a swap inside (it
+// stands out of the flow, so taking it away moves nothing).
 const QUIET_ATTRIBUTES = new Set(["style", "data-glide-clip", "data-leaving", "inert", "tabindex", "title"]);
+const leftLayer = (node: Node) => node instanceof Element && node.hasAttribute("data-leaving");
 function changesContent(record: MutationRecord): boolean {
+  if (record.type === "childList") return record.addedNodes.length > 0 || ![...record.removedNodes].every(leftLayer);
   if (record.type !== "attributes") return true;
   const name = record.attributeName ?? "";
   return !QUIET_ATTRIBUTES.has(name) && !name.startsWith("aria-");

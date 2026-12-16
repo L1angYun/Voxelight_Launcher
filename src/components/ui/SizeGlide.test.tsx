@@ -257,6 +257,23 @@ describe("SizeGlide", () => {
       expect(layers()[0].hasAttribute("inert")).toBe(false);
     });
 
+    it("does not pin a box when a faded layer leaves, since that moves nothing", async () => {
+      vi.useFakeTimers();
+      const nest = (key: string) => act(async () => root.render(live(
+        <SizeGlide clock={clock}><SizeGlide clock={clock} swapKey={key}><p>{key}</p></SizeGlide></SizeGlide>,
+      )));
+      await nest("mod");
+      measure({ width: 300, height: 40 });
+      await nest("modpack");
+      clock.advance(16);
+      const boxes = [...container.querySelectorAll<HTMLElement>(".vx-size-glide")];
+      expect(boxes.map(item => item.style.height)).toEqual(["", ""]);
+      await act(async () => { vi.advanceTimersByTime(MOTION.glide.outMs); });
+      await act(async () => {});
+      expect(layers()).toHaveLength(1);
+      expect(boxes.map(item => item.style.height)).toEqual(["", ""]);
+    });
+
     it("swaps at once in Lite, where only the new content fades in", async () => {
       appearance.effects = "lite";
       await render("Mods", "mod");
