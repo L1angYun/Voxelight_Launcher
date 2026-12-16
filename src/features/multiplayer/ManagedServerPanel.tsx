@@ -205,7 +205,7 @@ export function ManagedServerPanel({
 
   const importedLabel = (server: ManagedServer) => server.software ?? t("multiplayer:importedServer");
   const statusText = (server: ManagedServer) => t(`multiplayer:managedStatus.${server.status}`, { defaultValue: t("multiplayer:managedStatus.unknown") });
-  const addressOf = (server: ManagedServer) => `${server.settings.bindAddress.trim() || "0.0.0.0"}:${server.settings.port}`;
+  const addressOf = (server: ManagedServer) => `${server.settings.bindAddress.trim() || "0.0.0.0"}:${server.launchPort ?? server.settings.port}`;
 
   return (
     <div className="vx-managed-servers">
@@ -453,8 +453,8 @@ export function ManagedServerPanel({
                     type="number"
                     min={1}
                     max={65535}
-                    value={settings.port}
-                    disabled={controlsDisabled}
+                    value={current.portOverridden ? current.launchPort ?? settings.port : settings.port}
+                    disabled={controlsDisabled || Boolean(current.portOverridden)}
                     onChange={(event) => setSettings({ ...settings, port: Number(event.target.value) })}
                   />
                 </Field>

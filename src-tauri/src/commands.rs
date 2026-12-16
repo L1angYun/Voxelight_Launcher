@@ -403,6 +403,9 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
     config.assistant_model = config.assistant_model.trim().to_owned();
     crate::assistant::profiles::merge_settings(&state.data_dir, &state.snapshot()?.config, &mut config)?;
     crate::assistant::validate_config(&config)?;
+    // The operation lock keeps the saved proxy address as read here.
+    crate::network::forget_stale_credentials(&state.data_dir, &state.snapshot()?.config, &config)
+        .map_err(|error| error.code().to_owned())?;
     let mut replaced = None;
     let saved = state.update(|data| {
         if let Some(approved) = approved_against {

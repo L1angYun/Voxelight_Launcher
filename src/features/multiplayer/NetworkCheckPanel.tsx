@@ -21,7 +21,7 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
   const { t, i18n } = useTranslation();
   const { notify } = useToast();
   const { networkReport: report, networkBusy, runNetworkCheck, currentManaged } = model;
-  const managedPort = currentManaged?.settings.port;
+  const managedPort = currentManaged ? currentManaged.launchPort ?? currentManaged.settings.port : undefined;
   const [portInput, setPortInput] = useState(() => String(managedPort ?? 25565));
   const [copiedTarget, setCopiedTarget] = useState<string>("");
   const needsNatHelp = Boolean(
@@ -58,10 +58,12 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
 
   const verdict = report ? verdictFor(report.natType) : null;
   const tunnel = Boolean(report?.advice.some((item) => item.code === "ipv4TunnelDetected"));
-  const mixed = Boolean(report?.advice.some((item) => item.code === "ipv4MixedEgress"));
+  // Measured on its own: a tunnel hides the mixed-egress advice, not the result.
+  const consistent = report?.ipv4.publicIpConsistent ?? null;
+  const mixed = consistent === false;
   const proxied = report?.natType === "proxied" || tunnel;
   const stunState: StatusMarkState = report && report.ipv4.probesSucceeded > 0 ? "good" : "offline";
-  const mirrorState: StatusMarkState = mixed ? "slow" : report?.ipv4.publicIp ? "good" : "unknown";
+  const mirrorState: StatusMarkState = mixed ? "slow" : consistent ? "good" : "unknown";
   const proxyState: StatusMarkState = proxied ? "slow" : report?.ipv4.available ? "good" : "unknown";
   const stunText = report
     ? report.ipv4.probesSucceeded > 0
@@ -70,7 +72,7 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
     : "";
   const mirrorText = mixed
     ? t("multiplayer:network.mirrorMixed")
-    : report?.ipv4.publicIp
+    : consistent
       ? t("multiplayer:network.mirrorStable")
       : t("multiplayer:network.mirrorUnmeasured");
   const proxyText = proxied
