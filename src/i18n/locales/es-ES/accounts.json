@@ -77,7 +77,9 @@
     "description": "Úsalo en partidas locales y servidores que permitan identidades sin conexión. Los servidores en modo en línea siguen requiriendo una cuenta con licencia.",
     "name": "Nombre del jugador",
     "namePlaceholder": "3–16 (A–Z, a–z, 0–9, _)",
-    "submit": "Añadir cuenta sin conexión"
+    "submit": "Añadir cuenta sin conexión",
+    "purchase": "¿Aún no tienes Minecraft? Compra Java Edition e inicia sesión con una cuenta de Microsoft para entrar en servidores que verifican cuentas.",
+    "purchaseLink": "Comprar en minecraft.net"
   },
   "authlib": {
     "description": "Usa una URL raíz de API Authlib/Yggdrasil de confianza. Tu contraseña solo se envía a ese servicio HTTPS y no se guarda en los ajustes del iniciador.",

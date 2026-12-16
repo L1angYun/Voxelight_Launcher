@@ -77,7 +77,9 @@
     "description": "用於本機遊戲及允許離線身分的伺服器；啟用線上驗證的伺服器仍需要擁有遊戲的帳號。",
     "name": "角色名稱",
     "namePlaceholder": "3–16 位英文字母、數字或底線",
-    "submit": "新增離線帳號"
+    "submit": "新增離線帳號",
+    "purchase": "還沒有購買 Minecraft？購買 Java 版後用 Microsoft 帳號登入，就能進入需要驗證帳號的伺服器。",
+    "purchaseLink": "前往 Minecraft 官網購買"
   },
   "authlib": {
     "description": "填寫你信任的 Authlib / Yggdrasil API 根網址。密碼僅傳送至此 HTTPS 服務，不會儲存至啟動器設定中。",

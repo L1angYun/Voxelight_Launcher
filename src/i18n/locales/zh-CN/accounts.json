@@ -77,7 +77,9 @@
     "description": "用于本地游戏和允许离线身份的服务器；启用在线验证的服务器仍需要拥有游戏的账号。",
     "name": "角色名称",
     "namePlaceholder": "3–16 位英文字母、数字或下划线",
-    "submit": "添加离线账号"
+    "submit": "添加离线账号",
+    "purchase": "还没有购买 Minecraft？购买 Java 版后用 Microsoft 账号登录，就能进入需要验证账号的服务器。",
+    "purchaseLink": "去 Minecraft 官网购买"
   },
   "authlib": {
     "description": "填写你信任的 Authlib / Yggdrasil API 根地址。密码只发送到此 HTTPS 服务，不保存到启动器配置中。",

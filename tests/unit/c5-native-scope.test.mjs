@@ -14,6 +14,7 @@ test('H03 provides scoped known HTTPS URLs and no raw OS path opener to the rend
    assert.ok(open, 'known HTTPS URL scopes must be explicit; unscoped command cannot open the device site');
    assert.ok(open.allow.some(({url})=>url==='https://microsoft.com/devicelogin'));
    assert.ok(open.allow.some(({url})=>url==='https://github.com/L1angYun/Voxelight_Launcher'));
+   assert.ok(open.allow.some(({url})=>url==='https://www.minecraft.net/store/minecraft-java-bedrock-edition-pc'));
    assert.ok(open.allow.every(({url})=>url.startsWith('https://') && !url.startsWith('https://*')));
    assert.ok(!grants.includes('opener:allow-open-path'));
    assert.match(read('src/features/library/InstanceOverview.tsx'), /command\("open_folder",\s*\{\s*kind:\s*"instance",\s*instanceId: instance\.id/);

@@ -954,6 +954,7 @@ export function FirstRunTour({
           onOpenChange={setLoginOpen}
           config={config}
           builtinClientId={data?.capabilities.microsoftBuiltinClientId === true}
+          hasMicrosoftAccount={accounts.some((account) => account.type === "microsoft")}
           onChanged={async () => { await refresh(); }}
         />
       ) : null}

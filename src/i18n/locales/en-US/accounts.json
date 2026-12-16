@@ -77,7 +77,9 @@
     "description": "Use local games and servers that allow offline identities. Online-mode servers still require a licensed account.",
     "name": "Player name",
     "namePlaceholder": "3–16 (A–Z, a–z, 0–9, _)",
-    "submit": "Add offline account"
+    "submit": "Add offline account",
+    "purchase": "Don't own Minecraft yet? Buy Java Edition, then sign in with a Microsoft account to join servers that check accounts.",
+    "purchaseLink": "Buy on minecraft.net"
   },
   "authlib": {
     "description": "Use an Authlib/Yggdrasil API root you trust. Your password goes only to that HTTPS service and is not saved in launcher settings.",

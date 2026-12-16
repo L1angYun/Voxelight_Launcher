@@ -69,6 +69,7 @@ export function AccountsPage() {
       </Workspace>
       <LoginDialog open={loginOpen} onOpenChange={setLoginOpen} config={config}
         builtinClientId={data.capabilities.microsoftBuiltinClientId === true} onChanged={reload}
+        hasMicrosoftAccount={data.accounts.some((account) => account.type === "microsoft")}
         onSignedIn={(accountId) => markUnverified(accountId, false)} />
     </PageShell>
   );

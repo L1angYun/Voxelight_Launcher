@@ -15,6 +15,7 @@ import { Dialog } from "../../components/ui/Dialog";
 import { Button } from "../../components/ui/Button";
 import { Collapse } from "../../components/ui/Collapse";
 import { Notice } from "../../components/ui/Notice";
+import { ExternalLink } from "../../components/ui/ExternalLink";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Segmented } from "../../components/ui/Segmented";
 import { StatusMark } from "../../components/ui/StatusMark";
@@ -27,11 +28,15 @@ interface ActiveLogin {
   sessionId?: string;
 }
 
+/** minecraft.net sends the visitor on to the store page in their own language. */
+const MINECRAFT_STORE_URL = "https://www.minecraft.net/store/minecraft-java-bedrock-edition-pc";
+
 export function LoginDialog({
   open,
   onOpenChange,
   config,
   builtinClientId,
+  hasMicrosoftAccount,
   onChanged,
   onSignedIn,
 }: {
@@ -39,6 +44,8 @@ export function LoginDialog({
   onOpenChange: (open: boolean) => void;
   config: Config;
   builtinClientId: boolean;
+  /** Until one is added, the offline method points to where the game is sold. */
+  hasMicrosoftAccount: boolean;
   onChanged: () => Promise<void>;
   /** Called once a sign-in has been saved, with the id of the account it produced or replaced. */
   onSignedIn?: (accountId: string) => void;
@@ -529,6 +536,10 @@ export function LoginDialog({
             }}
           >
             <p className="vx-account-login__help">{t("accounts:offline.description")}</p>
+            {!hasMicrosoftAccount ? <Notice live="off" className="vx-account-login__purchase">
+              {t("accounts:offline.purchase")}{" "}
+              <ExternalLink url={MINECRAFT_STORE_URL} desktop={desktop}>{t("accounts:offline.purchaseLink")}</ExternalLink>
+            </Notice> : null}
             <label className="vx-account-login__field">
               <span>{t("accounts:offline.name")}</span>
               <input

@@ -77,7 +77,9 @@
     "description": "シングルプレイや、オフラインアカウントでの参加を許可しているサーバーで使えます。オンラインモードのサーバーでは正規アカウントが必要です。",
     "name": "プレイヤー名",
     "namePlaceholder": "3〜16 文字の半角英数字またはアンダースコア",
-    "submit": "オフラインアカウントを追加"
+    "submit": "オフラインアカウントを追加",
+    "purchase": "まだ Minecraft を持っていませんか？Java 版を購入して Microsoft アカウントでサインインすると、オンラインモードのサーバーにも参加できます。",
+    "purchaseLink": "Minecraft 公式サイトで購入"
   },
   "authlib": {
     "description": "信頼できる Authlib / Yggdrasil API ルート URL を入力してください。パスワードはこの HTTPS サービスにのみ送信され、ランチャー設定には保存されません。",

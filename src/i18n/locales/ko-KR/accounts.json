@@ -77,7 +77,9 @@
     "description": "로컬 게임과 오프라인 프로필을 허용하는 서버에서 사용합니다. 온라인 모드 서버에는 정품 계정이 필요합니다.",
     "name": "플레이어 이름",
     "namePlaceholder": "영문자, 숫자, 밑줄(_) 3–16자",
-    "submit": "오프라인 계정 추가"
+    "submit": "오프라인 계정 추가",
+    "purchase": "아직 Minecraft가 없나요? Java 에디션을 구매하고 Microsoft 계정으로 로그인하면 온라인 모드 서버에도 접속할 수 있습니다.",
+    "purchaseLink": "Minecraft 공식 사이트에서 구매"
   },
   "authlib": {
     "description": "신뢰하는 Authlib/Yggdrasil API 루트 주소를 입력하세요. 비밀번호는 해당 HTTPS 서비스로만 전송되며 런처 설정에 저장되지 않습니다.",
