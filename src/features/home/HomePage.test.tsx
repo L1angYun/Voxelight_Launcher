@@ -1020,17 +1020,19 @@ describe("HomePage stage", () => {
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
   });
 
-  it("runs the character after a real launch and rests it after the idle delay", async () => {
+  it("walks the character through a real launch and rests it after the idle delay", async () => {
     vi.useFakeTimers();
     await render();
     mockLauncher.preparing = true;
     await render();
+    const character = () => container.querySelector('[data-testid="character-canvas"]')!;
+    expect(character().getAttribute("data-animation")).toBe("walk");
     mockLauncher.preparing = false;
     mockLauncher.busy = "";
     mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
     await render();
-    const character = () => container.querySelector('[data-testid="character-canvas"]')!;
-    expect(character().getAttribute("data-animation")).toBe("run");
+    // The game starting keeps the same calm walk: no change of gait on screen.
+    expect(character().getAttribute("data-animation")).toBe("walk");
     await act(async () => vi.advanceTimersByTime(1499));
     expect(character().getAttribute("data-paused")).toBe("false");
     await act(async () => vi.advanceTimersByTime(1));

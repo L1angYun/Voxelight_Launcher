@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FunctionAnimation, IdleAnimation, WalkingAnimation, SkinViewer as WebGLSkinViewer, type PlayerObject } from "skinview3d";
+import { IdleAnimation, SkinViewer as WebGLSkinViewer, type PlayerAnimation, type PlayerObject } from "skinview3d";
 import type { BufferGeometry, Material, Object3D } from "three";
 import { CapeTextureLoader, SkinTextureLoader, type SkinModel } from "../../components/skinTexture";
 import { MOTION } from "../../design/motion";
 import { cn } from "../../lib/utils";
+import { CAPE_REST, GAIT, GAIT_STOP_MS, Gait, GaitAnimation, STANDING } from "./gait";
 import { stepHeadAnglesInto, type HeadAngles, type HeadPointer } from "./headTracking";
 import { applySkinLighting, type SkinLightingPreset } from "./lightingPresets";
 import { SPIN, spinAtRest, stepSpinReturn, wrapAngle } from "./spin";
@@ -14,14 +15,12 @@ export type CharacterAnimation = "idle" | "walk" | "run" | "none";
 
 const STILL_SAMPLE_SIZE = 32;
 const STILL_CAPTURE_RETRIES = 3;
-// A mode change cross-fades from the captured pose over 220 ms (MOTION.ease);
-// the rest wind-down to idle takes 300 ms and only then pauses rendering.
-const POSE_BLEND_MS = 220;
-const REST_BLEND_MS = 300;
-// groundedRun reaches full stride amplitude in 250 ms instead of starting at
-// full swing. The run then joins the world's slow motion, easing to ~.4.
-const RUN_AMPLITUDE_MS = 250;
-const RUN_SPEED_FLOOR = .4;
+// A mode change cross-fades over 260 ms (MOTION.easeInOut) from the previous
+// animation, which keeps playing underneath; leaving a walk or a sprint winds
+// it down and eases into idle over GAIT_STOP_MS, and only then may rendering pause.
+const POSE_BLEND_MS = 260;
+// Idle lets the cape breathe, just visibly (radians either way).
+const IDLE_CAPE_BREATH = .02;
 // The resting three-quarter turn every view starts from and returns to.
 const REST_YAW = -0.28;
 
@@ -75,6 +74,45 @@ function writeJoint(node: { rotation: { x: number; y: number; z: number } }, fro
   node.rotation.z = blendNumber(from.z, to.z, weight);
 }
 
+const shiftJoint = (start: JointPose, reference: JointPose, live: JointPose): JointPose => ({
+  x: start.x + live.x - reference.x,
+  y: start.y + live.y - reference.y,
+  z: start.z + live.z - reference.z,
+});
+
+/** The pose on screen at a switch, carried on by the motion its animation still makes since then.
+  The head holds: it follows the pointer, not the animation. */
+function continuePose(start: CharacterPose, reference: CharacterPose, live: CharacterPose): CharacterPose {
+  return {
+    head: start.head,
+    body: shiftJoint(start.body, reference.body, live.body),
+    leftArm: shiftJoint(start.leftArm, reference.leftArm, live.leftArm),
+    rightArm: shiftJoint(start.rightArm, reference.rightArm, live.rightArm),
+    leftLeg: shiftJoint(start.leftLeg, reference.leftLeg, live.leftLeg),
+    rightLeg: shiftJoint(start.rightLeg, reference.rightLeg, live.rightLeg),
+    cape: shiftJoint(start.cape, reference.cape, live.cape),
+    position: shiftJoint(start.position, reference.position, live.position),
+    rotation: shiftJoint(start.rotation, reference.rotation, live.rotation),
+  };
+}
+
+/** How far each animation's clock moved on its last frame: a switch continues from there. */
+const lastProgressStep = new WeakMap<PlayerAnimation, number>();
+/** Where the pose on screen was last frame on an animation's own clock. */
+const shownProgress = (animation: PlayerAnimation) => animation.progress - (lastProgressStep.get(animation) ?? 0);
+/** The walk or sprint still winding down under an idle that took over from it. */
+const stoppingGait = new WeakMap<PlayerAnimation, GaitAnimation>();
+
+/** An animation's own pose at a given point of its clock, without the head tracking added on top. */
+function sampleAnimation(animation: PlayerAnimation, player: PlayerObject, progress: number): CharacterPose {
+  const kept = animation.progress;
+  animation.progress = progress;
+  resetPose(player);
+  (animation as unknown as { animate(player: PlayerObject, delta: number): void }).animate(player, 0);
+  animation.progress = kept;
+  return capturePose(player);
+}
+
 function applyPoseBlend(player: PlayerObject, from: CharacterPose, to: CharacterPose, weight: number) {
   writeJoint(player.skin.head, from.head, to.head, weight);
   writeJoint(player.skin.body, from.body, to.body, weight);
@@ -114,11 +152,6 @@ function cubicBezierEase(progress: number, [x1, y1, x2, y2]: readonly [number, n
     else high = mid;
   }
   return sample((low + high) / 2, ay, by, cy);
-}
-
-function smoothstep01(progress: number): number {
-  const t = Math.min(1, Math.max(0, progress));
-  return t * t * (3 - 2 * t);
 }
 
 /** True when a captured still has at least one painted pixel. A frame read
@@ -274,29 +307,6 @@ export function resetCharacterStillCache(): void {
   stillCache.clear();
 }
 
-function groundedRun(amplitude: { value: number }) {
-  return new FunctionAnimation((player, progress) => {
-    // Original grounded, empty-handed gait: phase .6662 per tick, arm/leg
-    // amplitudes 1 and 1.4. A steady full stride advances at 20 ticks/second.
-    // The gain ramps the swing in without popping the legs to full stride.
-    const ticks = progress * 20;
-    const gain = amplitude.value;
-    const swing = Math.cos(ticks * .6662 + Math.PI / 2);
-    const armBob = Math.sin(ticks * .067) * .05;
-    const armSpread = Math.cos(ticks * .09) * .05 + .05;
-    player.skin.leftLeg.rotation.x = -swing * 1.4 * gain;
-    player.skin.rightLeg.rotation.x = swing * 1.4 * gain;
-    player.skin.leftArm.rotation.x = (swing - armBob) * gain;
-    player.skin.rightArm.rotation.x = (-swing + armBob) * gain;
-    // skinview3d's up axis reverses the original model's outward z rotation.
-    // Keep the neutral arm spread underneath the ramped swing.
-    player.skin.leftArm.rotation.z = .05 + (armSpread - .05) * gain;
-    player.skin.rightArm.rotation.z = -.05 - (armSpread - .05) * gain;
-    // There is no world velocity to drive cape physics in a stationary preview.
-    player.cape.rotation.x = Math.PI * .06 + Math.sin(progress * 2) * .01;
-  });
-}
-
 function useReducedMotion() {
   const [reduced, setReduced] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -336,7 +346,6 @@ export function CharacterCanvas({
   deferMs = 0,
   freeze = false,
   keepWarm = false,
-  tieRunToWorld = false,
   lighting = "celadon",
   spin = false,
 }: {
@@ -364,9 +373,6 @@ export function CharacterCanvas({
   /** Park the live WebGL viewer in a single-slot warm pool across page switches instead of
     tearing down the context and recompiling shaders on every mount. */
   keepWarm?: boolean;
-  /** Ease a running stride toward the world's slow motion (Home hero). Skin
-    Workshop previews keep the full stride. */
-  tieRunToWorld?: boolean;
   /** Traditional stage lighting rig for Skin Workshop views. */
   lighting?: SkinLightingPreset;
   /** Drag sideways to turn the character and see all of it (Home hero). On
@@ -450,11 +456,9 @@ export function CharacterCanvas({
   visibleRef.current = visible;
   const playbackPausedRef = useRef(playbackPaused);
   playbackPausedRef.current = playbackPaused;
-  const tieRunToWorldRef = useRef(tieRunToWorld);
-  tieRunToWorldRef.current = tieRunToWorld;
   const appliedModeRef = useRef<CharacterAnimation | null>(null);
   const appliedViewerRef = useRef<WebGLSkinViewer | null>(null);
-  // True only while the app asked to pause but the 300 ms rest blend is still
+  // True only while the app asked to pause but the wind-down to idle is still
   // playing its final frames; rendering pauses when it lands.
   const restBlendActiveRef = useRef(false);
   const spinRef = useRef(spin && !interactive);
@@ -939,15 +943,23 @@ export function CharacterCanvas({
   useEffect(() => {
     if (!viewer || viewer.disposed) return;
     // A rebuilt viewer starts a fresh skeleton: there is no pose to blend from.
-    const previous = appliedViewerRef.current === viewer ? appliedModeRef.current : null;
+    const sameViewer = appliedViewerRef.current === viewer;
+    const previous = sameViewer ? appliedModeRef.current : null;
+    const previousAnimation = sameViewer ? viewer.animation : null;
     appliedViewerRef.current = viewer;
     appliedModeRef.current = mode;
     restBlendActiveRef.current = false;
 
     // Assigning animation resets the pose and clock; the wrapper below restores
     // the captured pose on the first frame and cross-fades to the new output.
-    const runAmplitude = { value: 0 };
-    const next = mode === "walk" ? new WalkingAnimation() : mode === "run" ? groundedRun(runAmplitude) : mode === "idle" ? new IdleAnimation() : null;
+    // A walk or sprint picks up the stride on screen, also one still winding down.
+    const previousGait = previousAnimation instanceof GaitAnimation
+      ? previousAnimation
+      : previousAnimation ? stoppingGait.get(previousAnimation) : undefined;
+    const handOver = previousGait?.handOver(shownProgress(previousGait));
+    const next = mode === "walk" || mode === "run"
+      ? new GaitAnimation(new Gait(GAIT[mode], handOver?.seed ?? STANDING, handOver?.age ?? 0))
+      : mode === "idle" ? new IdleAnimation() : null;
     if (mode === "run" || mode === "none") {
       headAnglesRef.current.x = 0;
       headAnglesRef.current.y = 0;
@@ -956,8 +968,9 @@ export function CharacterCanvas({
       const animation = next;
       let frameDelta = 0;
       const baseUpdate = animation.update.bind(animation);
-      animation.addAnimation((player) => {
+      animation.addAnimation((player, progress) => {
         const head = player.skin.head;
+        if (mode === "idle") player.cape.rotation.x = CAPE_REST + Math.sin(progress * 2) * IDLE_CAPE_BREATH;
         if (mode === "run") {
           headAnglesRef.current.x = 0;
           headAnglesRef.current.y = 0;
@@ -965,24 +978,34 @@ export function CharacterCanvas({
           head.rotation.y = 0;
           return;
         }
-        const restX = mode === "walk" ? head.rotation.x : 0;
-        const restY = mode === "walk" ? head.rotation.y : 0;
         const pointer = windowBlurredRef.current || spinActiveRef.current ? null : headPointerRef.current;
-        const angles = stepHeadAnglesInto(headAnglesRef.current, pointer, restX, restY, frameDelta);
+        const angles = stepHeadAnglesInto(headAnglesRef.current, pointer, 0, 0, frameDelta);
         head.rotation.x = angles.x;
         head.rotation.y = angles.y;
       });
 
       const previousActive = previous !== null && previous !== "none" && previous !== mode;
-      const resting = mode === "idle" && (previous === "walk" || previous === "run");
+      const leavingGait = previous === "walk" || previous === "run";
+      const resting = mode === "idle" && leavingGait;
       // At rest the app requests paused=true in the same commit as the idle
       // switch, so the blend is allowed to finish before rendering pauses.
       const wantsRestPause = resting && pausedRef.current && visibleRef.current;
       const poseBlend = previousActive && visibleRef.current && (!playbackPausedRef.current || wantsRestPause);
       const fromPose = poseBlend ? capturePose(viewer.playerObject) : null;
-      const blendMs = resting ? REST_BLEND_MS : POSE_BLEND_MS;
+      // Nothing freezes at a switch: the pose on screen keeps moving under the
+      // cross-fade. A new walk or sprint carries it on with its own motion, so
+      // the first step comes at the gait's own pace; going to idle, the walk or
+      // sprint being left keeps playing and winds down like a player stopping.
+      const carry = next instanceof GaitAnimation;
+      const source = fromPose && !carry ? previousAnimation : null;
+      if (source instanceof GaitAnimation) {
+        source.retarget(0);
+        stoppingGait.set(animation, source);
+      }
+      const sourceStart = source ? sampleAnimation(source, viewer.playerObject, shownProgress(source)) : null;
+      let targetStart: CharacterPose | null = null;
+      const blendMs = leavingGait && !carry ? GAIT_STOP_MS : POSE_BLEND_MS;
       let blendElapsed = 0;
-      let runElapsed = 0;
       let blendDone = false;
       if (wantsRestPause) {
         restBlendActiveRef.current = true;
@@ -994,27 +1017,33 @@ export function CharacterCanvas({
       animation.update = (player, deltaTime) => {
         const delta = Number.isFinite(deltaTime) ? Math.max(0, deltaTime) : 0;
         frameDelta = delta;
+        lastProgressStep.set(animation, delta * animation.speed);
+        // The switch frame shows exactly what was on screen; later frames move
+        // it on by the motion its source makes from there.
+        let sourceNow: CharacterPose | null = null;
+        if (fromPose && !blendDone && source && (blendElapsed > 0 || delta > 0)) {
+          sourceNow = sampleAnimation(source, player, source.progress);
+          lastProgressStep.set(source, delta * source.speed);
+          source.progress += delta * source.speed;
+        }
         // skinview3d animations only write the joints they own. Sampling from
         // a neutral base keeps untouched joints (e.g. idle legs) out of the
         // target pose instead of letting the previous blend leak in.
         resetPose(player);
-        if (mode === "run") {
-          // Keep approaching the floor after settleMs; that time only marks 95%.
-          runElapsed += delta * 1000;
-          runAmplitude.value = smoothstep01(runElapsed / RUN_AMPLITUDE_MS);
-          animation.speed = tieRunToWorldRef.current
-            ? 1 - (1 - RUN_SPEED_FLOOR) * (1 - Math.exp(-MOTION.world.settleRate * runElapsed / 1000))
-            : 1;
-        }
         baseUpdate(player, deltaTime);
         // Once the cross-fade lands, the target pose is already the output;
         // only keep sampling while the blend is still moving.
         if (!fromPose || blendDone) return;
         const toPose = capturePose(player);
+        targetStart ??= toPose;
+        const fromNow = carry
+          ? continuePose(fromPose, targetStart, toPose)
+          : sourceNow && sourceStart ? continuePose(fromPose, sourceStart, sourceNow) : fromPose;
         blendElapsed = Math.min(blendMs, blendElapsed + delta * 1000);
-        applyPoseBlend(player, fromPose, toPose, cubicBezierEase(blendElapsed / blendMs, MOTION.ease));
+        applyPoseBlend(player, fromNow, toPose, cubicBezierEase(blendElapsed / blendMs, MOTION.easeInOut));
         if (!blendDone && blendElapsed >= blendMs) {
           blendDone = true;
+          stoppingGait.delete(animation);
           if (wantsRestPause) {
             restBlendActiveRef.current = false;
             // draw() re-arms its animation frame after update() returns, so

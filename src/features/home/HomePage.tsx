@@ -343,9 +343,10 @@ export function HomePage({
   const currentProgress =
     preparing && progress?.versionId === currentInstance?.versionId ? progress : null;
 
-  // Animation: running/preparing take priority; then manual choice; then idle
+  // Animation: a launch walks (preparing and the first moments of the game
+  // alike, so its start changes nothing on screen); then manual choice; then idle
   const currentAnimation: CharacterAnimation =
-    anyRunning ? characterResting ? "idle" : "run" :
+    anyRunning ? characterResting ? "idle" : "walk" :
     preparing || launchRequested ? "walk" :
     manualAnimation ?? "idle";
 

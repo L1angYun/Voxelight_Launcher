@@ -152,7 +152,7 @@ const tests = [];
 function test(name, body) { tests.push([name, body]); }
 
 test("idle, walk and run select real animations and advance their joints", async () => {
-  for (const [animation, Type] of [["idle", skin.IdleAnimation], ["walk", skin.WalkingAnimation], ["run", skin.PlayerAnimation]]) {
+  for (const [animation, Type] of [["idle", skin.IdleAnimation], ["walk", skin.PlayerAnimation], ["run", skin.PlayerAnimation]]) {
     await render({ animation });
     assert.ok(viewer().animation instanceof Type);
     assert.equal(viewer().renderPaused, false);
@@ -165,16 +165,16 @@ test("idle, walk and run select real animations and advance their joints", async
 test("running uses vanilla grounded limbs instead of a jumping showcase pose", async () => {
   await render({ animation: "run" });
   const stride = viewer().animation, player = viewer().playerObject;
-  // Settle the 250 ms stride-amplitude ramp; the sampled formula is the full gait.
-  stride.update(player, .3);
-  stride.progress = .11789224908397603;
-  stride.update(player, 0);
-  assert.ok(Math.abs(player.skin.leftLeg.rotation.x - 1.4) < .000001);
-  assert.ok(Math.abs(player.skin.rightLeg.rotation.x + 1.4) < .000001);
-  assert.ok(Math.abs(player.skin.leftArm.rotation.x + 1.0078659676) < .000001);
-  assert.equal(player.position.length(), 0);
-  assert.equal(player.rotation.x, 0);
-  assert.equal(player.rotation.z, 0);
+  let reach = 0;
+  for (let frame = 0; frame < 180; frame++) {
+    stride.update(player, 1 / 60);
+    reach = Math.max(reach, Math.abs(player.skin.leftLeg.rotation.x));
+    assert.ok(Math.abs(player.skin.rightLeg.rotation.x + player.skin.leftLeg.rotation.x) < .000001);
+    assert.equal(player.position.length(), 0);
+    assert.equal(player.rotation.x, 0);
+    assert.equal(player.rotation.z, 0);
+  }
+  assert.ok(reach > .8 && reach <= 1.4 + .000001, `sprint stride ${reach}`);
 });
 
 for (const animation of ["walk", "run"]) test(`${animation} freezes its stride during a pause and continues playback on resume`, async () => {
