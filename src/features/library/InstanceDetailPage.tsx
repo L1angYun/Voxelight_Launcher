@@ -20,6 +20,7 @@ import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Dialog } from "../../components/ui/Dialog";
 import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { PageShell } from "../../components/ui/PageShell";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { instanceTabRegistry } from "../../app/registry";
@@ -445,12 +446,14 @@ export function InstanceDetailPage({
       <InstanceTabStrip value={tab} onChange={changeTab} />
 
       <div ref={contentRef} className="vx-detail-content vx-detail-layout">
-        {blocksLaunch ? (
+        <Collapse open={blocksLaunch}>
           <Notice tone="warning" live="off" className="vx-detail-content__notice">{blockedText}</Notice>
-        ) : null}
+        </Collapse>
+        {/* On the full page the workspace is a visible panel: it glides to the next tab's height. */}
         <SectionPanel
           selectionKey={tab}
           order={instanceTabRegistry.ids().indexOf(tab)}
+          boxed={mode === "page"}
           onArrive={scrollToTop}
           id="instance-detail-panel"
           role="tabpanel"
