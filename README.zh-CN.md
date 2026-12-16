@@ -86,6 +86,7 @@ Voxelight 是一款开源的 Minecraft: Java 版启动器，面向 64 位 Window
 
 - 覆盖全部正式版、快照、远古版（Beta/Alpha）与愚人节版，并按类别整理。
 - 支持 Fabric、Quilt、Forge、NeoForge 与 OptiFine（导入官方安装器 JAR）；可为已有实例更换加载器，更换前自动备份。
+- 在部分电脑上，Minecraft 1.14 到 1.21.x 可能刚启动就在 `lwjgl.dll` 里崩溃。对这些 LWJGL 版本，启动器改用自己修补的这一个文件；它是非官方构建，不是 LWJGL 或 Mojang 制作的（[源代码与构建说明](third-party/lwjgl/README.md)）。可以在“设置 → Java”中关闭。
 
 ### 模组与整合包
 
