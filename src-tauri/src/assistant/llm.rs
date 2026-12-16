@@ -46,7 +46,7 @@ const DUPLICATE_CALL_ID: &str = "This reply uses the same tool call id twice.";
 const INVALID_TOOL_CALL: &str = "This reply contains a malformed tool call.";
 const RESPONSE_CALL_LIMIT: &str = "One reply can call at most 16 tools.";
 const TURN_CALL_LIMIT: &str = "One request can call at most 40 tools.";
-pub(super) const TURN_EXPIRED: &str = "This request ran out of time.";
+pub(crate) const TURN_EXPIRED: &str = "This request ran out of time.";
 const TURN_TOO_LARGE: &str = "This turn is too large to pause for approval. Ask the user to send the request again with fewer steps.";
 const CONTINUATION_LIMIT: &str = "助手工具调用上下文已达上限，请重新发送消息";
 /// Calls one turn may leave waiting for the user; a continuation carries at most this many.

@@ -95,6 +95,43 @@ fn a_started_clear_finishes_after_the_turn_deadline() {
 }
 
 #[test]
+fn stopping_a_server_times_out_while_waiting_for_stdin() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        ctx.servers.fixture_alive("fixture");
+        let turn = Arc::new(Signal::default());
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        ctx.turn = Some(turn);
+        let args = json!({"serverId": "fixture"});
+        let stop = tools::execute_tool(&ctx, "stop_managed_server", &args, PermissionTier::FullAccess, true);
+        let result = ctx.servers.with_locked_stdin("fixture", tokio::time::timeout(Duration::from_secs(1), stop)).await;
+        assert!(matches!(result, Ok(Err(ToolExecError::PermissionDenied(ref reason)))
+            if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+    });
+}
+
+#[test]
+fn an_expired_stop_cannot_use_stdin_on_a_late_handoff() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        ctx.servers.fixture_alive("fixture");
+        let turn = Arc::new(Signal::default());
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        ctx.turn = Some(turn);
+        let args = json!({"serverId": "fixture"});
+        let mut stop = tools::execute_tool(&ctx, "stop_managed_server", &args, PermissionTier::FullAccess, true);
+        ctx.servers.with_locked_stdin("fixture", async {
+            assert!(futures_util::poll!(&mut stop).is_pending());
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }).await;
+        // The fixture has no pipe. Reaching it would return a closed-console error.
+        let result = stop.await;
+        assert!(matches!(result, Err(ToolExecError::PermissionDenied(ref reason))
+            if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+    });
+}
+
+#[test]
 fn a_write_still_waiting_for_the_operation_lock_at_the_turn_deadline_never_runs() {
     block_on(async {
         let (_root, mut ctx) = fixture("openai", 9, "fullAccess");

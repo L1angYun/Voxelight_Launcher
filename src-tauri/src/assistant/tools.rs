@@ -1926,9 +1926,16 @@ async fn run_tool(
                 &ctx.servers,
                 &server_id,
                 false,
+                ctx.turn.as_ref().and_then(|turn| turn.deadline()),
             )
             .await
-            .map_err(ToolExecError::Failed)?;
+            .map_err(|error| {
+                if error == super::llm::TURN_EXPIRED {
+                    turn_expired()
+                } else {
+                    ToolExecError::Failed(error)
+                }
+            })?;
             Ok(json!({ "serverId": server_id, "status": "stopping" }))
         }
         _ => Err(ToolExecError::UnknownTool(format!("Unknown tool '{name}'."))),
