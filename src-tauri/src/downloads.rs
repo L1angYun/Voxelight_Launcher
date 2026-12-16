@@ -1058,11 +1058,24 @@ impl DownloadControl {
     /// interrupted rows stay (they can resume), and the same refusal and part
     /// rules as `clear_unfinished` apply.
     pub(crate) fn clear_history(&self, stores: &[crate::parts::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
+        self.clear_history_if(stores, include_completed, || true)
+    }
+
+    fn clear_history_if(
+        &self,
+        stores: &[crate::parts::PartStore],
+        include_completed: bool,
+        admit: impl FnOnce() -> bool,
+    ) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
         let mut resumable = std::collections::HashSet::new();
         let tasks = self.mutate(true, |state| {
             if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued")) {
                 refusal = Some(BUSY);
+                return None;
+            }
+            if !admit() {
+                refusal = Some(CANCELLED);
                 return None;
             }
             let before = state.jobs.len();
@@ -1760,20 +1773,16 @@ pub async fn retry_download_task(
     Ok(id)
 }
 
-pub(crate) async fn clear_unfinished_downloads_for_state(
-    state: &Arc<LauncherState>,
+pub(crate) fn clear_unfinished_downloads_for_state(
+    state: &LauncherState,
+    admit: impl FnOnce() -> bool,
 ) -> Result<ClearUnfinishedResult, String> {
-    let shared = state.clone();
-    tokio::task::spawn_blocking(move || {
-        let game_root = shared
-            .snapshot()
-            .ok()
-            .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
-        let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
-        shared.control.clear_unfinished(&stores)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let game_root = state
+        .snapshot()
+        .ok()
+        .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
+    let stores = crate::parts::startup_stores(&state.data_dir, game_root.as_deref());
+    state.control.clear_history_if(&stores, false, admit)
 }
 
 /// Retries every failed task that can still run, in history order. The new

@@ -1851,9 +1851,32 @@ async fn run_tool(
         }
         "clear_unfinished_downloads" => {
             recheck_write(ctx, name, admitted)?;
-            let result = crate::downloads::clear_unfinished_downloads_for_state(&ctx.state)
-                .await
-                .map_err(ToolExecError::Failed)?;
+            let state = ctx.state.clone();
+            let turn = ctx.turn.clone();
+            let deadline = turn.as_ref().and_then(|turn| turn.deadline());
+            // The waiter and the worker compete for one decision. Once the worker
+            // commits under the scheduler lock, wait through journal and part cleanup.
+            let decided = Arc::new(AtomicBool::new(false));
+            let worker_decided = decided.clone();
+            let mut worker = tokio::task::spawn_blocking(move || {
+                crate::downloads::clear_unfinished_downloads_for_state(&state, || {
+                    !worker_decided.swap(true, Ordering::AcqRel)
+                        && !turn.as_ref().is_some_and(|turn| turn.stopped())
+                        && !deadline.is_some_and(|end| std::time::Instant::now() >= end)
+                })
+            });
+            let outcome = match before_write(ctx, &mut worker).await {
+                Ok(result) => result,
+                Err(error) if !decided.swap(true, Ordering::AcqRel) => {
+                    worker.abort();
+                    return Err(error);
+                }
+                Err(_) => worker.await,
+            }.map_err(|error| ToolExecError::Failed(error.to_string()))?;
+            if matches!(&outcome, Err(reason) if reason == crate::downloads::CANCELLED) {
+                recheck_write(ctx, name, admitted)?;
+            }
+            let result = outcome.map_err(ToolExecError::Failed)?;
             serde_json::to_value(result)
                 .map_err(|error| ToolExecError::Failed(error.to_string()))
         }

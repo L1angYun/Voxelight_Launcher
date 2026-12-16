@@ -42,6 +42,59 @@ fn cancelling_lumen_releases_a_waiting_write_without_the_operation_lock() {
 }
 
 #[test]
+fn a_clear_queued_past_the_deadline_leaves_download_history_intact() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+            let control = &ctx.state.control;
+            let id = control.enqueue("install", "1.20.1", "Minecraft").unwrap();
+            control.finish(&id, Some("failed"));
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || held.recv_timeout(Duration::from_secs(5)));
+            let turn = Arc::new(Signal::default());
+            turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+            ctx.turn = Some(turn);
+            let args = json!({});
+            let mut clear = tools::execute_tool(
+                &ctx, "clear_unfinished_downloads", &args, PermissionTier::FullAccess, true,
+            );
+            assert!(futures_util::poll!(&mut clear).is_pending());
+            let result = tokio::time::timeout(Duration::from_secs(1), &mut clear).await;
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+            // Drain the queue before checking that a late worker did not clear the row.
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            assert_eq!(control.list().len(), 1, "an expired clear removed history");
+            assert!(matches!(result, Ok(Err(ToolExecError::PermissionDenied(ref reason)))
+                if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+        });
+}
+
+#[test]
+fn a_started_clear_finishes_after_the_turn_deadline() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let control = &ctx.state.control;
+        let id = control.enqueue("install", "1.20.1", "Minecraft").unwrap();
+        control.finish(&id, Some("failed"));
+        control.set_emitter(|_| std::thread::sleep(Duration::from_millis(400)));
+        let turn = Arc::new(Signal::default());
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        ctx.turn = Some(turn.clone());
+        let result = tools::execute_tool(
+            &ctx, "clear_unfinished_downloads", &json!({}), PermissionTier::FullAccess, true,
+        ).await.unwrap();
+        assert!(turn.expired());
+        assert_eq!(result["tasks"], 1);
+        assert!(control.list().is_empty());
+    });
+}
+
+#[test]
 fn a_write_still_waiting_for_the_operation_lock_at_the_turn_deadline_never_runs() {
     block_on(async {
         let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
