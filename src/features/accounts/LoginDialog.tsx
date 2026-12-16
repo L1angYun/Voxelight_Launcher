@@ -13,6 +13,7 @@ import {
 } from "../../components/accountLogin";
 import { Dialog } from "../../components/ui/Dialog";
 import { Button } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
 import { Notice } from "../../components/ui/Notice";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Segmented } from "../../components/ui/Segmented";
@@ -443,8 +444,12 @@ export function LoginDialog({
           label: t(`accounts:method.${value}`),
         }))}
       />
-      {error ? <Notice tone="danger" className="vx-account-login__error">{error}</Notice> : null}
-      {notice ? <p className="vx-account-login__notice" role="status">{notice}</p> : null}
+      <Collapse open={Boolean(error)}>
+        {error ? <Notice tone="danger" className="vx-account-login__error">{error}</Notice> : null}
+      </Collapse>
+      <Collapse open={Boolean(notice)}>
+        {notice ? <p className="vx-account-login__notice" role="status">{notice}</p> : null}
+      </Collapse>
 
       <SectionPanel
         selectionKey={`${tab}:${device ? "device" : profiles.length ? "profiles" : "form"}`}

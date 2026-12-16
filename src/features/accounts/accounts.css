@@ -731,8 +731,10 @@ p.vx-account-list__feedback {
   overflow-y: auto;
 }
 
+/* A column, so a closed notice takes its gap with it. */
 .vx-login-dialog .vx-dialog__flow {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-5);
 }
 
