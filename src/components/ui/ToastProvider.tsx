@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { Button, IconButton } from "./Button";
+import { SizeGlide } from "./SizeGlide";
 import { ICON } from "../../design/icons";
 import { MOTION } from "../../design/motion";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
@@ -60,7 +61,8 @@ function Notification({ toast, present, dismissLabel, dismiss, onHold }: {
   const content = <>
     <span className="vx-toast__stripe" aria-hidden="true" />
     <span className="vx-toast__icon" aria-hidden="true"><KindIcon size={ICON.md} /></span>
-    <span className="vx-toast__body">{toast.message}</span>
+    {/* A revised message of another length: the toast grows or shrinks to it. */}
+    <SizeGlide className="vx-toast__body">{toast.message}</SizeGlide>
     {toast.action ? <Button size="sm" variant="ghost" disabled={!present}
       onClick={() => { dismiss(toast.id, toast.revision); toast.action?.onClick(); }}>{toast.action.label}</Button> : null}
     <IconButton label={dismissLabel} icon={<X size={ICON.md} />} disabled={!present}
