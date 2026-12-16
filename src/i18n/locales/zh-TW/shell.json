@@ -727,6 +727,9 @@
     "openAccountsForSkins": "請切換至「角色」頁面，再拖放 .png 外觀檔案。",
     "unsupported": "此處僅支援拖放 .jar 模組、.mrpack / .zip 模組包或資源包，以及 .png 外觀檔案。"
   },
+  "updates": {
+    "autoBetaHint": "目前使用測試版，預設接收測試版更新"
+  },
   "external": {
     "openFailed": "系統無法開啟此連結。你可以複製網址後在瀏覽器中開啟。",
     "address": "連結網址",

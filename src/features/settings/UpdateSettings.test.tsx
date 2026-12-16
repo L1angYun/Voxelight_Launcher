@@ -11,11 +11,14 @@ import { UpdateSettings } from "./UpdateSettings";
 
 const mocks = vi.hoisted(() => ({ openUrl: vi.fn() }));
 const commandMock = vi.mocked(command);
-let launcher: { bootstrapped: boolean; data: { config: Config }; running: unknown[]; notice: null; preparing: boolean };
+let launcher: { bootstrapped: boolean; data: { config: Config; capabilities: { launcherPrerelease: boolean } }; running: unknown[]; notice: null; preparing: boolean };
 let config: Config;
 let root: Root;
 let container: HTMLDivElement;
-const onPersistedPatch = vi.fn(async (patch: Partial<Config>) => { config = { ...config, ...patch }; });
+const onPersistedPatch = vi.fn(async (patch: Partial<Config>) => {
+  config = { ...config, ...patch };
+  launcher.data.config = config;
+});
 const onError = vi.fn();
 
 vi.mock("../../lib/launcher", async (importOriginal) => ({
@@ -60,6 +63,14 @@ async function render(focusRequest = 0) {
 
 const text = () => container.textContent ?? "";
 const status = () => container.querySelector('[data-testid="launcher-update-status"]')?.textContent;
+const channel = () => container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Update channel"]')!;
+const autoHint = "This is a test version, so test-version updates are on by default";
+async function chooseChannel(value: "stable" | "beta") {
+  await act(async () => channel().click());
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter((item) => !item.closest('[aria-hidden="true"]'));
+  expect(options.map((item) => item.dataset.value)).toEqual(["stable", "beta"]);
+  await act(async () => options.find((item) => item.dataset.value === value)!.click());
+}
 function button(label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label);
 }
@@ -79,7 +90,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   config = { ...defaults, checkForUpdates: false, updateSource: "auto" };
-  launcher = { bootstrapped: true, data: { config }, running: [], notice: null, preparing: false };
+  launcher = { bootstrapped: true, data: { config, capabilities: { launcherPrerelease: false } }, running: [], notice: null, preparing: false };
   state = { currentVersion: "0.6.0", check: null, download: "idle", staged: null, busy: null };
   handlers = {
     get_launcher_update_state: () => state,
@@ -175,14 +186,51 @@ describe("Settings → About → Updates", () => {
     expect(text()).toContain("Quit the game to install the update.");
   });
 
-  it("saves the startup check at once and keeps the result", async () => {
+  it("defaults to auto, showing Stable without a hint on a stable build", async () => {
+    expect(defaults.updateChannel).toBe("auto");
+    await render();
+    expect(channel().textContent).toBe("Stable");
+    expect(text()).not.toContain(autoHint);
+  });
+
+  it("explains automatic Beta on a test build until the player chooses Stable", async () => {
+    launcher.data.capabilities.launcherPrerelease = true;
+    const rerender = await render();
+    expect(channel().textContent).toBe("Beta (pre-release)");
+    expect(channel().closest("label")?.nextElementSibling?.textContent).toBe(autoHint);
+    await click("Check for updates");
+    await chooseChannel("stable");
+    expect(onPersistedPatch).toHaveBeenCalledWith(expect.objectContaining({ updateChannel: "stable" }));
+    expect(status()).toBe("Updates have not been checked.");
+    await rerender();
+    expect(channel().textContent).toBe("Stable");
+    expect(text()).not.toContain(autoHint);
+  });
+
+  it.each([[false, "stable"], [true, "beta"]] as const)(
+    "saves the already selected choice on a prerelease=%s build without discarding the check",
+    async (prerelease, explicit) => {
+      launcher.data.capabilities.launcherPrerelease = prerelease;
+      const rerender = await render();
+      await click("Check for updates");
+      await chooseChannel(explicit);
+      expect(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", expect.objectContaining({ updateChannel: explicit }));
+      expect(onPersistedPatch).toHaveBeenCalledWith(expect.objectContaining({ updateChannel: explicit }));
+      await rerender();
+      expect(text()).not.toContain(autoHint);
+      expect(status()).toBe("Version 0.7.0 is available.");
+    },
+  );
+
+  it("saves the startup check without replacing auto or clearing the result", async () => {
+    launcher.data.capabilities.launcherPrerelease = true;
     await render();
     await click("Check for updates");
     const toggle = container.querySelector<HTMLInputElement>('input[aria-label="Check for updates on startup"]');
     await act(async () => toggle?.click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", { checkForUpdates: true, updateSource: "auto", updateChannel: "stable" });
-    expect(onPersistedPatch).toHaveBeenCalledWith({ checkForUpdates: true, updateSource: "auto", updateChannel: "stable" });
+    expect(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", { checkForUpdates: true, updateSource: "auto", updateChannel: "auto" });
+    expect(onPersistedPatch).toHaveBeenCalledWith({ checkForUpdates: true, updateSource: "auto", updateChannel: "auto" });
     expect(status()).toBe("Version 0.7.0 is available.");
   });
 
@@ -194,8 +242,8 @@ describe("Settings → About → Updates", () => {
     const option = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value="gitee"]')].find((item) => !item.closest('[aria-hidden="true"]'));
     await act(async () => option?.click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", { checkForUpdates: false, updateSource: "gitee", updateChannel: "stable" });
-    expect(onPersistedPatch).toHaveBeenCalledWith({ checkForUpdates: false, updateSource: "gitee", updateChannel: "stable" });
+    expect(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", { checkForUpdates: false, updateSource: "gitee", updateChannel: "auto" });
+    expect(onPersistedPatch).toHaveBeenCalledWith({ checkForUpdates: false, updateSource: "gitee", updateChannel: "auto" });
     expect(status()).toBe("Updates have not been checked.");
     await rerender();
     expect(button("Download and update")).toBeUndefined();
@@ -204,15 +252,13 @@ describe("Settings → About → Updates", () => {
   it("a new channel (beta) is saved at once and clears the previous result", async () => {
     const rerender = await render();
     await click("Check for updates");
-    const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Update channel"]');
-    await act(async () => trigger?.click());
-    const option = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value="beta"]')].find((item) => !item.closest('[aria-hidden="true"]'));
-    await act(async () => option?.click());
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await chooseChannel("beta");
     expect(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", { checkForUpdates: false, updateSource: "auto", updateChannel: "beta" });
     expect(onPersistedPatch).toHaveBeenCalledWith({ checkForUpdates: false, updateSource: "auto", updateChannel: "beta" });
     expect(status()).toBe("Updates have not been checked.");
     await rerender();
+    expect(channel().textContent).toBe("Beta (pre-release)");
+    expect(text()).not.toContain(autoHint);
     expect(button("Download and update")).toBeUndefined();
   });
 

@@ -42,7 +42,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry identical
 
 - **No administrator rights.** Voxelight Setup installs for the current user (default `%LOCALAPPDATA%\Voxelight Launcher`) in the launcher's own look, follows your theme and accent colour, and installs WebView2 if it is missing.
 - **Works out of the box.** Official releases include a Microsoft Client ID and a CurseForge API key, so Microsoft sign-in and CurseForge work right away. Builds from source include neither; see *Accounts and service keys* under [More details](#more-details).
-- **Updates in the app.** **Settings → About** checks, verifies (size and SHA-256) and installs updates, and never downgrades. Choose **Stable** (official releases only, the default) or **Beta** (also `-alpha.N`, `-beta.N` and `-rc.N` pre-releases) under **Update channel**. A pre-release moves on to its stable release once that is published.
+- **Updates in the app.** **Settings → About** checks, verifies (size and SHA-256) and installs updates, and never downgrades. By default, stable builds check for stable releases only. Test builds (`-alpha.N`, `-beta.N` and `-rc.N`) also check for newer test builds until you install a stable release. To keep a channel across builds, choose **Stable** or **Beta** under **Update channel**.
 
 ## Screenshots
 

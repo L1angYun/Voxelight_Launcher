@@ -96,6 +96,7 @@ fn bootstrap_capabilities(builtin: Option<&str>) -> Value {    let note = if bui
             "vanillaInstall": true, "vanillaLaunch": true, "offlineAccounts": true,
             "microsoftLogin": true, "authlibLogin": true, "modLoaders": true,
             "microsoftBuiltinClientId": builtin.is_some(),
+            "launcherPrerelease": crate::updates::current_is_prerelease(),
             "bedrock": false,
             "notes": [note],
     })
@@ -3411,6 +3412,11 @@ mod tests {
         let launch = minecraft::game_directory(&config, &instance.version_id, Some(&instance)).unwrap();
         assert_eq!(registered_folder(&state, "instance", None, Some(&instance.id)).unwrap(), launch);
         assert!(registered_folder(&state, "instance", None, Some("unknown")).is_err());
+    }
+
+    #[test]
+    fn bootstrap_reports_the_running_build_for_auto_channel_settings() {
+        assert_eq!(bootstrap_capabilities(None)["launcherPrerelease"], crate::updates::current_is_prerelease());
     }
 
     #[test]

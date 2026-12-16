@@ -731,6 +731,9 @@
     "openAccountsForSkins": "Open the Players page to drop a .png skin.",
     "unsupported": "Only .jar mods, .mrpack/.zip modpacks or packs, and .png skins can be dropped here."
   },
+  "updates": {
+    "autoBetaHint": "This is a test version, so test-version updates are on by default"
+  },
   "external": {
     "openFailed": "The system could not open this link. Copy the address to open it in your browser.",
     "address": "Link address",

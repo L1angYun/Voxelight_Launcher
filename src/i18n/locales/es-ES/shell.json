@@ -734,6 +734,9 @@
     "openAccountsForSkins": "Abre la página Jugadores para soltar una skin .png.",
     "unsupported": "Aquí solo se pueden soltar mods .jar, modpacks o paquetes .mrpack/.zip y skins .png."
   },
+  "updates": {
+    "autoBetaHint": "En esta versión de prueba, el canal Beta está activo por defecto"
+  },
   "external": {
     "openFailed": "El sistema no pudo abrir este enlace. Copia la dirección para abrirla en tu navegador.",
     "address": "Dirección del enlace",

@@ -727,6 +727,9 @@
     "openAccountsForSkins": "请切换到“角色”页面，再拖放 .png 皮肤文件。",
     "unsupported": "此处仅支持拖放 .jar 模组、.mrpack / .zip 整合包或资源包，以及 .png 皮肤。"
   },
+  "updates": {
+    "autoBetaHint": "当前是测试版，默认接收测试版更新"
+  },
   "external": {
     "openFailed": "系统无法打开此链接。可以复制地址后在浏览器中打开。",
     "address": "链接地址",

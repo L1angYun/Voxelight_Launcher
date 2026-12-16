@@ -822,6 +822,7 @@ fn a_check_records_the_highest_version_seen_and_flags_a_frozen_source() {
     .unwrap();
     let mut data = crate::models::Persisted::default();
     data.config.update_source = "github".into();
+    data.config.update_channel = "stable".into();
     let state = LauncherState::test_fixture(dir.path().join("profile"), data, crate::storage::test_client());
     let service = UpdateService::default();
     let newer = Fake::with(vec![(API_LATEST, ok(release_json("v99.0.0", SHA, 5)))]);
@@ -853,7 +854,7 @@ fn the_general_save_and_preset_import_keep_the_update_preferences() {
         let saved = crate::commands::save_config_inner(&state, config.clone()).unwrap();
         assert_eq!(
             (saved.update_source.as_str(), saved.update_channel.as_str(), saved.check_for_updates),
-            ("auto", "stable", true),
+            ("auto", "auto", true),
             "{source}"
         );
     }
@@ -868,16 +869,32 @@ fn update_settings_default_to_auto_and_a_startup_check() {
     let config = crate::models::Config::default();
     assert!(config.check_for_updates);
     assert_eq!(config.update_source, "auto");
-    assert_eq!(config.update_channel, "stable");
+    assert_eq!(config.update_channel, "auto");
     let old: crate::models::Config = serde_json::from_str("{}").unwrap();
     assert!(
-        old.check_for_updates && old.update_source == "auto" && old.update_channel == "stable",
+        old.check_for_updates && old.update_source == "auto" && old.update_channel == "auto",
         "older state files get the defaults"
     );
     assert!(Preference::parse("auto").is_some() && Preference::parse("github").is_some() && Preference::parse("gitee").is_some());
     assert!(Preference::parse("mirror").is_none());
-    assert!(Channel::parse("stable").is_some() && Channel::parse("beta").is_some());
-    assert!(Channel::parse("nightly").is_none());
+    assert!(Channel::effective("stable").is_some() && Channel::effective("beta").is_some());
+    assert!(Channel::effective("nightly").is_none());
+}
+
+#[test]
+fn auto_channel_follows_the_running_version_and_explicit_channels_override_it() {
+    for (version, expected) in [
+        ("0.7.0", Channel::Stable),
+        ("0.7.0-alpha.1", Channel::Beta),
+        ("0.7.0-beta.2", Channel::Beta),
+        ("0.7.0-rc.4", Channel::Beta),
+    ] {
+        let running = parse_semver(version).unwrap();
+        assert_eq!(Channel::for_version("auto", running), Some(expected), "{version}");
+        assert_eq!(Channel::for_version("stable", running), Some(Channel::Stable));
+        assert_eq!(Channel::for_version("beta", running), Some(Channel::Beta));
+        assert_eq!(Channel::for_version("nightly", running), None);
+    }
 }
 
 // ---- C4b: the verified download ----
@@ -1270,6 +1287,7 @@ fn the_download_uses_only_the_offered_package_and_reuses_a_staged_one() {
     .unwrap();
     let mut data = crate::models::Persisted::default();
     data.config.update_source = "github".into();
+    data.config.update_channel = "stable".into();
     let state = LauncherState::test_fixture(dir.path().join("profile"), data, crate::storage::test_client());
     let service = UpdateService::default();
     let root = Root::new();
@@ -1329,6 +1347,7 @@ fn preference_fixture(source: &str) -> (crate::instances::StagingDirectory, Laun
     .unwrap();
     let mut data = crate::models::Persisted::default();
     data.config.update_source = source.into();
+    data.config.update_channel = "stable".into();
     data.config.game_directory = dir.path().join("game").to_string_lossy().into_owned();
     let state = LauncherState::test_fixture(dir.path().join("profile"), data, crate::storage::test_client());
     (dir, state)
@@ -1338,6 +1357,45 @@ fn newer_release() -> serde_json::Value {
     let mut json = release_json("v99.0.0", &sha_of(BYTES), BYTES.len() as u64);
     json["assets"][0]["name"] = json!(installer_name((99, 0, 0)));
     json
+}
+
+#[test]
+fn auto_channel_keeps_the_check_and_staged_download_until_the_effective_channel_changes() {
+    let (dir, state) = preference_fixture("github");
+    let root = Root::new();
+    let service = UpdateService::default();
+    let servers = crate::server_manager::ServerRegistry::default();
+    let (equivalent, opposite, api, tag) = if current_is_prerelease() {
+        ("beta", "stable", API_RELEASES, "v99.0.0-rc.5")
+    } else {
+        ("stable", "beta", API_LATEST, "v99.0.0")
+    };
+    let release = release_json(tag, &sha_of(BYTES), BYTES.len() as u64);
+    let reply = if current_is_prerelease() { json!([release]) } else { release };
+    set_preferences_with(&state, &service, true, "github", Some("auto")).unwrap();
+    let view = run(check_with(&state, &service, &Fake::with(vec![(api, ok(reply))]), chrono::Utc::now())).unwrap();
+    assert_eq!(view.latest_version, &tag[1..]);
+    let url = super::sources::file_url(Source::GitHub, tag, &installer_name_for(parse_semver(tag).unwrap()));
+    let staged = run(download_with(&state, &service, &Fake::with(vec![(&url, body(BYTES))]), root.path(), &|_, _| {})).unwrap();
+    for choice in [equivalent, "auto"] {
+        let saved = set_preferences_with(&state, &service, true, "github", Some(choice)).unwrap();
+        assert_eq!(saved.update_channel, choice);
+        let status = state_with(&state, &service, &servers).unwrap();
+        assert_eq!(status.check.as_ref(), Some(&view));
+        assert_eq!(status.staged.as_ref(), Some(&staged));
+    }
+    let executable = dir.path().join("launcher.exe");
+    std::fs::write(&executable, b"launcher").unwrap();
+    {
+        let mut slot = service.staged.try_lock().unwrap();
+        let (taken, copy) = prepare_hand_off(&state, &mut slot, &executable).unwrap();
+        std::fs::remove_file(copy).unwrap();
+        *slot = Some(taken);
+    }
+    set_preferences_with(&state, &service, true, "github", Some(opposite)).unwrap();
+    let status = state_with(&state, &service, &servers).unwrap();
+    assert_eq!((status.check, status.staged), (None, None));
+    assert!(root.leftovers().is_empty());
 }
 
 #[test]

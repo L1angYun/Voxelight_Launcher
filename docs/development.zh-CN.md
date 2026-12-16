@@ -101,7 +101,7 @@ npm run tauri -- build --no-bundle --no-sign --debug -- --locked
 Voxelight Launcher 遵循 [语义化版本 2.0.0（SemVer）](https://semver.org/lang/zh-CN/)：
 
 - **正式版（`MAJOR.MINOR.PATCH`）**：例如 `0.7.0`、`1.0.0`，对应 Git 标签 `v0.7.0`，在 GitHub / Gitee 以正式发布（`prerelease: false`）推送，启动器内置自动更新器在稳定版和测试版通道下均会自动检测并提供升级。
-- **预发布版（`MAJOR.MINOR.PATCH-(alpha|beta|rc).N`）**：例如 `0.7.0-beta.1`、`0.7.0-rc.1`，对应 Git 标签 `v0.7.0-beta.1`，在 GitHub / Gitee 显式勾选为 Pre-release（`prerelease: true`）。默认 **稳定版** 通道用户不会被自动推送预发布版；在 **设置 → 关于** 中主动切换到 **测试版（Beta）** 通道的用户可自动检测并更新到更新的预发布版，且运行预发布版的用户在对应正式版（如 `0.7.0`）发布后也会自动升级到正式版。
+- **预发布版（`MAJOR.MINOR.PATCH-(alpha|beta|rc).N`）** 如 `0.7.0-beta.1`、`0.7.0-rc.1`，对应的 Git 标签以 `v` 开头。在 GitHub 和 Gitee 发布时勾选 Pre-release（`prerelease: true`）。`updateChannel` 默认为 `auto`，运行预发布版时使用 **测试版（Beta）** 通道，可检测到后续预发布版和正式版。运行正式版时使用 **稳定版** 通道。在 **设置 → 关于** 中手动选择的通道会一直保留，直到再次更改或重置。
 - **多文件版本号同步**：仓库中的 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json` 与 `licenses/dependency-inventory.json` 必须保持完全一致。日常通过 `npm run version:check`（已纳入 `npm run check`）自动校验，切版本时使用 `npm run version:set -- <版本号>` 原子同步六处文件。
 - **变更记录**：开发期间把用户可见变更维护在 `CHANGELOG.md` 的 `[Unreleased]` 小节，切标签发布时整理为对应版本号与日期。
 
@@ -116,7 +116,7 @@ Voxelight Launcher 遵循 [语义化版本 2.0.0（SemVer）](https://semver.org
 
 Release 构建（`scripts\build.ps1`、`npm run desktop:build`）通过 Cargo 的 `--config build.rustflags` 把二进制文件里本机的文件夹（用户目录、仓库目录、Cargo 输出目录、Cargo 注册表、Rust 工具链）换成中性的名称，这个参数会追加到本地 Cargo 配置的 rustflags 后面。之后 `scripts\build.ps1` 发现启动器或 Setup 里仍有这些文件夹就会失败，`prepare-release-assets.mjs` 也会拒绝这样的安装程序；`node scripts/check-binary-paths.mjs [--root <文件夹>] <文件>...` 可以检查任意文件。本地配置里的 `target.<triple>.rustflags` 优先于 `build.rustflags`，所以本地参数请写在 `build.rustflags` 里。`env!` 编译进去的值不会被替换，所以 release 构建里的代码不能读取 `CARGO_MANIFEST_DIR` 或 `OUT_DIR`（测试和只在 debug 构建里的代码可以）；`tests/unit/build-folder-source.test.mjs` 会检查这一点。
 
-`release-metadata.mjs` 和 `prepare-release-assets.mjs` 从不上传、签名或运行任何东西。内置自动更新器默认只推送正式版本，用户在 **设置 → 关于** 中选择 **测试版（Beta）** 更新通道后会额外检测预发布版本；安装程序必须保持固定名称，且小于 512 MiB。
+`release-metadata.mjs` 和 `prepare-release-assets.mjs` 从不上传、签名或运行任何东西。安装程序必须保持固定名称，且小于 512 MiB。
 
 ## 冒烟测试
 

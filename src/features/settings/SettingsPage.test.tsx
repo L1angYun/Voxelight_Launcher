@@ -1403,6 +1403,22 @@ describe("credentials and section guards", () => {
 });
 
 describe("section actions", () => {
+  it.each(["stable", "beta"] as const)("resets About from %s to auto and clears only an incompatible result", async (previous) => {
+    mockLauncher.config.updateChannel = previous;
+    mockLauncher.data.capabilities.launcherPrerelease = true;
+    vi.mocked(mockLauncher.reload).mockRejectedValueOnce(new LauncherError("config.busy"));
+    await render();
+    await click("About");
+    await click("Reset section");
+    await act(async () => dialogButton("Reset section").click());
+    await settle();
+    expect.soft(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", {
+      checkForUpdates: defaults.checkForUpdates, updateSource: defaults.updateSource, updateChannel: "auto",
+    });
+    expect.soft(mockLauncher.config.updateChannel).toBe("auto");
+    expect(updates.current.sourceChanged).toHaveBeenCalledTimes(previous === "stable" ? 1 : 0);
+  });
+
   it("resets daylight and the custom background without changing the Players default", async () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", {

@@ -1030,6 +1030,25 @@ mod tests {
     }
 
     #[test]
+    fn launcher_config_reports_the_stored_and_effective_update_channel() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (_root, ctx) = fixture_context();
+            let auto = if crate::updates::current_is_prerelease() { "beta" } else { "stable" };
+            for (stored, effective) in [("auto", auto), ("stable", "stable"), ("beta", "beta")] {
+                ctx.state.update(|data| {
+                    data.config.update_channel = stored.into();
+                    Ok(())
+                }).unwrap();
+                let cfg = tools::execute_tool(
+                    &ctx, "get_launcher_config", &json!({}), tools::PermissionTier::ReadOnly, false,
+                ).await.unwrap();
+                assert_eq!(cfg["updateChannel"], stored);
+                assert_eq!(cfg["effectiveUpdateChannel"], effective);
+            }
+        });
+    }
+
+    #[test]
     fn u7_lumen_expanded_tools_and_factory_reset_preserve_game_files() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
