@@ -59,7 +59,9 @@ const toast = () => document.querySelector<HTMLElement>(".vx-toast[data-present=
 beforeAll(async () => {
   i18n = createLauncherI18n("zh-CN", "zh-CN");
   await i18n.initPromise;
-});
+  // The first import of App pulls in the whole page tree; pay for it here, not in the first test.
+  await import("./App");
+}, 30_000);
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
