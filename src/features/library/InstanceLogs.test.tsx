@@ -182,6 +182,35 @@ describe("instance logs workspace", () => {
     expect(commandMock).toHaveBeenCalledWith("open_folder", { kind: "gameLogs", versionId: "1.21.1", instanceId: "fixture" });
   });
 
+  it("shows the launcher's patched LWJGL line when the game never opened its log file", async () => {
+    const disclosure = "Using Voxelight patched lwjgl.dll (LWJGL 3.3.3, SHA-256 c6e89cb7). Source: https://github.com/L1angYun/Voxelight_Launcher/tree/main/third-party/lwjgl";
+    commandMock.mockImplementation(async (name) => name === "read_game_log"
+      ? { path: null, lines: [{ time: null, thread: null, level: "info", message: disclosure }], truncated: false }
+      : null);
+    await render();
+    expect(skipLine(container)).toEqual([expect.stringContaining(disclosure)]);
+    expect(container.querySelector(".vx-panel h2")).toBeNull();
+  });
+
+  it("names the patched lwjgl.dll and its SHA-256 where the diagnosis lists what the start used", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "diagnose_instance"
+      ? { kind: "unknown", excerpt: "Using Voxelight patched lwjgl.dll", patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7".padEnd(64, "1") } }
+      : normal(name, args));
+    await render();
+    await analyze();
+    const disclosure = openDialog()!.querySelector<HTMLElement>(".vx-logs__lwjgl")!;
+    expect(disclosure.textContent).toContain("This start used Voxelight's patched lwjgl.dll (LWJGL 3.3.3).");
+    expect(disclosure.textContent).toContain(`SHA-256 ${"c6e89cb7".padEnd(64, "1")}`);
+    expect(disclosure.querySelector("button.vx-learn-more")?.textContent).toBe("Learn more");
+  });
+
+  it("adds nothing to a diagnosis of a start without the patched file", async () => {
+    await render();
+    await analyze();
+    expect(openDialog()!.querySelector(".vx-logs__lwjgl")).toBeNull();
+  });
+
   it("shows one empty panel and no search over nothing", async () => {
     commandMock.mockImplementation(async () => ({ path: null, lines: [], truncated: false }));
     await render();

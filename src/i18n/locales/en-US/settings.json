@@ -672,6 +672,8 @@
     "license": "LWJGL is under the BSD 3-Clause license. The 3.2.x builds include dyncall, and the 3.3.x builds include libffi.",
     "offTitle": "Turning it off",
     "off": "Turn off “{{setting}}” in Settings → Java; this applies to every instance. The game then uses its own original lwjgl.dll, and if this crash at start happens again, the launcher still restarts the game once by itself.",
-    "failures": "If an instance fails to load the file, Voxelight remembers it, and that instance uses the original file from then on. Turning this setting off and on again clears these records."
+    "failures": "If an instance fails to load the file, Voxelight remembers it, and that instance uses the original file from then on. Turning this setting off and on again clears these records.",
+    "diagnosis": "This start used Voxelight's patched lwjgl.dll (LWJGL {{version}}).",
+    "sha256": "SHA-256 {{sha256}}"
   }
 }

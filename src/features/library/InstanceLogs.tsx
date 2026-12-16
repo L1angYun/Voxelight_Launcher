@@ -17,6 +17,7 @@ import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
 import { Segmented } from "../../components/ui/Segmented";
 import { ICON } from "../../design/icons";
+import { PatchedLwjglLearnMore } from "../lwjgl/PatchedLwjgl";
 import { errorText } from "./utils";
 import type { Diagnosis, GameLog, GameLogLine } from "./types";
 import "./game-log.css";
@@ -238,7 +239,8 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
         </Notice>
       ) : null}
 
-      {gameLog?.path && gameLog.lines.length ? (
+      {/* Lines without a file: the launcher's own header before Minecraft opened its log. */}
+      {gameLog?.lines.length ? (
         <div className="vx-game-log__viewport">
           <div ref={linesRef} className="vx-game-log__lines" role="log" tabIndex={0} data-focus-mode="inset" aria-label={t("library:gameLog")} onScroll={scheduleScrollSync}>
             <GameLogRows lines={visibleLines} />
@@ -286,6 +288,12 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
               <li>{t(`library:diagnosis.${kind}.firstSuggestion`)}</li>
               {kind !== "empty" ? <li>{t(`library:diagnosis.${kind}.secondSuggestion`)}</li> : null}
             </ul>
+            {diagnosis.patchedLwjgl ? (
+              <div className="vx-logs__lwjgl">
+                <p>{t("settings:patchedLwjgl.diagnosis", { version: diagnosis.patchedLwjgl.version })} <PatchedLwjglLearnMore /></p>
+                <p className="vx-logs__lwjgl-hash">{t("settings:patchedLwjgl.sha256", { sha256: diagnosis.patchedLwjgl.sha256 })}</p>
+              </div>
+            ) : null}
             {diagnosis.excerpt ? (
               <details>
                 <summary>{t("library:logExcerpt")}</summary>

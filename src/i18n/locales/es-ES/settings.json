@@ -672,6 +672,8 @@
     "license": "LWJGL usa la licencia BSD 3-Clause. Las compilaciones 3.2.x incluyen dyncall y las 3.3.x incluyen libffi.",
     "offTitle": "Si lo desactivas",
     "off": "Desactiva «{{setting}}» en Ajustes → Java; se aplica a todas las instancias. El juego usará entonces su lwjgl.dll original y, si este cierre al iniciar vuelve a ocurrir, el iniciador seguirá reiniciando el juego una vez por su cuenta.",
-    "failures": "Si una instancia no logra cargar el archivo, Voxelight lo recuerda y esa instancia usa el archivo original a partir de entonces. Desactivar y volver a activar este ajuste borra esos registros."
+    "failures": "Si una instancia no logra cargar el archivo, Voxelight lo recuerda y esa instancia usa el archivo original a partir de entonces. Desactivar y volver a activar este ajuste borra esos registros.",
+    "diagnosis": "Este inicio usó el lwjgl.dll corregido de Voxelight (LWJGL {{version}}).",
+    "sha256": "SHA-256 {{sha256}}"
   }
 }
