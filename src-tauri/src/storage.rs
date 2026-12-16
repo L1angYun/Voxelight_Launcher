@@ -657,6 +657,7 @@ impl LauncherState {
             needs_write |= data.config.normalize_game_folders();
         }
         needs_write |= data.config.normalize_game_folders();
+        needs_write |= crate::instances::recover_loader_switches(&mut data);
         needs_write |= adopt_migrated_managed_folders(&mut data, &migrated_managed);
         // A hand-edited or copied profile can carry user:password@ in the proxy
         // host. Drop that before any config snapshot reaches the webview.
@@ -678,6 +679,7 @@ impl LauncherState {
         let control = crate::downloads::DownloadControl::load(
             data_dir.clone(),
             data.config.download_limit_kib,
+            &data,
         )
         .map_err(unavailable)?;
         control.set_concurrency(data.config.download_concurrency);

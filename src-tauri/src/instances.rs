@@ -776,7 +776,39 @@ pub(crate) fn require_directory_available(state: &LauncherState, directory: &Pat
     if pending_conversions(state)?.iter().any(|journal| journal.reserves_directory(directory)) {
         return Err(crate::errors::CONVERSION_PENDING.into());
     }
+    if restore_reserves_directory(state, directory)? {
+        return Err(crate::errors::RESTORE_PENDING.into());
+    }
     Ok(())
+}
+
+/// An unfinished restore or pack update can have parked its live directory.
+/// Another instance published at that path would make its recovery refuse.
+/// An intent nobody can read reserves its registered instance's directory.
+fn restore_reserves_directory(state: &LauncherState, directory: &Path) -> Result<bool, String> {
+    let root = checked_absolute(&state.data_dir.join("instance-backups"))?;
+    if !directory_present(&root)? {
+        return Ok(false);
+    }
+    let data = state.snapshot()?;
+    for entry in fs::read_dir(&root).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry.file_type().map_err(|error| error.to_string())?.is_dir() {
+            continue;
+        }
+        let folders = match read_intent(&entry.path()) {
+            Ok(None) => continue,
+            Ok(Some(intent)) => vec![intent.before.game_directory, intent.after.game_directory],
+            Err(_) => data.instances.iter()
+                .filter(|item| entry.file_name().to_str() == Some(item.id.as_str()))
+                .map(|item| item.game_directory.clone())
+                .collect(),
+        };
+        if folders.iter().any(|folder| conversion_folder_matches(folder, directory)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Move every entry that is not launcher runtime scratch into the new version
@@ -914,8 +946,21 @@ fn conversion_folder_matches(folder: &str, root: &Path) -> bool {
     ) else {
         return false;
     };
-    normalized_folder_identity(&configured.to_string_lossy())
-        == normalized_folder_identity(&root.to_string_lossy())
+    // Canonicalization preserves the spelling of a missing tail. Use the
+    // filesystem's ordinal case comparison for parked Windows destinations.
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
+        let left: Vec<_> = configured.as_os_str().encode_wide().collect();
+        let right: Vec<_> = root.as_os_str().encode_wide().collect();
+        unsafe { CompareStringOrdinal(&left, &right, true) == CSTR_EQUAL }
+    }
+    #[cfg(not(windows))]
+    {
+        normalized_folder_identity(&configured.to_string_lossy())
+            == normalized_folder_identity(&root.to_string_lossy())
+    }
 }
 
 /// The folder spelling a converted record carries. The journal's own spelling
@@ -1318,6 +1363,7 @@ fn convert_managed_instance_using(
     let mut stage = crate::modpacks::pack_staging_directory(&root)?;
     write_profile(stage.path(), &name, &bytes)?;
     let profile_path = conversion_profile_path(&journal, &target)?;
+    require_version_available(state, &root, &name)?;
     write_conversion_journal(state, &journal)?;
     let mut moving = journal.clone();
     moving.phase = "moving".into();
@@ -1700,7 +1746,13 @@ fn complete_version_listing<T>(entries: impl Iterator<Item = std::io::Result<T>>
 pub(crate) fn sync_version_instances_reporting(
     state: &LauncherState,
 ) -> Result<InstanceScanReport, String> {
-    sync_version_instances_using(state, || ())
+    // Startup may have missed a disconnected drive or a busy operation.
+    if let Ok(_operation) = state.operation.try_lock() {
+        crate::resources::recover_interrupted_deletions(state);
+    }
+    let report = sync_version_instances_using(state, || ())?;
+    state.control.refresh_deferred_packs(&state.snapshot()?);
+    Ok(report)
 }
 
 pub(crate) fn sync_version_instances_using(
@@ -1883,6 +1935,19 @@ fn scan_folders_once(
                     if loader == record.loader && !loader_version.is_empty() {
                         record.loader_version = loader_version;
                         changed = true;
+                    }
+                } else if !vanilla && record.isolated {
+                    // An installer can replace an inherited parent before the
+                    // switch ever reaches the child's profile commit.
+                    if let Some(loader) = effective_loader(record).filter(|loader| {
+                        !loader.embedded && !loader.build.is_empty()
+                            && (record.loader != loader.kind || record.loader_version != loader.build)
+                    }) {
+                        if require_no_pending_restore_for(state, record).is_ok() {
+                            record.loader = loader.kind;
+                            record.loader_version = loader.build;
+                            changed = true;
+                        }
                     }
                 }
                 if record.issue != version.reason_code {
@@ -2537,38 +2602,125 @@ pub async fn update_instance(
     }
     // The icon picker grants a single save. Validate the other fields first.
     if let Some(icon) = icon_path.filter(|path| Some(path.as_str()) != current.icon_path.as_deref()) {
-        let value = if icon.trim().is_empty() {
-            Value::Null
+        if icon.trim().is_empty() {
+            changes.push(("iconPath".into(), Value::Null));
         } else {
             let source = grants.consume(PathUse::InstanceIcon, &icon, &window)?;
-            let extension = source
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if !["png", "jpg", "jpeg", "webp", "ico"].contains(&extension.as_str())
-                || !source.is_file()
-                || fs::metadata(&source).map_err(|e| e.to_string())?.len() > 2 * 1024 * 1024
-            {
-                return Err("图标须为不超过 2 MiB 的 PNG、JPEG、WebP 或 ICO 文件".into());
-            }
-            let root = checked_absolute(&state.data_dir.join("instance-icons"))?;
-            fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-            let target = safe_join(&root, &format!("{}.{}", uuid::Uuid::new_v4(), extension))?;
-            fs::copy(source, &target).map_err(|e| format!("保存实例图标失败：{e}"))?;
-            json!(target.to_string_lossy())
-        };
-        changes.push(("iconPath".into(), value));
+            return save_instance_changes(&state, &current, changes, Some(source));
+        }
     }
-    state.update(|data| {
-        let value = data
-            .instances
-            .iter_mut()
-            .find(|i| i.id == instance_id)
-            .ok_or("实例不存在")?;
+    save_instance_changes(&state, &current, changes, None)
+}
+
+const ICON_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "ico"];
+
+#[derive(Default)]
+struct PendingIcon(Option<PathBuf>);
+
+impl Drop for PendingIcon {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            if let Err(error) = retry_transient_io(|| fs::remove_file(path)) {
+                eprintln!("[voxelight/instances] could not remove {}: {error}", path.display());
+            }
+        }
+    }
+}
+
+fn custom_icon_path(state: &LauncherState, icon: &str) -> Option<PathBuf> {
+    let path = Path::new(icon);
+    if path.parent()? != state.data_dir.join("instance-icons")
+        || !ICON_EXTENSIONS.contains(&path.extension()?.to_str()?)
+        || stage_token(path.file_stem()?.to_str()?, "")?.get_version_num() != 4
+        || !fs::symlink_metadata(path).ok()?.is_file()
+    {
+        return None;
+    }
+    checked_absolute(path).ok()
+}
+
+// A local backup records the path to a custom icon, not its bytes. A
+// previous instance may also have shared that icon with another instance.
+pub(crate) fn icon_is_referenced(state: &LauncherState, icon: &str) -> Result<bool, String> {
+    let uses_icon = |item: &Instance| item.icon_path.as_deref()
+        .is_some_and(|other| crate::models::same_game_folder_path(icon, other));
+    if state.snapshot()?.instances.iter().any(uses_icon) {
+        return Ok(true);
+    }
+    let root = state.data_dir.join("instance-backups");
+    if !directory_present(&root)? {
+        return Ok(false);
+    }
+    for folder in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let folder = folder.map_err(|e| e.to_string())?;
+        if !folder.file_type().map_err(|e| e.to_string())?.is_dir() {
+            continue;
+        }
+        let folder = checked_absolute(&folder.path())?;
+        for entry in fs::read_dir(folder).map_err(|e| e.to_string())? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("zip")
+                && path.file_stem().and_then(|s| s.to_str()).is_some_and(|id| Uuid::parse_str(id).is_ok())
+                && uses_icon(&read_backup(&path)?.instance)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn release_unused_icon(state: &LauncherState, icon: Option<&str>) {
+    let Some(icon) = icon else { return };
+    if let Some(path) = custom_icon_path(state, icon) {
+        // If even one backup cannot be checked, keep the image.
+        if matches!(icon_is_referenced(state, icon), Ok(false)) {
+            drop(PendingIcon(Some(path)));
+        }
+    }
+}
+
+fn save_instance_changes(
+    state: &LauncherState,
+    current: &Instance,
+    mut changes: Vec<(String, Value)>,
+    source: Option<PathBuf>,
+) -> AppResult<Instance> {
+    let mut pending = PendingIcon::default();
+    if let Some(source) = source {
+        let extension = source
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !ICON_EXTENSIONS.contains(&extension.as_str())
+            || !source.is_file()
+            || fs::metadata(&source).map_err(|e| e.to_string())?.len() > 2 * 1024 * 1024
+        {
+            return Err("图标须为不超过 2 MiB 的 PNG、JPEG、WebP 或 ICO 文件".into());
+        }
+        let root = checked_absolute(&state.data_dir.join("instance-icons"))?;
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let target = safe_join(&root, &format!("{}.{}", uuid::Uuid::new_v4(), extension))?;
+        let copy_error = |e: std::io::Error| format!("保存实例图标失败：{e}");
+        let mut input = fs::File::open(source).map_err(copy_error)?;
+        let mut output = fs::File::create_new(&target).map_err(copy_error)?;
+        pending.0 = Some(target.clone());
+        std::io::copy(&mut input, &mut output).map_err(copy_error)?;
+        changes.push(("iconPath".into(), json!(target.to_string_lossy())));
+    }
+    let (saved, previous) = state.update(|data| {
+        let value = data.instances.iter_mut().find(|i| i.id == current.id).ok_or("实例不存在")?;
+        let previous = value.icon_path.clone();
         replace_metadata(value, &changes)?;
-        Ok(value.clone())
-    }).map_err(crate::errors::expected)
+        let saved = value.clone();
+        Ok((saved, previous))
+    }).map_err(crate::errors::expected)?;
+    pending.0 = None;
+    if saved.icon_path != previous {
+        release_unused_icon(state, previous.as_deref());
+    }
+    Ok(saved)
 }
 
 fn normalize_target_loader(loader: &str) -> Result<String, String> {
@@ -2601,6 +2753,63 @@ pub(crate) fn resolve_instance_game_version(
     Err(BASE_VERSION_UNKNOWN.into())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LoaderSwitchIntent {
+    profile: String,
+    original: String,
+    replacement: String,
+    loader: String,
+    loader_version: String,
+    derived_from: Option<String>,
+}
+
+fn set_loader_parent(data: &mut Persisted, index: usize, derived_from: Option<String>) {
+    let value = &mut data.instances[index];
+    if value.derived_from != derived_from {
+        let released = std::mem::replace(&mut value.derived_from, derived_from);
+        let game_folder = value.game_folder.clone();
+        if let Some(parent) = released {
+            release_loader_parent(data, &parent, &game_folder);
+        }
+    }
+}
+
+/// Run under the profile lock before the first scan. Never grant ownership
+/// to an external edit, or infer a switch from just the folder name.
+pub(crate) fn recover_loader_switches(data: &mut Persisted) -> bool {
+    let mut changed = false;
+    for (id, intent) in std::mem::take(&mut data.pending_loader_switches) {
+        let Some(index) = data.instances.iter().position(|item| item.id == id && item.is_version_folder()) else {
+            changed = true;
+            continue;
+        };
+        let item = &data.instances[index];
+        let folder = &item.version_id;
+        let live = crate::processes::configured_game_root(Path::new(&item.game_folder))
+            .and_then(|root| safe_join(&root, &format!("versions/{folder}/{folder}.json")))
+            .ok()
+            .filter(|path| owned_profile_key(path) == intent.profile)
+            .and_then(|path| crate::minecraft::read_local_profile(&path, folder).ok());
+        let Some(bytes) = live else {
+            // An offline game folder can be checked on a later start.
+            data.pending_loader_switches.insert(id, intent);
+            continue;
+        };
+        changed = true;
+        let hash = sha256_bytes(&bytes);
+        if hash == intent.replacement {
+            data.owned_profiles.insert(intent.profile, hash);
+            data.instances[index].loader = intent.loader;
+            data.instances[index].loader_version = intent.loader_version;
+            set_loader_parent(data, index, intent.derived_from);
+        } else if hash != intent.original {
+            eprintln!("[voxelight/instances] profile changed during loader switch for {id}");
+        }
+    }
+    changed
+}
+
 /// The loader metadata write. Only record_loader_change calls it, after the
 /// loader is installed and its pre-switch backup (if any) is on disk. Return
 /// whether the installed version or the child's own profile changed.
@@ -2611,6 +2820,21 @@ fn apply_instance_loader_update(
     new_loader: &str,
     new_loader_version: &str,
     parents: &crate::commands::LoaderParents,
+) -> Result<(Instance, bool), String> {
+    apply_instance_loader_update_using(
+        state, instance_id, new_version_id, new_loader, new_loader_version, parents,
+        || {},
+    )
+}
+
+fn apply_instance_loader_update_using(
+    state: &LauncherState,
+    instance_id: &str,
+    new_version_id: &str,
+    new_loader: &str,
+    new_loader_version: &str,
+    parents: &crate::commands::LoaderParents,
+    before_commit: impl FnOnce(),
 ) -> Result<(Instance, bool), String> {
     validate_id(new_version_id)?;
     let normalized_loader = normalize_target_loader(new_loader)?;
@@ -2657,44 +2881,62 @@ fn apply_instance_loader_update(
             json!(if normalized_loader == "vanilla" { "" } else { new_loader_version }),
         ),
     ];
-    let commit = |profile: Option<(&Path, &[u8])>| state.update(|data| {
-        if let Some((path, bytes)) = profile {
-            data.owned_profiles.insert(owned_profile_key(path), sha256_bytes(bytes));
-        }
-        let index = data
-            .instances
-            .iter()
-            .position(|i| i.id == instance_id)
-            .ok_or("实例不存在")?;
-        replace_metadata(&mut data.instances[index], &changes)?;
-        let value = &mut data.instances[index];
-        if value.derived_from != derived_from {
-            let released = std::mem::replace(&mut value.derived_from, derived_from.clone());
-            let game_folder = value.game_folder.clone();
-            if let Some(parent) = released {
-                release_loader_parent(data, &parent, &game_folder);
-            }
-        }
-        let updated = data.instances[index].clone();
-        let changed = if current.is_version_folder() {
-            repaired.is_none()
-        } else {
-            installed_loader(&updated) != installed_loader(&current)
+    let prepare = |path: &Path, original: &[u8], replacement: &[u8]| {
+        let intent = LoaderSwitchIntent {
+            profile: owned_profile_key(path),
+            original: sha256_bytes(original),
+            replacement: sha256_bytes(replacement),
+            loader: normalized_loader.clone(),
+            loader_version: if normalized_loader == "vanilla" { String::new() } else { new_loader_version.into() },
+            derived_from: derived_from.clone(),
         };
-        Ok((updated, changed))
-    });
-    if let Some((root, profile)) = &refreshed {
+        state.update(|data| {
+            data.pending_loader_switches.insert(instance_id.into(), intent);
+            Ok(())
+        })
+    };
+    let commit = |profile: Option<(&Path, &[u8])>| {
+        before_commit();
+        state.update(|data| {
+            data.pending_loader_switches.remove(instance_id);
+            if let Some((path, bytes)) = profile {
+                data.owned_profiles.insert(owned_profile_key(path), sha256_bytes(bytes));
+            }
+            let index = data
+                .instances
+                .iter()
+                .position(|i| i.id == instance_id)
+                .ok_or("实例不存在")?;
+            replace_metadata(&mut data.instances[index], &changes)?;
+            set_loader_parent(data, index, derived_from.clone());
+            let updated = data.instances[index].clone();
+            let changed = if current.is_version_folder() {
+                repaired.is_none()
+            } else {
+                installed_loader(&updated) != installed_loader(&current)
+            };
+            Ok((updated, changed))
+        })
+    };
+    let result = if let Some((root, profile)) = &refreshed {
         crate::commands::replace_version_folder_profile(
-            root, &current.version_id, profile, |path, bytes| commit(Some((path, bytes))),
+            root, &current.version_id, profile, prepare, |path, bytes| commit(Some((path, bytes))),
         )
     } else if current.is_version_folder() && !keep_child {
         crate::commands::rewrite_version_folder_profile_with(
-            state, &current, new_version_id, &normalized_loader,
+            state, &current, new_version_id, &normalized_loader, prepare,
             |path, bytes| commit(Some((path, bytes))),
         )
     } else {
-        commit(None)
+        return commit(None);
+    };
+    if result.as_ref().is_err_and(|error| !error.starts_with(crate::errors::LOADER_ROLLBACK_FAILED_PREFIX)) {
+        let _ = state.update(|data| {
+            data.pending_loader_switches.remove(instance_id);
+            Ok(())
+        });
     }
+    result
 }
 
 /// The loader folder a named instance hid becomes a normal version again once
@@ -3533,7 +3775,7 @@ fn prune_loader_switch_backups(
         if id == keep {
             kept = true;
         } else {
-            switches.push((manifest.created_at, id.to_owned(), path.clone()));
+            switches.push((manifest.created_at, id.to_owned(), path.clone(), manifest.instance.icon_path));
         }
     }
     if !kept {
@@ -3541,11 +3783,12 @@ fn prune_loader_switch_backups(
     }
     switches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut removed = 0;
-    for (_, _, path) in switches
+    for (_, _, path, icon) in switches
         .into_iter()
         .skip(LOADER_SWITCH_BACKUPS_KEPT.saturating_sub(1))
     {
         retry_transient_io(|| fs::remove_file(&path)).map_err(|e| e.to_string())?;
+        release_unused_icon(state, icon.as_deref());
         removed += 1;
     }
     Ok(removed)
@@ -3556,7 +3799,10 @@ fn discard_backup(state: &LauncherState, backup: &InstanceBackup) -> Result<(), 
     Uuid::parse_str(&backup.id).map_err(|_| "备份标识无效")?;
     let path = safe_join(&backup_folder(state, &backup.instance_id)?, &format!("{}.zip", backup.id))?;
     checked_absolute(&path)?;
-    retry_transient_io(|| fs::remove_file(&path)).map_err(|e| e.to_string())
+    let icon = read_backup(&path).ok().and_then(|archive| archive.instance.icon_path);
+    retry_transient_io(|| fs::remove_file(&path)).map_err(|e| e.to_string())?;
+    release_unused_icon(state, icon.as_deref());
+    Ok(())
 }
 
 #[tauri::command]
@@ -5116,6 +5362,44 @@ mod backup_recovery_tests {
         )
     }
 
+    #[test]
+    fn c39_failed_save_discards_the_new_icon_only() {
+        let holder = fixture_folder("c39-failed");
+        let record = Instance { id: "test".into(), ..Default::default() };
+        let state = fixture_state(holder.path(), &record);
+        let source = holder.path().join("image.png");
+        fs::write(&source, b"selected").unwrap();
+        let saved = save_instance_changes(&state, &record, vec![], Some(source.clone())).unwrap();
+        fs::write(state.data_dir.join("state.json"), b"{}").unwrap();
+        assert!(save_instance_changes(&state, &saved, vec![], Some(source.clone())).is_err());
+        assert_eq!(fs::read_dir(state.data_dir.join("instance-icons")).unwrap().count(), 1);
+        assert!(Path::new(saved.icon_path.as_ref().unwrap()).is_file() && source.is_file());
+    }
+
+    #[test]
+    fn c39_changes_reclaim_only_unreferenced_custom_icons() {
+        let holder = fixture_folder("c39-changes");
+        let source = holder.path().join("image.png");
+        fs::write(&source, b"selected").unwrap();
+        let record = Instance {
+            id: "test".into(), icon_path: Some(source.to_string_lossy().into_owned()), ..Default::default()
+        };
+        let state = fixture_state(holder.path(), &record);
+        let change = |item: &Instance| save_instance_changes(&state, item, vec![], Some(source.clone())).unwrap();
+        let clear = |item: &Instance| save_instance_changes(&state, item, vec![("iconPath".into(), Value::Null)], None).unwrap();
+        let first = change(&record);
+        let second = change(&first);
+        assert!(!Path::new(first.icon_path.as_ref().unwrap()).exists());
+        let copy = Instance { id: "copy".into(), hidden: true, ..second.clone() };
+        state.update(|data| { data.instances.push(copy.clone()); Ok(()) }).unwrap();
+        clear(&second);
+        let shared = Path::new(second.icon_path.as_ref().unwrap());
+        assert!(shared.is_file());
+        clear(&copy);
+        assert!(!shared.exists());
+        assert!(source.is_file());
+    }
+
     fn with_instance_scratch(
         verify: impl FnOnce(&LauncherState, &Instance, &Path) + Send + 'static,
     ) {
@@ -5677,6 +5961,44 @@ mod backup_recovery_tests {
     }
 
     #[test]
+    fn follow_c39_backup_keeps_its_custom_icon_through_replacement_and_restore() {
+        let root = fixture_folder("restore-custom-icon");
+        let live = root.path().join("game/instances/test");
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        let original = backup_manifest("test", &live, place(&live, b"data")).instance;
+        let state = fixture_state(root.path(), &original);
+        let image = root.path().join("source.png");
+        fs::write(&image, b"old icon").unwrap();
+        blocking(&runtime(), move || {
+            let first = save_instance_changes(&state, &original, vec![], Some(image.clone())).unwrap();
+            let backup = backup_inner(&state, &first).unwrap();
+            fs::write(&image, b"new icon").unwrap();
+            save_instance_changes(&state, &first, vec![], Some(image)).unwrap();
+            restore_inner(&state, &first.id, &backup.id).unwrap();
+            let restored = current(&state, &first.id);
+            assert_eq!(fs::read(restored.icon_path.unwrap()).unwrap(), b"old icon");
+        });
+    }
+
+    #[test]
+    fn follow_c39_only_the_last_backup_releases_an_unused_icon() {
+        let (holder, state, instance) = loader_switch_fixture("backup-icon");
+        let image = holder.path().join("source.png");
+        fs::write(&image, b"icon").unwrap();
+        blocking(&runtime(), move || {
+            let first = save_instance_changes(&state, &instance, vec![], Some(image)).unwrap();
+            let one = backup_inner(&state, &first).unwrap();
+            let two = loader_switch_backup(&state, &first, &|_| None).unwrap();
+            save_instance_changes(&state, &first, vec![("iconPath".into(), Value::Null)], None).unwrap();
+            let icon = Path::new(first.icon_path.as_ref().unwrap());
+            discard_backup(&state, &one).unwrap();
+            assert!(icon.is_file());
+            discard_backup(&state, &two).unwrap();
+            assert!(!icon.exists());
+        });
+    }
+
+    #[test]
     fn full_restore_has_previous_backup_and_original_directory() {
         let root = fixture_folder("verified-restore");
         let live = root.path().join("game").join("instances").join("test");
@@ -5901,6 +6223,56 @@ mod backup_recovery_tests {
         fs::write(folder.join(RESTORE_INTENT), b"unfinished").unwrap();
         assert!(require_no_pending_restore(&state, &registered.id).is_err());
         assert!(!restore_instance_inner(&state, &registered.id).unwrap().hidden);
+    }
+
+    #[test]
+    fn c07_a_parked_restore_keeps_its_version_folder_reserved() {
+        check_parked_name("Pack", "Pack");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn follow_c07_parked_unicode_alias_is_reserved() {
+        check_parked_name("Äther", "äther");
+    }
+
+    fn check_parked_name(name: &str, candidate: &str) {
+        let root = fixture_folder("c07-reserved");
+        let game = root.path().join("game");
+        let live = game.join("versions").join(name);
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        let token = Uuid::new_v4();
+        let paths = RestorePaths::new(&live, token).unwrap();
+        fs::create_dir_all(paths.previous.parent().unwrap()).unwrap();
+        // The restore stopped after parking versions/Pack: the live path is vacant.
+        let before = backup_manifest("test", &live, place(&paths.previous, b"parked files"));
+        let mut registered = before.instance.clone();
+        registered.kind = "version".into();
+        registered.version_id = name.into();
+        registered.game_folder = game.to_string_lossy().into_owned();
+        let state = fixture_state(root.path(), &registered);
+        let folder = backup_folder(&state, "test").unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        let intent = RestoreIntent {
+            token,
+            kind: RestoreKind::Backup,
+            before: registered.clone(),
+            after: registered.clone(),
+            original: Some(identify_archive(Uuid::new_v4(), &before).unwrap()),
+            selected: identify_archive(Uuid::new_v4(), &before).unwrap(),
+        };
+        write_intent(&folder, &intent).unwrap();
+        assert!(!live.exists());
+        assert_eq!(
+            require_version_available(&state, &game, candidate).unwrap_err(),
+            crate::errors::RESTORE_PENDING,
+            "a new instance must not take the parked instance's path"
+        );
+        require_version_available(&state, &game, "Other").unwrap();
+        // An intent nobody can read still reserves its registered instance.
+        fs::write(folder.join(RESTORE_INTENT), b"unfinished").unwrap();
+        assert!(require_version_available(&state, &game, candidate).is_err());
+        require_version_available(&state, &game, "Other").unwrap();
     }
 
     fn c10_change_stage(stage: &Path) -> Vec<FileRecord> {
@@ -7167,7 +7539,7 @@ mod backup_recovery_tests {
         // lock and before they write. A loader switch runs it in its plan.
         let pending = "require_no_pending_restore(";
         for (source, function, lock, guard, write) in [
-            (include_str!("instances.rs"), "pub async fn update_instance(", "let _operation = state.operation.lock().await;", pending, "state.update(|data| {"),
+            (include_str!("instances.rs"), "pub async fn update_instance(", "let _operation = state.operation.lock().await;", pending, "save_instance_changes("),
             (include_str!("instances.rs"), "pub async fn change_instance_loader(", "let _operation = state", "plan_loader_switch(", "switch_instance_loader("),
             (include_str!("instances.rs"), "pub(crate) async fn change_instance_loader_for_state(", "let _operation = state", "plan_loader_switch(", "switch_instance_loader("),
             (include_str!("instances.rs"), "pub(crate) fn plan_loader_switch(", "normalize_target_loader(", pending, "Ok(LoaderSwitchPlan {"),
@@ -7810,7 +8182,7 @@ mod backup_recovery_tests {
         let backup = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
         let saved = backup.path.clone();
         let failed = crate::commands::rewrite_version_folder_profile_with(
-            &state, &registered, "1.21.1", "vanilla", |path, _| {
+            &state, &registered, "1.21.1", "vanilla", |_, _, _| Ok(()), |path, _| {
                 fs::write(path, b"external edit").unwrap();
                 Err("state write failed".to_owned())
             },
@@ -8278,6 +8650,37 @@ mod backup_recovery_tests {
     }
 
     #[test]
+    fn follow_c17_scan_repairs_the_build_inherited_from_a_replaced_parent() {
+        let (_holder, root, _, state) = conversion_fixture("managed", "1.21.1");
+        let state = Arc::new(state);
+        let parent = |build: &str| json!({
+            "id": "fabric-loader-0.16.9-1.21.1", "inheritsFrom": "1.21.1", "mainClass": "loader.Main",
+            "libraries": [{ "name": format!("net.fabricmc:fabric-loader:{build}") }]
+        });
+        write_version(&root, &parent("0.15.11"));
+        let folder = write_version(&root, &json!({ "id": "Custom", "inheritsFrom": "fabric-loader-0.16.9-1.21.1" }));
+        let original = fs::read(folder.join("Custom.json")).unwrap();
+        let child = register(&state, build_version_instance(
+            "Custom", "Custom", &folder, &root.to_string_lossy(), "fabric", "0.15.11",
+        ).unwrap()).unwrap();
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            runtime().block_on(run_loader_switch(
+                &state, &child, LoaderSwitchBackup::Required, "fabric", "0.16.9", async {
+                    write_version(&root, &parent("0.16.9"));
+                    panic!("exit before the installer returns");
+                },
+            ))
+        }));
+        assert!(interrupted.is_err());
+        assert_eq!(current(&state, &child.id).loader_version, "0.15.11");
+        assert_eq!(effective_loader(&child).unwrap().build, "0.16.9");
+        sync_version_instances(&state).unwrap();
+        assert_eq!(current(&state, &child.id).loader_version, "0.16.9");
+        assert_eq!(fs::read(folder.join("Custom.json")).unwrap(), original);
+        assert_eq!(backup_files(&state, &child.id).len(), 1);
+    }
+
+    #[test]
     fn a_parent_replaced_in_place_keeps_the_switch_backup() {
         let (_holder, root, _, state) = conversion_fixture("managed", "1.21.1");
         let state = Arc::new(state);
@@ -8631,6 +9034,35 @@ mod backup_recovery_tests {
             validated: false,
             profile_sha256: None,
         }
+    }
+
+    #[test]
+    fn c07_conversion_rechecks_the_destination_after_staging() {
+        let (_holder, root, source, state) = conversion_fixture("legacy", "1.21.1");
+        blocking(&runtime(), move || {
+            let result = convert_managed_instance_using(&state, "legacy", Some("Pack"), |dir, name, bytes| {
+                crate::commands::write_instance_profile_bytes(dir, name, bytes)?;
+                let folder = backup_folder(&state, "other")?;
+                fs::create_dir_all(&folder).unwrap();
+                let parked = Instance {
+                    id: "other".into(),
+                    game_directory: root.join("versions/Pack").to_string_lossy().into_owned(),
+                    ..Default::default()
+                };
+                write_intent(&folder, &RestoreIntent {
+                    token: Uuid::new_v4(),
+                    kind: RestoreKind::PackUpdate,
+                    before: parked.clone(),
+                    after: parked,
+                    original: None,
+                    selected: RestoreIdentity { id: Uuid::new_v4(), manifest_sha256: "0".repeat(64) },
+                })
+            });
+            assert_eq!(result.unwrap_err(), crate::errors::RESTORE_PENDING);
+            assert!(source.join("mods/sodium.jar").is_file());
+            assert!(!root.join("versions/Pack").exists());
+            assert!(read_conversion_journal(&state, "legacy").unwrap().is_none());
+        });
     }
 
     #[test]
@@ -9482,5 +9914,80 @@ mod backup_recovery_tests {
             &state.snapshot().unwrap(),
             &folder.join("Survival.json")
         ));
+    }
+
+    #[test]
+    fn c17_a_loader_switch_cut_short_after_its_profile_write_is_recorded_at_the_next_start() {
+        let holder = StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/conversion-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let root = holder.path().join("game");
+        for (id, metadata) in [
+            ("1.21.1", json!({ "id": "1.21.1", "mainClass": "net.minecraft.client.main.Main" })),
+            ("fabric-loader-0.16.9-1.21.1", json!({
+                "id": "fabric-loader-0.16.9-1.21.1", "inheritsFrom": "1.21.1",
+                "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.9" }]
+            })),
+        ] {
+            let directory = root.join("versions").join(id);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join(format!("{id}.json")), metadata.to_string()).unwrap();
+        }
+        let folder = root.join("versions/Survival");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Survival.json"), json!({ "id": "Survival", "inheritsFrom": "1.21.1" }).to_string()).unwrap();
+        let mut config = crate::models::Config {
+            game_directory: root.to_string_lossy().into_owned(),
+            ..crate::models::Config::default()
+        };
+        config.normalize_game_folders();
+        let state = LauncherState::test_fixture(
+            holder.path().join("data"),
+            Persisted {
+                config,
+                instances: vec![Instance {
+                    id: "vx-survival".into(),
+                    name: "Survival".into(),
+                    version_id: "Survival".into(),
+                    game_directory: folder.to_string_lossy().into_owned(),
+                    kind: "version".into(),
+                    game_folder: root.to_string_lossy().into_owned(),
+                    isolated: true,
+                    loader: "quilt".into(),
+                    loader_version: "0.26.0".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            crate::storage::test_client(),
+        );
+        // The launcher exits after the new profile is written, before the record.
+        let switched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_instance_loader_update_using(
+                &state, "vx-survival", "fabric-loader-0.16.9-1.21.1", "fabric", "0.16.9",
+                &crate::commands::LoaderParents::default(),
+                || panic!("the launcher exited"),
+            )
+        }));
+        assert!(switched.is_err());
+        let profile: serde_json::Value =
+            serde_json::from_slice(&fs::read(folder.join("Survival.json")).unwrap()).unwrap();
+        assert_eq!(profile["libraries"][0]["name"], "net.fabricmc:fabric-loader:0.16.9");
+        assert_eq!(state.snapshot().unwrap().instances[0].loader, "quilt");
+        let mut data: Persisted = serde_json::from_slice(&fs::read(state.data_dir.join("state.json")).unwrap()).unwrap();
+        let mut edited = data.clone();
+        assert!(recover_loader_switches(&mut data));
+        assert!(!recover_loader_switches(&mut data));
+        let record = &data.instances[0];
+        assert_eq!((record.loader.as_str(), record.loader_version.as_str()), ("fabric", "0.16.9"));
+        assert!(profile_is_owned(&data, &folder.join("Survival.json")));
+        fs::write(folder.join("Survival.json"), br#"{"id":"Survival","custom":true}"#).unwrap();
+        recover_loader_switches(&mut edited);
+        assert_eq!(edited.instances[0].loader, "quilt");
+        assert!(!profile_is_owned(&edited, &folder.join("Survival.json")));
     }
 }

@@ -453,6 +453,9 @@ pub struct Persisted {
     /// path may trust the file as launcher-owned metadata.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub owned_profiles: std::collections::BTreeMap<String, String>,
+    /// Profile replacements that have not yet committed their registration.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) pending_loader_switches: std::collections::BTreeMap<String, crate::instances::LoaderSwitchIntent>,
     /// The highest stable launcher version any update source has reported, so a
     /// source frozen on an older release is noticed (never offered).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -473,6 +476,7 @@ impl Default for Persisted {
             discarded_secret_folders: Default::default(),
             instances: Vec::new(),
             credited_game_seconds: Default::default(),
+            pending_loader_switches: Default::default(),
             owned_profiles: Default::default(),
             update_highest_seen: None,
             update_highest_seen_beta: None,

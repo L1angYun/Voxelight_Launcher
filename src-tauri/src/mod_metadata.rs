@@ -1,7 +1,7 @@
 use crate::{content::png_preview_data, modpacks::inspect_zip_reader, storage::json_body};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::{collections::HashMap, fs::{self, File}, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock}, time::SystemTime};
+use std::{collections::{BTreeSet, HashMap}, fs::{self, File}, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock}, time::SystemTime};
 use zip::ZipArchive;
 
 const METADATA_LIMIT: usize = 256 * 1024;
@@ -19,6 +19,10 @@ pub(crate) struct ModMetadata {
     authors: Vec<String>,
     has_icon: bool,
     dependencies: Vec<ModDependency>,
+    /// Conflict checks need the entire bundle. The UI still displays the
+    /// first mod and a count. Input is bounded by METADATA_LIMIT.
+    #[serde(skip)]
+    declared_ids: BTreeSet<String>,
     additional_mods: usize,
     #[serde(skip)]
     icon: Option<String>,
@@ -41,6 +45,7 @@ impl ModMetadata {
         if id.is_empty() { return None; }
         Some(Self { loader, mod_id: bounded(id, 128), name: bounded(if name.is_empty() { id } else { name }, 128),
             version: bounded(version, 128), description: bounded(desc, 512), authors: vec![], has_icon: false,
+            declared_ids: BTreeSet::from([bounded(id, 128)]),
             dependencies: vec![], additional_mods: 0, icon: None })
     }
     fn author(&mut self, author: &str) {
@@ -116,6 +121,8 @@ fn parse_json(loader: &'static str, value: &Value) -> Option<ModMetadata> {
             let list = value.as_array().or_else(|| value["modList"].as_array())?;
             let first = list.first()?;
             out = ModMetadata::new(loader, text(&first["modid"]), text(&first["name"]), text(&first["version"]), text(&first["description"]))?;
+            out.declared_ids.extend(list.iter().skip(1).map(|item| bounded(text(&item["modid"]), 128))
+                .filter(|id| !id.is_empty()));
             out.additional_mods = list.len().saturating_sub(1);
             out.set_icon(first["logoFile"].as_str());
             for key in ["authorList", "authors"] {
@@ -286,6 +293,8 @@ fn parse_toml(loader: &'static str, input: &str, jar_version: Option<&str>) -> O
     let version = get("version");
     let mut out = ModMetadata::new(loader, get("modId"), get("displayName"),
         if version == "${file.jarVersion}" { jar_version.unwrap_or(version) } else { version }, get("description"))?;
+    out.declared_ids.extend(mods.iter().skip(1).filter_map(|item| item.get("modId"))
+        .map(|id| bounded(text(id), 128)).filter(|id| !id.is_empty()));
     out.additional_mods = mods.len() - 1;
     for author in get("authors").split(',') { out.author(author); }
     if let Some(authors) = first.get("authors").and_then(Value::as_array) { for author in authors { out.author(text(author)); } }
@@ -376,7 +385,7 @@ mandatory = true
             zip.start_file(file, zip::write::SimpleFileOptions::default()).unwrap();
             zip.write_all(toml.as_bytes()).unwrap();
             zip.finish().unwrap();
-            assert_eq!(declared_mod_id(&path).as_deref(), Some("fixture"));
+            assert_eq!(declared_mod_ids(&path), BTreeSet::from(["fixture".to_owned()]));
             let meta = read_metadata(&mut open_jar(&path).unwrap()).unwrap();
             assert_eq!(meta.name, "Tools");
             assert_eq!(meta.authors, ["Aurora #1", "Team [two]"]);
@@ -392,6 +401,15 @@ mandatory = true
     }
 
     #[test]
+    fn follow_c34_disjoint_replacement_cannot_remove_a_complete_bundle() {
+        let old = BTreeSet::from(["alpha".to_owned(), "beta".to_owned()]);
+        let new = BTreeSet::from(["gamma".to_owned()]);
+        let error = check_bundle_replacement("bundle.jar", &old, &new).unwrap_err();
+        assert!(error.contains("bundle.jar") && error.contains("alpha") && error.contains("beta"));
+        assert!(check_bundle_replacement("bundle.jar", &old, &old).is_ok());
+    }
+
+    #[test]
     fn c6_jar_version_comes_from_the_main_manifest_section() {
         let manifest = "Manifest-Version: 1.0\nimplementation-version: 2.0.\n 1-long\n\nName: inner/\nImplementation-Version: 9\n";
         assert_eq!(main_manifest_attribute(manifest, "Implementation-Version").as_deref(), Some("2.0.1-long"));
@@ -399,21 +417,32 @@ mandatory = true
     }
 }
 
+fn read_descriptor(zip: &mut ZipArchive<File>, file: &str, loader: &'static str) -> Option<ModMetadata> {
+    let bytes = read_entry(zip, file, METADATA_LIMIT)?;
+    let body = String::from_utf8_lossy(json_body(&bytes));
+    if file.ends_with(".toml") {
+        let manifest = read_entry(zip, "META-INF/MANIFEST.MF", 64 * 1024).unwrap_or_default();
+        let manifest = String::from_utf8_lossy(&manifest);
+        let version = main_manifest_attribute(&manifest, "Implementation-Version");
+        return parse_toml(loader, &body, version.as_deref());
+    }
+    parse_json(loader, &serde_json::from_str(&body).ok()?)
+}
+
 fn read_metadata(zip: &mut ZipArchive<File>) -> Option<ModMetadata> {
+    // Keep the first descriptor for display, but every loader's declared
+    // IDs matter when checking an enabled JAR for conflicts.
+    let mut display: Option<ModMetadata> = None;
     for (file, loader) in [("fabric.mod.json", "fabric"), ("quilt.mod.json", "quilt"),
         ("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge"), ("mcmod.info", "legacyForge")] {
-        if zip.by_name(file).is_err() { continue; }
-        let bytes = read_entry(zip, file, METADATA_LIMIT)?;
-        let body = String::from_utf8_lossy(json_body(&bytes));
-        if file.ends_with(".toml") {
-            let manifest = read_entry(zip, "META-INF/MANIFEST.MF", 64 * 1024).unwrap_or_default();
-            let manifest = String::from_utf8_lossy(&manifest);
-            let version = main_manifest_attribute(&manifest, "Implementation-Version");
-            return parse_toml(loader, &body, version.as_deref());
+        let Some(metadata) = read_descriptor(zip, file, loader) else { continue };
+        if let Some(first) = &mut display {
+            first.declared_ids.extend(metadata.declared_ids);
+        } else {
+            display = Some(metadata);
         }
-        return parse_json(loader, &serde_json::from_str(&body).ok()?);
     }
-    None
+    display
 }
 
 pub(crate) fn cached_metadata(path: &Path, stat: &fs::Metadata) -> Option<ModMetadata> {
@@ -435,20 +464,52 @@ pub(crate) fn cached_metadata(path: &Path, stat: &fs::Metadata) -> Option<ModMet
     value
 }
 
-/// The mod ID a JAR declares, read directly (never cached), for duplicate checks.
-pub(crate) fn declared_mod_id(path: &Path) -> Option<String> {
-    let mut zip = open_jar(path)?;
-    read_metadata(&mut zip).map(|metadata| metadata.mod_id)
+/// Read fresh metadata for a download, which may not have a .jar suffix.
+pub(crate) fn declared_mod_ids(path: &Path) -> BTreeSet<String> {
+    open_jar(path).and_then(|mut zip| read_metadata(&mut zip))
+        .map(|metadata| metadata.declared_ids).unwrap_or_default()
 }
 
-/// An enabled JAR in `directory`, other than `skip`, that declares `mod_id`.
-pub(crate) fn enabled_jar_with_mod_id(directory: &Path, mod_id: &str, skip: &Path) -> Option<String> {
-    enabled_jars_with_mod_id(directory, mod_id, skip).into_iter().next()
+pub(crate) fn check_bundle_replacement(
+    name: &str, existing: &BTreeSet<String>, replacement: &BTreeSet<String>,
+) -> Result<(), String> {
+    if let Some(missing) = existing.difference(replacement).next() {
+        let other = existing.intersection(replacement).next()
+            .or_else(|| existing.iter().find(|id| *id != missing));
+        if let Some(other) = other {
+            return Err(format!("{}{name} ({other}, {missing})", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+        }
+    }
+    Ok(())
 }
 
-/// Every enabled jar in `directory` (other than `skip`) declaring `mod_id`,
-/// by name. Disabled copies, links and jars without a readable ID are not listed.
-pub(crate) fn enabled_jars_with_mod_id(directory: &Path, mod_id: &str, skip: &Path) -> Vec<String> {
+/// An update may already have parked its previous file before scanning for
+/// duplicates. Its other mods still need to survive the replacement.
+pub(crate) fn check_parked_bundle(parked: &Path, name: &str, replacement: &Path) -> Result<(), String> {
+    let existing = declared_mod_ids(parked);
+    if existing.len() > 1 {
+        check_bundle_replacement(name, &existing, &declared_mod_ids(replacement))?;
+    }
+    Ok(())
+}
+
+/// Never leaves two enabled copies of one mod. A JAR
+/// whose mod ID cannot be read keeps the previous behaviour.
+pub(crate) fn refuse_duplicate_mod(downloaded: &Path, directory: &Path, target: &Path) -> Result<(), String> {
+    let ids = declared_mod_ids(downloaded);
+    for (name, existing) in overlapping_jars(directory, &ids, target) {
+        if let Some(shared) = existing.intersection(&ids).next() {
+            return Err(format!("{}{name} ({shared})", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+        }
+    }
+    Ok(())
+}
+
+/// Return the whole declaration of each enabled JAR sharing at least one ID.
+pub(crate) fn overlapping_jars(
+    directory: &Path, ids: &BTreeSet<String>, skip: &Path,
+) -> Vec<(String, BTreeSet<String>)> {
+    if ids.is_empty() { return Vec::new(); }
     let Ok(entries) = fs::read_dir(directory) else { return Vec::new() };
     let skip_size = fs::metadata(skip).ok().map(|stat| stat.len());
     let mut names = Vec::new();
@@ -461,8 +522,10 @@ pub(crate) fn enabled_jars_with_mod_id(directory: &Path, mod_id: &str, skip: &Pa
         // The kept file under another spelling (case on Windows and macOS, or
         // another Unicode form) is still the kept file.
         if skip_size == Some(stat.len()) && same_file(&path, skip) { continue; }
-        if cached_metadata(&path, &stat).is_some_and(|metadata| metadata.mod_id == mod_id) {
-            names.push(name);
+        if let Some(metadata) = cached_metadata(&path, &stat) {
+            if !metadata.declared_ids.is_disjoint(ids) {
+                names.push((name, metadata.declared_ids));
+            }
         }
     }
     names.sort();

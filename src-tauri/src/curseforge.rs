@@ -2087,14 +2087,16 @@ impl<'a> Duplicates<'a> {
 fn set_aside_duplicate_mods(
     downloaded: &Path, directory: &Path, target: &str, aside: &Path, planned: Option<&HashSet<String>>,
 ) -> Result<(), String> {
-    let Some(mod_id) = crate::mod_metadata::declared_mod_id(downloaded) else {
-        return Ok(());
-    };
-    for name in crate::mod_metadata::enabled_jars_with_mod_id(directory, &mod_id, downloaded) {
+    let ids = crate::mod_metadata::declared_mod_ids(downloaded);
+    let duplicates = crate::mod_metadata::overlapping_jars(directory, &ids, downloaded);
+    for (name, existing) in &duplicates {
         let key = name.to_lowercase();
         if planned.is_some_and(|files| files.contains(&key)) && key != target.to_lowercase() {
             return Err(format!("{}{name}", crate::errors::RESOURCE_DEPENDENCY_CONFLICT_PREFIX));
         }
+        crate::mod_metadata::check_bundle_replacement(name, existing, &ids)?;
+    }
+    for (name, _) in duplicates {
         let destination = safe_join(aside, &name)?;
         if destination.exists() {
             return Err("暂存的替换目录中已有同名文件，原目录未改变".into());
@@ -2104,20 +2106,7 @@ fn set_aside_duplicate_mods(
     Ok(())
 }
 
-/// Never leaves two enabled copies of one mod. A JAR
-/// whose mod ID cannot be read keeps the previous behaviour.
-fn refuse_duplicate_mod(downloaded: &Path, directory: &Path, target: &Path) -> Result<(), String> {
-    let Some(mod_id) = crate::mod_metadata::declared_mod_id(downloaded) else {
-        return Ok(());
-    };
-    match crate::mod_metadata::enabled_jar_with_mod_id(directory, &mod_id, target) {
-        Some(existing) => Err(format!(
-            "已启用的 {existing} 声明了同一个模组（{mod_id}），新版本未安装。请先停用或删除它，再安装这个版本"
-        )),
-        None => Ok(()),
-    }
-}
-
+use crate::mod_metadata::refuse_duplicate_mod;
 use crate::resource_targets::{ManualDownload, ManualReason, ResourceTargetPlan, TargetCandidate, VersionLite};
 
 async fn fetch_pinned_file(
@@ -2780,8 +2769,8 @@ fn other_enabled_copies(directory: &Path, file: &CfFile, kind: ResourceKind) -> 
         return Ok(false);
     }
     let target = safe_join(directory, &file.file_name)?;
-    Ok(crate::mod_metadata::declared_mod_id(&target)
-        .is_some_and(|mod_id| !crate::mod_metadata::enabled_jars_with_mod_id(directory, &mod_id, &target).is_empty()))
+    let ids = crate::mod_metadata::declared_mod_ids(&target);
+    Ok(!crate::mod_metadata::overlapping_jars(directory, &ids, &target).is_empty())
 }
 
 /// Whether the exact file is already in `directory` (same name, size and hashes).
@@ -2834,6 +2823,9 @@ async fn replace_with_file(
             }
             let duplicates = if enabled { Duplicates::SetAside(&aside) } else { Duplicates::Keep };
             let downloaded = download(state, project, file, &next, kind, duplicates, reuse, None).await?;
+            if enabled && kind == ResourceKind::Mod {
+                crate::mod_metadata::check_parked_bundle(&safe_join(&aside, &current.name)?, &current.name, &downloaded.path)?;
+            }
             if !enabled {
                 publish_disabled(&downloaded.path, &next, &file.file_name, reuse)?;
             }
@@ -3521,6 +3513,89 @@ mod tests {
         )).err().unwrap();
         assert_eq!(expected(error).code, "resource.dependencyConflict");
         assert_eq!(api.count(), 2);
+    }
+
+    #[test]
+    fn c34_curseforge_update_cannot_drop_an_id_from_the_parked_jar() {
+        use std::io::Write;
+        let (folder, state) = u27_state();
+        let directory = folder.path().join("mods");
+        fs::create_dir(&directory).unwrap();
+        let bundle = directory.join("bundle.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+        zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n").unwrap();
+        drop(zip.finish().unwrap());
+        let current = LocalFile {
+            name: "bundle.jar".into(), enabled: true, fingerprint: 0,
+            sha1: file_hashes(&bundle).unwrap().0, size: fs::metadata(&bundle).unwrap().len(),
+        };
+        let mut file = example();
+        let bytes = c9_jar("shared", "2");
+        file.file_length = bytes.len() as u64;
+        file.hashes[0].value = format!("{:x}", Sha1::digest(&bytes));
+        file.hashes[1].value = format!("{:x}", md5::compute(&bytes));
+        fs::write(directory.join(&file.file_name), bytes).unwrap();
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let result = tauri::async_runtime::block_on(replace_with_file(
+            &Arc::new(state), &directory, ResourceKind::Mod, &project, &file, &current, true,
+        ));
+        assert!(result.err().is_some_and(|error| error.contains("first")));
+        assert!(bundle.is_file());
+    }
+
+    #[test]
+    fn follow_c34_secondary_descriptor_conflicts_even_if_fabric_is_displayed() {
+        use std::io::Write;
+        let folder = c9_folder();
+        let bundle = folder.path().join("bundle.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"{"id":"alpha","name":"Fabric title"}"#).unwrap();
+        zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"[[mods]]\nmodId='alpha'\n[[mods]]\nmodId='beta'\n").unwrap();
+        drop(zip.finish().unwrap());
+        let part = folder.path().join("download.part");
+        fs::write(&part, c9_jar("beta", "2")).unwrap();
+        let error = refuse_duplicate_mod(&part, folder.path(), &folder.path().join("beta.jar")).unwrap_err();
+        assert!(error.contains("beta") && error.contains("bundle.jar"));
+        assert!(crate::mod_metadata::declared_mod_ids(&bundle).contains("beta"));
+        let display = crate::mod_metadata::cached_metadata(&bundle, &fs::metadata(&bundle).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(display).unwrap()["name"], "Fabric title");
+    }
+
+    #[test]
+    fn c34_secondary_ids_block_partial_bundle_replacement_in_either_direction() {
+        use std::io::Write;
+        for (file, metadata) in [
+            ("META-INF/mods.toml", "[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n"),
+            ("META-INF/neoforge.mods.toml", "[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n"),
+            ("mcmod.info", r#"[{"modid":"first"},{"modid":"shared"}]"#),
+        ] {
+            let folder = c9_folder();
+            let next = folder.path().join("next");
+            let aside = folder.path().join("aside");
+            fs::create_dir(&next).unwrap();
+            fs::create_dir(&aside).unwrap();
+            let bundle = next.join("bundle.jar");
+            let part = next.join("download.part");
+            let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+            zip.start_file(file, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(metadata.as_bytes()).unwrap();
+            drop(zip.finish().unwrap());
+            fs::write(&part, c9_jar("shared", "2")).unwrap();
+            let target = next.join("new.jar");
+            let error = refuse_duplicate_mod(&part, &next, &target).unwrap_err();
+            assert!(error.contains("shared") && error.contains("bundle.jar"));
+            let error = set_aside_duplicate_mods(&part, &next, "new.jar", &aside, None).unwrap_err();
+            assert!(error.contains("first") && error.contains("shared"));
+            assert!(bundle.exists() && !aside.join("bundle.jar").exists());
+            fs::rename(&part, next.join("single.jar")).unwrap();
+            fs::rename(&bundle, &part).unwrap();
+            assert!(refuse_duplicate_mod(&part, &next, &target).is_err());
+            set_aside_duplicate_mods(&part, &next, "new.jar", &aside, None).unwrap();
+            assert!(aside.join("single.jar").is_file());
+        }
     }
 
     #[test]
