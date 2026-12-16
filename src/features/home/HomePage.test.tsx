@@ -865,7 +865,7 @@ describe("HomePage stage", () => {
     expect(onOpenLibrary).toHaveBeenCalledOnce();
   });
 
-  it("labels the default character as a preview when no account is selected", async () => {
+  it("shows the default character without a visible caption when no account is selected", async () => {
     mockLauncher.activeAccount = undefined;
     mockLauncher.accountAppearance = {
       ...mockLauncher.accountAppearance,
@@ -875,8 +875,9 @@ describe("HomePage stage", () => {
     };
     await render();
     expect(container.querySelector('[data-testid="character-canvas"]')).not.toBeNull();
-    expect(container.textContent).toContain("默认角色预览");
-    expect(container.textContent).not.toContain("CyanFixture 的角色预览");
+    expect(container.querySelector(".vx-home__preview-source")).toBeNull();
+    expect(container.textContent).not.toContain("默认角色预览");
+    expect(container.querySelector(".vx-home__character-panel")?.getAttribute("aria-label")).toBe("默认角色预览");
   });
 
   it("says which character it is reading when no account is selected", async () => {

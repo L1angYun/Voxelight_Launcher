@@ -69,12 +69,12 @@ test("a successful empty profile and a no-account home keep distinct honest prev
   await expect(page.locator(".vx-home__char-col .vx-character-canvas")).toHaveCount(0);
 });
 
-test("an account-free home labels and renders the chosen default preview", async ({ page }) => {
+test("an account-free home renders the chosen default preview without a caption", async ({ page }) => {
   await installLauncherFixture(page, { noAccount: true });
   await page.goto("/");
-  await expect(page.locator(".vx-home__preview-source")).toHaveText("默认角色预览");
+  await expect(page.locator(".vx-home__preview-source")).toHaveCount(0);
+  await expect(page.locator(".vx-home__character-panel")).toHaveAttribute("aria-label", "默认角色预览");
   await expect(page.locator(".vx-home__char-col .vx-character-canvas")).toHaveAttribute("data-character-state", "ready");
-  await expect(page.locator(".vx-home__preview-source")).not.toContainText("CyanFixture");
 });
 
 test("texture decoding failure cannot offer a default character inside the account preview", async ({ page }) => {

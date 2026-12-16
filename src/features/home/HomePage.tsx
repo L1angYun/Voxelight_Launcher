@@ -838,10 +838,6 @@ export function HomePage({
                 onChange={setManualAnimation} visible={charAreaHovered} disabled={anyRunning || preparing || staticScene} />
             </div>
           </section>
-          {!onlineAccount ? <p className="vx-home__preview-source">
-            <UserRound size={14} aria-hidden="true" />
-            {previewLabel}
-          </p> : null}
         </div>
       </div>
 

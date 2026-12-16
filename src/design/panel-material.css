@@ -16,8 +16,7 @@
     .vx-server-inventory,
     .vx-network-empty,
     .vx-empty--panel,
-    .vx-character-placeholder,
-    .vx-home__preview-source
+    .vx-character-placeholder
   ):not(:is(
     .vx-rail,
     .vx-panel,
@@ -28,8 +27,7 @@
     .vx-server-inventory,
     .vx-network-empty,
     .vx-empty--panel,
-    .vx-character-placeholder,
-    .vx-home__preview-source
+    .vx-character-placeholder
   ) *) {
     border-color: var(--glass-rim-outer);
     background: var(--glass-sheen), color-mix(in oklab, var(--surface-panel) var(--vx-panel-frost), transparent);

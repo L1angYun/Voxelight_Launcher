@@ -502,7 +502,7 @@ appearanceTest.describe("review E1 mandatory preview source", () => {
   });
 
   for (const theme of ["dark", "light"] as const) for (const width of [1280, 1050]) {
-    appearanceTest(`${theme} ${width}x720: no-account preview contrast holds through intro and idle`, async ({ page }) => {
+    appearanceTest(`${theme} ${width}x720: no-account home contrast holds through intro and idle`, async ({ page }) => {
       const directory = resolve(evidence, `no-account-${theme}-${width}x720`);
       await mkdir(directory, { recursive: true });
       const errors: string[] = [];
@@ -511,7 +511,8 @@ appearanceTest.describe("review E1 mandatory preview source", () => {
       await page.setViewportSize({ width, height: 720 });
       await page.emulateMedia({ reducedMotion: "no-preference", contrast: "no-preference" });
       await installLauncherFixture(page, { noAccount: true, theme, effects: "full", worldScene: "horizon", worldMaterial: "lattice" });
-      const noAccountTargets = [...targets, previewSourceTarget];
+      // The default character has no visible caption, only the panel's name.
+      const noAccountTargets = [...targets];
       const recorder = await prepareIntroContrast(page, noAccountTargets);
       let intro: WorldContrastReport;
       try {
@@ -523,16 +524,13 @@ appearanceTest.describe("review E1 mandatory preview source", () => {
       expect(intro.after.intro).toBe("off");
       expect(intro.after.stage).toBeUndefined();
       await expect(page.locator(".vx-home__identity")).toHaveCSS("opacity", "1");
-      await expect(page.locator(previewSourceTarget.selector)).toHaveCount(1);
-      await expect(page.locator(previewSourceTarget.selector)).toBeVisible();
+      await expect(page.locator(previewSourceTarget.selector)).toHaveCount(0);
+      await expect(page.locator(".vx-home__character-panel")).toHaveAttribute("aria-label", "默认角色预览");
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       // Without an account the real controller rejects launch before preparing;
       // these cases cover the preview's reachable intro and idle states only.
       const idle = await captureState(page, directory, "idle", undefined, noAccountTargets);
       for (const report of [intro, idle]) {
-        const previews = report.regions.filter(region => region.name === previewSourceTarget.name);
-        expect(previews).toHaveLength(1);
-        expect(previews[0].nominalOnly).toBe(false);
         expect(report.before.theme).toBe(theme);
         expect(report.after.theme).toBe(theme);
       }

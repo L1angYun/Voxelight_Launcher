@@ -670,25 +670,6 @@
   border-radius: 50%;
   background: radial-gradient(ellipse, var(--fill-selected), transparent 70%);
 }
-.vx-home__preview-source {
-  position: absolute;
-  top: calc(var(--home-feet-y, var(--home-island-top)) + var(--space-2));
-  right: 0;
-  z-index: 2;
-  display: flex;
-  max-width: 100%;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--surface-card);
-  color: var(--text-secondary);
-  font: var(--type-meta);
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
-.vx-home__preview-source svg { flex: 0 0 auto; align-self: center; }
 .vx-character-placeholder {
   position: absolute;
   inset: 0;
@@ -809,7 +790,7 @@
 .vx-home[data-motion-tier="none"] :where(.vx-home__layout, .vx-home__layout *) { animation: none !important; transition: none !important; }
 .vx-home[data-motion-tier="fade"] .spin { animation: none !important; }
 .vx-home[data-motion-tier="fade"] .vx-button:active { transform: none; }
-.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(.vx-home__console-name, .vx-home__dock-wrap, .vx-home__preview-source, .vx-home-hotbar) {
+.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(.vx-home__console-name, .vx-home__dock-wrap, .vx-home-hotbar) {
   animation: vx-home-content-reveal var(--duration-fast) var(--ease-out) both;
 }
 @keyframes vx-home-content-reveal {
@@ -828,9 +809,6 @@
   visibility: hidden;
   transform: translateY(var(--space-3));
   transition: none;
-}
-:root:is([data-world-intro-mode="cold"], [data-world-intro-mode="replay"]):is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"], [data-world-intro-stage="character"]) .vx-home__preview-source {
-  visibility: hidden;
 }
 /* The character owns one transition from `character` through `console`: both
    stages share this rule, so the console boundary does not retarget opacity or
