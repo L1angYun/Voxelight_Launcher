@@ -86,7 +86,7 @@ export interface Config {
   defaultSkin: DefaultSkinId;
   checkForUpdates: boolean;
   updateSource: "auto" | "github" | "gitee";
-  updateChannel: "stable" | "beta";
+  updateChannel: "auto" | "stable" | "beta";
   tourCompleted?: boolean;
   assistant?: import("./assistantTypes").AssistantConfigV2;
   assistantProvider: "openai" | "anthropic";
@@ -314,7 +314,7 @@ export const defaults: Config = {
   defaultSkin: "steve",
   checkForUpdates: true,
   updateSource: "auto",
-  updateChannel: "stable",
+  updateChannel: "auto",
   tourCompleted: false,
   assistantProvider: "openai",
   assistantBaseUrl: "",

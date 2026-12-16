@@ -5,7 +5,7 @@ All notable changes to **Voxelight Launcher** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/):
 
 - `MAJOR.MINOR.PATCH` — Stable release (`v0.7.0`, `v1.0.0`), distributed via the in-app stable auto-updater.
-- `MAJOR.MINOR.PATCH-(alpha|beta|rc).N` — Pre-release (`v0.7.0-beta.1`, `v0.7.0-rc.1`), published as a GitHub/Gitee Pre-release; users on the **Stable** channel never receive pre-releases automatically, while users who opt into the **Beta** update channel in **Settings → About** can update to newer pre-releases and graduate seamlessly to stable releases.
+- `MAJOR.MINOR.PATCH-(alpha|beta|rc).N` — Pre-release (`v0.7.0-beta.1`, `v0.7.0-rc.1`), published as a GitHub/Gitee Pre-release and offered on the **Beta** channel.
 
 ## [Unreleased]
 
@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Lumen can hand a check to a sub-agent.** On services where Lumen can hold it to its limits, a question that needs a separate look, such as which versions are installed and how much memory is free, can go to a sub-agent that may only read. While it works, the line beside Lumen's dots says what it is checking. Its report sits under that step: what it found and from which tool, what it could not find, and its own steps, closed until you open them. In a long conversation Lumen condenses earlier steps to stay within its limits, and a line in the chat marks where and opens to the record it kept.
 
 ### Changed
+- **Test builds check for test updates by default.** For example, `0.7.0-rc.4` can now find `0.7.0-rc.5` and the final `0.7.0`. Once you install the stable release, you get only stable updates unless you choose **Beta** in **Settings → About**.
 - **The welcome setup is new.** A bar across the top of the card shows the five steps, fills as you go and takes you back to any step you have already seen. Theme and world scene are picture cards. You can sign in with Microsoft or an Authlib server without leaving the setup, Java, memory and the network are checked in one list with a mark for each, and the Lumen step names the services it works with and how to open it. When nothing is installed yet, the last step offers to install a first version. The boxes on the card take the colour of the glass around them instead of a dark plate.
 - **Selected items and control tracks take the colour around them.** The chosen item in segmented controls, side lists, the Library rail and drop-down lists is now a lifted chip with a lit top edge instead of a flat grey block. Inside a panel, a segmented control's track and a nested card are a lighter layer of the panel's glass instead of an opaque plate, so they match every accent and ambient colour. Reading areas such as Lumen's conversation and the setup's boxes are a smoky layer of the glass instead of a near-black plate: the frosted scene still shows, calmer, and the text keeps its contrast. High contrast keeps the solid look.
 - **Lumen checks whether the service actually handles a tool result.** The connection test uses a harmless sample tool. If a service refuses a selected thinking setting, the test can try once on Auto without changing the saved choice.

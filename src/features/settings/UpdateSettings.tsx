@@ -9,7 +9,7 @@ import { Select } from "../../components/ui/Select";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import { command, type Config } from "../../lib/launcher";
 import type { LauncherError } from "../../lib/errors";
-import { useLauncherUpdates, type UpdateStatus } from "../updates/LauncherUpdates";
+import { effectiveUpdateChannel, updatePreferenceKey, useLauncherUpdates, type UpdateStatus } from "../updates/LauncherUpdates";
 import type { SettingsSectionProps } from "./types";
 
 type Props = Pick<SettingsSectionProps, "config" | "onPersistedPatch" | "onError"> & {
@@ -24,7 +24,7 @@ const channels = ["stable", "beta"] as const;
 /** Settings → About → Updates (HSR "Updates" section). */
 export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest, onFocusHandled }: Props) {
   const { t, i18n } = useTranslation();
-  const { running } = useLauncher();
+  const { running, data: { capabilities } } = useLauncher();
   const updates = useLauncherUpdates();
   const { result, status, progress, checking, installing } = updates;
   const [saving, setSaving] = useState(false);
@@ -46,14 +46,15 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
     onFocusHandled?.();
   }, [focusRequest, onFocusHandled]);
 
-  const currentChannel: Config["updateChannel"] = config.updateChannel === "beta" ? "beta" : "stable";
+  const currentChannel = effectiveUpdateChannel(config.updateChannel, capabilities);
+  const storedChannel = config.updateChannel === "auto" ? "auto" : currentChannel;
 
   async function savePreferences(patch: Pick<Config, "checkForUpdates" | "updateSource" | "updateChannel">) {
     setSaving(true);
     try {
       const next = await command<Config>("set_launcher_update_preferences", patch);
       // Saved: clear what no longer applies before the page reloads its data.
-      if (next.updateSource !== config.updateSource || next.updateChannel !== currentChannel) updates.sourceChanged();
+      if (updatePreferenceKey(next, capabilities) !== updatePreferenceKey(config, capabilities)) updates.sourceChanged();
       if (!next.checkForUpdates) updates.dismissNotice();
       await onPersistedPatch({
         checkForUpdates: next.checkForUpdates,
@@ -116,14 +117,14 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
       <h3 id="vx-updates-title">{t("settings:updates.section")}</h3>
       <label className="vx-settings-check" data-settings-target="about-update-check">
         <input type="checkbox" aria-label={t("settings:updates.checkOnStartup")} checked={config.checkForUpdates} disabled={saving}
-          onChange={(event) => void savePreferences({ checkForUpdates: event.target.checked, updateSource: config.updateSource, updateChannel: currentChannel })} />
+          onChange={(event) => void savePreferences({ checkForUpdates: event.target.checked, updateSource: config.updateSource, updateChannel: storedChannel })} />
         <span>{t("settings:updates.checkOnStartup")}<small>{t("settings:updates.checkOnStartupTip")}</small></span>
       </label>
       <label data-settings-target="about-update-channel">
         {t("settings:updates.channel")}
         <Select aria-label={t("settings:updates.channel")} value={currentChannel} disabled={!unblocked}
           onChange={(value) => {
-            if (value !== currentChannel) {
+            if (value !== storedChannel) {
               void savePreferences({
                 checkForUpdates: config.checkForUpdates,
                 updateSource: config.updateSource,
@@ -133,6 +134,7 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
           }}
           options={channels.map((value) => ({ value, label: t(`settings:updates.channels.${value}`) }))} />
       </label>
+      {storedChannel === "auto" && currentChannel === "beta" ? <p className="vx-settings-explanation">{t("shell:updates.autoBetaHint")}</p> : null}
       <p className="vx-settings-explanation">{t("settings:updates.channelTip")}</p>
       <label data-settings-target="about-update-source">
         {t("settings:updates.source")}
@@ -142,7 +144,7 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
               void savePreferences({
                 checkForUpdates: config.checkForUpdates,
                 updateSource: value as Config["updateSource"],
-                updateChannel: currentChannel,
+                updateChannel: storedChannel,
               });
             }
           }}

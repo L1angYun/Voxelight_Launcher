@@ -858,7 +858,7 @@ export async function installLauncherFixture(
               // Bootstrap returns only the current folder's instances, like the backend.
               instances: structuredClone(instances.filter((instance) =>
                 !instance.gameFolder || sameFolder(instance.gameFolder, config.gameDirectory))),
-              capabilities: {},
+              capabilities: { launcherPrerelease: appVersion.includes("-") },
             };
           if (name === "search_modrinth" || name === "search_curseforge") {
             const source = name === "search_modrinth" ? "modrinth" : "curseforge";
@@ -1172,7 +1172,7 @@ export async function installLauncherFixture(
               defaultSkin: "steve",
               checkForUpdates: true,
               updateSource: "auto",
-              updateChannel: "stable",
+              updateChannel: "auto",
               tourCompleted: false,
               assistantProvider: "openai",
               assistantBaseUrl: "",

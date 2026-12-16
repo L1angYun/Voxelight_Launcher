@@ -1281,6 +1281,7 @@ async fn run_tool(
                 "checkForUpdates": config.check_for_updates,
                 "updateSource": config.update_source,
                 "updateChannel": config.update_channel,
+                "effectiveUpdateChannel": crate::updates::Channel::effective(&config.update_channel),
                 "assistantPermission": config.assistant_permission,
             }))
         }

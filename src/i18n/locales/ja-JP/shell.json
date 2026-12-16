@@ -731,6 +731,9 @@
     "openAccountsForSkins": ".png スキンをドロップするには、「プレイヤー」ページを開いてください。",
     "unsupported": "ここにドロップできるのは .jar MOD、.mrpack / .zip MODパックまたはパック、および .png スキンのみです。"
   },
+  "updates": {
+    "autoBetaHint": "テスト版では、初期設定でベータ版の更新も受け取ります"
+  },
   "external": {
     "openFailed": "システムでこのリンクを開けませんでした。アドレスをコピーしてブラウザーで開いてください。",
     "address": "リンクアドレス",

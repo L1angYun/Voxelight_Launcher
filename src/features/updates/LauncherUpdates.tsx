@@ -5,7 +5,7 @@ import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useLeaveGuardController } from "../../app/leaveGuard";
 import { useIntroStage } from "../../components/world/introStage";
 import { useToast } from "../../components/ui/ToastProvider";
-import { command, desktop, events, type Config } from "../../lib/launcher";
+import { command, desktop, events, type Bootstrap, type Config } from "../../lib/launcher";
 import { LauncherError, normalizeError } from "../../lib/errors";
 import { UpdateDialog } from "./UpdateDialog";
 
@@ -74,6 +74,14 @@ const idle: LauncherUpdates = {
 const Context = createContext<LauncherUpdates>(idle);
 export const useLauncherUpdates = () => useContext(Context);
 
+export function effectiveUpdateChannel(channel: Config["updateChannel"], capabilities: Bootstrap["capabilities"]) {
+  return channel === "beta" || (channel === "auto" && capabilities.launcherPrerelease === true) ? "beta" : "stable";
+}
+
+export function updatePreferenceKey(config: Config, capabilities: Bootstrap["capabilities"]) {
+  return `${config.updateSource}:${effectiveUpdateChannel(config.updateChannel, capabilities)}`;
+}
+
 /** The status a finished check leaves (HSR Updates.Available / NoInstaller / Current). */
 export function checkedStatus(view: UpdateView): UpdateStatus {
   if (view.status === "newer") return { key: view.installerSize ? "available" : "noInstaller", version: view.latestVersion };
@@ -108,8 +116,8 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
   const startupChecks = useRef(config.checkForUpdates);
   startupChecks.current = config.checkForUpdates;
   const noticeDismissed = useRef(false);
-  const preferenceKey = `${config.updateSource}:${config.updateChannel ?? "stable"}`;
-  // The source and channel the shown result was checked with; another saved value clears it.
+  const preferenceKey = updatePreferenceKey(config, data.capabilities);
+  // A saved choice only invalidates the check if its source or effective channel changes.
   const resultSource = useRef<string | null>(null);
   useEffect(() => {
     mounted.current = true;

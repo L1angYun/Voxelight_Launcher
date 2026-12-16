@@ -146,12 +146,17 @@ pub(crate) fn migrate_state_json(mut value: Value) -> Result<Value, String> {
     let root = value
         .as_object_mut()
         .ok_or_else(|| "配置根节点必须是对象".to_string())?;
+    // Only the old default is ambiguous. Mark every profile before a later explicit Stable choice.
+    let migrated = root.insert("updateChannelMigrated".into(), Value::Bool(true));
     let legacy_folder = {
         let config = root
             .entry("config")
             .or_insert_with(|| Value::Object(Default::default()))
             .as_object_mut()
             .ok_or_else(|| "config 必须是对象".to_string())?;
+        if migrated != Some(Value::Bool(true)) && config.get("updateChannel").and_then(Value::as_str) == Some("stable") {
+            config.insert("updateChannel".into(), Value::String("auto".into()));
+        }
         config
             .entry("effects")
             .or_insert_with(|| Value::String("full".into()));
@@ -1682,6 +1687,28 @@ mod tests {
         assert!(!secrets.join("old").exists());
         drop(state);
         assert!(LauncherState::load_from(primary).unwrap().snapshot().unwrap().discarded_secret_folders.is_empty());
+    }
+
+    #[test]
+    fn update_channel_migrates_legacy_stable_once_and_preserves_other_choices() {
+        for (old, expected) in [("stable", "auto"), ("beta", "beta"), ("nightly", "nightly")] {
+            let (root, _, _) = bom_state_fixture();
+            let primary = root.path().join("primary");
+            let file = primary.join(STATE_FILE);
+            let raw = serde_json::json!({"schemaVersion": 2, "config": {"updateChannel": old}});
+            fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
+            let state = LauncherState::load_from(primary.clone()).unwrap();
+            assert_eq!(state.snapshot().unwrap().config.update_channel, expected, "{old}");
+            let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            assert_eq!(saved["config"]["updateChannel"], expected);
+            state.update(|data| {
+                data.config.update_channel = "stable".into();
+                Ok(())
+            }).unwrap();
+            drop(state);
+            let reopened = LauncherState::load_from(primary).unwrap();
+            assert_eq!(reopened.snapshot().unwrap().config.update_channel, "stable", "{old}");
+        }
     }
 
     #[test]

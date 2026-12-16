@@ -74,7 +74,7 @@ pub struct Config {
     pub check_for_updates: bool,
     /// "auto" (GitHub and Gitee at once), "github" or "gitee".
     pub update_source: String,
-    /// "stable" (official releases only) or "beta" (includes alpha/beta/rc pre-releases).
+    /// "auto" follows the running build, "stable" excludes pre-releases, "beta" includes them.
     pub update_channel: String,
     pub default_skin: String,
     /// The first-run tour was finished or skipped; older profiles have not seen it.
@@ -167,7 +167,7 @@ impl Default for Config {
             java_auto_download: true,
             check_for_updates: true,
             update_source: "auto".into(),
-            update_channel: "stable".into(),
+            update_channel: "auto".into(),
             default_skin: "steve".into(),
             tour_completed: false,
             assistant: None,
@@ -436,6 +436,8 @@ impl Instance {
 #[serde(rename_all = "camelCase", default)]
 pub struct Persisted {
     pub schema_version: u32,
+    /// A saved "stable" is now an explicit choice, even on a pre-release build.
+    pub update_channel_migrated: bool,
     #[serde(serialize_with = "serialize_config", deserialize_with = "deserialize_config")]
     pub config: Config,
     pub accounts: Vec<Account>,
@@ -470,6 +472,7 @@ impl Default for Persisted {
     fn default() -> Self {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
+            update_channel_migrated: true,
             config: Config::default(),
             accounts: Vec::new(),
             pending_credential_removals: Default::default(),

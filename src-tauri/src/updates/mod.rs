@@ -80,15 +80,22 @@ impl Preference {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Checks and staged installers bind to the resolved channel, never to "auto".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Channel {
     Stable,
     Beta,
 }
 
 impl Channel {
-    pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn effective(value: &str) -> Option<Self> {
+        Self::for_version(value, current_semver())
+    }
+
+    fn for_version(value: &str, running: SemVer) -> Option<Self> {
         match value {
+            "auto" => Some(if running.is_prerelease() { Self::Beta } else { Self::Stable }),
             "stable" => Some(Self::Stable),
             "beta" => Some(Self::Beta),
             _ => None,
@@ -122,7 +129,6 @@ pub(crate) fn current_version() -> Version {
     current_semver().base()
 }
 
-#[cfg(test)]
 pub(crate) fn current_is_prerelease() -> bool {
     current_semver().is_prerelease()
 }
@@ -299,7 +305,7 @@ async fn finish_check(
 ) -> Result<UpdateView, String> {
     let config = state.snapshot()?.config;
     let preference = Preference::parse(&config.update_source).ok_or("更新来源无效")?;
-    let channel = Channel::parse(&config.update_channel).ok_or("更新通道无效")?;
+    let channel = Channel::effective(&config.update_channel).ok_or("更新通道无效")?;
     let answer = checker::check_channel(transport, preference, channel, &service.rate_limit, now).await?;
     // The watermark and the offer must belong to the same check.
     let mut check = service.check.lock().map_err(|_| "更新状态异常")?;
@@ -309,7 +315,7 @@ async fn finish_check(
     let snap = state.snapshot()?;
     // Saved another way meanwhile (a factory reset writes the defaults).
     if Preference::parse(&snap.config.update_source) != Some(preference)
-        || Channel::parse(&snap.config.update_channel) != Some(channel)
+        || Channel::effective(&snap.config.update_channel) != Some(channel)
     {
         return Err(SOURCE_CHANGED.into());
     }
@@ -381,6 +387,17 @@ impl CheckResult {
 }
 
 impl UpdateService {
+    /// A factory reset can commit a new channel while a transfer owns the slot.
+    /// Cancel slow reads, then wait for any final publication before dropping it.
+    pub(crate) async fn reset_channel(&self, saved: &str) {
+        request_cancel(self);
+        let _ = self.forget_check();
+        let mut slot = self.staged.lock().await;
+        if slot.as_ref().is_some_and(|staged| Some(staged.channel) != Channel::effective(saved)) {
+            *slot = None;
+        }
+    }
+
     /// Clears the result; the returned number identifies a check that starts now.
     fn forget_check(&self) -> Result<u64, String> {
         let mut check = self.check.lock().map_err(|_| "更新状态异常")?;
@@ -502,14 +519,14 @@ pub(crate) async fn download_with(
     // slot: a preference change holds it (set_preferences_with).
     let cfg = state.snapshot()?.config;
     let preference = Preference::parse(&cfg.update_source).ok_or("更新来源无效")?;
-    let channel = Channel::parse(&cfg.update_channel).ok_or("更新通道无效")?;
+    let channel = Channel::effective(&cfg.update_channel).ok_or("更新通道无效")?;
     if preference != checked_with || channel != checked_channel {
         return Err(SOURCE_CHANGED.into());
     }
     let cancelled = || service.download_state.load(Ordering::SeqCst) == CANCELLING;
-    match staged.as_mut().filter(|current| same_installer(&current.update.package, &package)) {
+    match staged.as_mut().filter(|current| current.channel == channel && same_installer(&current.update.package, &package)) {
         // Reused for this check, which may have used another source.
-        Some(current) => (current.preference, current.channel) = (preference, channel),
+        Some(current) => current.preference = preference,
         // The earlier verified file goes only once its replacement is verified.
         None => {
             let update = download::download(transport, &package, preference, root, progress, &cancelled).await?;
@@ -567,7 +584,7 @@ pub(crate) fn state_with(
 ) -> Result<UpdateState, String> {
     let cfg = state.snapshot()?.config;
     let preference = Preference::parse(&cfg.update_source);
-    let channel = Channel::parse(&cfg.update_channel);
+    let channel = Channel::effective(&cfg.update_channel);
     let check = service.check.lock().ok().and_then(|check| {
         check
             .last
@@ -581,8 +598,11 @@ pub(crate) fn state_with(
         INSTALLING => "installing",
         _ => "idle",
     };
-    let staged =
-        service.staged.try_lock().ok().and_then(|slot| slot.as_ref().map(|staged| StagedView::of(&staged.update.package)));
+    let staged = service.staged.try_lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|staged| Some(staged.channel) == channel && Some(staged.preference) == preference)
+            .map(|staged| StagedView::of(&staged.update.package))
+    });
     // The same order as hold_idle: the operation lock, then what is running.
     let busy = match state.operation.try_lock() {
         Err(_) => Some("update.tasksRunning"),
@@ -614,16 +634,15 @@ pub(crate) fn set_preferences_with(
     use crate::errors::AppError;
     Preference::parse(update_source).ok_or_else(|| AppError::new("update.sourceInvalid"))?;
     let current = state.snapshot()?.config;
-    let next_channel = match update_channel {
-        Some(value) => {
-            Channel::parse(value).ok_or_else(|| AppError::new("update.channelInvalid"))?;
-            value.to_owned()
-        }
-        None => current.update_channel.clone(),
-    };
-    let changed = current.update_source != update_source || current.update_channel != next_channel;
+    let next_channel = update_channel.unwrap_or(&current.update_channel);
+    let effective = Channel::effective(next_channel);
+    if update_channel.is_some() && effective.is_none() {
+        return Err(AppError::new("update.channelInvalid"));
+    }
+    let channel_changed = Channel::effective(&current.update_channel) != effective;
+    let changed = current.update_source != update_source || channel_changed;
     // Holding the slot orders this against a download that waits for it.
-    let _slot = if changed {
+    let slot = if changed {
         let busy = service.download_state.load(std::sync::atomic::Ordering::SeqCst) != IDLE;
         let slot = service.staged.try_lock().ok().filter(|_| !busy);
         Some(slot.ok_or_else(|| AppError::new("update.downloading"))?)
@@ -633,10 +652,13 @@ pub(crate) fn set_preferences_with(
     let config = state.update(|data| {
         data.config.check_for_updates = check_for_updates;
         data.config.update_source = update_source.to_owned();
-        data.config.update_channel = next_channel.clone();
+        data.config.update_channel = next_channel.to_owned();
         Ok(data.config.clone())
     })?;
-    if changed {
+    if let Some(mut slot) = slot {
+        if channel_changed {
+            *slot = None;
+        }
         service.forget_check()?;
     }
     Ok(config)
@@ -738,7 +760,7 @@ fn prepare_hand_off(
     let staged = slot.as_mut().ok_or_else(|| AppError::new("update.notStaged"))?;
     let config = state.snapshot()?.config;
     if Preference::parse(&config.update_source) != Some(staged.preference)
-        || Channel::parse(&config.update_channel) != Some(staged.channel)
+        || Channel::effective(&config.update_channel) != Some(staged.channel)
     {
         return Err(AppError::new("update.sourceChanged"));
     }

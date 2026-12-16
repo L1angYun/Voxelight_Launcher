@@ -101,7 +101,7 @@ npm run tauri -- build --no-bundle --no-sign --debug -- --locked
 Voxelight Launcher follows [Semantic Versioning 2.0.0](https://semver.org/):
 
 - **Stable releases (`MAJOR.MINOR.PATCH`)**: e.g. `0.7.0`, `1.0.0`, tagged `v0.7.0`. Distributed via GitHub Releases and Gitee Releases with `prerelease: false` and offered automatically by the in-app updater on both channels.
-- **Pre-releases (`MAJOR.MINOR.PATCH-(alpha|beta|rc).N`)**: e.g. `0.7.0-beta.1`, `0.7.0-rc.1`, tagged `v0.7.0-beta.1`. Published explicitly as a GitHub/Gitee Pre-release (`prerelease: true`). Users on the default **Stable** channel never receive pre-releases automatically; users who opt into the **Beta** update channel in **Settings → About** can update to newer pre-releases, and pre-release builds automatically graduate to the corresponding stable release (`0.7.0`) once published.
+- **Pre-releases (`MAJOR.MINOR.PATCH-(alpha|beta|rc).N`)** include `0.7.0-beta.1` and `0.7.0-rc.1`. Tag them with a `v` prefix and mark them as pre-releases on GitHub and Gitee (`prerelease: true`). With the default `updateChannel` of `auto`, pre-release builds use **Beta** and can find both later pre-releases and the final release. Stable builds use **Stable**. A choice in **Settings → About** overrides this default until changed or reset.
 - **Version synchronization**: Every release manifest (`package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `licenses/dependency-inventory.json`) must declare the exact same SemVer string. Use `npm run version:check` (also part of `npm run check`) to verify and `npm run version:set -- <version>` to bump all six files atomically.
 - **Changelog**: Record user-visible changes under `CHANGELOG.md` (`[Unreleased]`) during development and move them under the version heading when cutting a tag.
 
@@ -116,7 +116,7 @@ Voxelight Launcher follows [Semantic Versioning 2.0.0](https://semver.org/):
 
 Release builds (`scripts\build.ps1`, `npm run desktop:build`) replace this machine's folders (user profile, checkout, Cargo target folder, Cargo registry, Rust toolchain) in the binaries with neutral names, through Cargo's `--config build.rustflags`, which adds to the rustflags of a local Cargo config. `scripts\build.ps1` then fails if the launcher or Setup still names one, and `prepare-release-assets.mjs` refuses such an installer; `node scripts/check-binary-paths.mjs [--root <folder>] <file>...` checks any file. A local `target.<triple>.rustflags` table overrides `build.rustflags`, so keep local flags in `build.rustflags`. The remapping never rewrites a value that `env!` compiles in, so code in a release build must not read `CARGO_MANIFEST_DIR` or `OUT_DIR` (tests and debug-only code may); `tests/unit/build-folder-source.test.mjs` checks this.
 
-`release-metadata.mjs` and `prepare-release-assets.mjs` never upload, sign or run anything. By default the in-app auto-updater offers stable releases only, and offers pre-releases when the user opts into the **Beta** update channel in **Settings → About**; the installer must keep its fixed name and stay under 512 MiB.
+`release-metadata.mjs` and `prepare-release-assets.mjs` never upload, sign or run anything. The installer must keep its fixed name and stay under 512 MiB.
 
 ## Smoke tests
 

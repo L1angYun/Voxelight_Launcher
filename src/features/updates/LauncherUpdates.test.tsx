@@ -13,7 +13,7 @@ import { LauncherUpdateProvider, UpdateNoticeBridge, useLauncherUpdates, type La
 const mocks = vi.hoisted(() => ({ openUrl: vi.fn() }));
 const commandMock = vi.mocked(command);
 const eventsMock = vi.mocked(events);
-let launcher: { bootstrapped: boolean; data: { config: Config }; notice: { code: string; kind: string } | null; preparing: boolean; running: unknown[] };
+let launcher: { bootstrapped: boolean; data: { config: Config; capabilities: { launcherPrerelease: boolean } }; notice: { code: string; kind: string } | null; preparing: boolean; running: unknown[] };
 let progress: ((value: { downloaded: number; total: number }) => void) | undefined;
 let root: Root;
 let container: HTMLDivElement;
@@ -86,7 +86,10 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  launcher = { bootstrapped: true, data: { config: { ...defaults, checkForUpdates: true, updateSource: "auto" } }, notice: null, preparing: false, running: [] };
+  launcher = {
+    bootstrapped: true, notice: null, preparing: false, running: [],
+    data: { config: { ...defaults, checkForUpdates: true, updateSource: "auto" }, capabilities: { launcherPrerelease: false } },
+  };
   progress = undefined;
   commandMock.mockReset();
   eventsMock.mockReset();
@@ -433,6 +436,26 @@ describe("launcher update review fixes", () => {
     expect(calls("download_launcher_update")).toHaveLength(0);
     expect(latest.installing).toBe(false);
   });
+
+  it.each([[true, "beta"], [false, "stable"]] as const)(
+    "retains the check when auto and an explicit channel agree on a prerelease=%s build",
+    async (prerelease, explicit) => {
+      launcher.data.capabilities.launcherPrerelease = prerelease;
+      launcher.data.config.updateChannel = "auto";
+      respond({ get_launcher_update_state: () => ({ ...idleState, check: newer }) });
+      await render();
+      await flush();
+      expect(latest.result).toEqual(newer);
+      for (const updateChannel of [explicit, "auto"] as const) {
+        launcher.data.config = { ...launcher.data.config, updateChannel };
+        await render();
+        expect(latest.result).toEqual(newer);
+      }
+      launcher.data.config = { ...launcher.data.config, updateChannel: prerelease ? "stable" : "beta" };
+      await render();
+      expect(latest.result).toBeNull();
+    },
+  );
 
   it("a source saved elsewhere, or a download refused for the source, clears the result", async () => {
     respond({ get_launcher_update_state: () => ({ ...idleState, check: newer }) });
