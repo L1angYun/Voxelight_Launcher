@@ -523,6 +523,8 @@ pub struct LauncherState {
     /// Per-session reachability verdict for the "auto" download source. A leaf
     /// lock: never taken while holding `active`, never persisted.
     pub(crate) source_verdict: tokio::sync::Mutex<Option<crate::source_select::Verdict>>,
+    /// Invalidate even a probe in flight without taking its lock under the configuration lock.
+    pub(crate) source_settings_changed: std::sync::atomic::AtomicBool,
     /// The startup only sweep runs once per launcher process and only while it
     /// holds the operation lock. Bootstrap is called by every reload, so a
     /// later reload must never delete a stage an import is still writing.
@@ -665,17 +667,11 @@ impl LauncherState {
             .user_agent(concat!("VoxelightLauncher/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(20))
             .timeout(std::time::Duration::from_secs(180))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= 5 {
-                    attempt.error("too many redirects")
-                } else if attempt.previous().first().is_some_and(|original| {
-                    trusted_client_redirect(attempt.url().as_str(), original.as_str()).is_ok()
-                }) {
-                    attempt.follow()
-                } else {
-                    attempt.error("untrusted download redirect")
-                }
-            }));
+            .redirect(crate::request_pacing::redirect_policy(
+                |next, first| trusted_client_redirect(next, first).is_ok(),
+                "too many redirects",
+                "untrusted download redirect",
+            ));
         let client = crate::network::for_config_builder(&data_dir, &data.config, builder)
             .and_then(|builder| builder.build().map_err(|_| "proxy.connection".into()));
         let mirror_client = crate::minecraft::mirror_download_client(&data_dir, &data.config);
@@ -732,6 +728,7 @@ impl LauncherState {
             control,
             games: Default::default(),
             source_verdict: tokio::sync::Mutex::new(None),
+            source_settings_changed: std::sync::atomic::AtomicBool::new(false),
             startup_sweep_attempted: std::sync::atomic::AtomicBool::new(false),
             recovery: None,
             _profile_lock: profile_lock,
@@ -814,6 +811,15 @@ impl LauncherState {
         if changed {
             state.revision =
                 Some(self.write(&next, state.revision.as_ref(), &state.retained_fields)?);
+        }
+        let previous = &state.data.config;
+        if next.config.download_source != previous.download_source
+            || next.config.proxy_mode != previous.proxy_mode
+            || next.config.proxy_scheme != previous.proxy_scheme
+            || next.config.proxy_host != previous.proxy_host
+            || next.config.proxy_port != previous.proxy_port
+        {
+            self.source_settings_changed.store(true, std::sync::atomic::Ordering::Release);
         }
         if next.config.game_directory != state.data.config.game_directory {
             self.control.set_retry_folder(&next.config.game_directory);
@@ -1131,6 +1137,8 @@ pub(crate) fn left_behind(list: impl Fn() -> Vec<String>) -> Vec<String> {
 pub(crate) fn test_client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()
+        // Fixtures use local URLs outside the release clients' allowlists.
+        .redirect(crate::request_pacing::redirect_policy(|_, _| true, "too many redirects", "untrusted redirect"))
         .build()
         .expect("test HTTP client without proxy")
 }

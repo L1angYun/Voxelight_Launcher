@@ -929,6 +929,46 @@ describe("library and instance details", () => {
     expect(rows[0].textContent).toContain("Modrinth 2.0 → 2.1");
   });
 
+  it.each([
+    ["Modrinth", { modrinthError: "503" }],
+    ["CurseForge", { curseforgeIncomplete: true }],
+  ] as const)("does not claim there are no updates after an incomplete %s scan", async (_platform, partial) => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false, ...partial };
+      if (name === "list_local_resources") return [presentFile];
+      return [];
+    });
+    await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
+    await clickContentMenu("检查更新");
+    expect(container.textContent).toContain("部分文件没能检查完整，下面可能缺少一些更新。");
+    expect(container.textContent).not.toContain("没有可用更新");
+  });
+
+  it("says the list may be incomplete when Modrinth failed but keeps the CurseForge rows", async () => {
+    const updates: ResourceUpdate[] = [{
+      fileName: "curseforge.jar", name: "CF Fixture", currentVersion: "1.0", newVersion: "1.1",
+      projectId: "456", newVersionId: "1001", enabled: true, source: "curseforge", newFileId: 1001,
+    }];
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod"
+        ? { updates, curseforgeSkipped: false, modrinthError: "fixture-modrinth-diagnostic" }
+        : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources") return resourceType === "mod"
+        ? [{ ...presentFile, name: "curseforge.jar", fileName: "curseforge.jar", path: "curseforge.jar" }]
+        : [];
+      return [];
+    });
+    await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
+    await clickContentMenu("检查更新");
+    expect(container.textContent).toContain("部分文件没能检查完整，下面可能缺少一些更新。");
+    expect(container.textContent).not.toContain("fixture-modrinth-diagnostic");
+    expect(container.querySelectorAll(".vx-notice")).toHaveLength(1);
+    const rows = [...container.querySelectorAll(".vx-resource-row")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("CF Fixture");
+  });
+
   it("clears both CurseForge notices after a failed check and a clean result", async () => {
     let checks = 0;
     let fail: (error: Error) => void = () => {};

@@ -54,6 +54,10 @@ export interface ResourceUpdateCheck {
   curseforgeSkipped: boolean;
   /** CurseForge could not be checked (network or service failure); `updates` still holds the Modrinth rows. */
   curseforgeError?: string;
+  /** At least one project reached the file page limit before the scan could conclude. */
+  curseforgeIncomplete?: boolean;
+  /** Modrinth could not be checked in full; CurseForge still checked every file Modrinth did not identify. */
+  modrinthError?: string;
 }
 export interface ResourceHistory {
   /** The folder the history entry belongs to when all three are loaded together. */

@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "部分檔案未能完整檢查，以下可能缺少一些更新。",
   "instanceSwitcher": {
     "search": "搜尋實例",
     "listLabel": "實例",
@@ -252,6 +253,7 @@
     "proxy.tlsInheritance": "Java 只能繼承 HTTP 代理。請改用 http:// 代理，或選擇「跟隨系統」或「關閉」。",
     "proxy.authentication": "代理伺服器需要有效的認證資訊。請儲存代理認證資訊後重試。",
     "proxy.connection": "無法透過此代理連線。請檢查代理主機與連接埠。",
+    "proxy.testUnavailable": "下載伺服器要求暫停請求，請稍後再測試代理伺服器。",
     "proxy.tls": "TLS 驗證失敗。請檢查代理通訊協定與憑證。",
     "proxy.timeout": "代理連線逾時。",
     "proxy.saveEndpointFirst": "請先儲存代理位址，再修改認證資訊。",

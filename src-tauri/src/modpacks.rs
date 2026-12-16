@@ -150,15 +150,11 @@ fn allowed_download(value: &str) -> Result<reqwest::Url, String> {
 }
 fn client(state: &LauncherState, download: bool) -> Result<reqwest::Client, String> {
     let policy = if download {
-        reqwest::redirect::Policy::custom(|a| {
-            if a.previous().len() >= 5 {
-                a.error("下载重定向过多")
-            } else if allowed_download(a.url().as_str()).is_ok() {
-                a.follow()
-            } else {
-                a.error("下载跳转到不受信任来源")
-            }
-        })
+        crate::request_pacing::redirect_policy(
+            |next, _| allowed_download(next).is_ok(),
+            "下载重定向过多",
+            "下载跳转到不受信任来源",
+        )
     } else {
         reqwest::redirect::Policy::none()
     };
@@ -530,8 +526,11 @@ impl PackFileDownload<'_> {
         let mut slot = None;
         let mut last_error = rejected.unwrap_or_else(|| "整合包没有受支持的下载地址".to_owned());
         let mut written_here = false;
-        for url in urls {
+        for (index, url) in urls.iter().enumerate() {
             let origin = crate::parts::origin(url);
+            // A server that asked to wait: another URL is tried at once, the
+            // last one waits out a short wait.
+            let budget = if index + 1 < urls.len() { Duration::ZERO } else { crate::request_pacing::RETRY_BUDGET };
             let (mut tries, mut refetched, mut restalled) = (0, false, false);
             loop {
                 tries += 1;
@@ -540,6 +539,14 @@ impl PackFileDownload<'_> {
                     slot = self.key.and_then(|key| self.parts.open(key, self.size).ok().flatten());
                 }
                 let protect = written_here && slot.as_ref().is_some_and(|part| part.holds_bytes_from_another(&origin));
+                // A complete part is verified and published without a request.
+                if protect || !slot.as_ref().is_some_and(crate::parts::ResumablePart::complete) {
+                    let wait = crate::request_pacing::wait_for_origin(&origin, budget);
+                    if let Err(failure) = control.during_cancellable_io(wait).await? {
+                        last_error = format!("整合包文件下载失败（HTTP {}）", failure.status);
+                        break;
+                    }
+                }
                 let before = slot.as_ref().map(crate::parts::ResumablePart::mark);
                 let result = if slot.is_some() && !protect {
                     match fetch_part(self.network, url, &mut slot, self.size, control, check).await {
@@ -657,10 +664,18 @@ async fn fetch_whole(
 ) -> Result<(String, String, u64), String> {
     use crate::parts::within_stall;
     let request = network.get(url.clone()).timeout(crate::parts::TRANSFER_TIMEOUT);
+    let origin = crate::parts::origin(url);
     let _connection = crate::parts::connection(&control).await?;
+    // Another request may have been asked to wait while this one waited for its connection.
+    if let Some(failure) = crate::request_pacing::cooldown(&origin) {
+        return Err(format!("整合包文件下载失败（HTTP {}）", failure.status));
+    }
     let response = within_stall(&control, request.send()).await?.map_err(|_| "整合包文件下载失败")?;
     if !response.status().is_success() {
-        return Err(format!("整合包文件下载失败（HTTP {}）", response.status().as_u16()));
+        // The wait the server asks for holds for every later request to it.
+        let failure = crate::request_pacing::HttpFailure::from_response(&response);
+        failure.record(&crate::parts::origin(response.url()), Duration::from_millis(500));
+        return Err(format!("整合包文件下载失败（HTTP {}）", failure.status));
     }
     check(&response)?;
     if response.content_length().is_some_and(|n| n != size) {
@@ -5316,6 +5331,105 @@ mod tests {
         let record = fixture.record();
         assert_eq!(record["done"], MIB as u64, "the second origin fetched in one go and left the part alone");
         assert_eq!(record["validator"]["origin"], format!("http://{}", first.address));
+    }
+
+    #[test]
+    fn a_pack_redirect_cannot_enter_a_cooling_origin() {
+        let fixture = PackFixture::new(64);
+        let waiting = RangeServer::new(vec![Scripted::ok(&fixture.bytes, "\"w\"")]);
+        crate::request_pacing::HttpFailure { status: 429, retry_after: Some(Duration::from_secs(60)) }
+            .record(&format!("http://{}", waiting.address), Duration::ZERO);
+        let edge = RangeServer::new(vec![Scripted::status(302).with_headers(vec![("Location", local(&waiting).to_string())])]);
+        let other = RangeServer::new(vec![Scripted::ok(&fixture.bytes, "\"o\"")]);
+        fixture.run(&[local(&edge), local(&other)]).unwrap();
+        assert_eq!(edge.count(), 1);
+        assert_eq!(waiting.count(), 0);
+        assert_eq!(other.count(), 1);
+    }
+
+    fn check_redirected_pack_wait(resumable: bool) {
+        let fixture = PackFixture::new(64);
+        let destination = RangeServer::new(vec![
+            Scripted::status(429).with_headers(vec![("Retry-After", "60".into())]),
+            Scripted::ok(&fixture.bytes, "\"v\""),
+        ]);
+        let direct = local(&destination);
+        let edge = RangeServer::new(vec![Scripted::status(302).with_headers(vec![("Location", direct.to_string())])]);
+        let download = PackFileDownload {
+            network: &fixture.network, parts: &fixture.store, key: resumable.then_some(&fixture.key),
+            cache_root: &fixture.cache_root, cache: &fixture.cache, size: fixture.bytes.len() as u64,
+        };
+        let matches = |values: &(String, String, u64)| values.1 == fixture.sha512;
+        let urls = [local(&edge), direct];
+        let result = block_on(download.into_cache(&urls, &fixture.control, &any_response, &matches, None));
+        assert_eq!(destination.count(), 1, "the direct fallback must honor the redirected 429");
+        assert!(result.unwrap_err().contains("429"));
+        let wait = crate::request_pacing::cooldown(&crate::parts::origin(&urls[1])).and_then(|h| h.retry_after);
+        assert!(wait.is_some_and(|t| t > Duration::from_secs(50)));
+        assert!(crate::request_pacing::cooldown(&crate::parts::origin(&urls[0])).is_none());
+    }
+
+    #[test]
+    fn a_pack_redirect_records_the_wait_for_a_whole_file() {
+        check_redirected_pack_wait(false);
+    }
+
+    #[test]
+    fn a_pack_redirect_records_the_wait_for_a_resumable_file() {
+        check_redirected_pack_wait(true);
+    }
+
+    #[test]
+    fn a_complete_modpack_part_needs_no_server_during_a_cooldown() {
+        let fixture = PackFixture::new(64);
+        let mut part = fixture.store.open(&fixture.key, 64).unwrap().unwrap();
+        part.restart(crate::parts::Validator::default()).unwrap();
+        part.append(&fixture.bytes).unwrap();
+        drop(part);
+        let waiting = RangeServer::new(Vec::new());
+        crate::request_pacing::HttpFailure { status: 429, retry_after: Some(Duration::from_secs(60)) }
+            .record(&format!("http://{}", waiting.address), Duration::ZERO);
+        fixture.run(&[local(&waiting)]).unwrap();
+        assert_eq!(waiting.count(), 0);
+        assert_eq!(fs::read(&fixture.cache).unwrap(), fixture.bytes);
+    }
+
+    #[test]
+    fn a_modpack_file_skips_a_server_that_asked_to_wait_and_keeps_a_new_wait() {
+        // Files fetched in one go (no part), as small pack files are.
+        let fixture = PackFixture::new(64);
+        let run = |urls: &[reqwest::Url]| {
+            let download = PackFileDownload {
+                network: &fixture.network, parts: &fixture.store, key: None,
+                cache_root: &fixture.cache_root, cache: &fixture.cache, size: fixture.bytes.len() as u64,
+            };
+            let matches = |values: &(String, String, u64)| values.1 == fixture.sha512;
+            block_on(download.into_cache(urls, &fixture.control, &any_response, &matches, None))
+        };
+
+        // A server still inside a long wait is not asked; another origin is.
+        let waiting = RangeServer::new(vec![Scripted::ok(&fixture.bytes, "\"w\"")]);
+        let other = RangeServer::new(vec![Scripted::ok(&fixture.bytes, "\"o\"")]);
+        crate::request_pacing::HttpFailure { status: 429, retry_after: Some(Duration::from_secs(60)) }
+            .record(&format!("http://{}", waiting.address), Duration::ZERO);
+        run(&[local(&waiting), local(&other)]).unwrap();
+        assert_eq!(waiting.count(), 0, "the waiting server was not asked");
+        assert_eq!(other.count(), 1);
+        assert_eq!(fs::read(&fixture.cache).unwrap(), fixture.bytes);
+        fs::remove_file(&fixture.cache).unwrap();
+
+        // A 429 keeps the wait it asks for, and the next URL on the same
+        // server is not asked during it.
+        let limited = RangeServer::new(vec![
+            Scripted::status(429).with_headers(vec![("Retry-After", "60".into())]),
+            Scripted::ok(&fixture.bytes, "\"l\""),
+        ]);
+        let mirror = reqwest::Url::parse(&format!("http://{}/pack/mirror.jar", limited.address)).unwrap();
+        let result = run(&[local(&limited), mirror]);
+        assert!(result.as_ref().unwrap_err().contains("429"), "{result:?}");
+        assert_eq!(limited.count(), 1, "the second URL on the same server waits with the first");
+        let wait = crate::request_pacing::cooldown(&format!("http://{}", limited.address)).and_then(|failure| failure.retry_after);
+        assert!(wait.is_some_and(|wait| wait > Duration::from_secs(50)), "{wait:?}");
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub(crate) enum Error {
     TlsInheritance,
     Authentication,
     Connection,
+    TestUnavailable,
     Tls,
     Timeout,
 }
@@ -37,6 +38,7 @@ impl Error {
             Self::TlsInheritance,
             Self::Authentication,
             Self::Connection,
+            Self::TestUnavailable,
             Self::Tls,
             Self::Timeout,
         ]
@@ -56,6 +58,7 @@ impl Error {
             Self::TlsInheritance => "proxy.tlsInheritance",
             Self::Authentication => "proxy.authentication",
             Self::Connection => "proxy.connection",
+            Self::TestUnavailable => "proxy.testUnavailable",
             Self::Tls => "proxy.tls",
             Self::Timeout => "proxy.timeout",
         }
@@ -517,7 +520,7 @@ pub(crate) async fn test_proxy_connection_inner(
     proxy_host: &str,
     proxy_port: u16,
 ) -> crate::errors::AppResult<ProxyTestResult> {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let settings = Settings::parse(proxy_mode, proxy_scheme, proxy_host.trim(), proxy_port)?;
     let builder = reqwest::Client::builder()
         .https_only(true)
@@ -537,20 +540,10 @@ pub(crate) async fn test_proxy_connection_inner(
         .map_err(|_| Error::Connection)?;
     // The probe target goes through the same allowlist as every other request.
     crate::storage::trusted_url(crate::minecraft::MANIFEST_URL).map_err(|_| Error::Connection)?;
-    let started = Instant::now();
-    let response = client
-        .head(crate::minecraft::MANIFEST_URL)
-        .send()
-        .await
-        .map_err(|error| classify(&error))?;
-    if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-        return Err(Error::Authentication.into());
-    }
-    if !response.status().is_success() {
-        return Err(Error::Connection.into());
-    }
+    let url = reqwest::Url::parse(crate::minecraft::MANIFEST_URL).map_err(|_| Error::Connection)?;
+    let latency = crate::source_select::probe_manifest(&client, url, Duration::from_secs(8)).await?;
     Ok(ProxyTestResult {
-        latency_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+        latency_ms: latency.as_millis().min(u128::from(u64::MAX)) as u64,
     })
 }
 
@@ -891,8 +884,9 @@ pub(crate) fn set_proxy_credentials_inner(
         .map_err(|_| crate::errors::AppError::new("config.busy"))?;
     let submitted = Settings::parse(proxy_mode, proxy_scheme, proxy_host.trim(), proxy_port)?;
     let saved = Settings::from_config(&state.snapshot()?.config)?;
-    store_endpoint_credentials(&state.data_dir, &submitted, &saved, username, password)
-        .map_err(Into::into)
+    let configured = store_endpoint_credentials(&state.data_dir, &submitted, &saved, username, password)?;
+    state.source_settings_changed.store(true, std::sync::atomic::Ordering::Release);
+    Ok(configured)
 }
 
 fn store_endpoint_credentials(

@@ -21,6 +21,8 @@ pub(crate) use crate::process_output::next_process_line;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
+const METADATA_TOO_LARGE: &str = "元数据超出大小限制";
 const VERSION_PROFILE_BYTES: u64 = 8 * 1024 * 1024;
 const VERSION_PROFILE_TOO_LARGE: &str = "版本元数据大小超过 8 MiB";
 
@@ -489,25 +491,30 @@ async fn fetch_bytes_once_with_origin(
         .await
         .map_err(|e| format!("元数据请求失败：{e}"))?;
     if matches!(response.status().as_u16(), 429 | 503) {
-        crate::request_pacing::HttpFailure::from_response(&response).record(&origin, Duration::from_millis(500));
+        crate::request_pacing::HttpFailure::from_response(&response)
+            .record(&crate::parts::origin(response.url()), Duration::from_millis(500));
     }
     let response = response.error_for_status()
         .map_err(|e| format!("下载服务返回错误：{e}"))?;
     if same_origin && (!response.status().is_success() || response.url().origin() != request_url.origin()) {
         return Err("官方安装器校验请求离开发布方源站".into());
     }
+    read_metadata_bytes(response, limit).await
+}
+
+async fn read_metadata_bytes(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     if response
         .content_length()
         .is_some_and(|size| size > limit as u64)
     {
-        return Err("元数据超出大小限制".into());
+        return Err(METADATA_TOO_LARGE.into());
     }
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| e.to_string())?;
         if bytes.len() + chunk.len() > limit {
-            return Err("元数据超出大小限制".into());
+            return Err(METADATA_TOO_LARGE.into());
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -698,6 +705,16 @@ pub(crate) fn parse_json(bytes: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(bytes).map_err(|e| format!("版本元数据无效：{e}"))
 }
 
+pub(crate) async fn valid_manifest_response(response: reqwest::Response) -> bool {
+    read_metadata_bytes(response, MAX_MANIFEST_BYTES).await.and_then(|bytes| parse_manifest(&bytes)).is_ok()
+}
+
+fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
+    let value = parse_json(bytes)?;
+    validate_manifest(&value)?;
+    Ok(value)
+}
+
 fn validate_manifest(value: &Value) -> Result<(), String> {
     if value["latest"]["release"].as_str().is_none()
         || value["latest"]["snapshot"].as_str().is_none()
@@ -810,40 +827,50 @@ async fn read_cached_manifests_with_origin(state: &LauncherState, source: &str) 
     Ok((manifests, publisher))
 }
 
+/// An oversized manifest fails validation before there is any JSON to
+/// parse. An ordinary network failure leaves the probe verdict intact.
+async fn fetch_manifest_candidate(
+    state: &LauncherState,
+    candidate: &UrlCandidate,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+    control: Option<&crate::downloads::DownloadControl>,
+) -> Result<Result<Vec<u8>, String>, String> {
+    let result = fetch_metadata_candidate(state.client()?, &candidate.url, MAX_MANIFEST_BYTES, resolver, control).await?;
+    if matches!(&result, Err(error) if error == METADATA_TOO_LARGE) {
+        crate::source_select::invalid_manifest(state, candidate.mirror);
+    }
+    Ok(result)
+}
+
 async fn manifest_with_resolver(
     state: &LauncherState,
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Result<Value, String> {
-    // Without a usable client (an unreadable proxy credential) the cache still answers.
-    let fetched = match state.client() {
-        Ok(client) => fetch_bytes_candidates_resolved(
-            client,
-            MANIFEST_URL,
-            16 * 1024 * 1024,
-            source,
-            resolver,
-            None,
-            |bytes| {
-                let value = parse_json(bytes)?;
-                validate_manifest(&value)?;
-                Ok(value)
+    let mut errors = Vec::new();
+    for candidate in download_url_candidates(MANIFEST_URL, source)? {
+        let result = match fetch_manifest_candidate(state, &candidate, resolver, None).await {
+            Ok(result) => result,
+            // Without a usable client no origin can answer, but the cache still can.
+            Err(error) => return read_cached_manifests(state, source).await?.into_iter().next().ok_or(error),
+        };
+        let error = match result {
+            Ok(bytes) => match parse_manifest(&bytes) {
+                Ok(value) => {
+                    cache_manifest(state, &bytes, candidate.mirror).await;
+                    return Ok(value);
+                }
+                Err(error) => {
+                    crate::source_select::invalid_manifest(state, candidate.mirror);
+                    error
+                }
             },
-        )
-        .await,
-        Err(error) => Err(error),
-    };
-    match fetched {
-        Ok((bytes, value, candidate)) => {
-            cache_manifest(state, &bytes, candidate.mirror).await;
-            Ok(value)
-        }
-        Err(error) => read_cached_manifests(state, source)
-            .await?
-            .into_iter()
-            .next()
-            .ok_or(error),
+            Err(error) => error,
+        };
+        errors.push(format!("{}：{error}", candidate.url));
     }
+    read_cached_manifests(state, source).await?.into_iter().next()
+        .ok_or_else(|| format!("元数据候选均失败：{}", errors.join("；")))
 }
 
 pub async fn manifest(state: &LauncherState) -> Result<Value, String> {
@@ -1339,15 +1366,19 @@ async fn is_official_id_in_allowed_manifests(
     if prefetched.is_none() {
         let mut fetched = Vec::new();
         for candidate in download_url_candidates(MANIFEST_URL, source)? {
-            let Ok(bytes) =
-                fetch_metadata_candidate(state.client()?, &candidate.url, 16 * 1024 * 1024, resolver, control).await?
-            else {
+            let Ok(bytes) = fetch_manifest_candidate(state, &candidate, resolver, control).await? else {
                 continue;
             };
-            let Ok(manifest) = parse_json(&bytes) else { continue };
-            let valid = validate_manifest(&manifest).is_ok();
-            if !valid && candidate.mirror {
+            let Ok(manifest) = parse_json(&bytes) else {
+                crate::source_select::invalid_manifest(state, candidate.mirror);
                 continue;
+            };
+            let valid = validate_manifest(&manifest).is_ok();
+            if !valid {
+                crate::source_select::invalid_manifest(state, candidate.mirror);
+                if candidate.mirror {
+                    continue;
+                }
             }
             // Keep publisher hashes for the terminal parent even if another entry is malformed.
             let listed = valid && manifest_version(&manifest, id).is_ok();
@@ -1768,15 +1799,11 @@ pub(crate) fn mirror_download_client(data_dir: &Path, config: &Config) -> Result
         .user_agent(concat!("VoxelightLauncher/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(180))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                attempt.error("too many redirects")
-            } else if validate_mirror_file_redirect(attempt.url().as_str()).is_ok() {
-                attempt.follow()
-            } else {
-                attempt.error("unsafe mirror file redirect")
-            }
-        }));
+        .redirect(crate::request_pacing::redirect_policy(
+            |next, _| validate_mirror_file_redirect(next).is_ok(),
+            "too many redirects",
+            "unsafe mirror file redirect",
+        ));
     crate::network::for_config_builder(data_dir, config, builder)?
         .build()
         .map_err(|_| "proxy.connection".into())
@@ -2716,15 +2743,7 @@ async fn official_metadata_at_paths_with_prefetched(
         {
             (bytes.clone(), value.clone())
         } else {
-            let bytes = match fetch_metadata_candidate(
-                state.client()?,
-                &candidate.url,
-                16 * 1024 * 1024,
-                resolver,
-                control,
-            )
-            .await?
-            {
+            let bytes = match fetch_manifest_candidate(state, &candidate, resolver, control).await? {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     errors.push(format!("{}：{error}", candidate.url));
@@ -2734,6 +2753,7 @@ async fn official_metadata_at_paths_with_prefetched(
             let value = match parse_json(&bytes) {
                 Ok(value) => value,
                 Err(error) => {
+                    crate::source_select::invalid_manifest(state, candidate.mirror);
                     errors.push(format!("{}：{error}", candidate.url));
                     continue;
                 }
@@ -2749,6 +2769,7 @@ async fn official_metadata_at_paths_with_prefetched(
             }
         }
         if let Err(error) = validate_manifest(&manifest) {
+            crate::source_select::invalid_manifest(state, candidate.mirror);
             errors.push(format!("{}：{error}", candidate.url));
             continue;
         }
@@ -7763,6 +7784,7 @@ mod tests {
             let mut state = source_test_state(&directory);
             // A saved proxy credential could not be read at startup.
             state.fail_client("proxy.connection");
+            assert_eq!(manifest_with_resolver(&state, "official", &identity_url).await.unwrap_err(), "proxy.connection");
             let config = state.snapshot().unwrap().config;
             let root = PathBuf::from(&config.game_directory);
             let sha1 = |bytes: &[u8]| format!("{:x}", Sha1::digest(bytes));
@@ -9203,6 +9225,47 @@ mod tests {
     }
 
     #[test]
+    fn oversized_manifests_invalidate_the_preferred_source_in_every_fetch_path() {
+        block_on(async {
+            let directory = source_test_directory("oversized-manifest");
+            let state = source_test_state(&directory);
+            let limit = MAX_MANIFEST_BYTES + 1;
+            let declared = Scripted::status(200).without_length().with_headers(vec![("Content-Length", limit.to_string())]);
+            let streamed = Scripted::status(200).without_length().with_body(vec![b' '; limit]);
+            let official = RangeServer::new(vec![declared.clone(), streamed, declared.clone(), declared]);
+            let mirror = RangeServer::repeating(vec![Scripted::status(500)]);
+            let resolver = two_servers(&official, &mirror);
+            let mut stale = Vec::new();
+            for path in ["declared", "streamed", "prefetch", "profile"] {
+                *state.source_verdict.lock().await = Some(crate::source_select::rank(
+                    Some(Duration::from_millis(10)), None, std::time::Instant::now(),
+                ));
+                match path {
+                    "prefetch" => {
+                        assert!(!is_official_id_in_allowed_manifests(
+                            &state, "fixture", "auto", &resolver, None, &mut None,
+                        ).await.unwrap());
+                    }
+                    "profile" => {
+                        assert!(official_metadata_with_resolver(&state, "fixture", &directory, "auto", &resolver).await.is_err());
+                    }
+                    _ => {
+                        let error = manifest_with_resolver(&state, "auto", &resolver).await.unwrap_err();
+                        assert!(error.contains("元数据超出大小限制"), "{path}: {error}");
+                    }
+                }
+                if state.source_verdict.lock().await.is_some() {
+                    stale.push(path);
+                }
+            }
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+            assert_eq!(official.count(), 4);
+            assert!(stale.is_empty(), "oversized manifest kept the previous verdict in {stale:?}");
+        });
+    }
+
+    #[test]
     fn manifest_bad_json_falls_back_and_valid_cache_works_offline() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let directory = source_test_directory("manifest-cache");
@@ -9226,9 +9289,13 @@ mod tests {
                 ),
             ]);
             let resolver = server.resolver();
+            *state.source_verdict.lock().await = Some(crate::source_select::rank(
+                Some(Duration::from_millis(10)), None, std::time::Instant::now(),
+            ));
             let value = manifest_with_resolver(&state, "auto", &resolver)
                 .await
                 .unwrap();
+            assert!(state.source_verdict.lock().await.is_none(), "a bad manifest invalidates the preferred source");
             assert_eq!(value["versions"][0]["url"], metadata_url);
             assert_eq!(
                 server.requests(),

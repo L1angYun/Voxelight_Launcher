@@ -524,6 +524,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
   const [history, setHistory] = useState<ResourceHistory[] | null>(null);
   const [curseforgeSkipped, setCurseforgeSkipped] = useState(false);
   const [curseforgeFailed, setCurseforgeFailed] = useState(false);
+  const [updatesIncomplete, setUpdatesIncomplete] = useState(false);
   const [busy, setBusy] = useState(versionId && desktop ? "files" : "");
   const [error, setError] = useState<{ cause: LauncherError; action: string } | null>(null);
   const [readError, setReadError] = useState<LauncherError | null>(null);
@@ -585,6 +586,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     setHistory(null);
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
+    setUpdatesIncomplete(false);
     void refresh();
     return () => { owner.current = null; shown.current += 1; };
   }, [refresh]);
@@ -673,6 +675,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
       setUpdates(null);
       setCurseforgeSkipped(false);
       setCurseforgeFailed(false);
+      setUpdatesIncomplete(false);
       setNoticeParams({ count: result.deleted.length });
       setNotice("resourceDeleted");
       await loadAll(current);
@@ -709,6 +712,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     setUpdates(null);
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
+    setUpdatesIncomplete(false);
     const results = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
       const result = await command<ResourceUpdateCheck>("check_resource_updates", { versionId, instanceId, resourceType })
         .catch((cause) => {
@@ -722,6 +726,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
       (result?.updates ?? []).map((update) => ({ ...update, kind: resourceType }))));
     setCurseforgeSkipped(results.some(({ result }) => Boolean(result?.curseforgeSkipped)));
     setCurseforgeFailed(results.some(({ result }) => Boolean(result?.curseforgeError)));
+    setUpdatesIncomplete(results.some(({ result }) => Boolean(result?.modrinthError || result?.curseforgeIncomplete)));
   }), [instanceId, run, versionId]);
 
   const readHistory = useCallback(async (current: () => boolean) => {
@@ -750,6 +755,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     setUpdates(null);
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
+    setUpdatesIncomplete(false);
     setNotice("resourceRolledBack");
     await loadAll(current);
   }), [ask, instanceId, loadAll, run, versionId]);
@@ -764,6 +770,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     setUpdates(null);
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
+    setUpdatesIncomplete(false);
     setNotice("resourceRecovered");
     setHistory((previous) => previous?.filter((item) => item.updateId !== entry.updateId) ?? previous);
     await loadAll(current);
@@ -802,6 +809,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
         setUpdates(left.length ? left : null);
         setCurseforgeSkipped(false);
         setCurseforgeFailed(false);
+        setUpdatesIncomplete(false);
       }
     }
     if (remaining.length && failure) {
@@ -842,7 +850,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
   const importFiles = useCallback(() => importPaths(), [importPaths]);
 
   return {
-    kind, setKind, view, setView, files, updates, history, curseforgeSkipped, curseforgeFailed, checkingUpdates: busy === "updates",
+    kind, setKind, view, setView, files, updates, history, curseforgeSkipped, curseforgeFailed, updatesIncomplete, checkingUpdates: busy === "updates",
     busy, error, readError, notice, noticeParams, selectedFiles, selectedKeys, selectFile, selectVisible,
     clearSelection, refresh, toggle, toggleMany, deleteMany, checkUpdates, showHistory,
     rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,

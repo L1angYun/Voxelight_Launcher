@@ -222,11 +222,21 @@ impl RangeServer {
                     let mut headers: HashMap<String, String> = text
                         .lines()
                         .skip(1)
+                        .take_while(|line| !line.is_empty())
                         .filter_map(|line| line.split_once(':'))
                         .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
                         .collect();
                     if let Some(target) = text.lines().next().and_then(|line| line.split_whitespace().nth(1)) {
                         headers.insert(":path".into(), target.to_owned());
+                    }
+                    // A batch POST can exceed the first read. Closing with an
+                    // unread request body can reset the connection on Windows.
+                    if let Some(length) = headers.get("content-length").and_then(|value| value.parse::<usize>().ok()) {
+                        if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                            let remaining = length.saturating_sub(request.len() - end - 4);
+                            let mut body = std::io::Read::take(&mut stream, remaining as u64);
+                            let _ = std::io::copy(&mut body, &mut std::io::sink());
+                        }
                     }
                     let reply = reply.for_request(&headers);
                     let index = {

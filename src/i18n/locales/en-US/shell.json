@@ -1,4 +1,5 @@
 {
+  "updatesIncomplete": "Some files could not be fully checked, so updates may be missing from this list.",
   "instanceSwitcher": {
     "search": "Search instances",
     "listLabel": "Instances",
@@ -253,6 +254,7 @@
     "proxy.tlsInheritance": "Java can only inherit an HTTP proxy. Use an http:// proxy, Follow system, or Off.",
     "proxy.authentication": "The proxy requires valid credentials. Save them and try again.",
     "proxy.connection": "Could not connect through this proxy. Check the host and port.",
+    "proxy.testUnavailable": "The download server asked us to wait. Try testing the proxy again later.",
     "proxy.tls": "TLS verification failed. Check that the proxy protocol and certificates are correct.",
     "proxy.timeout": "The proxy connection timed out.",
     "proxy.saveEndpointFirst": "Save the proxy address before changing credentials.",

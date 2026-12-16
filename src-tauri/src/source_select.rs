@@ -36,7 +36,8 @@ fn millis(value: Duration) -> u64 {
     value.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
-/// `None` means the probe failed (error, timeout or a non-2xx status).
+/// `None` means the probe failed (error, timeout, a non-2xx status, an answer
+/// that is not JSON, or a server that asked to wait).
 pub(crate) fn rank(official: Option<Duration>, mirror: Option<Duration>, at: Instant) -> Verdict {
     let mirror_first = match (official, mirror) {
         (None, Some(_)) => true,
@@ -66,11 +67,57 @@ async fn probe_one(
     url: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Option<Duration> {
-    let request = crate::minecraft::resolve_request_url(url, resolver).ok()?;
+    let request = reqwest::Url::parse(&crate::minecraft::resolve_request_url(url, resolver).ok()?).ok()?;
+    probe_manifest(client, request, PROBE_TIMEOUT).await.ok()
+}
+
+/// Both automatic selection and the proxy diagnostic must reach a usable
+/// manifest. Measure header latency but validate the bounded body before
+/// accepting the result.
+pub(crate) async fn probe_manifest(
+    client: &reqwest::Client,
+    request: reqwest::Url,
+    timeout: Duration,
+) -> Result<Duration, crate::network::Error> {
+    use crate::network::Error;
+    let origin = crate::parts::origin(&request);
+    if crate::request_pacing::cooldown(&origin).is_some() {
+        return Err(Error::TestUnavailable);
+    }
     let started = Instant::now();
-    // Latency to the response headers; the body is dropped unread.
-    let response = client.get(request).timeout(PROBE_TIMEOUT).send().await.ok()?;
-    response.status().is_success().then(|| started.elapsed())
+    let response = client.get(request).timeout(timeout).send().await.map_err(|error| crate::network::classify(&error))?;
+    let latency = started.elapsed();
+    if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        return Err(Error::Authentication);
+    }
+    if !response.status().is_success() {
+        let failure = crate::request_pacing::HttpFailure::from_response(&response);
+        failure.record(&crate::parts::origin(response.url()), Duration::from_millis(500));
+        return Err(if failure.limited() { Error::TestUnavailable } else { Error::Connection });
+    }
+    if html_answer(response.headers()) || !crate::minecraft::valid_manifest_response(response).await {
+        return Err(Error::Connection);
+    }
+    Ok(latency)
+}
+
+/// Whether a response is an HTML page, such as the sign-in or block page of
+/// a filtering proxy, instead of the JSON that was asked for.
+pub(crate) fn html_answer(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("text/html"))
+}
+
+/// A real manifest request contradicted a successful probe. Do not discard
+/// a different source's verdict or wait behind a new probe in progress.
+pub(crate) fn invalid_manifest(state: &LauncherState, mirror: bool) {
+    if let Ok(mut cached) = state.source_verdict.try_lock() {
+        if cached.as_ref().is_some_and(|v| v.conclusive && v.mirror_first == mirror) {
+            *cached = None;
+        }
+    }
 }
 
 async fn probe(
@@ -145,6 +192,9 @@ pub(crate) async fn effective_with(
     // Held across the probe so concurrent callers share one probe pair; a task
     // waiting here behind another caller's probe still honours Cancel.
     let mut cached = crate::download_io::cancellable(control, state.source_verdict.lock()).await?;
+    if state.source_settings_changed.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        *cached = None;
+    }
     let reusable = cached
         .as_ref()
         .filter(|verdict| {
@@ -208,7 +258,11 @@ fn view(verdict: &Verdict) -> VerdictView {
 pub(crate) async fn get_download_source_verdict(
     state: tauri::State<'_, Arc<LauncherState>>,
 ) -> crate::errors::AppResult<Option<VerdictView>> {
-    Ok(state.source_verdict.lock().await.as_ref().map(view))
+    let cached = state.source_verdict.lock().await;
+    if state.source_settings_changed.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(None);
+    }
+    Ok(cached.as_ref().map(view))
 }
 
 #[cfg(test)]

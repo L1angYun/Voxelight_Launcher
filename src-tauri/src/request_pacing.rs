@@ -124,6 +124,26 @@ pub(crate) fn cooldown(origin: &str) -> Option<HttpFailure> {
     (!remaining.is_zero()).then_some(HttpFailure { status: entry.status, retry_after: Some(remaining) })
 }
 
+/// A redirect starts a new request. Check each approved hop against the
+/// same server deadlines as a direct request, without waiting in the policy.
+pub(crate) fn redirect_policy(
+    trusted: fn(&str, &str) -> bool,
+    too_many: &'static str,
+    untrusted: &'static str,
+) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 {
+            attempt.error(too_many)
+        } else if !attempt.previous().first().is_some_and(|first| trusted(attempt.url().as_str(), first.as_str())) {
+            attempt.error(untrusted)
+        } else if cooldown(&crate::parts::origin(attempt.url())).is_some() {
+            attempt.error("download server requested a delay")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
 pub(crate) async fn wait_for_origin(origin: &str, budget: Duration) -> Result<(), HttpFailure> {
     let started = Instant::now();
     // Another response can extend the deadline during a wait.
