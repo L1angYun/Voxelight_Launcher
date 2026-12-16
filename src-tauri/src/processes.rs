@@ -1279,7 +1279,8 @@ fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instanc
 // A JVM may die before rotating latest.log. FAT rounds file times down by
 // up to two seconds, so keep the existing tolerance at the start.
 fn current_log(time: SystemTime, start: Option<SystemTime>, end: Option<SystemTime>) -> bool {
-    start.is_none_or(|start| time + std::time::Duration::from_secs(2) >= start)
+    start.and_then(|start| start.checked_sub(std::time::Duration::from_secs(2)))
+        .is_none_or(|earliest| time >= earliest)
         && end.is_none_or(|end| time < end)
 }
 
@@ -1300,10 +1301,7 @@ pub(crate) fn diagnose_instance_inner(
     });
     let session_end = next_shared_launch(&data, instance);
     let session_start = instance.and_then(launch_time)
-        .or_else(|| {
-            // Allow coarse filesystem timestamps and trailing shutdown log lines.
-            latest.as_ref()?.0.checked_sub(std::time::Duration::from_secs(2))
-        });
+        .or_else(|| latest.as_ref().map(|(time, _)| *time));
     let latest = latest.filter(|(time, _)| current_log(*time, session_start, session_end))
         .map(|(_, path)| path);
     let mut candidates = Vec::new();
@@ -1314,9 +1312,7 @@ pub(crate) fn diagnose_instance_inner(
                 && entry.file_type().is_ok_and(|t| t.is_file())
             {
                 if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
-                    if session_start.is_none_or(|start| modified >= start)
-                        && session_end.is_none_or(|end| modified < end)
-                    {
+                    if current_log(modified, session_start, session_end) {
                         candidates.push((modified, path));
                     }
                 }
@@ -2208,7 +2204,9 @@ mod tests {
         let date = chrono::DateTime::<chrono::Utc>::from(launch).to_rfc3339();
         let set_time = |time| std::fs::File::options().write(true).open(&crash).unwrap().set_modified(time).unwrap();
         let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap().kind;
-        set_time(launch - std::time::Duration::from_secs(1));
+        // Without launch history, allow only two seconds before latest.log.
+        let latest = fixture.game.join("logs/latest.log").metadata().unwrap().modified().unwrap();
+        set_time(latest - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
         fixture.state.update(|data| {
             data.instances.push(crate::models::Instance {
@@ -2218,7 +2216,11 @@ mod tests {
             });
             Ok(())
         }).unwrap();
+        set_time(launch - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
+        // FAT can round a crash just after the launch down to an earlier time.
+        set_time(launch - std::time::Duration::from_secs(1));
+        assert_eq!(diagnose(), DiagnosisKind::Memory);
         set_time(launch + std::time::Duration::from_secs(1));
         assert_eq!(diagnose(), DiagnosisKind::Memory);
         fixture.cleanup();
