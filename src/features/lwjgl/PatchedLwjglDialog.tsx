@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { Notice } from "../../components/ui/Notice";
 import type { PatchedLwjglInfo } from "../../lib/launcher";
 
 /**
@@ -62,10 +63,9 @@ export function PatchedLwjglDialog({ open, onOpenChange, info, failed, onRetry }
               </dl>
             </>
           ) : failed ? (
-            <div className="vx-lwjgl-dialog__failed" role="alert">
-              <p>{t("settings:patchedLwjgl.versionsFailed")}</p>
-              <Button size="sm" variant="secondary" onClick={onRetry}>{t("common:actions.retry")}</Button>
-            </div>
+            <Notice tone="danger" actions={<Button size="sm" variant="secondary" onClick={onRetry}>{t("common:actions.retry")}</Button>}>
+              {t("settings:patchedLwjgl.versionsFailed")}
+            </Notice>
           ) : (
             <LoadingStatus active>{t("settings:patchedLwjgl.versionsLoading")}</LoadingStatus>
           )}
