@@ -114,6 +114,8 @@ Voxelight Launcher 遵循 [语义化版本 2.0.0（SemVer）](https://semver.org
 5. `node scripts/prepare-release-assets.mjs --version <版本> --installer releases\<版本>-installer\VoxelightLauncher-<版本>-x64-setup.exe --source releases\<版本>\VoxelightLauncher-<版本>-source.zip --out releases\<版本>-assets`（预发布构建加 `--prerelease`）。
 6. 把这四个文件上传到 `v<版本>` 的 GitHub 发布和 Gitee 发布（`-alpha`/`-beta`/`-rc` 勾选为预发布）：先传安装程序、源码包和 `SHA256SUMS.txt`，最后传 `update.json`。
 
+Release 构建（`scripts\build.ps1`、`npm run desktop:build`）通过 Cargo 的 `--config build.rustflags` 把二进制文件里本机的文件夹（用户目录、仓库目录、Cargo 输出目录、Cargo 注册表、Rust 工具链）换成中性的名称，这个参数会追加到本地 Cargo 配置的 rustflags 后面。之后 `scripts\build.ps1` 发现启动器或 Setup 里仍有这些文件夹就会失败，`prepare-release-assets.mjs` 也会拒绝这样的安装程序；`node scripts/check-binary-paths.mjs [--root <文件夹>] <文件>...` 可以检查任意文件。本地配置里的 `target.<triple>.rustflags` 优先于 `build.rustflags`，所以本地参数请写在 `build.rustflags` 里。`env!` 编译进去的值不会被替换，所以 release 构建里的代码不能读取 `CARGO_MANIFEST_DIR` 或 `OUT_DIR`（测试和只在 debug 构建里的代码可以）；`tests/unit/build-folder-source.test.mjs` 会检查这一点。
+
 `release-metadata.mjs` 和 `prepare-release-assets.mjs` 从不上传、签名或运行任何东西。内置自动更新器默认只推送正式版本，用户在 **设置 → 关于** 中选择 **测试版（Beta）** 更新通道后会额外检测预发布版本；安装程序必须保持固定名称，且小于 512 MiB。
 
 ## 冒烟测试

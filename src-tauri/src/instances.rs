@@ -4137,9 +4137,7 @@ fn restore_directory(state: &LauncherState, config: &crate::models::Config, curr
     let configured = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
     let configured = crate::processes::canonical_game_directory(&configured)?;
     let profile = crate::processes::canonical_game_directory(&state.data_dir)?;
-    // A release may run on a machine where the build checkout/drive does not
-    // exist. A local checkout still participates in canonical comparisons.
-    let source = crate::processes::canonical_game_directory(Path::new(env!("CARGO_MANIFEST_DIR"))).ok();
+    let source = build_checkout();
     let contains = |parent: &Path, child: &Path| crate::processes::directory_tail(child, parent).is_some();
     let overlaps = |a: &Path, b: &Path| contains(a, b) || contains(b, a);
     // Only an independent instance directory can be replaced in place.
@@ -4147,6 +4145,20 @@ fn restore_directory(state: &LauncherState, config: &crate::models::Config, curr
         return Err(SHARED_ROOT_RESTORE.into());
     }
     Ok(directory)
+}
+
+/// The checkout a development build runs from, which a restore must not
+/// replace; it may not exist where the build runs.
+#[cfg(any(test, debug_assertions))]
+fn build_checkout() -> Option<PathBuf> {
+    crate::processes::canonical_game_directory(Path::new(env!("CARGO_MANIFEST_DIR"))).ok()
+}
+
+/// A release build names no folder of the machine that built it: the path
+/// remapping never rewrites a value env! compiles in.
+#[cfg(not(any(test, debug_assertions)))]
+fn build_checkout() -> Option<PathBuf> {
+    None
 }
 
 const SHARED_ROOT_RESTORE: &str = "共享游戏根目录或启动器目录不能原地恢复。请将备份导入为新的独立实例。";

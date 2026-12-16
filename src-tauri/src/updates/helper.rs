@@ -7,7 +7,8 @@
 //! Before READY: validate the staging identity, open the installer
 //! deny-write and hash it, and check the parent by PID and creation time.
 //! After READY: wait for the parent to exit, hash again, run the installer
-//! with exactly `/P /UPDATE /R`, then clean up. A failure writes helper.log,
+//! with exactly `/P /UPDATE /R` (and `/D=` naming the running launcher's
+//! installation folder), then clean up. A failure writes helper.log,
 //! shows the error with the log path and starts the old launcher again.
 use super::process::{self, Identity};
 use std::ffi::OsString;
@@ -133,6 +134,48 @@ pub(crate) fn validate_staging(installer: &Path, root: &Path) -> Result<(), Stri
     Ok(())
 }
 
+/// A moved installation keeps its uninstaller and bundled license files.
+/// A loose copy leaves the destination to NSIS. NSIS takes `/D=` unquoted
+/// and only as an absolute path with `\`.
+pub(crate) fn install_destination(launcher: &Path) -> Option<PathBuf> {
+    use std::io::{BufReader, Read};
+    use std::path::Component;
+    let folder: PathBuf = launcher.parent()?.components().collect();
+    let mut components = folder.components();
+    let plain_root = match components.next() {
+        Some(Component::Prefix(prefix)) => {
+            matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::UNC(..))
+        }
+        _ => cfg!(not(windows)),
+    };
+    let text = folder.to_str()?;
+    if !plain_root
+        || !folder.is_absolute()
+        || components.any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+        || text.contains('"')
+        || (cfg!(windows) && text.contains('/'))
+        || text.chars().any(char::is_control)
+        || text.encode_utf16().count() >= 1024
+    {
+        return None;
+    }
+    // Other NSIS apps also ship uninstall.exe. Identify our bundle by the
+    // project in its license inventory, independent of the installed version.
+    let inventory = folder.join("licenses/dependency-inventory.json");
+    for path in [folder.join("uninstall.exe"), folder.join("licenses/THIRD_PARTY_NOTICES.md"), inventory.clone()] {
+        if !crate::instances::checked_absolute(&path).ok()?.is_file() {
+            return None;
+        }
+    }
+    #[derive(serde::Deserialize)]
+    struct Inventory {
+        project: String,
+    }
+    let file = std::fs::File::open(inventory).ok()?.take(1024 * 1024);
+    let inventory: Inventory = serde_json::from_reader(BufReader::new(file)).ok()?;
+    (inventory.project == "Voxelight Launcher").then_some(folder)
+}
+
 fn hash_matches(file: &mut std::fs::File, size: u64, sha256: &str) -> bool {
     use sha2::{Digest, Sha256};
     use std::io::{Read, Seek, SeekFrom};
@@ -178,12 +221,14 @@ pub(crate) trait Deps {
     fn others_running(&self, launcher: &Path) -> Result<bool, String>;
     /// The user's own fresh environment, for the programs started for them.
     fn user_environment(&self) -> Option<Vec<(OsString, OsString)>>;
-    /// Runs the installer (working directory System32); its exit code, or
-    /// the OS error code when it could not start.
+    /// Runs the installer (working directory System32), bound to `destination`
+    /// when there is one; its exit code, or the OS error code when it could
+    /// not start.
     fn run_installer(
         &self,
         installer: &Path,
         args: &[&str],
+        destination: Option<&Path>,
         environment: Option<&[(OsString, OsString)]>,
     ) -> Result<i32, Option<i32>>;
     fn ready(&self);
@@ -303,7 +348,8 @@ pub(crate) fn run(inputs: &Inputs, root: &Path, deps: &dyn Deps) -> Outcome {
     if !hash_matches(&mut locked, inputs.size, &inputs.sha256) {
         return fail("verify-installer", None, None, locked, true);
     }
-    let code = match deps.run_installer(&inputs.installer, &INSTALLER_ARGS, Some(&environment)) {
+    let destination = install_destination(&inputs.relaunch);
+    let code = match deps.run_installer(&inputs.installer, &INSTALLER_ARGS, destination.as_deref(), Some(&environment)) {
         Ok(code) => code,
         Err(os_error) => return fail("start-installer", None, os_error, locked, true),
     };
@@ -326,6 +372,36 @@ fn with_environment(command: &mut std::process::Command, environment: Option<&[(
     if let Some(pairs) = environment {
         command.env_clear().envs(pairs.iter().map(|(key, value)| (key, value)));
     }
+}
+
+/// The installer command. NSIS reads `/D=` only as the last argument and
+/// unquoted, even when the folder has spaces.
+pub(crate) fn installer_command(
+    installer: &Path,
+    args: &[&str],
+    destination: Option<&Path>,
+    environment: Option<&[(OsString, OsString)]>,
+) -> std::process::Command {
+    let mut command = std::process::Command::new(installer);
+    command.args(args);
+    if let Some(destination) = destination {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut raw = OsString::from("/D=");
+            raw.push(destination.as_os_str());
+            command.raw_arg(raw);
+        }
+        #[cfg(not(windows))]
+        {
+            command.arg(format!("/D={}", destination.display()));
+        }
+    }
+    with_environment(&mut command, environment);
+    if let Some(system) = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32")) {
+        command.current_dir(system);
+    }
+    command
 }
 
 impl Deps for System {
@@ -351,16 +427,12 @@ impl Deps for System {
         &self,
         installer: &Path,
         args: &[&str],
+        destination: Option<&Path>,
         environment: Option<&[(OsString, OsString)]>,
     ) -> Result<i32, Option<i32>> {
-        let system = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32"));
-        let mut command = std::process::Command::new(installer);
-        command.args(args);
-        with_environment(&mut command, environment);
-        if let Some(system) = system {
-            command.current_dir(system);
-        }
-        let status = command.status().map_err(|error| error.raw_os_error())?;
+        let status = installer_command(installer, args, destination, environment)
+            .status()
+            .map_err(|error| error.raw_os_error())?;
         status.code().ok_or(None)
     }
     fn ready(&self) {

@@ -69,9 +69,14 @@ if (-not (Test-Path -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json')))
 Set-Location -LiteralPath $root
 
 $nodeCmd = (Get-Command node.exe -ErrorAction Stop).Source
+$previousTarget = $env:CARGO_TARGET_DIR
+$previousEncoding = [Console]::OutputEncoding
+try {
+# Windows PowerShell decodes native stdout with the console code page.
+# Node writes UTF-8 paths, including the JSON returned by build-runtime.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $targetDir = & $nodeCmd (Join-Path $root 'scripts\build-runtime.mjs') --print-target-dir
 if ($LASTEXITCODE -ne 0 -or -not $targetDir) { throw 'Could not resolve the Windows build output directory.' }
-$previousTarget = $env:CARGO_TARGET_DIR
 if ($PrepareSigning) {
     $signingRoot = Join-Path $targetDir 'signing-builds'
     foreach ($directory in @($targetDir, $signingRoot)) {
@@ -89,7 +94,6 @@ if ($PrepareSigning) {
     New-Item -ItemType Directory -Path $targetDir | Out-Null
     $env:CARGO_TARGET_DIR = $targetDir
 }
-try {
 function Get-ArtifactDirectories {
     $json = & $nodeCmd (Join-Path $root 'scripts\build-runtime.mjs') --print-artifact-dirs
     if ($LASTEXITCODE -ne 0) { throw 'Could not locate the Cargo artifact profile directories.' }
@@ -119,6 +123,23 @@ function Format-Size([long]$Bytes) {
     if ($Bytes -ge 1MB) { return '{0:N2} MB' -f ($Bytes / 1MB) }
     if ($Bytes -ge 1KB) { return '{0:N0} KB' -f ($Bytes / 1KB) }
     return "$Bytes B"
+}
+
+# Runs a build tool with each argument passed on its own, so a non-ASCII user
+# or checkout folder reaches it intact, and copies its output to the console
+# and the build log. Its stderr (Cargo and npm report progress there) is kept
+# as plain text: under 'Stop', Windows PowerShell 5 would end the build at the
+# first such line. Returns the tool's exit code.
+function Invoke-LoggedTool([string]$Tool, [string[]]$Arguments, [string]$LogPath) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = -1
+    try {
+        & $Tool @Arguments 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $LogPath -Append | Out-Host
+        return $global:LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
 }
 
 function Test-FileLocked([string]$Path) {
@@ -226,16 +247,8 @@ if (-not (Test-Path -LiteralPath $logDir)) {
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 }
 
-$tauriArgs = 'build'
-if ($NoBundle) { $tauriArgs = 'build --no-bundle' }
-
-# Run through a scratch .cmd so npm's stderr stays plain text and PowerShell
-# does not turn it into terminating NativeCommandError records.
-$launcher = Join-Path $env:TEMP ('voxelight-build-{0}.cmd' -f $PID)
-@(
-    '@echo off',
-    "`"$npmCmd`" run tauri -- $tauriArgs 2>&1"
-) | Set-Content -LiteralPath $launcher -Encoding ASCII
+$tauriArgs = @('build')
+if ($NoBundle) { $tauriArgs += '--no-bundle' }
 
 $header = @(
     "# Voxelight Launcher build log",
@@ -253,9 +266,7 @@ $header | Tee-Object -FilePath $logPath | Out-Null
 
 Write-Step "Building (log: $logPath)"
 
-& cmd.exe /c $launcher | Tee-Object -FilePath $logPath -Append
-$code = $LASTEXITCODE
-Remove-Item -LiteralPath $launcher -Force -ErrorAction SilentlyContinue
+$code = Invoke-LoggedTool -Tool $npmCmd -Arguments (@('run', 'tauri', '--') + $tauriArgs) -LogPath $logPath
 
 # --------------------------------------------------------------------------
 # Result
@@ -315,19 +326,13 @@ function Repair-SetupArtifactIntegrity([string]$RepairScript, [string[]]$Targets
     return 0
 }
 
+# The profile folders where this run built Voxelight Setup.
+$setupDirectories = @()
 if (-not $NoBundle) {
     Write-Step 'Building Voxelight Setup'
     $artifactDirectories = @(Get-ArtifactDirectories)
-    $setupBuiltCount = 0
 
-    $setupUiLauncher = Join-Path $env:TEMP ('voxelight-setup-ui-{0}.cmd' -f $PID)
-    @(
-        '@echo off',
-        "`"$npmCmd`" run setup:build 2>&1"
-    ) | Set-Content -LiteralPath $setupUiLauncher -Encoding ASCII
-    & cmd.exe /c $setupUiLauncher | Tee-Object -FilePath $logPath -Append
-    $setupUiCode = $LASTEXITCODE
-    Remove-Item -LiteralPath $setupUiLauncher -Force -ErrorAction SilentlyContinue
+    $setupUiCode = Invoke-LoggedTool -Tool $npmCmd -Arguments @('run', 'setup:build') -LogPath $logPath
     if ($setupUiCode -ne 0) {
         Write-Fail "Voxelight Setup frontend build exited with $setupUiCode"
         Write-Host "  full log: $logPath" -ForegroundColor DarkGray
@@ -339,8 +344,16 @@ if (-not $NoBundle) {
     $previousPayload = $env:VOXELIGHT_SETUP_PAYLOAD
     $previousExpected = $env:VOXELIGHT_SETUP_EXPECTED_INSTALL_BYTES
     $previousSetupTarget = $env:CARGO_TARGET_DIR
+    # The folder remapping the launcher build gets from scripts\tauri.mjs, as a
+    # Cargo config file: Cargo adds it to rustflags from a local Cargo config.
+    $remapConfig = Join-Path $logDir ('path-remap-{0}.toml' -f $PID)
     try {
         $env:CARGO_TARGET_DIR = $targetDir
+        & $nodeCmd (Join-Path $root 'scripts\build-runtime.mjs') --write-path-remap $remapConfig
+        if ($LASTEXITCODE -ne 0) {
+            Write-Fail 'Could not prepare the build folder remapping for Voxelight Setup.'
+            exit 1
+        }
         foreach ($directory in $artifactDirectories) {
             $bundleDir = Join-Path $directory 'bundle\nsis'
             if (-not (Test-Path -LiteralPath $bundleDir -PathType Container)) {
@@ -382,18 +395,11 @@ if (-not $NoBundle) {
             }
 
             # custom-protocol embeds dist\setup; without it the window loads the devUrl.
-            $cargoArgs = @('build', '--release', '--offline', '--locked', '--features', 'custom-protocol', '--manifest-path', $setupManifest)
+            $cargoArgs = @('build', '--release', '--offline', '--locked', '--features', 'custom-protocol', '--manifest-path', $setupManifest, '--config', $remapConfig)
             if ($targetTriple) {
                 $cargoArgs += @('--target', $targetTriple)
             }
-            $cargoCmdLine = "`"$($cargo.Source)`" " + (($cargoArgs | ForEach-Object {
-                if ($_ -match '\s') { "`"$_`"" } else { $_ }
-            }) -join ' ') + ' 2>&1'
-            $setupCargoLauncher = Join-Path $env:TEMP ('voxelight-setup-cargo-{0}.cmd' -f $PID)
-            @('@echo off', $cargoCmdLine) | Set-Content -LiteralPath $setupCargoLauncher -Encoding ASCII
-            & cmd.exe /c $setupCargoLauncher | Tee-Object -FilePath $logPath -Append
-            $setupCargoCode = $LASTEXITCODE
-            Remove-Item -LiteralPath $setupCargoLauncher -Force -ErrorAction SilentlyContinue
+            $setupCargoCode = Invoke-LoggedTool -Tool $cargo.Source -Arguments $cargoArgs -LogPath $logPath
             if ($setupCargoCode -ne 0) {
                 Write-Fail "Voxelight Setup Cargo build exited with $setupCargoCode"
                 Write-Host "  full log: $logPath" -ForegroundColor DarkGray
@@ -410,14 +416,15 @@ if (-not $NoBundle) {
             if ($repairCode -ne 0) {
                 exit $repairCode
             }
-            $setupBuiltCount += 1
+            $setupDirectories += $directory
         }
     } finally {
         $env:VOXELIGHT_SETUP_PAYLOAD = $previousPayload
         $env:VOXELIGHT_SETUP_EXPECTED_INSTALL_BYTES = $previousExpected
         $env:CARGO_TARGET_DIR = $previousSetupTarget
+        Remove-Item -LiteralPath $remapConfig -Force -ErrorAction SilentlyContinue
     }
-    if ($setupBuiltCount -eq 0) {
+    if ($setupDirectories.Count -eq 0) {
         Write-Fail "No NSIS installer written by this build was found to embed in Voxelight Setup. Refusing to wrap a stale payload."
         exit 1
     }
@@ -464,6 +471,46 @@ if ($NoBundle) {
 } elseif (@($artifacts | Where-Object Name -Like '*-setup.exe').Count -eq 0) {
     Write-Host '  (no installer produced - check the log for the bundling step)' -ForegroundColor Yellow
 }
+
+# The launcher and this version's Setup must not name this machine's folders.
+# The artifact listing also includes cached outputs from other target triples.
+$pathCheckFiles = @()
+if ($NoBundle) {
+    # Cargo can reuse an old executable while a concurrent build writes a new
+    # one. Modification times cannot identify this run's launcher.
+    $reported = @(Get-Content -LiteralPath $logPath | ForEach-Object {
+        if (($_ -replace '\x1b\[[0-9;]*m', '') -match '^\s*Built application at:\s*(.+?\.exe)\s*$') { $Matches[1].Replace('/', '\') }
+    })
+    $launchers = @($artifacts | Where-Object Name -eq 'voxelight-launcher.exe')
+    if ($reported.Count -gt 0) {
+        $launchers = @($launchers | Where-Object { $reported -contains $_.FullName })
+    } elseif ($env:CARGO_BUILD_TARGET) {
+        $triple = [IO.Path]::GetFileName($env:CARGO_BUILD_TARGET) -replace '\.json$', ''
+        $expected = Join-Path $targetDir "$triple\release\voxelight-launcher.exe"
+        $launchers = @($launchers | Where-Object FullName -eq $expected)
+    }
+    if ($launchers.Count -ne 1) {
+        Write-Fail "Could not identify a unique launcher for the binary path check. Check the Tauri output in $logPath and CARGO_BUILD_TARGET."
+        exit 1
+    }
+    $pathCheckFiles += $launchers[0].FullName
+} else {
+    # Only profiles whose NSIS payload was confirmed in this build's log.
+    foreach ($directory in $setupDirectories) {
+        $pathCheckFiles += Join-Path $directory 'voxelight-launcher.exe'
+        $pathCheckFiles += Join-Path $directory "bundle\nsis\$releaseSetupName"
+    }
+}
+foreach ($item in $artifacts) {
+    if (($item.Name -eq 'voxelight-launcher.exe' -or $item.Name -eq $releaseSetupName) -and $pathCheckFiles -notcontains $item.FullName) {
+        Write-Warning "Skipping path check for an output outside this build: $($item.FullName)"
+    }
+}
+& $nodeCmd (Join-Path $root 'scripts\check-binary-paths.mjs') --root $targetDir @pathCheckFiles
+if ($LASTEXITCODE -ne 0) {
+    Write-Fail 'A build output names a folder of this machine (listed above). Either a local Cargo config with target.<triple>.rustflags overrides the remapping (move those flags to build.rustflags), or release code compiles in a path the remapping never rewrites, such as env!("CARGO_MANIFEST_DIR").'
+    exit 1
+}
 if ($PrepareSigning) {
     $receiptArguments = @((Join-Path $root 'scripts\signing-receipt.mjs'), 'create', $targetDir)
     if ($NoBundle) { $receiptArguments += '--no-bundle' }
@@ -476,5 +523,6 @@ Write-Host ''
 Write-Host "  log: $logPath" -ForegroundColor DarkGray
 exit 0
 } finally {
+    [Console]::OutputEncoding = $previousEncoding
     if ($PrepareSigning) { $env:CARGO_TARGET_DIR = $previousTarget }
 }
