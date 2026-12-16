@@ -61,6 +61,9 @@
           "url": "https://github.com/L1angYun/Voxelight_Launcher/pull/*"
         },
         {
+          "url": "https://github.com/L1angYun/Voxelight_Launcher/tree/main/third-party/lwjgl"
+        },
+        {
           "url": "https://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/*"
         },
         {
