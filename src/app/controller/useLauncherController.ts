@@ -167,9 +167,17 @@ export function useLauncherController(): LauncherContextValue {
     setConfigValue((current) => ({ ...saved, ...configChanges(previous, current) }));
   }, []);
 
-  const setConfig = useCallback((next: Config) => {
+  const setConfig = useCallback<LauncherContextValue["setConfig"]>((next, options) => {
+    if (options?.persistedUpdates) {
+      // The following bootstrap may fail or an older read may still be in flight.
+      const { checkForUpdates, updateSource, updateChannel } = next;
+      const saved = { ...canonicalConfig.current, checkForUpdates, updateSource, updateChannel };
+      ++configRevision.current;
+      canonicalConfig.current = saved;
+      setData((data) => ({ ...data, config: saved }));
+    }
     const current = canonicalConfig.current;
-    // Preview and reset affect the visual layer. Do not reintroduce stale gameplay fields.
+    // The rest of the draft is a visual preview. Do not reintroduce stale gameplay fields.
     const visual = Object.fromEntries(
       previewFields.filter((key) => !Object.is(current[key], next[key])).map((key) => [key, next[key]]),
     );

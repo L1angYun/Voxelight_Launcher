@@ -573,7 +573,7 @@ export function SettingsPage({
     clearSaveTimers();
     savedRef.current = next;
     updateDraft(next);
-    setConfig(next);
+    setConfig(next, { persistedUpdates: true });
     setPhase("idle");
     setFailure(null);
     clearInvalid();
@@ -585,7 +585,7 @@ export function SettingsPage({
     const next = { ...draftRef.current, ...patch };
     savedRef.current = { ...savedRef.current, ...patch };
     updateDraft(next);
-    setConfig(next);
+    setConfig(next, patch.updateChannel !== undefined ? { persistedUpdates: true } : undefined);
     await refreshLauncher();
   }, [refreshLauncher, setConfig, updateDraft]);
 
@@ -874,7 +874,7 @@ export function SettingsPage({
         for (const key of keys) delete (remaining as Record<string, unknown>)[key];
         savedRef.current = saved;
         updateDraft({ ...saved, ...remaining });
-        setConfig({ ...saved, ...remaining });
+        setConfig({ ...saved, ...remaining }, { persistedUpdates: true });
         markSaved();
         await refreshLauncher();
       } else {

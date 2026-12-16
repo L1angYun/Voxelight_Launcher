@@ -58,7 +58,8 @@ export interface LauncherContextValue {
   saveConfig(next: Config, options?: { appearancePatch: AppearancePatch } | { preserveAppearance: true }): Promise<Config>;
   /** Records the one first-run flag without touching the rest of the config. */
   setTourCompleted(completed: boolean): Promise<Config>;
-  setConfig(next: Config): void;
+  /** Preview appearance and optionally publish update preferences already saved by the backend. */
+  setConfig(next: Config, options?: { persistedUpdates: true }): void;
   selectInstance(id?: string): void;
   /** Selects a game version for non-launch surfaces such as resource targets. */
   selectVersion(id: string): void;

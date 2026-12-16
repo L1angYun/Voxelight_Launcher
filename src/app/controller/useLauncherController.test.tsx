@@ -227,6 +227,30 @@ describe("launcher controller", () => {
     expect(current.config.theme).toBe("light");
   });
 
+  it("publishes only saved update preferences and rejects a bootstrap that predates them", async () => {
+    bootstrap.config = { ...defaults, theme: "dark", maxMemoryMb: 4096 };
+    await render();
+    const normal = commandMock.getMockImplementation()!;
+    let resolveOld!: (data: Bootstrap) => void;
+    let reads = 0;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "bootstrap") return normal(name, args);
+      if (++reads === 1) return new Promise((resolve) => { resolveOld = resolve; });
+      throw new LauncherError("config.busy");
+    });
+    let pending!: Promise<boolean>;
+    await act(async () => { pending = current.refresh(); });
+    const updates = { updateChannel: "stable", updateSource: "gitee", checkForUpdates: false } as const;
+    const draft = { ...current.config, ...updates, theme: "light", maxMemoryMb: 8192 } as const;
+    await act(async () => current.setConfig(draft));
+    expect(current.config.updateChannel).toBe("auto");
+    await act(async () => current.setConfig(draft, { persistedUpdates: true }));
+    await act(async () => { resolveOld(bootstrap); await pending; });
+    expect(current.data.config).toMatchObject({ ...updates, theme: "dark", maxMemoryMb: 4096 });
+    expect(current.config).toMatchObject({ ...updates, theme: "light", maxMemoryMb: 4096 });
+    expect(reads).toBe(2);
+  });
+
   it("uses the explicit appearance-only IPC while another operation owns the global lock", async () => {
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {

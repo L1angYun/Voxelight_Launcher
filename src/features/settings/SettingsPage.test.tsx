@@ -10,6 +10,7 @@ import { command, defaults, type Bootstrap, type Config, type Instance } from ".
 import { LauncherError } from "../../lib/errors";
 import { readAmbientDaylightEnabled } from "../../design/daylightAmbient";
 import type { LauncherContextValue } from "../../app/controller/types";
+import { useLauncherController } from "../../app/controller/useLauncherController";
 import { LeaveGuardProvider, useLeaveGuardController } from "../../app/leaveGuard";
 import { resetViewState } from "../../app/viewState";
 import { settingsSectionRegistry } from "../../app/registry";
@@ -1403,6 +1404,53 @@ describe("credentials and section guards", () => {
 });
 
 describe("section actions", () => {
+  it.each([
+    ["choose Stable", "auto", "stable"],
+    ["reset About", "stable", "auto"],
+  ] as const)("keeps the saved channel after a failed refresh and Settings remount (%s)", async (action, before, after) => {
+    const initial = mockLauncher.data;
+    initial.config.updateChannel = before;
+    initial.capabilities.launcherPrerelease = true;
+    const normal = commandMock.getMockImplementation()!;
+    let reads = 0;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "bootstrap") {
+        if (++reads === 1) return initial;
+        throw new LauncherError("config.busy");
+      }
+      if (name === "list_running_games") return [];
+      return normal(name, args);
+    });
+    // Keep the real controller alive while the player leaves and reopens Settings.
+    function Controller({ visible }: { visible: boolean }) {
+      mockLauncher = useLauncherController();
+      return visible && mockLauncher.bootstrapped ? createElement(SettingsPage, { reviewUpdates: 1 }) : null;
+    }
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    const show = (visible: boolean) => act(async () => root.render(
+      createElement(I18nextProvider, { i18n }, createElement(ToastProvider, null,
+        createElement(LeaveGuardProvider, null, createElement(Controller, { visible })))),
+    ));
+    await show(true);
+    if (action === "choose Stable") {
+      await select("Update channel", "stable");
+    } else {
+      await click("Reset section");
+      await act(async () => dialogButton("Reset section").click());
+    }
+    await settle();
+    expect(reads).toBe(2);
+    expect.soft(mockLauncher.data.config.updateChannel).toBe(after);
+    await show(false);
+    await show(true);
+    expect.soft(mockLauncher.config.updateChannel).toBe(after);
+    await toggle("Check for updates on startup");
+    expect(commandMock).toHaveBeenCalledWith("set_launcher_update_preferences", {
+      checkForUpdates: false, updateSource: "auto", updateChannel: after,
+    });
+  });
+
   it.each(["stable", "beta"] as const)("resets About from %s to auto and clears only an incompatible result", async (previous) => {
     mockLauncher.config.updateChannel = previous;
     mockLauncher.data.capabilities.launcherPrerelease = true;
