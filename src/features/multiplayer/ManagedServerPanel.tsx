@@ -7,6 +7,7 @@ import { EmptyState } from "../../components/ui/Feedback";
 import { Field } from "../../components/ui/Field";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { Rail, RailList, RailListItem, Workspace } from "../../components/ui/Workspace";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { Select } from "../../components/ui/Select";
@@ -404,22 +405,26 @@ export function ManagedServerPanel({
                 </div>
               </header>
 
-              {surviving ? (
-                <Notice tone="warning" live="off">
-                  <span id={survivingId}>{t("shell:errors.server.stillRunning", { pid: current.pid })}</span>
-                </Notice>
-              ) : current.error ? (
-                <Notice tone="danger" live="off">
-                  {current.source === "vanilla" && !current.installed
-                    ? t("multiplayer:errors.installFailed", { action: t("multiplayer:installAndStart") })
-                    : t("multiplayer:errors.processFailed")}
-                </Notice>
-              ) : null}
-              {jarMissing ? (
-                <Notice tone="danger" live="off">
-                  {current.argsFile ? t("multiplayer:errors.server.importedArgsMissing") : t("multiplayer:errors.server.importedJarMissing")}
-                </Notice>
-              ) : null}
+              <Collapse open={Boolean(surviving || current.error)}>
+                {surviving ? (
+                  <Notice tone="warning" live="off">
+                    <span id={survivingId}>{t("shell:errors.server.stillRunning", { pid: current.pid })}</span>
+                  </Notice>
+                ) : current.error ? (
+                  <Notice tone="danger" live="off">
+                    {current.source === "vanilla" && !current.installed
+                      ? t("multiplayer:errors.installFailed", { action: t("multiplayer:installAndStart") })
+                      : t("multiplayer:errors.processFailed")}
+                  </Notice>
+                ) : null}
+              </Collapse>
+              <Collapse open={Boolean(jarMissing)}>
+                {jarMissing ? (
+                  <Notice tone="danger" live="off">
+                    {current.argsFile ? t("multiplayer:errors.server.importedArgsMissing") : t("multiplayer:errors.server.importedJarMissing")}
+                  </Notice>
+                ) : null}
+              </Collapse>
 
               <div className="vx-well vx-managed-path">
                 <span className="vx-managed-path__label">{t("multiplayer:pathTitle")}</span>
@@ -466,7 +471,7 @@ export function ManagedServerPanel({
                 </div>
               </div>
 
-              {settingsOpen ? (
+              <Collapse open={settingsOpen}>
                 <div className="vx-managed-settings__body" id={settingsBodyId}>
                   <div className="vx-managed-fields">
                     <Field label={t("multiplayer:fields.maxPlayers")} htmlFor={`${formId}-max-players`}>
@@ -560,7 +565,7 @@ export function ManagedServerPanel({
                     </Button>
                   </div>
                 </div>
-              ) : null}
+              </Collapse>
             </section>
 
             <section className="vx-managed-console">

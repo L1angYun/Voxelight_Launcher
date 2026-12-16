@@ -239,7 +239,7 @@
 .vx-managed-empty { min-height: var(--mp-detail-empty); align-content: center; }
 
 .vx-managed-workbench { display: grid; gap: var(--space-4); min-width: 0; }
-.vx-managed-overview { display: grid; gap: var(--space-3); min-width: 0; }
+.vx-managed-overview { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .vx-managed-workbench__head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
