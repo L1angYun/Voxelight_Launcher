@@ -58,7 +58,7 @@ beforeEach(() => {
   commandMock.mockImplementation(async (name) => {
     if (name === "read_game_log") return { path: "C:\\Fixture\\logs\\latest.log", lines, truncated: false };
     if (name === "diagnose_instance") return {
-      kind: "mods", excerpt: "Missing dependency",
+      kind: "mods", excerpt: "Missing dependency", reviewHash: "reviewed-diagnosis",
     };
     return null;
   });
@@ -161,7 +161,7 @@ describe("instance logs workspace", () => {
     const normal = commandMock.getMockImplementation()!;
     let fails = true;
     commandMock.mockImplementation(async (name, args) => {
-      if (name === "export_diagnostics" && fails) throw { code: "resource.unavailable", params: {} };
+      if (name === "export_diagnostics" && fails) throw { code: "diagnostics.changed", params: {} };
       return normal(name, args);
     });
     await render();
@@ -169,10 +169,13 @@ describe("instance logs workspace", () => {
     const exportButton = () => [...openDialog()!.querySelectorAll("button")].find((button) => button.textContent === "Export diagnostics")!;
     const press = () => act(async () => { exportButton().click(); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
     await press();
-    expect(openDialog()!.querySelector("[role=alert]")).not.toBeNull();
+    expect(openDialog()!.querySelector("[role=alert]")?.textContent).toContain("Analyze the error again");
     fails = false;
     await press();
     expect(openDialog()!.querySelector("[role=alert]")).toBeNull();
+    expect(commandMock).toHaveBeenCalledWith("export_diagnostics", {
+      versionId: "1.21.1", instanceId: "fixture", reviewHash: "reviewed-diagnosis", outputPath: "C:\\out\\report.txt",
+    });
     expect(openDialog()!.querySelector("[role=status]")?.textContent).toBe("Diagnostics saved.");
   });
 

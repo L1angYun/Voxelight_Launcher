@@ -270,6 +270,26 @@ enum RunSignal {
 
 type TaskSignal = watch::Sender<RunSignal>;
 
+/// A background check must follow its original task even if the queue advances.
+#[derive(Clone, Default)]
+pub(crate) struct TaskCancellation(Option<watch::Receiver<RunSignal>>);
+
+impl TaskCancellation {
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.0.as_ref().is_some_and(|signal| matches!(*signal.borrow(), RunSignal::Cancelled | RunSignal::Finished)) {
+            return Err(CANCELLED.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn during<F: Future>(self, future: F) -> Result<F::Output, String> {
+        match self.0 {
+            Some(signal) => race_cancellation(signal, future).await,
+            None => Ok(future.await),
+        }
+    }
+}
+
 /// Session cancellation can run under launcher locks. Only wake the exact
 /// reservations here. Their runners publish terminal states and do disk I/O.
 /// Weak handles cannot retain a finished task or affect a subsequent retry.
@@ -1264,31 +1284,35 @@ impl DownloadControl {
         self.finish(id, result.err().map(String::as_str));
     }
 
-    pub fn finish(&self, id: &str, error: Option<&str>) {
+    /// Returns true when cancellation took precedence over a failure.
+    pub fn finish(&self, id: &str, error: Option<&str>) -> bool {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             let task = state.live.remove(id)?;
             job.network_bytes = task.network_bytes;
-            let signal = task.signal;
+            // Session cancellation can also set this signal outside the scheduler.
+            let previous = task.signal.send_replace(RunSignal::Finished);
+            let cancelled = error.is_some() && previous == RunSignal::Cancelled;
             if let (None, Some((instance, folder))) = (error, task.result_instance) {
                 job.result_instance_id = Some(instance);
                 job.result_game_folder = (!folder.is_empty()).then_some(folder);
             }
             let (status, stage, message) = match error {
                 None => ("completed", "complete", "任务完成"),
-                Some(_) if *signal.borrow() == RunSignal::Cancelled => {
-                    ("cancelled", "cancelled", CANCELLED)
-                }
+                Some(_) if cancelled => ("cancelled", "cancelled", CANCELLED),
                 Some(error) => ("failed", "failed", error),
             };
             update_state(job, status, Some(stage), message);
-            job.error = error.map(str::to_owned);
+            job.error = if cancelled && job.kind == "launch" {
+                Some(CANCELLED.to_owned())
+            } else {
+                error.map(str::to_owned)
+            };
             if state.active.as_deref() == Some(id) {
                 state.active = None;
             }
-            signal.send_replace(RunSignal::Finished);
-            Some(())
-        });
+            Some(cancelled)
+        }).unwrap_or(false)
     }
 
     /// Stamp progress synchronously while on the source task's stack. Do not
@@ -1450,11 +1474,12 @@ impl DownloadControl {
         self.stall_ms.store(limit.as_millis().max(1) as u64, Ordering::Relaxed);
     }
 
+    pub(crate) fn task_cancellation(&self) -> TaskCancellation {
+        TaskCancellation(self.active_signal())
+    }
+
     pub async fn during_cancellable_io<F: Future>(&self, future: F) -> Result<F::Output, String> {
-        match self.active_signal() {
-            Some(signal) => race_cancellation(signal, future).await,
-            None => Ok(future.await),
-        }
+        self.task_cancellation().during(future).await
     }
 
     /// Recheck the Lumen owner outside the scheduler lock, including after
@@ -1474,6 +1499,41 @@ impl DownloadControl {
             return Err(CANCELLED.into());
         }
         Ok(())
+    }
+
+    /// Starts a helper process (an installer or a patcher) for the active task
+    /// unless it was cancelled. The check and the start hold the task signal,
+    /// so a cancel that returned first stops the start, and a later one waits
+    /// for it and then ends the process through the task's cancellable wait.
+    pub(crate) async fn spawn_unless_cancelled<T>(
+        &self,
+        spawn: impl FnOnce() -> std::io::Result<T>,
+    ) -> Result<std::io::Result<T>, String> {
+        let mut spawn = Some(spawn);
+        loop {
+            self.checkpoint().await?;
+            let signal = {
+                let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
+                match state.active.as_ref().and_then(|id| state.live.get(id)) {
+                    Some(task) => task.signal.clone(),
+                    None => return Ok(spawn.take().ok_or(CANCELLED)?()),
+                }
+            };
+            let (mut started, mut paused) = (None, false);
+            signal.send_if_modified(|current| {
+                match *current {
+                    RunSignal::Ready | RunSignal::Starting => started = spawn.take().map(|spawn| spawn()),
+                    RunSignal::Paused => paused = true,
+                    RunSignal::Cancelled | RunSignal::Finished => {}
+                }
+                false
+            });
+            match started {
+                Some(result) => return Ok(result),
+                None if paused => continue,
+                None => return Err(CANCELLED.into()),
+            }
+        }
     }
 
     /// Cancellation and starting the operating-system process have one ordering.
@@ -2019,6 +2079,55 @@ mod tests {
             let next = control.begin("install", "next", "Next").unwrap();
             assert!(control.checkpoint().await.is_ok());
             control.finish(&next, None);
+        });
+    }
+
+    #[test]
+    fn a_helper_process_starts_only_while_its_task_runs_and_in_one_order_with_cancel() {
+        use std::sync::atomic::AtomicUsize;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = Arc::new(DownloadControl::default());
+            let starts = AtomicUsize::new(0);
+            let start = || {
+                starts.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            };
+            // A cancel that returned before the start wins.
+            let task = control.begin("install", "test", "Test").unwrap();
+            control.cancel(&task);
+            assert_eq!(control.spawn_unless_cancelled(start).await.unwrap_err(), CANCELLED);
+            assert_eq!(starts.load(Ordering::SeqCst), 0);
+            control.finish(&task, Some(CANCELLED));
+
+            // A paused task starts once it is resumed.
+            let task = control.begin("install", "next", "Next").unwrap();
+            control.set_paused(&task, true);
+            let waiter = control.spawn_unless_cancelled(start);
+            tokio::pin!(waiter);
+            assert!(tokio::time::timeout(Duration::from_millis(20), &mut waiter).await.is_err());
+            control.set_paused(&task, false);
+            assert!(waiter.await.unwrap().is_ok());
+            assert_eq!(starts.load(Ordering::SeqCst), 1);
+
+            // A cancel that comes during the start waits for it, so the task's
+            // cancellable wait sees the process and ends it.
+            let (inside, entered) = std::sync::mpsc::channel();
+            let canceller = {
+                let (control, task) = (control.clone(), task.clone());
+                std::thread::spawn(move || {
+                    entered.recv().unwrap();
+                    control.cancel(&task);
+                    std::time::Instant::now()
+                })
+            };
+            let finished = control.spawn_unless_cancelled(|| {
+                inside.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+                Ok(std::time::Instant::now())
+            }).await.unwrap().unwrap();
+            assert!(canceller.join().unwrap() >= finished);
+            assert_eq!(control.checkpoint().await.unwrap_err(), CANCELLED);
+            control.finish(&task, Some(CANCELLED));
         });
     }
 

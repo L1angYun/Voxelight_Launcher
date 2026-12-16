@@ -127,6 +127,7 @@ export type DiagnosisKind = "memory" | "java" | "mods" | "graphics" | "directory
 
 export interface Diagnosis {
   kind: DiagnosisKind;
+  reviewHash: string;
   logPath?: string | null;
   excerpt: string;
 }
