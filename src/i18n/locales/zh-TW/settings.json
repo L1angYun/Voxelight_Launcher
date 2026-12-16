@@ -88,6 +88,7 @@
       "jvmOptions": "JVM 選項",
       "javaOptions": "Java 選項",
       "runtimeDownload": "執行環境下載",
+      "lwjgl": "lwjgl.dll 啟動崩潰",
       "mirror": "鏡像站",
       "official": "官方來源",
       "parallelDownloads": "並行下載",
@@ -175,6 +176,7 @@
     "maxMemory": "最大記憶體（MB）",
     "jvmArguments": "額外 JVM 參數",
     "javaAutoDownload": "自動準備 Java",
+    "usePatchedLwjgl": "使用修補的 LWJGL 核心函式庫",
     "downloadSource": "遊戲下載來源",
     "downloadConcurrency": "同時下載數",
     "downloadLimit": "下載速度上限（KiB/s）"
@@ -297,6 +299,8 @@
     "secretNotice": "設定組不包含帳號、登入權杖或服務金鑰，服務認證資訊請在通用分組中設定。",
     "typeface": "字型",
     "typefaceCredit": "MiSans（小米）",
+    "lwjgl": "LWJGL",
+    "lwjglCredit": "BSD-3-Clause，用於修補的 lwjgl.dll",
     "diagnostics": "診斷",
     "diagnosticsDescription": "需要回報問題時，可開啟啟動器的本機日誌。",
     "openLogs": "開啟日誌資料夾"
@@ -640,5 +644,31 @@
       "downloadFailed": "下載或驗證安裝程式失敗。請重試，或從發布頁面手動下載。",
       "installFailed": "已下載，但未能開始安裝。請重試，或從發布頁面手動下載。"
     }
+  },
+  "patchedLwjgl": {
+    "hint": "改用修正過的 lwjgl.dll，避免部分電腦上 Minecraft 1.14 到 1.21.x 一啟動就崩潰。",
+    "learnMore": "了解詳情",
+    "title": "Voxelight 修補的 lwjgl.dll",
+    "lead": "LWJGL 是 Minecraft 用來顯示視窗和畫面、播放聲音、讀取鍵盤滑鼠的函式庫，lwjgl.dll 是它的核心檔案。",
+    "problemTitle": "出了什麼問題",
+    "problem": "在部分電腦上，Minecraft 1.14 到 1.21.x 可能一啟動就在 lwjgl.dll 裡崩潰，而且不會留下崩潰報告。LWJGL 在 3.3.5 中修正了這個問題，但這些 Minecraft 版本內附的是更早的 LWJGL。",
+    "fixTitle": "Voxelight 怎麼做",
+    "fix": "只在受影響的 LWJGL 版本上，Voxelight 改用自己建置的這一個檔案，裡面只做了最小的修正。遊戲本身不會被修改，Minecraft 內附的檔案也原樣保留。",
+    "unofficialTitle": "非官方建置",
+    "unofficial": "這個檔案不是 LWJGL 或 Mojang 製作的，也與它們沒有關聯。遇到問題請回報給 Voxelight，不要回報給 LWJGL 或 Mojang。",
+    "versionsTitle": "適用版本",
+    "versionsNote": "每個版本下方是修補後檔案的 SHA-256。",
+    "versionsLoading": "正在讀取版本清單…",
+    "versionsFailed": "無法讀取版本清單。",
+    "version": "LWJGL {{version}}",
+    "minecraftRange": "Minecraft {{first}} 到 {{last}}",
+    "minecraftOne": "Minecraft {{version}}",
+    "filesTitle": "檔案和原始碼",
+    "files": "檔案放在啟動器的資料資料夾裡，旁邊有說明和授權條款文字。這個資料夾在第一次用到時才會建立。",
+    "source": "在 GitHub 上查看原始碼和建置說明",
+    "license": "LWJGL 採用 BSD 3-Clause 授權條款。3.2.x 的建置包含 dyncall，3.3.x 的建置包含 libffi。",
+    "offTitle": "關閉後會怎樣",
+    "off": "在「設定 → Java」中關閉「{{setting}}」，所有實例都會生效。之後遊戲使用它內附的原版 lwjgl.dll；如果再遇到這種啟動崩潰，啟動器仍會自動重新啟動一次遊戲。",
+    "failures": "如果某個實例沒能載入這個檔案，Voxelight 會記住，之後這個實例改用原版檔案。關閉再開啟這個設定，可以清除這些紀錄。"
   }
 }

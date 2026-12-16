@@ -59,6 +59,7 @@ import { localizedErrorParams } from "../lib/errorReasons";
 import { homeInstance } from "../lib/gameFolders";
 import { noticePlacement } from "./noticePolicy";
 import type { LauncherNotice } from "./controller/types";
+import { PatchedLwjglProvider } from "../features/lwjgl/PatchedLwjgl";
 import "./shell.css";
 
 const implementedPages = new Set<NavigationPage>(["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"]);
@@ -786,7 +787,9 @@ export function App() {
         <ConfirmProvider>
           <LauncherUpdateProvider>
             <LumenProvider>
-              <AppShell />
+              <PatchedLwjglProvider>
+                <AppShell />
+              </PatchedLwjglProvider>
             </LumenProvider>
           </LauncherUpdateProvider>
         </ConfirmProvider>

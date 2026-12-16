@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { Segmented } from "../../components/ui/Segmented";
 import { ICON } from "../../design/icons";
 import { MemoryOverviewHint } from "./MemoryOverviewHint";
+import { PatchedLwjglLearnMore } from "../lwjgl/PatchedLwjgl";
 import { SettingsFieldError } from "./FieldFeedback";
 import type { SettingsSectionProps } from "./types";
 
@@ -13,6 +14,8 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
   const { t } = useTranslation();
   const javaPathId = useId();
   const javaResultsId = useId();
+  const lwjglId = useId();
+  const lwjglHintId = useId();
   const javaPathInput = useRef<HTMLInputElement>(null);
   const detectButton = useRef<HTMLButtonElement>(null);
   const optionButtons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -179,6 +182,15 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
           <input type="checkbox" aria-label={t("settings:fields.javaAutoDownload")} checked={config.javaAutoDownload} onChange={(event) => onChange({ ...config, javaAutoDownload: event.target.checked })} />
           <span>{t("settings:fields.javaAutoDownload")}<small>{t("settings:java.autoDescription")}</small></span>
         </label>
+        {/* Not one label: the link inside it opens the explanation, not the switch. */}
+        <div className="vx-settings-check" data-settings-target="java-patched-lwjgl">
+          <input id={lwjglId} type="checkbox" aria-label={t("settings:fields.usePatchedLwjgl")} aria-describedby={lwjglHintId}
+            checked={config.usePatchedLwjgl} onChange={(event) => onChange({ ...config, usePatchedLwjgl: event.target.checked })} />
+          <span>
+            <label htmlFor={lwjglId}>{t("settings:fields.usePatchedLwjgl")}</label>
+            <small><span id={lwjglHintId}>{t("settings:patchedLwjgl.hint")}</span> <PatchedLwjglLearnMore /></small>
+          </span>
+        </div>
       </section>
       <section className="vx-settings-group">
         <h3>{t("settings:javaGroup.memory")}</h3>

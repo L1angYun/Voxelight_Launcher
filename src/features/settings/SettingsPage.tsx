@@ -59,7 +59,8 @@ const sectionResetKeys: Record<Section, readonly (keyof Config)[]> = {
   general: ["microsoftClientId"],
   appearance: appearanceFields.filter((key) => key !== "defaultSkin"),
   game: ["versionIsolation", "screenWidth", "screenHeight"],
-  java: ["javaPath", "memoryMode", "maxMemoryMb", "minMemoryMb", "jvmArguments", "javaAutoDownload"],
+  // The patched LWJGL switch resets here; whether its first-use note was shown never does.
+  java: ["javaPath", "memoryMode", "maxMemoryMb", "minMemoryMb", "jvmArguments", "javaAutoDownload", "usePatchedLwjgl"],
   downloads: ["downloadSource", "downloadConcurrency", "downloadLimitKib", "proxyMode", "proxyScheme", "proxyHost", "proxyPort", "gameProxyMode"],
   assistant: ["assistantProvider", "assistantBaseUrl", "assistantModel", "assistantPermission", "assistantMcpPort", "assistantProactive"],
   about: ["checkForUpdates", "updateSource", "updateChannel"],

@@ -89,6 +89,7 @@
       "jvmOptions": "JVM options",
       "javaOptions": "Java options",
       "runtimeDownload": "Runtime download",
+      "lwjgl": "lwjgl.dll crash at start",
       "mirror": "Mirror",
       "official": "Official source",
       "parallelDownloads": "Parallel downloads",
@@ -176,6 +177,7 @@
     "maxMemory": "Maximum memory (MB)",
     "jvmArguments": "JVM arguments",
     "javaAutoDownload": "Prepare Java automatically",
+    "usePatchedLwjgl": "Use the patched LWJGL core library",
     "downloadSource": "Download source",
     "downloadConcurrency": "Download concurrency",
     "downloadLimit": "Download limit (KiB/s)"
@@ -298,6 +300,8 @@
     "secretNotice": "Presets exclude accounts, login tokens, and service keys. Service credentials are configured in General.",
     "typeface": "Typeface",
     "typefaceCredit": "MiSans by Xiaomi",
+    "lwjgl": "LWJGL",
+    "lwjglCredit": "BSD-3-Clause, for the patched lwjgl.dll",
     "diagnostics": "Diagnostics",
     "diagnosticsDescription": "Open the launcher's local logs when you need to report a problem.",
     "openLogs": "Open logs folder"
@@ -643,5 +647,31 @@
       "downloadFailed": "The installer could not be downloaded or verified. Try again or download it from the release page.",
       "installFailed": "The download finished, but installation could not start. Try again or download it from the release page."
     }
+  },
+  "patchedLwjgl": {
+    "hint": "On some PCs, keeps Minecraft 1.14 to 1.21.x from crashing right at start by using a fixed lwjgl.dll.",
+    "learnMore": "Learn more",
+    "title": "Voxelight's patched lwjgl.dll",
+    "lead": "LWJGL is the library Minecraft uses for its window, graphics, sound and input. lwjgl.dll is its core file.",
+    "problemTitle": "What goes wrong",
+    "problem": "On some PCs, Minecraft 1.14 to 1.21.x can crash inside lwjgl.dll right at start, without leaving a crash report. LWJGL fixed this in 3.3.5, but these Minecraft versions come with an older LWJGL.",
+    "fixTitle": "What Voxelight does",
+    "fix": "For the affected LWJGL versions only, Voxelight uses its own build of this one file, with a minimal fix. The game itself is not modified, and Minecraft's own files stay as they are.",
+    "unofficialTitle": "Unofficial build",
+    "unofficial": "This file is not made by LWJGL or Mojang and is not affiliated with them. If something goes wrong with it, report it to Voxelight, not to LWJGL or Mojang.",
+    "versionsTitle": "Versions covered",
+    "versionsNote": "Under each version is the SHA-256 of the patched file.",
+    "versionsLoading": "Reading the version list…",
+    "versionsFailed": "The version list could not be read.",
+    "version": "LWJGL {{version}}",
+    "minecraftRange": "Minecraft {{first}} to {{last}}",
+    "minecraftOne": "Minecraft {{version}}",
+    "filesTitle": "Files and source",
+    "files": "The files are kept in the launcher's data folder, next to a notice and the license texts. The folder is created the first time it is needed.",
+    "source": "Source code and build notes on GitHub",
+    "license": "LWJGL is under the BSD 3-Clause license. The 3.2.x builds include dyncall, and the 3.3.x builds include libffi.",
+    "offTitle": "Turning it off",
+    "off": "Turn off “{{setting}}” in Settings → Java; this applies to every instance. The game then uses its own original lwjgl.dll, and if this crash at start happens again, the launcher still restarts the game once by itself.",
+    "failures": "If an instance fails to load the file, Voxelight remembers it, and that instance uses the original file from then on. Turning this setting off and on again clears these records."
   }
 }

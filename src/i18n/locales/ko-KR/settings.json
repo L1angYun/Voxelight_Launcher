@@ -88,6 +88,7 @@
       "jvmOptions": "JVM 옵션",
       "javaOptions": "Java 옵션",
       "runtimeDownload": "런타임 다운로드",
+      "lwjgl": "lwjgl.dll 시작 시 충돌",
       "mirror": "미러",
       "official": "공식 소스",
       "parallelDownloads": "병렬 다운로드",
@@ -175,6 +176,7 @@
     "maxMemory": "최대 메모리(MB)",
     "jvmArguments": "JVM 인수",
     "javaAutoDownload": "Java 자동 준비",
+    "usePatchedLwjgl": "패치된 LWJGL 코어 라이브러리 사용",
     "downloadSource": "다운로드 소스",
     "downloadConcurrency": "동시 다운로드 수",
     "downloadLimit": "다운로드 속도 제한(KiB/s)"
@@ -297,6 +299,8 @@
     "secretNotice": "프리셋에는 계정, 로그인 토큰 및 서비스 키가 포함되지 않습니다. 서비스 자격 증명은 일반 섹션에서 설정합니다.",
     "typeface": "글꼴",
     "typefaceCredit": "Xiaomi의 MiSans",
+    "lwjgl": "LWJGL",
+    "lwjglCredit": "BSD-3-Clause, 패치된 lwjgl.dll에 사용",
     "diagnostics": "진단",
     "diagnosticsDescription": "문제를 보고할 때 런처의 로컬 로그를 열 수 있습니다.",
     "openLogs": "로그 폴더 열기"
@@ -640,5 +644,31 @@
       "downloadFailed": "설치 프로그램을 다운로드하거나 검증하지 못했습니다. 다시 시도하거나 릴리스 페이지에서 직접 다운로드하세요.",
       "installFailed": "다운로드는 완료되었지만 설치를 시작하지 못했습니다. 다시 시도하거나 릴리스 페이지에서 직접 다운로드하세요."
     }
+  },
+  "patchedLwjgl": {
+    "hint": "수정된 lwjgl.dll을 사용해 일부 PC에서 Minecraft 1.14~1.21.x가 시작하자마자 충돌하는 문제를 막습니다.",
+    "learnMore": "자세히 알아보기",
+    "title": "Voxelight의 패치된 lwjgl.dll",
+    "lead": "LWJGL은 Minecraft가 창, 그래픽, 사운드, 입력에 사용하는 라이브러리이며, lwjgl.dll은 그 핵심 파일입니다.",
+    "problemTitle": "어떤 문제인가요",
+    "problem": "일부 PC에서는 Minecraft 1.14~1.21.x가 시작하자마자 lwjgl.dll 안에서 충돌하고, 크래시 보고서도 남기지 않을 수 있습니다. LWJGL은 3.3.5에서 이 문제를 고쳤지만, 이 Minecraft 버전들에는 그보다 오래된 LWJGL이 들어 있습니다.",
+    "fixTitle": "Voxelight의 해결 방법",
+    "fix": "영향을 받는 LWJGL 버전에서만 Voxelight가 최소한의 수정을 더해 직접 빌드한 이 파일 하나를 사용합니다. 게임 자체는 수정하지 않으며 Minecraft의 파일도 그대로 둡니다.",
+    "unofficialTitle": "비공식 빌드",
+    "unofficial": "이 파일은 LWJGL이나 Mojang이 만든 것이 아니며 이들과 관련이 없습니다. 문제가 생기면 LWJGL이나 Mojang이 아닌 Voxelight에 알려 주세요.",
+    "versionsTitle": "적용 버전",
+    "versionsNote": "각 버전 아래에는 패치된 파일의 SHA-256이 표시됩니다.",
+    "versionsLoading": "버전 목록을 불러오는 중…",
+    "versionsFailed": "버전 목록을 읽을 수 없습니다.",
+    "version": "LWJGL {{version}}",
+    "minecraftRange": "Minecraft {{first}}~{{last}}",
+    "minecraftOne": "Minecraft {{version}}",
+    "filesTitle": "파일과 소스 코드",
+    "files": "파일은 런처 데이터 폴더에 안내문, 라이선스 문서와 함께 보관됩니다. 이 폴더는 처음 필요할 때 만들어집니다.",
+    "source": "GitHub에서 소스 코드와 빌드 안내 보기",
+    "license": "LWJGL은 BSD 3-Clause 라이선스를 따릅니다. 3.2.x 빌드에는 dyncall이, 3.3.x 빌드에는 libffi가 포함되어 있습니다.",
+    "offTitle": "끄면 어떻게 되나요",
+    "off": "‘설정 → Java’에서 ‘{{setting}}’을(를) 끄면 모든 인스턴스에 적용됩니다. 그러면 게임은 원래의 lwjgl.dll을 사용하며, 이 시작 시 충돌이 다시 일어나도 런처가 한 번은 자동으로 게임을 다시 시작합니다.",
+    "failures": "어떤 인스턴스에서 이 파일을 불러오지 못하면 Voxelight가 이를 기억하고, 이후 그 인스턴스는 원래 파일을 사용합니다. 이 설정을 껐다가 다시 켜면 이 기록이 지워집니다."
   }
 }

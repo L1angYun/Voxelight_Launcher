@@ -191,6 +191,18 @@ input[type="range"]:focus-visible { outline: var(--focus-ring); outline-offset: 
 input[type="range"]:disabled { cursor: not-allowed; }
 input[type="range"]:disabled::-webkit-slider-runnable-track { background: var(--border-subtle); }
 input[type="range"]:disabled::-webkit-slider-thumb { background: var(--text-tertiary); box-shadow: none; }
+/* A button in running text that opens a dialog ("Learn more") reads as a link,
+   in the link colour of global.css, a step darker on a light dialog's frost. */
+.vx-learn-more {
+  display: inline;
+  padding: 0;
+  color: var(--accent-ink);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[data-theme="light"] dialog .vx-learn-more { color: color-mix(in oklab, var(--accent-ink) 78%, var(--text-primary)); }
 /*
  * Focus modes (DL-01). The base :focus-visible rule (global.css) puts every
  * focusable element in the control mode: the 2px accent ring 2px outside the

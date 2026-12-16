@@ -1,0 +1,67 @@
+@layer features {
+/* Longer than the window on small screens: only the text scrolls, and Close
+   stays on the dialog's bottom edge, as in the update dialog. */
+.vx-dialog.vx-lwjgl-dialog {
+  width: min(var(--dialog-width-lg), calc(100vw - var(--space-6)));
+  flex-direction: column;
+}
+.vx-lwjgl-dialog[open] { display: flex; }
+.vx-lwjgl-dialog .vx-dialog__header { flex: none; }
+.vx-lwjgl-dialog .vx-dialog__body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-width: 0;
+}
+.vx-lwjgl-dialog .vx-dialog__footer { flex: none; }
+.vx-lwjgl-dialog__flow {
+  display: grid;
+  gap: var(--gap-group);
+  min-width: 0;
+}
+.vx-lwjgl-dialog__section {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.vx-lwjgl-dialog__section h3 { margin: 0; color: var(--text-primary); font: var(--type-section); }
+.vx-lwjgl-dialog__section p {
+  max-inline-size: var(--measure-prose);
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+}
+.vx-lwjgl-dialog__versions {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-1) 0 0;
+}
+.vx-lwjgl-dialog__versions > div {
+  display: grid;
+  grid-template-columns: minmax(7em, auto) minmax(0, 1fr);
+  gap: 0 var(--space-4);
+  min-width: 0;
+}
+.vx-lwjgl-dialog__versions dt { color: var(--text-primary); font: var(--type-body-strong); }
+.vx-lwjgl-dialog__versions dd { margin: 0; color: var(--text-secondary); font: var(--type-body); }
+.vx-lwjgl-dialog__versions dd.vx-lwjgl-dialog__hash {
+  grid-column: 2;
+  color: var(--text-tertiary);
+  font: var(--type-code);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+/* A path is not prose: it takes the dialog's width before it wraps. */
+.vx-lwjgl-dialog__section p.vx-lwjgl-dialog__path {
+  max-inline-size: none;
+  color: var(--text-primary);
+  font: var(--type-code);
+  user-select: text;
+}
+.vx-lwjgl-dialog__failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+}
