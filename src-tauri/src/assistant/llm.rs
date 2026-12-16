@@ -46,7 +46,7 @@ const DUPLICATE_CALL_ID: &str = "This reply uses the same tool call id twice.";
 const INVALID_TOOL_CALL: &str = "This reply contains a malformed tool call.";
 const RESPONSE_CALL_LIMIT: &str = "One reply can call at most 16 tools.";
 const TURN_CALL_LIMIT: &str = "One request can call at most 40 tools.";
-const TURN_EXPIRED: &str = "This request ran out of time.";
+pub(crate) const TURN_EXPIRED: &str = "This request ran out of time.";
 const TURN_TOO_LARGE: &str = "This turn is too large to pause for approval. Ask the user to send the request again with fewer steps.";
 const CONTINUATION_LIMIT: &str = "助手工具调用上下文已达上限，请重新发送消息";
 /// Calls one turn may leave waiting for the user; a continuation carries at most this many.
@@ -1146,6 +1146,8 @@ pub(super) async fn run_in_session(
     registry: &approval::ApprovalRegistry,
 ) -> Result<AssistantTurnResponse, String> {
     let mut deadline = session.deadline;
+    // Tool admission reads the deadline from the signal (tools::before_write).
+    session.signal.set_deadline(deadline);
     let mut calls_used = session.calls;
     let config = ctx.state.snapshot()?.config;
     let snapshot = session.snapshot.clone();
@@ -1238,6 +1240,7 @@ pub(super) async fn run_in_session(
             }
             calls.push((call, binding.is_some(), binding.and_then(|(_, retries)| retries)));
         }
+        session.signal.set_deadline(deadline);
         if !any_issued {
             // Nothing here was issued by this process, so the rest of the turn stays read-only.
             wake = true;

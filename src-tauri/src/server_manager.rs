@@ -308,6 +308,13 @@ impl ServerRegistry {
         self.processes.lock().unwrap().insert(id.into(), entry);
     }
 
+    #[cfg(test)]
+    pub(crate) async fn with_locked_stdin<T>(&self, id: &str, work: impl std::future::Future<Output = T>) -> T {
+        let entry = self.process(id).unwrap().unwrap();
+        let _locked = entry.stdin.lock().await;
+        work.await
+    }
+
     /// Holds the server operation lock, so no server starts meanwhile.
     pub(crate) fn try_hold(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
         self.operation.try_lock().ok()
@@ -439,11 +446,11 @@ impl ServerRegistry {
         // Force stop is queued and the child monitor polls every 100 ms.
         let grace = deadline - Duration::from_millis(500).min(budget);
         if tokio::time::timeout_at(grace, async {
-            futures_util::future::join_all(ids.iter().map(|id| self.stop(id, false, &None))).await;
+            futures_util::future::join_all(ids.iter().map(|id| self.stop(id, false, &None, None))).await;
             wait().await;
         }).await.is_err() {
             for id in &ids {
-                let _ = self.stop(id, true, &None).await;
+                let _ = self.stop(id, true, &None, None).await;
             }
             let _ = tokio::time::timeout_at(deadline, wait()).await;
         }
@@ -688,14 +695,25 @@ impl ServerRegistry {
         self.log(&id, &dir, "launcher", &message, &app);
         self.emit_state(&id, &app);
     }
-    async fn write_command(&self, id: &str, command: &str) -> Result<(), String> {
+    async fn write_command(&self, id: &str, command: &str, deadline: Option<std::time::Instant>) -> Result<(), String> {
         let command = validate_console_command(command)?;
         let entry = self
             .process(id)?
             .filter(|entry| entry.alive.load(Ordering::SeqCst))
             .ok_or("此服务端未由当前启动器运行，无法发送命令")?;
         tokio::time::timeout(Duration::from_secs(5), async {
-            let mut stdin = entry.stdin.lock().await;
+            // Bound only the wait for stdin. A write in progress keeps the console timeout.
+            let mut stdin = match deadline {
+                Some(end) => {
+                    let guard = tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
+                        .map_err(|_| crate::assistant::llm::TURN_EXPIRED)?;
+                    if std::time::Instant::now() >= end {
+                        return Err(crate::assistant::llm::TURN_EXPIRED.into());
+                    }
+                    guard
+                }
+                None => entry.stdin.lock().await,
+            };
             let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
             stdin
                 .write_all(format!("{command}\n").as_bytes())
@@ -709,7 +727,9 @@ impl ServerRegistry {
         .await
         .map_err(|_| CONSOLE_TIMEOUT)?
     }
-    async fn stop(&self, id: &str, force: bool, app: &Option<AppHandle>) -> Result<(), String> {
+    async fn stop(
+        &self, id: &str, force: bool, app: &Option<AppHandle>, deadline: Option<std::time::Instant>,
+    ) -> Result<(), String> {
         let entry = self
             .process(id)?
             .filter(|entry| entry.alive.load(Ordering::SeqCst))
@@ -720,7 +740,7 @@ impl ServerRegistry {
                 .try_send(())
                 .map_err(|_| "强制停止请求正在处理中")?;
         } else {
-            self.write_command(id, "stop").await?;
+            self.write_command(id, "stop", deadline).await?;
         }
         if let Ok(mut status) = entry.status.lock() {
             *status = "stopping".into();
@@ -1585,10 +1605,11 @@ pub(crate) async fn stop_managed_server_for_state(
     registry: &ServerRegistry,
     server_id: &str,
     force: bool,
+    deadline: Option<std::time::Instant>,
 ) -> Result<(), String> {
     // A blocked console must never prevent an owned server's force stop.
     if registry.running(server_id) {
-        return registry.stop(server_id, force, &app).await;
+        return registry.stop(server_id, force, &app, deadline).await;
     }
     let _guard = registry.operation.try_lock().map_err(|_| "已有服务端操作正在进行")?;
     if registry.running(server_id) {
@@ -1697,7 +1718,7 @@ pub async fn stop_managed_server(
     server_id: String,
     force: bool,
 ) -> AppResult<()> {
-    stop_managed_server_for_state(Some(app), &state, &registry, &server_id, force).await.map_err(expected)
+    stop_managed_server_for_state(Some(app), &state, &registry, &server_id, force, None).await.map_err(expected)
 }
 #[tauri::command]
 pub async fn send_managed_server_command(
@@ -1709,7 +1730,7 @@ pub async fn send_managed_server_command(
 ) -> Result<(), String> {
     let dir = server_directory(&state, &server_id)?;
     let command = validate_console_command(&command)?;
-    registry.write_command(&server_id, &command).await?;
+    registry.write_command(&server_id, &command, None).await?;
     registry.log(
         &server_id,
         &dir,
@@ -2274,8 +2295,8 @@ mod tests {
                 let owner = turn.clone();
                 let permission = allowed.clone();
                 let check: AdmissionCheck = Arc::new(move || permission.load(Ordering::Acquire));
-                let track = move |control: &DownloadControl, id: &str| owner.track(control, id);
-                RESERVATION_OWNER.scope((check, Box::new(track)), async {
+                let track = move |control: &DownloadControl, id: &str| owner.track(control, id, None);
+                RESERVATION_OWNER.scope((check, None, Box::new(track)), async {
                     let task = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
                     assert!(control.checkpoint().await.is_ok());
                     if cancel {
@@ -2308,8 +2329,8 @@ mod tests {
             let allowed = Arc::new(AtomicBool::new(true));
             let permission = allowed.clone();
             let check: AdmissionCheck = Arc::new(move || permission.load(Ordering::Acquire));
-            let track = move |control: &DownloadControl, id: &str| turn.track(control, id);
-            RESERVATION_OWNER.scope((check, Box::new(track)), async {
+            let track = move |control: &DownloadControl, id: &str| turn.track(control, id, None);
+            RESERVATION_OWNER.scope((check, None, Box::new(track)), async {
                 let task = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
                 let dir = fixture_directory();
                 let registry = Arc::new(ServerRegistry::default());
@@ -2370,11 +2391,11 @@ mod tests {
         run(async {
             let registry = ServerRegistry::default();
             assert!(registry
-                .stop("arbitrary-process", true, &None)
+                .stop("arbitrary-process", true, &None, None)
                 .await
                 .is_err());
             assert!(registry
-                .write_command("arbitrary-process", "stop")
+                .write_command("arbitrary-process", "stop", None)
                 .await
                 .is_err());
         });
@@ -2444,7 +2465,7 @@ mod tests {
         let binding = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
         let info = server_info(&state, &registry, definition.clone()).unwrap();
         let in_use = registry.binding_in_use(&state, binding).unwrap();
-        let result = stop_managed_server_for_state(None, &state, &registry, id, force).await;
+        let result = stop_managed_server_for_state(None, &state, &registry, id, force, None).await;
         let stopped = child.try_wait().unwrap().is_some();
         let worker_stopped = process::wait_held(&worker, Duration::from_millis(250));
         if !stopped {
@@ -2651,9 +2672,9 @@ mod tests {
             Arc::get_mut(&mut entry).unwrap().kill = kill;
             registry.processes.lock().unwrap().insert(id.into(), entry.clone());
             let _locked = entry.stdin.lock().await;
-            let result = tokio::time::timeout(Duration::from_secs(7), registry.stop(id, false, &None)).await;
+            let result = tokio::time::timeout(Duration::from_secs(7), registry.stop(id, false, &None, None)).await;
             assert!(result.unwrap().unwrap_err().contains("超时"));
-            tokio::time::timeout(Duration::from_secs(1), registry.stop(id, true, &None)).await.unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(1), registry.stop(id, true, &None, None)).await.unwrap().unwrap();
             assert_eq!(requests.try_recv(), Ok(()));
         });
     }
@@ -2682,7 +2703,7 @@ mod tests {
                     == "running"
             })
             .await;
-            registry.write_command(&id, "list").await.unwrap();
+            registry.write_command(&id, "list", None).await.unwrap();
             wait_for(|| {
                 registry.logs.lock().unwrap().get(&id).is_some_and(|logs| {
                     logs.iter()
@@ -2690,7 +2711,7 @@ mod tests {
                 })
             })
             .await;
-            registry.stop(&id, false, &None).await.unwrap();
+            registry.stop(&id, false, &None, None).await.unwrap();
             wait_for(|| {
                 !registry.running(&id)
                     && registry.logs.lock().unwrap().get(&id).is_some_and(|logs| {
@@ -2741,7 +2762,7 @@ mod tests {
                 })
             })
             .await;
-            registry.stop(&id, true, &None).await.unwrap();
+            registry.stop(&id, true, &None, None).await.unwrap();
             wait_for(|| {
                 !registry.running(&id)
                     && registry.logs.lock().unwrap().get(&id).is_some_and(|logs| {
@@ -2751,7 +2772,7 @@ mod tests {
             })
             .await;
             assert!(!dir.join("eula.txt").exists());
-            assert!(registry.stop("not-owned", true, &None).await.is_err());
+            assert!(registry.stop("not-owned", true, &None, None).await.is_err());
             cleanup(&dir);
         });
     }

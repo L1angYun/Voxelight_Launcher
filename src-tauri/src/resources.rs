@@ -430,13 +430,30 @@ pub(crate) const MODRINTH_READ_FAILED: &str = "读取 Modrinth 响应失败，�
 pub(crate) const MODRINTH_RATE_LIMITED: &str = "Modrinth 请求过于频繁，请稍后重试";
 pub(crate) const MODRINTH_NOT_FOUND: &str = "Modrinth 项目或版本不存在";
 
+/// The Modrinth API origin. Discover, installs and Lumen's approval cards share its cooldown.
+pub(crate) fn modrinth_origin() -> Result<String, String> {
+    let base = reqwest::Url::parse(&modrinth_api()).map_err(|_| MODRINTH_UNREACHABLE)?;
+    Ok(crate::parts::origin(&base))
+}
+
+/// Keeps the wait a 429 or 503 answer asks for, for every later Modrinth request. True when
+/// the answer is a rate limit rather than an ordinary failure.
+pub(crate) fn record_modrinth_limit(origin: &str, response: &reqwest::Response) -> bool {
+    if !matches!(response.status().as_u16(), 429 | 503) {
+        return false;
+    }
+    let failure = crate::request_pacing::HttpFailure::from_response(response);
+    failure.record(origin, Duration::from_millis(500));
+    failure.status == 429 || failure.retry_after.is_some_and(|delay| !delay.is_zero())
+}
+
 async fn api_json<T: DeserializeOwned>(
     client: &reqwest::Client,
     endpoint: &str,
     query: &[(String, String)],
 ) -> Result<T, String> {
     let base = modrinth_api();
-    let origin = crate::parts::origin(&reqwest::Url::parse(&base).map_err(|_| MODRINTH_UNREACHABLE)?);
+    let origin = modrinth_origin()?;
     if crate::request_pacing::cooldown(&origin).is_some() {
         return Err(MODRINTH_RATE_LIMITED.into());
     }
@@ -450,12 +467,8 @@ async fn api_json<T: DeserializeOwned>(
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
         return Err(crate::network::Error::Authentication.code().into());
     }
-    if matches!(response.status().as_u16(), 429 | 503) {
-        let failure = crate::request_pacing::HttpFailure::from_response(&response);
-        failure.record(&origin, Duration::from_millis(500));
-        if failure.status == 429 || failure.retry_after.is_some_and(|delay| !delay.is_zero()) {
-            return Err(MODRINTH_RATE_LIMITED.into());
-        }
+    if record_modrinth_limit(&origin, &response) {
+        return Err(MODRINTH_RATE_LIMITED.into());
     }
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(MODRINTH_NOT_FOUND.into());
@@ -2627,13 +2640,16 @@ async fn install_modrinth(
         progress.stage(state, "resource-plan", "检查资源安装位置");
         let target = resource_target(state, &version_id, instance_id.as_deref(), kind)?;
         let api = client(state, false)?;
-        let project: Project = api_json(&api, &format!("project/{project_id}"), &[]).await?;
+        // A cancel ends a stalled lookup at once, and a late answer starts no further lookup.
+        let project: Project =
+            state.control.during_cancellable_io(api_json(&api, &format!("project/{project_id}"), &[])).await??;
         if project.project_type != kind.project_type() {
             return Err("资源项目类型与所选分类不一致，已拒绝安装".into());
         }
-        let version = select_modrinth_install_version(
+        state.control.checkpoint().await?;
+        let version = state.control.during_cancellable_io(select_modrinth_install_version(
             &api, &project.id, kind, &target.minecraft, target.loader.as_deref(), resource_version_id.as_deref(),
-        ).await?;
+        )).await??;
         if resource_version_id.is_none() {
             pin_retry(state, task, &retry, Pin::Modrinth(&version.id));
         }
@@ -5791,6 +5807,54 @@ mod tests {
         assert!(!mods(&state).exists(), "no resource file");
         assert!(journals(&state).is_empty(), "no transaction");
         assert_eq!(task_row(&state, &task).status, "failed");
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
+    fn a_cancel_drops_a_stalled_modrinth_lookup_of_an_install_at_once() {
+        let (root, state) = resource_fixture();
+        let cdn = RangeServer::new(Vec::new());
+        let runtime = c8_runtime();
+        // The install stalls at each lookup in turn: (answers, requests seen at the cancel).
+        for (label, script, stalled_at) in [
+            ("the project request", vec![Scripted::silent()], 1),
+            ("the version request", vec![modrinth_project(), Scripted::silent()], 2),
+            (
+                "a late project answer",
+                vec![modrinth_project().delayed(Duration::from_secs(1)), Scripted::silent()],
+                1,
+            ),
+        ] {
+            let api = RangeServer::new(script);
+            let endpoints = Endpoints::set(&state, &api, &cdn);
+            let request = modrinth_request(Some("older"));
+            let task = state.control.reserve_resource(request.clone()).unwrap();
+            let (result, cancelled) = runtime.block_on(async {
+                let install = run_resource_request(&state, None, &task, request);
+                let cancel = async {
+                    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+                    while api.count() < stalled_at && std::time::Instant::now() < deadline {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    state.control.cancel(&task);
+                    std::time::Instant::now()
+                };
+                futures_util::future::join(install, cancel).await
+            });
+            let elapsed = cancelled.elapsed();
+            let error = result.err().unwrap_or_else(|| panic!("{label}: installed after the cancel"));
+            assert_eq!(error.code, "download.cancelled", "{label}: {error:?}");
+            assert!(elapsed < Duration::from_secs(2), "{label}: the cancel waited {elapsed:?}");
+            // Give a late answer time to arrive: no further lookup follows it.
+            std::thread::sleep(Duration::from_millis(1200));
+            assert_eq!(api.count(), stalled_at, "{label}: nothing is sent after the cancel");
+            assert_eq!(task_row(&state, &task).status, "cancelled", "{label}");
+            assert!(state.control.is_idle(), "{label}");
+            drop(endpoints);
+        }
+        assert!(!mods(&state).exists(), "no resource file");
         drop(state);
         cleanup_fixture(root);
     }

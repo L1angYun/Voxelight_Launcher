@@ -135,6 +135,9 @@ pub struct DownloadJob {
     #[serde(skip)]
     pack_deferred: bool,
     pub status: String,
+    // Only the live caller needs to distinguish queue refusal from cancellation after activation.
+    #[serde(skip)]
+    pub(crate) started: bool,
     pub stage: String,
     pub completed: usize,
     pub total: usize,
@@ -374,11 +377,13 @@ struct ReservationSignals {
 }
 
 impl TurnReservations {
-    pub(crate) fn track(&self, control: &DownloadControl, id: &str) {
+    pub(crate) fn track(&self, control: &DownloadControl, id: &str, deadline: Option<Instant>) {
         let signal = {
             let Ok(mut scheduler) = control.scheduler.lock() else { return };
             let Some(task) = scheduler.live.get_mut(id) else { return };
             task.check_at_spawn = true;
+            // A detached retry can still be queued when the next turn starts.
+            task.start_deadline = deadline;
             task.signal.clone()
         };
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -463,13 +468,14 @@ pub(crate) type AdmissionCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 tokio::task_local! {
     // Only the future reserving this task may attach its admission check.
-    pub(crate) static RESERVATION_OWNER: (AdmissionCheck, Box<dyn Fn(&DownloadControl, &str) + Send + Sync>);
+    pub(crate) static RESERVATION_OWNER: (AdmissionCheck, Option<Instant>, Box<dyn Fn(&DownloadControl, &str) + Send + Sync>);
 }
 
 struct PendingTask {
     network_bytes: u64,
     result_instance: Option<(String, String)>,
     admission: Option<AdmissionCheck>,
+    start_deadline: Option<Instant>,
     signal: Arc<TaskSignal>,
     reservation: Option<Reservation>,
     claimed: bool,
@@ -740,6 +746,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         pack_deferred: false,
         result_game_folder: None,
         status: if job.start_now { "running" } else { "queued" }.into(),
+        started: job.start_now,
         stage: "queued".into(),
         completed: 0,
         total: 0,
@@ -764,6 +771,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
             network_bytes: 0,
             result_instance: None,
             admission: None,
+            start_deadline: None,
             signal: Arc::new(watch::channel(RunSignal::Ready).0),
             reservation: job.reservation,
             claimed: false,
@@ -1003,15 +1011,25 @@ impl DownloadControl {
         // Managed servers start under the operation lock immediately. They
         // still need the same session owner as a queued game launch.
         let track_owner = job.reservation.is_some() || job.kind == "server-start";
+        let mut refusal = "已有下载或启动准备任务运行";
         self.mutate(true, |state| {
+            // Immediate starts bypass wait_for_turn and activate. Check under
+            // the scheduler lock before publishing a running task.
+            if track_owner && job.start_now {
+                let deadline = RESERVATION_OWNER.try_with(|(_, deadline, _)| *deadline).ok().flatten();
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    refusal = CANCELLED;
+                    return None;
+                }
+            }
             insert_job(state, &id, job, folder.as_deref())?;
             if track_owner {
-                state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _)| check.clone()).ok();
+                state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _, _)| check.clone()).ok();
             }
             Some(())
-        }).ok_or("已有下载或启动准备任务运行")?;
+        }).ok_or(refusal)?;
         if track_owner {
-            let _ = RESERVATION_OWNER.try_with(|(_, notify)| notify(self, &id));
+            let _ = RESERVATION_OWNER.try_with(|(_, _, notify)| notify(self, &id));
         }
         Ok(id)
     }
@@ -1212,11 +1230,24 @@ impl DownloadControl {
     /// interrupted rows stay (they can resume), and the same refusal and part
     /// rules as `clear_unfinished` apply.
     pub(crate) fn clear_history(&self, stores: &[crate::parts::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
+        self.clear_history_if(stores, include_completed, || true)
+    }
+
+    fn clear_history_if(
+        &self,
+        stores: &[crate::parts::PartStore],
+        include_completed: bool,
+        admit: impl FnOnce() -> bool,
+    ) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
         let mut resumable = std::collections::HashSet::new();
         let tasks = self.mutate_saved(|state| {
             if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued")) {
                 refusal = Some(BUSY);
+                return None;
+            }
+            if !admit() {
+                refusal = Some(CANCELLED);
                 return None;
             }
             let before = state.jobs.len();
@@ -1379,13 +1410,17 @@ impl DownloadControl {
             if job.status != "queued" {
                 return None;
             }
-            // Cancellation may win between receiving the lock and activation.
-            if *state.live.get(id)?.signal.borrow() == RunSignal::Cancelled {
+            // Cancellation or expiry can win between receiving the lock and activation.
+            let task = state.live.get(id)?;
+            if *task.signal.borrow() == RunSignal::Cancelled
+                || task.start_deadline.is_some_and(|deadline| Instant::now() >= deadline)
+            {
                 state.live.remove(id);
                 update_state(job, "cancelled", Some("cancelled"), CANCELLED);
                 return Some(false);
             }
             state.active = Some(id.into());
+            job.started = true;
             update_state(job, "running", None, "正在准备");
             Some(true)
         })
@@ -1567,17 +1602,23 @@ impl DownloadControl {
         operation: &'a tokio::sync::Mutex<()>,
         id: &str,
     ) -> Result<tokio::sync::MutexGuard<'a, ()>, String> {
-        let (signal, admission, retry_folder) = {
+        let (signal, admission, deadline, retry_folder) = {
             let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
             let pending = state.live.get(id).ok_or(CANCELLED)?;
             let folder = state.jobs.iter().find(|job| job.id == id).and_then(DownloadJob::retry_folder);
-            (pending.signal.subscribe(), pending.admission.clone(), folder.map(str::to_owned))
+            (pending.signal.subscribe(), pending.admission.clone(), pending.start_deadline, folder.map(str::to_owned))
         };
-        let guard = race_cancellation(signal, operation.lock()).await.inspect_err(|_| {
+        // Only bound the queue wait. Once activated, a task owns its cleanup and commit.
+        let wait = race_cancellation(signal, operation.lock());
+        let guard = match deadline {
+            Some(end) => tokio::time::timeout_at(end.into(), wait).await.unwrap_or_else(|_| Err(CANCELLED.into())),
+            None => wait.await,
+        }.inspect_err(|_| {
             // A session stop signals the waiter without taking the scheduler.
             self.cancel(id);
         })?;
-        if admission.is_some_and(|check| !check()) {
+        // A ready lock may win the timeout poll even after the deadline.
+        if admission.is_some_and(|check| !check()) || deadline.is_some_and(|end| Instant::now() >= end) {
             self.cancel(id);
             return Err(CANCELLED.into());
         }
@@ -1971,20 +2012,16 @@ pub async fn retry_download_task(
     Ok(id)
 }
 
-pub(crate) async fn clear_unfinished_downloads_for_state(
-    state: &Arc<LauncherState>,
+pub(crate) fn clear_unfinished_downloads_for_state(
+    state: &LauncherState,
+    admit: impl FnOnce() -> bool,
 ) -> Result<ClearUnfinishedResult, String> {
-    let shared = state.clone();
-    tokio::task::spawn_blocking(move || {
-        let game_root = shared
-            .snapshot()
-            .ok()
-            .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
-        let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
-        shared.control.clear_unfinished(&stores)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let game_root = state
+        .snapshot()
+        .ok()
+        .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
+    let stores = crate::parts::startup_stores(&state.data_dir, game_root.as_deref());
+    state.control.clear_history_if(&stores, false, admit)
 }
 
 /// Retries every failed task that can still run, in history order. The new
