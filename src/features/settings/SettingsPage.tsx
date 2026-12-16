@@ -23,6 +23,7 @@ import { Rail, Workspace } from "../../components/ui/Workspace";
 import { RailNav } from "../../components/ui/RailNav";
 import { SearchField } from "../../components/ui/SearchField";
 import { SectionPanel } from "../../components/ui/SectionPanel";
+import { Collapse } from "../../components/ui/Collapse";
 import { ICON } from "../../design/icons";
 import { useMotionTier } from "../../design/useMotionTier";
 import { writeAmbientDaylightEnabled } from "../../design/daylightAmbient";
@@ -1032,7 +1033,7 @@ export function SettingsPage({
             detail={saveDetail}
             onRetry={failure ? () => void save() : undefined}
           />
-          {refreshError || actionError || actionNotice ? (
+          <Collapse open={Boolean(refreshError || actionError || actionNotice)}>
             <div className="vx-settings-rail-messages">
               {refreshError ? (
                 <div className="vx-settings-rail-message" data-tone="danger" role="alert">
@@ -1051,7 +1052,7 @@ export function SettingsPage({
                 </p>
               ) : null}
             </div>
-          ) : null}
+          </Collapse>
         </Rail>
 
         <div
