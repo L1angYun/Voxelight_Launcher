@@ -2021,8 +2021,8 @@ mod tests {
             Ok(())
         }).unwrap();
         let log = fixture.read().unwrap();
-        let first = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), "now").unwrap();
-        let second = diagnostic_export_text(&fixture.state, "other", Some("other"), "now").unwrap();
+        let first = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap().review_hash, "now").unwrap();
+        let second = diagnostic_export_text(&fixture.state, "other", Some("other"), &reviewed_diagnosis(&fixture.state, "other", Some("other")).unwrap().review_hash, "now").unwrap();
         fixture.cleanup();
         assert!(first.contains("OutOfMemoryError") && !first.contains("ModResolutionException"));
         assert!(second.contains("ModResolutionException") && !second.contains(PATCH_LINE));
@@ -2065,7 +2065,7 @@ mod tests {
         drop(fixture.state);
         let state = LauncherState::test_fixture(profile, saved, crate::storage::test_client());
         let diagnosis = diagnose_instance_inner(&state, "1.21.1".into(), Some("pack".into())).unwrap();
-        let report = diagnostic_export_text(&state, "1.21.1", Some("pack"), "now").unwrap();
+        let report = diagnostic_export_text(&state, "1.21.1", Some("pack"), &reviewed_diagnosis(&state, "1.21.1", Some("pack")).unwrap().review_hash, "now").unwrap();
         let log = read_game_log_inner(&state, "1.21.1", Some("pack")).unwrap();
         drop(state);
         std::fs::remove_dir_all(fixture.root).unwrap();
@@ -2117,7 +2117,7 @@ mod tests {
         std::fs::create_dir(&reports).unwrap();
         let crash = format!("{}\nModResolutionException\n", "x".repeat(DIAGNOSTIC_TAIL_BYTES as usize));
         std::fs::write(reports.join("crash.txt"), crash).unwrap();
-        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), "now").unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap().review_hash, "now").unwrap();
         fixture.cleanup();
         assert!(report.contains("ModResolutionException"));
         assert_eq!(report.lines().filter(|line| *line == PATCH_LINE).count(), 1);
@@ -2128,7 +2128,7 @@ mod tests {
         let fixture = patched_session(None);
         let log = fixture.read().unwrap();
         let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
-        let report = diagnostic_export_text(&fixture.state, "1.21.1", None, "now").unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", None, &reviewed_diagnosis(&fixture.state, "1.21.1", None).unwrap().review_hash, "now").unwrap();
         fixture.cleanup();
         assert_eq!(diagnosis.kind, DiagnosisKind::Empty);
         assert_eq!(diagnosis.excerpt, PATCH_LINE);
@@ -2484,7 +2484,7 @@ mod tests {
                 serde_json::from_slice(&std::fs::read(data.join("state.json")).unwrap()).unwrap();
             let log = fixture.read().unwrap();
             let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
-            let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), "now").unwrap();
+            let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap().review_hash, "now").unwrap();
             fixture.cleanup();
             assert_eq!(launcher.lines().filter(|line| line.ends_with(&format!(" [info] {PATCH_LINE}"))).count(), 1);
             assert_eq!(saved.instances[0].last_played.as_ref(), Some(&game.started_at));
