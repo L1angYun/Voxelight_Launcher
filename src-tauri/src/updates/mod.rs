@@ -387,6 +387,17 @@ impl CheckResult {
 }
 
 impl UpdateService {
+    /// A factory reset can commit a new channel while a transfer owns the slot.
+    /// Cancel slow reads, then wait for any final publication before dropping it.
+    pub(crate) async fn reset_channel(&self, saved: &str) {
+        request_cancel(self);
+        let _ = self.forget_check();
+        let mut slot = self.staged.lock().await;
+        if slot.as_ref().is_some_and(|staged| Some(staged.channel) != Channel::effective(saved)) {
+            *slot = None;
+        }
+    }
+
     /// Clears the result; the returned number identifies a check that starts now.
     fn forget_check(&self) -> Result<u64, String> {
         let mut check = self.check.lock().map_err(|_| "更新状态异常")?;
@@ -513,9 +524,9 @@ pub(crate) async fn download_with(
         return Err(SOURCE_CHANGED.into());
     }
     let cancelled = || service.download_state.load(Ordering::SeqCst) == CANCELLING;
-    match staged.as_mut().filter(|current| same_installer(&current.update.package, &package)) {
+    match staged.as_mut().filter(|current| current.channel == channel && same_installer(&current.update.package, &package)) {
         // Reused for this check, which may have used another source.
-        Some(current) => (current.preference, current.channel) = (preference, channel),
+        Some(current) => current.preference = preference,
         // The earlier verified file goes only once its replacement is verified.
         None => {
             let update = download::download(transport, &package, preference, root, progress, &cancelled).await?;

@@ -3107,6 +3107,7 @@ pub(crate) async fn reset_launcher_state_inner(
     auth: &crate::auth::AuthService,
     servers: &crate::server_manager::ServerRegistry,
     mcp: &crate::assistant::McpService,
+    updates: &crate::updates::UpdateService,
 ) -> Result<Config, String> {
     let _operation = state
         .operation
@@ -3144,6 +3145,7 @@ pub(crate) async fn reset_launcher_state_inner(
     //    deleted, or a crash at this point, leaves only queued entries, which
     //    startup recovery finishes. Nothing else can be left behind.
     let fresh = Config::default();
+    let mut channel_changed = false;
     let data_dir = state.data_dir.clone();
     let mut committed = None;
     let mut discarded = Vec::new();
@@ -3160,6 +3162,8 @@ pub(crate) async fn reset_launcher_state_inner(
         let pending = account_ids.clone();
         let saved = state.update(|data| {
             data.discarded_secret_folders.extend(older.iter().chain(&aside).map(crate::secrets::SetAside::name));
+            channel_changed = crate::updates::Channel::effective(&data.config.update_channel)
+                != crate::updates::Channel::effective(&fresh.update_channel);
             data.config = fresh.clone();
             data.accounts.clear();
             data.instances.clear();
@@ -3188,6 +3192,9 @@ pub(crate) async fn reset_launcher_state_inner(
     let Some(saved) = committed else {
         return result;
     };
+    if channel_changed {
+        updates.reset_channel(&saved.update_channel).await;
+    }
     state.control.set_limit(saved.download_limit_kib);
     state.control.set_concurrency(saved.download_concurrency);
     if !discarded.is_empty() {
@@ -3247,8 +3254,9 @@ pub async fn reset_launcher_state(
     auth: State<'_, Arc<crate::auth::AuthService>>,
     servers: State<'_, Arc<crate::server_manager::ServerRegistry>>,
     mcp: State<'_, Arc<crate::assistant::McpService>>,
+    updates: State<'_, Arc<crate::updates::UpdateService>>,
 ) -> AppResult<Config> {
-    reset_launcher_state_inner(&state, &auth, &servers, &mcp).await.map_err(expected)?;
+    reset_launcher_state_inner(&state, &auth, &servers, &mcp, &updates).await.map_err(expected)?;
     crate::assistant::profiles::list(&state).map_err(expected)?;
     Ok(state.snapshot()?.config.with_folder_availability())
 }
@@ -3654,7 +3662,7 @@ mod tests {
                 "a reset test must not reach a game directory outside its fixture: {game}"
             );
             let result =
-                reset_launcher_state_inner(&self.state, &self.auth, &self.servers, &self.mcp)
+                reset_launcher_state_inner(&self.state, &self.auth, &self.servers, &self.mcp, &Default::default())
                     .await;
             let after = self.state.snapshot().unwrap().config.game_directory;
             if !Path::new(&after).starts_with(self.root.path()) {
@@ -4129,7 +4137,7 @@ mod tests {
             raw["writeGeneration"] = serde_json::json!(raw["writeGeneration"].as_u64().unwrap() + 1);
             std::fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
             assert!(
-                reset_launcher_state_inner(&fixture.state, &fixture.auth, &fixture.servers, &fixture.mcp)
+                reset_launcher_state_inner(&fixture.state, &fixture.auth, &fixture.servers, &fixture.mcp, &Default::default())
                     .await
                     .is_err()
             );

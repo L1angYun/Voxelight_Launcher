@@ -1135,7 +1135,7 @@ mod tests {
                 .unwrap();
             assert!(started_mcp.running);
             ctx.servers.fixture_alive("srv-live");
-            assert!(crate::commands::reset_launcher_state_inner(&ctx.state, &auth, &ctx.servers, &mcp)
+            assert!(crate::commands::reset_launcher_state_inner(&ctx.state, &auth, &ctx.servers, &mcp, &Default::default())
                 .await
                 .is_err());
 
@@ -1153,6 +1153,7 @@ mod tests {
                 &auth,
                 &clean_servers,
                 &mcp,
+                &Default::default(),
             )
             .await
             .unwrap();

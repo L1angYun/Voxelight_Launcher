@@ -1399,6 +1399,66 @@ fn auto_channel_keeps_the_check_and_staged_download_until_the_effective_channel_
 }
 
 #[test]
+fn factory_reset_drops_only_installers_from_a_different_effective_channel() {
+    for same_channel in [true, false] {
+        let (dir, state) = preference_fixture("auto");
+        let state = Arc::new(state);
+        let root = Root::new();
+        let service = UpdateService::default();
+        let channel = if current_is_prerelease() == same_channel { "beta" } else { "stable" };
+        let cfg = set_preferences_with(&state, &service, true, "auto", Some(channel)).unwrap();
+        assert!(std::path::Path::new(&cfg.game_directory).starts_with(dir.path()));
+        let auth = crate::auth::AuthService::new(state.data_dir.clone(), &cfg);
+        let servers = crate::server_manager::ServerRegistry::default();
+        let mcp = crate::assistant::McpService::default();
+        let reset = || crate::commands::reset_launcher_state_inner(&state, &auth, &servers, &mcp, &service);
+        let package = package_of(BYTES, Source::GitHub);
+        service.check.lock().unwrap().offered = Some((package, Preference::Auto, Channel::effective(channel).unwrap()));
+        let fake = Fake::with(vec![(&file_on(Source::GitHub), body(BYTES))]);
+        run(download_with(&state, &service, &fake, root.path(), &|_, _| {})).unwrap();
+        let installer = service.staged.try_lock().unwrap().as_ref().unwrap().update.installer.clone();
+        let busy = state.operation.try_lock().unwrap();
+        assert!(run(reset()).is_err());
+        assert!(installer.is_file(), "a refused reset must keep the download");
+        drop(busy);
+        assert_eq!(run(reset()).unwrap().update_channel, "auto");
+        assert_eq!(installer.is_file(), same_channel, "reset must remove incompatible files from disk");
+        assert_eq!(service.staged.try_lock().unwrap().is_some(), same_channel);
+        assert_eq!(service.check.lock().unwrap().offered.is_some(), same_channel);
+    }
+}
+
+#[test]
+fn factory_reset_drops_an_incompatible_installer_published_during_reset() {
+    let (dir, state) = preference_fixture("auto");
+    let state = Arc::new(state);
+    let root = Root::new();
+    let service = UpdateService::default();
+    let channel = if current_is_prerelease() { "stable" } else { "beta" };
+    let cfg = set_preferences_with(&state, &service, true, "auto", Some(channel)).unwrap();
+    assert!(std::path::Path::new(&cfg.game_directory).starts_with(dir.path()));
+    let auth = crate::auth::AuthService::new(state.data_dir.clone(), &cfg);
+    let servers = crate::server_manager::ServerRegistry::default();
+    let mcp = crate::assistant::McpService::default();
+    let fake = Fake::with(vec![(&file_on(Source::GitHub), body(BYTES))]);
+    let update = fetch(&fake, &package_of(BYTES, Source::GitHub), Preference::Auto, &root).unwrap();
+    run(async {
+        // The transfer has verified the file and holds the slot until it publishes it.
+        let mut slot = service.staged.lock().await;
+        let reset = crate::commands::reset_launcher_state_inner(&state, &auth, &servers, &mcp, &service);
+        let publish = async {
+            assert_eq!(state.snapshot().unwrap().config.update_channel, "auto");
+            *slot = Some(Staged { update, preference: Preference::Auto, channel: Channel::effective(channel).unwrap() });
+            drop(slot);
+        };
+        let (result, ()) = futures_util::future::join(reset, publish).await;
+        result.unwrap();
+    });
+    assert!(root.leftovers().is_empty(), "a late publication must not survive reset");
+    assert!(service.staged.try_lock().unwrap().is_none());
+}
+
+#[test]
 fn the_state_reports_the_last_check_for_the_saved_source_and_the_download_phase() {
     let (_dir, state) = preference_fixture("github");
     let service = UpdateService::default();
@@ -1744,7 +1804,7 @@ fn a_staged_installer_is_refused_once_the_channel_or_source_changed() {
     let url = super::sources::file_url(Source::GitHub, "v99.0.0-beta.2", "VoxelightLauncher-99.0.0-beta.2-x64-setup.exe");
     run(download_with(&state, &service, &Fake::with(vec![(&url, body(BYTES))]), root.path(), &|_, _| {})).unwrap();
 
-    // A factory reset writes the defaults without going through the updater.
+    // Simulate a config change that bypasses the updater.
     state.update(|data| { data.config.update_channel = "stable".into(); Ok(()) }).unwrap();
     let mut slot = run(async { service.staged.lock().await });
     let refused = prepare_hand_off(&state, &mut slot, &executable).err().map(|error| error.code);
