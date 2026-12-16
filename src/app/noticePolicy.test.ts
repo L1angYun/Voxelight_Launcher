@@ -38,6 +38,14 @@ describe("noticePlacement", () => {
     expect(noticePlacement("game.crashed", { name: "1.21.1", code: 1 }, home)).toBe("toast");
   });
 
+  it("leaves the patched LWJGL first-use notice of the instance Home shows to Home's card", () => {
+    const started = { instanceId: "fixture-world", name: "Pack starts" };
+    expect(noticePlacement("game.patchedLwjgl", started, home)).toBe("page");
+    expect(noticePlacement("game.patchedLwjgl", started, on("library"))).toBe("toast");
+    expect(noticePlacement("game.patchedLwjgl", { ...started, instanceId: "fixture-other" }, home)).toBe("toast");
+    expect(noticePlacement("game.patchedLwjgl", { name: "1.21.1" }, home)).toBe("toast");
+  });
+
   it("always shows other crashes and unrequested non-zero exits", () => {
     expect(noticePlacement("game.crashed", { name: "1.21.1", code: -1 }, on("library"))).toBe("toast");
     expect(noticePlacement("game.exited", { code: 137, requestedStop: false }, home)).toBe("toast");

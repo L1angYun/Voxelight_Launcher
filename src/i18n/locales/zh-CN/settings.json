@@ -88,6 +88,7 @@
       "jvmOptions": "JVM 选项",
       "javaOptions": "Java 选项",
       "runtimeDownload": "运行时下载",
+      "lwjgl": "lwjgl.dll 启动崩溃",
       "mirror": "镜像",
       "official": "官方源",
       "parallelDownloads": "并行下载",
@@ -175,6 +176,7 @@
     "maxMemory": "最大内存（MB）",
     "jvmArguments": "额外 JVM 参数",
     "javaAutoDownload": "自动准备 Java",
+    "usePatchedLwjgl": "使用修补的 LWJGL 核心库",
     "downloadSource": "游戏下载源",
     "downloadConcurrency": "并发下载数",
     "downloadLimit": "下载速度上限（KiB/s）"
@@ -297,6 +299,8 @@
     "secretNotice": "预设不包含账号、登录令牌或平台密钥，服务凭据在通用分组中配置。",
     "typeface": "字体",
     "typefaceCredit": "MiSans（小米）",
+    "lwjgl": "LWJGL",
+    "lwjglCredit": "BSD-3-Clause，用于修补的 lwjgl.dll",
     "diagnostics": "诊断",
     "diagnosticsDescription": "需要反馈问题时，可打开启动器的本地日志。",
     "openLogs": "打开日志目录"
@@ -640,5 +644,33 @@
       "downloadFailed": "下载或校验安装包失败。请重试，或从发布页手动下载。",
       "installFailed": "已下载，但未能开始安装。请重试，或从发布页手动下载。"
     }
+  },
+  "patchedLwjgl": {
+    "hint": "换用修复过的 lwjgl.dll，避免部分电脑上 Minecraft 1.14 到 1.21.x 刚启动就崩溃。",
+    "learnMore": "了解详情",
+    "title": "Voxelight 修补的 lwjgl.dll",
+    "lead": "LWJGL 是 Minecraft 用来显示窗口和画面、播放声音、读取键盘鼠标的库，lwjgl.dll 是它的核心文件。",
+    "problemTitle": "出了什么问题",
+    "problem": "在部分电脑上，Minecraft 1.14 到 1.21.x 可能刚启动就在 lwjgl.dll 里崩溃，而且不留下崩溃报告。LWJGL 在 3.3.5 中修复了这个问题，但这些 Minecraft 版本自带的是更早的 LWJGL。",
+    "fixTitle": "Voxelight 怎么做",
+    "fix": "只在受影响的 LWJGL 版本上，Voxelight 改用自己构建的这一个文件，里面只做了最小的修复。游戏本身不会被修改，Minecraft 自带的文件也原样保留。",
+    "unofficialTitle": "非官方构建",
+    "unofficial": "这个文件不是 LWJGL 或 Mojang 制作的，也与它们没有关联。遇到问题请反馈给 Voxelight，不要反馈给 LWJGL 或 Mojang。",
+    "versionsTitle": "适用版本",
+    "versionsNote": "每个版本下方是修补后文件的 SHA-256。",
+    "versionsLoading": "正在读取版本列表…",
+    "versionsFailed": "无法读取版本列表。",
+    "version": "LWJGL {{version}}",
+    "minecraftRange": "Minecraft {{first}} 到 {{last}}",
+    "minecraftOne": "Minecraft {{version}}",
+    "filesTitle": "文件和源代码",
+    "files": "文件放在启动器的数据文件夹里，旁边有说明和许可证文本。这个文件夹在第一次用到时才会创建。",
+    "source": "在 GitHub 上查看源代码和构建说明",
+    "license": "LWJGL 使用 BSD 3-Clause 许可证。3.2.x 的构建包含 dyncall，3.3.x 的构建包含 libffi。",
+    "offTitle": "关闭后会怎样",
+    "off": "在“设置 → Java”中关闭“{{setting}}”，所有实例都会生效。之后游戏使用它自带的原版 lwjgl.dll；如果再遇到这种启动崩溃，启动器仍会自动重新启动一次游戏。",
+    "failures": "如果某个实例没能加载这个文件，Voxelight 会记住，之后这个实例改用原版文件。关闭再打开这个设置，可以清除这些记录。",
+    "diagnosis": "这次启动使用了 Voxelight 修补的 lwjgl.dll（LWJGL {{version}}）。",
+    "sha256": "SHA-256 {{sha256}}"
   }
 }

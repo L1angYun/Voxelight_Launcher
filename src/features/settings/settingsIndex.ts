@@ -67,6 +67,7 @@ const keyword = {
   jvmOptions: "settings:search.keywords.jvmOptions",
   javaOptions: "settings:search.keywords.javaOptions",
   runtimeDownload: "settings:search.keywords.runtimeDownload",
+  lwjgl: "settings:search.keywords.lwjgl",
   mirror: "settings:search.keywords.mirror",
   official: "settings:search.keywords.official",
   parallelDownloads: "settings:search.keywords.parallelDownloads",
@@ -139,6 +140,7 @@ export const settingsIndex: readonly SettingsEntry[] = [
   { section: "java", labelKey: "settings:fields.maxMemory", keywords: [keyword.ram, keyword.heap], target: "java-max-memory", fallbackTarget: "java-memory-mode" },
   { section: "java", labelKey: "settings:fields.jvmArguments", keywords: [keyword.jvmOptions, keyword.javaOptions], target: "java-jvm-arguments" },
   { section: "java", labelKey: "settings:fields.javaAutoDownload", keywords: [keyword.runtimeDownload], target: "java-auto-download" },
+  { section: "java", labelKey: "settings:fields.usePatchedLwjgl", keywords: [keyword.lwjgl, "settings:patchedLwjgl.learnMore"], target: "java-patched-lwjgl" },
 
   { section: "downloads", labelKey: "settings:fields.downloadSource", keywords: [keyword.mirror, keyword.official], target: "downloads-source" },
   { section: "downloads", labelKey: "settings:downloadSource.mirrorLink", target: "downloads-mirror-link", fallbackTarget: "downloads-source" },
@@ -178,6 +180,7 @@ export const settingsIndex: readonly SettingsEntry[] = [
   { section: "assistant", labelKey: "settings:assistant.mcpRotateToken", target: "assistant-mcp-rotate", fallbackTarget: "assistant-mcp-actions" },
 
   { section: "about", labelKey: "settings:about.source", target: "about-source" },
+  { section: "about", labelKey: "settings:about.lwjgl", keywords: [keyword.lwjgl], target: "about-lwjgl" },
   { section: "about", labelKey: "settings:updates.checkOnStartup", keywords: [keyword.startupCheck], target: "about-update-check" },
   { section: "about", labelKey: "settings:updates.channel", keywords: [keyword.updateChannel, keyword.betaChannel], target: "about-update-channel" },
   { section: "about", labelKey: "settings:updates.source", keywords: [keyword.updateChannel], target: "about-update-source" },

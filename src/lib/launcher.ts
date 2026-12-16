@@ -83,6 +83,9 @@ export interface Config {
   /** Keep the 3D world running over a chosen background image. */
   backgroundWorld: boolean;
   javaAutoDownload: boolean;
+  usePatchedLwjgl: boolean;
+  /** Set only by markPatchedLwjglNoticeShown after the disclosure is displayed. */
+  patchedLwjglNoticeShown: boolean;
   defaultSkin: DefaultSkinId;
   checkForUpdates: boolean;
   updateSource: "auto" | "github" | "gitee";
@@ -149,6 +152,8 @@ export interface Instance {
   gameDirectory: string;
   createdAt: string;
   lastPlayed?: string;
+  lastPatchedLwjgl?: PatchedLwjgl;
+  failedPatchedLwjglSha256?: string;
   category: string;
   iconPath?: string | null;
   notes: string;
@@ -191,7 +196,38 @@ export interface LaunchResult {
 export interface GameStopResult {
   status: "stopped" | "forceRequired" | "declined";
 }
-export interface RunningGame {
+export interface PatchedLwjgl {
+  version: string;
+  sha256: string;
+}
+export interface PatchedLwjglInfo {
+  dataFolder: string;
+  sourceUrl: string;
+  versions: {
+    version: string;
+    minecraft: string[];
+    originalSha256: string;
+    patchedSha256: string;
+  }[];
+}
+export interface PatchedLwjglFailureNotice {
+  code: "patchedLwjglLoadFailed";
+  params: PatchedLwjgl & { instanceId: string; persisted: boolean };
+}
+/** Payload of launcher://game-exit. */
+export interface GameExitEvent {
+  gameId: string;
+  pid: number;
+  code: number | null;
+  requestedStop: boolean;
+  hint?: string;
+  notice?: PatchedLwjglFailureNotice;
+}
+/** Included in a running-game record and in crash analysis for that launch. */
+export interface PatchedLwjglDisclosure {
+  patchedLwjgl?: PatchedLwjgl;
+}
+export interface RunningGame extends PatchedLwjglDisclosure {
   gameId: string;
   pid: number;
   versionId: string;
@@ -266,6 +302,8 @@ export async function command<T>(
     throw normalizeError(error);
   }
 }
+export const getPatchedLwjglInfo = () => command<PatchedLwjglInfo>("get_patched_lwjgl_info");
+export const markPatchedLwjglNoticeShown = () => command<Config>("mark_patched_lwjgl_notice_shown");
 /** Subscribe to a native event. A failed registration is logged and resolves to a no-op disposer. */
 export function events<T>(name: string, callback: (value: T) => void): Promise<() => void> {
   return desktop
@@ -311,6 +349,8 @@ export const defaults: Config = {
   backgroundDrift: false,
   backgroundWorld: true,
   javaAutoDownload: true,
+  usePatchedLwjgl: true,
+  patchedLwjglNoticeShown: false,
   defaultSkin: "steve",
   checkForUpdates: true,
   updateSource: "auto",

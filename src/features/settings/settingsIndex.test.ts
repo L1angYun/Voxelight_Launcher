@@ -125,6 +125,18 @@ describe("settings search index", () => {
     expect(searchSettings("运行内存", chinese.t).some((result) => result.entry.target === "java-max-memory")).toBe(true);
   });
 
+  it("finds the patched LWJGL switch by name, by its file and by the crash it avoids", async () => {
+    const english = await translator("en-US");
+    const chinese = await translator("zh-CN");
+    for (const query of ["LWJGL", "lwjgl.dll", "crash"]) {
+      expect(searchSettings(query, english.t).some((result) => result.entry.target === "java-patched-lwjgl"), query).toBe(true);
+    }
+    for (const query of ["LWJGL", "崩溃", "修补"]) {
+      expect(searchSettings(query, chinese.t).some((result) => result.entry.target === "java-patched-lwjgl"), query).toBe(true);
+    }
+    expect(searchSettings("LWJGL", english.t).some((result) => result.entry.target === "about-lwjgl")).toBe(true);
+  });
+
   it("indexes the memory allocation mode under the placeholder search examples", async () => {
     const english = await translator("en-US");
     const chinese = await translator("zh-CN");

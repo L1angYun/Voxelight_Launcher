@@ -4866,6 +4866,7 @@ mod tests {
             instance_id: None,
             game_directory: game_directory.to_string_lossy().into_owned(),
             started_at: "now".into(),
+            patched_lwjgl: None,
             library_root: String::new(),
         }];
         let error = recover_resource_update_inner(
@@ -4910,6 +4911,7 @@ mod tests {
             instance_id: None,
             game_directory: directory.to_string_lossy().into_owned(),
             started_at: "now".into(),
+            patched_lwjgl: None,
             library_root: String::new(),
         }];
         assert!(target_running(&data, "fabric-test", None, &games));

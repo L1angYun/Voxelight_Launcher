@@ -728,6 +728,49 @@ describe("launcher controller", () => {
     expect(current.config.theme).toBe("light");
   });
 
+  it("records the patched LWJGL notice flag alone and keeps an appearance preview", async () => {
+    bootstrap.config = { ...defaults, theme: "dark", patchedLwjglNoticeShown: false };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "mark_patched_lwjgl_notice_shown"
+      ? { ...bootstrap.config, patchedLwjglNoticeShown: true }
+      : normal(name, args));
+    await render();
+    await act(async () => current.setConfig({ ...current.config, theme: "light" }));
+
+    await act(async () => {
+      await expect(current.markPatchedLwjglNoticeShown!()).resolves.toMatchObject({ patchedLwjglNoticeShown: true });
+    });
+
+    expect(commandMock).toHaveBeenCalledWith("mark_patched_lwjgl_notice_shown");
+    expect(commandMock.mock.calls.some(([name]) => name === "save_config")).toBe(false);
+    expect(current.data.config.patchedLwjglNoticeShown).toBe(true);
+    expect(current.config.patchedLwjglNoticeShown).toBe(true);
+    expect(current.config.theme).toBe("light");
+  });
+
+  it("reports a patched LWJGL load failure as its instance's crash, named from the notice", async () => {
+    await render();
+    const build = { version: "3.3.3", sha256: "c6e89cb7" };
+    const game = { gameId: "lwjgl-game", pid: 61, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world", patchedLwjgl: build };
+    act(() => listeners.get("launcher://games")?.([game]));
+    const notice = { code: "patchedLwjglLoadFailed", params: { ...build, instanceId: "fixture-world", persisted: true } };
+    await act(async () => listeners.get("launcher://game-exit")?.({ gameId: game.gameId, pid: game.pid, code: 1, requestedStop: false, notice }));
+    expect(current.notice).toMatchObject({
+      kind: "error", code: "game.crashed",
+      params: { name: "合成测试世界", instanceId: "fixture-world", code: 1, patchedLwjgl: { ...build, persisted: true } },
+    });
+
+    // A game the launcher never listed is named from the notice, and a missing exit code is still a crash.
+    await act(async () => listeners.get("launcher://game-exit")?.({
+      gameId: "unlisted-game", pid: 62, code: null, requestedStop: false,
+      notice: { ...notice, params: { ...notice.params, persisted: false } },
+    }));
+    expect(current.notice).toMatchObject({
+      kind: "error", code: "game.crashed",
+      params: { name: "合成测试世界", instanceId: "fixture-world", code: null, patchedLwjgl: { persisted: false } },
+    });
+  });
+
   it("unsubscribes all native events on unmount", async () => {
     await render();
     expect(listeners.size).toBeGreaterThan(0);
@@ -936,19 +979,51 @@ describe("launcher controller", () => {
       expect(current.notice).toMatchObject({ code: "game.crashed", params: { ...race, instanceId: "fixture-world" } });
     });
 
-    it("keeps the player's own Cancel of a restart a cancellation", async () => {
+    it("shows the crash a restart followed when the player cancels the restart", async () => {
       await act(async () => current.launch());
       let release!: (id: string) => void;
       const normal = commandMock.getMockImplementation()!;
       commandMock.mockImplementation((name, args) => name === "reserve_launch_task"
         ? new Promise(resolve => { release = resolve; }) : normal(name, args));
       await exit();
+      expect(current.startingAgain).toBe(true);
       await act(async () => { void current.cancelPreparation(); });
-      // Switching away afterwards does not turn the player's Cancel into a crash report.
+      // Switching away afterwards changes nothing: the Cancel already called the restart off.
       act(() => current.selectInstance("other"));
       await act(async () => release("task-2"));
       expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });
       expect(launches()).toHaveLength(1);
+      expect(current.preparing).toBe(false);
+      // The player saw "Starting the game again"; the notice now says why, with Start again and the log.
+      expect(current.notice).toMatchObject({ code: "game.crashed", kind: "error", params: { ...race, instanceId: "fixture-world" } });
+    });
+
+    it("shows the crash once when the player cancels a restart that was already dispatched", async () => {
+      await act(async () => current.launch());
+      const normal = commandMock.getMockImplementation()!;
+      let refuse!: (error: LauncherError) => void;
+      commandMock.mockImplementation((name, args) => name === "launch_game"
+        ? new Promise((_resolve, reject) => { refuse = reject; }) : normal(name, args));
+      await exit();
+      expect(launches()).toHaveLength(2);
+      await act(async () => { void current.cancelPreparation(); });
+      await flush();
+      expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });
+      expect(current.notice?.code).not.toBe("preparation.cancelRequested");
+      await act(async () => refuse(new LauncherError("download.cancelled")));
+      expect(current.preparing).toBe(false);
+      expect(current.notice).toMatchObject({ code: "game.crashed", params: { ...race, instanceId: "fixture-world" } });
+    });
+
+    it("keeps the player's own Cancel of a first start a cancellation", async () => {
+      let release!: (id: string) => void;
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation((name, args) => name === "reserve_launch_task"
+        ? new Promise(resolve => { release = resolve; }) : normal(name, args));
+      await act(async () => { void current.launch(); });
+      await act(async () => { void current.cancelPreparation(); });
+      await act(async () => release("task-1"));
+      expect(launches()).toHaveLength(0);
       expect(current.notice?.code).toBe("preparation.cancelRequested");
     });
 

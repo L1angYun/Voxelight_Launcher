@@ -1,0 +1,42 @@
+diff --git a/modules/lwjgl/core/src/main/c/common_tools.c b/modules/lwjgl/core/src/main/c/common_tools.c
+index 73cc397..1ebbace 100644
+--- a/modules/lwjgl/core/src/main/c/common_tools.c
++++ b/modules/lwjgl/core/src/main/c/common_tools.c
+@@ -53,10 +53,15 @@ static inline void linkEnvData(EnvData* data, JNIEnv *env) {
+     #include <WindowsLWJGL.h>
+     DWORD envTLS = TLS_OUT_OF_INDEXES;
+ 
++    // Non-zero only after JNI_OnLoad has assigned jvm and allocated envTLS, and before JNI_OnUnload frees it.
++    // Threads may exit between LoadLibrary and JNI_OnLoad; their DLL_THREAD_DETACH must not use jvm or envTLS.
++    // Only accessed with Interlocked functions (lock-free, full barrier).
++    static LONG envTLSReady = 0;
++
+     BOOL WINAPI DllMain(HINSTANCE hDLL, DWORD fdwReason, LPVOID lpvReserved) {
+         UNUSED_PARAMS(hDLL, lpvReserved)
+ 
+-        if (fdwReason == DLL_THREAD_DETACH && lpvReserved == NULL/* see: https://docs.microsoft.com/en-us/windows/win32/dlls/dllmain */) {
++        if (fdwReason == DLL_THREAD_DETACH && lpvReserved == NULL/* see: https://docs.microsoft.com/en-us/windows/win32/dlls/dllmain */ && InterlockedCompareExchange(&envTLSReady, 0, 0) != 0) {
+             EnvData* data = (EnvData*)TlsGetValue(envTLS);
+             if (data != NULL) {
+                 TlsSetValue(envTLS, NULL);
+@@ -201,11 +206,20 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+     jvm = vm;
+ 
+     tlsInit();
++#ifdef LWJGL_WINDOWS
++    if (envTLS == TLS_OUT_OF_INDEXES) {
++        return JNI_ERR;
++    }
++    InterlockedExchange(&envTLSReady, 1);
++#endif
+     return JNI_VERSION_1_6;
+ }
+ 
+ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved) {
+     UNUSED_PARAMS(vm, reserved);
++#ifdef LWJGL_WINDOWS
++    InterlockedExchange(&envTLSReady, 0);
++#endif
+     tlsDestroy();
+ }
+ 

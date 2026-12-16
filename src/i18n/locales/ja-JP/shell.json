@@ -641,6 +641,11 @@
     "wake": {
       "crashReason": "Lumen が自動起動しました：{{target}} が異常終了しました（終了コード {{code}}）。",
       "crashPrompt": "{{target}} が終了コード {{code}} で異常終了しました。クラッシュログと直近のエラーを診断し、最も可能性の高い原因と安全な修正方法を提案してください。",
+      "knownCause": {
+        "graphicsLibraryRace": "ランチャーはこの終了を LWJGL の起動時の既知のクラッシュと判断しました。lwjgl.dll の中で起き、クラッシュレポートは残りません。まずこの点から判断し、そのうえでログにほかの原因がないか確認してください。",
+        "patchedLwjglKept": "ランチャーは Voxelight の修正版 lwjgl.dll を読み込めなかったようだと判断しました。次回の起動からこのインスタンスは元のファイルを使います。まずこの点から判断し、そのうえでログにほかの原因がないか確認してください。",
+        "patchedLwjglNotKept": "ランチャーは Voxelight の修正版 lwjgl.dll を読み込めなかったようだと判断しました。再び起きる場合は「設定 → Java」でオフにできます。まずこの点から判断し、そのうえでログにほかの原因がないか確認してください。"
+      },
       "askLogs": "Lumen にログを分析してもらう",
       "logReason": "{{target}} のログとクラッシュ診断を分析しています。",
       "logPrompt": "{{target}} のクラッシュ診断と直近のエラーログを確認し、原因を要約して次の対処手順を提案してください。",
@@ -740,5 +745,13 @@
     "copy": "リンクをコピー",
     "copied": "リンクをコピーしました。",
     "copyFailed": "クリップボードにアクセスできません。アドレスを手動で選択してコピーしてください。"
+  },
+  "patchedLwjgl": {
+    "started": "この起動では、起動時のクラッシュを防ぐため Voxelight の修正版 lwjgl.dll を使いました。",
+    "startedNamed": "{{name}} を起動しました。起動時のクラッシュを防ぐため、Voxelight の修正版 lwjgl.dll を使っています。",
+    "failedKept": "{{name}} が異常終了しました（終了コード {{code}}）。Voxelight の修正版 lwjgl.dll を読み込めなかったようです。今後このインスタンスは元のファイルを使います。",
+    "failedNotKept": "{{name}} が異常終了しました（終了コード {{code}}）。Voxelight の修正版 lwjgl.dll を読み込めなかったようです。再び起きる場合は「設定 → Java」でオフにできます。",
+    "failedKeptUnnamed": "ゲームが異常終了しました（終了コード {{code}}）。Voxelight の修正版 lwjgl.dll を読み込めなかったようです。今後このインスタンスは元のファイルを使います。",
+    "failedNotKeptUnnamed": "ゲームが異常終了しました（終了コード {{code}}）。Voxelight の修正版 lwjgl.dll を読み込めなかったようです。再び起きる場合は「設定 → Java」でオフにできます。"
   }
 }

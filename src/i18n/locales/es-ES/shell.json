@@ -645,6 +645,11 @@
     "wake": {
       "crashReason": "Lumen se activó automáticamente: {{target}} se cerró de forma anómala (código de salida {{code}}).",
       "crashPrompt": "«{{target}}» acaba de cerrarse inesperadamente (código de salida {{code}}). Analiza los registros de fallos y los errores recientes, explica la causa más probable y sugiere la solución más segura.",
+      "knownCause": {
+        "graphicsLibraryRace": "El launcher reconoció este cierre como el fallo conocido de LWJGL al iniciar: ocurre dentro de lwjgl.dll y no deja informe de fallos. Parte de eso y después revisa el registro por si hay otra causa.",
+        "patchedLwjglKept": "El launcher detectó que parece que el lwjgl.dll corregido de Voxelight no se pudo cargar, así que esta instancia usará el archivo original desde el próximo inicio. Parte de eso y después revisa el registro por si hay otra causa.",
+        "patchedLwjglNotKept": "El launcher detectó que parece que el lwjgl.dll corregido de Voxelight no se pudo cargar. Si vuelve a ocurrir, se puede desactivar en Ajustes → Java. Parte de eso y después revisa el registro por si hay otra causa."
+      },
       "askLogs": "Pedir análisis a Lumen",
       "logReason": "Analizando registros y diagnósticos de fallos de {{target}}.",
       "logPrompt": "Revisa el diagnóstico de fallos y los registros de errores recientes de {{target}}, resume la causa y recomienda los próximos pasos.",
@@ -747,5 +752,13 @@
     "copy": "Copiar enlace",
     "copied": "Enlace copiado.",
     "copyFailed": "El portapapeles no está disponible. Selecciona y copia la dirección manualmente."
+  },
+  "patchedLwjgl": {
+    "started": "Este inicio usó el lwjgl.dll corregido de Voxelight para evitar un cierre al iniciar.",
+    "startedNamed": "Se ha iniciado «{{name}}». Este inicio usó el lwjgl.dll corregido de Voxelight para evitar un cierre al iniciar.",
+    "failedKept": "{{name}} se cerró inesperadamente (código de salida {{code}}). Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar, así que esta instancia usará el archivo original a partir de ahora.",
+    "failedNotKept": "{{name}} se cerró inesperadamente (código de salida {{code}}). Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar. Si vuelve a ocurrir, puedes desactivarlo en Ajustes → Java.",
+    "failedKeptUnnamed": "El juego se cerró inesperadamente (código de salida {{code}}). Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar, así que esta instancia usará el archivo original a partir de ahora.",
+    "failedNotKeptUnnamed": "El juego se cerró inesperadamente (código de salida {{code}}). Parece que el lwjgl.dll corregido de Voxelight no se pudo cargar. Si vuelve a ocurrir, puedes desactivarlo en Ajustes → Java."
   }
 }

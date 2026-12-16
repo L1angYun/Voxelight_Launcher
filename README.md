@@ -88,6 +88,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry identical
 - Every release, snapshot, old Beta/Alpha and April Fools version, sorted into categories.
 - By default, Voxelight detects installed Java runtimes and automatically downloads the required version from Mojang if it is missing.
 - Fabric, Quilt, Forge, NeoForge and OptiFine (from the official installer JAR). Switch an existing instance's loader, with an automatic backup first.
+- On some PCs, Minecraft 1.14 to 1.21.x crashes inside `lwjgl.dll` right at start. For those LWJGL versions the launcher uses its own patched build of that one file, an unofficial build not made by LWJGL or Mojang ([source and build notes](third-party/lwjgl/README.md)). You can turn it off in **Settings → Java**.
 
 ### Mods and modpacks
 

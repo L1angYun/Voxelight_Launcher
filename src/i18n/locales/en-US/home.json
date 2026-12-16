@@ -75,6 +75,11 @@
   "logCopied": "Log copied.",
   "askLumen": "Ask Lumen to analyze",
   "dismissCrash": "Dismiss crash notice",
+  "patchedLwjglTitle": "This start used a patched lwjgl.dll",
+  "patchedLwjglBody": "Voxelight uses it to avoid a crash right at start on some PCs. The game itself is not modified.",
+  "dismissPatchedLwjgl": "Close this note",
+  "crashPatchedLwjglKept": "Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from now on.",
+  "crashPatchedLwjglNotKept": "Voxelight's patched lwjgl.dll seems to have failed to load. If this happens again, you can turn it off in Settings → Java.",
   "exited": "Game exited (exit code {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

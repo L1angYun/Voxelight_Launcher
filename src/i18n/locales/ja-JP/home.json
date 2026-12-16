@@ -75,6 +75,11 @@
   "logCopied": "ログをコピーしました。",
   "askLumen": "Lumen に分析を依頼",
   "dismissCrash": "クラッシュの通知を閉じる",
+  "patchedLwjglTitle": "この起動では修正版 lwjgl.dll を使いました",
+  "patchedLwjglBody": "一部の PC で起動直後に起きるクラッシュを防ぐために Voxelight が使うもので、ゲーム本体は変更していません。",
+  "dismissPatchedLwjgl": "この説明を閉じる",
+  "crashPatchedLwjglKept": "Voxelight の修正版 lwjgl.dll を読み込めなかったようです。今後このインスタンスは元のファイルを使います。",
+  "crashPatchedLwjglNotKept": "Voxelight の修正版 lwjgl.dll を読み込めなかったようです。再び起きる場合は「設定 → Java」でオフにできます。",
   "exited": "ゲームが終了しました（終了コード {{code}}）",
   "progressMilestone": "{{stage}}、{{percent}}"
 }

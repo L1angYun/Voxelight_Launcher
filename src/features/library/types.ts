@@ -1,4 +1,4 @@
-import type { Instance } from "../../lib/launcher";
+import type { Instance, PatchedLwjglDisclosure } from "../../lib/launcher";
 import type { Loader, LoaderVersion } from "../../lib/loaderTypes";
 
 export type { Loader, LoaderVersion };
@@ -129,7 +129,8 @@ export interface RecoverInstanceRestoreResult {
 }
 export type DiagnosisKind = "memory" | "java" | "mods" | "graphics" | "directory" | "unknown" | "empty";
 
-export interface Diagnosis {
+/** The start it read used Voxelight's patched lwjgl.dll when patchedLwjgl is set. */
+export interface Diagnosis extends PatchedLwjglDisclosure {
   kind: DiagnosisKind;
   reviewHash: string;
   logPath?: string | null;

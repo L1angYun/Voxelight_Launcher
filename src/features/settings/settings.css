@@ -501,6 +501,18 @@
   font: var(--type-meta);
 }
 
+/* A switch whose hint holds a link keeps its label as its own element, so the
+   link opens what it names instead of flipping the switch. */
+.vx-settings-check > span > label {
+  color: var(--text-primary);
+  font: var(--type-label);
+  cursor: pointer;
+}
+
+.vx-settings-check small span {
+  display: inline;
+}
+
 .vx-settings-daylight-row {
   display: flex;
   flex-wrap: wrap;
@@ -1109,7 +1121,8 @@
   overflow-wrap: anywhere;
 }
 
-.vx-settings-about a {
+.vx-settings-about a,
+.vx-settings-about .vx-learn-more {
   color: var(--text-primary);
   overflow-wrap: anywhere;
   text-decoration: underline;

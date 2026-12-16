@@ -644,6 +644,11 @@
     "wake": {
       "crashReason": "Lumen woke automatically: {{target}} exited abnormally (exit code {{code}}).",
       "crashPrompt": "{{target}} just exited abnormally with exit code {{code}}. Please diagnose the crash logs and recent errors, explain the likely root cause, and suggest the safest fix.",
+      "knownCause": {
+        "graphicsLibraryRace": "The launcher recognised this as the known LWJGL crash at start: it happens inside lwjgl.dll and leaves no crash report. Start from that, then check the log for any other cause.",
+        "patchedLwjglKept": "The launcher found that Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from its next start. Start from that, then check the log for any other cause.",
+        "patchedLwjglNotKept": "The launcher found that Voxelight's patched lwjgl.dll seems to have failed to load. If it happens again, it can be turned off in Settings → Java. Start from that, then check the log for any other cause."
+      },
       "askLogs": "Ask Lumen to analyze",
       "logReason": "Analyzing logs and crash diagnostics for {{target}}.",
       "logPrompt": "Please inspect the crash diagnosis and recent error logs for {{target}}, summarize the cause, and recommend next steps.",
@@ -744,5 +749,13 @@
     "copy": "Copy link",
     "copied": "Link copied.",
     "copyFailed": "Clipboard access is unavailable. Select and copy the address manually."
+  },
+  "patchedLwjgl": {
+    "started": "This start used Voxelight's patched lwjgl.dll to avoid a crash at start.",
+    "startedNamed": "{{name}} started. This start used Voxelight's patched lwjgl.dll to avoid a crash at start.",
+    "failedKept": "{{name}} quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from now on.",
+    "failedNotKept": "{{name}} quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load. If this happens again, you can turn it off in Settings → Java.",
+    "failedKeptUnnamed": "The game quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load, so this instance will use the original file from now on.",
+    "failedNotKeptUnnamed": "The game quit unexpectedly (exit code {{code}}). Voxelight's patched lwjgl.dll seems to have failed to load. If this happens again, you can turn it off in Settings → Java."
   }
 }

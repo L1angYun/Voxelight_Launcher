@@ -24,6 +24,13 @@ pub(crate) async fn next_process_line<R>(reader: &mut R) -> Result<Option<String
 where
     R: AsyncBufRead + Unpin,
 {
+    next_process_line_with(reader, |_, _| {}).await
+}
+
+pub(crate) async fn next_process_line_with<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    observe: impl FnOnce(&[u8], &str),
+) -> Result<Option<String>, String> {
     let mut bytes = Vec::new();
     let mut oversized = false;
     loop {
@@ -55,7 +62,9 @@ where
         if bytes.last() == Some(&b'\r') {
             bytes.pop();
         }
-        String::from_utf8_lossy(&bytes).into_owned()
+        let text = String::from_utf8_lossy(&bytes);
+        observe(&bytes, &text);
+        text.into_owned()
     }))
 }
 
@@ -122,7 +131,7 @@ fn append_limited(directory: &Path, record: &[u8], shard_limit: u64) -> io::Resu
 }
 
 #[cfg(windows)]
-fn encode_args(content: &str, code_page: u32) -> Option<Vec<u8>> {
+pub(crate) fn encode_args(content: &str, code_page: u32) -> Option<Vec<u8>> {
     use windows::core::{BOOL, PCSTR};
     use windows::Win32::Globalization::{WideCharToMultiByte, CP_UTF8, WC_NO_BEST_FIT_CHARS};
     if code_page == CP_UTF8 || content.is_empty() {

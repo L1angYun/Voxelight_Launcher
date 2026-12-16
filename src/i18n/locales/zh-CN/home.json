@@ -75,6 +75,11 @@
   "logCopied": "日志已复制。",
   "askLumen": "让 Lumen 分析",
   "dismissCrash": "关闭崩溃提示",
+  "patchedLwjglTitle": "这次启动用了修补的 lwjgl.dll",
+  "patchedLwjglBody": "Voxelight 用它避免部分电脑上刚启动就崩溃，游戏本身没有被修改。",
+  "dismissPatchedLwjgl": "关闭这条说明",
+  "crashPatchedLwjglKept": "Voxelight 修补的 lwjgl.dll 似乎没能加载，之后启动这个实例会改用原版文件。",
+  "crashPatchedLwjglNotKept": "Voxelight 修补的 lwjgl.dll 似乎没能加载；如果再次发生，可以在“设置 → Java”中关闭它。",
   "exited": "游戏已退出（退出码 {{code}}）",
   "progressMilestone": "{{stage}}，{{percent}}"
 }

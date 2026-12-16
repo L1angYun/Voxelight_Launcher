@@ -70,6 +70,8 @@ pub struct Config {
     /// Keep the 3D world running over a chosen background image.
     pub background_world: bool,
     pub java_auto_download: bool,
+    pub use_patched_lwjgl: bool,
+    pub patched_lwjgl_notice_shown: bool,
     /// Check for launcher updates in the background after start (HSR default: on).
     pub check_for_updates: bool,
     /// "auto" (GitHub and Gitee at once), "github" or "gitee".
@@ -165,6 +167,8 @@ impl Default for Config {
             background_drift: false,
             background_world: true,
             java_auto_download: true,
+            use_patched_lwjgl: true,
+            patched_lwjgl_notice_shown: false,
             check_for_updates: true,
             update_source: "auto".into(),
             update_channel: "auto".into(),
@@ -379,6 +383,12 @@ pub struct Instance {
     pub game_directory: String,
     pub created_at: String,
     pub last_played: Option<String>,
+    /// The build used by the last start, including when the launcher has since updated.
+    #[serde(default, deserialize_with = "crate::processes::PatchedLwjgl::deserialize_optional", skip_serializing_if = "Option::is_none")]
+    pub last_patched_lwjgl: Option<crate::processes::PatchedLwjgl>,
+    /// Only this build is blocked. A replacement can be tried automatically.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_patched_lwjgl_sha256: Option<String>,
     pub category: String,
     pub icon_path: Option<String>,
     pub notes: String,
@@ -447,6 +457,11 @@ pub struct Persisted {
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub discarded_secret_folders: std::collections::BTreeSet<String>,
     pub instances: Vec<Instance>,
+    /// Disabling the patch invalidates outstanding failure reports from earlier launches.
+    pub patched_lwjgl_generation: u64,
+    /// First subsequent start in the same directory, by instance ID.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shared_session_ends: std::collections::BTreeMap<String, chrono::DateTime<chrono::Utc>>,
     /// Seconds already included in play time while a running record can be replayed.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub credited_game_seconds: std::collections::BTreeMap<String, u64>,
@@ -478,6 +493,8 @@ impl Default for Persisted {
             pending_credential_removals: Default::default(),
             discarded_secret_folders: Default::default(),
             instances: Vec::new(),
+            patched_lwjgl_generation: 0,
+            shared_session_ends: Default::default(),
             credited_game_seconds: Default::default(),
             pending_loader_switches: Default::default(),
             owned_profiles: Default::default(),
@@ -627,6 +644,16 @@ mod tests {
         old_config.as_object_mut().unwrap().remove("defaultSkin");
         let decoded: Config = serde_json::from_value(old_config).unwrap();
         assert_eq!(decoded.default_skin, "steve");
+    }
+
+    #[test]
+    fn patched_lwjgl_is_enabled_and_undisclosed_on_new_and_older_profiles() {
+        let older: Persisted = serde_json::from_value(serde_json::json!({"config": {}})).unwrap();
+        for profile in [Persisted::default(), older] {
+            let saved = serde_json::to_value(profile).unwrap();
+            assert_eq!(saved["config"]["usePatchedLwjgl"], true);
+            assert_eq!(saved["config"]["patchedLwjglNoticeShown"], false);
+        }
     }
 
     #[test]

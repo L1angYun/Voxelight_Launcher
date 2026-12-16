@@ -369,7 +369,8 @@ const HISTORY_PATHSPECS = [
 const DOTFILES = new Set([".gitignore", ".gitattributes", ".editorconfig"]);
 // Images, fonts and archives only where the app, installer, tests, licenses or README use them.
 const MEDIA_EXTENSIONS = new Set([...BINARY_EXTENSIONS, ".bmp"]);
-const MEDIA_FOLDERS = ["public/", "src-tauri/icons/", "src-tauri/installer/windows/assets/", "tests/fixtures/", "licenses/", "docs/images/"];
+// third-party/lwjgl/ holds the patched lwjgl.dll builds the launcher embeds (see its README).
+const MEDIA_FOLDERS = ["public/", "src-tauri/icons/", "src-tauri/installer/windows/assets/", "tests/fixtures/", "licenses/", "docs/images/", "third-party/lwjgl/"];
 // Product names of AI tools, for commit messages.
 const TOOL_NAMES = /\b(?:Claude|Codex|DeepSeek|Gemini|Copilot|ChatGPT)\b|\bgpt-\d/g;
 

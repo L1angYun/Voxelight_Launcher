@@ -89,6 +89,7 @@
       "jvmOptions": "Opciones de JVM",
       "javaOptions": "Opciones de Java",
       "runtimeDownload": "Descarga del entorno de Java",
+      "lwjgl": "lwjgl.dll cierre al iniciar",
       "mirror": "Espejo",
       "official": "Fuente oficial",
       "parallelDownloads": "Descargas simultáneas",
@@ -176,6 +177,7 @@
     "maxMemory": "Memoria máxima (MB)",
     "jvmArguments": "Argumentos de JVM",
     "javaAutoDownload": "Preparar Java automáticamente",
+    "usePatchedLwjgl": "Usar la biblioteca principal de LWJGL corregida",
     "downloadSource": "Fuente de descarga",
     "downloadConcurrency": "Descargas simultáneas",
     "downloadLimit": "Límite de descarga (KiB/s)"
@@ -298,6 +300,8 @@
     "secretNotice": "Los preajustes excluyen cuentas, tokens de inicio de sesión y claves de servicio. Las credenciales de servicio se configuran en General.",
     "typeface": "Tipografía",
     "typefaceCredit": "MiSans de Xiaomi",
+    "lwjgl": "LWJGL",
+    "lwjglCredit": "BSD-3-Clause, para el lwjgl.dll corregido",
     "diagnostics": "Diagnóstico",
     "diagnosticsDescription": "Abre los registros locales del iniciador cuando necesites informar de un problema.",
     "openLogs": "Abrir registros"
@@ -643,5 +647,33 @@
       "downloadFailed": "No se pudo descargar ni verificar el instalador. Inténtalo de nuevo o descárgalo desde la página de lanzamientos.",
       "installFailed": "La descarga terminó, pero no se pudo iniciar la instalación. Inténtalo de nuevo o descárgalo desde la página de lanzamientos."
     }
+  },
+  "patchedLwjgl": {
+    "hint": "Evita que Minecraft 1.14 a 1.21.x se cierre nada más iniciarse en algunos PC, usando un lwjgl.dll corregido.",
+    "learnMore": "Más información",
+    "title": "El lwjgl.dll corregido de Voxelight",
+    "lead": "LWJGL es la biblioteca que Minecraft usa para la ventana, los gráficos, el sonido y la entrada. lwjgl.dll es su archivo principal.",
+    "problemTitle": "Qué falla",
+    "problem": "En algunos PC, Minecraft 1.14 a 1.21.x puede cerrarse dentro de lwjgl.dll nada más iniciarse, sin dejar un informe de fallo. LWJGL lo corrigió en la 3.3.5, pero estas versiones de Minecraft incluyen un LWJGL anterior.",
+    "fixTitle": "Qué hace Voxelight",
+    "fix": "Solo para las versiones de LWJGL afectadas, Voxelight usa su propia compilación de este único archivo, con una corrección mínima. El juego no se modifica y los archivos de Minecraft se quedan como están.",
+    "unofficialTitle": "Compilación no oficial",
+    "unofficial": "Este archivo no lo han hecho LWJGL ni Mojang y no está afiliado a ellos. Si algo falla con él, avisa a Voxelight, no a LWJGL ni a Mojang.",
+    "versionsTitle": "Versiones cubiertas",
+    "versionsNote": "Debajo de cada versión está el SHA-256 del archivo corregido.",
+    "versionsLoading": "Leyendo la lista de versiones…",
+    "versionsFailed": "No se pudo leer la lista de versiones.",
+    "version": "LWJGL {{version}}",
+    "minecraftRange": "Minecraft {{first}} a {{last}}",
+    "minecraftOne": "Minecraft {{version}}",
+    "filesTitle": "Archivos y código fuente",
+    "files": "Los archivos se guardan en la carpeta de datos del iniciador, junto a un aviso y los textos de licencia. La carpeta se crea la primera vez que hace falta.",
+    "source": "Código fuente y notas de compilación en GitHub",
+    "license": "LWJGL usa la licencia BSD 3-Clause. Las compilaciones 3.2.x incluyen dyncall y las 3.3.x incluyen libffi.",
+    "offTitle": "Si lo desactivas",
+    "off": "Desactiva «{{setting}}» en Ajustes → Java; se aplica a todas las instancias. El juego usará entonces su lwjgl.dll original y, si este cierre al iniciar vuelve a ocurrir, el iniciador seguirá reiniciando el juego una vez por su cuenta.",
+    "failures": "Si una instancia no logra cargar el archivo, Voxelight lo recuerda y esa instancia usa el archivo original a partir de entonces. Desactivar y volver a activar este ajuste borra esos registros.",
+    "diagnosis": "Este inicio usó el lwjgl.dll corregido de Voxelight (LWJGL {{version}}).",
+    "sha256": "SHA-256 {{sha256}}"
   }
 }

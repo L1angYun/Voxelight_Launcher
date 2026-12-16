@@ -20,6 +20,8 @@ use tauri::{AppHandle, Emitter, Manager};
 pub(crate) use crate::process_output::next_process_line;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
+mod lwjgl;
+
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const METADATA_TOO_LARGE: &str = "元数据超出大小限制";
@@ -292,6 +294,10 @@ fn r4_generated_javaagent_game_dir_and_natives_are_not_verbatim() {
 }
 
 pub fn log(app: &AppHandle, state: &LauncherState, level: &str, message: impl Into<String>) {
+    log_optional(Some(app), state, level, message);
+}
+
+pub(crate) fn log_optional(app: Option<&AppHandle>, state: &LauncherState, level: &str, message: impl Into<String>) {
     let event = LogEvent {
         level: level.into(),
         message: crate::processes::redact(&message.into()),
@@ -302,7 +308,9 @@ pub fn log(app: &AppHandle, state: &LauncherState, level: &str, message: impl In
         &directory,
         &format!("{} [{}] {}\n", event.timestamp, event.level, event.message),
     );
-    let _ = app.emit("launcher://log", event);
+    if let Some(app) = app {
+        let _ = app.emit("launcher://log", event);
+    }
 }
 
 pub fn progress(
@@ -4503,6 +4511,19 @@ fn read_arguments(
     Ok(result)
 }
 
+fn classpath_artifact(library: &Value, libraries: &Path) -> Result<Option<PathBuf>, String> {
+    if let Some(path) = library["downloads"]["artifact"]["path"].as_str() {
+        Ok(Some(safe_join(libraries, path)?))
+    } else if !native_only(library) {
+        Ok(Some(safe_join(
+            libraries,
+            &maven_path(library["name"].as_str().ok_or("库名称缺失")?)?,
+        )?))
+    } else {
+        Ok(None)
+    }
+}
+
 fn build_classpath(metadata: &Value, root: &Path, id: &str) -> Result<String, String> {
     let libraries = safe_join(root, "libraries")?;
     let mut paths = Vec::new();
@@ -4510,17 +4531,7 @@ fn build_classpath(metadata: &Value, root: &Path, id: &str) -> Result<String, St
         if !rules_allow(library.get("rules")) {
             continue;
         }
-        let path = if let Some(path) = library["downloads"]["artifact"]["path"].as_str() {
-            Some(safe_join(&libraries, path)?)
-        } else if !native_only(library) {
-            Some(safe_join(
-                &libraries,
-                &maven_path(library["name"].as_str().ok_or("库名称缺失")?)?,
-            )?)
-        } else {
-            None
-        };
-        if let Some(path) = path {
+        if let Some(path) = classpath_artifact(library, &libraries)? {
             if !path.is_file() {
                 return Err(format!("依赖库缺失：{}", path.display()));
             }
@@ -5087,7 +5098,6 @@ async fn launch_prepared(
         server_parts(address)?;
     }
     let instance = target_instance(&snapshot, &id, instance_id.as_deref())?;
-    let instance_id = instance.map(|row| row.id.clone());
     let mut config = snapshot.config.clone();
     if let Some(instance) = instance {
         // The heap comes from memory::launch_heap, not config.max_memory_mb.
@@ -5130,7 +5140,6 @@ async fn launch_prepared(
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
     let mut launch_scratch = crate::process_output::LaunchScratch::create(&game_dir)?;
     let natives = prepare_natives(&metadata, &root, &launch_scratch)?;
-    let load_race_risk = lwjgl_load_race(&metadata);
     let game_assets = materialize_legacy_assets(&metadata, &root, &game_dir)?;
     let classpath = build_classpath(&metadata, &root, &id)?;
     let assets = safe_join(&root, "assets")?;
@@ -5274,9 +5283,8 @@ async fn launch_prepared(
     };
     if let Some(argument_file) = argument_file {
         command.arg(format!("@{}", process_path_text(&argument_file)?));
-        command.args(&arguments[jvm_argument_count..]);
     } else {
-        command.args(&arguments);
+        command.args(&arguments[..jvm_argument_count]);
     }
     command
         .current_dir(to_process_path(&game_dir)?)
@@ -5285,7 +5293,7 @@ async fn launch_prepared(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let mut child = state.control.start_game(&task_id, || {
+    let (mut child, choice) = state.control.start_game(&task_id, || {
         let mut start = || {
             // Account validation can wait past the initial start check.
             state.control.check_spawn(&task_id)?;
@@ -5293,7 +5301,32 @@ async fn launch_prepared(
             if graphics_retry && app.get_webview_window("main").is_none() {
                 return Err(crate::downloads::CANCELLED.into());
             }
-            command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))
+            let choice = lwjgl::Launch {
+                enabled: config.use_patched_lwjgl,
+                windows_x64: lwjgl::windows_x64(),
+                java: &java,
+                instance,
+                global_jvm: &snapshot.config.jvm_arguments,
+                environment_override: lwjgl::environment_override(|name| std::env::var_os(name)),
+                metadata: &metadata,
+                libraries: &libraries,
+                classpath: &classpath,
+                natives: &natives,
+            }.prepare(
+                &arguments[..jvm_argument_count],
+                crate::patched_lwjgl::BUILDS,
+                &state,
+                &command,
+                &arguments[jvm_argument_count..],
+            );
+            lwjgl::append_game(
+                &mut command,
+                &arguments[jvm_argument_count..],
+                choice.as_ref().ok().map(|patch| patch.path.as_str()),
+            );
+            state.control.check_spawn(&task_id)?;
+            let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
+            Ok((child, choice))
         };
         match &credentials {
             Some(credentials) => app
@@ -5304,6 +5337,12 @@ async fn launch_prepared(
         }
     }).await?;
     launch_scratch.started();
+    let skipped = lwjgl::race_warning(&metadata, &choice);
+    let load_race_risk = skipped.is_some();
+    if let Some(message) = skipped {
+        log(&app, &state, "info", message);
+    }
+    let patch = choice.ok().map(Arc::new);
     if graphics_retry {
         log(&app, &state, "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
     }
@@ -5315,7 +5354,8 @@ async fn launch_prepared(
     };
     let game_id = uuid::Uuid::new_v4().to_string();
     let (game, mut child) = crate::processes::record_game(
-        &state, &game_id, child, pid, &id, instance, &game_dir, &root,
+        Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
+        patch.as_ref().map(|value| value.info.clone()),
     ).await.inspect_err(|_| launch_scratch.finished())?;
     #[cfg(windows)]
     if let Err(error) = launch_scratch.record_owner(&child, pid) {
@@ -5333,34 +5373,24 @@ async fn launch_prepared(
             game_dir.display()
         ),
     );
-    if let Some(instance_id) = instance_id.as_ref() {
-        if let Err(error) = state.update(|data| {
-            if let Some(instance) = data.instances.iter_mut().find(|i| &i.id == instance_id) {
-                instance.last_played = Some(game.started_at.clone());
-            }
-            Ok(())
-        }) {
-            log(
-                &app,
-                &state,
-                "warn",
-                format!("游戏已启动，但最近游玩时间保存失败：{error}"),
-            );
-        }
-    }
     // Whether the game said its graphics backend is up, and when both readers are done.
     let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (readers, mut readers_done) = tokio::sync::mpsc::channel::<()>(1);
+    #[cfg(windows)]
+    let code_page = unsafe { windows::Win32::Globalization::GetACP() };
+    #[cfg(not(windows))]
+    let code_page = 0;
     if let Some(stdout) = child.stdout.take() {
         let app = app.clone();
         let state = state.clone();
         let sensitive = access_token.to_owned();
         let graphics_started = graphics_started.clone();
         let reader = readers.clone();
+        let patch = patch.clone();
         tauri::async_runtime::spawn(async move {
             let _reader = reader;
             let mut lines = BufReader::new(stdout);
-            while let Ok(Some(line)) = next_process_line(&mut lines).await {
+            while let Ok(Some(line)) = lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
                 if graphics_backend_line(&line) {
                     graphics_started.store(true, std::sync::atomic::Ordering::Release);
                 }
@@ -5379,10 +5409,11 @@ async fn launch_prepared(
         let sensitive = access_token.to_owned();
         let graphics_started = graphics_started.clone();
         let reader = readers.clone();
+        let patch = patch.clone();
         tauri::async_runtime::spawn(async move {
             let _reader = reader;
             let mut lines = BufReader::new(stderr);
-            while let Ok(Some(line)) = next_process_line(&mut lines).await {
+            while let Ok(Some(line)) = lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
                 if graphics_backend_line(&line) {
                     graphics_started.store(true, std::sync::atomic::Ordering::Release);
                 }
@@ -5410,7 +5441,10 @@ async fn launch_prepared(
         let _ = tokio::time::timeout(Duration::from_secs(2), readers_done.recv()).await;
         let graphics_started = graphics_started.load(std::sync::atomic::Ordering::Acquire);
         let hint = exit.graphics_load_hint(load_race_risk, graphics_started);
-        crate::processes::finish_game(&app_for_exit, &state_for_exit, &id_for_exit, pid, exit, hint);
+        let notice = patch.and_then(|patch| {
+            patch.failure_notice(&state_for_exit, exit.success(), exit.requested_stop, graphics_started)
+        });
+        crate::processes::finish_game(&app_for_exit, &state_for_exit, &id_for_exit, pid, exit, hint, notice);
     });
     Ok(LaunchResult {
         game_id,

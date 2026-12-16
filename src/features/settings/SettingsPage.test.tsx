@@ -1517,6 +1517,43 @@ describe("section actions", () => {
     );
   });
 
+  it("turns the patched LWJGL library off with its own switch and resets it with Java, never the note's flag", async () => {
+    mockLauncher.config.patchedLwjglNoticeShown = true;
+    mockLauncher.data.config.patchedLwjglNoticeShown = true;
+    await render();
+    await click("Java");
+    const row = container.querySelector<HTMLElement>('[data-settings-target="java-patched-lwjgl"]')!;
+    const input = row.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(input.checked).toBe(true);
+    expect(input.labels?.[0]?.textContent).toBe("Use the patched LWJGL core library");
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent)
+      .toContain("On some PCs, keeps Minecraft 1.14 to 1.21.x from crashing right at start by using a fixed lwjgl.dll.");
+    expect(row.querySelector("button.vx-learn-more")?.textContent).toBe("Learn more");
+
+    await toggle("Use the patched LWJGL core library");
+    await settleSave();
+    expect(saveConfigMock.mock.calls.at(-1)?.[0]).toMatchObject({ usePatchedLwjgl: false });
+    saveConfigMock.mockClear();
+
+    await click("Reset section");
+    await act(async () => dialogButton("Reset section").click());
+    await settle();
+    expect(saveConfigMock).toHaveBeenCalledWith(
+      expect.objectContaining({ usePatchedLwjgl: true, patchedLwjglNoticeShown: true }),
+      { preserveAppearance: true },
+    );
+  });
+
+  it("names LWJGL and its license on About, with the explanation one click away", async () => {
+    await render();
+    await click("About");
+    const plate = container.querySelector<HTMLElement>(".vx-settings-about dl")!;
+    const row = plate.querySelector<HTMLElement>('[data-settings-target="about-lwjgl"]')!;
+    expect(row.previousElementSibling?.textContent).toBe("LWJGL");
+    expect(row.textContent).toContain("BSD-3-Clause, for the patched lwjgl.dll");
+    expect(row.querySelector("button.vx-learn-more")?.textContent).toBe("Learn more");
+  });
+
   it("imports a preset and adopts the committed configuration", async () => {
     mocks.open.mockResolvedValue("C:\\SyntheticFixture\\preset.json");
     await render();
