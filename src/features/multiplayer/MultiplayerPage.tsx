@@ -9,6 +9,7 @@ import { PageHeader, PageShell } from "../../components/ui/PageShell";
 import { Segmented } from "../../components/ui/Segmented";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import "./multiplayer.css";
 
 const TABS = ["servers", "managed", "network"] as const;
@@ -49,12 +50,12 @@ export function MultiplayerPage() {
         actions={<Segmented className="vx-multiplayer-tabs" semantic="tabs" label={t("multiplayer:views")} value={tab} onChange={(next) => void changeTab(next)}
           idPrefix="multiplayer-tab" panelId={(id) => `multiplayer-panel-${id}`}
           options={TABS.map((value) => ({ value, label: t(`multiplayer:tab.${value}`) }))} />} />
-      {errorText || notice ? (
+      <Collapse open={Boolean(errorText || notice)}>
         <div className="vx-multiplayer-feedback">
           {errorText ? <Notice tone="danger">{errorText}</Notice> : null}
           {notice ? <Notice tone="success" live="status">{t(`multiplayer:notice.${notice}`)}</Notice> : null}
         </div>
-      ) : null}
+      </Collapse>
       <SectionPanel selectionKey={tab} order={TABS.indexOf(tab)} role="tabpanel" id={`multiplayer-panel-${tab}`} aria-labelledby={`multiplayer-tab-${tab}`}>
         <LeaveGuardScope scope={viewGuard}>
           {tab === "servers"

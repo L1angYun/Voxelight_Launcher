@@ -34,6 +34,7 @@ import { Button } from "../components/ui/Button";
 import { ErrorBanner } from "../components/ui/ErrorSurface";
 import { WindowRim } from "../components/ui/WindowRim";
 import { StorageRecoveryNotice } from "./StorageRecoveryNotice";
+import { Collapse } from "../components/ui/Collapse";
 import { PageErrorBoundary } from "./PageErrorBoundary";
 import { MOTION, pageVariants } from "../design/motion";
 import { useMotionTier } from "../design/useMotionTier";
@@ -646,9 +647,13 @@ function AppShellContent() {
           accountRenewalNeeded={activeAccount?.expiresAt != null && activeAccount.expiresAt * 1000 <= Date.now()}
         /> : null}
         {shellReady ? <main ref={mainRef} id="main-content" className="vx-app-main" data-current-page={page} tabIndex={-1} inert={scenicActive}>
-          {data.storage?.recovery ? <StorageRecoveryNotice storage={data.storage} /> : null}
-          {bootstrapFailed ? <ErrorBanner className="vx-bootstrap-error" message={t("common:errors.bootstrapFailed")}
-            actions={<Button size="sm" onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button>} /> : null}
+          <Collapse open={Boolean(data.storage?.recovery)}>
+            {data.storage?.recovery ? <StorageRecoveryNotice storage={data.storage} /> : null}
+          </Collapse>
+          <Collapse open={Boolean(bootstrapFailed)}>
+            <ErrorBanner className="vx-bootstrap-error" message={t("common:errors.bootstrapFailed")}
+              actions={<Button size="sm" onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button>} />
+          </Collapse>
           <AnimatePresence mode="wait" initial={false} custom={direction}
             onExitComplete={() => mainRef.current?.scrollTo?.({ top: 0, behavior: "auto" })}>
           <PageStage key={visit} page={page} direction={direction} restoreFocus={restoreFocus} firstHome={page === "home" && !hasLeftHome.current}>

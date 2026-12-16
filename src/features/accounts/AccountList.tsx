@@ -9,6 +9,7 @@ import { Button, IconButton } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { Rail, RailList } from "../../components/ui/Workspace";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { StatusMark } from "../../components/ui/StatusMark";
@@ -214,8 +215,12 @@ export function AccountList({
         />
       )}
 
-      {error ? <Notice tone="danger" className="vx-account-list__feedback">{error}</Notice> : null}
-      {notice ? <p className="vx-account-list__feedback" role="status">{notice}</p> : null}
+      <Collapse open={Boolean(error)}>
+        {error ? <Notice tone="danger" className="vx-account-list__feedback">{error}</Notice> : null}
+      </Collapse>
+      <Collapse open={Boolean(notice)}>
+        {notice ? <p className="vx-account-list__feedback" role="status">{notice}</p> : null}
+      </Collapse>
     </Rail>
   );
 }

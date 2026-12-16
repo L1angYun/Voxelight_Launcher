@@ -11,6 +11,7 @@ import { LoadingSwap } from "../../components/ui/LoadingSwap";
 import { Button, IconButton } from "../../components/ui/Button";
 import { ErrorBanner } from "../../components/ui/ErrorSurface";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Segmented } from "../../components/ui/Segmented";
@@ -163,16 +164,20 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
             disabled={busy} onClick={() => void refresh()} />
         </> : undefined} />
 
-      {errorText ? (
-        <ErrorBanner className="vx-downloads-error" message={errorText} actions={
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void refresh()}>
-            {t("common:actions.retry")}
-          </Button>
-        } />
-      ) : null}
-      {notice ? (
-        <Notice className="vx-downloads-notice" tone="success" live="status">{notice}</Notice>
-      ) : null}
+      <Collapse open={Boolean(errorText)}>
+        {errorText ? (
+          <ErrorBanner className="vx-downloads-error" message={errorText} actions={
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void refresh()}>
+              {t("common:actions.retry")}
+            </Button>
+          } />
+        ) : null}
+      </Collapse>
+      <Collapse open={Boolean(notice)}>
+        {notice ? (
+          <Notice className="vx-downloads-notice" tone="success" live="status">{notice}</Notice>
+        ) : null}
+      </Collapse>
       <LoadingStatus active={showSkeleton} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
 
       {/* The skeleton dissolves while the list or the empty state arrives under it. */}
