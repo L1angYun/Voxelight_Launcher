@@ -1300,8 +1300,14 @@ pub(crate) fn diagnose_instance_inner(
         metadata.is_file().then_some((metadata.modified().ok()?, path))
     });
     let session_end = next_shared_launch(&data, instance);
-    let session_start = instance.and_then(launch_time)
-        .or_else(|| latest.as_ref().map(|(time, _)| *time));
+    let launch = instance.and_then(launch_time);
+    let session_start = launch.or_else(|| latest.as_ref().map(|(time, _)| *time));
+    // A report can predate a known launch only by rounding down to that
+    // launch's even second on FAT. A finer timestamp belongs to an earlier run.
+    let rounded_launch = launch.and_then(|start| {
+        let seconds = start.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+        SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds - seconds % 2))
+    });
     let latest = latest.filter(|(time, _)| current_log(*time, session_start, session_end))
         .map(|(_, path)| path);
     let mut candidates = Vec::new();
@@ -1312,7 +1318,9 @@ pub(crate) fn diagnose_instance_inner(
                 && entry.file_type().is_ok_and(|t| t.is_file())
             {
                 if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
-                    if current_log(modified, session_start, session_end) {
+                    if current_log(modified, session_start, session_end)
+                        && launch.is_none_or(|start| modified >= start || Some(modified) == rounded_launch)
+                    {
                         candidates.push((modified, path));
                     }
                 }
@@ -2194,13 +2202,43 @@ mod tests {
     }
 
     #[test]
+    fn diagnosis_keeps_a_precise_crash_with_the_previous_shared_session() {
+        let fixture = patched_session(Some(b"ModResolutionException"));
+        let launch = chrono::Utc.timestamp_millis_opt(1_700_000_001_750).unwrap();
+        fixture.state.update(|data| {
+            data.instances[0].last_played = Some(launch.to_rfc3339());
+            data.instances.push(Instance {
+                id: "first".into(), version_id: "first".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                last_played: Some((launch - chrono::Duration::seconds(10)).to_rfc3339()),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        let crash = reports.join("first.txt");
+        std::fs::write(&crash, "OutOfMemoryError").unwrap();
+        std::fs::File::options().write(true).open(crash).unwrap()
+            .set_modified((launch - chrono::Duration::milliseconds(1500)).into()).unwrap();
+        let first = diagnose_instance_inner(&fixture.state, "first".into(), Some("first".into())).unwrap();
+        let second = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
+        fixture.cleanup();
+        assert_eq!(first.kind, DiagnosisKind::Memory);
+        assert!(!first.excerpt.contains(PATCH_LINE));
+        assert_eq!(second.kind, DiagnosisKind::Mods);
+        assert!(second.excerpt.contains(PATCH_LINE) && !second.excerpt.contains("OutOfMemoryError"));
+    }
+
+    #[test]
     fn diagnosis_uses_only_the_current_session_crash_report() {
         let fixture = GameLogFixture::new(Some(b"ModResolutionException"));
         let reports = fixture.game.join("crash-reports");
         std::fs::create_dir(&reports).unwrap();
         let crash = reports.join("crash.txt");
         std::fs::write(&crash, "OutOfMemoryError").unwrap();
-        let launch = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        let rounded = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let launch = rounded + std::time::Duration::from_millis(1750);
         let date = chrono::DateTime::<chrono::Utc>::from(launch).to_rfc3339();
         let set_time = |time| std::fs::File::options().write(true).open(&crash).unwrap().set_modified(time).unwrap();
         let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap().kind;
@@ -2218,8 +2256,8 @@ mod tests {
         }).unwrap();
         set_time(launch - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
-        // FAT can round a crash just after the launch down to an earlier time.
-        set_time(launch - std::time::Duration::from_secs(1));
+        // FAT rounds a crash immediately after launch down to the preceding even second.
+        set_time(rounded);
         assert_eq!(diagnose(), DiagnosisKind::Memory);
         set_time(launch + std::time::Duration::from_secs(1));
         assert_eq!(diagnose(), DiagnosisKind::Memory);
