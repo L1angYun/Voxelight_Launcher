@@ -174,7 +174,7 @@
   "errors": {
     "preview": {
       "fileInvalid": "请选择不超过 16 MiB 的 PNG 皮肤文件进行本地预览。",
-      "urlInvalid": "请输入完整的 http:// 或 https:// PNG 皮肤网址。"
+      "urlInvalid": "请输入完整的 https:// PNG 皮肤网址。"
     },
     "auth": {
       "sessionChanged": "此账号已被移除或重新登录。请重新选择账号后再试。",

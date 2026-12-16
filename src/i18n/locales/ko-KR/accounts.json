@@ -174,7 +174,7 @@
   "errors": {
     "preview": {
       "fileInvalid": "로컬 미리보기에는 16 MiB 이하의 PNG 스킨을 선택하세요.",
-      "urlInvalid": "완전한 http:// 또는 https:// PNG 스킨 URL을 입력하세요."
+      "urlInvalid": "완전한 https:// PNG 스킨 URL을 입력하세요."
     },
     "auth": {
       "sessionChanged": "이 계정이 제거되었거나 다시 로그인되었습니다. 현재 계정을 선택한 뒤 다시 시도하세요.",

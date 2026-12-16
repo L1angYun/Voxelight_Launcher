@@ -607,6 +607,15 @@ describe("players page", () => {
     expect(commandMock).not.toHaveBeenCalledWith("upload_account_skin", expect.anything());
   });
 
+  it("asks for an https skin URL, the only kind the window may load", async () => {
+    await render();
+    await click("Local preview");
+    await fill("Online skin URL", "http://example.invalid/skin.png");
+    await click("Load URL");
+    expect(mocks.character).not.toHaveBeenCalledWith(expect.objectContaining({ skinUrl: "http://example.invalid/skin.png" }));
+    expect(container.textContent).toContain("Enter a complete https:// PNG skin URL.");
+  });
+
   it("saves the default preview character separately from the online account", async () => {
     await render();
     await click("Local preview");

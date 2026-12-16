@@ -174,7 +174,7 @@
   "errors": {
     "preview": {
       "fileInvalid": "請選擇不超過 16 MiB 的 PNG 外觀檔案進行本機預覽。",
-      "urlInvalid": "請輸入完整的 http:// 或 https:// PNG 外觀檔案的網址。"
+      "urlInvalid": "請輸入完整的 https:// PNG 外觀檔案的網址。"
     },
     "auth": {
       "sessionChanged": "此帳號已被移除或重新登入。請重新選擇帳號後再試。",

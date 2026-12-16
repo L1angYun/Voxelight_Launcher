@@ -174,7 +174,7 @@
   "errors": {
     "preview": {
       "fileInvalid": "ローカルプレビューには 16 MiB 以下の PNG スキンを選んでください。",
-      "urlInvalid": "http:// または https:// で始まる完全な PNG スキン URL を入力してください。"
+      "urlInvalid": "https:// で始まる完全な PNG スキン URL を入力してください。"
     },
     "auth": {
       "sessionChanged": "このアカウントは削除されたか、再度サインインしたため情報が変わりました。現在のアカウントを選び直してから再試行してください。",

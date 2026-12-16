@@ -337,7 +337,7 @@
       "environment": "Variable de entorno",
       "localPort": "Puerto de proxy local"
     },
-    "credentialStorage": "Las credenciales se guardan por separado en el almacén de credenciales del sistema.",
+    "credentialStorage": "Las credenciales se guardan por separado, cifradas con DPAPI de Windows, de modo que solo tu usuario de Windows puede leerlas.",
     "httpWarning": "Con un proxy HTTP, las credenciales del proxy viajan sin cifrar hacia el servidor proxy.",
     "saveEndpointFirst": "Guarda la dirección del proxy antes de cambiar las credenciales.",
     "leaveEndpointUnsaved": "El usuario y la contraseña del proxy no se guardaron porque la dirección del proxy aún no está guardada. Guarda primero la dirección o descarta las credenciales.",
@@ -346,7 +346,7 @@
     "password": "Contraseña del proxy",
     "saveCredentials": "Guardar credenciales",
     "clearCredentials": "Borrar credenciales",
-    "credentialsConfigured": "Credenciales guardadas en el almacén de credenciales del sistema.",
+    "credentialsConfigured": "Credenciales guardadas y cifradas para tu usuario de Windows.",
     "javaNoCredentials": "Las credenciales del proxy no se pasan al juego ni a los instaladores."
   },
   "notice": {

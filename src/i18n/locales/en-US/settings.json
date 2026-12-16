@@ -337,7 +337,7 @@
       "environment": "Environment variable",
       "localPort": "Local proxy port"
     },
-    "credentialStorage": "Credentials are stored separately in the system credential store.",
+    "credentialStorage": "Credentials are saved separately and encrypted with Windows DPAPI, so only your Windows user can read them.",
     "httpWarning": "With an HTTP proxy, proxy credentials are unencrypted on the connection to the proxy.",
     "saveEndpointFirst": "Save the proxy address before changing credentials.",
     "leaveEndpointUnsaved": "The proxy username and password were not saved because the proxy address is not saved yet. Save the address first, or discard the credentials.",
@@ -346,7 +346,7 @@
     "password": "Proxy password",
     "saveCredentials": "Save proxy credentials",
     "clearCredentials": "Clear proxy credentials",
-    "credentialsConfigured": "Credentials saved in the system credential store.",
+    "credentialsConfigured": "Credentials saved, encrypted for your Windows user.",
     "javaNoCredentials": "Proxy credentials are not passed to the game or installers."
   },
   "notice": {

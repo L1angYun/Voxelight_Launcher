@@ -174,7 +174,7 @@
   "errors": {
     "preview": {
       "fileInvalid": "Choose a PNG skin up to 16 MiB for the local preview.",
-      "urlInvalid": "Enter a complete http:// or https:// PNG skin URL."
+      "urlInvalid": "Enter a complete https:// PNG skin URL."
     },
     "auth": {
       "sessionChanged": "This account was removed or signed in again. Select the current account and retry.",

@@ -60,6 +60,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A crash report that changed after you reviewed it asks for review again before it is exported.
 - Release builds no longer contain folder names from the build machine.
 - The Home account picker labels a Microsoft account "Microsoft" in English, Spanish, Japanese, Korean and Russian too, as every other page does, instead of a word for a licensed copy.
+- The proxy settings say how saved proxy credentials are kept: encrypted with Windows DPAPI for your Windows user in the launcher's data folder. They used to name the Windows credential store, which the launcher does not use.
+- A skin URL for the local preview must start with https://. An http:// address used to be accepted and then stayed blank, because the window loads pictures only over https.
 
 ## [0.7.0-rc.4] - 2026-12-14
 

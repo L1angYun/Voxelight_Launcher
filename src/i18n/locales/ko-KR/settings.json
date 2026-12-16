@@ -336,7 +336,7 @@
       "environment": "환경 변수",
       "localPort": "로컬 프록시 포트"
     },
-    "credentialStorage": "자격 증명은 시스템 자격 증명 저장소에 별도로 보관됩니다.",
+    "credentialStorage": "자격 증명은 따로 저장되며 Windows DPAPI로 암호화되어 현재 Windows 사용자만 읽을 수 있습니다.",
     "httpWarning": "HTTP 프록시를 사용하면 프록시로 연결할 때 자격 증명이 암호화되지 않습니다.",
     "saveEndpointFirst": "자격 증명을 변경하기 전에 먼저 프록시 주소를 저장하세요.",
     "leaveEndpointUnsaved": "프록시 주소가 아직 저장되지 않아 프록시 사용자 이름과 비밀번호를 저장하지 않았습니다. 먼저 주소를 저장하거나 자격 증명을 삭제하세요.",
@@ -345,7 +345,7 @@
     "password": "프록시 비밀번호",
     "saveCredentials": "프록시 자격 증명 저장",
     "clearCredentials": "프록시 자격 증명 지우기",
-    "credentialsConfigured": "자격 증명이 시스템 자격 증명 저장소에 저장되었습니다.",
+    "credentialsConfigured": "자격 증명이 현재 Windows 사용자용으로 암호화되어 저장되었습니다.",
     "javaNoCredentials": "프록시 자격 증명은 게임이나 설치 프로그램에 전달되지 않습니다."
   },
   "notice": {

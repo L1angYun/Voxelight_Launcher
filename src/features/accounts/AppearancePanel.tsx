@@ -261,7 +261,8 @@ export function AppearancePanel({
   function loadUrl() {
     try {
       const parsed = new URL(urlInput.trim());
-      if (!["https:", "http:"].includes(parsed.protocol)) throw new Error("invalid protocol");
+      // The window may load skins only over https (img-src in the CSP), so an http address would stay blank.
+      if (parsed.protocol !== "https:") throw new Error("invalid protocol");
       chooseLocal(parsed.href, t("accounts:preview.urlSource"));
     } catch {
       setError(t("accounts:errors.preview.urlInvalid"));

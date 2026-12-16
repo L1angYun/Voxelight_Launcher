@@ -336,7 +336,7 @@
       "environment": "環境変数",
       "localPort": "ローカルプロキシポート"
     },
-    "credentialStorage": "認証情報はシステム資格情報ストアに別途保存されます。",
+    "credentialStorage": "認証情報は別に保存され、Windows DPAPI で暗号化されるため、現在の Windows ユーザーだけが読み取れます。",
     "httpWarning": "HTTP プロキシを使用する場合、プロキシへの接続上で認証情報は暗号化されません。",
     "saveEndpointFirst": "認証情報を変更する前に、まずプロキシアドレスを保存してください。",
     "leaveEndpointUnsaved": "プロキシアドレスがまだ保存されていないため、プロキシのユーザー名とパスワードは保存されませんでした。先にアドレスを保存するか、認証情報を破棄してください。",
@@ -345,7 +345,7 @@
     "password": "プロキシパスワード",
     "saveCredentials": "プロキシ認証情報を保存",
     "clearCredentials": "プロキシ認証情報を消去",
-    "credentialsConfigured": "認証情報はシステム資格情報ストアに保存されています。",
+    "credentialsConfigured": "認証情報は Windows ユーザー用に暗号化して保存されています。",
     "javaNoCredentials": "プロキシ認証情報はゲームやインストーラーには渡されません。"
   },
   "notice": {

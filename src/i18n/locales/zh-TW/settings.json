@@ -336,7 +336,7 @@
       "environment": "環境變數代理",
       "localPort": "本機代理連接埠"
     },
-    "credentialStorage": "代理認證資訊會獨立儲存在系統認證庫中。",
+    "credentialStorage": "代理認證資訊會獨立儲存，並以 Windows DPAPI 加密，只有目前的 Windows 使用者能解開。",
     "httpWarning": "使用 HTTP 代理時，代理認證資訊在傳往代理的連線上不會加密。",
     "saveEndpointFirst": "請先儲存代理位址，再修改認證資訊。",
     "leaveEndpointUnsaved": "代理位址尚未儲存，因此代理使用者名稱和密碼沒有儲存。請先儲存代理位址，或放棄這些認證資訊。",
@@ -345,7 +345,7 @@
     "password": "代理密碼",
     "saveCredentials": "儲存代理認證資訊",
     "clearCredentials": "清除代理認證資訊",
-    "credentialsConfigured": "代理認證資訊已儲存在系統認證庫中。",
+    "credentialsConfigured": "代理認證資訊已加密儲存，只有目前的 Windows 使用者能解開。",
     "javaNoCredentials": "代理認證資訊不會傳遞給遊戲或安裝程式。"
   },
   "notice": {

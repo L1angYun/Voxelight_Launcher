@@ -336,7 +336,7 @@
       "environment": "环境变量代理",
       "localPort": "本机代理端口"
     },
-    "credentialStorage": "代理凭据单独保存在系统凭据库中。",
+    "credentialStorage": "代理凭据单独保存，并用 Windows DPAPI 加密，只有当前 Windows 用户能解开。",
     "httpWarning": "使用 HTTP 代理时，代理凭据在发往代理的连接上不加密。",
     "saveEndpointFirst": "请先保存代理地址，再修改凭据。",
     "leaveEndpointUnsaved": "代理地址尚未保存，因此代理用户名和密码没有保存。请先保存代理地址，或放弃这些凭据。",
@@ -345,7 +345,7 @@
     "password": "代理密码",
     "saveCredentials": "保存代理凭据",
     "clearCredentials": "清除代理凭据",
-    "credentialsConfigured": "代理凭据已保存在系统凭据库中。",
+    "credentialsConfigured": "代理凭据已加密保存，只有当前 Windows 用户能解开。",
     "javaNoCredentials": "代理凭据不会传给游戏或安装器。"
   },
   "notice": {
