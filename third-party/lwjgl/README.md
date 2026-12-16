@@ -23,7 +23,7 @@ starts.
 `JNI_OnLoad`, which Java calls right after Windows has loaded the library.
 
 Windows also calls the library's `DllMain` function every time a thread of the
-process ends (`DLL_THREAD_DETACH`). In LWJGL 3.2.x and 3.3.0 to 3.3.4,
+process ends (`DLL_THREAD_DETACH`). In LWJGL 3.1.6, 3.2.x and 3.3.0 to 3.3.4,
 `DllMain` uses the Java VM pointer there without checking it. If any thread of
 the game ends after Windows has loaded `lwjgl.dll` but before Java has called
 `JNI_OnLoad`, `DllMain` reads through a null pointer. The game then ends with
@@ -94,8 +94,9 @@ normally do.
 - **Snapshots and other versions not in the table**, including every version
   that already has the upstream fix.
 
-For all of these the launcher keeps its other safeguard: when a start ends with
-this crash before the game window appears, it starts the game once more.
+When the original library is an affected version (including 3.1.6) and the game
+exits with `0xC0000005` before reporting its graphics backend, the launcher
+starts the game once more unless the player asked it to stop.
 
 ## How the launcher decides when to use it
 

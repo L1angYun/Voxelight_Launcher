@@ -1764,7 +1764,13 @@ pub(crate) fn with_free_folder_name(
     let root = state.snapshot()
         .and_then(|data| crate::processes::configured_game_root(Path::new(&data.config.game_directory)));
     if let (Some(suggestion), Ok(root)) = (&mut plan.suggestion, root) {
-        suggestion.name = crate::commands::unique_version_folder_name(&root, &suggestion.name, "instance");
+        suggestion.name = crate::commands::unique_version_folder_name_unless(&root, &suggestion.name, "instance", |name| {
+            // Only a reservation can be resolved by trying another name.
+            // Creation still checks availability and reports any I/O error.
+            crate::instances::require_version_available(state, &root, name).is_err_and(|error| {
+                matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
+            })
+        });
     }
     plan
 }
@@ -1855,6 +1861,7 @@ pub(crate) fn resource_create_folder(state: &LauncherState, name: &str, game_ver
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
     crate::commands::require_non_official_folder_name(state, &config, &name)?;
+    crate::instances::require_version_available(state, &root, &name)?;
     Ok(name)
 }
 
@@ -4214,6 +4221,29 @@ mod tests {
         assert_eq!(old.suggestion.unwrap().game_version, "1.20.1");
         drop(state);
         cleanup_fixture(root);
+    }
+
+    #[test]
+    fn a_conversion_directory_error_does_not_exhaust_suggested_names() {
+        let (root, state) = resource_fixture();
+        // An unavailable journal directory affects every name equally.
+        fs::write(root.join("instance-conversions"), b"not a directory").unwrap();
+        let project = serde_json::from_value(serde_json::json!({
+            "id":"fixture-project", "title":"Pack", "project_type":"mod"
+        })).unwrap();
+        let versions = [pinned_fixture("one", "fixture-project", "1.21.1", "fabric", "a.jar")];
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let plan = rt.block_on(resolve_plan(
+            &state, &project, &versions, ResourceKind::Mod, false,
+            std::future::ready(Ok(serde_json::json!({"versions": [{"id": "1.21.1", "type":"release"}]}))),
+        )).unwrap();
+        let name = plan.suggestion.unwrap().name;
+        let creation = resource_create_folder(&state, &name, "1.21.1");
+        drop(state);
+        cleanup_fixture(root);
+        assert!(plan.targets.iter().any(|row| row.compatible));
+        assert_eq!(name, "Pack");
+        assert!(creation.is_err(), "creation must still verify availability");
     }
 
     #[test]

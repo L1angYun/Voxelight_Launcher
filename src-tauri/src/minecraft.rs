@@ -4259,7 +4259,7 @@ const UNUSED_NATIVES: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Unpacks the native libraries where the last start with the same libraries left them.
 ///
-/// `lwjgl.dll` in LWJGL 3.2.x through 3.3.4 can crash when a thread ends while Windows
+/// `lwjgl.dll` in LWJGL 3.1.6 through 3.3.4 can crash when a thread ends while Windows
 /// still loads the file, and a virus scanner makes that time long for a file it has not
 /// seen before. With a new folder for every start, about 4 in 100 starts of a test pack
 /// crashed on such a PC; with the same folder, under 1 in 100 did. The threads that ended
@@ -4291,7 +4291,7 @@ fn prepare_natives(
     }
 }
 
-/// In LWJGL 3.2.x and 3.3.0 through 3.3.4, a thread exiting during load can make
+/// In LWJGL 3.1.6, 3.2.x and 3.3.0 through 3.3.4, a thread exiting during load can make
 /// `DllMain` query the JVM before `JNI_OnLoad` sets its pointer. Since 3.3.5, LWJGL
 /// only queries the JVM on detach for threads it attached itself (upstream 9a485c1).
 fn lwjgl_load_race(metadata: &Value) -> bool {
@@ -4306,7 +4306,7 @@ fn lwjgl_load_race(metadata: &Value) -> bool {
         let Some((series, patch)) = parts.next().and_then(|version| version.rsplit_once('.')) else {
             return false;
         };
-        matches!((series, patch.parse::<u32>()), ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
+        matches!((series, patch.parse::<u32>()), ("3.1", Ok(6)) | ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
     })
 }
 
@@ -7981,9 +7981,10 @@ mod tests {
     }
 
     #[test]
-    fn lwjgl_load_race_only_affects_3_2_and_3_3_before_3_3_5() {
+    fn lwjgl_load_race_includes_3_1_6_and_stops_at_3_3_5() {
         let meta = |name: &str| json!({"libraries":[{"name":"org.ow2.asm:asm:9.2"},{"name": name}]});
         for name in [
+            "org.lwjgl:lwjgl:3.1.6",
             "org.lwjgl:lwjgl:3.2.0",
             "org.lwjgl:lwjgl:3.2.2",
             "org.lwjgl:lwjgl:3.2.10",
@@ -8007,7 +8008,7 @@ mod tests {
             "org.lwjgl:lwjgl:3.3",
             "org.lwjgl:lwjgl:3.3.unknown",
             "org.lwjgl:lwjgl:3.2",
-            "org.lwjgl:lwjgl:3.1.6",
+            "org.lwjgl:lwjgl:3.1.5",
             "org.lwjgl:lwjgl:3.4.1",
             "org.lwjgl:lwjgl-glfw:3.3.1",
             "org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209",

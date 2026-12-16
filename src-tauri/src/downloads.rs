@@ -105,14 +105,23 @@ struct PackInstallation {
 }
 
 impl PackInstallation {
-    fn matches_at(&self, folder: &str) -> Option<bool> {
+    fn check_at(&self, folder: &str) -> Option<(PathBuf, bool)> {
         crate::storage::validate_id(&self.version).ok()?;
         let root = crate::processes::configured_game_root(Path::new(folder)).ok()?;
         if !root.is_dir() {
             return None;
         }
         let directory = crate::storage::safe_join(&root, &format!("versions/{}", self.version)).ok()?;
-        crate::modpacks::pack_update::installed_lock_matches(&directory, &self.lock_sha256)
+        let installed = crate::modpacks::pack_update::installed_lock_matches(&directory, &self.lock_sha256)?;
+        // Match the folder spelling reported by the scan after a case-only rename.
+        // Case-sensitive directories can still contain both spellings.
+        #[cfg(windows)]
+        let directory = if installed {
+            directory.with_file_name(directory.canonicalize().ok()?.file_name()?)
+        } else {
+            directory
+        };
+        Some((directory, installed))
     }
 }
 
@@ -185,14 +194,15 @@ impl DownloadJob {
         self.pack_deferred = true;
         let Some(folder) = data.config.game_folder_roots().into_iter()
             .find(|folder| crate::models::same_game_folder_path(folder, &pack.game_folder)) else { return };
-        let Some(installed) = pack.matches_at(&folder) else { return };
+        let Some((directory, installed)) = pack.check_at(&folder) else { return };
         self.pack_deferred = false;
         if !installed {
             return;
         }
         if let Some(instance) = data.instances.iter()
             .find(|item| !item.hidden && item.folder_missing_since.is_none()
-                && crate::instances::matches_version_folder(item, &folder, &pack.version))
+                && crate::instances::matches_version_folder(item, &folder, &pack.version)
+                && item.isolated && Path::new(&item.game_directory) == directory)
         {
             self.result_instance_id = Some(instance.id.clone());
             self.result_game_folder = Some(instance.game_folder.clone());
@@ -201,6 +211,7 @@ impl DownloadJob {
         } else {
             // Publication succeeded but registration was interrupted. Keep
             // the files for the folder scan, just like PACK_FILES_KEPT.
+            self.pack_deferred = true;
             self.retry = None;
         }
     }
@@ -957,12 +968,27 @@ impl DownloadControl {
         Ok(Some(out))
     }
 
+    /// Only a matching published lock can override a reused record's shared directory.
+    pub(crate) fn deferred_pack_directories(&self, config: &crate::models::Config) -> std::collections::HashSet<PathBuf> {
+        let packs: Vec<_> = self.scheduler.lock().unwrap_or_else(|e| e.into_inner()).jobs.iter()
+            .filter(|job| job.pack_deferred)
+            .filter_map(|job| job.pack_installation.clone())
+            .collect();
+        let folders = config.game_folder_roots();
+        packs.into_iter().filter_map(|pack| {
+            let folder = folders.iter().find(|folder| crate::models::same_game_folder_path(folder, &pack.game_folder))?;
+            let (directory, installed) = pack.check_at(folder)?;
+            installed.then_some(directory)
+        }).collect()
+    }
+
     pub(crate) fn refresh_deferred_packs(&self, data: &crate::models::Persisted) {
         self.mutate(true, |state| {
             let mut changed = false;
             for job in state.jobs.iter_mut().filter(|job| job.pack_deferred) {
+                let had_retry = job.retry.is_some();
                 job.reconcile_pack(data);
-                changed |= !job.pack_deferred;
+                changed |= !job.pack_deferred || (had_retry && job.retry.is_none());
             }
             changed.then_some(())
         });
@@ -1116,7 +1142,8 @@ impl DownloadControl {
                 let configured = self.retry_folder.lock().ok()?.clone();
                 let installed = configured.as_deref()
                     .filter(|path| crate::models::same_game_folder_path(path, &pack.game_folder))
-                    .and_then(|path| pack.matches_at(path));
+                    .and_then(|path| pack.check_at(path))
+                    .map(|(_, installed)| installed);
                 if installed != Some(false) {
                     // Publish the refusal too. Otherwise a stale Retry button
                     // survives until restart, even after a matching receipt.
@@ -2659,6 +2686,85 @@ mod tests {
         control.set_retry(&pack, None);
         control.finish(&pack, Some("kept"));
         assert!(!job(&control, &pack).retryable);
+    }
+
+    #[test]
+    fn a_published_pack_is_linked_when_the_startup_scan_registers_it() {
+        check_published_pack(None, "Pack");
+    }
+
+    #[test]
+    fn a_published_pack_reclaims_the_isolated_directory_of_a_missing_shared_record() {
+        check_published_pack(Some(Instance {
+            folder_missing_since: Some(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        }), "Pack");
+    }
+
+    #[test]
+    fn a_published_pack_does_not_complete_against_a_visible_shared_record() {
+        check_published_pack(Some(Instance::default()), "Pack");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_published_pack_recovers_after_a_case_only_rename() {
+        check_published_pack(Some(Instance {
+            folder_missing_since: Some(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        }), "pack");
+    }
+
+    fn check_published_pack(previous: Option<Instance>, recorded_version: &str) {
+        let journal = Journal::new(serde_json::Value::Null);
+        let game = journal.0.join("game");
+        let mut data = crate::models::Persisted::default();
+        data.config.game_directory = game.display().to_string();
+        let pack = Instance { version_id: recorded_version.into(), game_folder: data.config.game_directory.clone(), ..Default::default() };
+        let revived = previous.is_some();
+        if let Some(record) = previous {
+            data.instances.push(Instance {
+                id: "old".into(), kind: "version".into(), version_id: pack.version_id.clone(),
+                game_folder: pack.game_folder.clone(), game_directory: pack.game_folder.clone(),
+                isolated: false, ..record
+            });
+        }
+        let control = journal.load();
+        let task = control.begin_recorded("modpack", "pack", "Pack", None, RetryRequest::ModrinthModpack {
+            project_id: "pack".into(), modpack_version_id: "v1".into(), name: None, include_optional: false,
+        }).unwrap();
+        control.prepare_pack_install(&pack, format!("{:x}", Sha256::digest(b"{}"))).unwrap();
+        let folder = game.join("versions/Pack");
+        fs::create_dir_all(folder.join("mods")).unwrap();
+        if recorded_version != "Pack" && !game.join("versions").join(recorded_version).try_exists().unwrap() {
+            return; // Distinct names in a case-sensitive directory.
+        }
+        fs::write(folder.join(".launcher-pack.json"), b"{}").unwrap();
+        fs::write(folder.join("Pack.json"), br#"{"id":"Pack","mainClass":"net.minecraft.client.main.Main"}"#).unwrap();
+        drop(control); // Interrupted before instance registration.
+
+        let restored = DownloadControl::load(journal.0.clone(), 0, &data).unwrap();
+        let pending = job(&restored, &task);
+        assert_eq!(pending.status, "interrupted");
+        assert!(!pending.retryable && pending.result_instance_id.is_none());
+        let mut state = LauncherState::test_fixture(journal.0.clone(), data, crate::storage::test_client());
+        state.control = restored;
+        crate::instances::sync_version_instances(&state).unwrap();
+        let mut saved = state.snapshot().unwrap();
+        let scanned = saved.instances.remove(0);
+        assert_eq!(scanned.version_id, "Pack");
+        if revived {
+            assert_eq!(scanned.id, "old");
+        }
+        let play = minecraft::game_directory(&saved.config, "Pack", Some(&scanned)).unwrap();
+        assert_eq!(play.canonicalize().unwrap(), folder.canonicalize().unwrap());
+        assert!(scanned.isolated && scanned.folder_missing_since.is_none());
+        let result = job(&state.control, &task);
+        assert_eq!(result.status, "completed");
+        assert_eq!(result.result_instance_id, Some(scanned.id));
+        assert_eq!(result.result_game_folder, Some(scanned.game_folder));
+        assert!(!result.retryable);
+        assert_eq!(job(&journal.load(), &task).status, "completed");
     }
 
     #[test]

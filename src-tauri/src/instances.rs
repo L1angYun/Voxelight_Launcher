@@ -1832,6 +1832,7 @@ fn scan_folders_once(
         })
         .map(|scan| scan.versions.clone())
         .unwrap_or_default();
+    let published_packs = state.control.deferred_pack_directories(&config);
     let mut folders_changed = false;
     let reconciled = state.update(|data| {
         if data.config.game_folder_roots() != snapshot.config.game_folder_roots() {
@@ -1918,6 +1919,18 @@ fn scan_folders_once(
                     }
                     record.game_folder = scan.configured.clone();
                     changed = true;
+                }
+                // Publication may have replaced a deleted shared version before
+                // register_version_instance could switch it to the pack directory.
+                if !record.hidden && !published_packs.is_empty() {
+                    let directory = root.join("versions").join(&name);
+                    if published_packs.contains(&directory)
+                        && (!record.isolated || Path::new(&record.game_directory) != directory)
+                    {
+                        set_version_directory(record, &crate::storage::display_profile_path(&directory));
+                        record.isolated = true;
+                        changed = true;
+                    }
                 }
                 let vanilla = record.loader == "vanilla";
                 // Most vanilla records are right: ask for the loader alone first, which opens no JAR.
@@ -6285,6 +6298,22 @@ mod backup_recovery_tests {
             "a new instance must not take the parked instance's path"
         );
         require_version_available(&state, &game, "Other").unwrap();
+
+        // Both resource providers suggest a free name and validate the submitted one.
+        let version = crate::resource_targets::VersionLite {
+            id: "mod".into(), game_versions: vec!["1.21.1".into()], loaders: vec!["fabric".into()],
+            version_type: "release".into(), date_published: String::new(),
+        };
+        let plan = crate::resource_targets::build_plan(
+            "project", candidate, "mod", crate::resources::ResourceKind::Mod, &[], &[version],
+            &[("1.21.1".into(), "release".into())],
+        );
+        let suggestion = crate::resources::with_free_folder_name(&state, plan).suggestion.unwrap();
+        let check = |name| crate::resources::resource_create_folder(&state, name, "1.21.1").map_err(|error| error.code);
+        assert_eq!(check(candidate).unwrap_err(), "instance.restorePending");
+        assert_eq!(suggestion.name, format!("{candidate}-2"));
+        assert_eq!(check(&suggestion.name).unwrap(), suggestion.name);
+
         // An intent nobody can read still reserves its registered instance.
         fs::write(folder.join(RESTORE_INTENT), b"unfinished").unwrap();
         assert!(require_version_available(&state, &game, candidate).is_err());

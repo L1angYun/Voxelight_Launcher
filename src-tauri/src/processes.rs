@@ -1276,10 +1276,11 @@ fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instanc
         .min()
 }
 
-// A JVM may die before rotating latest.log. FAT rounds file times down by
-// up to two seconds, so keep the existing tolerance at the start.
+// The JVM can write latest.log before we record its start. Keep the two-second
+// tolerance for the log. Windows FAT rounds last-write times up.
 fn current_log(time: SystemTime, start: Option<SystemTime>, end: Option<SystemTime>) -> bool {
-    start.is_none_or(|start| time + std::time::Duration::from_secs(2) >= start)
+    start.and_then(|start| start.checked_sub(std::time::Duration::from_secs(2)))
+        .is_none_or(|earliest| time >= earliest)
         && end.is_none_or(|end| time < end)
 }
 
@@ -2198,18 +2199,52 @@ mod tests {
     }
 
     #[test]
+    fn diagnosis_keeps_a_precise_crash_with_the_previous_shared_session() {
+        let fixture = patched_session(Some(b"ModResolutionException"));
+        let launch = chrono::Utc.timestamp_millis_opt(1_700_000_001_750).unwrap();
+        fixture.state.update(|data| {
+            data.instances[0].last_played = Some(launch.to_rfc3339());
+            data.instances.push(Instance {
+                id: "first".into(), version_id: "first".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                last_played: Some((launch - chrono::Duration::seconds(10)).to_rfc3339()),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        let crash = reports.join("first.txt");
+        std::fs::write(&crash, "OutOfMemoryError").unwrap();
+        std::fs::File::options().write(true).open(crash).unwrap()
+            .set_modified((launch - chrono::Duration::milliseconds(1500)).into()).unwrap();
+        let first = diagnose_instance_inner(&fixture.state, "first".into(), Some("first".into())).unwrap();
+        let second = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
+        fixture.cleanup();
+        assert_eq!(first.kind, DiagnosisKind::Memory);
+        assert!(!first.excerpt.contains(PATCH_LINE));
+        assert_eq!(second.kind, DiagnosisKind::Mods);
+        assert!(second.excerpt.contains(PATCH_LINE) && !second.excerpt.contains("OutOfMemoryError"));
+    }
+
+    #[test]
     fn diagnosis_uses_only_the_current_session_crash_report() {
         let fixture = GameLogFixture::new(Some(b"ModResolutionException"));
         let reports = fixture.game.join("crash-reports");
         std::fs::create_dir(&reports).unwrap();
         let crash = reports.join("crash.txt");
         std::fs::write(&crash, "OutOfMemoryError").unwrap();
-        let launch = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        let previous_even = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let launch = previous_even + std::time::Duration::from_millis(400);
         let date = chrono::DateTime::<chrono::Utc>::from(launch).to_rfc3339();
         let set_time = |time| std::fs::File::options().write(true).open(&crash).unwrap().set_modified(time).unwrap();
         let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap().kind;
-        set_time(launch - std::time::Duration::from_secs(1));
+        // Without launch history, allow only two seconds before latest.log.
+        let latest = fixture.game.join("logs/latest.log").metadata().unwrap().modified().unwrap();
+        set_time(latest - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
+        set_time(latest - std::time::Duration::from_secs(2));
+        assert_eq!(diagnose(), DiagnosisKind::Memory);
         fixture.state.update(|data| {
             data.instances.push(crate::models::Instance {
                 id: "pack".into(), version_id: "1.21.1".into(), kind: "version".into(),
@@ -2218,8 +2253,14 @@ mod tests {
             });
             Ok(())
         }).unwrap();
+        set_time(launch - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
-        set_time(launch + std::time::Duration::from_secs(1));
+        // Windows FAT rounds last writes up. The preceding even second is already stale.
+        set_time(previous_even);
+        assert_eq!(diagnose(), DiagnosisKind::Mods);
+        set_time(launch);
+        assert_eq!(diagnose(), DiagnosisKind::Memory);
+        set_time(previous_even + std::time::Duration::from_secs(2));
         assert_eq!(diagnose(), DiagnosisKind::Memory);
         fixture.cleanup();
     }
