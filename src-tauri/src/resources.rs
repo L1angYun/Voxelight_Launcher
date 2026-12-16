@@ -1764,7 +1764,9 @@ pub(crate) fn with_free_folder_name(
     let root = state.snapshot()
         .and_then(|data| crate::processes::configured_game_root(Path::new(&data.config.game_directory)));
     if let (Some(suggestion), Ok(root)) = (&mut plan.suggestion, root) {
-        suggestion.name = crate::commands::unique_version_folder_name(&root, &suggestion.name, "instance");
+        suggestion.name = crate::commands::unique_version_folder_name_unless(&root, &suggestion.name, "instance", |name| {
+            crate::instances::require_version_available(state, &root, name).is_err()
+        });
     }
     plan
 }
@@ -1855,6 +1857,7 @@ pub(crate) fn resource_create_folder(state: &LauncherState, name: &str, game_ver
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
     crate::commands::require_non_official_folder_name(state, &config, &name)?;
+    crate::instances::require_version_available(state, &root, &name)?;
     Ok(name)
 }
 

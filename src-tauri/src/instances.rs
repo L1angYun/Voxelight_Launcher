@@ -6285,6 +6285,22 @@ mod backup_recovery_tests {
             "a new instance must not take the parked instance's path"
         );
         require_version_available(&state, &game, "Other").unwrap();
+
+        // Both resource providers suggest a free name and validate the submitted one.
+        let version = crate::resource_targets::VersionLite {
+            id: "mod".into(), game_versions: vec!["1.21.1".into()], loaders: vec!["fabric".into()],
+            version_type: "release".into(), date_published: String::new(),
+        };
+        let plan = crate::resource_targets::build_plan(
+            "project", candidate, "mod", crate::resources::ResourceKind::Mod, &[], &[version],
+            &[("1.21.1".into(), "release".into())],
+        );
+        let suggestion = crate::resources::with_free_folder_name(&state, plan).suggestion.unwrap();
+        let check = |name| crate::resources::resource_create_folder(&state, name, "1.21.1").map_err(|error| error.code);
+        assert_eq!(check(candidate).unwrap_err(), "instance.restorePending");
+        assert_eq!(suggestion.name, format!("{candidate}-2"));
+        assert_eq!(check(&suggestion.name).unwrap(), suggestion.name);
+
         // An intent nobody can read still reserves its registered instance.
         fs::write(folder.join(RESTORE_INTENT), b"unfinished").unwrap();
         assert!(require_version_available(&state, &game, candidate).is_err());
