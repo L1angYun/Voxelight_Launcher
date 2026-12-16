@@ -164,3 +164,15 @@ it("shows the active game folder when New instance is selected and keeps the cou
   const primary = [...dialog.querySelectorAll<HTMLButtonElement>(".vx-dialog__footer button")].find(button => button.textContent === "Install 4 projects");
   expect(primary).toBeDefined();
 });
+
+it("opens the new-instance form in place of a jump, with its loader parts that come and go", async () => {
+  const dialog = await render();
+  expect(dialog.querySelector(".vx-install-target__create")).toBeNull();
+  const create = [...dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]')][1];
+  await act(async () => create.click());
+  const form = dialog.querySelector(".vx-install-target__create")!;
+  expect(form.closest(".vx-collapse")).not.toBeNull();
+  // The loader version opens and closes with the loader choice, in the form's column.
+  const loaderVersion = dialog.querySelector('[role="combobox"][aria-label="Loader version"]')!;
+  expect(loaderVersion.closest(".vx-collapse")?.parentElement).toBe(form);
+});
