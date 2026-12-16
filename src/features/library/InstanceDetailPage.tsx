@@ -449,11 +449,9 @@ export function InstanceDetailPage({
         <Collapse open={blocksLaunch}>
           <Notice tone="warning" live="off" className="vx-detail-content__notice">{blockedText}</Notice>
         </Collapse>
-        {/* On the full page the workspace is a visible panel: it glides to the next tab's height. */}
         <SectionPanel
           selectionKey={tab}
           order={instanceTabRegistry.ids().indexOf(tab)}
-          boxed={mode === "page"}
           onArrive={scrollToTop}
           id="instance-detail-panel"
           role="tabpanel"
