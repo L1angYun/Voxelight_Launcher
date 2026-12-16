@@ -16,7 +16,7 @@
   "signIn": "로그인",
   "launchAs": "{{name}}(으)로 실행, 계정 전환",
   "accountType": {
-    "microsoft": "정품",
+    "microsoft": "Microsoft",
     "offline": "오프라인",
     "authlib": "Authlib",
     "unknown": "계정"

@@ -16,7 +16,7 @@
   "signIn": "サインイン",
   "launchAs": "{{name}} として起動、アカウントを切り替え",
   "accountType": {
-    "microsoft": "正規",
+    "microsoft": "Microsoft",
     "offline": "オフライン",
     "authlib": "Authlib",
     "unknown": "アカウント"

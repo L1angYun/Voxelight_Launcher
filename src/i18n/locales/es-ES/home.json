@@ -16,7 +16,7 @@
   "signIn": "Entrar",
   "launchAs": "Iniciar como {{name}}, cambiar de cuenta",
   "accountType": {
-    "microsoft": "Premium",
+    "microsoft": "Microsoft",
     "offline": "Sin conexión",
     "authlib": "Authlib",
     "unknown": "Cuenta"

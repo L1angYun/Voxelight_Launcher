@@ -16,7 +16,7 @@
   "signIn": "Войти",
   "launchAs": "Запуск от имени {{name}}, сменить аккаунт",
   "accountType": {
-    "microsoft": "Лицензия",
+    "microsoft": "Microsoft",
     "offline": "Офлайн",
     "authlib": "Authlib",
     "unknown": "Аккаунт"

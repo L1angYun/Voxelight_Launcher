@@ -16,7 +16,7 @@
   "signIn": "Sign in",
   "launchAs": "Launch as {{name}}, switch account",
   "accountType": {
-    "microsoft": "Premium",
+    "microsoft": "Microsoft",
     "offline": "Offline",
     "authlib": "Authlib",
     "unknown": "Account"

@@ -59,6 +59,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Lumen does not start an approved step whose turn has expired: a change, a server start or clearing the download history. Its wait for a server's console has a limit, and its lookups share Modrinth's wait with the rest of the launcher.
 - A crash report that changed after you reviewed it asks for review again before it is exported.
 - Release builds no longer contain folder names from the build machine.
+- The Home account picker labels a Microsoft account "Microsoft" in English, Spanish, Japanese, Korean and Russian too, as every other page does, instead of a word for a licensed copy.
 
 ## [0.7.0-rc.4] - 2026-12-14
 
