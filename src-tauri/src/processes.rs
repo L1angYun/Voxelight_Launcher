@@ -1276,8 +1276,8 @@ fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instanc
         .min()
 }
 
-// A JVM may die before rotating latest.log. FAT rounds file times down by
-// up to two seconds, so keep the existing tolerance at the start.
+// The JVM can write latest.log before we record its start. Keep the two-second
+// tolerance for the log. Windows FAT rounds last-write times up.
 fn current_log(time: SystemTime, start: Option<SystemTime>, end: Option<SystemTime>) -> bool {
     start.and_then(|start| start.checked_sub(std::time::Duration::from_secs(2)))
         .is_none_or(|earliest| time >= earliest)
@@ -1300,14 +1300,11 @@ pub(crate) fn diagnose_instance_inner(
         metadata.is_file().then_some((metadata.modified().ok()?, path))
     });
     let session_end = next_shared_launch(&data, instance);
-    let launch = instance.and_then(launch_time);
-    let session_start = launch.or_else(|| latest.as_ref().map(|(time, _)| *time));
-    // A report can predate a known launch only by rounding down to that
-    // launch's even second on FAT. A finer timestamp belongs to an earlier run.
-    let rounded_launch = launch.and_then(|start| {
-        let seconds = start.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
-        SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds - seconds % 2))
-    });
+    let session_start = instance.and_then(launch_time)
+        .or_else(|| {
+            // Allow coarse filesystem timestamps and trailing shutdown log lines.
+            latest.as_ref()?.0.checked_sub(std::time::Duration::from_secs(2))
+        });
     let latest = latest.filter(|(time, _)| current_log(*time, session_start, session_end))
         .map(|(_, path)| path);
     let mut candidates = Vec::new();
@@ -1318,8 +1315,8 @@ pub(crate) fn diagnose_instance_inner(
                 && entry.file_type().is_ok_and(|t| t.is_file())
             {
                 if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
-                    if current_log(modified, session_start, session_end)
-                        && launch.is_none_or(|start| modified >= start || Some(modified) == rounded_launch)
+                    if session_start.is_none_or(|start| modified >= start)
+                        && session_end.is_none_or(|end| modified < end)
                     {
                         candidates.push((modified, path));
                     }
@@ -2237,8 +2234,8 @@ mod tests {
         std::fs::create_dir(&reports).unwrap();
         let crash = reports.join("crash.txt");
         std::fs::write(&crash, "OutOfMemoryError").unwrap();
-        let rounded = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-        let launch = rounded + std::time::Duration::from_millis(1750);
+        let previous_even = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let launch = previous_even + std::time::Duration::from_millis(400);
         let date = chrono::DateTime::<chrono::Utc>::from(launch).to_rfc3339();
         let set_time = |time| std::fs::File::options().write(true).open(&crash).unwrap().set_modified(time).unwrap();
         let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap().kind;
@@ -2246,6 +2243,8 @@ mod tests {
         let latest = fixture.game.join("logs/latest.log").metadata().unwrap().modified().unwrap();
         set_time(latest - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
+        set_time(latest - std::time::Duration::from_secs(2));
+        assert_eq!(diagnose(), DiagnosisKind::Memory);
         fixture.state.update(|data| {
             data.instances.push(crate::models::Instance {
                 id: "pack".into(), version_id: "1.21.1".into(), kind: "version".into(),
@@ -2256,10 +2255,12 @@ mod tests {
         }).unwrap();
         set_time(launch - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
-        // FAT rounds a crash immediately after launch down to the preceding even second.
-        set_time(rounded);
+        // Windows FAT rounds last writes up. The preceding even second is already stale.
+        set_time(previous_even);
+        assert_eq!(diagnose(), DiagnosisKind::Mods);
+        set_time(launch);
         assert_eq!(diagnose(), DiagnosisKind::Memory);
-        set_time(launch + std::time::Duration::from_secs(1));
+        set_time(previous_even + std::time::Duration::from_secs(2));
         assert_eq!(diagnose(), DiagnosisKind::Memory);
         fixture.cleanup();
     }
