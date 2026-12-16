@@ -37,9 +37,10 @@ function useTierOrStill(): MotionTier {
 }
 
 // Changes that never move the content: a glide inside writing its own size and clip,
-// accessibility state and focus order, and a faded layer leaving a swap inside (it
-// stands out of the flow, so taking it away moves nothing).
-const QUIET_ATTRIBUTES = new Set(["style", "data-glide-clip", "data-leaving", "inert", "tabindex", "title"]);
+// accessibility state and focus order, a field's value and name (React sets both again
+// as a field is typed into), and a faded layer leaving a swap inside (it stands out of
+// the flow, so taking it away moves nothing).
+const QUIET_ATTRIBUTES = new Set(["style", "data-glide-clip", "data-leaving", "inert", "tabindex", "title", "value", "name"]);
 const leftLayer = (node: Node) => node instanceof Element && node.hasAttribute("data-leaving");
 function changesContent(record: MutationRecord): boolean {
   if (record.type === "childList") return record.addedNodes.length > 0 || ![...record.removedNodes].every(leftLayer);
@@ -81,8 +82,9 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
     });
   }
 
-  // Whether the box scrolled its content at the last measure: a scroll box that already
-  // scrolls keeps its own overflow while it moves.
+  // Whether the box scrolled its content in the last frame it was free (the box itself
+  // is observed too, so a window that resizes it keeps this current): a scroll box that
+  // already scrolls keeps its own overflow while it moves.
   const scrolls = useRef(false);
   const ownOverflow = useRef<Partial<CSSStyleDeclaration>>({});
   const syncClip = useCallback(() => {
@@ -95,13 +97,15 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
       Object.assign(box.style, ownOverflow.current);
       return;
     }
-    ownOverflow.current = { overflow: box.style.overflow, overflowY: box.style.overflowY };
+    ownOverflow.current = { overflow: box.style.overflow, overflowX: box.style.overflowX, overflowY: box.style.overflowY };
     const style = getComputedStyle(box);
-    // A scroll box already clips. It must not show a scroll bar for content that is only
-    // on its way in, nor lose its scroll position, so it hides instead of clipping.
+    // Only across the side that moves, so a focus ring above or below a widening row
+    // stays whole. A scroll box already clips. It must not show a scroll bar for content
+    // that is only on its way in, nor lose its scroll position, so it hides instead.
+    const sides = (value: string) => axis === "height" ? { overflowY: value } : axis === "width" ? { overflowX: value } : { overflow: value };
     const clip = /auto|scroll/.test(`${style.overflowY} ${style.overflowX}`)
-      ? scrolls.current ? null : { overflowY: "hidden" }
-      : axis === "height" ? { overflowY: "clip" } : { overflow: "clip" };
+      ? scrolls.current ? null : sides("hidden")
+      : sides("clip");
     if (clip) Object.assign(box.style, clip);
   }, [axis]);
 
@@ -127,42 +131,65 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
     const width = new Glide(value => { box.style.width = value === null ? "" : `${value + chrome.x}px`; syncClip(); }, clock);
     const moving = [...(axis === "width" ? [] : [height]), ...(axis === "height" ? [] : [width])];
     glides.current = moving;
+    // The content's size as the layout gives it, untouched by a transform such as a
+    // dialog scaling in.
+    const read = () => ({ width: content.offsetWidth, height: content.offsetHeight });
+    const unseen = (size: { width: number; height: number }) => size.width < .5 && size.height < .5;
     let last: { width: number; height: number } | null = null;
+    let settling = false;
+    const held = () => moving.some(glide => glide.held);
     const live = () => tierRef.current === "full" && document.visibilityState !== "hidden";
 
-    // The content changed: pin the box where it is before the layout takes the change,
-    // so neither it nor anything around it moves in this frame. Its new size then
-    // starts the glide; a change of no size lets go next frame.
-    const hold = () => {
-      if (!last || last.width < .5 || !live() || moving.some(glide => glide.held)) return;
-      measureChrome();
-      if (moving.includes(height)) height.hold(last.height);
-      if (moving.includes(width)) width.hold(last.width);
+    // The content changed. Before the browser lays it out, every glide around it pins its
+    // box where it is on screen; once they all have, each reads its content's new size
+    // (one layout, which sees every box inside where it stands) and glides there, or lets
+    // go at once when the size did not change. All of it happens before the next frame,
+    // whose animation callbacks then take the first step.
+    const settle = () => {
+      settling = false;
+      if (!held()) return;
+      const next = read();
+      if (unseen(next)) {
+        for (const glide of moving) glide.release();
+      } else {
+        height.to(next.height);
+        width.to(next.width);
+      }
+      last = next;
+    };
+    const pin = () => {
+      if (settling || !last || unseen(last) || !live()) return;
+      settling = true;
+      if (!held()) measureChrome();
+      for (const glide of moving) glide.pin(glide === height ? last.height : last.width);
+      queueMicrotask(settle);
     };
     const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver(records => {
-      if (records.some(changesContent)) hold();
+      if (records.some(changesContent)) pin();
     });
     mutations?.observe(content, { subtree: true, childList: true, characterData: true, attributes: true });
 
-    const observer = new ResizeObserver(entries => {
-      const { width: nextWidth, height: nextHeight } = entries[entries.length - 1].contentRect;
+    // After each layout: what changed without a change to the document (a font, an image,
+    // a window, a part inside that glides on its own). A free box simply follows it; a box
+    // on its way turns towards it, and lets go when the window moved its width.
+    const observer = new ResizeObserver(() => {
       const before = last;
-      last = { width: nextWidth, height: nextHeight };
-      if (!moving.some(glide => glide.held)) scrolls.current = box.scrollHeight > box.clientHeight + 1;
-      // Nothing to glide from: the first size, a box that was not laid out (a closed
-      // dialog), a window being resized (the width moved under a height glide), Lite,
-      // reduced motion or a hidden window. What nothing pinned (a font, an image, a part
-      // inside that glides on its own) the box simply follows.
-      const still = !before || before.width < .5 || nextWidth < .5 || !live()
-        || (axis === "height" && Math.abs(nextWidth - before.width) > .5);
-      if (still) {
+      const next = read();
+      last = next;
+      if (!held()) {
+        measureChrome();
+        scrolls.current = box.scrollHeight > box.clientHeight + 1;
+        return;
+      }
+      if (!live() || unseen(next) || (axis === "height" && before && Math.abs(next.width - before.width) > .5)) {
         for (const glide of moving) glide.releaseSoon();
         return;
       }
-      height.to(nextHeight);
-      width.to(nextWidth);
+      height.to(next.height);
+      width.to(next.width);
     });
     observer.observe(content);
+    observer.observe(box);
     return () => {
       observer.disconnect();
       mutations?.disconnect();
@@ -195,20 +222,26 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
     if (shown !== undefined) {
       const node = nodes.current.get(shown);
       const timer = timers.current.get(shown);
-      if (timer !== undefined) window.clearTimeout(timer);
-      timers.current.delete(shown);
       // Coming back before it was gone: it fades in again from where its fade-out got to.
-      const running = fades.current.get(shown);
-      const from = running && node ? getComputedStyle(node).opacity || "0" : "0";
-      running?.cancel();
+      const returning = timer !== undefined;
+      if (returning) window.clearTimeout(timer);
+      timers.current.delete(shown);
+      const from = returning && node ? getComputedStyle(node).opacity || "0" : "0";
+      fades.current.get(shown)?.cancel();
       fades.current.delete(shown);
       if (node && animates(node)) {
         fades.current.set(shown, node.animate([{ opacity: from }, { opacity: 1 }], motion === "full"
-          ? { duration: MOTION.glide.inMs, delay: running ? 0 : MOTION.glide.inAtMs, easing: ease(MOTION.ease), fill: "backwards" }
+          ? { duration: MOTION.glide.inMs, delay: returning ? 0 : MOTION.glide.inAtMs, easing: ease(MOTION.ease), fill: "backwards" }
           : { duration: MOTION.duration.content * 1000, easing: ease(MOTION.ease), fill: "backwards" }));
       }
     }
-    if (motion !== "full" || old === undefined) return;
+    if (old === undefined) return;
+    // Lite lets the old content go at once: its fade goes with it, so a return starts afresh.
+    if (motion !== "full") {
+      fades.current.get(old)?.cancel();
+      fades.current.delete(old);
+      return;
+    }
     const node = nodes.current.get(old);
     if (node && animates(node)) {
       const from = getComputedStyle(node).opacity || "1";

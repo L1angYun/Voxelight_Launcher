@@ -86,12 +86,12 @@ interface Run { from: number; to: number; start: number; ms: number; curve: Curv
 
 /**
  * Drives one length (a box's height or width) one frame at a time, without
- * React. `hold` pins the length where it is before the layout takes the new
- * content; `to` then glides it from there, and a new target mid-way starts
- * from the length on screen and keeps its speed. Nothing here writes a
- * different length outside a frame callback, so a ResizeObserver that calls
- * `to` never resizes anything inside its own callback. `write(null)` hands the
- * length back to the layout.
+ * React. `pin` holds the length where it is on screen before the layout takes
+ * new content; `to` then glides it from there, or hands it back at once when
+ * the new length is the same, and a new target mid-way starts from the length
+ * on screen and keeps its speed. `to` itself never writes a different length,
+ * so a ResizeObserver that calls it never resizes anything inside its own
+ * callback. `write(null)` hands the length back to the layout.
  */
 export class Glide {
   private run: Run | null = null;
@@ -110,13 +110,12 @@ export class Glide {
   /** Pinned or moving: the layout does not set this length now. */
   get held(): boolean { return this.shown !== null; }
 
-  /** Pins the length where it is; it goes back to the layout next frame unless a glide starts. */
-  hold(value: number): void {
+  /** Pins the length where it is on screen; `to` then glides it on or lets it go. A held length stays where it is. */
+  pin(value: number): void {
     if (this.shown !== null) return;
     this.shown = value;
     this.shownAt = this.clock.now();
     this.write(value);
-    this.releaseSoon();
   }
 
   /** Glides a held length to `target`; a length nothing holds is already where the layout puts it. */
@@ -130,9 +129,9 @@ export class Glide {
       speed = (run.to - run.from) * easeSlope(run.curve, clamp01((this.shownAt - run.start) / run.ms)) / run.ms;
     } else start = this.clock.now();
     const distance = target - from;
+    // Already there: the layout's own length is the same, so it takes over in this frame.
     if (Math.abs(distance) < .5) {
-      this.run = null;
-      this.releaseSoon();
+      this.release();
       return;
     }
     const ms = glideSeconds(distance) * 1000;
@@ -150,12 +149,12 @@ export class Glide {
     this.write(null);
   }
 
-  /** Hands the length back next frame, unless a glide has started by then. */
+  /** Hands the length back next frame, for a caller that must not resize anything now. */
   releaseSoon(): void {
     if (this.releasing !== null || this.shown === null) return;
     this.releasing = this.clock.frame(() => {
       this.releasing = null;
-      if (!this.run) this.release();
+      this.release();
     });
   }
 

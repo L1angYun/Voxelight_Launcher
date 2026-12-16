@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { MOTION } from "../../design/motion";
 import { curveFrom, easeAt, easeSlope, glideSeconds, type GlideClock } from "./glide";
 import { SizeGlide } from "./SizeGlide";
@@ -12,16 +12,54 @@ const appearance: { effects: "full" | "lite"; reducedMotion: boolean } = { effec
 vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearance }));
 
 type Size = { width: number; height: number };
-let observers: Array<{ callback: (entries: Array<{ contentRect: Size }>) => void; target?: Element }> = [];
-class FakeResizeObserver {
-  private readonly record: (typeof observers)[number];
-  constructor(callback: (entries: Array<{ contentRect: Size }>) => void) {
-    this.record = { callback };
-    observers.push(this.record);
+
+// jsdom has no layout. The innermost content is as large as the test says; a box is
+// as large as its pinned length or its content, and a content as large as the box
+// nested in it. A box's own padding and border sit around its content.
+let given: Size = { width: 0, height: 0 };
+function laidOut(element: Element): Size {
+  if (element.classList.contains("vx-size-glide")) {
+    const box = element as HTMLElement;
+    const inner = laidOut(box.querySelector(":scope > .vx-size-glide__content")!);
+    const style = getComputedStyle(box);
+    const sum = (...values: string[]) => values.reduce((total, value) => total + (Number.parseFloat(value) || 0), 0);
+    const y = sum(style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth);
+    const x = sum(style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth);
+    return {
+      width: box.style.width ? Number.parseFloat(box.style.width) : inner.width + x,
+      height: box.style.height ? Number.parseFloat(box.style.height) : inner.height + y,
+    };
   }
-  observe(target: Element) { this.record.target = target; }
-  unobserve() {}
-  disconnect() { observers = observers.filter(item => item !== this.record); }
+  const nested = element.querySelector(".vx-size-glide");
+  if (nested && element.classList.contains("vx-size-glide__content")) {
+    const layer = element.querySelector(":scope > .vx-size-glide__layer:not([data-leaving])") ?? element;
+    const box = layer.querySelector(".vx-size-glide");
+    if (box) return laidOut(box);
+  }
+  return given;
+}
+
+// A ResizeObserver that reports what changed since its last report, as a browser
+// does once per frame after the layout.
+let observers: FakeResizeObserver[] = [];
+class FakeResizeObserver {
+  readonly reported = new Map<Element, Size>();
+  constructor(readonly callback: (entries: Array<{ target: Element; contentRect: Size }>) => void) {
+    observers.push(this);
+  }
+  observe(target: Element) { this.reported.set(target, { width: -1, height: -1 }); }
+  unobserve(target: Element) { this.reported.delete(target); }
+  disconnect() { observers = observers.filter(item => item !== this); }
+  deliver() {
+    const entries: Array<{ target: Element; contentRect: Size }> = [];
+    for (const [target, before] of this.reported) {
+      const size = laidOut(target);
+      if (size.width === before.width && size.height === before.height) continue;
+      this.reported.set(target, size);
+      entries.push({ target, contentRect: size });
+    }
+    if (entries.length) this.callback(entries);
+  }
 }
 
 function fakeClock() {
@@ -41,12 +79,16 @@ function fakeClock() {
 }
 
 let root: Root, container: HTMLDivElement, clock: ReturnType<typeof fakeClock>;
+const sizes = Object.getOwnPropertyDescriptors(HTMLElement.prototype);
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get() { return laidOut(this).width; } });
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get() { return laidOut(this).height; } });
   // jsdom cannot animate; the glide treats that as no motion, as in the other tests.
   Element.prototype.animate = vi.fn(() => ({ cancel() {} }) as unknown as Animation);
   observers = [];
+  given = { width: 0, height: 0 };
   appearance.effects = "full";
   appearance.reducedMotion = false;
   clock = fakeClock();
@@ -59,174 +101,238 @@ afterEach(() => {
   container.remove();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  for (const name of ["offsetWidth", "offsetHeight"] as const) Object.defineProperty(HTMLElement.prototype, name, sizes[name]);
   delete (Element.prototype as { animate?: unknown }).animate;
 });
 
 const box = () => container.querySelector<HTMLElement>(".vx-size-glide")!;
 const height = () => Number.parseFloat(box().style.height);
-const measure = (size: Size) => act(() => {
-  for (const observer of observers) observer.callback([{ contentRect: size }]);
+/**
+ * One frame in a browser's order: the animation frame callbacks first, then the
+ * layout, then the ResizeObserver reports, then the paint.
+ */
+const frame = (ms = 16) => act(() => {
+  clock.advance(ms);
+  for (const observer of [...observers]) observer.deliver();
 });
+/** Lays the content out at this size without a change to the document (a window, a font, an image). */
+const resize = (size: Size) => { given = size; return frame(); };
 // The test setup turns Motion off; these tests run the production motion.
 const live = (children: ReactNode) => <MotionConfig skipAnimations={false} reducedMotion="never">{children}</MotionConfig>;
-const render = (text = "Content", swapKey?: string) => act(async () => root.render(
-  live(<SizeGlide clock={clock} swapKey={swapKey}><p>{text}</p></SizeGlide>),
-));
+/** Commits new content that the layout will give this size. */
+const show = (node: ReactNode, size?: Size) => {
+  if (size) given = size;
+  return act(async () => root.render(live(node)));
+};
+const render = (text = "Content", size?: Size, swapKey?: string) =>
+  show(<SizeGlide clock={clock} swapKey={swapKey}><p>{text}</p></SizeGlide>, size);
 
 describe("SizeGlide", () => {
   it("takes its first size as it is", async () => {
-    await render();
-    measure({ width: 300, height: 40 });
+    await render("Content", { width: 300, height: 40 });
+    await frame();
     expect(box().style.height).toBe("");
     expect(box().hasAttribute("data-glide-clip")).toBe(false);
   });
 
   it("glides from the size on screen to the new one on the shared ease, clipping only on the way", async () => {
-    await render();
-    measure({ width: 300, height: 40 });
-    await render("Content with an error below it");
+    await render("Content", { width: 300, height: 40 });
+    await frame();
+    await render("Content with an error below it", { width: 300, height: 140 });
     // Pinned where it was before the layout takes the new content: nothing jumps.
-    expect(height()).toBe(40);
-    measure({ width: 300, height: 140 });
     expect(height()).toBe(40);
     expect(box().hasAttribute("data-glide-clip")).toBe(true);
     const ms = glideSeconds(100) * 1000;
-    clock.advance(ms / 4);
+    await frame(ms / 4);
     expect(height()).toBeCloseTo(40 + 100 * easeAt(MOTION.ease, .25), 5);
-    clock.advance(ms / 4);
+    await frame(ms / 4);
     expect(height()).toBeGreaterThan(40 + 100 * easeAt(MOTION.ease, .25));
-    clock.advance(ms / 2);
+    expect(height()).toBeLessThan(140);
+    await frame(ms / 2);
     // Back to the layout's own size, and nothing clips the open box any more.
     expect(box().style.height).toBe("");
     expect(box().hasAttribute("data-glide-clip")).toBe(false);
   });
 
+  it("passes through sizes between the two on every frame", async () => {
+    await render("Content", { width: 300, height: 55 });
+    await frame();
+    await render("Content and an error", { width: 300, height: 173 });
+    const seen: number[] = [];
+    for (let index = 0; index < 30 && box().style.height; index++) {
+      await frame();
+      if (box().style.height) seen.push(height());
+    }
+    expect(seen.length).toBeGreaterThan(5);
+    for (const [index, value] of seen.entries()) {
+      expect(value).toBeGreaterThan(55);
+      expect(value).toBeLessThan(173);
+      if (index) expect(value).toBeGreaterThan(seen[index - 1]);
+    }
+  });
+
   it("turns towards a new size from where it is without a jump or a brake", async () => {
-    await render();
-    measure({ width: 300, height: 40 });
-    await render("Loading");
-    measure({ width: 300, height: 240 });
-    clock.advance(30);
+    await render("Content", { width: 300, height: 40 });
+    await frame();
+    await render("Loading", { width: 300, height: 240 });
+    await frame(30);
     const before = height();
-    await render("Loaded");
-    measure({ width: 300, height: 400 });
+    await render("Loaded", { width: 300, height: 400 });
     expect(height()).toBeCloseTo(before, 5);
-    clock.advance(16);
+    await frame();
     const step = height() - before;
     expect(step).toBeGreaterThan(0);
-    for (let frame = 0; frame < 40; frame++) clock.advance(16);
+    for (let index = 0; index < 40; index++) await frame();
     expect(box().style.height).toBe("");
   });
 
   it("turns back when the content shrinks again mid-way", async () => {
-    await render();
-    measure({ width: 300, height: 40 });
-    await render("Open");
-    measure({ width: 300, height: 240 });
-    clock.advance(60);
+    await render("Content", { width: 300, height: 40 });
+    await frame();
+    await render("Open", { width: 300, height: 240 });
+    await frame(60);
     const reached = height();
-    await render("Shut");
-    measure({ width: 300, height: 40 });
+    await render("Shut", { width: 300, height: 40 });
     expect(height()).toBeCloseTo(reached, 5);
-    clock.advance(16);
+    await frame();
     expect(height()).toBeLessThan(reached);
-    for (let frame = 0; frame < 40; frame++) clock.advance(16);
+    for (let index = 0; index < 40; index++) await frame();
     expect(box().style.height).toBe("");
   });
 
   it("keeps the box's own padding around the content it holds", async () => {
-    await act(async () => root.render(live(
-      <SizeGlide clock={clock} style={{ boxSizing: "border-box", paddingTop: "8px", paddingBottom: "4px", borderBottom: "1px solid" }}><p>Body</p></SizeGlide>,
-    )));
-    measure({ width: 300, height: 40 });
-    await act(async () => root.render(live(
-      <SizeGlide clock={clock} style={{ boxSizing: "border-box", paddingTop: "8px", paddingBottom: "4px", borderBottom: "1px solid" }}><p>Body and more</p></SizeGlide>,
-    )));
-    measure({ width: 300, height: 90 });
+    const padded = (text: string, size: Size) => show(
+      <SizeGlide clock={clock} style={{ boxSizing: "border-box", paddingTop: "8px", paddingBottom: "4px", borderBottom: "1px solid" }}><p>{text}</p></SizeGlide>, size);
+    await padded("Body", { width: 300, height: 40 });
+    await frame();
+    await padded("Body and more", { width: 300, height: 90 });
     expect(height()).toBe(40 + 13);
     expect(box().style.overflowY).toBe("clip");
-    for (let frame = 0; frame < 30; frame++) clock.advance(16);
+    await frame();
+    expect(height()).toBeGreaterThan(40 + 13);
+    for (let index = 0; index < 30; index++) await frame();
     expect(box().style.overflowY).toBe("");
   });
 
   it("hides instead of clipping in a scroll box, so no scroll bar flashes and its position stays", async () => {
-    await act(async () => root.render(live(<SizeGlide clock={clock} style={{ overflowY: "auto" }}><p>Body</p></SizeGlide>)));
-    measure({ width: 300, height: 40 });
-    await act(async () => root.render(live(<SizeGlide clock={clock} style={{ overflowY: "auto" }}><p>Body and more</p></SizeGlide>)));
-    measure({ width: 300, height: 90 });
+    const scroller = (text: string, size: Size) => show(<SizeGlide clock={clock} style={{ overflowY: "auto" }}><p>{text}</p></SizeGlide>, size);
+    await scroller("Body", { width: 300, height: 40 });
+    await frame();
+    await scroller("Body and more", { width: 300, height: 90 });
     expect(box().style.overflowY).toBe("hidden");
-    for (let frame = 0; frame < 30; frame++) clock.advance(16);
+    for (let index = 0; index < 30; index++) await frame();
     expect(box().style.overflowY).toBe("auto");
   });
 
   it("follows a window being resized instead of gliding after it", async () => {
-    await render();
-    measure({ width: 300, height: 40 });
-    await render("Wrapped again");
-    measure({ width: 220, height: 80 });
-    clock.advance(16);
+    await render("Content", { width: 300, height: 40 });
+    await frame();
+    await render("Content and more", { width: 300, height: 140 });
+    await frame();
+    expect(box().style.height).not.toBe("");
+    // The content wraps again in a narrower window while the box is on its way.
+    await resize({ width: 220, height: 180 });
+    await frame();
     expect(box().style.height).toBe("");
+    expect(box().hasAttribute("data-glide-clip")).toBe(false);
   });
 
   it("follows what no content change brought, such as a part inside that glides on its own", async () => {
-    await render();
-    measure({ width: 300, height: 40 });
-    measure({ width: 300, height: 52 });
+    await render("Content", { width: 300, height: 40 });
+    await frame();
+    await resize({ width: 300, height: 52 });
     expect(box().style.height).toBe("");
     expect(box().hasAttribute("data-glide-clip")).toBe(false);
   });
 
-  it("lets go next frame when the content changed but not its size", async () => {
-    await render();
-    measure({ width: 300, height: 40 });
-    await render("Same size");
-    expect(height()).toBe(40);
-    clock.advance(16);
+  it("lets go at once when the content changed but not its size, so nothing is pinned or clipped", async () => {
+    await render("Content", { width: 300, height: 40 });
+    await frame();
+    await render("Same size", { width: 300, height: 40 });
     expect(box().style.height).toBe("");
     expect(box().hasAttribute("data-glide-clip")).toBe(false);
+  });
+
+  it("never pins a box for typing into a field inside it", async () => {
+    const field = (value: string) => show(
+      <SizeGlide clock={clock}><input value={value} onChange={() => {}} /></SizeGlide>, { width: 300, height: 40 });
+    await field("St");
+    await frame();
+    const writes: string[] = [];
+    const watch = new MutationObserver(records => { for (const record of records) writes.push(record.attributeName ?? ""); });
+    watch.observe(box(), { attributes: true });
+    await field("Steve");
+    await act(async () => {});
+    watch.disconnect();
+    expect(writes).toEqual([]);
   });
 
   it("does not glide out of a box that was not laid out, such as a closed dialog", async () => {
-    await render();
-    measure({ width: 0, height: 0 });
-    await render("Opened");
-    measure({ width: 300, height: 200 });
+    await render("Content", { width: 0, height: 0 });
+    await frame();
+    await render("Opened", { width: 300, height: 200 });
     expect(box().style.height).toBe("");
   });
 
   it("stays still where nothing can animate", async () => {
     delete (Element.prototype as { animate?: unknown }).animate;
-    await render("Still");
-    measure({ width: 300, height: 40 });
-    await render("Still more");
-    measure({ width: 300, height: 140 });
+    await render("Still", { width: 300, height: 40 });
+    await frame();
+    await render("Still more", { width: 300, height: 140 });
     expect(box().style.height).toBe("");
   });
 
   it("takes the new size at once in Lite and with reduced motion", async () => {
     for (const setting of [{ effects: "lite" as const, reducedMotion: false }, { effects: "full" as const, reducedMotion: true }]) {
       Object.assign(appearance, setting);
-      await render(`Content ${setting.effects}`);
-      measure({ width: 300, height: 40 });
-      await render(`More content ${setting.effects}`);
-      measure({ width: 300, height: 140 });
+      await render(`Content ${setting.effects}`, { width: 300, height: 40 });
+      await frame();
+      await render(`More content ${setting.effects}`, { width: 300, height: 140 });
       expect(box().style.height).toBe("");
       expect(box().hasAttribute("data-glide-clip")).toBe(false);
     }
   });
 
   it("glides the width as well only when asked", async () => {
-    await act(async () => root.render(live(<SizeGlide clock={clock} axis="both"><p>Slots</p></SizeGlide>)));
+    const slots = (text: string, size: Size) => show(<SizeGlide clock={clock} axis="both"><p>{text}</p></SizeGlide>, size);
+    await slots("Slots", { width: 200, height: 40 });
     expect(box().dataset.axis).toBe("both");
-    measure({ width: 200, height: 40 });
-    await act(async () => root.render(live(<SizeGlide clock={clock} axis="both"><p>More slots</p></SizeGlide>)));
-    measure({ width: 260, height: 40 });
+    await frame();
+    await slots("More slots", { width: 260, height: 40 });
     expect(Number.parseFloat(box().style.width)).toBe(200);
-    clock.advance(16);
+    await frame();
     expect(box().style.height).toBe("");
     expect(Number.parseFloat(box().style.width)).toBeGreaterThan(200);
-    for (let frame = 0; frame < 30; frame++) clock.advance(16);
+    for (let index = 0; index < 30; index++) await frame();
     expect(box().style.width).toBe("");
+  });
+
+  it("clips only across the side that moves when it glides its width", async () => {
+    const slots = (text: string, size: Size) => show(<SizeGlide clock={clock} axis="width"><p>{text}</p></SizeGlide>, size);
+    await slots("Slots", { width: 200, height: 40 });
+    await frame();
+    await slots("More slots", { width: 260, height: 40 });
+    expect(box().style.overflowX).toBe("clip");
+    expect(box().style.overflowY).toBe("");
+    for (let index = 0; index < 30; index++) await frame();
+    expect(box().style.overflowX).toBe("");
+  });
+
+  it("keeps a box still when a newer box inside it glides open, which it then follows", async () => {
+    const nest = (open: boolean | null, size?: Size) => show(
+      <SizeGlide clock={clock}><p>Head</p>{open === null ? null : <SizeGlide clock={clock} swapKey={open ? "open" : "shut"}>{open ? <p>Error</p> : null}</SizeGlide>}</SizeGlide>, size);
+    await nest(null, { width: 300, height: 0 });
+    await frame();
+    // The inner box arrives later than the outer one, so its observer reports after it.
+    await nest(false, { width: 300, height: 0 });
+    await frame();
+    await nest(true, { width: 300, height: 60 });
+    const [outer, inner] = [...container.querySelectorAll<HTMLElement>(".vx-size-glide")];
+    expect(inner.style.height).toBe("0px");
+    expect(outer.style.height).toBe("");
+    await frame();
+    expect(Number.parseFloat(inner.style.height)).toBeGreaterThan(0);
+    expect(outer.style.height).toBe("");
   });
 
   describe("replaced content", () => {
@@ -234,8 +340,8 @@ describe("SizeGlide", () => {
 
     it("keeps the old content as an inert layer on top while the new one arrives, then lets it go", async () => {
       vi.useFakeTimers();
-      await render("Mods", "mod");
-      await render("Modpacks", "modpack");
+      await render("Mods", undefined, "mod");
+      await render("Modpacks", undefined, "modpack");
       expect(layers().map(layer => layer.textContent)).toEqual(["Modpacks", "Mods"]);
       const [incoming, outgoing] = layers();
       expect(incoming.hasAttribute("inert")).toBe(false);
@@ -249,23 +355,36 @@ describe("SizeGlide", () => {
     });
 
     it("brings the same content back when the choice returns before it has gone", async () => {
-      await render("Mods", "mod");
+      await render("Mods", undefined, "mod");
       const first = container.querySelector("p");
-      await render("Modpacks", "modpack");
-      await render("Mods", "mod");
+      await render("Modpacks", undefined, "modpack");
+      await render("Mods", undefined, "mod");
       expect(container.querySelector("p")).toBe(first);
       expect(layers()[0].hasAttribute("inert")).toBe(false);
     });
 
+    it("glides a closing part shut while its content fades out, instead of snapping to nothing", async () => {
+      vi.useFakeTimers();
+      const part = (open: boolean, size: Size) => show(
+        <SizeGlide clock={clock} swapKey={open ? "open" : "shut"}>{open ? <p>Error</p> : null}</SizeGlide>, size);
+      await part(true, { width: 300, height: 60 });
+      await frame();
+      await part(false, { width: 300, height: 0 });
+      expect(height()).toBe(60);
+      await frame();
+      expect(height()).toBeGreaterThan(0);
+      expect(height()).toBeLessThan(60);
+      expect(layers().some(layer => layer.hasAttribute("data-leaving"))).toBe(true);
+    });
+
     it("does not pin a box when a faded layer leaves, since that moves nothing", async () => {
       vi.useFakeTimers();
-      const nest = (key: string) => act(async () => root.render(live(
-        <SizeGlide clock={clock}><SizeGlide clock={clock} swapKey={key}><p>{key}</p></SizeGlide></SizeGlide>,
-      )));
+      const nest = (key: string) => show(
+        <SizeGlide clock={clock}><SizeGlide clock={clock} swapKey={key}><p>{key}</p></SizeGlide></SizeGlide>, { width: 300, height: 40 });
       await nest("mod");
-      measure({ width: 300, height: 40 });
+      await frame();
       await nest("modpack");
-      clock.advance(16);
+      await frame();
       const boxes = [...container.querySelectorAll<HTMLElement>(".vx-size-glide")];
       expect(boxes.map(item => item.style.height)).toEqual(["", ""]);
       await act(async () => { vi.advanceTimersByTime(MOTION.glide.outMs); });
@@ -276,9 +395,28 @@ describe("SizeGlide", () => {
 
     it("swaps at once in Lite, where only the new content fades in", async () => {
       appearance.effects = "lite";
-      await render("Mods", "mod");
-      await render("Modpacks", "modpack");
+      await render("Mods", undefined, "mod");
+      await render("Modpacks", undefined, "modpack");
       expect(layers().map(layer => layer.textContent)).toEqual(["Modpacks"]);
+    });
+
+    it("fades the content in from nothing each time it comes back in Lite", async () => {
+      appearance.effects = "lite";
+      // A layer is opaque unless something fades it, as in a browser.
+      const opaque = document.createElement("style");
+      opaque.textContent = ".vx-size-glide__layer { opacity: 1; }";
+      document.head.append(opaque);
+      onTestFinished(() => opaque.remove());
+      // A finished fade holds its last frame, as a browser's fill does.
+      const animate = vi.fn(function (this: HTMLElement, frames: Keyframe[]) {
+        this.style.opacity = String(frames[frames.length - 1].opacity);
+        return { cancel: () => { this.style.opacity = ""; } } as unknown as Animation;
+      });
+      Element.prototype.animate = animate as unknown as typeof Element.prototype.animate;
+      for (const key of ["open", "shut", "open", "shut", "open"]) await render(key, undefined, key);
+      const starts = animate.mock.calls.map(([frames]) => String((frames as Keyframe[])[0].opacity));
+      expect(starts.length).toBe(4);
+      expect(starts).toEqual(["0", "0", "0", "0"]);
     });
   });
 });
