@@ -113,6 +113,14 @@ impl PackInstallation {
         }
         let directory = crate::storage::safe_join(&root, &format!("versions/{}", self.version)).ok()?;
         let installed = crate::modpacks::pack_update::installed_lock_matches(&directory, &self.lock_sha256)?;
+        // Match the folder spelling reported by the scan after a case-only rename.
+        // Case-sensitive directories can still contain both spellings.
+        #[cfg(windows)]
+        let directory = if installed {
+            directory.with_file_name(directory.canonicalize().ok()?.file_name()?)
+        } else {
+            directory
+        };
         Some((directory, installed))
     }
 }
@@ -2682,7 +2690,7 @@ mod tests {
 
     #[test]
     fn a_published_pack_is_linked_when_the_startup_scan_registers_it() {
-        check_published_pack(None);
+        check_published_pack(None, "Pack");
     }
 
     #[test]
@@ -2690,20 +2698,29 @@ mod tests {
         check_published_pack(Some(Instance {
             folder_missing_since: Some(chrono::Utc::now().to_rfc3339()),
             ..Default::default()
-        }));
+        }), "Pack");
     }
 
     #[test]
     fn a_published_pack_does_not_complete_against_a_visible_shared_record() {
-        check_published_pack(Some(Instance::default()));
+        check_published_pack(Some(Instance::default()), "Pack");
     }
 
-    fn check_published_pack(previous: Option<Instance>) {
+    #[cfg(windows)]
+    #[test]
+    fn a_published_pack_recovers_after_a_case_only_rename() {
+        check_published_pack(Some(Instance {
+            folder_missing_since: Some(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        }), "pack");
+    }
+
+    fn check_published_pack(previous: Option<Instance>, recorded_version: &str) {
         let journal = Journal::new(serde_json::Value::Null);
         let game = journal.0.join("game");
         let mut data = crate::models::Persisted::default();
         data.config.game_directory = game.display().to_string();
-        let pack = Instance { version_id: "Pack".into(), game_folder: data.config.game_directory.clone(), ..Default::default() };
+        let pack = Instance { version_id: recorded_version.into(), game_folder: data.config.game_directory.clone(), ..Default::default() };
         let revived = previous.is_some();
         if let Some(record) = previous {
             data.instances.push(Instance {
@@ -2719,6 +2736,9 @@ mod tests {
         control.prepare_pack_install(&pack, format!("{:x}", Sha256::digest(b"{}"))).unwrap();
         let folder = game.join("versions/Pack");
         fs::create_dir_all(folder.join("mods")).unwrap();
+        if recorded_version != "Pack" && !game.join("versions").join(recorded_version).try_exists().unwrap() {
+            return; // Distinct names in a case-sensitive directory.
+        }
         fs::write(folder.join(".launcher-pack.json"), b"{}").unwrap();
         fs::write(folder.join("Pack.json"), br#"{"id":"Pack","mainClass":"net.minecraft.client.main.Main"}"#).unwrap();
         drop(control); // Interrupted before instance registration.
