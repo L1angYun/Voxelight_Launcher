@@ -226,6 +226,28 @@ fn the_turn_deadline_cancels_a_waiting_reservation_but_not_a_started_task() {
 }
 
 #[test]
+fn an_expired_server_start_cannot_insert_a_running_task() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let turn = Arc::new(Signal::default());
+        turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+        ctx.turn = Some(turn);
+        let control = &ctx.state.control;
+        let result = tools::run_queued_write(&ctx, "start_managed_server", ADMITTED, async {
+            // Configuration and port checks finish after the turn expires.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let _held = ctx.state.operation.try_lock().unwrap();
+            control.begin_with_display("server-start", "1.21.4", "fixture", "server")
+                .map_err(ToolExecError::Failed)
+        }).await;
+        assert!(control.is_idle(), "the expired start claimed the active slot");
+        assert!(control.list().is_empty(), "the expired start published a job");
+        assert!(matches!(result, Err(ToolExecError::PermissionDenied(ref reason))
+            if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+    });
+}
+
+#[test]
 fn a_ready_operation_lock_cannot_admit_an_expired_launch() {
     block_on(async {
         let (_root, mut ctx) = fixture("openai", 9, "fullAccess");

@@ -376,7 +376,7 @@ pub(crate) type AdmissionCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 tokio::task_local! {
     // Only the future reserving this task may attach its admission check.
-    pub(crate) static RESERVATION_OWNER: (AdmissionCheck, Box<dyn Fn(&DownloadControl, &str) + Send + Sync>);
+    pub(crate) static RESERVATION_OWNER: (AdmissionCheck, Option<Instant>, Box<dyn Fn(&DownloadControl, &str) + Send + Sync>);
 }
 
 struct PendingTask {
@@ -866,15 +866,25 @@ impl DownloadControl {
         // Managed servers start under the operation lock immediately. They
         // still need the same session owner as a queued game launch.
         let track_owner = job.reservation.is_some() || job.kind == "server-start";
+        let mut refusal = "已有下载或启动准备任务运行";
         self.mutate(true, |state| {
+            // Immediate starts bypass wait_for_turn and activate. Check under
+            // the scheduler lock before publishing a running task.
+            if track_owner && job.start_now {
+                let deadline = RESERVATION_OWNER.try_with(|(_, deadline, _)| *deadline).ok().flatten();
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    refusal = CANCELLED;
+                    return None;
+                }
+            }
             insert_job(state, &id, job, folder.as_deref())?;
             if track_owner {
-                state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _)| check.clone()).ok();
+                state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _, _)| check.clone()).ok();
             }
             Some(())
-        }).ok_or("已有下载或启动准备任务运行")?;
+        }).ok_or(refusal)?;
         if track_owner {
-            let _ = RESERVATION_OWNER.try_with(|(_, notify)| notify(self, &id));
+            let _ = RESERVATION_OWNER.try_with(|(_, _, notify)| notify(self, &id));
         }
         Ok(id)
     }

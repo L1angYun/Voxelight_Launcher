@@ -2110,7 +2110,7 @@ mod tests {
                 let permission = allowed.clone();
                 let check: AdmissionCheck = Arc::new(move || permission.load(Ordering::Acquire));
                 let track = move |control: &DownloadControl, id: &str| owner.track(control, id, None);
-                RESERVATION_OWNER.scope((check, Box::new(track)), async {
+                RESERVATION_OWNER.scope((check, None, Box::new(track)), async {
                     let task = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
                     assert!(control.checkpoint().await.is_ok());
                     if cancel {
@@ -2144,7 +2144,7 @@ mod tests {
             let permission = allowed.clone();
             let check: AdmissionCheck = Arc::new(move || permission.load(Ordering::Acquire));
             let track = move |control: &DownloadControl, id: &str| turn.track(control, id, None);
-            RESERVATION_OWNER.scope((check, Box::new(track)), async {
+            RESERVATION_OWNER.scope((check, None, Box::new(track)), async {
                 let task = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
                 let dir = fixture_directory();
                 let registry = Arc::new(ServerRegistry::default());

@@ -1023,21 +1023,27 @@ pub(super) async fn run_queued_write<T>(
     let reserved = task.clone();
     let session = ctx.mcp_session.clone();
     let turn = ctx.turn.clone();
+    let deadline = turn.as_ref().and_then(|turn| turn.deadline());
     let notify = move |control: &DownloadControl, id: &str| {
         let _ = reserved.set(id.to_owned());
         if let Some(session) = &session {
             session.track_queued(control, id);
         }
         if let Some(turn) = &turn {
-            turn.reservations.track(control, id, turn.deadline());
+            turn.reservations.track(control, id, deadline);
         }
     };
-    let owner = (queued_admission(ctx, name, admitted), Box::new(notify) as _);
+    let owner = (queued_admission(ctx, name, admitted), deadline, Box::new(notify) as _);
     let result = crate::downloads::RESERVATION_OWNER.scope(owner, action).await;
-    if result.is_err() && task.get().is_some_and(|id| {
-        ctx.state.control.list().iter().any(|job| &job.id == id && job.status == "cancelled")
-    }) {
-        recheck_write(ctx, name, admitted)?;
+    if let Err(error) = &result {
+        let cancelled = match task.get() {
+            Some(id) => ctx.state.control.list().iter().any(|job| &job.id == id && job.status == "cancelled"),
+            // An expired immediate start is refused before it has a task ID.
+            None => error.message() == crate::downloads::CANCELLED,
+        };
+        if cancelled {
+            recheck_write(ctx, name, admitted)?;
+        }
     }
     result
 }
