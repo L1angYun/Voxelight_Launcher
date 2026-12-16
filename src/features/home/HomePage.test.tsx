@@ -668,14 +668,25 @@ describe("HomePage stage", () => {
     expect(onOpenInstance).toHaveBeenCalledWith("elsewhere", undefined);
   });
 
-  it("opens the crash report of the game that crashed, not of the selected instance", async () => {
-    mockLauncher.data.instances.push(instance("fixture-other", "其他世界"));
+  it("shows another instance's crash in the dock only once the dock shows that instance", async () => {
+    const other = instance("fixture-other", "其他世界");
+    mockLauncher.data.instances.push(other);
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-other", name: "其他世界" } };
     const onOpenInstance = vi.fn();
+    await render({ onOpenInstance });
+    // The card does not name the game, so the dock of another instance leaves it to the notification.
+    expect(container.querySelector(".vx-home__dock-notice")).toBeNull();
+    mockLauncher.selectedInstance = other;
     await render({ onOpenInstance });
     const button = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).find(item => item.textContent === text);
     await act(async () => button("打开崩溃报告")!.click());
     expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", "logs");
+  });
+
+  it("shows no crash card for a crash that names no instance", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, name: "合成测试世界" } };
+    await render();
+    expect(container.querySelector(".vx-home__dock-notice")).toBeNull();
   });
 
   it("announces an automatic restart in the Home status line without a crash notice", async () => {
@@ -698,9 +709,9 @@ describe("HomePage stage", () => {
     expect(mockLauncher.launch).toHaveBeenCalledTimes(1);
   });
 
-  it("offers no new start from the notice when another instance crashed", async () => {
-    mockLauncher.data.instances.push(instance("fixture-other", "其他世界"));
-    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: -1073741819, instanceId: "fixture-other", hint: "graphicsLibraryRace" } };
+  it("offers no new start from the notice while a game runs", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: -1073741819, instanceId: "fixture-world", hint: "graphicsLibraryRace" } };
+    mockLauncher.running = [{ gameId: "other", pid: 9, versionId: "1.21.1", instanceId: "fixture-other", gameDirectory: "C:\\SyntheticFixture\\other" }];
     await render();
     const labels = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).map(item => item.textContent);
     expect(container.querySelector(".vx-home__dock-notice")?.textContent).toContain("游戏在加载图形库时停止了");
@@ -728,11 +739,28 @@ describe("HomePage stage", () => {
     await render({ onOpenInstance });
     const notice = container.querySelector<HTMLElement>(".vx-home__dock-notice")!;
     expect(notice.closest("[data-home-dock]")).toBe(dock());
-    expect(notice.textContent).toContain("游戏异常退出（代码 1）");
+    expect(notice.textContent).toContain("游戏异常退出（退出码 1）");
     expect(notice.textContent).toContain("java.lang.Exception: fixture");
     const open = Array.from(notice.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "打开崩溃报告")!;
     await act(async () => open.click());
     expect(onOpenInstance).toHaveBeenCalledWith("fixture-world", "logs");
+  });
+
+  it("lets the player close the crash card, which ends its notice and leaves through the collapse", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
+    await render();
+    const card = container.querySelector<HTMLElement>(".vx-home__dock-notice")!;
+    // The collapse plays the card's exit, so the dock below glides instead of jumping.
+    expect(card.closest(".vx-collapse")?.closest("[data-home-dock]")).toBe(dock());
+    const close = card.querySelector<HTMLButtonElement>("button[aria-label='关闭崩溃提示']")!;
+    await act(async () => close.focus());
+    await act(async () => close.click());
+    expect(mockLauncher.dismissNotice).toHaveBeenCalledTimes(1);
+    mockLauncher.notice = null;
+    await render();
+    expect(container.querySelector(".vx-home__dock-notice")).toBeNull();
+    // Focus does not fall to the page when its control leaves.
+    expect(document.activeElement).toBe(container.querySelector("[data-launch-primary]"));
   });
 
   it("leaves the launcher's own exit line out of the crash Notice", async () => {

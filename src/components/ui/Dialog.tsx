@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { IconButton } from "./Button";
 import { Notice } from "./Notice";
+import { Collapse } from "./Collapse";
+import { SizeGlide } from "./SizeGlide";
 import { setDialogPresence } from "../../app/modalPresence";
 import { useOverlayGlass } from "../../visual/glass/glassContext";
 import { sheet } from "../../visual/glass/levels";
@@ -42,6 +44,9 @@ export interface DialogProps {
   headerActions?: ReactNode;
   /** A mark before the title, such as a feature's own symbol. */
   titleIcon?: ReactNode;
+  /** The dialog follows its content's height. Off for a dialog of a fixed size whose
+      body lays out its own columns (the assistant, the palette, the create dialog). */
+  glide?: boolean;
 }
 
 export function Dialog({
@@ -56,6 +61,7 @@ export function Dialog({
   className,
   headerActions,
   titleIcon,
+  glide = true,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
@@ -228,8 +234,12 @@ export function Dialog({
         {headerActions ? <div className="vx-dialog__header-actions">{headerActions}</div> : null}
         <IconButton label={closeLabel ?? t("common:a11y.closeDialog")} icon={<X size={18} />} data-dialog-close="true" onClick={() => onOpenChange(false)} />
       </div>
-      {children != null ? <div className="vx-dialog__body">{children}</div> : null}
-      {error ? <Notice tone="danger" className="vx-dialog__error">{error}</Notice> : null}
+      {children == null ? null : glide
+        // The body glides to its content's height, so an error, a step or a new list
+        // grows the dialog instead of snapping its edges.
+        ? <SizeGlide className="vx-dialog__body" contentClassName="vx-dialog__flow">{children}</SizeGlide>
+        : <div className="vx-dialog__body">{children}</div>}
+      <Collapse open={Boolean(error)}>{error ? <Notice tone="danger" className="vx-dialog__error">{error}</Notice> : null}</Collapse>
       {footer ? <div className="vx-dialog__footer">{footer}</div> : null}
     </dialog>
     </SelectionProjectionContext.Provider>

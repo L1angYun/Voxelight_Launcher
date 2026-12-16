@@ -19,6 +19,24 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
+.vx-notice:has(> .vx-notice__dismiss) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.vx-notice:has(> .vx-notice__actions):has(> .vx-notice__dismiss) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+/* The close control sits in the corner on the title line, as a notification's
+   does; it reaches into the padding so the title keeps its width. */
+.vx-notice__dismiss {
+  grid-row: 1;
+  grid-column: -2;
+  align-self: start;
+  margin-block: calc((var(--lh-body) - var(--control-sm)) / 2);
+  margin-inline-end: calc(var(--space-3) * -1);
+}
+
 .vx-notice--info {
   --notice-bg: var(--info-soft);
   --notice-border: var(--info-border);

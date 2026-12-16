@@ -226,9 +226,9 @@
     "game.stopped": "Juego detenido.",
     "game.stopRequested": "Detención solicitada. El proceso aún se está cerrando.",
     "game.notRunning": "Ningún juego en ejecución coincide con la selección actual.",
-    "game.exited": "El juego se cerró (código {{code}}).",
+    "game.exited": "El juego se cerró (código de salida {{code}}).",
     "game.exitedNamed": "Se ha cerrado «{{name}}»",
-    "game.crashed": "{{name}} se cerró inesperadamente (código {{code}})",
+    "game.crashed": "{{name}} se cerró inesperadamente (código de salida {{code}})",
     "preparation.cancelRequested": "Se solicitó cancelar la preparación.",
     "preparation.inProgress": "«{{name}}» aún se está preparando. Espera a que termine la preparación o cancélala.",
     "refresh.failed": "El cambio se realizó, pero el iniciador no pudo volver a leer sus datos. Lo que ves puede estar desactualizado.",
@@ -513,6 +513,7 @@
       "list_accounts": "Listar cuentas",
       "get_launcher_config": "Leer ajustes del launcher",
       "get_memory_overview": "Ver resumen de memoria",
+      "delegate_task": "Delegar en un subagente",
       "detect_java_runtimes": "Detectar Java",
       "list_remote_versions": "Listar versiones remotas",
       "list_loader_versions": "Listar versiones de cargadores",
@@ -686,6 +687,26 @@
       "gone": "El razonamiento ya no está disponible.",
       "summary": "Resumen del razonamiento"
     },
+    "child": {
+      "label": "Subagente",
+      "starting": "Iniciando el subagente",
+      "working": "El subagente está trabajando",
+      "checking": "Subagente: {{tool}}",
+      "states": {
+        "queued": "En espera",
+        "running": "En curso",
+        "completed": "Hecho",
+        "partial": "Respuesta parcial",
+        "denied": "No permitido",
+        "cancelled": "Detenido",
+        "failed": "Error"
+      },
+      "details": "Detalles",
+      "found": "Encontrado",
+      "notFound": "No encontrado",
+      "calls": "Pasos del subagente"
+    },
+    "condensed": "Pasos anteriores resumidos",
     "profileNoModel": "Sin modelo",
     "useAutoHere": "Usar Automático en este chat",
     "autoHere": "En esta conversación el razonamiento está en Automático."

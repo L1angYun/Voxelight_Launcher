@@ -11,9 +11,13 @@ vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearance
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Element.prototype.animate = vi.fn(() => ({ cancel() {} }) as unknown as Animation);
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  act(() => root.unmount()); container.remove(); vi.unstubAllGlobals();
+  delete (Element.prototype as { animate?: unknown }).animate;
+});
 
 const render = (open: boolean) => act(async () => root.render(
   <MotionConfig skipAnimations={false} reducedMotion="never"><Collapse open={open}><button>Filter</button></Collapse></MotionConfig>,
@@ -42,4 +46,23 @@ it("opens again when the choice goes back half-way", async () => {
   await render(true);
   expect(content()).toBe(button);
   expect(content()!.closest("[inert]")).toBeNull();
+});
+
+it("takes no room while closed in a column with a gap, the gap included", async () => {
+  await act(async () => root.render(
+    <div style={{ display: "flex", flexDirection: "column", rowGap: "16px" }}>
+      <p>Above</p>
+      <Collapse open={false}><button>Retry</button></Collapse>
+    </div>,
+  ));
+  const outer = container.querySelector<HTMLElement>(".vx-collapse")!;
+  expect(outer.style.marginBlockStart).toBe("-16px");
+  await act(async () => root.render(
+    <div style={{ display: "flex", flexDirection: "column", rowGap: "16px" }}>
+      <p>Above</p>
+      <Collapse open><button>Retry</button></Collapse>
+    </div>,
+  ));
+  // Open, the content brings the gap back inside what the glide measures.
+  expect(content()!.closest<HTMLElement>(".vx-collapse__body")!.style.paddingBlockStart).toBe("16px");
 });

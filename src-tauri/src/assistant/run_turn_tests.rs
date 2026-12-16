@@ -102,7 +102,7 @@ impl MockProvider {
     }
 
     /// Answers with `responses` in order, then with whatever `fallback` builds for a request.
-    fn start_with(responses: Vec<Value>, fallback: impl Fn(&Value) -> Value + Send + 'static) -> Self {
+    pub(in crate::assistant) fn start_with(responses: Vec<Value>, fallback: impl Fn(&Value) -> Value + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -117,7 +117,8 @@ impl MockProvider {
                 let request = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let reply = queue.pop_front().unwrap_or_else(|| fallback(&request));
                 recorded.lock().unwrap().push(request);
-                write_json(&mut stream, 200, &reply);
+                let status = reply["_mock_status"].as_u64().unwrap_or(200) as u16;
+                write_json(&mut stream, status, &reply);
             }
         });
         Self { port, requests }
@@ -1378,7 +1379,8 @@ fn an_unsolicited_call_cannot_be_accepted_with_tools_unavailable() {
     block_on(async {
         let client = build_http_client(&ctx.state.data_dir, &ctx.state.snapshot().unwrap().config).unwrap();
         let result = send_provider_request(
-            &client, &snapshot, &url, None, &[json!({"role":"user","content":"Look"})],
+            &client, &snapshot, &url, None,
+            &chat_payload(&snapshot.profile, &[json!({"role":"user","content":"Look"})], &[], None, &json!({}), false),
             &[], None, &json!({}), true, false,
         ).await;
         assert_eq!(result.err().as_deref(), Some("assistant.invalidReplay"));
@@ -1966,4 +1968,17 @@ fn a_later_round_limit_keeps_completed_write_traces() {
     assert_eq!(response.traces[0].status, "executed");
     assert!(response.continuation.is_none());
     assert_eq!(mock.requests().len(), 2);
+}
+
+#[test]
+fn huge_escaped_results_have_a_utf8_excerpt_original_size_and_valid_envelope() {
+    let value = json!({"id":"inst-1","log":"🔥\\\"\n".repeat(50_000)});
+    let budget = output_budget(16);
+    let result = bounded_output(value.clone(), budget);
+    let kept: Value = serde_json::from_str(&result).unwrap();
+    assert!(embedded_bytes(&result) <= budget);
+    assert_eq!(kept["originalBytes"], value.to_string().len());
+    assert_eq!(kept["id"], "inst-1");
+    assert!(kept["truncationNote"].is_string());
+    assert!(kept["log"].as_str().unwrap().starts_with("🔥\\\"\n"));
 }

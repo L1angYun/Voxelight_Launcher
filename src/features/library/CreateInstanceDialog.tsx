@@ -802,6 +802,7 @@ export function CreateInstanceDialog({
     <Dialog
       open={isOpen}
       onOpenChange={onOpenChange}
+      glide={false}
       title={title}
       error={error || undefined}
       description={description}

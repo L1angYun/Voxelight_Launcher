@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, FolderInput, FolderOpen, Plus, RotateCcw, Upload, UserRound } from "lucide-react";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { command } from "../../lib/launcher";
-import { gameFolderHolding, sameGameFolderPath } from "../../lib/gameFolders";
+import { gameFolderHolding, homeInstance, sameGameFolderPath } from "../../lib/gameFolders";
 import { useDefaultSkin } from "../../lib/defaultSkin";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { copyText } from "../../lib/clipboard";
@@ -17,6 +17,7 @@ import { CharacterCanvas, type CharacterAnimation } from "../../visual/character
 import { Button, IconButton } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Notice } from "../../components/ui/Notice";
+import { Collapse } from "../../components/ui/Collapse";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { InstanceIcon } from "../../components/InstanceIcon";
@@ -119,6 +120,7 @@ export function HomePage({
     reload,
     refresh,
     notice,
+    dismissNotice,
     logs,
   } = useLauncher();
   const { effects } = useAppearance();
@@ -286,7 +288,7 @@ export function HomePage({
 
   const activeFolder = config.gameFolders.find(folder => sameGameFolderPath(folder.path, config.gameDirectory));
   const disconnected = activeFolder?.available === false;
-  const currentInstance = disconnected ? undefined : selectedInstance ?? data.instances[0];
+  const currentInstance = homeInstance(config, data.instances, selectedInstance);
   const currentGameVersion = useInstanceGameVersion(currentInstance);
   const currentVersion = useMemo(
     () => data.installedVersions.find((version) => version.id === currentInstance?.versionId),
@@ -499,7 +501,10 @@ export function HomePage({
     return { id: game.instanceId, gameDirectory: game.gameDirectory };
   }, [currentInstance?.id, data.instances, preparing, running, runningGames]);
 
-  const crashNotice = notice?.code === "game.crashed" ? notice : null;
+  // The card does not name the game, so it shows only a crash of the instance in
+  // the dock; any other crash keeps its named notification.
+  const crashNotice = notice?.code === "game.crashed" && currentInstance
+    && notice.params?.instanceId === currentInstance.id ? notice : null;
   const exitedCode = !crashNotice && notice
     && (notice.code === "game.exited" || notice.code === "game.exitedNamed")
     && notice.params?.requestedStop !== true
@@ -510,7 +515,6 @@ export function HomePage({
   const firstError = [...logs].reverse()
     .find(entry => /error|fatal/i.test(entry.level) && !/^Minecraft PID \d+ /.test(entry.message))?.message;
   const noticeCode = String(notice?.params?.code ?? "");
-  // The game that crashed, which need not be the instance selected by now.
   const crashParam = (key: string) => {
     const value = crashNotice?.params?.[key];
     return typeof value === "string" && value ? value : undefined;
@@ -518,7 +522,7 @@ export function HomePage({
   const crashInstanceId = crashParam("instanceId");
   // The game stopped while its graphics library loaded: a timing fault, so a new start usually works.
   const graphicsRace = crashParam("hint") === "graphicsLibraryRace";
-  const canStartAgain = graphicsRace && crashInstanceId === currentInstance?.id && !anyRunning && !preparing;
+  const canStartAgain = graphicsRace && !anyRunning && !preparing;
 
   function openLogs() {
     if (currentInstance && onOpenInstance) onOpenInstance(currentInstance.id, "logs");
@@ -640,12 +644,21 @@ export function HomePage({
     </div>
   );
 
-  const noticeSlot = crashNotice ? (
-    <Notice
+  function closeCrash() {
+    dismissNotice();
+    // The control leaves with the card; the launch control takes the focus it held.
+    homeRef.current?.querySelector<HTMLElement>("[data-launch-primary]")?.focus({ preventScroll: true });
+  }
+
+  // The collapse plays the card's way in and out, so the dock never jumps.
+  const noticeSlot = <Collapse open={Boolean(crashNotice)}>{crashNotice ? (
+    <div className="vx-home__dock-notice-slot"><Notice
       tone="danger"
       live="alert"
       className="vx-home__dock-notice"
       title={t("home:crashed", { code: noticeCode })}
+      onDismiss={closeCrash}
+      dismissLabel={t("home:dismissCrash")}
       actions={(
         <>
           {canStartAgain ? (
@@ -664,8 +677,8 @@ export function HomePage({
       )}
     >
       <span className="vx-home__crash-line">{graphicsRace ? t("home:crashGraphicsRace") : firstError ?? t("home:crashBody")}</span>
-    </Notice>
-  ) : null;
+    </Notice></div>
+  ) : null}</Collapse>;
 
   return (
     <div

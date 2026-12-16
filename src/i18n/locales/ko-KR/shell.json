@@ -510,6 +510,7 @@
       "list_accounts": "계정 목록",
       "get_launcher_config": "런처 설정 읽기",
       "get_memory_overview": "메모리 개요 읽기",
+      "delegate_task": "하위 에이전트에 맡기기",
       "detect_java_runtimes": "Java 런타임 감지",
       "list_remote_versions": "원격 버전 목록",
       "list_loader_versions": "로더 버전 목록",
@@ -679,6 +680,26 @@
       "gone": "추론 내용을 더 이상 볼 수 없습니다.",
       "summary": "사고 요약"
     },
+    "child": {
+      "label": "하위 에이전트",
+      "starting": "하위 에이전트 시작 중",
+      "working": "하위 에이전트 작업 중",
+      "checking": "하위 에이전트: {{tool}}",
+      "states": {
+        "queued": "대기 중",
+        "running": "작업 중",
+        "completed": "완료",
+        "partial": "일부만 답변",
+        "denied": "허용되지 않음",
+        "cancelled": "중지됨",
+        "failed": "실패"
+      },
+      "details": "자세히",
+      "found": "확인한 내용",
+      "notFound": "확인하지 못한 내용",
+      "calls": "하위 에이전트 단계"
+    },
+    "condensed": "이전 단계를 압축했습니다",
     "profileNoModel": "모델 없음",
     "useAutoHere": "이 대화에서 자동 사용",
     "autoHere": "이 대화의 사고 강도는 자동입니다."

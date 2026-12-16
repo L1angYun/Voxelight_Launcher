@@ -1,0 +1,17 @@
+@layer primitives {
+/* A box whose content changes size. The outer box carries the glide; the content
+   inside always has its own size, which is what the glide measures. */
+.vx-size-glide { min-width: 0; }
+/* While it moves the box clips (inline, so a scroll box's own overflow rule cannot
+   win), and only across the side that moves: an open box must not cut a focus ring
+   or a popover. */
+/* A box that changes width wraps its content instead of filling the line. */
+.vx-size-glide[data-axis] { inline-size: fit-content; }
+.vx-size-glide[data-axis] > .vx-size-glide__content { inline-size: max-content; }
+/* Margins stay inside what is measured, so the glide ends exactly where the layout does. */
+.vx-size-glide__content { display: flow-root; position: relative; min-width: 0; }
+.vx-size-glide__layer { display: flow-root; min-width: 0; }
+/* Replaced content leaves on top of the new one, out of the flow, so only the new
+   content gives the box its size. */
+.vx-size-glide__layer[data-leaving] { position: absolute; inset: 0 0 auto; pointer-events: none; }
+}

@@ -6,6 +6,7 @@
 
 use super::{
     approval::{self, ApprovalDetail, ApprovalReason, TurnBinding},
+    compact::{self, Phase},
     is_loopback_url,
     tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier},
     validate_base_url, AssistantFailure, ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE,
@@ -25,9 +26,9 @@ const MAX_TOOL_ROUNDS: usize = 5;
 pub(super) const MAX_RESPONSE_CALLS: usize = 16;
 const MAX_TURN_CALLS: usize = 40;
 pub(super) const TURN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const MAX_HISTORY_MESSAGES: usize = 40;
+pub(super) const MAX_HISTORY_MESSAGES: usize = 40;
 pub(super) const MAX_MESSAGE_CHARS: usize = 16_000;
-const MAX_MESSAGE_BYTES: usize = MAX_MESSAGE_CHARS * 8;
+pub(super) const MAX_MESSAGE_BYTES: usize = MAX_MESSAGE_CHARS * 8;
 const MAX_TOOL_RESULT_BYTES: usize = 48 * 1024;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SYSTEM_PROMPT: &str = "You are Lumen, the built-in assistant inside Voxelight Launcher (a Minecraft: Java Edition launcher). \
@@ -69,6 +70,8 @@ pub struct ToolTraceItem {
     pub tier: String,
     pub status: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<super::delegation::ChildTrace>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -135,6 +138,10 @@ pub struct AssistantTurnRequest {
 #[cfg_attr(test, derive(Clone, Debug, Serialize))]
 #[cfg_attr(test, serde(rename_all = "camelCase"))]
 pub struct AssistantTurnResponse {
+    /// Only a final answer installed a replay prefix. A local failure can
+    /// carry the same truncation code and still have no reusable history.
+    #[cfg_attr(test, serde(skip))]
+    pub(super) history_committed: bool,
     pub reply: String,
     pub traces: Vec<ToolTraceItem>,
     pub pending_approvals: Vec<PendingToolCall>,
@@ -576,7 +583,7 @@ pub(super) fn append_tool_results(
     }
 }
 
-fn output_budget(call_count: usize) -> usize {
+pub(super) fn output_budget(call_count: usize) -> usize {
     let share = MAX_MESSAGE_BYTES / call_count.clamp(1, MAX_RESPONSE_CALLS);
     share.min(MAX_TOOL_RESULT_BYTES) - 1024 // Reserve the tool envelope and protocol fields.
 }
@@ -586,21 +593,38 @@ fn embedded_bytes(json: &str) -> usize {
     json.len() + json.bytes().filter(|byte| matches!(*byte, b'"' | b'\\')).count()
 }
 
-fn bounded_output(mut value: Value, budget: usize) -> String {
-    let mut buffer = vec![0; budget];
-    let mut writer = std::io::Cursor::new(buffer.as_mut_slice());
-    if serde_json::to_writer(&mut writer, &value).is_ok() {
-        let used = writer.position() as usize;
-        buffer.truncate(used);
-        if let Ok(text) = String::from_utf8(buffer) {
-            if embedded_bytes(&text) <= budget {
-                return text;
-            }
+pub(super) fn bounded_output(mut value: Value, budget: usize) -> String {
+    // Count the full encoded size without allocating an unbounded second copy.
+    struct Prefix {
+        data: Vec<u8>,
+        size: usize,
+        limit: usize,
+    }
+    impl std::io::Write for Prefix {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.size += bytes.len();
+            if self.size <= self.limit { self.data.extend_from_slice(bytes); }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut prefix = Prefix { data: Vec::new(), size: 0, limit: budget };
+    if serde_json::to_writer(&mut prefix, &value).is_ok() && prefix.size <= budget {
+        if let Ok(text) = String::from_utf8(prefix.data) {
+            if embedded_bytes(&text) <= budget { return text; }
         }
     }
+    let original_bytes = prefix.size;
 
     if value.is_array() {
         value = Value::Object([("items".to_owned(), value)].into_iter().collect());
+    }
+    let mut excerpt = json!({
+        "originalBytes": original_bytes,
+        "truncationNote": "Result truncated. Only the first fields or lines are shown."
+    });
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert("originalBytes".into(), json!(original_bytes));
     }
     let mut lists = Vec::new();
     let mut omitted = 0;
@@ -634,19 +658,44 @@ fn bounded_output(mut value: Value, budget: usize) -> String {
         if embedded_bytes(&text) <= budget {
             return text;
         }
-        return json!({ "truncationNote": format!("{omitted} items omitted.") }).to_string();
     }
-    json!({ "truncationNote": "Result omitted because it was too large." }).to_string()
+    // Prefer identifiers and counts to free text. Truncate only a string
+    // field, on scalar boundaries, then re-encode the complete JSON object.
+    let fields = ["id", "instanceId", "versionId", "count", "total", "success", "status", "error",
+        "message", "log", "text", "content", "output"];
+    for name in fields {
+        let Some(field) = value.get(name) else {continue};
+        let left = budget.saturating_sub(embedded_bytes(&excerpt.to_string()) + name.len() + 12);
+        if let Some(text) = field.as_str() {
+            let mut remaining = left;
+            let head: String = text.chars().take_while(|ch| {
+                let upper = match ch {
+                    '"' | '\\' => 4,
+                    c if c.is_control() => 7,
+                    c => c.len_utf8(),
+                };
+                if upper > remaining { return false; }
+                remaining -= upper;
+                true
+            }).collect();
+            if !head.is_empty() && (head.len()==text.len() || !name.to_ascii_lowercase().ends_with("id")) {
+                excerpt[name]=json!(head);
+            }
+        } else if (field.is_number() || field.is_boolean()) && left>=field.to_string().len() {
+            excerpt[name]=field.clone();
+        }
+    }
+    let text=excerpt.to_string();
+    if embedded_bytes(&text)<=budget {text} else {
+        json!({"originalBytes":original_bytes,"truncationNote":"Result omitted."}).to_string()
+    }
 }
 
 fn summarize_output(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() > 160 {
-        let head: String = chars[..160].iter().collect();
-        format!("{head}…")
-    } else {
-        text.to_owned()
-    }
+    let mut chars = text.chars();
+    let mut head: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() { head.push('…'); }
+    head
 }
 
 /// `bearer_auth` marks its header sensitive; this does the same for `x-api-key`.
@@ -682,6 +731,17 @@ pub(super) fn chat_request(
     patch: &Value,
     answer_only: bool,
 ) -> reqwest::RequestBuilder {
+    client.post(url.clone()).json(&chat_payload(profile, provider_messages, specs, upstream, patch, answer_only))
+}
+
+pub(super) fn chat_payload(
+    profile: &super::profiles::ModelProfile,
+    provider_messages: &[Value],
+    specs: &[ToolSpec],
+    upstream: Option<&str>,
+    patch: &Value,
+    answer_only: bool,
+) -> Value {
     let provider=profile.route.style();
     let model=profile.model.trim();
     // Keep the signed Messages prefix stable when recovering only an answer.
@@ -702,7 +762,7 @@ pub(super) fn chat_request(
     if let Some(upstream)=upstream {
         payload["provider"]=json!({"only":[upstream],"allow_fallbacks":false});
     }
-    client.post(url.clone()).json(&payload)
+    payload
 }
 
 fn transport_failure(error: reqwest::Error, api_key: Option<&str>) -> AssistantFailure {
@@ -755,20 +815,51 @@ pub(super) fn authenticate(
     Ok(request)
 }
 
+const CONTEXT_OVERFLOW: &str = "context_length_exceeded";
+
+fn explicit_overflow(body: &Value) -> bool {
+    let error = body.get("error").unwrap_or(body);
+    if ["code", "type"].iter().any(|k| matches!(error[*k].as_str(),
+        Some(CONTEXT_OVERFLOW | "context_window_exceeded" | "prompt_too_long"))) {
+        return true;
+    }
+    let message = error["message"].as_str().or_else(|| error.as_str()).unwrap_or_default().to_ascii_lowercase();
+    message.starts_with("prompt is too long") || message.starts_with("context length exceeded")
+        || (message.contains("maximum context length")
+            && (message.contains("requested") || message.contains("exceed")))
+}
+
 pub(super) async fn send_json(
     request: reqwest::RequestBuilder,
     provider: &str,
     api_key: Option<&str>,
     initial: Option<(&super::profiles::Snapshot,&Value)>,
 ) -> Result<(u16, Value), AssistantFailure> {
+    send_json_inner(request, provider, api_key, initial, false).await
+}
+
+async fn send_json_inner(
+    request: reqwest::RequestBuilder,
+    provider: &str,
+    api_key: Option<&str>,
+    initial: Option<(&super::profiles::Snapshot, &Value)>,
+    chat: bool,
+) -> Result<(u16, Value), AssistantFailure> {
     let request=authenticate(request,provider,api_key)?;
     let response = request.send().await.map_err(|error| transport_failure(error, api_key))?;
     let status = response.status();
     let bytes = read_provider_body(response, api_key).await?;
     if !status.is_success() {
+        let error_body = || serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| json!({"message": String::from_utf8_lossy(&bytes)}));
+        if chat && matches!(status.as_u16(), 400 | 413 | 422) && explicit_overflow(&error_body()) {
+            return Err(AssistantFailure {
+                kind: CONTEXT_OVERFLOW.into(), status: Some(status.as_u16()), message: String::new(),
+            });
+        }
         if let Some((snapshot, patch)) = initial {
             if snapshot.profile.thinking != super::profiles::Effort::Auto && matches!(status.as_u16(),400|422) {
-                let body = serde_json::from_slice(&bytes).unwrap_or_else(|_|json!({"message":String::from_utf8_lossy(&bytes)}));
+                let body = error_body();
                 if super::controls::option_rejected(status.as_u16(),&body,patch) {
                     super::controls::reject(snapshot);
                     return Err(AssistantFailure {kind:"unsupportedEffort".into(),status:Some(status.as_u16()),message:String::new()});
@@ -783,6 +874,11 @@ pub(super) async fn send_json(
     if !body["error"].is_null() || body["type"] == "error"
         || body["base_resp"]["status_code"].as_i64().is_some_and(|code|code!=0)
     {
+        if chat && explicit_overflow(&body) {
+            return Err(AssistantFailure {
+                kind: CONTEXT_OVERFLOW.into(), status: Some(status.as_u16()), message: String::new(),
+            });
+        }
         return Err(AssistantFailure::provider(Some(status.as_u16()), "provider error".into()));
     }
     Ok((status.as_u16(), body))
@@ -805,7 +901,7 @@ async fn send_provider_request(
     snapshot: &super::profiles::Snapshot,
     url: &reqwest::Url,
     api_key: Option<&str>,
-    provider_messages: &[Value],
+    payload: &Value,
     specs: &[ToolSpec],
     upstream: Option<&str>,
     patch:&Value,
@@ -814,10 +910,12 @@ async fn send_provider_request(
 ) -> Result<(ProviderTurn, super::replay::ReasoningRecord, Option<String>), String> {
     let profile=&snapshot.profile;
     let provider=profile.route.style();
-    let request = chat_request(client,profile,url,provider_messages,specs,upstream,patch,answer_only);
-    let (status, parsed) = send_json(request,provider,api_key,initial.then_some((snapshot,patch)))
+    let request = client.post(url.clone()).json(payload);
+    let (status, parsed) = send_json_inner(request,provider,api_key,initial.then_some((snapshot,patch)),true)
         .await.map_err(|failure| if failure.kind=="unsupportedEffort" {
             "assistant.unsupportedEffort".to_owned()
+        } else if failure.kind == CONTEXT_OVERFLOW {
+            CONTEXT_OVERFLOW.to_owned()
         } else {failure.chat_error()})?;
     if (provider=="anthropic" && parsed["content"].is_null())
         || (provider=="openai" && parsed["choices"][0]["message"].is_null()) {
@@ -910,7 +1008,7 @@ fn within_continuation_limits(
         && messages_valid
 }
 
-fn live_permission(ctx: &ToolContext) -> PermissionTier {
+pub(super) fn live_permission(ctx: &ToolContext) -> PermissionTier {
     ctx.state
         .snapshot()
         .map(|data| PermissionTier::parse(&data.config.assistant_permission))
@@ -935,6 +1033,7 @@ fn refuse_call(
     reason: &str,
 ) {
     traces.push(ToolTraceItem {
+        child: None,
         id: id.clone(),
         name: name.clone(),
         arguments,
@@ -968,6 +1067,7 @@ async fn execute_call(
         Ok(value) => {
             let output_json = bounded_output(value, budget);
             traces.push(ToolTraceItem {
+                child: None,
                 id: id.clone(),
                 name: name.clone(),
                 arguments,
@@ -990,12 +1090,13 @@ async fn execute_call(
             };
             let msg = error.message().to_owned();
             traces.push(ToolTraceItem {
+                child: None,
                 id: id.clone(),
                 name: name.clone(),
                 arguments,
                 tier: tier.as_str().into(),
                 status: status.into(),
-                summary: msg.clone(),
+                summary: summarize_output(&msg),
             });
             results.push(CompletedToolResult {
                 id,
@@ -1011,17 +1112,16 @@ async fn execute_call(
 // A completed write must reach the renderer even if the next provider
 // message cannot fit. Never offer a retry of the request that performed it.
 fn session_limit(
+    session: &super::session::Conversation,
     model: String,
     provider: &str,
     traces: Vec<ToolTraceItem>,
     consumed_approval_ids: Vec<String>,
 ) -> Result<AssistantTurnResponse, String> {
     let code = "assistant.sessionLimit";
-    if traces.is_empty() {
-        return Err(code.into());
-    }
     Ok(AssistantTurnResponse {
-        reply: String::new(),
+        history_committed: false,
+        reply: session.ledger.local_answer("Context limit reached."),
         traces,
         pending_approvals: Vec::new(),
         continuation: None,
@@ -1077,7 +1177,8 @@ pub(super) async fn run_in_session(
     };
     let mut traces = Vec::new();
     let mut provider_messages;
-    let closed_len;
+    let mut closed_len;
+    let mut recorded = 0;
     let mut round;
     let mut wake = request.wake;
     let mut unapproved_writes = 0usize;
@@ -1199,6 +1300,8 @@ pub(super) async fn run_in_session(
                 }
             }
         }
+        session.ledger.record(&traces, &results);
+        recorded = traces.len();
         if !results.is_empty() {
             append_tool_results(provider, &mut provider_messages, &mut results);
             round += 1;
@@ -1208,26 +1311,43 @@ pub(super) async fn run_in_session(
         provider_messages = session.history.clone();
         super::replay::close_turn(&snapshot.profile, &mut provider_messages);
         provider_messages.extend(validate_chat_history(&request.messages)?);
-        if provider_messages.len() > MAX_HISTORY_MESSAGES * 3 || !session.fits(&provider_messages, 0) {
-            return Err("assistant.sessionLimit".into());
-        }
         round = 0;
     }
 
-    let specs = if !super::controls::supports_tools(&snapshot.profile) {Vec::new()} else {tools::catalog_for_assistant(if wake {
-        PermissionTier::ReadOnly
-    } else {
-        permission
-    })};
-
+    let supports_tools = super::controls::supports_tools(&snapshot.profile);
+    let interactive = !wake && !session.session_id.is_empty() && ctx.mcp_session.is_none();
+    let mut recovery = None;
     loop {
         snapshot.check(&ctx.state)?;
+        session.permission = session.permission.min(live_permission(ctx));
+        let mut specs = if supports_tools {
+            tools::catalog_for_assistant(if wake { PermissionTier::ReadOnly } else { session.permission })
+        } else {
+            Vec::new()
+        };
+        // The built-in catalog is shared with MCP. Only the interactive
+        // root adds this entry, and dispatch requires this exact offer.
+        if interactive && supports_tools && !summary_only && recovery.is_none()
+            && round < MAX_TOOL_ROUNDS && calls_used < MAX_TURN_CALLS
+            && super::child_budget::enabled(&snapshot.profile)
+        {
+            specs.push(super::delegation::spec());
+        }
+        let template = chat_payload(&snapshot.profile, &[], &specs, session.upstream.as_deref(), &patch, summary_only);
+        let phase = match recovery.take() {
+            Some(previous_bytes) => Phase::Recover { previous_bytes },
+            None => Phase::Send,
+        };
+        if !compact::fit(session, &mut provider_messages, &mut closed_len, &template, phase) {
+            return session_limit(session, model, provider, traces, consumed_approval_ids);
+        }
+        let payload = session.ledger.payload(&template, &provider_messages, closed_len);
         let request = send_provider_request(
             &client,
             &snapshot,
             &url,
             api_key.as_deref(),
-            &provider_messages,
+            &payload,
             &specs,
             session.upstream.as_deref(),
             &patch,
@@ -1239,6 +1359,11 @@ pub(super) async fn run_in_session(
         snapshot.check(&ctx.state)?;
         session.calls = calls_used;
         let turn = match response {
+            Err(error) if error == CONTEXT_OVERFLOW => {
+                recovery = Some(payload.to_string().len());
+                summary_only |= ran_tool || answered_approvals || calls_used != 0;
+                continue;
+            }
             Ok((turn, _, _)) if round >= MAX_TOOL_ROUNDS && !turn.tool_calls.is_empty() => {
                 // Keep the last fully resolved exchange. Ask once for an
                 // answer without opening another tool group.
@@ -1253,13 +1378,16 @@ pub(super) async fn run_in_session(
             Err(error) if ran_tool || answered_approvals => {
                 let mut error = crate::errors::expected(error);
                 error.detail = None;
+                let can_retry = Instant::now() < deadline
+                    && within_continuation_limits(round, &provider_messages, closed_len, &[], 0, true);
                 return Ok(AssistantTurnResponse {
-                    reply: String::new(),
+                    history_committed: false,
+                    reply: if can_retry { String::new() } else {
+                        session.ledger.local_answer("No final answer was available.")
+                    },
                     traces,
                     pending_approvals: Vec::new(),
-                    continuation: (Instant::now() < deadline
-                        && within_continuation_limits(round, &provider_messages, closed_len, &[], 0, true))
-                        .then_some(PendingContinuation {
+                    continuation: can_retry.then_some(PendingContinuation {
                             provider: provider.to_owned(),
                             provider_messages,
                             closed_len,
@@ -1280,12 +1408,14 @@ pub(super) async fn run_in_session(
 
         if turn.tool_calls.is_empty() {
             provider_messages.push(turn.assistant_message);
-            if provider_messages.len() > MAX_HISTORY_MESSAGES * 3 || !session.fits(&provider_messages, 0) {
+            if !compact::fit(session, &mut provider_messages, &mut closed_len, &template, Phase::Finish) {
                 session.steps.pop();
-                return session_limit(model, provider, traces, consumed_approval_ids);
+                return session_limit(session, model, provider, traces, consumed_approval_ids);
             }
+            session.ledger.close(&provider_messages[closed_len..]);
             session.history = provider_messages;
             return Ok(AssistantTurnResponse {
+                history_committed: true,
                 reply: turn.text,
                 traces,
                 pending_approvals: Vec::new(),
@@ -1299,12 +1429,9 @@ pub(super) async fn run_in_session(
 
         provider_messages.push(turn.assistant_message);
         // Reserve room for every matching result before admitting any effect.
-        let results = if provider == "anthropic" { 1 } else { turn.tool_calls.len() };
-        if provider_messages.len() + results > MAX_HISTORY_MESSAGES * 3
-            || !session.fits(&provider_messages, MAX_MESSAGE_BYTES * 2)
-        {
+        if !compact::fit(session, &mut provider_messages, &mut closed_len, &template, Phase::Admit(turn.tool_calls.len())) {
             session.steps.pop();
-            return session_limit(model, provider, traces, consumed_approval_ids);
+            return session_limit(session, model, provider, traces, consumed_approval_ids);
         }
         let mut completed_results = Vec::new();
         let mut pending_calls = Vec::new();
@@ -1314,12 +1441,6 @@ pub(super) async fn run_in_session(
         for (index, call) in turn.tool_calls.into_iter().enumerate() {
             let spec = catalog.iter().find(|item| item.name == call.name);
             let tier = spec.map(|item| item.tier).unwrap_or_else(||tool_tier(&call.name));
-            if spec.is_none() && tier == ToolTier::Controlled {
-                refuse_call(&mut traces, &mut completed_results, call.id, call.name, call.arguments, tier,
-                    "blocked", if wake {WAKE_BLOCKED} else {READ_ONLY_BLOCKED});
-                calls_used += 1;
-                continue;
-            }
             let limit = if index >= MAX_RESPONSE_CALLS {
                 Some(RESPONSE_CALL_LIMIT)
             } else if calls_used >= MAX_TURN_CALLS {
@@ -1329,6 +1450,24 @@ pub(super) async fn run_in_session(
             } else {
                 None
             };
+            if call.name == "delegate_task" {
+                let (trace, result) = if limit.is_none() && spec.is_some() {
+                    session.calls = calls_used + 1;
+                    let remaining = MAX_TURN_CALLS - session.calls;
+                    let outcome = super::delegation::run(ctx, session, &call, remaining).await;
+                    if session.signal.stopped() { return Err("assistant.invalidSession".into()); }
+                    snapshot.check(&ctx.state)?;
+                    calls_used = session.calls;
+                    ran_tool = true;
+                    outcome
+                } else {
+                    calls_used += usize::from(limit.is_none());
+                    super::delegation::denied(&call)
+                };
+                traces.push(trace);
+                completed_results.push(result);
+                continue;
+            }
             if let Some(reason) = limit {
                 refuse_call(
                     &mut traces,
@@ -1345,20 +1484,30 @@ pub(super) async fn run_in_session(
 
             calls_used += 1;
 
+            if spec.is_none() {
+                let reason = if tier != ToolTier::Controlled {
+                    "Tool not offered for this request."
+                } else if wake { WAKE_BLOCKED } else { READ_ONLY_BLOCKED };
+                refuse_call(&mut traces, &mut completed_results, call.id, call.name, call.arguments,
+                    tier, "blocked", reason);
+                continue;
+            }
+
             let args_error = call.args_error.or_else(|| spec.and_then(|item| item.argument_error(&call.arguments)));
             if let Some(parse_err) = args_error {
                 traces.push(ToolTraceItem {
+                    child: None,
                     id: call.id.clone(),
                     name: call.name.clone(),
                     arguments: call.arguments.clone(),
                     tier: tier.as_str().into(),
                     status: "error".into(),
-                    summary: parse_err.clone(),
+                    summary: summarize_output(&parse_err),
                 });
                 completed_results.push(CompletedToolResult {
                     id: call.id,
                     name: call.name,
-                    output_json: json!({ "error": parse_err }).to_string(),
+                    output_json: bounded_output(json!({ "error": parse_err }), budget),
                     is_error: true,
                 });
                 continue;
@@ -1370,7 +1519,7 @@ pub(super) async fn run_in_session(
             session.permission = session.permission.min(live_permission(ctx));
             let live = session.permission;
             if tier == ToolTier::Controlled {
-                if wake {
+                if wake || live == PermissionTier::ReadOnly {
                     refuse_call(
                         &mut traces,
                         &mut completed_results,
@@ -1379,7 +1528,7 @@ pub(super) async fn run_in_session(
                         call.arguments,
                         tier,
                         "blocked",
-                        WAKE_BLOCKED,
+                        if wake { WAKE_BLOCKED } else { READ_ONLY_BLOCKED },
                     );
                     continue;
                 }
@@ -1442,6 +1591,7 @@ pub(super) async fn run_in_session(
             None
         };
         if let Some(described) = described {
+            session.ledger.record(&traces[recorded..], &completed_results);
             session.calls = calls_used - pending_calls.len();
             let binding = TurnBinding {
                 wake,
@@ -1458,6 +1608,7 @@ pub(super) async fn run_in_session(
                 registry.issue_with_retries(&call.id, &call.name, &call.arguments, binding, retries);
             }
             return Ok(AssistantTurnResponse {
+                history_committed: false,
                 reply: turn.text,
                 traces,
                 pending_approvals: pending_calls.clone(),
@@ -1492,6 +1643,8 @@ pub(super) async fn run_in_session(
                 if can_pause { TURN_EXPIRED } else { TURN_TOO_LARGE },
             );
         }
+        session.ledger.record(&traces[recorded..], &completed_results);
+        recorded = traces.len();
         append_tool_results(provider, &mut provider_messages, &mut completed_results);
         round += 1;
     }

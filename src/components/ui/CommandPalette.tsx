@@ -249,6 +249,7 @@ export function CommandPalette({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      glide={false}
       title={title}
       description={description}
       closeLabel={closeLabel}

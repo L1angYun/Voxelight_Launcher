@@ -56,32 +56,52 @@ import { AssistantDialog } from "../features/assistant/AssistantDialog";
 import { LumenProvider, useLumen } from "./controller/LumenProvider";
 import { InstanceIconCacheProvider } from "../components/InstanceIcon";
 import { localizedErrorParams } from "../lib/errorReasons";
-import { noticeVisible } from "./noticePolicy";
+import { homeInstance } from "../lib/gameFolders";
+import { noticePlacement } from "./noticePolicy";
+import type { LauncherNotice } from "./controller/types";
 import "./shell.css";
 
 const implementedPages = new Set<NavigationPage>(["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"]);
 
-function LauncherNoticeBridge({ introActive, page }: { introActive: boolean; page: NavigationPage }) {
+export function LauncherNoticeBridge({ introActive, page, homeInstanceId }: {
+  introActive: boolean; page: NavigationPage; homeInstanceId?: string;
+}) {
   const { notice, dismissNotice, refresh } = useLauncher();
   const { t, i18n } = useTranslation();
   const { notify, dismiss } = useToast();
+  const latest = useRef(notice);
+  latest.current = notice;
+  // The notice a page has shown in place. It stays for that page, and leaving
+  // the page does not bring its toast back.
+  const shownInPage = useRef<LauncherNotice | null>(null);
   useEffect(() => {
     if (!notice) { dismiss("launcher"); return; }
-    if (!noticeVisible(notice.code, notice.params, page)) {
+    const placement = noticePlacement(notice.code, notice.params, { page, homeInstanceId });
+    if (placement === "none") {
       dismissNotice();
+      return;
+    }
+    if (placement === "page" || shownInPage.current === notice) {
+      shownInPage.current = notice;
+      // A toast raised before the page showed it plays its own exit.
+      dismiss("launcher");
       return;
     }
     if (notice.kind !== "error" && introActive) return;
     const key = [`shell:notifications.${notice.code}`, `shell:errors.${notice.code}`, `settings:errors.${notice.code}`, `accounts:errors.${notice.code}`].find(key => i18n.exists(key));
+    // A toast that leaves ends its own notice, never a newer one or one a page shows.
+    const release = () => {
+      if (latest.current === notice && shownInPage.current !== notice) dismissNotice();
+    };
     notify({
       id: "launcher",
       message: key ? t(key, localizedErrorParams(notice.code, notice.params, t)) : t("common:errors.internalUnexpected"),
       kind: notice.kind,
-      onDismiss: dismissNotice,
-      onReplace: dismissNotice,
+      onDismiss: release,
+      onReplace: release,
       action: notice.code === "refresh.failed" ? { label: t("common:actions.retry"), onClick: () => void refresh() } : undefined,
     });
-  }, [notice, introActive, page, dismissNotice, refresh, t, i18n, notify, dismiss]);
+  }, [notice, introActive, page, homeInstanceId, dismissNotice, refresh, t, i18n, notify, dismiss]);
   return null;
 }
 
@@ -551,7 +571,8 @@ function AppShellContent() {
         page={page}
         onModpack={(path) => setDroppedPackPath(path)}
       />
-      {shellReady ? <LauncherNoticeBridge introActive={introStage !== "off"} page={page} /> : null}
+      {shellReady ? <LauncherNoticeBridge introActive={introStage !== "off"} page={page}
+        homeInstanceId={page === "home" ? homeInstance(config, data.instances ?? [], selectedInstance)?.id : undefined} /> : null}
       {shellReady ? <UpdateNoticeBridge /> : null}
       {shellReady ? <a className="vx-skip-link" href="#main-content" inert={scenicActive}>{t("shell:a11y.skipToContent")}</a> : null}
       <div className="vx-app-body" data-current-page={page} data-quiet-mode={quietMode === "none" ? undefined : quietMode} data-scenic={scenicActive ? "true" : undefined}>

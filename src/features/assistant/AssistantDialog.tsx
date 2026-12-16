@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
-  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, openAssistantSession,
+  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listenAssistantChildren, openAssistantSession,
   resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile,
 } from "../../lib/assistantCommands";
 import { composing } from "../../lib/composition";
@@ -15,12 +15,13 @@ import { LumenMark, LumenStar } from "../../components/ui/LumenStar";
 import { Notice } from "../../components/ui/Notice";
 import { Select } from "../../components/ui/Select";
 import { StatusMark } from "../../components/ui/StatusMark";
-import { StepTrajectory, type StepTrajectoryStatus } from "../../components/ui/StepTrajectory";
+import { StepTrajectory } from "../../components/ui/StepTrajectory";
 import { useLumen, type LumenWakeRequest } from "../../app/controller/LumenProvider";
 import { localizedErrorParams } from "../../lib/errorReasons";
 import { ICON } from "../../design/icons";
 import type {
   ApprovalDetailField,
+  AssistantChildProgress,
   AssistantStatus,
   ReasoningView,
   AssistantAnswerRetry,
@@ -32,6 +33,8 @@ import type {
   ToolTraceItem,
 } from "../../lib/assistantTypes";
 import { serviceWords } from "./serviceWords";
+import { ChildReport } from "./ChildReport";
+import { mapTraceStatus, visibleSummary } from "./traceSteps";
 import { CUSTOM_PRESET, presetFor } from "../settings/assistantPresets";
 import "./assistant.css";
 
@@ -51,7 +54,9 @@ type TranscriptItem =
   | TranscriptEntry
   | { id: string; role: "boundary"; reason: BoundaryReason; profileId?: string }
   | { id: string; role: "wake" }
-  | { id: string; role: "auto" };
+  | { id: string; role: "auto" }
+  | { id: string; role: "condensed"; recap: string };
+type ChildWatch = Awaited<ReturnType<typeof listenAssistantChildren>>;
 /** useAuto: the service refused the saved thinking level, so this prompt
     opens a conversation on Auto; the saved setting is left alone. */
 type Retryable =
@@ -106,28 +111,6 @@ function formatArgValue(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);
-}
-
-function mapTraceStatus(status: ToolTraceItem["status"]): StepTrajectoryStatus {
-  switch (status) {
-    case "executed":
-    case "approved":
-      return "ok";
-    case "error":
-      return "error";
-    case "blocked":
-    case "denied":
-    case "expired":
-      return "warn";
-  }
-}
-
-// Successful tools often summarize their result as raw JSON, which is not a
-// human-readable trace line. Failures keep their plain-text reason.
-function visibleSummary(trace: ToolTraceItem): string | undefined {
-  const raw = trace.summary.trim();
-  const ok = trace.status === "executed" || trace.status === "approved";
-  return ok && /^[[{]/.test(raw) ? undefined : trace.summary;
 }
 
 /** What Lumen thought before an answer: one closed row with the time and
@@ -207,6 +190,26 @@ function ReasoningRow({ steps, sessionId }: { steps: ReasoningView[]; sessionId?
   );
 }
 
+/** Rust folded older steps of this conversation to stay within its limits.
+    The line says so; opening it shows the factual record it kept. */
+function CondensedMark({ recap }: { recap: string }) {
+  const { t } = useTranslation();
+  const panelId = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="vx-assistant-condensed" data-open={open ? "true" : "false"}>
+      <div className="vx-assistant-divider">
+        <button type="button" className="vx-assistant-condensed__toggle" aria-expanded={open} aria-controls={panelId}
+          onClick={() => setOpen((current) => !current)}>
+          <ChevronRight size={ICON.sm} aria-hidden="true" className="vx-assistant-condensed__chevron" />
+          {t("shell:assistant.condensed")}
+        </button>
+      </div>
+      {open ? <p id={panelId} className="vx-assistant-condensed__recap">{recap}</p> : null}
+    </div>
+  );
+}
+
 export function AssistantDialog({
   open,
   onOpenChange,
@@ -241,6 +244,8 @@ export function AssistantDialog({
   const [atLatest, setAtLatest] = useState(true);
   const [approvalSnapshot, setApprovalSnapshot] = useState<PendingToolCall[] | null>(null);
   const [approvalClosing, setApprovalClosing] = useState(false);
+  /** What a sub-agent is doing now, from Rust's progress events; the reply's trace replaces it. */
+  const [childLive, setChildLive] = useState<AssistantChildProgress | null>(null);
   const { page, instanceName } = useDialogContext(open, t("shell:topbar.currentInstance"));
   const approvalTimer = useRef<number | undefined>(undefined);
   const prevPendingRef = useRef<PendingToolCall[]>([]);
@@ -270,8 +275,31 @@ export function AssistantDialog({
   const sessionIdRef = useRef<string | null>(null);
   const wakeIdRef = useRef<string | null>(null);
   const afterWakeRef = useRef<string | undefined>(undefined);
+  const childWatchRef = useRef<{ sessionId: string; watch: Promise<ChildWatch | null> } | null>(null);
+
+  const stopChildWatch = useCallback(() => {
+    const current = childWatchRef.current;
+    childWatchRef.current = null;
+    setChildLive(null);
+    if (current) void current.watch.then((watch) => watch?.close());
+  }, []);
+
+  /** One subscription per conversation, made before its first request. */
+  const watchChildren = useCallback((sessionId: string) => {
+    const current = childWatchRef.current;
+    if (current?.sessionId === sessionId) return current.watch;
+    stopChildWatch();
+    const watch = listenAssistantChildren(sessionId, (progress) => {
+      if (childWatchRef.current?.sessionId !== sessionId) return;
+      const working = progress.state === "queued" || progress.state === "running";
+      setChildLive((shown) => working ? progress : shown?.childId === progress.childId ? null : shown);
+    }).catch(() => null);
+    childWatchRef.current = { sessionId, watch };
+    return watch;
+  }, [stopChildWatch]);
 
   const invalidateSession = useCallback(() => {
+    stopChildWatch();
     generationRef.current += 1;
     inFlightRef.current = false;
     const wake = wakeIdRef.current;
@@ -281,7 +309,7 @@ export function AssistantDialog({
     const previous = sessionIdRef.current;
     sessionIdRef.current = null;
     if (previous) void cancelAssistantSession(previous).catch(() => {});
-  }, []);
+  }, [stopChildWatch]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -326,7 +354,6 @@ export function AssistantDialog({
     else if (previous && previous !== service) startSession(false, "service", status?.profileId);
     // Only a change of service or visibility starts a new conversation.
   }, [open, service, startSession]);
-
 
   // Standalone usage (e.g. unit tests outside LumenProvider) fetches status directly.
   const loadLocalStatus = useCallback(async () => {
@@ -471,6 +498,11 @@ export function AssistantDialog({
     const failure = response.error ? normalizeError(response.error) : null;
     // An answer without its end is still an answer, so it gets a note and no Retry.
     const cutOff = assistantText && failure ? failure : undefined;
+    const recap = response.condensed && response.condensed.steps > 0 ? response.condensed.recap.trim() : "";
+    if (recap) {
+      entriesRef.current = [...entriesRef.current, { id: `condensed-${Date.now()}-${entriesRef.current.length}`, role: "condensed", recap }];
+      setEntries(entriesRef.current);
+    }
     if (assistantText || response.traces.length > 0 || response.steps?.length) {
       const entry: TranscriptEntry = {
         id: `assistant-${Date.now()}-${entriesRef.current.length}`,
@@ -513,6 +545,7 @@ export function AssistantDialog({
     setError(null);
     setBusy(true);
     let writePossible = false;
+    let watch: ChildWatch | null = null;
     try {
       let response: AssistantTurnResponse;
       if (action.kind === "wake") {
@@ -544,8 +577,10 @@ export function AssistantDialog({
         setPendingApprovals([]);
         setAllowedIds(new Set());
         writePossible = true;
+        watch = await watchChildren(action.request.sessionId);
         response = await resumeAssistantTurn(action.request);
       } else if (action.kind === "retry") {
+        watch = await watchChildren(action.request.sessionId);
         response = await retryAssistantAnswer(action.request);
       } else {
         if (action.useAuto && sessionIdRef.current) {
@@ -563,11 +598,16 @@ export function AssistantDialog({
           return;
         }
         sessionIdRef.current = sessionId;
+        watch = await watchChildren(sessionId);
+        if (!mountedRef.current || generation !== generationRef.current) return;
         writePossible = status.permission !== "readOnly";
         const afterWake = afterWakeRef.current;
         afterWakeRef.current = undefined;
         response = await assistantChat({ sessionId, prompt: action.prompt, afterWake });
       }
+      // The reply's traces are the record; progress of this turn ends here.
+      watch?.reconcile(response);
+      if (generation === generationRef.current) setChildLive(null);
       await applyResponse(response, generation);
     } catch (cause) {
       // A cancelled or lost reply can hide a committed write. Refresh after
@@ -601,10 +641,13 @@ export function AssistantDialog({
     } finally {
       if (generation === generationRef.current) {
         inFlightRef.current = false;
-        if (mountedRef.current) setBusy(false);
+        if (mountedRef.current) {
+          setBusy(false);
+          setChildLive(null);
+        }
       }
     }
-  }, [applyResponse, status, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges]);
+  }, [applyResponse, status, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren]);
 
   const sendPrompt = useCallback(async (rawPrompt: string, options: { wake?: boolean } = {}) => {
     const content = rawPrompt.trim();
@@ -815,6 +858,7 @@ export function AssistantDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      glide={false}
       title={t("shell:assistant.title")}
       description={headerMeta}
       closeLabel={t("common:a11y.closeDialog")}
@@ -913,6 +957,8 @@ export function AssistantDialog({
                 <p key={entry.id} className="vx-assistant-divider vx-assistant-divider--wake">{t("shell:assistant.continuedFromWake")}</p>
               ) : entry.role === "auto" ? (
                 <p key={entry.id} className="vx-assistant-divider">{t("shell:assistant.autoHere")}</p>
+              ) : entry.role === "condensed" ? (
+                <CondensedMark key={entry.id} recap={entry.recap} />
               ) : (
                 <article
                   key={entry.id}
@@ -941,7 +987,9 @@ export function AssistantDialog({
                         status: mapTraceStatus(trace.status),
                         rawStatus: trace.status,
                         statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
-                        summary: visibleSummary(trace),
+                        // A sub-agent's report carries its own summary.
+                        summary: trace.child ? undefined : visibleSummary(trace),
+                        detail: trace.child ? <ChildReport child={trace.child} toolLabel={toolLabel} /> : undefined,
                       }))}
                       ariaLabel={t("shell:assistant.toolActivity")}
                       expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}
@@ -969,6 +1017,12 @@ export function AssistantDialog({
                 <span className="vx-assistant-avatar" aria-hidden="true"><LumenMark width={16} height={16} /></span>
                 <span className="vx-assistant-thinking__dots" aria-hidden="true"><i /><i /><i /></span>
                 <span>{t("shell:assistant.thinking")}</span>
+                {childLive ? (
+                  <span key={`${childLive.childId}-${childLive.toolLabel ?? childLive.state}`} className="vx-assistant-thinking__child">
+                    {childLive.toolLabel ? t("shell:assistant.child.checking", { tool: toolLabel(childLive.toolLabel) })
+                      : t(childLive.state === "queued" ? "shell:assistant.child.starting" : "shell:assistant.child.working")}
+                  </span>
+                ) : null}
               </div>
             ) : null}
 

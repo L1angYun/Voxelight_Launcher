@@ -510,6 +510,7 @@
       "list_accounts": "列出账号",
       "get_launcher_config": "读取启动器设置",
       "get_memory_overview": "读取内存概览",
+      "delegate_task": "交给子代理",
       "detect_java_runtimes": "检测 Java 运行时",
       "list_remote_versions": "列出远程版本",
       "list_loader_versions": "列出加载器版本",
@@ -679,6 +680,26 @@
       "gone": "推理内容已不可查看。",
       "summary": "思考摘要"
     },
+    "child": {
+      "label": "子代理",
+      "starting": "子代理正在启动",
+      "working": "子代理正在处理",
+      "checking": "子代理：{{tool}}",
+      "states": {
+        "queued": "等待中",
+        "running": "进行中",
+        "completed": "已完成",
+        "partial": "部分完成",
+        "denied": "未获允许",
+        "cancelled": "已停止",
+        "failed": "失败"
+      },
+      "details": "详情",
+      "found": "查到的信息",
+      "notFound": "没有查到",
+      "calls": "子代理的步骤"
+    },
+    "condensed": "较早的步骤已压缩",
     "profileNoModel": "未填写模型",
     "useAutoHere": "本次对话改用自动",
     "autoHere": "本次对话的思考强度为自动。"

@@ -7,11 +7,14 @@
 .vx-update-dialog[open] { display: flex; }
 
 .vx-update-dialog .vx-dialog__body {
-  display: grid;
   flex: 1 1 auto;
-  gap: var(--space-4);
   min-block-size: 0;
   min-width: 0;
+}
+
+.vx-update-dialog .vx-dialog__flow {
+  display: grid;
+  gap: var(--space-4);
 }
 
 .vx-update-dialog__meta {
