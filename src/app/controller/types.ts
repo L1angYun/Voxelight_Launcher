@@ -59,6 +59,8 @@ export interface LauncherContextValue {
   saveConfig(next: Config, options?: { appearancePatch: AppearancePatch } | { preserveAppearance: true }): Promise<Config>;
   /** Records the one first-run flag without touching the rest of the config. */
   setTourCompleted(completed: boolean): Promise<Config>;
+  /** Records that the player was told about the patched lwjgl.dll, and nothing else. */
+  markPatchedLwjglNoticeShown?(): Promise<Config>;
   setConfig(next: Config): void;
   selectInstance(id?: string): void;
   /** Selects a game version for non-launch surfaces such as resource targets. */

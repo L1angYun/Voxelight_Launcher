@@ -8,6 +8,7 @@ import {
   withConfigDefaults,
   type Bootstrap,
   type Config,
+  type GameExitEvent,
   type LogEntry,
   type LaunchResult,
   type GameStopResult,
@@ -306,6 +307,17 @@ export function useLauncherController(): LauncherContextValue {
     return value;
   }, []);
 
+  // Like the tour flag: the command owns this one flag, so a preview stays.
+  const markPatchedLwjglNoticeShown = useCallback(async () => {
+    const value = await command<Config>("mark_patched_lwjgl_notice_shown");
+    ++configRevision.current;
+    const previous = canonicalConfig.current;
+    canonicalConfig.current = value;
+    setData((current) => ({ ...current, config: value }));
+    setConfigValue((current) => ({ ...value, ...configChanges(previous, current) }));
+    return value;
+  }, []);
+
   const cancelPreparation = useCallback(async () => {
     const request = launchRequest.current;
     if (!request || request.cancellation) return;
@@ -576,19 +588,22 @@ export function useLauncherController(): LauncherContextValue {
       events<LogEntry>("launcher://log", (item) =>
         setLogs((previous) => [...previous.slice(-399), item]),
       ),
-      events<{ gameId: string; pid: number; code: number | null; requestedStop?: boolean; hint?: string }>("launcher://game-exit", (result) => {
+      events<Omit<GameExitEvent, "requestedStop"> & { requestedStop?: boolean }>("launcher://game-exit", (result) => {
         if (!active || recentlyExitedGames.current.includes(result.gameId)) return;
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
         setRunningGames(games => games.filter((game) => game.gameId !== result.gameId));
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
         const requestedStop = result.requestedStop === true || locallyRequested || stoppingGames.current.has(result.gameId);
-        const name = resolveGameName(result.gameId);
+        // Voxelight's patched lwjgl.dll did not load. This comes before the
+        // generic crash text, and names the instance even for an unlisted game.
+        const lwjglFailure = result.notice?.code === "patchedLwjglLoadFailed" ? result.notice.params : undefined;
+        const name = resolveGameName(result.gameId, lwjglFailure?.instanceId);
         const target = runningGameTargets.current.get(result.gameId);
         runningGameTargets.current.delete(result.gameId);
         // The native side has just added this session's playtime to the instance.
         const reloaded = reload().then(() => true, () => false);
-        const crashed = result.code !== null && result.code !== 0 && !requestedStop;
+        const crashed = !requestedStop && ((result.code !== null && result.code !== 0) || lwjglFailure !== undefined);
         const first = firstAttempt.current;
         if (!crashed && first?.gameId === result.gameId) firstAttempt.current = undefined;
         if (crashed) {
@@ -597,12 +612,15 @@ export function useLauncherController(): LauncherContextValue {
             "error",
             {
               ...(name ? { name } : {}),
-              instanceId: target?.instanceId,
+              instanceId: target?.instanceId ?? lwjglFailure?.instanceId,
               gameDirectory: target?.gameDirectory,
               code: result.code,
               requestedStop: false,
               // Only hints this build can explain reach the notice.
               ...(result.hint === "graphicsLibraryRace" ? { hint: result.hint } : {}),
+              ...(lwjglFailure ? {
+                patchedLwjgl: { version: lwjglFailure.version, sha256: lwjglFailure.sha256, persisted: lwjglFailure.persisted === true },
+              } : {}),
             },
           );
           if (!first) return reportCrash();
@@ -678,6 +696,7 @@ export function useLauncherController(): LauncherContextValue {
     refresh,
     saveConfig,
     setTourCompleted,
+    markPatchedLwjglNoticeShown,
     setConfig,
     selectInstance,
     selectVersion,

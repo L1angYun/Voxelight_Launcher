@@ -704,6 +704,49 @@ describe("launcher controller", () => {
     expect(current.config.theme).toBe("light");
   });
 
+  it("records the patched LWJGL notice flag alone and keeps an appearance preview", async () => {
+    bootstrap.config = { ...defaults, theme: "dark", patchedLwjglNoticeShown: false };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "mark_patched_lwjgl_notice_shown"
+      ? { ...bootstrap.config, patchedLwjglNoticeShown: true }
+      : normal(name, args));
+    await render();
+    await act(async () => current.setConfig({ ...current.config, theme: "light" }));
+
+    await act(async () => {
+      await expect(current.markPatchedLwjglNoticeShown!()).resolves.toMatchObject({ patchedLwjglNoticeShown: true });
+    });
+
+    expect(commandMock).toHaveBeenCalledWith("mark_patched_lwjgl_notice_shown");
+    expect(commandMock.mock.calls.some(([name]) => name === "save_config")).toBe(false);
+    expect(current.data.config.patchedLwjglNoticeShown).toBe(true);
+    expect(current.config.patchedLwjglNoticeShown).toBe(true);
+    expect(current.config.theme).toBe("light");
+  });
+
+  it("reports a patched LWJGL load failure as its instance's crash, named from the notice", async () => {
+    await render();
+    const build = { version: "3.3.3", sha256: "c6e89cb7" };
+    const game = { gameId: "lwjgl-game", pid: 61, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world", patchedLwjgl: build };
+    act(() => listeners.get("launcher://games")?.([game]));
+    const notice = { code: "patchedLwjglLoadFailed", params: { ...build, instanceId: "fixture-world", persisted: true } };
+    await act(async () => listeners.get("launcher://game-exit")?.({ gameId: game.gameId, pid: game.pid, code: 1, requestedStop: false, notice }));
+    expect(current.notice).toMatchObject({
+      kind: "error", code: "game.crashed",
+      params: { name: "合成测试世界", instanceId: "fixture-world", code: 1, patchedLwjgl: { ...build, persisted: true } },
+    });
+
+    // A game the launcher never listed is named from the notice, and a missing exit code is still a crash.
+    await act(async () => listeners.get("launcher://game-exit")?.({
+      gameId: "unlisted-game", pid: 62, code: null, requestedStop: false,
+      notice: { ...notice, params: { ...notice.params, persisted: false } },
+    }));
+    expect(current.notice).toMatchObject({
+      kind: "error", code: "game.crashed",
+      params: { name: "合成测试世界", instanceId: "fixture-world", code: null, patchedLwjgl: { persisted: false } },
+    });
+  });
+
   it("unsubscribes all native events on unmount", async () => {
     await render();
     expect(listeners.size).toBeGreaterThan(0);
