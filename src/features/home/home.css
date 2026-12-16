@@ -101,9 +101,12 @@
   display: grid;
   min-width: 0;
 }
+/* Both names stand on the same last line: the stage keeps its bottom edge, so a
+   name of another line count never moves the one fading out or in. */
 .vx-home__title-line {
   display: -webkit-box;
   grid-area: 1 / 1;
+  align-self: end;
   min-width: 0;
   overflow: hidden;
   -webkit-box-orient: vertical;

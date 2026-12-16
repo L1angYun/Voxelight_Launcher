@@ -359,6 +359,8 @@ describe("HomePage stage", () => {
     expect(dock()).not.toBeNull();
     const hotbar = container.querySelector("[data-home-hotbar]")!;
     expect(hotbar).not.toBeNull();
+    // A slot more or less widens the bar instead of snapping it.
+    expect(hotbar.querySelector(".vx-size-glide[data-axis='width'] > .vx-size-glide__content > .vx-home-hotbar__slots")).not.toBeNull();
     // §4.2: the hotbar slots sit before the animation pill in tab order.
     expect(Boolean(hotbar.compareDocumentPosition(container.querySelector(".vx-home__animation-controls")!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   });
@@ -610,6 +612,8 @@ describe("HomePage stage", () => {
     const incoming = container.querySelector(".vx-home__title-line[data-swap='in']");
     expect(outgoing?.textContent).toBe("合成测试世界");
     expect(incoming?.textContent).toBe("第二个测试世界");
+    // Both stand on the last line, so a name of another length moves neither.
+    expect(getComputedStyle(incoming!).alignSelf).toBe("end");
     await act(async () => vi.advanceTimersByTime(300));
     expect(container.querySelector(".vx-home__title-line[data-swap='out']")).toBeNull();
   });
