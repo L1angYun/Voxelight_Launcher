@@ -13,6 +13,8 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Instance, Progress, RunningGame } from "../../lib/launcher";
 import { Button, IconButton } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
+import { SizeGlide } from "../../components/ui/SizeGlide";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { useAppearance } from "../../app/AppearanceProvider";
@@ -757,25 +759,30 @@ export function LaunchConsole({
           ))}
         </div>
       </div>
-      {otherRunning ? <div className="vx-launch-console__other">{otherRunning}</div> : null}
-      <div
-        className="vx-launch-console__status-line"
-        data-visibility={startingAgain || (statusVisible && (showRunningStatus || liveStatus.text)) ? "visible" : "hidden"}
-        data-wrap={liveStatus.wrap ? "true" : undefined}
-      >
-        {showRunningStatus ? (
-          <span className="vx-launch-console__status-text" data-kind="running">{runningStatus}</span>
-        ) : liveStatus.role ? (
-          <p className="vx-launch-console__busy vx-launch-console__status-text" role={liveStatus.role}>{liveStatus.text}</p>
-        ) : (
-          <span className="vx-launch-console__status-text">{liveStatus.text}</span>
-        )}
-        {exitedCode && onOpenLogs && consolePhase === "idle" ? (
-          <button type="button" className="vx-launch-console__status-link" onClick={onOpenLogs}>
-            {t("home:logs")}
-          </button>
-        ) : null}
-      </div>
+      <Collapse open={Boolean(otherRunning)}>
+        {otherRunning ? <div className="vx-launch-console__other">{otherRunning}</div> : null}
+      </Collapse>
+      {/* A long message takes a second line; the dock grows to it instead of jumping. */}
+      <SizeGlide>
+        <div
+          className="vx-launch-console__status-line"
+          data-visibility={startingAgain || (statusVisible && (showRunningStatus || liveStatus.text)) ? "visible" : "hidden"}
+          data-wrap={liveStatus.wrap ? "true" : undefined}
+        >
+          {showRunningStatus ? (
+            <span className="vx-launch-console__status-text" data-kind="running">{runningStatus}</span>
+          ) : liveStatus.role ? (
+            <p className="vx-launch-console__busy vx-launch-console__status-text" role={liveStatus.role}>{liveStatus.text}</p>
+          ) : (
+            <span className="vx-launch-console__status-text">{liveStatus.text}</span>
+          )}
+          {exitedCode && onOpenLogs && consolePhase === "idle" ? (
+            <button type="button" className="vx-launch-console__status-link" onClick={onOpenLogs}>
+              {t("home:logs")}
+            </button>
+          ) : null}
+        </div>
+      </SizeGlide>
     </div>
   );
 }
