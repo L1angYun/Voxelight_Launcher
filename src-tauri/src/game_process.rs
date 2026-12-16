@@ -40,7 +40,7 @@ impl GameExit {
         self.status.as_ref().is_some_and(ExitStatus::success)
     }
 
-    /// Names the crash of LWJGL 3.2.x through 3.3.4 while Windows loads `lwjgl.dll`: a thread that
+    /// Names the crash of LWJGL 3.1.6 through 3.3.4 while Windows loads `lwjgl.dll`: a thread that
     /// ends in that moment runs the library's `DllMain` before the library knows the Java VM,
     /// which ends the game with an access violation and no crash report. Threads of mods (a
     /// helper process's log readers, for one) can end there by chance, so a new start usually
