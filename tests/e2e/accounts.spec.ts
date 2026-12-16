@@ -190,6 +190,77 @@ test("offline creation and account selection keep the existing IPC flow", async 
   expect(calls.some((call) => call.name === "add_offline_account" && call.args?.username === "Fixture_Player")).toBe(true);
 });
 
+/** Records each element's height on every animation frame, in real time, while `act` runs and `ms` pass. */
+async function heightsThrough(page: Page, selectors: Record<string, string>, ms: number, act: () => Promise<void>) {
+  await page.evaluate((selectors) => {
+    const host = window as unknown as { __heights: Record<string, number[]>; __sampling: boolean };
+    host.__heights = Object.fromEntries(Object.keys(selectors).map(key => [key, []]));
+    host.__sampling = true;
+    const sample = () => {
+      if (!host.__sampling) return;
+      for (const [key, selector] of Object.entries(selectors)) {
+        host.__heights[key].push(document.querySelector(selector)?.getBoundingClientRect().height ?? -1);
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  }, selectors);
+  await act();
+  await page.waitForTimeout(ms);
+  return page.evaluate(() => {
+    const host = window as unknown as { __heights: Record<string, number[]>; __sampling: boolean };
+    host.__sampling = false;
+    return host.__heights;
+  });
+}
+
+/** A box that glides passes through heights between where it was and where it ends, on its way there. */
+function expectGlide(heights: number[], label: string) {
+  const start = heights[0], end = heights[heights.length - 1];
+  const low = Math.min(start, end), high = Math.max(start, end);
+  const between = heights.filter(value => value > low + 1 && value < high - 1);
+  const rounded = heights.map(value => Math.round(value));
+  expect.soft(high - low, `${label} changes size: ${rounded.join(" ")}`).toBeGreaterThan(20);
+  expect.soft(between.length, `${label} passes through sizes on its way: ${rounded.join(" ")}`).toBeGreaterThanOrEqual(2);
+  for (const [index, value] of heights.entries()) {
+    if (index) expect.soft(Math.sign(end - start) * (value - heights[index - 1]), `${label} never turns back: ${rounded.join(" ")}`).toBeGreaterThan(-1);
+  }
+}
+
+test("the login dialog and its error grow over several frames in real time instead of jumping", async ({ page }) => {
+  await installLauncherFixture(page);
+  await mockAccountCommands(page);
+  await page.addInitScript(() => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = (name, args) => name === "add_offline_account"
+      ? Promise.reject({ code: "auth.offlineAccountExists" })
+      : original(name, args);
+  });
+  await openAccounts(page);
+  await page.getByRole("button", { name: "添加账号", exact: true }).click();
+  const dialog = page.locator(".vx-login-dialog[open]");
+  const body = ".vx-login-dialog[open] .vx-dialog__body";
+  await dialog.getByRole("tab", { name: "离线账号", exact: true }).click();
+  await page.waitForTimeout(600);
+
+  // Another method with more fields: the dialog's body glides to it.
+  const methods = await heightsThrough(page, { body }, 700,
+    () => dialog.getByRole("tab", { name: "外置登录", exact: true }).click());
+  expectGlide(methods.body, "dialog body");
+
+  await dialog.getByRole("tab", { name: "离线账号", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "角色名称", exact: true }).fill("Steve");
+  await page.waitForTimeout(600);
+  // The error's place in the dialog, before it opens.
+  await page.evaluate(() => document.querySelector(".vx-login-dialog[open] .vx-dialog__flow > .vx-collapse")?.setAttribute("data-sampled", ""));
+  const error = await heightsThrough(page, { body, error: ".vx-login-dialog[open] [data-sampled]" }, 700,
+    () => dialog.getByRole("button", { name: "添加离线账号", exact: true }).click());
+  await expect(dialog.locator("[data-sampled] .vx-account-login__error")).toHaveText(/此离线账号已存在/);
+  expectGlide(error.error, "error");
+  expectGlide(error.body, "dialog body around the error");
+});
+
 test("Microsoft device authorization can be cancelled without a successful account", async ({ page }) => {
   await installLauncherFixture(page);
   await mockAccountCommands(page);
