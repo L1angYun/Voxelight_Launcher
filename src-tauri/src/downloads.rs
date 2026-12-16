@@ -111,6 +111,9 @@ pub struct DownloadJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_game_folder: Option<String>,
     pub status: String,
+    // Only the live caller needs to distinguish queue refusal from cancellation after activation.
+    #[serde(skip)]
+    pub(crate) started: bool,
     pub stage: String,
     pub completed: usize,
     pub total: usize,
@@ -650,6 +653,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         result_instance_id: None,
         result_game_folder: None,
         status: if job.start_now { "running" } else { "queued" }.into(),
+        started: job.start_now,
         stage: "queued".into(),
         completed: 0,
         total: 0,
@@ -1259,6 +1263,7 @@ impl DownloadControl {
                 return Some(false);
             }
             state.active = Some(id.into());
+            job.started = true;
             update_state(job, "running", None, "正在准备");
             Some(true)
         })

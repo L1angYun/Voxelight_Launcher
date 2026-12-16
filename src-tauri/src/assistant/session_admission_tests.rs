@@ -306,6 +306,56 @@ fn an_approved_retry_retains_its_issuing_turn_deadline() {
 }
 
 #[test]
+fn cancelling_an_active_install_after_expiry_preserves_the_download_error() {
+    use crate::downloads::{ResourceRequest, ResourceSource, ResourceTarget, CANCELLED};
+
+    block_on(async {
+        for revoke in [false, true] {
+            let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+            let turn = Arc::new(Signal::default());
+            turn.set_deadline(std::time::Instant::now() + Duration::from_millis(200));
+            ctx.turn = Some(turn);
+            let control = &ctx.state.control;
+            let result = tools::run_queued_write(&ctx, "install_modrinth_resource", ADMITTED, async {
+                let request = ResourceRequest {
+                    source: ResourceSource::Modrinth,
+                    project_id: "AANobbMI".into(),
+                    resource_type: "mod".into(),
+                    target: ResourceTarget::Existing {
+                        version_id: "1.21.1".into(),
+                        instance_id: Some("inst-1".into()),
+                        file_id: None,
+                        resource_version_id: None,
+                    },
+                };
+                let id = control.reserve_resource(request.clone()).unwrap();
+                crate::resources::with_reserved_resource_task(&ctx.state, &id, request, async {
+                    assert_eq!(control.list()[0].status, "running");
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    if revoke {
+                        ctx.state.update(|state| {
+                            state.config.assistant_permission = "readOnly".into();
+                            Ok(())
+                        }).unwrap();
+                    }
+                    control.cancel(&id);
+                    control.checkpoint().await?;
+                    Ok(())
+                }).await.map_err(|error| ToolExecError::Failed(error.detail.unwrap_or(error.code)))
+            }).await;
+            assert_eq!(control.list()[0].status, "cancelled");
+            assert!(control.is_idle());
+            if revoke {
+                assert!(matches!(&result, Err(ToolExecError::PermissionDenied(msg))
+                    if msg.contains("readOnly")), "{result:?}");
+            } else {
+                assert!(matches!(&result, Err(ToolExecError::Failed(msg)) if msg == CANCELLED), "{result:?}");
+            }
+        }
+    });
+}
+
+#[test]
 fn cancelling_lumen_releases_only_its_own_queued_launch() {
     block_on(async {
         let (_root, mut ctx) = fixture("openai", 9, "fullAccess");

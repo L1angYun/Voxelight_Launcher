@@ -1036,13 +1036,18 @@ pub(super) async fn run_queued_write<T>(
     let owner = (queued_admission(ctx, name, admitted), deadline, Box::new(notify) as _);
     let result = crate::downloads::RESERVATION_OWNER.scope(owner, action).await;
     if let Err(error) = &result {
-        let cancelled = match task.get() {
-            Some(id) => ctx.state.control.list().iter().any(|job| &job.id == id && job.status == "cancelled"),
+        let started_before_cancel = match task.get() {
+            Some(id) => ctx.state.control.list().iter()
+                .find(|job| &job.id == id && job.status == "cancelled")
+                .map(|job| job.started),
             // An expired immediate start is refused before it has a task ID.
-            None => error.message() == crate::downloads::CANCELLED,
+            None => (error.message() == crate::downloads::CANCELLED).then_some(false),
         };
-        if cancelled {
-            recheck_write(ctx, name, admitted)?;
+        match started_before_cancel {
+            // Expiry only limits admission. Preserve the error from a task that ran.
+            Some(true) => check_admission(&ctx.state, ctx.mcp_session.as_ref(), ctx.turn.as_deref(), name, admitted)?,
+            Some(false) => recheck_write(ctx, name, admitted)?,
+            None => {}
         }
     }
     result
