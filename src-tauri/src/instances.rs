@@ -1832,6 +1832,7 @@ fn scan_folders_once(
         })
         .map(|scan| scan.versions.clone())
         .unwrap_or_default();
+    let published_packs = state.control.deferred_pack_directories(&config);
     let mut folders_changed = false;
     let reconciled = state.update(|data| {
         if data.config.game_folder_roots() != snapshot.config.game_folder_roots() {
@@ -1918,6 +1919,18 @@ fn scan_folders_once(
                     }
                     record.game_folder = scan.configured.clone();
                     changed = true;
+                }
+                // Publication may have replaced a deleted shared version before
+                // register_version_instance could switch it to the pack directory.
+                if !record.hidden && !published_packs.is_empty() {
+                    let directory = root.join("versions").join(&name);
+                    if published_packs.contains(&directory)
+                        && (!record.isolated || Path::new(&record.game_directory) != directory)
+                    {
+                        set_version_directory(record, &crate::storage::display_profile_path(&directory));
+                        record.isolated = true;
+                        changed = true;
+                    }
                 }
                 let vanilla = record.loader == "vanilla";
                 // Most vanilla records are right: ask for the loader alone first, which opens no JAR.
