@@ -637,6 +637,11 @@
     "wake": {
       "crashReason": "Lumen 已自動喚醒：{{target}} 異常結束（結束碼 {{code}}）。",
       "crashPrompt": "{{target}} 剛剛異常結束（結束碼 {{code}}）。請幫我檢查崩潰診斷與最新日誌，分析最可能的原因並提供最穩妥的修復建議。",
+      "knownCause": {
+        "graphicsLibraryRace": "啟動器判斷這次崩潰符合 LWJGL 載入時的已知啟動崩潰：它發生在 lwjgl.dll 裡，不會留下崩潰報告。請先從這一點判斷，再看日誌裡有沒有其他原因。",
+        "patchedLwjglKept": "啟動器判斷 Voxelight 修補的 lwjgl.dll 似乎沒能載入，之後啟動這個實例會改用原版檔案。請先從這一點判斷，再看日誌裡有沒有其他原因。",
+        "patchedLwjglNotKept": "啟動器判斷 Voxelight 修補的 lwjgl.dll 似乎沒能載入；如果再次發生，可以在「設定 → Java」中關閉它。請先從這一點判斷，再看日誌裡有沒有其他原因。"
+      },
       "askLogs": "讓 Lumen 分析日誌",
       "logReason": "正在分析 {{target}} 的日誌與崩潰診斷。",
       "logPrompt": "請檢查 {{target}} 的崩潰診斷與近期錯誤日誌，總結原因並提供下一步修復建議。",

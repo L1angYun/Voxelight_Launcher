@@ -215,6 +215,26 @@ describe("LumenContext", () => {
     expect(latest.wakeRequest?.prompt).toBe("shell:assistant.wake.crashPrompt: Minecraft");
   });
 
+  it("tells Lumen the cause the launcher already found, so its diagnosis starts from it", async () => {
+    launcherState.instances = [{ id: "version-1.21.1", name: "Pack" }];
+    commandMock.mockResolvedValue(readyStatus);
+    await mountProvider();
+    const base = 'shell:assistant.wake.crashPrompt: instanceId "version-1.21.1"';
+
+    await publishNotice({ kind: "error", code: "game.crashed", params: { code: -1073741819, name: "Pack", instanceId: "version-1.21.1", hint: "graphicsLibraryRace" } });
+    expect(latest.wakeRequest?.prompt).toBe(`${base} shell:assistant.wake.knownCause.graphicsLibraryRace`);
+
+    const patched = { version: "3.3.3", sha256: "c6e8", persisted: true };
+    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Pack", instanceId: "version-1.21.1", patchedLwjgl: patched } });
+    expect(latest.wakeRequest?.prompt).toBe(`${base} shell:assistant.wake.knownCause.patchedLwjglKept`);
+
+    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Pack", instanceId: "version-1.21.1", patchedLwjgl: { ...patched, persisted: false } } });
+    expect(latest.wakeRequest?.prompt).toBe(`${base} shell:assistant.wake.knownCause.patchedLwjglNotKept`);
+
+    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Pack", instanceId: "version-1.21.1", hint: "somethingNew" } });
+    expect(latest.wakeRequest?.prompt).toBe(base);
+  });
+
   it("does not replay a missed crash when proactive mode is enabled later", async () => {
     commandMock.mockResolvedValue({ ...readyStatus, proactive: false });
     await mountProvider();
