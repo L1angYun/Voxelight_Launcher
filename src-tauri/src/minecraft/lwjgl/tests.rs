@@ -625,7 +625,7 @@ fn windows_1252_game_output_triggers_the_fallback_for_an_accented_path() {
             let attempt = Applied::new(&BUILDS[4], path.into(), "survival", 0);
             let mut reader = tokio::io::BufReader::with_capacity(7, bytes);
             let shown = next_game_line(&mut reader, Some(&attempt), 1252).await.unwrap().unwrap();
-            assert_eq!(shown, String::from_utf8_lossy(bytes).trim_end());
+            assert_eq!(shown, format!("java.lang.UnsatisfiedLinkError: {path}"));
             let notice = attempt.failure_notice(&state, false, false, true).unwrap();
             assert_eq!(notice["code"], "patchedLwjglLoadFailed");
             assert_eq!(notice["params"]["persisted"], true);

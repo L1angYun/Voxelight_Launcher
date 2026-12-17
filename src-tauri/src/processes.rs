@@ -1509,7 +1509,9 @@ fn read_tail_lines(file: &mut std::fs::File, size: u64, max_bytes: u64) -> io::R
             None => bytes.clear(),
         }
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let code_page = crate::process_output::ansi_code_page();
+    Ok(bytes.split_inclusive(|&byte| byte == b'\n')
+        .map(|line| crate::process_output::decode_output(line, code_page)).collect())
 }
 
 const GAME_LOG_TAIL_BYTES: u64 = 2 * 1024 * 1024;

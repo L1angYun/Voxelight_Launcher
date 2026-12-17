@@ -5415,10 +5415,7 @@ async fn launch_prepared(
     // Whether the game said its graphics backend is up, and when both readers are done.
     let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (readers, mut readers_done) = tokio::sync::mpsc::channel::<()>(1);
-    #[cfg(windows)]
-    let code_page = unsafe { windows::Win32::Globalization::GetACP() };
-    #[cfg(not(windows))]
-    let code_page = 0;
+    let code_page = crate::process_output::ansi_code_page();
     if let Some(stdout) = child.stdout.take() {
         let app = app.clone();
         let state = state.clone();
