@@ -71,6 +71,17 @@ const barLayerItems = [
   { id: "accounts", icon: UserRound },
 ] as const;
 
+function proxyHostKey(host: string) {
+  const name = host.trim().toLowerCase();
+  if (!/^\[[\da-f:.]+\]$/.test(name)) return name;
+  // Detection compresses IPv6 addresses. A saved host can still be expanded.
+  try {
+    return new URL(`http://${name}`).hostname;
+  } catch {
+    return name;
+  }
+}
+
 /** A drawer that was open under the setup is still the active layer. */
 function focusCoveredLayer() {
   (document.querySelector<HTMLElement>('.vx-app-body [role="dialog"][aria-modal="true"]')
@@ -522,7 +533,7 @@ export function FirstRunTour({
   const customProxy = draft.proxyMode === "custom" && draft.proxyHost.trim();
   const selectedProxy = Boolean(candidate && customProxy
     && draft.proxyScheme.trim().toLowerCase() === candidate.scheme
-    && customProxy.toLowerCase() === candidate.host.trim().toLowerCase()
+    && proxyHostKey(customProxy) === proxyHostKey(candidate.host)
     && draft.proxyPort === candidate.port);
   const proxyStatus = draft.proxyMode === "none"
     ? t("shell:tour.oobe.environment.proxyOff")
