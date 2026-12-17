@@ -1347,6 +1347,14 @@ impl FileStamp {
     }
 }
 
+fn tail_hash(file: &mut std::fs::File, end: u64) -> Option<String> {
+    let count = end.min(4096);
+    file.seek(io::SeekFrom::Start(end - count)).ok()?;
+    let mut bytes = vec![0; count as usize];
+    file.read_exact(&mut bytes).ok()?;
+    Some(crate::instances::sha256_bytes(&bytes))
+}
+
 fn file_stamp(path: &Path) -> Option<FileStamp> {
     let metadata = path.symlink_metadata().ok()?;
     if !metadata.is_file() || crate::resources::linked(&metadata) {
@@ -1354,12 +1362,7 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
     }
     // A replacement on a coarse filesystem can even have the same size and timestamps.
     let size = metadata.len();
-    let tail = std::fs::File::open(path).ok().and_then(|mut file| {
-        file.seek(io::SeekFrom::Start(size.saturating_sub(4096))).ok()?;
-        let mut bytes = Vec::new();
-        file.take(4096).read_to_end(&mut bytes).ok()?;
-        Some(crate::instances::sha256_bytes(&bytes))
-    });
+    let tail = std::fs::File::open(path).ok().and_then(|mut file| tail_hash(&mut file, size));
     Some(FileStamp {
         modified: metadata.modified().ok()?.into(),
         created: metadata.created().ok().map(Into::into),
@@ -1379,7 +1382,15 @@ pub(crate) fn logged_graphics_start(root: &Path, previous: Option<&FileStamp>) -
         return false;
     }
     let Ok(mut file) = std::fs::File::open(path) else { return false };
-    read_tail_lines(&mut file, now.size, DIAGNOSTIC_TAIL_BYTES)
+    // Some loggers append instead of rotating. If the old content is still
+    // there, only the new records can establish this game's graphics startup.
+    let mut boundary = 0;
+    if let Some(old) = previous.filter(|old| old.size <= now.size && old.tail.is_some()) {
+        if tail_hash(&mut file, old.size) == old.tail {
+            boundary = old.size;
+        }
+    }
+    read_tail_lines_from(&mut file, now.size, DIAGNOSTIC_TAIL_BYTES, boundary)
         .is_ok_and(|text| text.lines().any(crate::minecraft::graphics_backend_line))
 }
 
@@ -1502,10 +1513,15 @@ const DIAGNOSTIC_TAIL_BYTES: u64 = 256 * 1024;
 /// whole log record, and a credential cut at the window edge would no longer
 /// match any redaction rule.
 fn read_tail_lines(file: &mut std::fs::File, size: u64, max_bytes: u64) -> io::Result<String> {
-    let tail_bytes = size.min(max_bytes);
+    read_tail_lines_from(file, size, max_bytes, 0)
+}
+
+fn read_tail_lines_from(file: &mut std::fs::File, size: u64, max_bytes: u64, boundary: u64) -> io::Result<String> {
+    // A new session starts a new record even if the previous writer left a partial line.
+    let tail_bytes = (size - boundary).min(max_bytes);
     let start = size - tail_bytes;
     let mut partial_first_line = false;
-    if start > 0 {
+    if start > boundary {
         // The tail starts in the middle of a line only when the byte before it
         // is not a newline. At an exact line boundary the first line is whole.
         let mut previous = [0u8; 1];
@@ -2099,6 +2115,26 @@ mod tests {
             Ok(())
         }).unwrap();
         fixture
+    }
+
+    #[test]
+    fn follow_appended_startup_ignores_prior_graphics_marker() {
+        let old = "[main/INFO]: LWJGL Version: 3.1.6\n";
+        let fixture = GameLogFixture::new(Some(old.as_bytes()));
+        let before = latest_stamp(&fixture.game);
+        let path = fixture.game.join("logs/latest.log");
+        let startup = format!("{old}[main/INFO]: Starting\n");
+        std::fs::write(&path, &startup).unwrap();
+        let stale = logged_graphics_start(&fixture.game, before.as_ref());
+        std::fs::write(&path, format!("{startup}[main/INFO]: Backend library: LWJGL\n")).unwrap();
+        let current = logged_graphics_start(&fixture.game, before.as_ref());
+        std::fs::write(&path, "incomplete").unwrap();
+        let partial = latest_stamp(&fixture.game);
+        std::fs::write(&path, "incomplete[main/INFO]: LWJGL Version: 3.1.6\n").unwrap();
+        let first = logged_graphics_start(&fixture.game, partial.as_ref());
+        fixture.cleanup();
+        assert!(!stale && current);
+        assert!(first, "the first appended graphics marker is current even after a partial line");
     }
 
     #[test]
