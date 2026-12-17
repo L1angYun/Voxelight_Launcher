@@ -372,7 +372,56 @@ fn write_game_record(target: &Path, record: &GameRecord) -> io::Result<()> {
     Ok(())
 }
 
-fn save_launch_history(state: &LauncherState, game: &RunningGame) -> Result<(), String> {
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
+pub(crate) struct SessionFiles {
+    before: Option<LaunchFiles>,
+    after: Option<LaunchFiles>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
+pub(crate) struct LaunchFiles {
+    pub latest: Option<FileStamp>,
+    reports: Option<std::collections::BTreeMap<String, FileStamp>>,
+}
+
+const ROUNDING: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl LaunchFiles {
+    pub(crate) fn capture(directory: &Path, now: SystemTime) -> Self {
+        Self { latest: latest_stamp(directory), reports: Self::reports(directory, now) }
+    }
+
+    fn reports(directory: &Path, now: SystemTime) -> Option<std::collections::BTreeMap<String, FileStamp>> {
+        let mut reports = std::collections::BTreeMap::new();
+        let entries = match std::fs::read_dir(safe_join(directory, "crash-reports").ok()?) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(reports),
+            Err(_) => return None,
+        };
+        for entry in entries {
+            let entry = entry.ok()?;
+            let path = entry.path();
+            // Older files cannot overlap the launch, even with coarse timestamps.
+            if path.extension().is_some_and(|ext| ext == "txt") && entry.file_type().ok()?.is_file()
+                && entry.metadata().ok()?.modified().ok()? >= now - ROUNDING
+            {
+                reports.insert(entry.file_name().into_string().ok()?, file_stamp(&path)?);
+            }
+        }
+        Some(reports)
+    }
+
+    fn unchanged(&self, path: &Path, log: bool) -> Option<bool> {
+        let old = if log {
+            self.latest.as_ref()
+        } else {
+            self.reports.as_ref()?.get(path.file_name()?.to_str()?)
+        };
+        Some(old.is_some_and(|stamp| file_stamp(path).is_some_and(|now| stamp.unchanged(&now))))
+    }
+}
+
+fn save_launch_history(state: &LauncherState, game: &RunningGame, files: LaunchFiles) -> Result<(), String> {
     let directory = crate::storage::display_profile_path(Path::new(&game.game_directory));
     let started = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().map_err(|e| e.to_string())?;
     state.update(|data| {
@@ -395,11 +444,16 @@ fn save_launch_history(state: &LauncherState, game: &RunningGame) -> Result<(), 
                 let end = next_shared_launch(data, Some(row))
                     .map(chrono::DateTime::<chrono::Utc>::from)
                     .map_or(started, |time| time.min(started));
+                if end == started {
+                    data.session_files.entry(row.id.clone()).or_default().after = Some(files.clone());
+                }
                 ends.insert(row.id.clone(), end);
             }
         }
         data.shared_session_ends = ends;
+        data.session_files.retain(|id, _| data.instances.iter().any(|row| &row.id == id));
         if let Some(instance) = data.instances.iter_mut().find(|i| Some(i.id.as_str()) == id) {
+            data.session_files.insert(instance.id.clone(), SessionFiles { before: Some(files), after: None });
             instance.last_played = Some(game.started_at.clone());
             instance.last_patched_lwjgl.clone_from(&game.patched_lwjgl);
         }
@@ -419,8 +473,11 @@ pub(crate) async fn record_game(
     directory: &Path,
     library_root: &Path,
     patched_lwjgl: Option<PatchedLwjgl>,
+    files: LaunchFiles,
+    started: chrono::DateTime<chrono::Utc>,
 ) -> Result<(RunningGame, tokio::process::Child), String> {
     let mut game = RunningGame::new(game_id, pid, version, instance.map(|i| i.id.clone()), directory, library_root);
+    game.started_at = started.to_rfc3339();
     game.patched_lwjgl = patched_lwjgl;
     if let Some(build) = &game.patched_lwjgl {
         crate::minecraft::log_optional(app, state, "info", build.disclosure());
@@ -431,7 +488,7 @@ pub(crate) async fn record_game(
         crate::game_process::GameProcess::abort_launch(child).await;
         return Err(format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX));
     }
-    if let Err(error) = save_launch_history(state, &game) {
+    if let Err(error) = save_launch_history(state, &game, files) {
         crate::minecraft::log_optional(app, state, "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
     }
     Ok((game, child))
@@ -1329,12 +1386,32 @@ fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instanc
         .min()
 }
 
-// The JVM can write latest.log before we record its start. Keep the two-second
-// tolerance for the log. Windows FAT rounds last-write times up.
-fn current_log(time: SystemTime, start: Option<SystemTime>, end: Option<SystemTime>) -> bool {
-    start.and_then(|start| start.checked_sub(std::time::Duration::from_secs(2)))
-        .is_none_or(|earliest| time >= earliest)
-        && end.is_none_or(|end| time < end)
+// Inside the rounding interval, compare against the files seen immediately
+// before this spawn and the first subsequent spawn in the same directory.
+fn current_file(
+    path: &Path, time: SystemTime, log: bool, start: Option<SystemTime>,
+    end: Option<SystemTime>, files: Option<&SessionFiles>,
+) -> bool {
+    if let Some(start) = start {
+        if start.duration_since(time).is_ok_and(|age| age > ROUNDING) {
+            return false;
+        }
+        match files.and_then(|f| f.before.as_ref()).and_then(|f| f.unchanged(path, log)) {
+            Some(true) => return false,
+            None if !log && time < start => return false,
+            _ => {}
+        }
+    }
+    if let Some(end) = end {
+        if !end.duration_since(time).is_ok_and(|age| age > ROUNDING) {
+            if time.duration_since(end).is_ok_and(|age| age > ROUNDING) {
+                return false;
+            }
+            return files.and_then(|f| f.after.as_ref()).and_then(|f| f.unchanged(path, log))
+                .unwrap_or(time < end);
+        }
+    }
+    true
 }
 
 pub(crate) fn diagnose_instance_inner(
@@ -1358,7 +1435,8 @@ pub(crate) fn diagnose_instance_inner(
             // Allow coarse filesystem timestamps and trailing shutdown log lines.
             latest.as_ref()?.0.checked_sub(std::time::Duration::from_secs(2))
         });
-    let latest = latest.filter(|(time, _)| current_log(*time, session_start, session_end))
+    let files = instance.and_then(|row| data.session_files.get(&row.id));
+    let latest = latest.filter(|(time, path)| current_file(path, *time, true, session_start, session_end, files))
         .map(|(_, path)| path);
     let mut candidates = Vec::new();
     if let Ok(entries) = std::fs::read_dir(crashes) {
@@ -1368,9 +1446,7 @@ pub(crate) fn diagnose_instance_inner(
                 && entry.file_type().is_ok_and(|t| t.is_file())
             {
                 if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
-                    if session_start.is_none_or(|start| modified >= start)
-                        && session_end.is_none_or(|end| modified < end)
-                    {
+                    if current_file(&path, modified, false, session_start, session_end, files) {
                         candidates.push((modified, path));
                     }
                 }
@@ -1524,7 +1600,7 @@ fn parse_game_log<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<GameLogLi
     records
 }
 
-fn read_game_log_file(root: &Path, start: Option<SystemTime>, end: Option<SystemTime>) -> Result<GameLog, String> {
+fn read_game_log_file(root: &Path, start: Option<SystemTime>, end: Option<SystemTime>, files: Option<&SessionFiles>) -> Result<GameLog, String> {
     let path = safe_join(root, "logs/latest.log")?;
     let size = match std::fs::symlink_metadata(&path) {
         Ok(metadata) if crate::resources::linked(&metadata) => {
@@ -1532,7 +1608,7 @@ fn read_game_log_file(root: &Path, start: Option<SystemTime>, end: Option<System
         }
         Ok(metadata) if metadata.is_file() => {
             if (start.is_some() || end.is_some())
-                && !metadata.modified().is_ok_and(|time| current_log(time, start, end))
+                && !metadata.modified().is_ok_and(|time| current_file(&path, time, true, start, end, files))
             {
                 return Ok(GameLog::default());
             }
@@ -1575,7 +1651,8 @@ pub(crate) fn read_game_log_inner(
     let root = crate::minecraft::game_directory(&data.config, version_id, instance)?;
     let patched = instance.and_then(|row| row.last_patched_lwjgl.as_ref());
     let start = instance.and_then(launch_time);
-    let mut log = read_game_log_file(&root, start, next_shared_launch(&data, instance))?;
+    let files = instance.and_then(|row| data.session_files.get(&row.id));
+    let mut log = read_game_log_file(&root, start, next_shared_launch(&data, instance), files)?;
     // latest.log belongs to Minecraft. Keep the header in the launcher's
     // view and copied log, including when Minecraft never opened that file.
     if let Some(build) = patched {
@@ -2121,7 +2198,7 @@ mod tests {
         let mut other = RunningGame::new("g", 1, "other", Some("other".into()), &resolved, &fixture.game);
         for seconds in [30, 10] {
             other.started_at = at(seconds).to_rfc3339();
-            save_launch_history(&fixture.state, &other).unwrap();
+            save_launch_history(&fixture.state, &other, LaunchFiles::default()).unwrap();
         }
         // Reopen the saved session history as a later diagnosis would.
         let profile = fixture.state.data_dir.clone();
@@ -2156,7 +2233,7 @@ mod tests {
         }).unwrap();
         assert!(fixture.read().unwrap().path.is_none());
         let other = RunningGame::new("g", 1, "other", Some("other".into()), &fixture.game, &fixture.game);
-        save_launch_history(&fixture.state, &other).unwrap();
+        save_launch_history(&fixture.state, &other, LaunchFiles::default()).unwrap();
         let log = fixture.read().unwrap();
         fixture.cleanup();
         assert!(log.path.is_none());
@@ -2201,6 +2278,63 @@ mod tests {
     }
 
     #[test]
+    fn h1_report_inventory_handles_both_rounding_directions() {
+        let fixture = patched_session(None);
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir_all(&reports).unwrap();
+        let write = |name: &str, second: i64| {
+            let path = reports.join(name);
+            std::fs::write(&path, name).unwrap();
+            std::fs::File::options().write(true).open(path).unwrap()
+                .set_modified(chrono::Utc.timestamp_opt(second, 0).unwrap().into()).unwrap();
+        };
+        fixture.state.update(|data| {
+            data.instances.push(Instance {
+                id: "earlier".into(), version_id: "earlier".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                last_played: Some(chrono::Utc.timestamp_opt(1_699_999_990, 0).unwrap().to_rfc3339()),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        write("old.txt", 1_700_000_002);
+        let mut game = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
+        game.started_at = chrono::Utc.timestamp_millis_opt(1_700_000_001_400).unwrap().to_rfc3339();
+        let start = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let files = LaunchFiles::capture(&fixture.game, start.into());
+        save_launch_history(&fixture.state, &game, files).unwrap();
+        let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap().excerpt;
+        let before = diagnose();
+        write("current.txt", 1_700_000_001);
+        let after = diagnose();
+        let earlier = diagnose_instance_inner(&fixture.state, "earlier".into(), Some("earlier".into())).unwrap();
+        fixture.cleanup();
+        assert_eq!((before.as_str(), after.as_str()), ("", "current.txt"));
+        assert_eq!(earlier.excerpt, "old.txt");
+    }
+
+    #[test]
+    fn h1_rapid_fallback_ignores_unchanged_latest_log() {
+        let fixture = patched_session(Some(b"previous patched launch"));
+        let game = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
+        let start = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let files = LaunchFiles::capture(&fixture.game, start.into());
+        save_launch_history(&fixture.state, &game, files).unwrap();
+        let stale = fixture.read().unwrap();
+        fixture.state.update(|data| {
+            let files = data.session_files.get_mut("pack").unwrap().before.as_mut().unwrap();
+            files.latest.as_mut().unwrap().tail = None;
+            Ok(())
+        }).unwrap();
+        let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        std::fs::write(fixture.game.join("logs/latest.log"), "current stock launch").unwrap();
+        let current = fixture.read().unwrap();
+        fixture.cleanup();
+        assert!(stale.lines.is_empty() && diagnosis.excerpt.is_empty());
+        assert_eq!(current.lines[0].message, "current stock launch");
+    }
+
+    #[test]
     fn original_fallback_does_not_present_the_previous_patched_log_as_its_own() {
         let fixture = patched_session(Some(b"previous patched launch"));
         let path = fixture.game.join("logs/latest.log");
@@ -2208,7 +2342,7 @@ mod tests {
             .set_modified((chrono::Utc::now() - chrono::Duration::seconds(30)).into()).unwrap();
         assert_eq!(fixture.read().unwrap().lines[0].message, PATCH_LINE);
         let original = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
-        save_launch_history(&fixture.state, &original).unwrap();
+        save_launch_history(&fixture.state, &original, LaunchFiles::default()).unwrap();
         let stale = fixture.read().unwrap();
         std::fs::write(&path, "original launch").unwrap();
         let current = fixture.read().unwrap();
@@ -2579,7 +2713,7 @@ mod tests {
             let id = uuid::Uuid::new_v4().to_string();
             let (game, mut child) = record_game(
                 None, &fixture.state, &id, child, pid, "1.21.1", Some(&instance), &fixture.game, &fixture.game,
-                Some(patch.clone()),
+                Some(patch.clone()), LaunchFiles::default(), chrono::Utc::now(),
             ).await.unwrap();
             child.kill().await.unwrap();
             let data = &fixture.state.data_dir;
@@ -2631,6 +2765,7 @@ mod tests {
             let (game, mut child) = record_game(
                 None, &state, &id, child, pid, "pack", Some(&instance), &directory, &root,
                 Some(PatchedLwjgl { version: "3.3.3".into(), sha256: PATCH_HASH.into() }),
+                LaunchFiles::default(), chrono::Utc::now(),
             ).await.unwrap();
             let path = record_path(&profile, &id).unwrap();
             let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -2831,7 +2966,8 @@ mod tests {
             let pid = child.id().unwrap();
             let created = crate::process_output::scratch_owner::child_creation_time(&child).unwrap();
             let id = uuid::Uuid::new_v4().to_string();
-            let error = record_game(None, &state, &id, child, pid, "pack", None, data, data, None).await.err().unwrap();
+            let error = record_game(None, &state, &id, child, pid, "pack", None, data, data, None,
+                LaunchFiles::default(), chrono::Utc::now()).await.err().unwrap();
             assert_eq!(crate::errors::expected(error).code, "launch.gameRecordFailed");
             assert!(crate::game_process::GameProcess::recover(pid, created).unwrap().is_none());
             assert_eq!(std::fs::read(data.join("running-games")).unwrap(), b"conflict");

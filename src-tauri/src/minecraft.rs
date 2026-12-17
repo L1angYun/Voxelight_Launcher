@@ -5320,7 +5320,7 @@ async fn launch_prepared(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let (mut child, choice, previous_log, started) = state.control.start_game_checked(&task_id, |claim| {
+    let (mut child, choice, files, started, launch_time) = state.control.start_game_checked(&task_id, |claim| {
         let mut choice = lwjgl::Launch {
             enabled: config.use_patched_lwjgl,
             windows_x64: lwjgl::windows_x64(),
@@ -5339,7 +5339,7 @@ async fn launch_prepared(
             &command,
             &arguments[jvm_argument_count..],
         );
-        let previous_log = crate::processes::latest_stamp(&game_dir);
+        let files = crate::processes::LaunchFiles::capture(&game_dir, std::time::SystemTime::now());
         let start = || {
             if let Ok(patch) = &choice {
                 if !patch.still_valid(&state) {
@@ -5355,9 +5355,10 @@ async fn launch_prepared(
                 &arguments[jvm_argument_count..],
                 choice.as_ref().ok().map(|patch| patch.path.as_str()),
             );
+            let launch_time = chrono::Utc::now();
             let started = std::time::Instant::now();
             let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
-            Ok((child, choice, previous_log, started))
+            Ok((child, choice, files, started, launch_time))
         };
         match &credentials {
             Some(credentials) => app
@@ -5384,9 +5385,10 @@ async fn launch_prepared(
         return Err("Java 进程未提供 PID".into());
     };
     let game_id = uuid::Uuid::new_v4().to_string();
+    let previous_log = files.latest.clone();
     let (game, mut child) = crate::processes::record_game(
         Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
-        patch.as_ref().map(|value| value.info.clone()),
+        patch.as_ref().map(|value| value.info.clone()), files, launch_time,
     ).await.inspect_err(|_| launch_scratch.finished())?;
     #[cfg(windows)]
     if let Err(error) = launch_scratch.record_owner(&child, pid) {
