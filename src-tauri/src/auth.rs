@@ -12,7 +12,7 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
 };
@@ -217,7 +217,7 @@ pub struct AuthService {
     secrets: Arc<dyn SecretBackend>,
     devices: Mutex<HashMap<String, DeviceSession>>,
     authlib_sessions: Mutex<HashMap<String, AuthlibSession>>,
-    refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    refresh_locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     secret_mutation_lock: Mutex<CredentialState>,
 }
 
@@ -312,7 +312,7 @@ impl AuthService {
             secrets,
             devices: Mutex::new(HashMap::new()),
             authlib_sessions: Mutex::new(HashMap::new()),
-            refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            refresh_locks: Mutex::new(HashMap::new()),
             secret_mutation_lock: Mutex::new(CredentialState::default()),
         }
     }
@@ -945,6 +945,19 @@ impl AuthService {
         Ok((record, profile))
     }
 
+    // A paused launch keeps its token stable through spawn. Only refreshes of
+    // that account must wait. The guard and any waiters keep its lock alive.
+    fn refresh_lock(&self, account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.refresh_locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(lock) = locks.get(account_id).and_then(Weak::upgrade) {
+            return lock;
+        }
+        locks.retain(|_, lock| lock.strong_count() != 0);
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        locks.insert(account_id.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+
     #[cfg(test)]
     pub async fn refresh_account(&self, account_id: &str) -> Result<AuthenticatedAccount, String> {
         self.refresh_account_with_generation(account_id, None, |_: &AuthenticatedAccount| Ok(())).await
@@ -956,7 +969,7 @@ impl AuthService {
         generation: Option<&AccountGeneration>,
         commit: impl LoginCommit,
     ) -> Result<AuthenticatedAccount, String> {
-        let _guard = self.refresh_lock.lock().await;
+        let _guard = self.refresh_lock(account_id).lock_owned().await;
         let (record, generation) = self.record_snapshot(account_id, generation)?;
         let (_, account) = self.refresh_record(record, &generation, commit).await?;
         Ok(account)
@@ -980,7 +993,7 @@ impl AuthService {
     ) -> Result<(GameCredentials, tokio::sync::OwnedMutexGuard<()>), String> {
         // A refresh may invalidate the previous token before the new one is saved.
         // Launch keeps this guard until Java has consumed its command line.
-        let guard = cancellation.clone().during(self.refresh_lock.clone().lock_owned()).await?;
+        let guard = cancellation.clone().during(self.refresh_lock(account_id).lock_owned()).await?;
         let (mut record, generation) = self.record_snapshot(account_id, None)?;
         // Reading the record can block long after the refresh lock was acquired.
         cancellation.check()?;
@@ -3028,7 +3041,7 @@ mod tests {
             ).await;
             assert!(transport.calls.lock().unwrap().is_empty(), "started a refresh after cancellation");
             assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
-            assert!(auth.refresh_lock.try_lock().is_ok());
+            assert!(auth.refresh_lock(&expired.account_id).try_lock().is_ok());
         });
     }
 
@@ -3075,6 +3088,7 @@ mod tests {
             for mut record in [ms_record(), auth_record()] {
                 record.expires_at = Some(chrono::Utc::now().timestamp() + 3600);
                 service.save_record(&record).unwrap();
+                let lock = service.refresh_lock(&record.account_id);
                 let task = control.begin("launch", "fixture", "Fixture").unwrap();
                 let auth = service.clone();
                 let launch = crate::minecraft::cancellable_account_check(&control, |cancel| async move {
@@ -3088,7 +3102,7 @@ mod tests {
                     futures_util::future::join(launch, cancel)).await.unwrap();
                 assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
                 control.finish(&task, Some(crate::downloads::CANCELLED));
-                let _next = tokio::time::timeout(Duration::from_secs(2), service.refresh_lock.lock())
+                let _next = tokio::time::timeout(Duration::from_secs(2), lock.lock())
                     .await.expect("cancelled validation still holds the refresh lock");
             }
         });
@@ -3376,6 +3390,58 @@ mod tests {
     }
 
     #[test]
+    fn follow_paused_launch_allows_another_account_to_refresh() {
+        run(async {
+            let first = CredentialRecord {
+                account_id: "authlib-launch-account".into(),
+                uuid: SECOND_ID.into(),
+                access_token: "launch-token".into(),
+                ..auth_record()
+            };
+            let other = auth_record();
+            let (service, transport, _) = service(vec![
+                reply("https://auth.example.invalid/api/authserver/validate", 204, Value::Null),
+                reply("https://auth.example.invalid/api/authserver/refresh", 200, json!({
+                    "accessToken":"rotated-other-token", "clientToken":"test-client-token",
+                    "selectedProfile":{"id":PROFILE_ID, "name":"TestPlayer"}
+                })),
+                reply(
+                    &format!("https://auth.example.invalid/api/sessionserver/session/minecraft/profile/{PROFILE_ID}"),
+                    503, Value::Null,
+                ),
+            ]);
+            let service = Arc::new(service);
+            service.save_record(&first).unwrap();
+            service.save_record(&other).unwrap();
+            let control = crate::downloads::DownloadControl::default();
+            let task = control.begin("launch", "fixture", "Fixture").unwrap();
+            control.set_paused(&task, true);
+            let (ready, validated) = tokio::sync::oneshot::channel();
+            let auth = service.clone();
+            let launch = crate::minecraft::cancellable_account_check(&control, |cancel| async move {
+                let credentials = auth.game_credentials_until_cancelled(
+                    &first.account_id, |_: &AuthenticatedAccount| Ok(()), cancel,
+                ).await?;
+                ready.send(()).unwrap();
+                Ok(credentials)
+            });
+            let refresh = async {
+                validated.await.unwrap();
+                let result = tokio::time::timeout(
+                    Duration::from_secs(2), service.refresh_account(&other.account_id),
+                ).await;
+                control.set_paused(&task, false);
+                result
+            };
+            let (launch, refreshed) = futures_util::future::join(launch, refresh).await;
+            assert!(launch.is_ok());
+            refreshed.expect("paused launch blocked another account").unwrap();
+            assert_eq!(service.load_record(&other.account_id).unwrap().access_token, "rotated-other-token");
+            transport.done();
+        });
+    }
+
+    #[test]
     fn h1_authlib_refresh_cannot_rotate_the_token_before_spawn() {
         let record = auth_record();
         let id = record.account_id.clone();
@@ -3385,11 +3451,11 @@ mod tests {
             &id, |_: &AuthenticatedAccount| Ok(()), Default::default(),
         )).unwrap();
         auth.start_signed_in(&id, &credentials, || {
-            assert!(auth.refresh_lock.try_lock().is_err(), "another refresh could invalidate Java's token");
+            assert!(auth.refresh_lock(&id).try_lock().is_err(), "another refresh could invalidate Java's token");
             Ok(())
         }).unwrap();
         drop(guard);
-        assert!(auth.refresh_lock.try_lock().is_ok());
+        assert!(auth.refresh_lock(&id).try_lock().is_ok());
     }
 
     #[test]
