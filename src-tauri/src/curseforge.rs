@@ -1639,6 +1639,7 @@ async fn check_dependencies(
         .await
         .map_err(|_| "读取依赖时出现异常")??;
     let mut enabled_projects = HashMap::new();
+    let mut conflict_hashes = HashSet::new();
     let mut scanned_projects = false;
     let mut pending: VecDeque<Dependency> = selected.dependencies.clone().into();
     let mut visited = HashSet::new();
@@ -1662,7 +1663,8 @@ async fn check_dependencies(
         if project.data.id != dependency.mod_id || project.data.game_id != 432 {
             return Err(dependency_unavailable_error(&dependency.mod_id.to_string(), "项目身份或游戏不一致"));
         }
-        if dependency.relation_type == 5 {
+        let incompatible = dependency.relation_type == 5;
+        if incompatible {
             // Class and game tags describe compatible candidates, not what is
             // enabled on disk. Identify all three folders once per update.
             if !scanned_projects {
@@ -1670,30 +1672,47 @@ async fn check_dependencies(
                     let directory = safe_join(game_dir, kind.folder())?;
                     enabled_projects.extend(installed_dependencies(state, client, key, &directory, kind, None).await?);
                 }
+                // Only search file lists if some enabled bytes remain unidentified.
+                let identified: HashSet<_> = enabled_projects.values().flatten()
+                    .filter_map(|(_, file)| file.hashes.iter().find(|hash| hash.algo == 1))
+                    .map(|hash| format!("1:{}", hash.value.to_ascii_lowercase()))
+                    .collect();
+                if installed.values().flatten().any(|hash| hash.starts_with("1:") && !identified.contains(hash)) {
+                    conflict_hashes.extend(installed.values().flatten().cloned());
+                }
                 scanned_projects = true;
             }
             if let Some((name, _)) = enabled_projects.get(&dependency.mod_id).and_then(|files| files.first()) {
                 return Err(format!("{}{name}", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
             }
-            // A fingerprint miss cannot rule out a conflict. Long local names
-            // and MD5-only files can still match the project's file hashes.
         }
         let class = project.data.class_id.unwrap_or(0);
-        let known = installed.get(&class).filter(|hashes| !hashes.is_empty());
-        let dependency_loader = (class == 6).then_some(loader).flatten();
+        // Long local names and MD5-only files can miss fingerprint identification.
+        // Apply class, game version and loader filters only to required dependencies.
+        let (hashes, game_version, dependency_loader) = if incompatible {
+            (Some(&conflict_hashes), "", None)
+        } else {
+            (installed.get(&class), minecraft, (class == 6).then_some(loader).flatten())
+        };
+        let known = hashes.filter(|hashes| !hashes.is_empty());
         let mut found = None;
         let mut candidate = None;
         if known.is_some() || dependency.relation_type == 3 {
             for offset in (0..500).step_by(50) {
                 state.control.checkpoint().await?;
-                let (files, _) = in_task(
+                let (files, total) = in_task(
                     state,
-                    files_page(client, key, dependency.mod_id, minecraft, dependency_loader, offset),
+                    files_page(client, key, dependency.mod_id, game_version, dependency_loader, offset),
                 )
                 .await.map_err(request_error)?;
-                let short = files.len() < 50;
+                let last = files.len() < 50 || (incompatible && total == Some((offset + files.len()) as u64));
                 for file in files {
-                    if !compatible(&file, minecraft, dependency_loader) {
+                    let eligible = if incompatible {
+                        matches!(file.game_id, 0 | 432)
+                    } else {
+                        compatible(&file, minecraft, dependency_loader)
+                    };
+                    if !eligible {
                         continue;
                     }
                     if let Some(hashes) = known {
@@ -1709,7 +1728,7 @@ async fn check_dependencies(
                     }
                     prefer_dependency(&mut candidate, file);
                 }
-                if found.is_some() || short || (known.is_none() && candidate.as_ref().is_some_and(|f| f.release_type == 1)) {
+                if found.is_some() || last || (known.is_none() && candidate.as_ref().is_some_and(|f| f.release_type == 1)) {
                     break;
                 }
                 if offset == 450 && known.is_some() {
@@ -1720,7 +1739,7 @@ async fn check_dependencies(
                 }
             }
         }
-        if dependency.relation_type == 5 {
+        if incompatible {
             if found.is_some() {
                 return Err(format!("{}{}", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX, project.data.name));
             }
@@ -3794,7 +3813,7 @@ mod tests {
         assert_eq!(api.header(1, ":path").as_deref(), Some("/fingerprints/432"));
     }
 
-    fn assert_shader_hash_conflict(name: &str, md5_only: bool) {
+    fn assert_shader_hash_conflict(name: &str, md5_only: bool, class: Option<u64>, tags: [&str; 2]) {
         let (folder, state) = u27_state();
         let client = api_client(&state).unwrap();
         let mods = folder.path().join("mods");
@@ -3805,8 +3824,10 @@ mod tests {
         shader.dependencies = vec![Dependency { mod_id: 999, relation_type: 5 }];
         let mut project = u27_project(Some(true), None);
         project["id"] = 999.into();
+        project["classId"] = serde_json::json!(class);
         let mut installed = u27_file(Some(U27_CDN));
         installed["modId"] = 999.into();
+        installed["gameVersions"] = serde_json::json!(tags);
         installed["fileFingerprint"] = fingerprint::fingerprint_bytes(b"abc").into();
         let mut answers = vec![api_answer(project)];
         if md5_only {
@@ -3819,16 +3840,56 @@ mod tests {
             &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
         )).unwrap_err());
         assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+        assert_eq!(api.count(), if md5_only { 3 } else { 2 });
+        let query = api.header(api.count() - 1, ":path").unwrap();
+        assert!(query.starts_with("/mods/999/files?"), "{query}");
+        assert!(!query.contains("gameVersion=") && !query.contains("modLoaderType="), "{query}");
     }
 
     #[test]
     fn shader_update_rejects_conflicting_mod_with_long_local_name() {
-        assert_shader_hash_conflict(&format!("{}.jar", "模".repeat(53)), false);
+        assert_shader_hash_conflict(&format!("{}.jar", "模".repeat(53)), false, Some(6), ["1.21.1", "Fabric"]);
     }
 
     #[test]
     fn shader_update_rejects_conflicting_md5_only_mod() {
-        assert_shader_hash_conflict("conflict.jar", true);
+        assert_shader_hash_conflict("conflict.jar", true, Some(6), ["1.21.1", "Fabric"]);
+    }
+
+    #[test]
+    fn shader_update_checks_unclassified_conflicts_after_a_fingerprint_miss() {
+        assert_shader_hash_conflict("conflict.jar", true, None, ["1.21.1", "Fabric"]);
+    }
+
+    #[test]
+    fn shader_update_checks_other_game_tags_after_a_fingerprint_miss() {
+        assert_shader_hash_conflict(&format!("{}.jar", "模".repeat(53)), false, Some(6), ["1.19.4", "Forge"]);
+    }
+
+    #[test]
+    fn shader_update_stops_after_a_complete_conflict_listing() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mods = folder.path().join("mods");
+        fs::create_dir(&mods).unwrap();
+        fs::write(mods.join("unidentified.jar"), b"unrelated").unwrap();
+        let mut shader = example();
+        shader.dependencies = vec![Dependency { mod_id: 456, relation_type: 5 }];
+        let mut project = u27_project(Some(true), None);
+        project["classId"] = serde_json::Value::Null;
+        let page = serde_json::json!({
+            "data": vec![u27_file(Some(U27_CDN)); 50],
+            "pagination": {"totalCount": 50}
+        });
+        let api = RangeServer::new(vec![
+            api_answer(project), api_answer(serde_json::json!({"exactMatches": []})),
+            Scripted::ok(page.to_string().as_bytes(), "\"j\""), Scripted::status(403),
+        ]);
+        let result = run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
+        ));
+        assert_eq!(api.count(), 3, "one complete page, without an extra lookup");
+        result.unwrap();
     }
 
     #[test]
