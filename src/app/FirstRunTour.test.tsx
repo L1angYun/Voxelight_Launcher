@@ -290,6 +290,27 @@ describe("FirstRunTour", () => {
     expect(tourButton("Re-scan").disabled).toBe(false);
   });
 
+  it.each([
+    ["http", "proxy.example", false],
+    ["https", "127.0.0.1", false],
+    ["http", " 127.0.0.1 ", true],
+  ] as const)("matches the whole proxy endpoint for %s://%s on the detected port", async (proxyScheme, proxyHost, matches) => {
+    const stub = installLauncher();
+    Object.assign(stub.config, { proxyMode: "custom", proxyScheme, proxyHost, proxyPort: 7890 });
+    state.desktop = true;
+    const local = { scheme: "http", host: "127.0.0.1", port: 7890, url: "http://127.0.0.1:7890", label: "Local", source: "localPort" };
+    vi.mocked(command).mockImplementation(async (name) => {
+      if (name === "detect_local_proxies") return { systemProxy: null, candidates: [local] };
+      return name === "detect_java" ? [] : null;
+    });
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    expect(tour()?.textContent).toContain(local.url);
+    if (!matches) await click(tourButton("Use proxy"));
+    expect(tourButton("Selected").disabled).toBe(true);
+  });
+
   it("opens Settings > Lumen from Set up now after the first run ends", async () => {
     const stub = installLauncher();
     const onSetUpLumen = vi.fn();

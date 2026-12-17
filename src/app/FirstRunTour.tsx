@@ -518,6 +518,19 @@ export function FirstRunTour({
   const morePlayers = accounts.length - shownPlayers.length;
   const javaState: StatusMarkState = javaBusy ? "busy" : javaList && javaList.length > 0 ? "ok" : "unknown";
   const showNetwork = Boolean(proxyReport) || desktop;
+  const candidate = !proxyReport?.systemProxy ? proxyReport?.candidates[0] : undefined;
+  const customProxy = draft.proxyMode === "custom" && draft.proxyHost.trim();
+  const selectedProxy = Boolean(candidate && customProxy
+    && draft.proxyScheme.trim().toLowerCase() === candidate.scheme
+    && customProxy.toLowerCase() === candidate.host.trim().toLowerCase()
+    && draft.proxyPort === candidate.port);
+  const proxyStatus = !proxyReport
+    ? t("shell:tour.oobe.environment.proxyChecking")
+    : customProxy
+      ? t("shell:tour.oobe.environment.proxyCustom", { url: `${draft.proxyScheme}://${customProxy}:${draft.proxyPort}` })
+      : proxyReport.systemProxy
+        ? t("shell:tour.oobe.environment.proxySystem", { url: proxyReport.systemProxy.url })
+        : candidate ? "" : t("shell:tour.oobe.environment.proxyDirect");
   const noVersions = (data?.instances.length ?? 0) === 0;
   const lumenKeys = assistantShortcut(t);
 
@@ -789,31 +802,20 @@ export function FirstRunTour({
                   <span className="vx-oobe__check-text">
                     <span className="vx-oobe__check-title"><Radar size={14} aria-hidden="true" />{t("shell:tour.oobe.environment.proxyTitle")}</span>
                     <span className="vx-oobe__muted">
-                      {!proxyReport
-                        ? t("shell:tour.oobe.environment.proxyChecking")
-                        : draft.proxyMode === "custom" && draft.proxyHost
-                          ? t("shell:tour.oobe.environment.proxyCustom", {
-                            url: `${draft.proxyScheme}://${draft.proxyHost}:${draft.proxyPort}`,
-                          })
-                          : proxyReport.systemProxy
-                            ? t("shell:tour.oobe.environment.proxySystem", { url: proxyReport.systemProxy.url })
-                            : proxyReport.candidates[0]
-                              ? t("shell:tour.oobe.environment.proxyLocalFound", {
-                                url: proxyReport.candidates[0].url,
-                                label: proxyReport.candidates[0].label,
-                              })
-                              : t("shell:tour.oobe.environment.proxyDirect")}
+                      {proxyStatus}
+                      {candidate && !selectedProxy && (
+                        <>{proxyStatus && " "}{t("shell:tour.oobe.environment.proxyLocalFound", { url: candidate.url, label: candidate.label })}</>
+                      )}
                     </span>
                   </span>
-                  {proxyReport && !proxyReport.systemProxy && proxyReport.candidates[0] ? (
+                  {candidate ? (
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => adoptLocalProxy(proxyReport.candidates[0])}
+                      disabled={selectedProxy}
+                      onClick={() => adoptLocalProxy(candidate)}
                     >
-                      {draft.proxyMode === "custom" && draft.proxyPort === proxyReport.candidates[0].port
-                        ? t("shell:tour.oobe.environment.proxyApplied")
-                        : t("shell:tour.oobe.environment.proxyUse")}
+                      {selectedProxy ? t("shell:tour.oobe.environment.proxyApplied") : t("shell:tour.oobe.environment.proxyUse")}
                     </Button>
                   ) : null}
                 </li>
