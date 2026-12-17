@@ -19,6 +19,8 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   desktop: true,
   command: vi.fn(),
 }));
+const lumen = vi.hoisted(() => ({ configured: false, openLumen: vi.fn() }));
+vi.mock("../../app/controller/LumenProvider", () => ({ useLumen: () => lumen }));
 const launcher = vi.hoisted(() => ({
   running: [] as { gameId: string; instanceId: string }[],
   run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
@@ -56,6 +58,8 @@ const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button"
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   launcher.running = [];
+  lumen.configured = false;
+  lumen.openLumen.mockClear();
   commandMock.mockReset();
   commandMock.mockImplementation(async (name) => {
     if (name === "read_game_log") return { path: "C:\\Fixture\\logs\\latest.log", lines, truncated: false };
@@ -225,6 +229,40 @@ describe("instance logs workspace", () => {
     await render();
     expect(skipLine(container)).toEqual([expect.stringContaining(disclosure)]);
     expect(container.querySelector(".vx-panel h2")).toBeNull();
+  });
+
+  it("offers analysis, export and configured Lumen for a patched LWJGL crash before latest.log exists", async () => {
+    lumen.configured = true;
+    const sha256 = "c6e89cb7".padEnd(64, "1");
+    const disclosure = `Using Voxelight patched lwjgl.dll (LWJGL 3.3.3, SHA-256 ${sha256})`;
+    commandMock.mockResolvedValueOnce({
+      path: null, lines: [{ time: null, thread: null, level: "info", message: disclosure }], truncated: false,
+    }).mockResolvedValueOnce({
+      kind: "empty", excerpt: disclosure, patchedLwjgl: { version: "3.3.3", sha256 }, reviewHash: "early-crash",
+    });
+    await render();
+    const ask = () => buttons().find((button) => button.textContent === "Ask Lumen to analyze");
+    const beforeAnalysis = ask();
+    await analyze();
+    expect(openDialog()?.querySelector(".vx-logs__lwjgl-hash")?.textContent).toContain(sha256);
+    const dialogButton = (label: string) => [...openDialog()!.querySelectorAll("button")].find((button) => button.textContent === label)!;
+    await act(async () => dialogButton("Export diagnostics").click());
+    expect(commandMock).toHaveBeenCalledWith("export_diagnostics", {
+      versionId: "1.21.1", instanceId: "fixture", reviewHash: "early-crash", outputPath: "C:\\out\\report.txt",
+    });
+    await act(async () => dialogButton("Close").click());
+    expect(beforeAnalysis).toBeDefined();
+    await act(async () => ask()!.click());
+    expect(lumen.openLumen).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.stringContaining('instanceId "fixture"'), autoSend: true,
+    }));
+  });
+
+  it("does not offer Lumen for ordinary info lines in latest.log", async () => {
+    lumen.configured = true;
+    commandMock.mockResolvedValueOnce({ path: "latest.log", lines: [lines[2]], truncated: false });
+    await render();
+    expect(buttons().some((button) => button.textContent === "Ask Lumen to analyze")).toBe(false);
   });
 
   it("names the patched lwjgl.dll and its SHA-256 where the diagnosis lists what the start used", async () => {
