@@ -33,8 +33,8 @@ vi.mock("../../app/controller/LauncherProvider", () => ({
   }),
 }));
 
-const translate = vi.hoisted(() => (key: string, params?: Record<string, unknown>) =>
-  params?.target ? `${key}: ${String(params.target)}` : key);
+const translate = vi.hoisted(() => vi.fn((key: string, params?: Record<string, unknown>) =>
+  params?.target ? `${key}: ${String(params.target)}` : key));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: translate }),
@@ -84,6 +84,7 @@ describe("LumenContext", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     commandMock.mockReset();
     eventsMock.mockClear();
+    translate.mockClear();
     launcherState.notice = null;
     launcherState.instances = [];
     container = document.createElement("div");
@@ -233,6 +234,25 @@ describe("LumenContext", () => {
 
     await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Pack", instanceId: "version-1.21.1", hint: "somethingNew" } });
     expect(latest.wakeRequest?.prompt).toBe(base);
+  });
+
+  it("wakes for a patched LWJGL failure without an exit code and uses the missing-code placeholder", async () => {
+    commandMock.mockResolvedValue(readyStatus);
+    await mountProvider();
+    const patchedLwjgl = { version: "3.3.3", sha256: "c6e8", persisted: true };
+    const crash = (params: Record<string, unknown>) => publishNotice({ kind: "error", code: "game.crashed", params });
+    await crash({ code: null });
+    await crash({ code: null, patchedLwjgl: {} });
+    await crash({ code: null, patchedLwjgl, requestedStop: true });
+    await crash({ code: 0, patchedLwjgl });
+    expect(latest.open).toBe(false);
+
+    await crash({ code: null, patchedLwjgl });
+    expect(latest.open).toBe(true);
+    expect(latest.wakeRequest?.autoSend).toBe(true);
+    expect(latest.wakeRequest?.prompt).toContain("shell:assistant.wake.knownCause.patchedLwjglKept");
+    expect(translate).toHaveBeenCalledWith("shell:assistant.wake.crashReason", expect.objectContaining({ code: "—" }));
+    expect(translate).toHaveBeenCalledWith("shell:assistant.wake.crashPrompt", expect.objectContaining({ code: "—" }));
   });
 
   it("does not replay a missed crash when proactive mode is enabled later", async () => {

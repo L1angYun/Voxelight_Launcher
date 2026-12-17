@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { patchedLwjglFailure } from "../../features/lwjgl/patchedLwjglNotice";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { command, desktop } from "../../lib/launcher";
 import { useLauncher } from "./LauncherProvider";
@@ -143,8 +144,9 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     lastNotice.current = notice;
     if (!configured || !proactive || !desktop || notice?.kind !== "error") return;
     if (notice.code !== "game.crashed" && notice.code !== "game.exited") return;
-    const { code, instanceId, name, requestedStop, hint, patchedLwjgl } = notice.params ?? {};
-    if (requestedStop || typeof code !== "number" || code === 0) return;
+    const { code: exitCode, instanceId, name, requestedStop, hint, patchedLwjgl } = notice.params ?? {};
+    if (requestedStop || exitCode === 0 || (typeof exitCode !== "number" && !patchedLwjglFailure(notice))) return;
+    const code = typeof exitCode === "number" ? exitCode : "—";
     if (document.querySelector("dialog[open], .vx-tour[data-present='true']")) return;
     const instance = data.instances.find((item) => item.id === instanceId);
     const target = instance?.name ?? (typeof name === "string" ? name : "Minecraft");
