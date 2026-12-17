@@ -183,12 +183,16 @@ pub fn run() {
                 });
             }
             app.manage(auth);
-            let window_config = match app.config().app.windows.first().cloned() {
+            let mut window_config = match app.config().app.windows.first().cloned() {
                 Some(config) => config,
                 None => fail_startup(
                     "启动器窗口配置缺失。请重新安装 Voxelight Launcher。".into(),
                 ),
             };
+            if let Ok(Some(screen)) = app.primary_monitor() {
+                let free = screen.work_area().size.to_logical::<f64>(screen.scale_factor());
+                platform::fit_window(&mut window_config, free.width, free.height);
+            }
             let build_window = |profile: Option<&Path>| -> Result<(), String> {
                 let builder = tauri::WebviewWindowBuilder::from_config(
                     app,

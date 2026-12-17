@@ -119,6 +119,17 @@ pub(crate) fn initial_window_background(theme: &str) -> tauri::webview::Color {
     resolve_initial_window_background(theme, system_prefers_light())
 }
 
+/// Shrinks the configured window, and the smallest size it allows, to the free part of a screen (logical pixels).
+/// Tauri's `preventOverflow` keeps the minimum, which is taller than the free part of a 1080p screen at 150 %.
+pub(crate) fn fit_window(window: &mut tauri::utils::config::WindowConfig, width: f64, height: f64) {
+    // The invisible resize frame lies outside the page, so a window as large as the free part would still stick out.
+    let (width, height) = ((width - 24.0).max(640.0), (height - 16.0).max(480.0));
+    window.width = window.width.min(width);
+    window.height = window.height.min(height);
+    window.min_width = window.min_width.map(|min| min.min(width));
+    window.min_height = window.min_height.map(|min| min.min(height));
+}
+
 #[tauri::command]
 pub fn get_system_appearance() -> SystemAppearance {
     current_system_appearance()
@@ -270,5 +281,26 @@ mod tests {
         assert_eq!(resolve_initial_window_background("system", false), dark);
         assert_eq!(resolve_initial_window_background("light", false), light);
         assert_eq!(resolve_initial_window_background("dark", true), dark);
+    }
+
+    #[test]
+    fn the_window_fits_the_free_part_of_the_screen() {
+        let configured = || {
+            let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+            serde_json::from_value::<tauri::utils::config::WindowConfig>(config["app"]["windows"][0].clone()).unwrap()
+        };
+        let sizes = |width, height| {
+            let mut window = configured();
+            fit_window(&mut window, width, height);
+            (window.width, window.height, window.min_width.unwrap(), window.min_height.unwrap())
+        };
+        // 1080p at 100 %: room to spare, nothing changes.
+        assert_eq!(sizes(1920.0, 1032.0), (1440.0, 930.0, 1050.0, 720.0));
+        // 1080p at 125 %: the default is too tall, the minimum fits.
+        assert_eq!(sizes(1536.0, 816.0), (1440.0, 800.0, 1050.0, 720.0));
+        // 1080p at 150 %: even the minimum is too tall.
+        assert_eq!(sizes(1280.0, 672.0), (1256.0, 656.0, 1050.0, 656.0));
+        // A screen that reports nothing useful never makes an unusable window.
+        assert_eq!(sizes(0.0, 0.0), (640.0, 480.0, 640.0, 480.0));
     }
 }
