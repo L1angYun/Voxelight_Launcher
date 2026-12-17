@@ -589,7 +589,8 @@ fn c10_an_installed_version_modrinth_no_longer_has_allows_any_version_but_a_fail
     let error = scenario.plan(&runtime, None).err().unwrap();
     assert_eq!(crate::errors::expected(error).code, "modpack.platformUnavailable", "any other failure stops the plan");
     for _ in 0..2 {
-        assert_eq!(scenario.plan(&runtime, None).err().unwrap(), crate::resources::MODRINTH_RATE_LIMITED);
+        let error = crate::errors::expected(scenario.plan(&runtime, None).err().unwrap());
+        assert_eq!(serde_json::to_value(error).unwrap()["code"], "discover.modrinthRateLimited");
     }
     assert_eq!(api.count(), 10, "a retry respects the pack metadata deadline");
 }

@@ -607,6 +607,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             RESOURCE_RECOVERY_REQUIRED => "resource.recoveryRequired",
             RESOURCE_PLAN_CHANGED => "resource.planChanged",
             RESOURCE_NOT_NEWER => "resource.notNewer",
+            crate::resources::MODRINTH_RATE_LIMITED => "discover.modrinthRateLimited",
             RESTORE_PENDING => "instance.restorePending",
             CONVERSION_PENDING => "instance.conversionPending",
             INSTALL_GAME_RUNNING => "install.gameRunning",
@@ -810,7 +811,6 @@ pub(crate) fn discover_error(source: DiscoverSource, error: AppError) -> AppErro
             crate::resources::MODRINTH_UNREACHABLE | crate::resources::MODRINTH_READ_FAILED => {
                 "discover.modrinthUnreachable"
             }
-            crate::resources::MODRINTH_RATE_LIMITED => "discover.modrinthRateLimited",
             crate::curseforge::CF_UNREACHABLE | crate::curseforge::CF_READ_FAILED => {
                 "discover.curseforgeUnreachable"
             }
