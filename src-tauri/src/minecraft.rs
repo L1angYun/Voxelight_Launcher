@@ -118,10 +118,14 @@ async fn cache_verified_profile(state: &LauncherState, id: &str, bytes: &[u8]) -
 }
 
 fn read_manifest_cache_sync(data_dir: &Path, file: &str) -> Option<Value> {
-    let bytes = fs::read(data_dir.join(file)).ok()?;
-    let value = parse_json(&bytes).ok()?;
-    validate_manifest(&value).ok()?;
-    Some(value)
+    use std::io::Read;
+    let file = fs::File::open(data_dir.join(file)).ok()?;
+    if file.metadata().ok()?.len() > MAX_MANIFEST_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_MANIFEST_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    parse_manifest(&bytes).ok()
 }
 
 fn read_cached_manifests_sync(data_dir: &Path, source: &str) -> Vec<Value> {
@@ -718,6 +722,9 @@ pub(crate) async fn valid_manifest_response(response: reqwest::Response) -> bool
 }
 
 fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(METADATA_TOO_LARGE.into());
+    }
     let value = parse_json(bytes)?;
     validate_manifest(&value)?;
     Ok(value)
@@ -763,10 +770,9 @@ fn manifest_cache_file(mirror: bool) -> &'static str {
 }
 
 async fn read_manifest_cache(state: &LauncherState, file: &str) -> Option<Value> {
-    let bytes = tokio::fs::read(state.data_dir.join(file)).await.ok()?;
-    let value = parse_json(&bytes).ok()?;
-    validate_manifest(&value).ok()?;
-    Some(value)
+    let directory = state.data_dir.clone();
+    let file = file.to_owned();
+    tokio::task::spawn_blocking(move || read_manifest_cache_sync(&directory, &file)).await.ok()?
 }
 
 async fn profile_ownership_manifests(state: &LauncherState) -> Vec<Value> {
@@ -9333,6 +9339,25 @@ mod tests {
             assert!(manifest_with_resolver(&state, "official", &offline).await.is_err());
             drop(state);
             fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn oversized_manifest_caches_are_ignored() {
+        block_on(async {
+            let dir = source_test_directory("oversized-cache");
+            let state = source_test_state(&dir);
+            let mut bytes = manifest_fixture(vec![json!({
+                "id":"source-test","url":"https://piston-meta.mojang.com/version.json","sha1":"a".repeat(40)
+            })]);
+            bytes.resize(MAX_MANIFEST_BYTES as usize + 1, b' ');
+            let file = manifest_cache_file(false);
+            fs::write(dir.join(file), bytes).unwrap();
+            let sync = read_manifest_cache_sync(&dir, file);
+            let asynchronous = read_manifest_cache(&state, file).await;
+            assert!(sync.is_none() && asynchronous.is_none());
+            drop(state);
+            fs::remove_dir_all(dir).unwrap();
         });
     }
 
