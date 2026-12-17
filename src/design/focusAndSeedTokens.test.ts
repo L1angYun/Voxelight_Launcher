@@ -61,7 +61,13 @@ describe("focus halo and the three focus modes (DL-01 goal 5)", () => {
     expect(light["--focus-halo-color"]).toBe("rgb(255 255 255 / .9)");
     expect(root["--focus-ring-color"]).toBe("var(--accent-indicator)");
     expect(root["--focus-ring"]).toBe("var(--focus-ring-width) solid var(--focus-ring-color)");
-    expect(root["--focus-halo"]).toBe("0 0 0 calc(var(--focus-ring-offset) + var(--focus-ring-width) + 1px) var(--focus-halo-color)");
+    expect(root["--focus-halo"]).toBe("0 0 0 var(--focus-reach) var(--focus-halo-color)");
+    // How far the ring and its halo reach past the box. A plain length, because
+    // Chromium drops calc() in overflow-clip-margin, which a clip around a focused
+    // control uses to keep the ring whole.
+    const px = (name: string) => Number(/^(\d+)px$/.exec(root[name] ?? "")?.[1] ?? NaN);
+    expect(root["--focus-reach"]).toMatch(/^\d+px$/);
+    expect(px("--focus-reach")).toBe(px("--focus-ring-offset") + px("--focus-ring-width") + 1);
     expect(root["--focus-halo-inset"]).toBe("inset 0 0 0 calc(1px - var(--focus-ring-offset-inset)) var(--focus-halo-color)");
     expect(root["--focus-halo-field"]).toBe("0 0 0 2px var(--focus-halo-color)");
     expect(root["--field-focus"]).toBe("0 0 0 1px var(--focus-ring-color)");

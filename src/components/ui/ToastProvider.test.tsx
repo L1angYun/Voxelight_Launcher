@@ -143,7 +143,8 @@ it("glides both dimensions when a wrapped launcher message shrinks to one line",
     expect(document.activeElement).toBe(dismiss);
     expect(box.style.overflow).toBe("clip");
     // The halo extends one pixel past the outer edge of the focus ring.
-    expect(size["overflow-clip-margin"]).toBe("calc(var(--focus-ring-offset) + var(--focus-ring-width) + 1px)");
+    // A plain length: Chromium drops calc() in overflow-clip-margin and clips at the edge.
+    expect(size["overflow-clip-margin"]).toBe("var(--focus-reach)");
   } finally {
     if (animate) Element.prototype.animate = animate;
     else Reflect.deleteProperty(Element.prototype, "animate");

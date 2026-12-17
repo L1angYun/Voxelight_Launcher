@@ -154,7 +154,7 @@
    the surface padding and border inside both the host and toast limits. */
 .vx-toast__size { display: flex; align-items: center; justify-content: flex-end; }
 .vx-toast__size:focus-within {
-  overflow-clip-margin: calc(var(--focus-ring-offset) + var(--focus-ring-width) + 1px);
+  overflow-clip-margin: var(--focus-reach);
 }
 .vx-toast .vx-toast__row {
   display: flex;

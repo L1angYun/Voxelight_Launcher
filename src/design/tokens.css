@@ -311,7 +311,10 @@
      control: ring 2px outside the box, halo from the box edge to 1px past the ring;
      inset: ring inside the box edge, halo 1px inside the ring;
      field: the 1px border plus --field-focus as the ring, halo 1px past it. */
-  --focus-halo: 0 0 0 calc(var(--focus-ring-offset) + var(--focus-ring-width) + 1px) var(--focus-halo-color);
+  /* How far the ring and its halo reach past the box: offset + width + 1px. A plain
+     length, because Chromium drops calc() in overflow-clip-margin. */
+  --focus-reach: 5px;
+  --focus-halo: 0 0 0 var(--focus-reach) var(--focus-halo-color);
   --focus-halo-inset: inset 0 0 0 calc(1px - var(--focus-ring-offset-inset)) var(--focus-halo-color);
   --focus-halo-field: 0 0 0 2px var(--focus-halo-color);
   --field-focus: 0 0 0 1px var(--focus-ring-color);
