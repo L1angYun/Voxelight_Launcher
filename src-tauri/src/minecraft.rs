@@ -294,11 +294,14 @@ fn r4_generated_javaagent_game_dir_and_natives_are_not_verbatim() {
 }
 
 pub fn log(app: &AppHandle, state: &LauncherState, level: &str, message: impl Into<String>) {
-    log_optional(Some(app), state, level, message);
+    log_optional(Some(app), state, None, level, message);
 }
 
-pub(crate) fn log_optional(app: Option<&AppHandle>, state: &LauncherState, level: &str, message: impl Into<String>) {
+pub(crate) fn log_optional(
+    app: Option<&AppHandle>, state: &LauncherState, game_id: Option<&str>, level: &str, message: impl Into<String>,
+) {
     let event = LogEvent {
+        game_id: game_id.map(str::to_owned),
         level: level.into(),
         message: crate::processes::redact(&message.into()),
         timestamp: chrono::Utc::now().to_rfc3339(),
@@ -3448,14 +3451,15 @@ const JAVA_EXECUTABLE: &str = "java.exe";
 #[cfg(not(windows))]
 const JAVA_EXECUTABLE: &str = "java";
 
-fn java_probe_command(path: &Path) -> Option<tokio::process::Command> {
-    let name = path.file_name()?.to_str()?;
+fn java_executable_name(name: &std::ffi::OsStr) -> bool {
     #[cfg(windows)]
-    if !name.eq_ignore_ascii_case(JAVA_EXECUTABLE) && !name.eq_ignore_ascii_case("javaw.exe") {
-        return None;
-    }
+    { name.eq_ignore_ascii_case(JAVA_EXECUTABLE) || name.eq_ignore_ascii_case("javaw.exe") }
     #[cfg(not(windows))]
-    if name != JAVA_EXECUTABLE {
+    { name == JAVA_EXECUTABLE }
+}
+
+fn java_probe_command(path: &Path) -> Option<tokio::process::Command> {
+    if !java_executable_name(path.file_name()?) {
         return None;
     }
     let mut command = tokio::process::Command::new(path);
@@ -3513,6 +3517,10 @@ fn find_java(directory: &Path, depth: usize, output: &mut Vec<PathBuf>) {
 }
 
 fn java_candidates(config: &Config, data_dir: &Path) -> Vec<PathBuf> {
+    java_candidates_with_path(config, data_dir, std::env::var_os("PATH"))
+}
+
+fn java_candidates_with_path(config: &Config, data_dir: &Path, paths: Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if !config.java_path.trim().is_empty() {
         candidates.push(PathBuf::from(&config.java_path));
@@ -3520,11 +3528,16 @@ fn java_candidates(config: &Config, data_dir: &Path) -> Vec<PathBuf> {
     if let Some(home) = std::env::var_os("JAVA_HOME") {
         candidates.push(PathBuf::from(home).join("bin").join(JAVA_EXECUTABLE));
     }
-    if let Some(paths) = std::env::var_os("PATH") {
+    if let Some(paths) = paths {
         for directory in std::env::split_paths(&paths) {
             candidates.push(directory.join(JAVA_EXECUTABLE));
         }
     }
+    let mut unique = HashSet::new();
+    let mut keep = |p: &PathBuf| p.is_file() && crate::instances::checked_absolute(p).is_ok()
+        && unique.insert(p.canonicalize().unwrap_or_else(|_| p.clone()));
+    candidates.retain(&mut keep);
+    let mut discovered = Vec::new();
     for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
         if let Some(base) = std::env::var_os(key) {
             for directory in [
@@ -3535,17 +3548,14 @@ fn java_candidates(config: &Config, data_dir: &Path) -> Vec<PathBuf> {
                 "BellSoft",
                 "Programs/Eclipse Adoptium",
             ] {
-                find_java(&PathBuf::from(&base).join(directory), 4, &mut candidates);
+                find_java(&PathBuf::from(&base).join(directory), 4, &mut discovered);
             }
         }
     }
     // Choosing a game-data directory never authorizes arbitrary executables in it.
-    find_java(&data_dir.join("runtimes"), 5, &mut candidates);
-    // Keep the first spelling (in particular a user pin), but probe each
-    // physical path only once, including non-ASCII case aliases on Windows.
-    let mut unique = HashSet::new();
-    candidates.retain(|p| p.is_file() && crate::instances::checked_absolute(p).is_ok()
-        && unique.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
+    let mut managed = Vec::new();
+    find_java(&data_dir.join("runtimes"), 5, &mut managed);
+    candidates.extend(discovered.into_iter().chain(managed).filter(keep));
     candidates
 }
 
@@ -3813,9 +3823,8 @@ async fn select_java(
     pick_intact_java(runtimes, config, data_dir, constraint).await
 }
 
-/// An automatic pick reuses a launcher-installed runtime only while its saved
-/// manifest still matches its files; a damaged one is passed over so the
-/// staged install repairs it. A Java the user chose by path is left to them.
+/// Verify launcher-managed runtimes even when pinned. A failed automatic
+/// choice can be repaired, but a pin must never be silently replaced.
 async fn pick_intact_java(
     mut runtimes: Vec<JavaRuntime>,
     config: &Config,
@@ -3825,12 +3834,12 @@ async fn pick_intact_java(
     loop {
         let picked = pick_configured_java(&runtimes, &config.java_path, constraint);
         let Ok(java) = &picked else { return picked };
-        if !config.java_path.trim().is_empty() {
-            return picked;
-        }
         let Some(root) = managed_runtime_root(data_dir, &java.path) else { return picked };
         if managed_runtime_intact(&root).await {
             return picked;
+        }
+        if !config.java_path.trim().is_empty() {
+            return Err(JavaMismatch(crate::errors::JAVA_MANAGED_DAMAGED.into()));
         }
         let damaged = java.path.clone();
         runtimes.retain(|runtime| runtime.path != damaged);
@@ -3842,7 +3851,7 @@ async fn pick_intact_java(
 fn managed_runtime_root(data_dir: &Path, java: &str) -> Option<PathBuf> {
     use std::path::Component::Normal;
     let java = Path::new(java);
-    if !java.file_name()?.eq_ignore_ascii_case(JAVA_EXECUTABLE) {
+    if !java_executable_name(java.file_name()?) {
         return None;
     }
     // Resolve the directories so aliases still match if Java disappears after probing.
@@ -4295,23 +4304,50 @@ fn prepare_natives(
 /// `DllMain` query the JVM before `JNI_OnLoad` sets its pointer. Since 3.3.5, LWJGL
 /// only queries the JVM on detach for threads it attached itself (upstream 9a485c1).
 fn lwjgl_load_race(metadata: &Value) -> bool {
-    metadata["libraries"].as_array().into_iter().flatten().any(|library| {
-        let name = library["name"].as_str().unwrap_or_default();
-        // "org.lwjgl:lwjgl:3.3.1@jar" names its extension, as `maven_path` accepts.
-        let coordinate = name.split_once('@').map_or(name, |(coordinate, _)| coordinate);
-        let mut parts = coordinate.split(':');
-        if (parts.next(), parts.next()) != (Some("org.lwjgl"), Some("lwjgl")) {
-            return false;
+    let Some(libraries) = metadata["libraries"].as_array() else { return false };
+    let (mut core, mut native) = (HashSet::new(), HashSet::new());
+    for library in libraries {
+        if !rules_allow(library.get("rules")) {
+            continue;
         }
-        let Some((series, patch)) = parts.next().and_then(|version| version.rsplit_once('.')) else {
-            return false;
+        let Some(name) = library["name"].as_str().and_then(|name| name.strip_prefix("org.lwjgl:lwjgl:")) else {
+            continue;
         };
-        matches!((series, patch.parse::<u32>()), ("3.1", Ok(6)) | ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
-    })
+        let name = name.strip_suffix("@jar").unwrap_or(name);
+        let (version, classifier) = name.split_once(':').unwrap_or((name, ""));
+        if matches!(classifier, "natives-windows-x86" | "natives-windows-arm64") {
+            continue;
+        }
+        let Ok(artifact) = classpath_artifact_path(library) else { return false };
+        if let Some(path) = artifact {
+            let slot = match classifier {
+                "" => &mut core,
+                "natives-windows" => &mut native,
+                _ => return false,
+            };
+            slot.insert((version, PathBuf::from(path)));
+        }
+        match native_classifier(library) {
+            Ok(Some(download)) => {
+                let Some(path) = download["path"].as_str() else { return false };
+                native.insert((version, PathBuf::from(path)));
+            }
+            Err(_) => return false,
+            Ok(None) => {}
+        }
+    }
+    if core.len() != 1 || native.len() != 1 {
+        return false;
+    }
+    let (version, _) = core.into_iter().next().unwrap();
+    let (dll, _) = native.into_iter().next().unwrap();
+    let Some((series, patch)) = version.rsplit_once('.') else { return false };
+    version == dll && matches!((series, patch.parse::<u32>()),
+        ("3.1", Ok(6)) | ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
 }
 
 /// The game's own line that its graphics backend is up, so `lwjgl.dll` has loaded.
-fn graphics_backend_line(line: &str) -> bool {
+pub(crate) fn graphics_backend_line(line: &str) -> bool {
     line.contains("Backend library:") || line.contains("LWJGL Version:")
 }
 
@@ -4511,17 +4547,18 @@ fn read_arguments(
     Ok(result)
 }
 
-fn classpath_artifact(library: &Value, libraries: &Path) -> Result<Option<PathBuf>, String> {
+fn classpath_artifact_path(library: &Value) -> Result<Option<String>, String> {
     if let Some(path) = library["downloads"]["artifact"]["path"].as_str() {
-        Ok(Some(safe_join(libraries, path)?))
+        Ok(Some(path.to_owned()))
     } else if !native_only(library) {
-        Ok(Some(safe_join(
-            libraries,
-            &maven_path(library["name"].as_str().ok_or("库名称缺失")?)?,
-        )?))
+        maven_path(library["name"].as_str().ok_or("库名称缺失")?).map(Some)
     } else {
         Ok(None)
     }
+}
+
+fn classpath_artifact(library: &Value, libraries: &Path) -> Result<Option<PathBuf>, String> {
+    classpath_artifact_path(library)?.map(|path| safe_join(libraries, &path)).transpose()
 }
 
 fn build_classpath(metadata: &Value, root: &Path, id: &str) -> Result<String, String> {
@@ -4989,24 +5026,13 @@ fn metadata_jvm_arguments(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn append_version_launch_arguments(
+async fn logging_argument(
     state: &LauncherState,
     root: &Path,
-    config: &Config,
     logging_source: Option<&str>,
     metadata: &Value,
-    variables: &HashMap<String, String>,
-    natives: &Path,
-    classpath: &str,
-    authlib: Option<(&Path, &str)>,
-    server_address: Option<&str>,
-    arguments: &mut Vec<String>,
     resolver: &(dyn Fn(&str) -> String + Sync),
-) -> Result<usize, String> {
-    arguments.extend(metadata_jvm_arguments(
-        metadata, variables, natives, classpath,
-    )?);
+) -> Result<Option<String>, String> {
     // Log4j config is part of official metadata and must be verified before passing to Java.
     if let Some(file) = metadata["logging"]["client"].get("file") {
         let file_id = file["id"].as_str().ok_or("日志配置缺少文件名")?;
@@ -5029,8 +5055,27 @@ async fn append_version_launch_arguments(
             .as_str()
             .ok_or("日志配置参数缺失")?;
         let paths = HashMap::from([("path".into(), process_path_text(&download.path)?)]);
-        arguments.push(expand(template, &paths)?);
+        return expand(template, &paths).map(Some);
     }
+    Ok(None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_version_launch_arguments(
+    config: &Config,
+    logging: Option<String>,
+    metadata: &Value,
+    variables: &HashMap<String, String>,
+    natives: &Path,
+    classpath: &str,
+    authlib: Option<(&Path, &str)>,
+    server_address: Option<&str>,
+    arguments: &mut Vec<String>,
+) -> Result<usize, String> {
+    arguments.extend(metadata_jvm_arguments(
+        metadata, variables, natives, classpath,
+    )?);
+    arguments.extend(logging);
     if let Some((injector, server)) = authlib {
         arguments.push(javaagent_argument(injector, server)?);
         arguments.push("-Dauthlibinjector.side=client".into());
@@ -5144,18 +5189,30 @@ async fn launch_prepared(
     let classpath = build_classpath(&metadata, &root, &id)?;
     let assets = safe_join(&root, "assets")?;
     let libraries = safe_join(&root, "libraries")?;
+    let logging_source = if metadata["logging"]["client"].get("file").is_some() {
+        Some(crate::source_select::effective_download_source(&state, &config.download_source).await?)
+    } else {
+        None
+    };
+    let logging = logging_argument(&state, &root, logging_source.as_deref(), &metadata, &identity_url).await?;
+    let authlib_injector_path = if account.account_type == "authlib" {
+        Some(crate::loaders::authlib_injector(&state).await?)
+    } else {
+        None
+    };
     // Refresh after dependency downloads, immediately before constructing game arguments.
-    let credentials = if account.account_type != "offline" {
+    let (credentials, refresh_guard) = if account.account_type != "offline" {
         let auth = app
             .try_state::<Arc<crate::auth::AuthService>>()
             .ok_or("认证服务未初始化")?;
         let (auth, saved, refreshed, id) = (auth.inner().clone(), state.clone(), app.clone(), account.id.clone());
-        Some(cancellable_account_check(&state.control, |cancel| async move {
+        let (credentials, guard) = cancellable_account_check(&state.control, |cancel| async move {
             let save = crate::auth_commands::SaveRefresh(&saved, Some(&refreshed));
             auth.game_credentials_until_cancelled(&id, save, cancel).await
-        }).await?)
+        }).await?;
+        (Some(credentials), Some(guard))
     } else {
-        None
+        (None, None)
     };
     let username = credentials
         .as_ref()
@@ -5239,30 +5296,14 @@ async fn launch_prepared(
     let mut arguments = launcher_jvm_options(memory, managed_proxy_args, &custom, || {
         process_path_text(&launch_scratch.java_temp()?)
     })?;
-    let logging_source = if metadata["logging"]["client"].get("file").is_some() {
-        Some(crate::source_select::effective_download_source(&state, &config.download_source).await?)
-    } else {
-        None
-    };
-    let authlib_injector_path = if credentials
-        .as_ref()
-        .and_then(|c| c.authlib_server.as_deref())
-        .is_some()
-    {
-        Some(crate::loaders::authlib_injector(&state).await?)
-    } else {
-        None
-    };
     let authlib = authlib_injector_path.as_deref().zip(
         credentials
             .as_ref()
             .and_then(|c| c.authlib_server.as_deref()),
     );
     let jvm_argument_count = append_version_launch_arguments(
-        &state,
-        &root,
         &config,
-        logging_source.as_deref(),
+        logging,
         &metadata,
         &variables,
         &natives,
@@ -5270,9 +5311,7 @@ async fn launch_prepared(
         authlib,
         server_address.as_deref(),
         &mut arguments,
-        &identity_url,
-    )
-    .await?;
+    )?;
     let mut command = tokio::process::Command::new(to_process_path(Path::new(&java.path))?);
     crate::processes::restrict_java_environment(&mut command);
     // Use the direct command line when Java cannot read a path in the ANSI code page.
@@ -5293,40 +5332,50 @@ async fn launch_prepared(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let (mut child, choice) = state.control.start_game(&task_id, || {
-        let mut start = || {
-            // Account validation can wait past the initial start check.
-            state.control.check_spawn(&task_id)?;
-            // A destroyed webview can no longer cancel its pending preparation.
+    let lwjgl = lwjgl::Launch {
+        enabled: config.use_patched_lwjgl,
+        windows_x64: lwjgl::windows_x64(),
+        java: &java,
+        instance,
+        global_jvm: &snapshot.config.jvm_arguments,
+        environment_override: lwjgl::environment_override(|name| std::env::var_os(name)),
+        metadata: &metadata,
+        libraries: &libraries,
+        classpath: &classpath,
+        natives: &natives,
+    };
+    let (mut child, choice, skipped, files, started, launch_time) = state.control.start_game_checked(&task_id, |claim| {
+        let mut choice = lwjgl.prepare(
+            &arguments[..jvm_argument_count],
+            crate::patched_lwjgl::BUILDS,
+            &state,
+            &command,
+            &arguments[jvm_argument_count..],
+        );
+        let mut skipped = lwjgl.race_warning(&arguments[..jvm_argument_count], &choice);
+        let files = crate::processes::LaunchFiles::capture(&game_dir, std::time::SystemTime::now());
+        let start = || {
+            if let Ok(patch) = &choice {
+                if !patch.still_valid(&state) {
+                    // The original providers passed verification before the patch changed.
+                    let reason = "patch changed during launch preparation";
+                    skipped = Some(lwjgl::skipped_message(reason));
+                    choice = Err(reason.into());
+                }
+            }
             if graphics_retry && app.get_webview_window("main").is_none() {
                 return Err(crate::downloads::CANCELLED.into());
             }
-            let choice = lwjgl::Launch {
-                enabled: config.use_patched_lwjgl,
-                windows_x64: lwjgl::windows_x64(),
-                java: &java,
-                instance,
-                global_jvm: &snapshot.config.jvm_arguments,
-                environment_override: lwjgl::environment_override(|name| std::env::var_os(name)),
-                metadata: &metadata,
-                libraries: &libraries,
-                classpath: &classpath,
-                natives: &natives,
-            }.prepare(
-                &arguments[..jvm_argument_count],
-                crate::patched_lwjgl::BUILDS,
-                &state,
-                &command,
-                &arguments[jvm_argument_count..],
-            );
+            claim()?;
             lwjgl::append_game(
                 &mut command,
                 &arguments[jvm_argument_count..],
                 choice.as_ref().ok().map(|patch| patch.path.as_str()),
             );
-            state.control.check_spawn(&task_id)?;
+            let launch_time = chrono::Utc::now();
+            let started = std::time::Instant::now();
             let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
-            Ok((child, choice))
+            Ok((child, choice, skipped, files, started, launch_time))
         };
         match &credentials {
             Some(credentials) => app
@@ -5336,36 +5385,38 @@ async fn launch_prepared(
             None => start(),
         }
     }).await?;
+    drop(refresh_guard);
     launch_scratch.started();
-    let skipped = lwjgl::race_warning(&metadata, &choice);
+    let game_id = uuid::Uuid::new_v4().to_string();
     let load_race_risk = skipped.is_some();
-    if let Some(message) = skipped {
-        log(&app, &state, "info", message);
-    }
     let patch = choice.ok().map(Arc::new);
-    if graphics_retry {
-        log(&app, &state, "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
-    }
     let Some(pid) = child.id() else {
         if child.wait().await.is_ok() {
             launch_scratch.finished();
         }
         return Err("Java 进程未提供 PID".into());
     };
-    let game_id = uuid::Uuid::new_v4().to_string();
+    let previous_log = files.latest.clone();
     let (game, mut child) = crate::processes::record_game(
         Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
-        patch.as_ref().map(|value| value.info.clone()),
+        patch.as_ref().map(|value| value.info.clone()), files, launch_time,
     ).await.inspect_err(|_| launch_scratch.finished())?;
+    if let Some(message) = skipped {
+        log_optional(Some(&app), &state, Some(&game_id), "info", message);
+    }
+    if graphics_retry {
+        log_optional(Some(&app), &state, Some(&game_id), "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
+    }
     #[cfg(windows)]
     if let Err(error) = launch_scratch.record_owner(&child, pid) {
         // The spawned Java remains usable. A run without a valid marker
         // is deliberately never reclaimed by the startup sweep.
         eprintln!("[voxelight/scratch] unable to record Java ownership: {error}");
     }
-    log(
-        &app,
+    log_optional(
+        Some(&app),
         &state,
+        Some(&game_id),
         "info",
         format!(
             "已启动 {id}，Java {}，PID {pid}，游戏目录 {}",
@@ -5376,13 +5427,11 @@ async fn launch_prepared(
     // Whether the game said its graphics backend is up, and when both readers are done.
     let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (readers, mut readers_done) = tokio::sync::mpsc::channel::<()>(1);
-    #[cfg(windows)]
-    let code_page = unsafe { windows::Win32::Globalization::GetACP() };
-    #[cfg(not(windows))]
-    let code_page = 0;
+    let code_page = crate::process_output::ansi_code_page();
     if let Some(stdout) = child.stdout.take() {
         let app = app.clone();
         let state = state.clone();
+        let game_id = game_id.clone();
         let sensitive = access_token.to_owned();
         let graphics_started = graphics_started.clone();
         let reader = readers.clone();
@@ -5399,13 +5448,14 @@ async fn launch_prepared(
                 } else {
                     line
                 };
-                log(&app, &state, "game", line);
+                log_optional(Some(&app), &state, Some(&game_id), "game", line);
             }
         });
     }
     if let Some(stderr) = child.stderr.take() {
         let app = app.clone();
         let state = state.clone();
+        let game_id = game_id.clone();
         let sensitive = access_token.to_owned();
         let graphics_started = graphics_started.clone();
         let reader = readers.clone();
@@ -5422,25 +5472,33 @@ async fn launch_prepared(
                 } else {
                     line
                 };
-                log(&app, &state, "warn", line);
+                log_optional(Some(&app), &state, Some(&game_id), "warn", line);
             }
         });
     }
     drop(readers);
-    let (process, owner) = crate::game_process::GameProcess::new(child);
+    let (mut process, owner) = crate::game_process::GameProcess::new(child);
+    if load_race_risk {
+        process.graphics_watch = Some((started, graphics_started.clone()));
+    }
     crate::processes::register(&app, &state, game, owner);
     let app_for_exit = app.clone();
     let state_for_exit = state.clone();
     let id_for_exit = game_id.clone();
+    let directory_for_exit = game_dir.clone();
     tauri::async_runtime::spawn(async move {
         let exit = process.wait().await;
+        let exited_at = std::time::Instant::now();
+        state_for_exit.games.mark_exited(&id_for_exit, exited_at);
+        let elapsed = exited_at.saturating_duration_since(started);
         launch_scratch.finished();
         drop(launch_scratch);
         // Read the game's last lines first. A helper process that kept the pipes open must
         // not hold the exit back for long.
         let _ = tokio::time::timeout(Duration::from_secs(2), readers_done.recv()).await;
         let graphics_started = graphics_started.load(std::sync::atomic::Ordering::Acquire);
-        let hint = exit.graphics_load_hint(load_race_risk, graphics_started);
+        let hint = exit.graphics_load_hint(load_race_risk, graphics_started, elapsed)
+            .filter(|_| !crate::processes::logged_graphics_start(&directory_for_exit, previous_log.as_ref()));
         let notice = patch.and_then(|patch| {
             patch.failure_notice(&state_for_exit, exit.success(), exit.requested_stop, graphics_started)
         });
@@ -5556,9 +5614,9 @@ mod tests {
                 let metadata = merge_metadata(&parent, &child).unwrap();
                 let mut args = Vec::new();
                 let count = append_version_launch_arguments(
-                    &state, &directory, &config, None, &metadata, &variables, Path::new("natives"),
-                    "client.jar", None, None, &mut args, &identity_url,
-                ).await.unwrap();
+                    &config, None, &metadata, &variables, Path::new("natives"),
+                    "client.jar", None, None, &mut args,
+                ).unwrap();
                 let mut expected = vec!["-Djava.library.path=natives", "-cp", "client.jar"];
                 expected.extend(jvm);
                 assert_eq!(&args[..count], expected);
@@ -5588,9 +5646,9 @@ mod tests {
                 ]);
                 let mut args = Vec::new();
                 let count = append_version_launch_arguments(
-                    &state, &directory, &config, None, &metadata, &variables, &directory, "client.jar",
-                    None, None, &mut args, &identity_url,
-                ).await.unwrap();
+                    &config, None, &metadata, &variables, &directory, "client.jar",
+                    None, None, &mut args,
+                ).unwrap();
                 assert_eq!(&args[count + 1..count + 4], ["--username", "Aurora", "--session"]);
                 assert_eq!(args[count + 4], format!("token:{token}:00112233445566778899aabbccddeeff"));
             }
@@ -7314,11 +7372,10 @@ mod tests {
             // The production launch-argument builder, fed the metadata the
             // production install returned: this is the closest testable point
             // to what launch_prepared hands to Java.
+            let logging = logging_argument(&state, &root, Some("official"), &metadata, &resolver).await.unwrap();
             let jvm_count = append_version_launch_arguments(
-                &state,
-                &root,
                 &config,
-                Some("official"),
+                logging,
                 &metadata,
                 &variables,
                 &natives,
@@ -7326,10 +7383,7 @@ mod tests {
                 None,
                 None,
                 &mut arguments,
-                &resolver,
-            )
-            .await
-            .unwrap();
+            ).unwrap();
             assert_eq!(arguments[jvm_count], "net.minecraft.client.main.Main");
             assert!(
                 !arguments.iter().any(|arg| arg.contains("local.unverified.arg")),
@@ -7981,8 +8035,45 @@ mod tests {
     }
 
     #[test]
+    fn follow_legacy_core_deduplicates_implicit_and_explicit_maven_paths() {
+        let meta = json!({"libraries": [
+            {"name":"org.lwjgl:lwjgl:3.1.6", "downloads":{"artifact":{
+                "path":"org/lwjgl/lwjgl/3.1.6/lwjgl-3.1.6.jar"
+            }}},
+            {"name":"org.lwjgl:lwjgl:3.1.6", "sha1":"0123456789012345678901234567890123456789",
+                "natives":{"windows":"natives-windows"},
+                "downloads":{"classifiers":{"natives-windows":{"path":"windows.jar"}}}}
+        ]});
+        assert!(lwjgl_load_race(&meta));
+    }
+
+    #[test]
+    fn h1_retry_only_uses_the_active_windows_libraries() {
+        let mut meta = json!({"libraries":[
+            {"name":"org.lwjgl:lwjgl:3.3.5"},
+            {"name":"org.lwjgl:lwjgl:3.3.5:natives-windows"},
+            {"name":"org.lwjgl:lwjgl:3.3.1:natives-linux","rules":[{"action":"allow","os":{"name":"linux"}}]}
+        ]});
+        assert!(!lwjgl_load_race(&meta));
+        meta["libraries"][0]["name"] = json!("org.lwjgl:lwjgl:3.3.1");
+        assert!(!lwjgl_load_race(&meta), "mixed versions");
+        meta["libraries"][1]["name"] = json!("org.lwjgl:lwjgl:3.3.1:natives-windows");
+        assert!(lwjgl_load_race(&meta));
+        meta["libraries"][1]["name"] = json!("org.lwjgl:lwjgl:3.3.1:natives-windows-arm64");
+        assert!(!lwjgl_load_race(&meta), "missing active native");
+        meta["libraries"][1] = json!({"name":"org.lwjgl:lwjgl:3.3.1","natives":{"windows":"natives-windows"},
+            "downloads":{"classifiers":{"natives-windows":{"path":"windows.jar"}}}});
+        assert!(lwjgl_load_race(&meta), "legacy extraction classifier");
+    }
+
+    #[test]
     fn lwjgl_load_race_includes_3_1_6_and_stops_at_3_3_5() {
-        let meta = |name: &str| json!({"libraries":[{"name":"org.ow2.asm:asm:9.2"},{"name": name}]});
+        let meta = |name: &str| {
+            let coordinate = name.trim_end_matches("@jar");
+            let pair = coordinate.strip_suffix(":natives-windows")
+                .map(str::to_owned).unwrap_or_else(|| format!("{coordinate}:natives-windows"));
+            json!({"libraries":[{"name":"org.ow2.asm:asm:9.2"},{"name":name},{"name":pair}]})
+        };
         for name in [
             "org.lwjgl:lwjgl:3.1.6",
             "org.lwjgl:lwjgl:3.2.0",
@@ -11222,6 +11313,20 @@ mod managed_runtime_path_tests {
     }
 
     #[test]
+    fn h1_long_path_does_not_hide_managed_java() {
+        let data = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
+                .join(format!("long-path-{}", uuid::Uuid::new_v4())),
+        ).unwrap();
+        let java = data.path().join("runtimes/java-runtime-gamma/17/bin").join(JAVA_EXECUTABLE);
+        fs::create_dir_all(java.parent().unwrap()).unwrap();
+        fs::write(&java, b"java").unwrap();
+        let paths = std::env::join_paths((0..81).map(|i| data.path().join(format!("missing-{i}")))).unwrap();
+        let found = java_candidates_with_path(&Config::default(), data.path(), Some(paths));
+        assert!(found.contains(&java));
+    }
+
+    #[test]
     fn a_managed_runtime_that_lost_a_listed_file_is_not_reused() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let fixture = crate::instances::StagingDirectory::create(
@@ -11237,10 +11342,12 @@ mod managed_runtime_path_tests {
             let manifest = json!({"files": {
                 "bin": {"type": "directory"},
                 "bin/java.exe": entry(b"java"),
+                "bin/javaw.exe": entry(b"javaw"),
                 "lib/security/cacerts": entry(b"certificates"),
             }});
             for (path, bytes) in [
                 ("bin/java.exe", b"java".as_slice()),
+                ("bin/javaw.exe", b"javaw".as_slice()),
                 ("lib/security/cacerts", b"certificates"),
                 ("runtime-manifest.json", &serde_json::to_vec(&manifest).unwrap()),
             ] {
@@ -11263,15 +11370,28 @@ mod managed_runtime_path_tests {
                 async move { pick_intact_java(runtimes, &config, data, constraint).await }
             };
             assert_eq!(pick(auto.clone()).await.unwrap().path, managed.path);
+            assert_eq!(pick(Config { java_path: managed.path.clone(), ..auto.clone() }).await.unwrap().major, 17);
 
             fs::remove_file(root.join("lib/security/cacerts")).unwrap();
             let selected = pick(auto.clone()).await;
             assert_eq!(selected.as_ref().unwrap().major, 21);
             // The required runtime is installed again through the staged path.
             assert!(needs_official_install(&auto, &selected, &constraint));
-            // A runtime the user chose by path is left to them.
             let pinned = Config { java_path: managed.path.clone(), ..auto.clone() };
-            assert_eq!(pick(pinned).await.unwrap().path, managed.path);
+            let damaged = pick(pinned).await.unwrap_err();
+            assert_eq!(crate::errors::expected(damaged.to_string()).code, "java.managedDamaged");
+            #[cfg(windows)]
+            {
+                let windowed = JavaRuntime {
+                    path: root.join("bin/javaw.exe").to_string_lossy().into_owned(),
+                    ..managed.clone()
+                };
+                let pin = Config { java_path: windowed.path.clone(), ..auto.clone() };
+                let error = pick_intact_java(vec![windowed], &pin, &data, &constraint).await.unwrap_err();
+                assert_eq!(crate::errors::expected(error.to_string()).code, "java.managedDamaged");
+            }
+            let external = Config { java_path: runtimes[1].path.clone(), ..auto.clone() };
+            assert_eq!(pick(external).await.unwrap().major, 21);
             // A path can still exist and no longer be a readable file.
             fs::create_dir(root.join("lib/security/cacerts")).unwrap();
             assert_eq!(pick(auto.clone()).await.unwrap().major, 21);

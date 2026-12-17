@@ -24,12 +24,42 @@ pub(crate) async fn next_process_line<R>(reader: &mut R) -> Result<Option<String
 where
     R: AsyncBufRead + Unpin,
 {
-    next_process_line_with(reader, |_, _| {}).await
+    next_process_line_with(reader, |bytes| String::from_utf8_lossy(bytes).into_owned()).await
+}
+
+pub(crate) fn ansi_code_page() -> u32 {
+    #[cfg(windows)]
+    unsafe { windows::Win32::Globalization::GetACP() }
+    #[cfg(not(windows))]
+    { 0 }
+}
+
+pub(crate) fn decode_output(bytes: &[u8], code_page: u32) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.into();
+    }
+    decode_code_page(bytes, code_page)
+}
+
+pub(crate) fn decode_code_page(bytes: &[u8], code_page: u32) -> String {
+    #[cfg(windows)]
+    {
+        let mut wide = vec![0; bytes.len()];
+        let count = unsafe {
+            windows::Win32::Globalization::MultiByteToWideChar(code_page, Default::default(), bytes, Some(&mut wide))
+        };
+        if count > 0 {
+            return String::from_utf16_lossy(&wide[..count as usize]);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = code_page;
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 pub(crate) async fn next_process_line_with<R: AsyncBufRead + Unpin>(
     reader: &mut R,
-    observe: impl FnOnce(&[u8], &str),
+    decode: impl FnOnce(&[u8]) -> String,
 ) -> Result<Option<String>, String> {
     let mut bytes = Vec::new();
     let mut oversized = false;
@@ -62,9 +92,7 @@ pub(crate) async fn next_process_line_with<R: AsyncBufRead + Unpin>(
         if bytes.last() == Some(&b'\r') {
             bytes.pop();
         }
-        let text = String::from_utf8_lossy(&bytes);
-        observe(&bytes, &text);
-        text.into_owned()
+        decode(&bytes)
     }))
 }
 

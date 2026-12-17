@@ -778,12 +778,14 @@ describe("HomePage stage", () => {
 
   it("says whether the crash log reached the clipboard", async () => {
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
-    mockLauncher.logs = [{ level: "error", message: "java.lang.Exception: fixture", timestamp: "2026-12-05T12:00:00Z" }];
+    mockLauncher.logs = [{ level: "game", message: "[main/ERROR]: Stock failure", timestamp: "2026-12-05T12:00:00Z" }];
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     await render();
     const copy = Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).find(item => item.textContent === "复制日志")!;
+    expect(container.querySelector(".vx-home__dock-notice")?.textContent).toContain("Stock failure");
     await act(async () => copy.click());
+    expect(writeText).toHaveBeenCalledWith("[game] [main/ERROR]: Stock failure");
     expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "success", message: "日志已复制。" }));
     writeText.mockRejectedValueOnce(new Error("denied"));
     await act(async () => copy.click());

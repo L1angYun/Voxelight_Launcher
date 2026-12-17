@@ -35,6 +35,8 @@ export interface LauncherContextValue {
   selectedVersionId: string;
   selectedRunningGame?: RunningGame;
   running: RunningGame[];
+  /** The last game seen for this log, even if it has already exited. */
+  lastGameId?(versionId: string, instanceId?: string): string | undefined;
   preparing: boolean;
   startingAgain?: boolean;
   /** The instance whose launch is being prepared, whatever is selected meanwhile. */

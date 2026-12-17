@@ -526,7 +526,8 @@ export function HomePage({
   const logText = logs.map(entry => `[${entry.level}] ${entry.message}`).join("\n");
   // The launcher's own exit line repeats the title and is not translated.
   const firstError = [...logs].reverse()
-    .find(entry => /error|fatal/i.test(entry.level) && !/^Minecraft PID \d+ /.test(entry.message))?.message;
+    .find(entry => !/^Minecraft PID \d+ /.test(entry.message)
+      && (/error|fatal/i.test(entry.level) || /\/(ERROR|FATAL)\]/i.test(entry.message)))?.message;
   // A failed patched LWJGL load can end the game without an exit code.
   const noticeCode = String(notice?.params?.code ?? "—");
   const crashParam = (key: string) => {

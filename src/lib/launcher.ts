@@ -280,6 +280,7 @@ export interface Progress {
   versionId: string;
 }
 export interface LogEntry {
+  gameId?: string;
   level: string;
   message: string;
   timestamp: string;

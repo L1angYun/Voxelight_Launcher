@@ -68,7 +68,7 @@ function launchSettings(config: Config, instance?: Instance) {
     instance.javaPath, instance.jvmArguments, instance.maxMemoryMb, instance.minMemoryMb,
     instance.memoryMode, instance.screenWidth, instance.screenHeight, instance.gameProxyMode,
     config.javaPath, config.javaAutoDownload, config.jvmArguments, config.maxMemoryMb, config.minMemoryMb, config.memoryMode,
-    config.screenWidth, config.screenHeight, config.gameProxyMode,
+    config.screenWidth, config.screenHeight, config.gameProxyMode, config.usePatchedLwjgl,
     config.proxyMode, config.proxyScheme, config.proxyHost, config.proxyPort,
   ]);
 }
@@ -100,6 +100,10 @@ function reconcileSelection(previous: Selection, result: Bootstrap): Selection {
   };
 }
 
+function gameLogKey(versionId: string, instanceId?: string | null) {
+  return instanceId == null ? `version:${versionId}` : `instance:${instanceId}`;
+}
+
 export function useLauncherController(): LauncherContextValue {
   const [bootstrapped, setBootstrapped] = useState(false);
   const [bootstrapFailed, setBootstrapFailed] = useState(false);
@@ -120,6 +124,7 @@ export function useLauncherController(): LauncherContextValue {
   // (from a callback created before it) still resolves the new instance.
   const instancesRef = useRef<Instance[]>([]);
   const [running, setRunningGames] = useState<RunningGame[]>([]);
+  const [lastGameIds, setLastGameIds] = useState(() => new Map<string, string>());
   const [preparing, setPreparing] = useState<{ instanceId?: string; graphicsRetry: boolean } | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [resourceProgress, setResourceProgress] = useState<Progress | null>(null);
@@ -128,6 +133,7 @@ export function useLauncherController(): LauncherContextValue {
   // contain games launched elsewhere, for which we have no account or server.
   const firstAttempt = useRef<LaunchRequest>(undefined);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const gameLogs = useRef(new Map<string, LogEntry[]>());
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<LauncherNotice | null>(null);
   const [lastLaunched, setLastLaunched] = useState<LaunchResult & { instanceId?: string }>();
@@ -180,6 +186,12 @@ export function useLauncherController(): LauncherContextValue {
       });
     }
     setRunningGames(games);
+    // React can batch a game's start and exit into one render with no running game.
+    if (games.length) setLastGameIds(previous => {
+      const next = new Map(previous);
+      for (const game of games) next.set(gameLogKey(game.versionId, game.instanceId), game.gameId);
+      return next;
+    });
   }, [resolveGameName]);
 
   const showNotice = useCallback(
@@ -454,7 +466,9 @@ export function useLauncherController(): LauncherContextValue {
         setLastLaunched({ ...result, instanceId });
         const name = resolveGameName(result.gameId, instanceId, versionId);
         runningGameTargets.current.set(result.gameId, { ...runningGameTargets.current.get(result.gameId), name, instanceId });
-        showNotice(name ? "game.launchedNamed" : "game.launched", "success", { gameId: result.gameId, name });
+        showNotice(name ? "game.launchedNamed" : "game.launched", "success", {
+          gameId: result.gameId, ...(name ? { name } : {}),
+        });
       }
       // The game is running whatever the next read of the launcher's data says.
       await refresh();
@@ -507,7 +521,8 @@ export function useLauncherController(): LauncherContextValue {
         return command<GameStopResult>("stop_game", { gameId, force: true });
       });
       if (result?.status === "stopped") {
-        if (!recentlyExitedGames.current.includes(gameId)) requestedStopGames.current.add(gameId);
+        if (recentlyExitedGames.current.includes(gameId)) return;
+        requestedStopGames.current.add(gameId);
         setRunningGames(games => games.filter(game => game.gameId !== gameId));
         setLastLaunched(game => game?.gameId === gameId ? undefined : game);
         showNotice("game.stopped");
@@ -593,16 +608,23 @@ export function useLauncherController(): LauncherContextValue {
           setProgress(event);
         }
       }),
-      events<LogEntry>("launcher://log", (item) =>
-        setLogs((previous) => [...previous.slice(-399), item]),
-      ),
+      events<LogEntry>("launcher://log", (item) => {
+        if (!active || !item.gameId || recentlyExitedGames.current.includes(item.gameId)) return;
+        const buffer = gameLogs.current.get(item.gameId) ?? [];
+        if (buffer.length === 400) buffer.shift();
+        buffer.push(item);
+        gameLogs.current.set(item.gameId, buffer);
+      }),
       events<Omit<GameExitEvent, "requestedStop"> & { requestedStop?: boolean }>("launcher://game-exit", (result) => {
         if (!active || recentlyExitedGames.current.includes(result.gameId)) return;
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
         setRunningGames(games => games.filter((game) => game.gameId !== result.gameId));
+        const snapshot = gameLogs.current.get(result.gameId) ?? [];
+        gameLogs.current.delete(result.gameId);
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
-        const requestedStop = result.requestedStop === true || locallyRequested || stoppingGames.current.has(result.gameId);
+        // Pending force-stop consent does not mean a close reached Java.
+        const requestedStop = result.requestedStop ?? locallyRequested;
         // Voxelight's patched lwjgl.dll did not load. This comes before the
         // generic crash text, and names the instance even for an unlisted game.
         const lwjglFailure = result.notice?.code === "patchedLwjglLoadFailed" ? result.notice.params : undefined;
@@ -615,22 +637,25 @@ export function useLauncherController(): LauncherContextValue {
         const first = firstAttempt.current;
         if (!crashed && first?.gameId === result.gameId) firstAttempt.current = undefined;
         if (crashed) {
-          const reportCrash = () => showNotice(
-            name ? "game.crashed" : "game.exited",
-            "error",
-            {
-              ...(name ? { name } : {}),
-              instanceId: target?.instanceId ?? lwjglFailure?.instanceId,
-              gameDirectory: target?.gameDirectory,
-              code: result.code,
-              requestedStop: false,
-              // Only hints this build can explain reach the notice.
-              ...(result.hint === "graphicsLibraryRace" ? { hint: result.hint } : {}),
-              ...(lwjglFailure ? {
-                patchedLwjgl: { version: lwjglFailure.version, sha256: lwjglFailure.sha256, persisted: lwjglFailure.persisted === true },
-              } : {}),
-            },
-          );
+          const reportCrash = () => {
+            setLogs(snapshot);
+            showNotice(
+              name ? "game.crashed" : "game.exited",
+              "error",
+              {
+                ...(name ? { name } : {}),
+                instanceId: target?.instanceId ?? lwjglFailure?.instanceId,
+                gameDirectory: target?.gameDirectory,
+                code: result.code,
+                requestedStop: false,
+                // Only hints this build can explain reach the notice.
+                ...(result.hint === "graphicsLibraryRace" ? { hint: result.hint } : {}),
+                ...(lwjglFailure ? {
+                  patchedLwjgl: { version: lwjglFailure.version, sha256: lwjglFailure.sha256, persisted: lwjglFailure.persisted === true },
+                } : {}),
+              },
+            );
+          };
           if (!first) return reportCrash();
           const retryOrReport = () => {
             if (!active) return;
@@ -690,6 +715,7 @@ export function useLauncherController(): LauncherContextValue {
     selectedVersionId,
     selectedRunningGame,
     running,
+    lastGameId: (versionId, instanceId) => lastGameIds.get(gameLogKey(versionId, instanceId)),
     preparing: preparing !== null,
     preparingInstanceId: preparing?.instanceId,
     startingAgain: preparing?.graphicsRetry ?? false,

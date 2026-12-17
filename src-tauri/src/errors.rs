@@ -148,6 +148,7 @@ pub(crate) const JAVA_NEEDED: &str = "需要 Java ";
 pub(crate) const JAVA_OR_NEWER: &str = " 或更高版本";
 pub(crate) const JAVA_FOUND: &str = "；检测到的 Java 主版本：";
 pub(crate) const JAVA_SELECTED: &str = "，当前选择 Java ";
+pub(crate) const JAVA_MANAGED_DAMAGED: &str = "所选的托管 Java 未通过完整性检查";
 pub(crate) const JAVA_PATH_INVALID: &str = "Java 路径无效或无法运行";
 pub(crate) const JAVA_INSTANCE_PIN: &str = "实例设置中的";
 pub(crate) const CLASSPATH_SEPARATOR_PREFIX: &str = "Java 类路径不能包含分号：";
@@ -841,6 +842,9 @@ fn loader_backup_failure(reason: &str) -> AppError {
 /// needed and where the path is set decide what the player can do about it.
 fn java_mismatch(detail: &str) -> Option<AppError> {
     let instance = detail.contains(JAVA_INSTANCE_PIN);
+    if detail.contains(JAVA_MANAGED_DAMAGED) {
+        return Some(AppError::new("java.managedDamaged"));
+    }
     if detail.contains(JAVA_PATH_INVALID) {
         return Some(AppError::new(if instance { "java.instancePathInvalid" } else { "java.pathInvalid" }));
     }

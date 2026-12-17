@@ -361,6 +361,7 @@
     "java.missing": "Esta versión necesita Java {{java}}, pero no se ha encontrado. Activa «Preparar Java automáticamente» en Ajustes → Java o instala Java {{java}} de 64 bits.",
     "java.wrongVersion": "Esta versión necesita Java {{java}}, pero has seleccionado Java {{selected}} en Ajustes → Java. Borra la ruta de Java para que se elija automáticamente.",
     "java.instanceWrongVersion": "Esta versión necesita Java {{java}}, pero la instancia usa Java {{selected}}. Borra la ruta de Java en los ajustes de la instancia para que se elija automáticamente.",
+    "java.managedDamaged": "La instalación de Java seleccionada no superó la comprobación de integridad. Elige otra instalación o borra la ruta de Java para permitir la reparación automática.",
     "java.pathInvalid": "La ruta de Java de Ajustes → Java no funciona. Elige otro Java o borra la ruta para que se elija automáticamente.",
     "java.instancePathInvalid": "La ruta de Java de los ajustes de la instancia no funciona. Elige otro Java o borra la ruta para que se elija automáticamente.",
     "server.stillRunning": "Este servidor sigue en ejecución desde una sesión anterior del lanzador (proceso {{pid}}). Para detenerlo, elige «Forzar detención» en «Ajustes del servidor».",

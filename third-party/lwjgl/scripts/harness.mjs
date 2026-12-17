@@ -18,6 +18,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { expectedRuns } from "./harness-results.mjs";
 import {
   fail, fileSha256, findVcvars, freshFolder, hashes, home, jniHeaders, parseArguments,
   pinnedFile, requireWindows, runCmd, untar, workFolder,
@@ -93,9 +94,7 @@ for (const { kind, version, dll } of targets) {
     const results = Array.from({ length: count }, () => runMode(exe, mode, dll));
     const codes = results.map((result) => result.code);
     const lines = results.flatMap((result) => result.lines);
-    const crashes = mode === "detach" || mode === "fakevm" ? kind === "original" : false;
-    const ok = codes.every((code) => (crashes ? code === "0xC0000005" : code === "0x00000000"))
-      && (mode !== "tlsfail" || kind !== "patched" || lines.every((line) => line.includes("onload=0xffffffff")));
+    const ok = expectedRuns(kind, mode, results);
     if (!ok) unexpected++;
     report.push({ kind, lwjgl: version.lwjgl, mode, codes: tally(codes), lines: tally(lines), ok });
     console.log(`${kind.padEnd(8)} ${version.lwjgl} ${mode.padEnd(8)} ${tally(codes)}${ok ? "" : "  UNEXPECTED"}`);

@@ -359,6 +359,7 @@
     "java.missing": "这个版本需要 Java {{java}}，但没有找到。请在“设置 → Java”中打开“自动准备 Java”，或安装 64 位的 Java {{java}}。",
     "java.wrongVersion": "这个版本需要 Java {{java}}，但“设置 → Java”中选择的是 Java {{selected}}。清空那里的 Java 路径，即可自动选择。",
     "java.instanceWrongVersion": "这个版本需要 Java {{java}}，但这个实例选择的是 Java {{selected}}。清空实例设置中的 Java 路径，即可自动选择。",
+    "java.managedDamaged": "所选的 Java 未通过完整性检查。请选择其他 Java，或清空 Java 路径以允许自动修复。",
     "java.pathInvalid": "“设置 → Java”中的 Java 路径无法使用。请选择其他 Java，或清空路径以自动选择。",
     "java.instancePathInvalid": "实例设置中的 Java 路径无法使用。请选择其他 Java，或清空路径以自动选择。",
     "server.stillRunning": "这个服务端从上次打开启动器时起就一直在运行（进程 {{pid}}）。如需停止，请在“服务端设置”中选择“强制停止”。",

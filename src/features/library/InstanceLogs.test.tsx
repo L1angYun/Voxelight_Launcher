@@ -20,9 +20,10 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   command: vi.fn(),
 }));
 const launcher = vi.hoisted(() => ({
+  running: [] as { gameId: string; instanceId: string }[],
   run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
 }));
-vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: [], run: launcher.run }) }));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: launcher.running, run: launcher.run }) }));
 vi.mock("../../lib/nativePaths", () => ({ pickLauncherPath: vi.fn(async () => "C:\\out\\report.txt") }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
@@ -54,6 +55,7 @@ const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button"
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  launcher.running = [];
   commandMock.mockReset();
   commandMock.mockImplementation(async (name) => {
     if (name === "read_game_log") return { path: "C:\\Fixture\\logs\\latest.log", lines, truncated: false };
@@ -91,6 +93,28 @@ describe("instance logs workspace", () => {
     expect(buttons().some((button) => button.textContent === "Analyze last error")).toBe(true);
   });
 
+  it("refreshes on game ID changes and exit even before the first polling tick", async () => {
+    const report = (message: string) => ({ lines: [{ ...lines[0], message }], truncated: false });
+    let resolveOld!: (value: unknown) => void;
+    commandMock.mockResolvedValueOnce(report("patched hash"))
+      .mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }))
+      .mockResolvedValueOnce(report("second start"))
+      .mockResolvedValueOnce(report("stock exit"));
+    await render();
+    launcher.running = [{ gameId: "one", instanceId: "fixture" }];
+    await render();
+    expect(container.textContent).not.toContain("patched hash");
+    launcher.running = [{ gameId: "two", instanceId: "fixture" }];
+    await render();
+    expect(container.textContent).toContain("second start");
+    launcher.running = [];
+    await render();
+    await act(async () => resolveOld(report("old response")));
+    expect(container.textContent).toContain("stock exit");
+    await act(async () => buttons().find(button => button.textContent === "Copy log")!.click());
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("stock exit"));
+  });
+
   it("filters to warnings and copies the whole log", async () => {
     await render();
     const warning = buttons().find((button) => button.textContent === "Warnings (8)")!;
@@ -117,7 +141,7 @@ describe("instance logs workspace", () => {
     expect(css).toMatch(/\.vx-game-log__viewport > \.vx-log-minimap \{[^}]*inline-size: var\(--space-3\);/);
   });
 
-  it("opens the diagnosis only after a real error and keeps the advice in a dialog", async () => {
+  it("opens the diagnosis and keeps the advice in a dialog", async () => {
     await render();
     await act(async () => {
       buttons().find((button) => button.textContent === "Analyze last error")!.click();
@@ -134,6 +158,14 @@ describe("instance logs workspace", () => {
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
   });
   const openDialog = () => document.querySelector<HTMLDialogElement>("dialog[open]");
+
+  it("opens a crash report when latest.log has no error record", async () => {
+    commandMock.mockResolvedValueOnce({ lines: [], truncated: false });
+    await render();
+    await analyze();
+    expect(openDialog()?.textContent).toContain("Missing dependency");
+    expect(openDialog()?.textContent).toContain("Export diagnostics");
+  });
 
   it("never shows an earlier diagnosis as the answer to one that failed", async () => {
     await render();

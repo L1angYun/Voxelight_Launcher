@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { useLauncher } from "../../app/controller/LauncherProvider";
 import { noticePlacement } from "../../app/noticePolicy";
 import { useToast } from "../../components/ui/ToastProvider";
 import { PATCHED_LWJGL_TOAST, usePatchedLwjgl } from "./PatchedLwjgl";
@@ -17,10 +18,12 @@ export function PatchedLwjglNoticeBridge({ introActive, page, homeInstanceId }: 
 }) {
   const { t } = useTranslation();
   const { notify } = useToast();
+  const { notice } = useLauncher();
   const { firstUse, markShown, closeFirstUse, openInfo } = usePatchedLwjgl();
   useEffect(() => {
     if (!firstUse || firstUse.shown) return;
-    if (noticePlacement("game.patchedLwjgl", { instanceId: firstUse.instanceId }, { page, homeInstanceId }) === "page") {
+    const crashOnCard = notice?.code === "game.crashed" && notice.params?.instanceId === homeInstanceId;
+    if (!crashOnCard && noticePlacement("game.patchedLwjgl", { instanceId: firstUse.instanceId }, { page, homeInstanceId }) === "page") {
       markShown("page");
       return;
     }
@@ -36,6 +39,6 @@ export function PatchedLwjglNoticeBridge({ introActive, page, homeInstanceId }: 
       onReplace: closeFirstUse,
     });
     markShown("toast");
-  }, [closeFirstUse, firstUse, homeInstanceId, introActive, markShown, notify, openInfo, page, t]);
+  }, [closeFirstUse, firstUse, homeInstanceId, introActive, markShown, notice, notify, openInfo, page, t]);
   return null;
 }

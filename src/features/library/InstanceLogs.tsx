@@ -40,7 +40,7 @@ const GameLogRows = memo(function GameLogRows({ lines }: { lines: readonly GameL
 
 export function InstanceLogs({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
   const { t } = useTranslation();
-  const { running = [], run } = useLauncher();
+  const { running = [], lastGameId, run } = useLauncher();
   const [gameLog, setGameLog] = useState<GameLog | null>(null);
   const [logLoading, setLogLoading] = useState(true);
   const [logError, setLogError] = useState("");
@@ -58,9 +58,10 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const pendingJump = useRef<number | null>(null);
   const logRequest = useRef(0);
 
-  const runningThisInstance = running.some((game) => instanceId
+  const gameId = running.find((game) => instanceId
     ? game.instanceId === instanceId
-    : game.instanceId == null && game.versionId === versionId);
+    : game.instanceId == null && game.versionId === versionId)?.gameId;
+  const sessionId = lastGameId?.(versionId, instanceId);
 
   const loadGameLog = useCallback(async () => {
     const request = ++logRequest.current;
@@ -79,19 +80,19 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   }, [instanceId, versionId]);
 
   useEffect(() => {
-    setGameLog(null);
-    setLogError("");
     setSearch("");
     setLevel("all");
     setNotice(null);
-    void loadGameLog();
   }, [loadGameLog]);
 
   useEffect(() => {
-    if (!runningThisInstance) return;
+    setGameLog(null);
+    setLogError("");
+    void loadGameLog();
+    if (!gameId) return;
     const timer = window.setInterval(() => void loadGameLog(), GAME_LOG_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [loadGameLog, runningThisInstance]);
+  }, [loadGameLog, gameId, sessionId]);
 
   useEffect(() => () => { logRequest.current += 1; }, []);
 
@@ -219,7 +220,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
         secondary={<>
           <Button variant="secondary" size="sm" icon={<Copy size={ICON.sm} />} disabled={!gameLog?.lines.length} onClick={() => void copyLog()}>{t("library:workspace.copyLog")}</Button>
           <Button variant="ghost" size="sm" onClick={openLogs}>{t("library:openLogs")}</Button>
-          <Button variant="ghost" size="sm" disabled={!hasError || analyzing} loading={analyzing} onClick={() => void analyze()}>{t("library:workspace.analyzeLastError")}</Button>
+          <Button variant="ghost" size="sm" disabled={analyzing} loading={analyzing} onClick={() => void analyze()}>{t("library:workspace.analyzeLastError")}</Button>
           <LumenHelpButton
             when={Boolean(diagnosis && diagnosis.kind !== "empty") || hasError}
             label={t("shell:assistant.wake.askLogs")}

@@ -147,6 +147,12 @@ fn child_with_a_different_maven_group_cannot_shadow_mojangs_lwjgl() {
     ] {
         write_jar(&other, entry);
         assert_eq!(f.check(), Err("competing or unreadable LWJGL classpath entry"), "{entry}");
+        let command = tokio::process::Command::new("java");
+        for enabled in [true, false] {
+            let launch = Launch { enabled, ..f.launch() };
+            let choice = launch.prepare(&f.jvm(), &[f.build], &profile(&f), &command, &[]);
+            assert!(launch.race_warning(&f.jvm(), &choice).is_none(), "{entry}");
+        }
     }
 }
 
@@ -220,6 +226,10 @@ fn checks_the_legacy_extraction_classifier_even_when_it_has_no_classpath_artifac
     f.repack("lwjgl.dll", b"official dll");
     fs::write(f.root.path().join("lwjgl.dll"), b"official dll").unwrap();
     assert_eq!(f.check(), Ok("3.2.2"));
+    let mut jvm = f.jvm();
+    jvm.push(format!("-Djava.library.path={}", process_path_text(f.root.path()).unwrap()));
+    let launch = Launch { enabled: false, ..f.launch() };
+    assert!(launch.race_warning(&jvm, &Err("setting disabled".into())).is_some());
     f.repack("lwjgl.dll", b"pack dll");
     assert!(f.check().is_err());
 }
@@ -328,6 +338,18 @@ fn java_machine_must_be_known_and_x64() {
     assert!(f.check().is_err());
     fs::remove_file(&f.java.path).unwrap();
     assert!(f.check().is_err());
+}
+
+#[test]
+fn h1_bootstrap_classpath_disables_injection() {
+    let f = Fixture::new();
+    for flag in ["-Xbootclasspath:", "-Xbootclasspath/p:", "-Xbootclasspath/a:"] {
+        let arg = format!(r"{flag}C:\mods\fork.jar");
+        let mut args = f.jvm();
+        args.push(arg.clone());
+        assert_eq!(f.launch().select(&args, &[f.build]).err(), Some("existing LWJGL override"));
+        assert!(environment_override(|_| Some(arg.clone().into())));
+    }
 }
 
 #[test]
@@ -461,6 +483,20 @@ fn profile(f: &Fixture) -> LauncherState {
 }
 
 #[test]
+fn h1_properties_and_argument_dumps_do_not_disable_a_build() {
+    let f = Fixture::new();
+    let state = profile(&f);
+    let attempt = applied();
+    attempt.observe(&format!("    org.lwjgl.libname = {DLL}"));
+    attempt.observe(&format!("JVM args: -Dorg.lwjgl.libname={DLL}"));
+    attempt.observe(&format!("Unloading {DLL}"));
+    attempt.observe(&format!("Downloading {DLL}"));
+    attempt.observe("ModResolutionException");
+    assert!(attempt.failure_notice(&state, false, false, false).is_none());
+    assert!(state.snapshot().unwrap().instances[0].failed_patched_lwjgl_sha256.is_none());
+}
+
+#[test]
 fn failure_notice_names_the_build_and_only_blocks_it_for_the_failing_instance() {
     let mut f = Fixture::new();
     let state = profile(&f);
@@ -507,7 +543,7 @@ fn a_reset_while_the_game_is_running_is_not_undone_by_its_exit() {
     let f = Fixture::new();
     let state = profile(&f);
     let attempt = Applied::new(&BUILDS[4], DLL.into(), "survival", 1);
-    attempt.observe(DLL);
+    attempt.observe(&format!("Loading {DLL}"));
     let notice = attempt.failure_notice(&state, false, false, false).unwrap();
     assert_eq!(notice["params"]["persisted"], false);
     assert!(!f.root.path().join("state.json").exists());
@@ -519,16 +555,38 @@ fn failure_notice_does_not_promise_fallback_if_the_state_cannot_be_saved() {
     let state = profile(&f);
     fs::create_dir(f.root.path().join("state.json")).unwrap();
     let attempt = applied();
-    attempt.observe(DLL);
+    attempt.observe(&format!("Loading {DLL}"));
     let notice = attempt.failure_notice(&state, false, false, false).unwrap();
     assert_eq!(notice["params"]["persisted"], false);
 }
 
 #[test]
+fn follow_overrides_disarm_stock_retry_even_when_patching_is_disabled() {
+    let f = Fixture::new();
+    let state = profile(&f);
+    let command = tokio::process::Command::new("java");
+    for extra in [
+        vec!["-cp", "replacement-3.3.5.jar"],
+        vec!["-Dorg.lwjgl.libname=other.dll"],
+        vec!["-Dorg.lwjgl.librarypath=C:/custom"],
+        vec!["-Djava.library.path=C:/custom"],
+    ] {
+        let mut jvm = f.jvm();
+        jvm.extend(extra.into_iter().map(str::to_owned));
+        for enabled in [true, false] {
+            let launch = Launch { enabled, ..f.launch() };
+            let choice = launch.prepare(&jvm, &[f.build], &state, &command, &[]);
+            assert!(choice.is_err());
+            assert!(launch.race_warning(&jvm, &choice).is_none(), "{jvm:?}, enabled={enabled}");
+        }
+    }
+}
+
+#[test]
 fn patched_launch_never_requests_a_race_restart() {
     let f = Fixture::new();
-    assert!(race_warning(&f.metadata, &Ok(applied())).is_none());
-    let message = race_warning(&f.metadata, &Err("DLL checksum mismatch".into()));
+    assert!(f.launch().race_warning(&f.jvm(), &Ok(applied())).is_none());
+    let message = f.launch().race_warning(&f.jvm(), &Err("DLL checksum mismatch".into()));
     assert_eq!(message.as_deref(), Some("Voxelight LWJGL patch skipped: DLL checksum mismatch"));
 }
 
@@ -548,7 +606,7 @@ fn launch_verifies_the_deployed_file_and_falls_back_if_it_cannot_be_repaired() {
     fs::create_dir(&dll).unwrap();
     let result = choose();
     assert!(result.is_err());
-    assert!(race_warning(&f.metadata, &result).is_some());
+    assert!(f.launch().race_warning(&f.jvm(), &result).is_some());
 }
 
 #[test]
@@ -564,7 +622,7 @@ fn a_previous_exit_during_launch_preparation_prevents_reusing_the_failed_build()
     let state = profile(&f);
     let pending = f.launch();
     let previous = applied();
-    previous.observe(DLL);
+    previous.observe(&format!("Loading {DLL}"));
     previous.failure_notice(&state, false, false, false).unwrap();
     let command = tokio::process::Command::new("java");
     assert_eq!(
@@ -589,6 +647,23 @@ fn a_direct_command_near_the_windows_limit_keeps_its_remaining_space() {
 
 #[cfg(windows)]
 #[test]
+fn follow_cp936_path_that_is_also_utf8_still_disables_failed_patch() {
+    let f = Fixture::new();
+    let state = profile(&f);
+    let path = r"C:\Games\茅\patched-lwjgl\3.3.3\lwjgl.dll";
+    // C3 A9 encodes 茅 in CP936 and é in UTF-8.
+    let line = format!("java.lang.UnsatisfiedLinkError: {}\n", path.replace('茅', "é"));
+    let attempt = Applied::new(&BUILDS[4], path.into(), "survival", 0);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut reader = line.as_bytes();
+        let shown = next_game_line(&mut reader, Some(&attempt), 936).await.unwrap().unwrap();
+        assert_eq!(shown, line.trim_end());
+        assert!(attempt.failure_notice(&state, false, false, true).is_some());
+    });
+}
+
+#[cfg(windows)]
+#[test]
 fn windows_1252_game_output_triggers_the_fallback_for_an_accented_path() {
     let f = Fixture::new();
     let state = profile(&f);
@@ -599,7 +674,7 @@ fn windows_1252_game_output_triggers_the_fallback_for_an_accented_path() {
             let attempt = Applied::new(&BUILDS[4], path.into(), "survival", 0);
             let mut reader = tokio::io::BufReader::with_capacity(7, bytes);
             let shown = next_game_line(&mut reader, Some(&attempt), 1252).await.unwrap().unwrap();
-            assert_eq!(shown, String::from_utf8_lossy(bytes).trim_end());
+            assert_eq!(shown, format!("java.lang.UnsatisfiedLinkError: {path}"));
             let notice = attempt.failure_notice(&state, false, false, true).unwrap();
             assert_eq!(notice["code"], "patchedLwjglLoadFailed");
             assert_eq!(notice["params"]["persisted"], true);

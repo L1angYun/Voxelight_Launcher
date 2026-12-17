@@ -1775,35 +1775,47 @@ impl DownloadControl {
         task_id: &str,
         start: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
+        let mut start = Some(start);
+        self.start_game_checked(task_id, |claim| {
+            claim()?;
+            start.take().ok_or(CANCELLED)?()
+        }).await
+    }
+
+    /// Keep the task cancellable during final verification and account admission.
+    /// Claim once, immediately before spawn. A pause repeats the checks on resume.
+    pub(crate) async fn start_game_checked<T>(
+        &self,
+        task_id: &str,
+        mut verify: impl FnMut(&mut dyn FnMut() -> Result<(), String>) -> Result<T, String>,
+    ) -> Result<T, String> {
         loop {
-            let signal = {
-                let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
+            self.checkpoint().await?;
+            self.check_spawn(task_id)?;
+            let mut paused = false;
+            let result = verify(&mut || {
+                self.check_spawn(task_id)?;
+                let state = self.scheduler.lock().map_err(|_| CANCELLED)?;
                 if state.active.as_deref() != Some(task_id) {
                     return Err(CANCELLED.into());
                 }
                 let task = state.live.get(task_id).ok_or(CANCELLED)?;
-                // The scheduler and Lumen can both cancel. Claim the process
-                // boundary atomically against both through the task signal.
+                // Lumen can also cancel independently of the scheduler lock.
                 if task.signal.send_if_modified(|current| {
+                    paused = *current == RunSignal::Paused;
                     if *current != RunSignal::Ready {
                         return false;
                     }
                     *current = RunSignal::Starting;
                     true
                 }) {
-                    None
-                } else if *task.signal.borrow() == RunSignal::Paused {
-                    Some(task.signal.subscribe())
+                    Ok(())
                 } else {
-                    return Err(CANCELLED.into());
+                    Err(CANCELLED.into())
                 }
-            };
-            match signal {
-                Some(signal) => checkpoint(signal).await?,
-                None => {
-                    self.check_spawn(task_id)?;
-                    return start();
-                }
+            });
+            if !paused {
+                return result;
             }
         }
     }
@@ -2307,6 +2319,44 @@ mod tests {
             let next = control.begin("install", "next", "Next").unwrap();
             assert!(control.checkpoint().await.is_ok());
             control.finish(&next, None);
+        });
+    }
+
+    #[test]
+    fn cancelling_during_final_verification_prevents_java_spawn() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = DownloadControl::default();
+            let task = control.begin("launch", "test", "Test").unwrap();
+            let result = control.start_game_checked(&task, |claim| {
+                // The last classpath entry makes us fall back to stock.
+                control.cancel(&task);
+                claim()?;
+                Ok("spawned")
+            }).await;
+            assert_eq!(result.unwrap_err(), CANCELLED);
+        });
+    }
+
+    #[test]
+    fn a_pause_during_verification_rechecks_before_claiming_spawn() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = DownloadControl::default();
+            let task = control.begin("launch", "test", "Test").unwrap();
+            let mut checks = 0;
+            let start = control.start_game_checked(&task, |claim| {
+                checks += 1;
+                if checks == 1 {
+                    control.set_paused(&task, true);
+                }
+                claim()?;
+                Ok(checks)
+            });
+            tokio::pin!(start);
+            assert!(futures_util::FutureExt::now_or_never(&mut start).is_none());
+            control.set_paused(&task, false);
+            assert_eq!(start.await.unwrap(), 2);
+            control.cancel(&task);
+            assert!(control.checkpoint().await.is_ok());
         });
     }
 
