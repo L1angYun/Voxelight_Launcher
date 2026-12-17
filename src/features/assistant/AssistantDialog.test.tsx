@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
@@ -748,6 +748,50 @@ describe("AssistantDialog", () => {
       expect(document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")?.value).toBe("Two");
       await act(async () => sendButton().click());
       expect(requests().at(-1)).toEqual({ sessionId: "fresh", prompt: "Two" });
+    });
+
+    it("keeps a refused crash diagnosis open for a fresh read-only Auto wake and follow-up", async () => {
+      let wakes = 0;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture({ ready: wakes === 0 });
+        if (name === "open_assistant_session") return args?.wake ? `wake-${wakes}` : "follow-up";
+        if (name === "assistant_wake") {
+          wakes += 1;
+          if (wakes === 1) throw new LauncherError("assistant.unsupportedEffort");
+          if (wakes === 2) throw new LauncherError("assistant.providerError", { status: 503 });
+          return { ...answer("Missing dependency"), sessionId: "wake-2", wakeContextAvailable: true };
+        }
+        if (name === "assistant_chat") return { ...answer("Install it"), sessionId: "follow-up" };
+        return null;
+      });
+      function ManagedWake() {
+        const { refreshStatus, configured } = lumen.useLumen();
+        useEffect(() => { void refreshStatus(); }, [refreshStatus]);
+        return configured ? <AssistantDialog open onOpenChange={vi.fn()} onConfigure={vi.fn()} onMutated={async () => {}}
+          wakeRequest={{ id: 1, reason: "Crash", prompt: "Diagnose this crash", autoSend: true }} /> : null;
+      }
+      const i18n = createLauncherI18n("en-US", "en-US");
+      await i18n.initPromise;
+      await act(async () => root.render(
+        <I18nextProvider i18n={i18n}><lumen.LumenProvider><ManagedWake /></lumen.LumenProvider></I18nextProvider>,
+      ));
+      expect(wakes).toBe(1);
+      await act(async () => buttonByText("Use Auto in this chat").click());
+      await act(async () => buttonByText("Retry").click());
+      expect(commandMock.mock.calls.filter(([name]) => name === "open_assistant_session").map(([, args]) => args))
+        .toEqual([
+          { profileId: "p", revision: 7, wake: true },
+          { profileId: "p", revision: 7, wake: true, useAuto: true },
+          { profileId: "p", revision: 7, wake: true, useAuto: true },
+        ]);
+      expect(commandMock).toHaveBeenCalledWith("assistant_wake", { request: { sessionId: "wake-2", prompt: "Diagnose this crash" } });
+      expect(requests()).toEqual([]);
+      expect(transcript()?.split("Diagnose this crash")).toHaveLength(2);
+      expect(transcript()).toContain("Missing dependency");
+      await askTyped("What now?");
+      expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, useAuto: true });
+      expect(requests()).toEqual([{ sessionId: "follow-up", prompt: "What now?", afterWake: "wake-2" }]);
+      expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
     });
 
     it("retries the refused follow-up on Auto in the session that received the diagnosis", async () => {
