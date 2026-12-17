@@ -1452,8 +1452,8 @@ pub async fn set_managed_server_eula(
     save_eula(&dir, &definition)?;
     server_info(&state, &registry, definition).map_err(expected)
 }
-fn existing_eula(dir: &Path) -> Result<Option<Vec<u8>>, String> {
-    match fs::File::open(safe_join(dir, "eula.txt")?) {
+fn existing_eula(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::File::open(path) {
         Ok(file) => {
             let mut bytes = Vec::new();
             file.take(MAX_PROPERTIES_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "无法读取服务端配置")?;
@@ -1471,9 +1471,23 @@ fn eula_text(accepted: bool) -> String {
     format!("# Minecraft EULA: {EULA_URL}\neula={accepted}\n")
 }
 
-fn eula_backup(dir: &Path, accepted: bool, existed: bool) -> Result<PathBuf, String> {
+fn eula_files(dir: &Path, accepted: bool, existed: bool) -> Result<[PathBuf; 3], String> {
     let kind = if existed { "original" } else { "absent" };
-    safe_join(dir, &format!(".launcher-eula-{accepted}.{kind}"))
+    let name = format!(".launcher-eula-{accepted}.{kind}");
+    Ok([
+        safe_join(dir, &name)?, // Backups from older failed saves.
+        safe_join(dir, &format!("{name}.staged"))?,
+        safe_join(dir, &format!("{name}.pending"))?,
+    ])
+}
+
+fn set_aside_eula(path: &Path) -> std::io::Result<()> {
+    if path.try_exists()? {
+        let mut saved = path.as_os_str().to_owned();
+        saved.push(format!(".saved-{}", uuid::Uuid::new_v4()));
+        crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(path, Path::new(&saved)))?;
+    }
+    Ok(())
 }
 
 fn restore_eula(target: &Path, backup: &Path, existed: bool) -> std::io::Result<()> {
@@ -1483,29 +1497,42 @@ fn restore_eula(target: &Path, backup: &Path, existed: bool) -> std::io::Result<
 }
 
 /// Retry only the failed save's exact output. A later manual edit belongs to the user.
+fn recover_eula_file(target: &Path, backup: &Path, accepted: bool, existed: bool) -> Result<(), String> {
+    let failed = || format!("{EULA_NOT_RESTORED}{}", backup.display());
+    let meta = match fs::symlink_metadata(backup) {
+        Ok(meta) if meta.is_file() => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        _ => return Err(failed()),
+    };
+    if meta.len() > if existed { MAX_PROPERTIES_BYTES } else { 0 } {
+        return Err(failed());
+    }
+    let current = existing_eula(target).map_err(|_| failed())?;
+    if current.as_deref() == Some(eula_text(accepted).as_bytes()) {
+        restore_eula(target, backup, existed).map_err(|_| failed())?;
+        if existed {
+            return Ok(());
+        }
+    } else {
+        // The launcher may have stopped before publishing eula.txt.
+        let original = if existed { existing_eula(backup).map_err(|_| failed())? } else { None };
+        if current != original {
+            return Err(failed());
+        }
+    }
+    crate::storage::retry_transient_io(|| fs::remove_file(backup)).map_err(|_| failed())
+}
+
 fn recover_eula(dir: &Path) -> Result<(), String> {
     let target = safe_join(dir, "eula.txt")?;
     for accepted in [true, false] {
         for existed in [true, false] {
-            let backup = eula_backup(dir, accepted, existed)?;
+            let [legacy, backup, pending] = eula_files(dir, accepted, existed)?;
+            recover_eula_file(&target, &legacy, accepted, existed)?;
             let failed = || format!("{EULA_NOT_RESTORED}{}", backup.display());
-            let meta = match fs::symlink_metadata(&backup) {
-                Ok(meta) if meta.is_file() => meta,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                _ => return Err(failed()),
-            };
-            if meta.len() > if existed { MAX_PROPERTIES_BYTES } else { 0 } {
-                return Err(failed());
-            }
-            let current = existing_eula(dir).map_err(|_| failed())?;
-            if existed || current.is_some() {
-                if current.as_deref() != Some(eula_text(accepted).as_bytes()) {
-                    return Err(failed());
-                }
-                restore_eula(&target, &backup, existed).map_err(|_| failed())?;
-            }
-            if !existed {
-                crate::storage::retry_transient_io(|| fs::remove_file(&backup)).map_err(|_| failed())?;
+            if pending.try_exists().map_err(|_| failed())? {
+                recover_eula_file(&target, &backup, accepted, existed)?;
+                crate::storage::retry_transient_io(|| fs::remove_file(&pending)).map_err(|_| failed())?;
             }
         }
     }
@@ -1514,25 +1541,33 @@ fn recover_eula(dir: &Path) -> Result<(), String> {
 
 fn save_eula(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
     recover_eula(dir)?;
-    let previous = existing_eula(dir)?;
+    let previous = existing_eula(&safe_join(dir, "eula.txt")?)?;
     let text = eula_text(definition.eula_accepted);
     let eula = StagedFile::prepare(dir, "eula.txt", text.as_bytes())?;
     let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
-    let config = StagedFile::prepare(dir, "server.json", &json)?;
+    let mut config = StagedFile::prepare(dir, "server.json", &json)?;
     let existed = previous.is_some();
-    let backup = eula_backup(dir, definition.eula_accepted, existed)?;
+    let [_, backup, pending] = eula_files(dir, definition.eula_accepted, existed)?;
+    #[cfg(all(test, windows))]
+    let _scanner;
     let mut rollback = StagedFile::prepare(dir, "eula.txt", previous.as_deref().unwrap_or_default())?;
+    // The pending definition is the recovery marker. Committing server.json
+    // consumes it atomically, even if a scanner prevents backup cleanup.
+    set_aside_eula(&backup).map_err(|_| "无法替换服务端配置")?;
+    for (file, path) in [(&mut rollback, backup), (&mut config, pending)] {
+        crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(&file.temp, &path))
+            .map_err(|_| "无法替换服务端配置")?;
+        file.temp = path;
+    }
     eula.publish()?;
     #[cfg(all(test, windows))]
-    let _scanner = tests::lock_new_eula(&eula.target);
+    {
+        _scanner = tests::lock_new_eula(&eula.target, &rollback.temp);
+    }
     if let Err(error) = config.publish() {
         if restore_eula(&eula.target, &rollback.temp, existed).is_err() {
-            // Keep the synced original even if moving it to the recovery name fails.
-            let temp = std::mem::take(&mut rollback.temp);
-            let kept = match crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(&temp, &backup)) {
-                Ok(()) => backup,
-                Err(_) => temp,
-            };
+            let _ = std::mem::take(&mut config.temp);
+            let kept = std::mem::take(&mut rollback.temp);
             return Err(format!("{EULA_NOT_RESTORED}{}", kept.display()));
         }
         return Err(error);
@@ -2142,10 +2177,11 @@ mod tests {
     }
 
     #[cfg(windows)]
-    pub(super) fn lock_new_eula(path: &Path) -> Option<fs::File> {
+    pub(super) fn lock_new_eula(path: &Path, backup: &Path) -> Option<[fs::File; 2]> {
         use std::os::windows::fs::OpenOptionsExt;
         LOCK_EULA.with(|flag| flag.replace(false)).then(|| {
-            fs::OpenOptions::new().read(true).share_mode(1).open(path).unwrap()
+            // Simulate a scanner preventing both rollback and relocation of the original.
+            [path, backup].map(|file| fs::OpenOptions::new().read(true).share_mode(1).open(file).unwrap())
         })
     }
 
@@ -2182,6 +2218,27 @@ mod tests {
             assert!(!recovery.exists());
             cleanup(&dir);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retained_original_cannot_undo_a_committed_eula_save() {
+        let dir = fixture_directory();
+        let mut value = definition();
+        value.id = dir.file_name().unwrap().to_str().unwrap().into();
+        save_definition(&dir, &value).unwrap();
+        fs::write(dir.join("eula.txt"), "eula=false\n").unwrap();
+        value.eula_accepted = true;
+        LOCK_EULA.with(|flag| flag.set(true));
+        save_eula(&dir, &value).unwrap();
+        let backup = dir.join(".launcher-eula-true.original.staged");
+        assert!(backup.exists(), "the scanner should have prevented cleanup");
+        recover_eula(&dir).unwrap();
+        require_eula(&load_definition(&dir).unwrap(), &dir).unwrap();
+        value.eula_accepted = false;
+        save_eula(&dir, &value).unwrap();
+        assert!(!eula_file_accepted(&dir));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
