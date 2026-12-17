@@ -1880,6 +1880,10 @@ fn scan_folders_once(
                 };
                 let record = &mut data.instances[index];
                 seen.insert(record.id.clone());
+                // Recovery validates the exact identity saved before the swap.
+                if !matches!(backup_folder(state, &record.id).and_then(|folder| read_intent(&folder)), Ok(None)) {
+                    continue;
+                }
                 if record.folder_missing_since.take().is_some() {
                     changed = true;
                 }
@@ -7373,6 +7377,38 @@ mod backup_recovery_tests {
             ]));
         }
         assert_eq!(fs::read(folder("broken").join(RESTORE_INTENT)).unwrap(), b"unfinished");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn case_rename_keeps_a_published_update_recoverable() {
+        let (holder, old, mut record, state) = c10_setup("renamed-version");
+        let game = holder.path().join("game");
+        let live = game.join("versions/Pack");
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::rename(old, &live).unwrap();
+        fs::write(live.join("Pack.json"), br#"{"id":"Pack"}"#).unwrap();
+        record.version_id = "Pack".into();
+        record.kind = "version".into();
+        record.isolated = true;
+        record.loader = "vanilla".into();
+        record.game_folder = game.display().to_string();
+        record.game_directory = live.display().to_string();
+        state.update(|data| {
+            data.instances[0] = record.clone();
+            Ok(())
+        }).unwrap();
+        blocking(&runtime(), move || {
+            let (stage, _) = c10_prepare_intent(&state, &record);
+            fs::rename(&live, &stage.paths.previous).unwrap();
+            fs::rename(stage.path(), &live).unwrap();
+            drop(stage);
+            fs::rename(&live, live.with_file_name("pack")).unwrap();
+            sync_version_instances(&state).unwrap();
+            assert_eq!(interrupted_instances(&state).unwrap().len(), 1);
+            recover_restore_inner(&state, &record.id).unwrap();
+            assert!(interrupted_instances(&state).unwrap().is_empty());
+        });
     }
 
     #[test]
