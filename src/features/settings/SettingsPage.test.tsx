@@ -1346,6 +1346,23 @@ describe("credentials and section guards", () => {
     });
   });
 
+  it("uses the saved coding plan after choosing Custom on another profile", async () => {
+    withTwoProfiles();
+    const other = mockLauncher.config.assistant!.profiles[1];
+    other.route = { kind: "preset", presetId: "zhipu", style: "openai", plan: true, baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4" };
+    other.model = "glm-5";
+    savedKeyEndpoint = "https://open.bigmodel.cn";
+    await render();
+    await click("Lumen & MCP");
+    await select("Service", "custom");
+    await selectOtherProfile();
+    await click("Test connection");
+    expect(commandMock).toHaveBeenCalledWith("test_assistant_connection", {
+      target: { id: "b", revision: 7, route: other.route, model: "glm-5" },
+    });
+    expect(container.querySelector('[data-settings-target="assistant-api-style"]')).toBeNull();
+  });
+
   it("offers only the thinking levels the model takes, names Auto's default, and saves a choice to the profile", async () => {
     withProfile();
     statusExtra = { allowed: ["auto", "off", "low", "high", "max"], defaultLabel: "high" };

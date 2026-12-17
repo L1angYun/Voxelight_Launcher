@@ -133,8 +133,10 @@ export function AssistantSettings({
   const loadGenRef = useRef(0);
   const keySave = useSharedSave<boolean>();
   const modelHintId = useId();
-  const [customChosen, setCustomChosen] = useState(false);
-  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const profileId = config.assistant?.defaultProfileId ?? "";
+  const [customProfile, setCustomProfile] = useState<string | null>(null);
+  const customChosen = customProfile === profileId;
+  const [addressDraft, setAddressDraft] = useState<{ profileId: string; value: string } | null>(null);
   const [modelList, setModelList] = useState<ModelListState | null>(null);
   const [listTick, setListTick] = useState(0);
   const [connection, setConnection] = useState<ConnectionTest | null>(null);
@@ -195,9 +197,10 @@ export function AssistantSettings({
 
   // The service on screen: a known one fills in the API style and address.
   const savedProfile = config.assistant?.profiles.find((p) => p.id === config.assistant?.defaultProfileId);
-  const derivedService = savedProfile?.route.kind === "custom" && savedProfile.route.style === config.assistantProvider
-    && savedProfile.route.baseUrl === config.assistantBaseUrl
-    ? { id: CUSTOM_PRESET, plan: false } : serviceFor(config.assistantProvider, config.assistantBaseUrl);
+  const savedRoute = savedProfile?.route.style === config.assistantProvider
+    && savedProfile.route.baseUrl === config.assistantBaseUrl ? savedProfile.route : null;
+  const derivedService = savedRoute?.kind === "preset" ? { id: savedRoute.presetId, plan: savedRoute.plan }
+    : savedRoute ? { id: CUSTOM_PRESET, plan: false } : serviceFor(config.assistantProvider, config.assistantBaseUrl);
   const derivedPreset = derivedService.id;
   const presetId = customChosen ? CUSTOM_PRESET : derivedPreset;
   const preset = presetById(presetId);
@@ -212,7 +215,7 @@ export function AssistantSettings({
   const endpoint = { style: config.assistantProvider, baseUrl: shownAddress };
   const target: ProfileTarget | null = ref && {
     id: ref.id, revision: ref.revision, model: modelName,
-    route: presetId === CUSTOM_PRESET ? { kind: "custom", ...endpoint }
+    route: savedRoute && !customChosen ? savedRoute : presetId === CUSTOM_PRESET ? { kind: "custom", ...endpoint }
       : { kind: "preset", presetId, plan: onPlan, ...endpoint },
   };
   const destination = JSON.stringify([ref?.id, target?.route]);
@@ -268,12 +271,12 @@ export function AssistantSettings({
 
   function choosePreset(id: string) {
     if (id === CUSTOM_PRESET) {
-      setCustomChosen(true);
+      setCustomProfile(profileId);
       return;
     }
     const next = presetById(id);
     if (!next) return;
-    setCustomChosen(false);
+    setCustomProfile(null);
     setAddressDraft(null);
     if (next.id === derivedPreset) return;
     // A model name belongs to one service; the new one's list offers its own.
@@ -586,15 +589,15 @@ export function AssistantSettings({
           {t("settings:assistant.baseUrl")}
           <input
             aria-label={t("settings:assistant.baseUrl")}
-            value={addressDraft ?? shownAddress}
+            value={addressDraft?.profileId === profileId ? addressDraft.value : shownAddress}
             placeholder={baseUrlPlaceholder}
             spellCheck={false}
-            onFocus={() => setAddressDraft(shownAddress)}
+            onFocus={() => setAddressDraft({ profileId, value: shownAddress })}
             onBlur={() => setAddressDraft(null)}
             onChange={(event) => {
               const value = event.target.value;
               changeDestination(() => {
-                setAddressDraft(value);
+                setAddressDraft({ profileId, value });
                 onChange({ ...latestConfig.current, assistantBaseUrl: value });
               });
             }}
