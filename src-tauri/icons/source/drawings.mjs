@@ -88,14 +88,17 @@ export function pixelCube(o) {
   const even = !!o.even, half = even ? ks.length : ks.length - 1, c = x0 + half, K = ks[ks.length - 1];
   const X = even ? c : c + 0.5, Fy = y0 + 2 * K + 1 + (even ? 0.25 : 0); // centre line; true top edge of the sides at X
   const grid = {}; // "x,y" -> [colour, opacity]
-  const put = (x, y, col, op = 1) => { grid[x + "," + y] = [col, op]; };
+  const put = (x, y, col, op = 1) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError("Invalid pixel cube coordinate");
+    grid[x + "," + y] = [col, op];
+  };
   const face = (x, y, arr, hiCol, firstRow) => {
     const dist = y + 0.5 - (Fy - Math.abs(x + 0.5 - X) * 0.5);
     const col = sample(arr, dist / (H - 0.5));
     return firstRow && o.hi ? mix(col, hiCol, o.hi) : col;
   };
   const bottom = {};
-  for (let d = 0; d <= half; d++) {
+  for (let d = 0; d < ks.length; d++) {
     const s0 = 2 * K + 1 - ks[d]; // first side row (relative to y0)
     for (const x of even ? [c - 1 - d, c + d] : d === 0 ? [c] : [c - d, c + d]) {
       const rimY = y0 + ks[d];
