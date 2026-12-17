@@ -641,6 +641,8 @@ describe("HomePage stage", () => {
     mockLauncher.selectedInstance = instance("fixture-c", "C");
     await render();
     expect(outgoing?.isConnected).toBe(true);
+    expect(outgoing?.textContent).toBe("合成测试世界");
+    expect(container.querySelector(".vx-home__title-line[data-swap='in']")?.textContent).toBe("B");
     await act(async () => vi.advanceTimersByTime(160));
     expect(container.querySelector(".vx-home__title-line[data-swap='out']")?.textContent).toBe("B");
     expect(container.querySelector(".vx-home__title-line[data-swap='in']")?.textContent).toBe("C");
