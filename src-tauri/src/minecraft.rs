@@ -294,11 +294,14 @@ fn r4_generated_javaagent_game_dir_and_natives_are_not_verbatim() {
 }
 
 pub fn log(app: &AppHandle, state: &LauncherState, level: &str, message: impl Into<String>) {
-    log_optional(Some(app), state, level, message);
+    log_optional(Some(app), state, None, level, message);
 }
 
-pub(crate) fn log_optional(app: Option<&AppHandle>, state: &LauncherState, level: &str, message: impl Into<String>) {
+pub(crate) fn log_optional(
+    app: Option<&AppHandle>, state: &LauncherState, game_id: Option<&str>, level: &str, message: impl Into<String>,
+) {
     let event = LogEvent {
+        game_id: game_id.map(str::to_owned),
         level: level.into(),
         message: crate::processes::redact(&message.into()),
         timestamp: chrono::Utc::now().to_rfc3339(),
@@ -5369,14 +5372,15 @@ async fn launch_prepared(
         }
     }).await?;
     launch_scratch.started();
+    let game_id = uuid::Uuid::new_v4().to_string();
     let skipped = lwjgl::race_warning(&metadata, &choice);
     let load_race_risk = skipped.is_some();
     if let Some(message) = skipped {
-        log(&app, &state, "info", message);
+        log_optional(Some(&app), &state, Some(&game_id), "info", message);
     }
     let patch = choice.ok().map(Arc::new);
     if graphics_retry {
-        log(&app, &state, "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
+        log_optional(Some(&app), &state, Some(&game_id), "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
     }
     let Some(pid) = child.id() else {
         if child.wait().await.is_ok() {
@@ -5384,7 +5388,6 @@ async fn launch_prepared(
         }
         return Err("Java 进程未提供 PID".into());
     };
-    let game_id = uuid::Uuid::new_v4().to_string();
     let previous_log = files.latest.clone();
     let (game, mut child) = crate::processes::record_game(
         Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
@@ -5396,9 +5399,10 @@ async fn launch_prepared(
         // is deliberately never reclaimed by the startup sweep.
         eprintln!("[voxelight/scratch] unable to record Java ownership: {error}");
     }
-    log(
-        &app,
+    log_optional(
+        Some(&app),
         &state,
+        Some(&game_id),
         "info",
         format!(
             "已启动 {id}，Java {}，PID {pid}，游戏目录 {}",
@@ -5416,6 +5420,7 @@ async fn launch_prepared(
     if let Some(stdout) = child.stdout.take() {
         let app = app.clone();
         let state = state.clone();
+        let game_id = game_id.clone();
         let sensitive = access_token.to_owned();
         let graphics_started = graphics_started.clone();
         let reader = readers.clone();
@@ -5432,13 +5437,14 @@ async fn launch_prepared(
                 } else {
                     line
                 };
-                log(&app, &state, "game", line);
+                log_optional(Some(&app), &state, Some(&game_id), "game", line);
             }
         });
     }
     if let Some(stderr) = child.stderr.take() {
         let app = app.clone();
         let state = state.clone();
+        let game_id = game_id.clone();
         let sensitive = access_token.to_owned();
         let graphics_started = graphics_started.clone();
         let reader = readers.clone();
@@ -5455,7 +5461,7 @@ async fn launch_prepared(
                 } else {
                     line
                 };
-                log(&app, &state, "warn", line);
+                log_optional(Some(&app), &state, Some(&game_id), "warn", line);
             }
         });
     }

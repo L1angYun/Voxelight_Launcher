@@ -619,6 +619,22 @@ describe("launcher controller", () => {
     expect(current.notice?.code).toBe("instance.required");
   });
 
+  it("keeps only the crashed game's output even when other launches log before and after exit", async () => {
+    await render();
+    await act(async () => {
+      const log = listeners.get("launcher://log")!;
+      listeners.get("launcher://games")?.([{ gameId: "stock", instanceId: "fixture-world", versionId: "1.21.1" }]);
+      log({ level: "error", message: "A failed preparation" });
+      log({ gameId: "patched", level: "info", message: "patched DLL hash" });
+      log({ gameId: "stock", level: "game", message: "[main/ERROR]: Stock failure" });
+      listeners.get("launcher://game-exit")?.({ gameId: "stock", code: 1, requestedStop: false });
+      log({ gameId: "patched", level: "error", message: "other failure" });
+      log({ gameId: "stock", level: "warn", message: "late pipe output" });
+    });
+    expect(current.notice?.code).toBe("game.crashed");
+    expect(current.logs.map(entry => entry.message)).toEqual(["[main/ERROR]: Stock failure"]);
+  });
+
   it("applies running events and exposes normalized busy errors", async () => {
     await render();
     const running: RunningGame = {

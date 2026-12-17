@@ -578,6 +578,8 @@ pub struct ResourceProjectDetails {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_id: Option<String>,
     pub level: String,
     pub message: String,
     pub timestamp: String,

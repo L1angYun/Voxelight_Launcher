@@ -128,6 +128,7 @@ export function useLauncherController(): LauncherContextValue {
   // contain games launched elsewhere, for which we have no account or server.
   const firstAttempt = useRef<LaunchRequest>(undefined);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const gameLogs = useRef(new Map<string, LogEntry[]>());
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<LauncherNotice | null>(null);
   const [lastLaunched, setLastLaunched] = useState<LaunchResult & { instanceId?: string }>();
@@ -593,14 +594,20 @@ export function useLauncherController(): LauncherContextValue {
           setProgress(event);
         }
       }),
-      events<LogEntry>("launcher://log", (item) =>
-        setLogs((previous) => [...previous.slice(-399), item]),
-      ),
+      events<LogEntry>("launcher://log", (item) => {
+        if (!active || !item.gameId || recentlyExitedGames.current.includes(item.gameId)) return;
+        const buffer = gameLogs.current.get(item.gameId) ?? [];
+        if (buffer.length === 400) buffer.shift();
+        buffer.push(item);
+        gameLogs.current.set(item.gameId, buffer);
+      }),
       events<Omit<GameExitEvent, "requestedStop"> & { requestedStop?: boolean }>("launcher://game-exit", (result) => {
         if (!active || recentlyExitedGames.current.includes(result.gameId)) return;
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
         setRunningGames(games => games.filter((game) => game.gameId !== result.gameId));
+        const snapshot = gameLogs.current.get(result.gameId) ?? [];
+        gameLogs.current.delete(result.gameId);
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
         const requestedStop = result.requestedStop === true || locallyRequested || stoppingGames.current.has(result.gameId);
         // Voxelight's patched lwjgl.dll did not load. This comes before the
@@ -615,22 +622,25 @@ export function useLauncherController(): LauncherContextValue {
         const first = firstAttempt.current;
         if (!crashed && first?.gameId === result.gameId) firstAttempt.current = undefined;
         if (crashed) {
-          const reportCrash = () => showNotice(
-            name ? "game.crashed" : "game.exited",
-            "error",
-            {
-              ...(name ? { name } : {}),
-              instanceId: target?.instanceId ?? lwjglFailure?.instanceId,
-              gameDirectory: target?.gameDirectory,
-              code: result.code,
-              requestedStop: false,
-              // Only hints this build can explain reach the notice.
-              ...(result.hint === "graphicsLibraryRace" ? { hint: result.hint } : {}),
-              ...(lwjglFailure ? {
-                patchedLwjgl: { version: lwjglFailure.version, sha256: lwjglFailure.sha256, persisted: lwjglFailure.persisted === true },
-              } : {}),
-            },
-          );
+          const reportCrash = () => {
+            setLogs(snapshot);
+            showNotice(
+              name ? "game.crashed" : "game.exited",
+              "error",
+              {
+                ...(name ? { name } : {}),
+                instanceId: target?.instanceId ?? lwjglFailure?.instanceId,
+                gameDirectory: target?.gameDirectory,
+                code: result.code,
+                requestedStop: false,
+                // Only hints this build can explain reach the notice.
+                ...(result.hint === "graphicsLibraryRace" ? { hint: result.hint } : {}),
+                ...(lwjglFailure ? {
+                  patchedLwjgl: { version: lwjglFailure.version, sha256: lwjglFailure.sha256, persisted: lwjglFailure.persisted === true },
+                } : {}),
+              },
+            );
+          };
           if (!first) return reportCrash();
           const retryOrReport = () => {
             if (!active) return;

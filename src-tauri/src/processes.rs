@@ -480,7 +480,7 @@ pub(crate) async fn record_game(
     game.started_at = started.to_rfc3339();
     game.patched_lwjgl = patched_lwjgl;
     if let Some(build) = &game.patched_lwjgl {
-        crate::minecraft::log_optional(app, state, "info", build.disclosure());
+        crate::minecraft::log_optional(app, state, Some(game_id), "info", build.disclosure());
     }
     #[cfg(windows)]
     if let Err(error) = save_game(&state.data_dir, &game, &child, instance.map_or(version, |i| i.name.as_str())) {
@@ -489,7 +489,7 @@ pub(crate) async fn record_game(
         return Err(format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX));
     }
     if let Err(error) = save_launch_history(state, &game, files) {
-        crate::minecraft::log_optional(app, state, "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
+        crate::minecraft::log_optional(app, state, Some(game_id), "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
     }
     Ok((game, child))
 }
@@ -900,14 +900,16 @@ pub(crate) fn finish_game(
     let _ = app.emit(
         "launcher://log",
         LogEvent {
+            game_id: Some(game_id.into()),
             level: if code == Some(0) { "info" } else { "warn" }.into(),
             message: format!("游戏进程 {pid} 已结束，退出码 {code:?}"),
             timestamp: chrono::Utc::now().to_rfc3339(),
         },
     );
-    crate::minecraft::log(
-        app,
+    crate::minecraft::log_optional(
+        Some(app),
         state,
+        Some(game_id),
         if exit.success() { "info" } else { "error" },
         format!("Minecraft PID {pid} 已退出，退出码 {code:?}"),
     );
