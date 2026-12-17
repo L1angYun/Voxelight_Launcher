@@ -147,6 +147,12 @@ fn child_with_a_different_maven_group_cannot_shadow_mojangs_lwjgl() {
     ] {
         write_jar(&other, entry);
         assert_eq!(f.check(), Err("competing or unreadable LWJGL classpath entry"), "{entry}");
+        let command = tokio::process::Command::new("java");
+        for enabled in [true, false] {
+            let launch = Launch { enabled, ..f.launch() };
+            let choice = launch.prepare(&f.jvm(), &[f.build], &profile(&f), &command, &[]);
+            assert!(launch.race_warning(&f.jvm(), &choice).is_none(), "{entry}");
+        }
     }
 }
 
@@ -220,6 +226,10 @@ fn checks_the_legacy_extraction_classifier_even_when_it_has_no_classpath_artifac
     f.repack("lwjgl.dll", b"official dll");
     fs::write(f.root.path().join("lwjgl.dll"), b"official dll").unwrap();
     assert_eq!(f.check(), Ok("3.2.2"));
+    let mut jvm = f.jvm();
+    jvm.push(format!("-Djava.library.path={}", process_path_text(f.root.path()).unwrap()));
+    let launch = Launch { enabled: false, ..f.launch() };
+    assert!(launch.race_warning(&jvm, &Err("setting disabled".into())).is_some());
     f.repack("lwjgl.dll", b"pack dll");
     assert!(f.check().is_err());
 }
@@ -551,10 +561,32 @@ fn failure_notice_does_not_promise_fallback_if_the_state_cannot_be_saved() {
 }
 
 #[test]
+fn follow_overrides_disarm_stock_retry_even_when_patching_is_disabled() {
+    let f = Fixture::new();
+    let state = profile(&f);
+    let command = tokio::process::Command::new("java");
+    for extra in [
+        vec!["-cp", "replacement-3.3.5.jar"],
+        vec!["-Dorg.lwjgl.libname=other.dll"],
+        vec!["-Dorg.lwjgl.librarypath=C:/custom"],
+        vec!["-Djava.library.path=C:/custom"],
+    ] {
+        let mut jvm = f.jvm();
+        jvm.extend(extra.into_iter().map(str::to_owned));
+        for enabled in [true, false] {
+            let launch = Launch { enabled, ..f.launch() };
+            let choice = launch.prepare(&jvm, &[f.build], &state, &command, &[]);
+            assert!(choice.is_err());
+            assert!(launch.race_warning(&jvm, &choice).is_none(), "{jvm:?}, enabled={enabled}");
+        }
+    }
+}
+
+#[test]
 fn patched_launch_never_requests_a_race_restart() {
     let f = Fixture::new();
-    assert!(race_warning(&f.metadata, &Ok(applied())).is_none());
-    let message = race_warning(&f.metadata, &Err("DLL checksum mismatch".into()));
+    assert!(f.launch().race_warning(&f.jvm(), &Ok(applied())).is_none());
+    let message = f.launch().race_warning(&f.jvm(), &Err("DLL checksum mismatch".into()));
     assert_eq!(message.as_deref(), Some("Voxelight LWJGL patch skipped: DLL checksum mismatch"));
 }
 
@@ -574,7 +606,7 @@ fn launch_verifies_the_deployed_file_and_falls_back_if_it_cannot_be_repaired() {
     fs::create_dir(&dll).unwrap();
     let result = choose();
     assert!(result.is_err());
-    assert!(race_warning(&f.metadata, &result).is_some());
+    assert!(f.launch().race_warning(&f.jvm(), &result).is_some());
 }
 
 #[test]

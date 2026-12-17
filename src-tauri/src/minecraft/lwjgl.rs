@@ -165,7 +165,7 @@ pub(super) struct Launch<'a> {
 impl Launch<'_> {
     // 3.2.x uses a separate extraction classifier. 3.3.x has native artifacts
     // on the classpath, including other architectures in the same profile.
-    fn jars(&self, build: &Build) -> Option<(PathBuf, PathBuf)> {
+    fn jars(&self, expected_version: Option<&str>) -> Option<(PathBuf, PathBuf)> {
         let mut core = None;
         let mut natives = None;
         let add = |target: &mut Option<PathBuf>, path: PathBuf| {
@@ -188,7 +188,7 @@ impl Launch<'_> {
             if matches!(classifier, "natives-windows-x86" | "natives-windows-arm64") {
                 continue;
             }
-            if version != build.version {
+            if expected_version.is_some_and(|expected| version != expected) {
                 return None;
             }
             if let Some(path) = classpath_artifact(library, self.libraries).ok()? {
@@ -209,21 +209,18 @@ impl Launch<'_> {
         Some((core?, natives?))
     }
 
-    fn select<'a>(&self, jvm: &[String], builds: &'a [Build]) -> Result<&'a Build, &'static str> {
-        if !self.enabled {
-            return Err("setting disabled");
-        }
-        let instance = self.instance.filter(|row| !row.id.is_empty()).ok_or("no instance")?;
-        if !self.windows_x64 {
-            return Err("requires Windows x64");
-        }
-        if !self.java.is_64bit || !java_x64(Path::new(&self.java.path)).unwrap_or(false) {
-            return Err("Java is not confirmed x64");
-        }
+    fn check_providers(&self, jvm: &[String]) -> Result<(), &'static str> {
         // jvm already contains the effective custom options and expanded
         // version options. Check the global options even for an instance pin.
         if self.environment_override || overrides(jvm) || text_override(self.global_jvm) {
             return Err("existing LWJGL override");
+        }
+        if let Some(path) = jvm.iter().rev().find_map(|arg| {
+            arg.strip_prefix("-Djava.library.path=").or_else(|| (arg == "-Djava.library.path").then_some(""))
+        }) {
+            if process_path_text(self.natives).as_deref() != Ok(path) {
+                return Err("existing LWJGL override");
+            }
         }
         let mut found = false;
         for (i, arg) in jvm.iter().enumerate() {
@@ -242,6 +239,33 @@ impl Launch<'_> {
         if !found {
             return Err("custom Java classpath");
         }
+        Ok(())
+    }
+
+    pub(super) fn race_warning(&self, jvm: &[String], choice: &Result<Applied, String>) -> Option<String> {
+        let reason = choice.as_ref().err()?;
+        // A skipped patch is only a stock launch when the selected providers still apply.
+        self.check_providers(jvm).ok()?;
+        if !super::lwjgl_load_race(self.metadata) {
+            return None;
+        }
+        let (core, natives) = self.jars(None)?;
+        self.check_classpath(&core, &natives, None).ok()?;
+        Some(skipped_message(reason))
+    }
+
+    fn select<'a>(&self, jvm: &[String], builds: &'a [Build]) -> Result<&'a Build, &'static str> {
+        if !self.enabled {
+            return Err("setting disabled");
+        }
+        let instance = self.instance.filter(|row| !row.id.is_empty()).ok_or("no instance")?;
+        if !self.windows_x64 {
+            return Err("requires Windows x64");
+        }
+        if !self.java.is_64bit || !java_x64(Path::new(&self.java.path)).unwrap_or(false) {
+            return Err("Java is not confirmed x64");
+        }
+        self.check_providers(jvm)?;
         let release = self.metadata["_launcherBaseId"].as_str().unwrap_or_default();
         let build = builds
             .iter()
@@ -250,7 +274,7 @@ impl Launch<'_> {
         if instance.failed_patched_lwjgl_sha256.as_deref() == Some(build.patched_sha256) {
             return Err("this build failed to load for this instance");
         }
-        let (core, natives) = self.jars(build).ok_or("missing or ambiguous LWJGL libraries")?;
+        let (core, natives) = self.jars(Some(build.version)).ok_or("missing or ambiguous LWJGL libraries")?;
         if !sha1_matches(&core, build.core_sha1) {
             return Err("LWJGL core jar does not match Mojang's file");
         }
@@ -258,18 +282,7 @@ impl Launch<'_> {
         if !pinned_natives && !original_dll(&natives, build) {
             return Err("Windows natives do not match Mojang's files");
         }
-        const AMBIGUOUS: &str = "competing or unreadable LWJGL classpath entry";
-        let core = process_path_text(&core).map_err(|_| AMBIGUOUS)?;
-        let natives = process_path_text(&natives).map_err(|_| AMBIGUOUS)?;
-        for path in self.classpath.split(';') {
-            if path == core || (path == natives && pinned_natives) {
-                continue;
-            }
-            // A repack proved the DLL's identity only. Check its other entries too.
-            if !no_competing_lwjgl(path, (path == natives).then_some(build.entry)) {
-                return Err(AMBIGUOUS);
-            }
-        }
+        self.check_classpath(&core, &natives, (!pinned_natives).then_some(build.entry))?;
         // Another classifier could replace or exclude the extracted library.
         // Newer profiles normally load directly from the classpath instead.
         const MISMATCH: &str = "unpacked lwjgl.dll does not match Mojang's file";
@@ -280,6 +293,23 @@ impl Launch<'_> {
             return Err(MISMATCH);
         }
         Ok(build)
+    }
+
+    fn check_classpath(&self, core: &Path, natives: &Path, repacked_entry: Option<&str>) -> Result<(), &'static str> {
+        const AMBIGUOUS: &str = "competing or unreadable LWJGL classpath entry";
+        let core = process_path_text(core).map_err(|_| AMBIGUOUS)?;
+        let natives = process_path_text(natives).map_err(|_| AMBIGUOUS)?;
+        for path in self.classpath.split(';') {
+            if path == core || (path == natives && repacked_entry.is_none()) {
+                continue;
+            }
+            // A repack proved the DLL's identity only. Check its other entries too.
+            let allowed = if path == natives { repacked_entry } else { None };
+            if !no_competing_lwjgl(path, allowed) {
+                return Err(AMBIGUOUS);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn prepare(
@@ -306,6 +336,10 @@ impl Launch<'_> {
         }
         Ok(Applied::new(build, path, id, latest.patched_lwjgl_generation))
     }
+}
+
+pub(super) fn skipped_message(reason: &str) -> String {
+    format!("Voxelight LWJGL patch skipped: {reason}")
 }
 
 const OPTION: &str = "-Dorg.lwjgl.libname=";
@@ -452,11 +486,6 @@ impl Applied {
             }
         }))
     }
-}
-
-pub(super) fn race_warning(metadata: &Value, choice: &Result<Applied, String>) -> Option<String> {
-    let reason = choice.as_ref().err()?;
-    super::lwjgl_load_race(metadata).then(|| format!("Voxelight LWJGL patch skipped: {reason}"))
 }
 
 #[cfg(test)]

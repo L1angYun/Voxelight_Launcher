@@ -5330,30 +5330,35 @@ async fn launch_prepared(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let (mut child, choice, files, started, launch_time) = state.control.start_game_checked(&task_id, |claim| {
-        let mut choice = lwjgl::Launch {
-            enabled: config.use_patched_lwjgl,
-            windows_x64: lwjgl::windows_x64(),
-            java: &java,
-            instance,
-            global_jvm: &snapshot.config.jvm_arguments,
-            environment_override: lwjgl::environment_override(|name| std::env::var_os(name)),
-            metadata: &metadata,
-            libraries: &libraries,
-            classpath: &classpath,
-            natives: &natives,
-        }.prepare(
+    let lwjgl = lwjgl::Launch {
+        enabled: config.use_patched_lwjgl,
+        windows_x64: lwjgl::windows_x64(),
+        java: &java,
+        instance,
+        global_jvm: &snapshot.config.jvm_arguments,
+        environment_override: lwjgl::environment_override(|name| std::env::var_os(name)),
+        metadata: &metadata,
+        libraries: &libraries,
+        classpath: &classpath,
+        natives: &natives,
+    };
+    let (mut child, choice, skipped, files, started, launch_time) = state.control.start_game_checked(&task_id, |claim| {
+        let mut choice = lwjgl.prepare(
             &arguments[..jvm_argument_count],
             crate::patched_lwjgl::BUILDS,
             &state,
             &command,
             &arguments[jvm_argument_count..],
         );
+        let mut skipped = lwjgl.race_warning(&arguments[..jvm_argument_count], &choice);
         let files = crate::processes::LaunchFiles::capture(&game_dir, std::time::SystemTime::now());
         let start = || {
             if let Ok(patch) = &choice {
                 if !patch.still_valid(&state) {
-                    choice = Err("patch changed during launch preparation".into());
+                    // The original providers passed verification before the patch changed.
+                    let reason = "patch changed during launch preparation";
+                    skipped = Some(lwjgl::skipped_message(reason));
+                    choice = Err(reason.into());
                 }
             }
             if graphics_retry && app.get_webview_window("main").is_none() {
@@ -5368,7 +5373,7 @@ async fn launch_prepared(
             let launch_time = chrono::Utc::now();
             let started = std::time::Instant::now();
             let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
-            Ok((child, choice, files, started, launch_time))
+            Ok((child, choice, skipped, files, started, launch_time))
         };
         match &credentials {
             Some(credentials) => app
@@ -5381,7 +5386,6 @@ async fn launch_prepared(
     drop(refresh_guard);
     launch_scratch.started();
     let game_id = uuid::Uuid::new_v4().to_string();
-    let skipped = lwjgl::race_warning(&metadata, &choice);
     let load_race_risk = skipped.is_some();
     if let Some(message) = skipped {
         log_optional(Some(&app), &state, Some(&game_id), "info", message);
