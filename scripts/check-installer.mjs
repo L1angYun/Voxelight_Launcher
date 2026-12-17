@@ -247,6 +247,15 @@ for (const match of template.matchAll(/ReadRegStr\s+\$4\s+SHCTX\s+"\$\{MANUPRODU
   );
 }
 
+// Setup installs silently, so no language is stored, and the macro would then open
+// its English language box before the uninstaller.
+const uninstallerInit = functionSource(template, "un.onInit").replace(/;[^\r\n]*/g, "").replace(/\s+/g, " ");
+assert(
+  !uninstallerInit.includes("MUI_UNGETLANGUAGE") && !uninstallerInit.includes("LANGDLL_DISPLAY") &&
+    uninstallerInit.includes('"${MUI_LANGDLL_REGISTRY_VALUENAME}" ${If} $0 != "" StrCpy $LANGUAGE $0 ${EndIf}'),
+  "The uninstaller must not ask for a language: it takes the stored one, or the language of Windows",
+);
+
 const languageReserveIndex = template.indexOf("!insertmacro MUI_RESERVEFILE_LANGDLL");
 const installerInitIndex = template.indexOf("Function .onInit");
 assert(languageReserveIndex >= 0 && installerInitIndex > languageReserveIndex, "Language setup order changed");
@@ -991,6 +1000,10 @@ for (const section of ["Section Install", "Section Uninstall"]) {
     assert(
       launcher > body.indexOf("{{#each resources}}") && launcher > body.indexOf("{{#each binaries}}"),
       "Section Install must copy the main executable after every other file",
+    );
+    assert(
+      body.indexOf("!insertmacro UPDATEFILEASSOC") > body.indexOf("Call CreateOrUpdateDesktopShortcut"),
+      "Section Install must refresh the icons after the shortcuts: Windows keeps the old one for the same path",
     );
   }
 }

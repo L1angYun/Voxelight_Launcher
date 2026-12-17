@@ -796,6 +796,10 @@ Section Install
 
   Call CreateOrUpdateDesktopShortcut
 
+  ; Windows keeps the icon it has for a path, so an update would leave the old one on the desktop.
+  ; Telling it about the one file is not enough; this makes it read every icon again.
+  !insertmacro UPDATEFILEASSOC
+
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
@@ -828,7 +832,12 @@ Function un.onInit
     !insertmacro MULTIUSER_UNINIT
   !endif
 
-  !insertmacro MUI_UNGETLANGUAGE
+  ; The stored language, or the one of Windows that NSIS has already chosen. MUI_UNGETLANGUAGE
+  ; would open its English language box, because Setup installs silently and stores none.
+  ReadRegStr $0 "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}"
+  ${If} $0 != ""
+    StrCpy $LANGUAGE $0
+  ${EndIf}
 
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}

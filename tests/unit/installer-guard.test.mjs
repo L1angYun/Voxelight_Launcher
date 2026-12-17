@@ -591,6 +591,22 @@ test("installer guard keeps unattended runs away from a running launcher and cop
   }, /AllowSkipFiles off/);
 });
 
+test("installer guard keeps the icon refresh after an update", () => {
+  expectGuardFailure((fixture) => {
+    mutate(fixture, installer, (source) => replaceOnce(source, "  !insertmacro UPDATEFILEASSOC\n", ""));
+  }, /must refresh the icons/);
+});
+
+test("installer guard keeps the uninstaller from asking for a language", () => {
+  expectGuardFailure((fixture) => {
+    mutate(fixture, installer, (source) =>
+      replaceOnce(source, "Function un.onInit\n", "Function un.onInit\n  !insertmacro MUI_UNGETLANGUAGE\n"));
+  }, /must not ask for a language/);
+  expectGuardFailure((fixture) => {
+    mutate(fixture, installer, (source) => replaceOnce(source, "    StrCpy $LANGUAGE $0\n", ""));
+  }, /must not ask for a language/);
+});
+
 test("installer guard rejects inline colour and MUI colour-default regressions", () => {
   expectGuardFailure((fixture) => {
     mutate(fixture, pages, (source) => `${source}\nSetCtlColors $R1 0x63635D 0xF3F1EB\n`);
