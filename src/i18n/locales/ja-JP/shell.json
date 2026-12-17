@@ -276,6 +276,7 @@
     "discover.curseforgeFailed": "CurseForge がリクエストを完了できませんでした。再試行してください。",
     "resource.loaderUnavailable": "このゲームバージョンで利用できるローダーバージョンがありません。別のゲームバージョンを選択してください。",
     "resource.manualDownload": "ランチャーはこの CurseForge ファイルをダウンロードできません。CurseForge のページから手動でダウンロードし、リソースフォルダーに入れてください。",
+    "resource.bundleReplacementMissing": "{{file}} の置き換え先に次の ID の MOD が含まれていません（{{ids}}）。これらの MOD を含むバージョンを選択してください。",
     "resource.dependencyIncompatible": "インスタンスで互換性のないプロジェクト {{project}} が有効になっています。先に無効化してから、このリソースをインストールしてください。ファイルは変更されていません。",
     "resource.dependencyLimit": "必須の依存関係グラフが大きすぎるか階層が深すぎるため、安全にインストールできません。ファイルは変更されていません。",
     "resource.dependencyCycle": "必須の依存関係に循環（{{project}} を含む）があるため、インストールを続行できません。ファイルは変更されていません。",

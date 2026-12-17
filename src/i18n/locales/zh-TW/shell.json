@@ -276,6 +276,7 @@
     "discover.curseforgeFailed": "CurseForge 未能完成請求，請重試。",
     "resource.loaderUnavailable": "此遊戲版本沒有可安裝的載入器版本，請選擇其他遊戲版本。",
     "resource.manualDownload": "啟動器無法下載此 CurseForge 檔案。請在其 CurseForge 頁面手動下載，然後自行放入資源資料夾。",
+    "resource.bundleReplacementMissing": "要取代 {{file}} 的檔案缺少下列 ID 對應的模組（{{ids}}）。請選擇包含這些模組的版本。",
     "resource.dependencyIncompatible": "實例中已啟用不相容的專案 {{project}}。請先停用它，再安裝此資源；本次未變更任何檔案。",
     "resource.dependencyLimit": "必要前置的相依圖過大或層級過深，無法安全安裝；本次未變更任何檔案。",
     "resource.dependencyCycle": "必要前置之間存在循環相依關係（涉及 {{project}}），無法繼續安裝。本次未變更任何檔案。",

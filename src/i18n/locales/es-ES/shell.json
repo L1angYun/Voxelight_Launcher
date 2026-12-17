@@ -278,6 +278,7 @@
     "discover.curseforgeFailed": "CurseForge no pudo completar la solicitud. Inténtalo de nuevo.",
     "resource.loaderUnavailable": "No hay versiones de cargador disponibles para esta versión del juego. Elige otra versión.",
     "resource.manualDownload": "El iniciador no puede descargar este archivo de CurseForge. Descárgalo desde su página de CurseForge y colócalo tú mismo en la carpeta de recursos.",
+    "resource.bundleReplacementMissing": "El archivo que sustituiría a {{file}} no incluye los mods con los siguientes identificadores ({{ids}}). Elige una versión que los incluya.",
     "resource.dependencyIncompatible": "El proyecto incompatible {{project}} está activado en esta instancia. Desactívalo antes de instalar este recurso. No se modificó ningún archivo.",
     "resource.dependencyLimit": "El grafo de dependencias obligatorias es demasiado grande o está demasiado anidado para instalarlo de forma segura. No se modificó ningún archivo.",
     "resource.dependencyCycle": "Las dependencias obligatorias forman un ciclo que incluye a {{project}}, por lo que no se puede continuar la instalación. No se modificó ningún archivo.",

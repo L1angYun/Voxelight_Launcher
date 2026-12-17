@@ -3603,7 +3603,9 @@ mod tests {
         ));
         assert_eq!(cdn.count(), 1);
         let error = expected(result.err().expect("disabled bundle lost both IDs"));
-        assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+        assert_eq!(error.code, "resource.bundleReplacementMissing", "{error:?}");
+        assert_eq!(error.params["file"], "bundle.jar.disabled");
+        assert_eq!(error.params["ids"], "alpha, beta");
         assert_eq!(file_hashes(&bundle).unwrap().0, current.sha1);
     }
 
@@ -3679,8 +3681,10 @@ mod tests {
             let target = next.join("new.jar");
             let error = refuse_duplicate_mod(&part, &next, &target).unwrap_err();
             assert!(error.contains("shared") && error.contains("bundle.jar"));
-            let error = set_aside_duplicate_mods(&part, &next, "new.jar", &aside, None).unwrap_err();
-            assert!(error.contains("first") && error.contains("shared"));
+            let error = expected(set_aside_duplicate_mods(&part, &next, "new.jar", &aside, None).unwrap_err());
+            assert_eq!(error.code, "resource.bundleReplacementMissing");
+            assert_eq!(error.params["file"], "bundle.jar");
+            assert_eq!(error.params["ids"], "first");
             assert!(bundle.exists() && !aside.join("bundle.jar").exists());
             fs::rename(&part, next.join("single.jar")).unwrap();
             fs::rename(&bundle, &part).unwrap();

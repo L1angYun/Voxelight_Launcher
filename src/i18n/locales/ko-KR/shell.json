@@ -276,6 +276,7 @@
     "discover.curseforgeFailed": "CurseForge가 요청을 완료하지 못했습니다. 다시 시도하세요.",
     "resource.loaderUnavailable": "이 게임 버전에 사용할 수 있는 로더 버전이 없습니다. 다른 게임 버전을 선택하세요.",
     "resource.manualDownload": "런처에서 이 CurseForge 파일을 다운로드할 수 없습니다. CurseForge 페이지에서 직접 다운로드한 뒤 리소스 폴더에 넣으세요.",
+    "resource.bundleReplacementMissing": "{{file}}을(를) 대체할 파일에 다음 ID의 모드가 없습니다({{ids}}). 해당 모드가 포함된 버전을 선택하세요.",
     "resource.dependencyIncompatible": "인스턴스에 호환되지 않는 프로젝트 {{project}}가 활성화되어 있습니다. 먼저 비활성화한 후 이 리소스를 설치하세요. 파일은 변경되지 않았습니다.",
     "resource.dependencyLimit": "필수 종속성 그래프가 너무 크거나 깊어서 안전하게 설치할 수 없습니다. 파일은 변경되지 않았습니다.",
     "resource.dependencyCycle": "필수 종속성에 순환 참조({{project}} 포함)가 있어 설치를 계속할 수 없습니다. 파일은 변경되지 않았습니다.",

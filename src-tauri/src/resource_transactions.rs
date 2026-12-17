@@ -2334,7 +2334,10 @@ mod tests {
             vec![], entries, ResourceKind::Mod, None, None,
             |_, _, _| async { panic!("already installed") },
         ));
-        assert!(result.err().is_some_and(|error| error.contains("first")));
+        let error = crate::errors::expected(result.err().unwrap());
+        assert_eq!(error.code, "resource.bundleReplacementMissing");
+        assert_eq!(error.params["file"], bundle);
+        assert_eq!(error.params["ids"], "first");
         assert!(directory.join(bundle).is_file());
     }
 

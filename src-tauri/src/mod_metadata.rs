@@ -496,11 +496,10 @@ pub(crate) fn declared_mod_ids(path: &Path) -> BTreeSet<String> {
 pub(crate) fn check_bundle_replacement(
     name: &str, existing: &BTreeSet<String>, replacement: &BTreeSet<String>,
 ) -> Result<(), String> {
-    if let Some(missing) = existing.difference(replacement).next() {
-        let other = existing.intersection(replacement).next()
-            .or_else(|| existing.iter().find(|id| *id != missing));
-        if let Some(other) = other {
-            return Err(format!("{}{name} ({other}, {missing})", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+    if existing.len() > 1 {
+        let missing: Vec<_> = existing.difference(replacement).map(String::as_str).collect();
+        if !missing.is_empty() {
+            return Err(format!("{}{name}\n{}", crate::errors::RESOURCE_BUNDLE_MISSING_PREFIX, missing.join(", ")));
         }
     }
     Ok(())
