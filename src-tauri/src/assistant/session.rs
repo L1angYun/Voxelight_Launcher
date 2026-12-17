@@ -18,7 +18,7 @@ use std::{
 use uuid::Uuid;
 
 const IDLE: Duration = Duration::from_secs(1800);
-const INVALID: &str = "assistant.invalidSession";
+pub(crate) const INVALID: &str = "assistant.invalidSession";
 const HANDLE: &str = "assistant.invalidHandle";
 const LIMIT: &str = "assistant.sessionLimit";
 pub(super) const SLOT_BYTES: usize = 8 * 1024 * 1024;
@@ -99,7 +99,7 @@ impl Signal {
     pub(super) fn set_deadline(&self, deadline: Instant) {
         *self.deadline.lock().unwrap_or_else(|p| p.into_inner()) = Some(deadline);
     }
-    pub(super) fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         *self.deadline.lock().unwrap_or_else(|p| p.into_inner())
     }
     pub(super) fn expired(&self) -> bool {

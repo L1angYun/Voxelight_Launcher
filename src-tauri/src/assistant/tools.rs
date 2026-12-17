@@ -1876,6 +1876,7 @@ async fn run_tool(
             recheck_write(ctx, name, admitted)?;
             let state = ctx.state.clone();
             let turn = ctx.turn.clone();
+            let mcp = ctx.mcp_session.clone();
             let deadline = turn.as_ref().and_then(|turn| turn.deadline());
             // The waiter and the worker compete for one decision. Once the worker
             // commits under the scheduler lock, wait through journal and part cleanup.
@@ -1884,6 +1885,7 @@ async fn run_tool(
             let mut worker = tokio::task::spawn_blocking(move || {
                 crate::downloads::clear_unfinished_downloads_for_state(&state, || {
                     !worker_decided.swap(true, Ordering::AcqRel)
+                        && mcp.as_ref().is_none_or(McpSession::is_current)
                         && !turn.as_ref().is_some_and(|turn| turn.stopped())
                         && !deadline.is_some_and(|end| std::time::Instant::now() >= end)
                 })
@@ -1949,12 +1951,14 @@ async fn run_tool(
                 &ctx.servers,
                 &server_id,
                 false,
-                ctx.turn.as_ref().and_then(|turn| turn.deadline()),
+                ctx.turn.as_deref(),
             )
             .await
             .map_err(|error| {
                 if error == super::llm::TURN_EXPIRED {
                     turn_expired()
+                } else if error == super::session::INVALID {
+                    ToolExecError::PermissionDenied(error)
                 } else {
                     ToolExecError::Failed(error)
                 }
