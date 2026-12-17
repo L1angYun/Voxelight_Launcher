@@ -103,7 +103,7 @@ Voxelight Launcher 遵循 [语义化版本 2.0.0（SemVer）](https://semver.org
 
 - **正式版（`MAJOR.MINOR.PATCH`）**：例如 `0.7.0`、`1.0.0`，对应 Git 标签 `v0.7.0`，在 GitHub / Gitee 以正式发布（`prerelease: false`）推送，启动器内置自动更新器在稳定版和测试版通道下均会自动检测并提供升级。
 - **预发布版（`MAJOR.MINOR.PATCH-(alpha|beta|rc).N`）** 如 `0.7.0-beta.1`、`0.7.0-rc.1`，对应的 Git 标签以 `v` 开头。在 GitHub 和 Gitee 发布时勾选 Pre-release（`prerelease: true`）。`updateChannel` 默认为 `auto`，运行预发布版时使用 **测试版（Beta）** 通道，可检测到后续预发布版和正式版。运行正式版时使用 **稳定版** 通道。在 **设置 → 关于** 中手动选择的通道会一直保留，直到再次更改或重置。
-- **多文件版本号同步**：仓库中的 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json` 与 `licenses/dependency-inventory.json` 必须保持完全一致。日常通过 `npm run version:check`（已纳入 `npm run check`）自动校验，切版本时使用 `npm run version:set -- <版本号>` 原子同步六处文件。
+- **多文件版本号同步**：仓库中的 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`licenses/dependency-inventory.json`，以及 Voxelight Setup 的 `setup/src-tauri/Cargo.toml`、`setup/src-tauri/Cargo.lock`、`setup/src-tauri/tauri.conf.json` 必须保持完全一致。日常通过 `npm run version:check`（已纳入 `npm run check`）自动校验，切版本时使用 `npm run version:set -- <版本号>` 同步这九个文件。文件是逐个写入的；改到一半中断时，重新运行 `version:set`，再用 `version:check` 确认。
 - **变更记录**：开发期间把用户可见变更维护在 `CHANGELOG.md` 的 `[Unreleased]` 小节，切标签发布时整理为对应版本号与日期。
 
 ## 发布

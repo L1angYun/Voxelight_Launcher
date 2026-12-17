@@ -98,7 +98,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry the same 
 ### Downloads
 
 - **One download queue.** Resumable and hash-verified. Pause, resume or cancel a task, or pause all, retry failed tasks and clear the history (downloaded files stay). Large files can use up to four connections. Set the number of parallel downloads and a speed limit in **Settings → Downloads**.
-- **Download source.** **Official only** (default), **Automatic** (tests both sources once each time the launcher starts; official stays first unless it does not answer or is clearly slower) or **BMCLAPI first**. Mirrored files are hash-checked too; when the mirror goes first, the hashes of game files also come from the manifests BMCLAPI serves.
+- **Download source.** **Official only** (default), **Automatic** (tests both sources when a download first needs them and keeps the result while the launcher runs; it tests again after a minute when neither answered, and after a change to the source or proxy setting; official stays first unless it does not answer or is clearly slower) or **BMCLAPI first**. Mirrored files are hash-checked too; when the mirror goes first, the hashes of game files also come from the manifests BMCLAPI serves.
 - **Proxy.** Follows the Windows system proxy and environment variables by default, and can find common local proxy ports for you to pick. You can also turn the proxy off or set a custom `http://` / `https://` proxy. The game's proxy also follows the system by default and can be set per instance.
 
 ### Accounts and skins
@@ -190,7 +190,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry the same 
 | Content and modpacks | Modrinth, CurseForge; external links in modpacks (for example GitHub or GitLab) |
 | Launcher updates | GitHub, Gitee |
 | Multiplayer | Game servers you add; UDP 4445 (LAN); public STUN servers only when you run a network check |
-| Lumen and MCP | Lumen contacts only your chosen service, for chats, the model list, connection tests and crash diagnosis. Local MCP listens only on `127.0.0.1`. |
+| Lumen and MCP | Lumen's AI requests go only to your chosen service: chats, the model list, connection tests and crash diagnosis. Its tools reach the services in the rows above, such as Modrinth or the STUN servers of a network check. Local MCP listens only on `127.0.0.1`. |
 
 </details>
 
@@ -200,7 +200,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry the same 
 <br>
 
 - **Setup**: in **Settings → Lumen & MCP**, which the welcome setup also links to. Keep several profiles, each with its own service, model, thinking level and encrypted API key, and switch between them from the top of Lumen's chat. Pick a model from the list the service returns; **Test connection** says whether the address, the key and the model work.
-- **Chat**: shows how long Lumen thought, and condenses earlier steps in a long conversation. On supported services, Lumen can hand checks such as installed versions and free memory to a read-only sub-agent.
+- **Chat**: shows how long Lumen thought when the service reports it, and condenses earlier steps in a long conversation. On supported services, Lumen can hand checks such as installed versions and free memory to a read-only sub-agent.
 - **Permissions**: **Read-only** (default) looks without changing anything. **Controlled** asks before every change. **Full access** can make up to three changes per message without asking, but still asks before installing mods, resource packs or shader packs, changing loaders, retrying failed downloads, or starting, saving or joining servers.
 - **Local MCP** lets other AI programs on this computer use the launcher's tools through MCP. It is off each time the launcher starts, listens only on `127.0.0.1` once you turn it on, and needs a token generated for each session. External clients get tools that change things only under **Full access**.
 
