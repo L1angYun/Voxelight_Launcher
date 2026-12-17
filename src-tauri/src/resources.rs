@@ -3238,10 +3238,12 @@ struct DeleteEntry {
 
 fn write_delete_intent(path: &Path, intent: &DeleteIntent) -> std::io::Result<fs::File> {
     use std::io::Write;
-    let mut file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
+    let temporary = path.with_extension("part");
+    let mut file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&temporary)?;
     file.lock()?;
     file.write_all(&serde_json::to_vec(intent)?)?;
     file.sync_all()?;
+    crate::instances::publish_archive_file(&temporary, path)?;
     Ok(file)
 }
 
@@ -3268,9 +3270,11 @@ fn delete_batch_using(
     let intent_path = stage.join(DELETE_INTENT);
     let committed = stage.join(DELETE_COMMITTED);
     // Two folders can have a file with the same name.
-    let cleanup = || {
-        let _ = fs::remove_file(&committed);
-        let _ = fs::remove_file(&intent_path);
+    let cleanup = |published: bool| {
+        if published {
+            let _ = fs::remove_file(&committed);
+            let _ = fs::remove_file(&intent_path);
+        }
         for folder in folders {
             let _ = fs::remove_dir(stage.join(folder));
         }
@@ -3278,7 +3282,7 @@ fn delete_batch_using(
     };
     for folder in folders {
         if let Err(error) = fs::create_dir(stage.join(folder)) {
-            cleanup();
+            cleanup(false);
             return Err(expected(format!("无法创建独立暂存目录：{error}")));
         }
     }
@@ -3290,7 +3294,7 @@ fn delete_batch_using(
     let intent = match write_delete_intent(&intent_path, &record) {
         Ok(intent) => intent,
         Err(error) => {
-            cleanup();
+            cleanup(false);
             return Err(expected(format!("无法创建独立暂存目录：{error}")));
         }
     };
@@ -3324,7 +3328,7 @@ fn delete_batch_using(
             return Err(expected(detail).with_param("removed", removed));
         }
         drop(intent);
-        cleanup();
+        cleanup(true);
         return Err(expected(message));
     }
     // Cleanup cannot turn an already committed deletion into a partial failure.
@@ -3339,7 +3343,7 @@ fn delete_batch_using(
     }
     if !kept {
         drop(intent);
-        cleanup();
+        cleanup(true);
     }
     Ok(())
 }
@@ -3368,7 +3372,7 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
 }
 
 // The stage in one resource folder can hold files from all three.
-fn deletion_stages(game: &Path) -> Result<Vec<PathBuf>, String> {
+fn deletion_stages(game: &Path, include_unpublished: bool) -> Result<Vec<PathBuf>, String> {
     let mut stages = Vec::new();
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
@@ -3386,7 +3390,8 @@ fn deletion_stages(game: &Path) -> Result<Vec<PathBuf>, String> {
             let stage = entry.path();
             reject_links(&stage)?;
             if entry.file_type().map_err(|_| crate::errors::RESOURCE_RECOVERY_REQUIRED)?.is_dir()
-                && stage.join(DELETE_INTENT).try_exists().unwrap_or(true)
+                && (stage.join(DELETE_INTENT).try_exists().unwrap_or(true)
+                    || include_unpublished && stage.join(DELETE_INTENT).with_extension("part").is_file())
             {
                 stages.push(stage);
             }
@@ -3400,7 +3405,7 @@ fn deletion_pending(stage: &Path) -> String {
 }
 
 fn require_no_deletions(game: &Path) -> Result<(), String> {
-    if let Some(stage) = deletion_stages(game)?.first() {
+    if let Some(stage) = deletion_stages(game, false)?.first() {
         return Err(deletion_pending(stage));
     }
     Ok(())
@@ -3408,7 +3413,7 @@ fn require_no_deletions(game: &Path) -> Result<(), String> {
 
 /// Only callers holding the operation lock may retry a deletion.
 pub(crate) fn recover_game_deletions(state: &LauncherState, game: &Path) -> Result<(), String> {
-    let stages = deletion_stages(game)?;
+    let stages = deletion_stages(game, true)?;
     if stages.is_empty() {
         return Ok(());
     }
@@ -3424,13 +3429,40 @@ pub(crate) fn recover_game_deletions(state: &LauncherState, game: &Path) -> Resu
     pending.map_or(Ok(()), Err)
 }
 
+// An interrupted write can leave only the locked record and empty folders.
+// Never discard the record if any staged resource or unknown entry remains.
+fn reclaim_empty_deletion(stage: &Path, path: &Path, file: fs::File) -> Result<(), String> {
+    for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
+        let folder = stage.join(kind.folder());
+        if fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir() && !linked(&m)) {
+            let _ = fs::remove_dir(folder);
+        }
+    }
+    if !fs::read_dir(stage).is_ok_and(|mut entries| {
+        matches!(entries.next(), Some(Ok(entry)) if entry.path() == path) && entries.next().is_none()
+    }) {
+        return Err(deletion_pending(stage));
+    }
+    drop(file);
+    fs::remove_file(path).and_then(|_| fs::remove_dir(stage)).map_err(|error| error.to_string())
+}
+
 fn recover_deletion(stage: &Path) -> Result<(), String> {
     let intent_path = stage.join(DELETE_INTENT);
     reject_links(&intent_path)?;
     let mut intent = match fs::OpenOptions::new().read(true).write(true).open(&intent_path) {
         Ok(intent) => intent,
-        // An earlier version's stage has no record and stays as it is.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let path = intent_path.with_extension("part");
+            if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && !linked(&m)) {
+                return Ok(());
+            }
+            let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&path) else { return Ok(()) };
+            if file.try_lock().is_ok() {
+                let _ = reclaim_empty_deletion(stage, &path, file);
+            }
+            return Ok(());
+        }
         Err(error) => return Err(format!("cannot open the deletion record in {}: {error}", stage.display())),
     };
     match intent.try_lock() {
@@ -3443,8 +3475,14 @@ fn recover_deletion(stage: &Path) -> Result<(), String> {
     }
     let mut bytes = Vec::new();
     (&mut intent).take(MAX_DELETE_INTENT_BYTES).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
-    let record: DeleteIntent = serde_json::from_slice(&bytes)
-        .map_err(|_| format!("the deletion record in {} is invalid; its files are kept", stage.display()))?;
+    let record: DeleteIntent = match serde_json::from_slice(&bytes) {
+        Ok(record) => record,
+        // Legacy writers could stop partway through the final file itself.
+        Err(error) if error.is_eof() && (bytes.len() as u64) < MAX_DELETE_INTENT_BYTES => {
+            return reclaim_empty_deletion(stage, &intent_path, intent);
+        }
+        Err(_) => return Err(format!("the deletion record in {} is invalid; its files are kept", stage.display())),
+    };
     let game = stage.parent().and_then(Path::parent).ok_or("invalid resource folder")?;
     let committed = match fs::symlink_metadata(stage.join(DELETE_COMMITTED)) {
         Ok(meta) if meta.is_file() && !linked(&meta) => true,
@@ -3858,6 +3896,36 @@ mod tests {
         };
         write_delete_intent(&stage.join(DELETE_INTENT), &record).unwrap();
         stage
+    }
+
+    #[test]
+    fn deletion_publishes_only_complete_intents_and_reclaims_empty_stages() {
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = directory.join(format!("{DELETE_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        let intent = stage.join(DELETE_INTENT);
+        fs::write(intent.with_extension("part"), b"{").unwrap();
+        let record = DeleteIntent { files: vec![] };
+        assert!(write_delete_intent(&intent, &record).is_err());
+        assert!(!intent.exists());
+        require_no_deletions(&fixture.game).unwrap();
+        fs::write(stage.join("mods/A.jar"), b"user").unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert_eq!(fs::read(stage.join("mods/A.jar")).unwrap(), b"user");
+        fs::remove_file(stage.join("mods/A.jar")).unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert!(!stage.exists());
+
+        // Earlier versions wrote directly to the final name.
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        fs::write(&intent, b"{").unwrap();
+        fs::write(stage.join("mods/A.jar"), b"original").unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert!(intent.exists() && stage.join("mods/A.jar").is_file());
+        fs::remove_file(stage.join("mods/A.jar")).unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        require_no_deletions(&fixture.game).unwrap();
+        assert!(!stage.exists());
     }
 
     #[test]
