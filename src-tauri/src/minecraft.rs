@@ -5389,13 +5389,7 @@ async fn launch_prepared(
     launch_scratch.started();
     let game_id = uuid::Uuid::new_v4().to_string();
     let load_race_risk = skipped.is_some();
-    if let Some(message) = skipped {
-        log_optional(Some(&app), &state, Some(&game_id), "info", message);
-    }
     let patch = choice.ok().map(Arc::new);
-    if graphics_retry {
-        log_optional(Some(&app), &state, Some(&game_id), "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
-    }
     let Some(pid) = child.id() else {
         if child.wait().await.is_ok() {
             launch_scratch.finished();
@@ -5407,6 +5401,12 @@ async fn launch_prepared(
         Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
         patch.as_ref().map(|value| value.info.clone()), files, launch_time,
     ).await.inspect_err(|_| launch_scratch.finished())?;
+    if let Some(message) = skipped {
+        log_optional(Some(&app), &state, Some(&game_id), "info", message);
+    }
+    if graphics_retry {
+        log_optional(Some(&app), &state, Some(&game_id), "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
+    }
     #[cfg(windows)]
     if let Err(error) = launch_scratch.record_owner(&child, pid) {
         // The spawned Java remains usable. A run without a valid marker

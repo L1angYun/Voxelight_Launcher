@@ -495,14 +495,14 @@ pub(crate) async fn record_game(
     let mut game = RunningGame::new(game_id, pid, version, instance.map(|i| i.id.clone()), directory, library_root);
     game.started_at = started.to_rfc3339();
     game.patched_lwjgl = patched_lwjgl;
-    if let Some(build) = &game.patched_lwjgl {
-        crate::minecraft::log_optional(app, state, Some(game_id), "info", build.disclosure());
-    }
     #[cfg(windows)]
     if let Err(error) = save_game(&state.data_dir, &game, &child, instance.map_or(version, |i| i.name.as_str())) {
         // The launch operation still owns the directory until this process is gone.
         crate::game_process::GameProcess::abort_launch(child).await;
         return Err(format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX));
+    }
+    if let Some(build) = &game.patched_lwjgl {
+        crate::minecraft::log_optional(app, state, Some(game_id), "info", build.disclosure());
     }
     if let Err(error) = save_launch_history(state, &game, files) {
         crate::minecraft::log_optional(app, state, Some(game_id), "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
@@ -3051,7 +3051,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn game_record_write_failure_stops_the_new_child_before_returning() {
+    fn follow_game_record_failure_stops_child_without_publishing_tagged_logs() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let holder = crate::instances::StagingDirectory::create(
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
@@ -3060,15 +3060,20 @@ mod tests {
             let data = holder.path();
             let state = LauncherState::test_fixture(data.to_owned(), Default::default(), crate::storage::test_client());
             std::fs::write(data.join("running-games"), b"conflict").unwrap();
-            let child = spawn_stop_fixture(data);
-            let pid = child.id().unwrap();
-            let created = crate::process_output::scratch_owner::child_creation_time(&child).unwrap();
-            let id = uuid::Uuid::new_v4().to_string();
-            let error = record_game(None, &state, &id, child, pid, "pack", None, data, data, None,
-                LaunchFiles::default(), chrono::Utc::now()).await.err().unwrap();
-            assert_eq!(crate::errors::expected(error).code, "launch.gameRecordFailed");
-            assert!(crate::game_process::GameProcess::recover(pid, created).unwrap().is_none());
-            assert_eq!(std::fs::read(data.join("running-games")).unwrap(), b"conflict");
+            for _ in 0..2 {
+                let patch = PatchedLwjgl { version: "3.3.3".into(), sha256: PATCH_HASH.into() };
+                let child = spawn_stop_fixture(data);
+                let pid = child.id().unwrap();
+                let created = crate::process_output::scratch_owner::child_creation_time(&child).unwrap();
+                let id = uuid::Uuid::new_v4().to_string();
+                let error = record_game(None, &state, &id, child, pid, "pack", None, data, data, Some(patch),
+                    LaunchFiles::default(), chrono::Utc::now()).await.err().unwrap();
+                assert_eq!(crate::errors::expected(error).code, "launch.gameRecordFailed");
+                assert!(crate::game_process::GameProcess::recover(pid, created).unwrap().is_none());
+                assert_eq!(std::fs::read(data.join("running-games")).unwrap(), b"conflict");
+            }
+            let launcher = std::fs::read_to_string(data.join("logs/launcher-current.log")).unwrap_or_default();
+            assert!(!launcher.contains(PATCH_HASH));
         });
     }
 
