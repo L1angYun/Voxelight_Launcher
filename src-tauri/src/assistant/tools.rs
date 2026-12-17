@@ -811,8 +811,12 @@ pub(crate) fn recheck_write(
     check_admission(&ctx.state, ctx.mcp_session.as_ref(), ctx.turn.as_deref(), name, admitted)?;
     // The scheduler enforces the deadline up to activation. Later permission
     // checks at process start still use check_admission for an active task.
-    if ctx.turn.as_ref().is_some_and(|turn| turn.expired()) {
-        return Err(turn_expired());
+    if let Some(turn) = &ctx.turn {
+        // Protect the worker from cleanup before the final deadline check.
+        turn.write_admitted.store(true, Ordering::Release);
+        if turn.expired() {
+            return Err(turn_expired());
+        }
     }
     Ok(())
 }

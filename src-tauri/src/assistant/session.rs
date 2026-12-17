@@ -80,6 +80,9 @@ pub struct Reply {
 #[derive(Default)]
 pub(crate) struct Signal {
     stopped: AtomicBool,
+    // After write admission the worker must be able to report the outcome,
+    // even when the deadline prevents any further action.
+    pub(super) write_admitted: AtomicBool,
     publication: Mutex<()>,
     pub(super) reservations: super::tools::TurnReservations,
     // Only a running worker or blocking scan should extend the slot lifetime.
@@ -314,7 +317,12 @@ impl Sessions {
     }
 
     pub fn expire(&self, now: Instant) {
-        self.lock().retain(|_, s| s.expires > now);
+        self.lock().retain(|_, s| {
+            s.expires > now
+                || (s.data.is_none()
+                    && s.signal.write_admitted.load(Ordering::Acquire)
+                    && Arc::strong_count(&s.permit) > 1)
+        });
     }
 
     pub fn invalidate(&self, config: Option<&profiles::AssistantConfigV2>) {
@@ -472,6 +480,7 @@ impl Sessions {
                 turn.history.push(diagnosis.context());
                 turn.ledger.close(&turn.history);
             }
+            slot.signal.write_admitted.store(false, Ordering::Release);
             slot.expires = turn.deadline;
             let (turn, registry) = slot.data.take().ok_or(INVALID)?;
             (slot.permit.clone(), turn, registry, request)

@@ -129,6 +129,38 @@ fn answer_recovery_never_reexecutes_actions_and_a_switch_is_empty() {
 }
 
 #[test]
+fn cleanup_keeps_an_admitted_server_start_until_it_reports_or_is_cancelled() {
+    use crate::assistant::tools::{run_queued_write, Admission};
+
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let store = Sessions::default();
+        let id = store.open("main", profiles::default_snapshot(&ctx.state).unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let (_permit, _data) = {
+            let mut slots = store.lock();
+            let slot = slots.get_mut(&id).unwrap();
+            slot.signal.set_deadline(deadline);
+            ctx.turn = Some(slot.signal.clone());
+            slot.expires = deadline;
+            (slot.permit.clone(), slot.data.take().unwrap())
+        };
+        let control = &ctx.state.control;
+        let admitted = Admission { permission: PermissionTier::FullAccess, explicitly_approved: true };
+        run_queued_write(&ctx, "start_managed_server", admitted, async {
+            let job = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
+            store.expire(deadline);
+            assert!(control.checkpoint().await.is_ok(), "cleanup cancelled an admitted start");
+            assert!(store.lock().contains_key(&id));
+            store.cancel("main", &id).unwrap();
+            assert!(control.checkpoint().await.is_err());
+            control.finish(&job, Some(crate::downloads::CANCELLED));
+            Ok(())
+        }).await.unwrap();
+    });
+}
+
+#[test]
 fn profile_change_and_expiry_revoke_pending_work() {
     let mock = MockProvider::openai(vec![openai_calls(&[(
         "a",
