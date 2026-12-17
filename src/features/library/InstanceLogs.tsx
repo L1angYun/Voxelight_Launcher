@@ -58,9 +58,9 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const pendingJump = useRef<number | null>(null);
   const logRequest = useRef(0);
 
-  const runningThisInstance = running.some((game) => instanceId
+  const gameId = running.find((game) => instanceId
     ? game.instanceId === instanceId
-    : game.instanceId == null && game.versionId === versionId);
+    : game.instanceId == null && game.versionId === versionId)?.gameId;
 
   const loadGameLog = useCallback(async () => {
     const request = ++logRequest.current;
@@ -79,19 +79,19 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   }, [instanceId, versionId]);
 
   useEffect(() => {
-    setGameLog(null);
-    setLogError("");
     setSearch("");
     setLevel("all");
     setNotice(null);
-    void loadGameLog();
   }, [loadGameLog]);
 
   useEffect(() => {
-    if (!runningThisInstance) return;
+    setGameLog(null);
+    setLogError("");
+    void loadGameLog();
+    if (!gameId) return;
     const timer = window.setInterval(() => void loadGameLog(), GAME_LOG_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [loadGameLog, runningThisInstance]);
+  }, [loadGameLog, gameId]);
 
   useEffect(() => () => { logRequest.current += 1; }, []);
 
