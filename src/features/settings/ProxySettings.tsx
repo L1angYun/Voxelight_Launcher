@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Radar } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
 import { Select } from "../../components/ui/Select";
 import { command, desktop, type Config, type DetectedProxy, type LocalProxyReport } from "../../lib/launcher";
 import { useLeaveGuard } from "../../app/leaveGuard";
@@ -221,7 +222,7 @@ export function ProxySettings({ config, savedConfig, onChange, onError, onNotice
             </Button>
           </div>
         </div>
-        {detected && detected.candidates.length > 0 ? (
+        <Collapse open={Boolean(detected?.candidates.length)}>{detected && detected.candidates.length > 0 ? (
           <ul className="vx-proxy-detected__list" data-settings-target="downloads-proxy-apply">
             {detected.candidates.map((item) => (
               <li key={item.url} className="vx-proxy-detected__row">
@@ -238,7 +239,7 @@ export function ProxySettings({ config, savedConfig, onChange, onError, onNotice
               </li>
             ))}
           </ul>
-        ) : null}
+        ) : null}</Collapse>
       </div>
 
       {config.proxyMode === "custom" ? (

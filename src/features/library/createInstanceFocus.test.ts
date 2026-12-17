@@ -75,9 +75,9 @@ describe("create dialog close layout", () => {
     const side = focusRule(file, ".vx-create-column--side");
     expect(side["overflow-y"]).toBe("auto");
     expect(side.padding).toBe("var(--space-1)");
-    const versionMain = focusRule(file, '.vx-create-form[data-mode="version"] .vx-create-column--main');
+    const versionMain = focusRule(file, '.vx-create-columns[data-mode="version"] .vx-create-column--main');
     expect(versionMain.overflow).toBe("hidden");
-    expect(focusRule(file, '.vx-create-form[data-mode="version"] .vx-create-version-field').flex).toBe("1 1 auto");
+    expect(focusRule(file, '.vx-create-columns[data-mode="version"] .vx-create-version-field').flex).toBe("1 1 auto");
     expect(focusRule(file, ".vx-create-loader-choices[data-orientation=\"grid\"]")["grid-template-columns"]).toBe("repeat(3, minmax(0, 1fr))");
     const channels = focusRule(file, ".vx-create-categories");
     expect(channels["flex-wrap"]).toBe("nowrap");

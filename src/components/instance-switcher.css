@@ -34,7 +34,7 @@
 }
 /* Header and footer buttons sit flush with the clipped edge, which cut the
    outer ring off. They take the inset ring instead. */
-.vx-launcher-popover > :is(header, footer) .vx-button:focus-visible {
+:is(.vx-launcher-popover > header, .vx-launcher-popover__footer) .vx-button:focus-visible {
   --focus-halo-active: var(--focus-halo-inset);
   outline-offset: var(--focus-ring-offset-inset);
 }

@@ -13,6 +13,7 @@ import { EmptyState } from "./ui/Feedback";
 import { ListRow } from "./ui/ListRow";
 import { SearchField } from "./ui/SearchField";
 import { SectionHeading } from "./ui/SectionHeading";
+import { SizeGlide } from "./ui/SizeGlide";
 import { StatusMark } from "./ui/StatusMark";
 import "./instance-switcher.css";
 
@@ -69,20 +70,19 @@ export function useLauncherPopover({
       // the 16 px viewport margin: the bar is 58 px high at y=12.
       const ceiling = above ? shellHeight + gap : margin;
       const maxHeight = Math.max(0, Math.min(compact ? compactHeight : height, above ? edge - ceiling : viewportHeight - edge - margin));
-      const panelHeight = (contentRef.current?.scrollHeight ?? 0) + 2 * gap + 2;
-      const top = above ? edge - Math.min(maxHeight, panelHeight) : edge;
+      // Above its button the panel hangs from its bottom edge, so it grows and shrinks upwards and stays at the button.
+      const vertical = above ? { bottom: viewportHeight - edge } : { top: edge };
       const anchorX = Math.max(0, Math.min(panelWidth, rect.left + rect.width / 2 - left));
       const side = above ? "top" : "bottom";
-      setGeometry(previous => previous?.left === left && previous.top === top && previous.width === panelWidth
+      setGeometry(previous => previous?.left === left && previous.top === vertical.top && previous.bottom === vertical.bottom && previous.width === panelWidth
         && previous.maxHeight === maxHeight && previous.anchorX === anchorX && previous.side === side
-        ? previous : { left, top, width: panelWidth, maxHeight, anchorX, side });
+        ? previous : { left, ...vertical, width: panelWidth, maxHeight, anchorX, side });
     };
     position();
     window.addEventListener("resize", position);
     window.addEventListener("scroll", position, true);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
     observer?.observe(anchor);
-    if (placement === "above" && contentRef.current) observer?.observe(contentRef.current);
     // The launcher panels position themselves instead of using the hook's
     // placement, so they must follow the rising Home dock here too.
     const stopFollowing = followTriggerRect(() => anchorRef.current, position);
@@ -257,7 +257,7 @@ export function InstanceSwitcher({
         label={t("shell:instanceSwitcher.search")} placeholder={t("shell:instanceSwitcher.search")}
         aria-controls={matched.length ? listId : undefined} onKeyDown={move} />
     </div>
-    <div className="vx-launcher-popover__body">
+    <SizeGlide className="vx-launcher-popover__body">
       <SectionHeading as="h2" variant="overline" keepCase title={<span title={folderPath}>{folderName}</span>}
         actions={<Button size="sm" variant="ghost" onClick={() => finish(onManageFolders)}>{t("shell:instanceSwitcher.manageFolders")}</Button>} />
       {sections.length ? <div id={listId} role="listbox" aria-label={t("shell:instanceSwitcher.listLabel")} onKeyDown={move}>
@@ -279,7 +279,7 @@ export function InstanceSwitcher({
           </div>)}
         </div>)}
       </div> : <EmptyState variant="inline" title={t(query ? "shell:instanceSwitcher.noResults" : "shell:instanceSwitcher.empty")} />}
-    </div>
+    </SizeGlide>
     <footer className="vx-launcher-popover__footer">
       <Button variant="ghost" size="sm" disabled={!selectedId}
         onClick={() => { if (selectedId) finish(() => onViewDetails(selectedId)); }}>{t("shell:instanceSwitcher.viewDetails")}</Button>

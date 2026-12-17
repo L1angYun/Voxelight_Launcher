@@ -1,0 +1,4 @@
+@layer primitives {
+/* A part that folds open and shut clips what it has no room for, past the reach of a focus ring. */
+.vx-fold { flex: none; min-width: 0; overflow: clip; overflow-clip-margin: var(--space-1); }
+}

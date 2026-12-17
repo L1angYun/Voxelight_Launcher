@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { AnimatePresence } from "motion/react";
 import {
   Archive,
   Boxes,
@@ -24,11 +24,11 @@ import {
 } from "../../app/registry";
 import { Badge } from "../../components/ui/Badge";
 import { IconButton } from "../../components/ui/Button";
+import { Fold } from "../../components/ui/Fold";
 import { RollingDigits } from "../../components/ui/RollingDigits";
 import { RateOscilloscope } from "../../components/ui/RateOscilloscope";
 import { StatusWeave, type StatusWeaveKind } from "../../components/ui/StatusWeave";
 import { ICON } from "../../design/icons";
-import { MOTION, motionDuration, type MotionTier } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import type { LatticeStatus } from "../../visual/lattice/model";
@@ -154,7 +154,7 @@ function TaskRow({
   animated: boolean;
   fullMotion: boolean;
   compact: boolean;
-  /** A finished active card that is collapsing; the history row now owns the task's identity. */
+  /** A row that is folding shut; another one may own the task's identity by now. */
   leaving?: boolean;
 }) {
   const { t, i18n } = useTranslation();
@@ -283,7 +283,7 @@ function TaskRow({
   const failure = task.status === "failed" || task.status === "interrupted" ? taskFailure(task, t, i18n.language) : null;
 
   if (compact) return <article className="vx-task-row vx-task-row--history"
-    data-task-id={task.id} data-status={task.status} data-stage={task.stage}
+    data-task-id={leaving ? undefined : task.id} data-status={task.status} data-stage={task.stage}
     data-bytes-completed={task.bytesCompleted} data-bytes-total={task.bytesTotal} data-progress-basis={progressBasis}
     data-visual-owner="lattice" aria-busy={busyTaskId === task.id || undefined}
     aria-labelledby={`${titleId} ${kindId}`} tabIndex={-1}>
@@ -378,7 +378,7 @@ export function TaskList({
   rates,
   busyTaskId,
   onAction,
-  onEmptied,
+  isNew,
   animateFirst = false,
   compact = false,
 }: {
@@ -386,8 +386,8 @@ export function TaskList({
   rates: Record<string, number>;
   busyTaskId: string | null;
   onAction: (task: DownloadTask, action: DownloadTaskAction) => void;
-  /** The finished cards have left the list. */
-  onEmptied?: () => void;
+  /** Whether the task has only just come here. Any other row a filter or a longer list brings comes at its full height. */
+  isNew?: (task: DownloadTask) => boolean;
   animateFirst?: boolean;
   compact?: boolean;
 }) {
@@ -407,55 +407,18 @@ export function TaskList({
       leaving={leaving}
     />
   );
-  // History rows sit in a wrapper that carries the mount fade; the row itself
-  // stays the single table line owned by the task.
-  if (compact) return <div className="vx-task-list vx-task-list--history vx-arrive">{tasks.map((task, index) => (
-    <div className="vx-task-list__history-item" key={task.id}>{row(task, index)}</div>
-  ))}</div>;
-  const exit = taskRowExit(tier);
-  const slots = tasks.map((task, index) => (
-    <TaskRowSlot key={task.id} exit={exit}>
-      {(leaving) => row(task, index, leaving)}
-    </TaskRowSlot>
-  ));
-  // Reduced motion and high contrast drop a finished card in the same render.
+  // Every row folds open and shut in its own wrapper, which carries the space to
+  // the next card too. A leaving row is inert: its actions belong to a task that
+  // is no longer here.
   return (
-    <div className="vx-task-list vx-arrive">
-      {tier === "none" ? slots : <AnimatePresence initial={false} onExitComplete={onEmptied}>{slots}</AnimatePresence>}
+    <div className={compact ? "vx-task-list vx-task-list--history vx-arrive" : "vx-task-list vx-arrive"}>
+      <AnimatePresence initial={false}>
+        {tasks.map((task, index) => (
+          <Fold key={task.id} className={compact ? "vx-task-list__history-item" : "vx-task-row-slot"} whole={isNew ? !isNew(task) : false}>
+            {(leaving) => row(task, index, leaving)}
+          </Fold>
+        ))}
+      </AnimatePresence>
     </div>
-  );
-}
-
-/**
- * How a finished active card leaves the list. Full motion collapses the card
- * and the spacing below it together; Lite only fades; reduced motion and high
- * contrast remove it at once.
- */
-export function taskRowExit(tier: MotionTier) {
-  if (tier === "full") {
-    return {
-      height: 0,
-      paddingBottom: 0,
-      opacity: 0,
-      transition: { duration: motionDuration(tier, "enter"), ease: MOTION.easeExit },
-    };
-  }
-  if (tier === "fade") {
-    return { opacity: 0, transition: { duration: motionDuration(tier, "content"), ease: MOTION.easeExit } };
-  }
-  return { opacity: 1, transition: { duration: 0 } };
-}
-
-function TaskRowSlot({ exit, children }: {
-  exit: ReturnType<typeof taskRowExit>;
-  children: (leaving: boolean) => ReactNode;
-}) {
-  const present = useIsPresent();
-  // Clip only while the card collapses, so the resting card keeps its shadow.
-  // The collapsing card is inert: its actions belong to a task that has finished.
-  return (
-    <motion.div className="vx-task-row-slot" data-exiting={present ? undefined : "true"} inert={!present} exit={exit}>
-      {children(!present)}
-    </motion.div>
   );
 }

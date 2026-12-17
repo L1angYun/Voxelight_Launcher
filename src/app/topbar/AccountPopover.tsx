@@ -5,6 +5,7 @@ import { LauncherPopover, useLauncherPopover, type PopupPlacement } from "../../
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
 import { ListRow } from "../../components/ui/ListRow";
 import { Notice } from "../../components/ui/Notice";
 import { StatusMark } from "../../components/ui/StatusMark";
@@ -90,7 +91,7 @@ export function AccountPopover({
           actions={expired ? <Button size="sm" variant="ghost" className="vx-account-popup__renew" onClick={openLogin} disabled={busy}
             icon={<StatusMark state="warn" size="sm" />}>{t("shell:topbar.signInAgain")}</Button> : undefined} />
           : <p className="vx-account-popup__empty">{t("accounts:empty.title")}</p>}
-        {error ? <Notice tone="danger" className="vx-launcher-popover__error">{error}</Notice> : null}
+        <Collapse open={Boolean(error)}>{error ? <Notice tone="danger" className="vx-launcher-popover__error">{error}</Notice> : null}</Collapse>
         {accounts.length ? <ul className="vx-account-popup__choices" aria-label={t("shell:accountPopover.otherAccounts")}>
           {accounts.map(account => <ListRow as="li" key={account.id} divider={false} title={account.username}
             leading={<PlayerAvatar username={account.username} skinUrl={account.skinUrl} size={24} />}

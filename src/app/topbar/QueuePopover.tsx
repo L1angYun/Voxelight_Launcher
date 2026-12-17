@@ -6,7 +6,9 @@ import { useLeaveGuardController } from "../leaveGuard";
 import { useLauncher } from "../controller/LauncherProvider";
 import { LauncherPopover, useLauncherPopover } from "../../components/InstanceSwitcher";
 import { Button, IconButton } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
 import { EmptyState } from "../../components/ui/Feedback";
+import { Fold } from "../../components/ui/Fold";
 import { ListRow } from "../../components/ui/ListRow";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
 import { Notice } from "../../components/ui/Notice";
@@ -45,17 +47,6 @@ function taskInstance(task: DownloadTask, instances: Instance[], config: Config)
   }
   // Versions and display names can belong to another folder.
   return instances.find(instance => task.target === instance.id || task.target === instance.gameDirectory);
-}
-
-function QueueRowMotion({ children }: { children: ReactNode }) {
-  const { tier } = useMotionTier();
-  const present = useIsPresent();
-  if (tier === "none") return <div>{children}</div>;
-  return <motion.div inert={!present || undefined} aria-hidden={!present || undefined}
-    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: MOTION.duration.exit } }}
-    transition={{ duration: MOTION.duration.content, ease: MOTION.ease }}>
-    {children}
-  </motion.div>;
 }
 
 interface QueuePopoverProps {
@@ -178,13 +169,13 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
     </header>
     <div className="vx-launcher-popover__body vx-queue-popup__body">
       <LoadingStatus active={model.loading && !hasRows}>{t("common:status.loading")}</LoadingStatus>
-      {model.error ? <Notice tone="danger" className="vx-launcher-popover__error">
+      <Collapse open={Boolean(model.error)}>{model.error ? <Notice tone="danger" className="vx-launcher-popover__error">
         {downloadErrorText(model.error, t, t("common:errors.internalUnexpected"))}
-      </Notice> : null}
-      {!model.loading && !hasRows ? <EmptyState variant="inline" title={t("shell:queuePopover.empty")}
-        action={<Button variant="ghost" size="sm" onClick={() => go(onBrowse)}>{t("downloads:empty.discover")}</Button>} /> : null}
+      </Notice> : null}</Collapse>
       <AnimatePresence initial={false}>
-        {currentActive.length ? <QueueRowMotion key="active">
+        {!model.loading && !hasRows ? <Fold key="empty"><EmptyState variant="inline" title={t("shell:queuePopover.empty")}
+          action={<Button variant="ghost" size="sm" onClick={() => go(onBrowse)}>{t("downloads:empty.discover")}</Button>} /></Fold> : null}
+        {currentActive.length ? <Fold key="active">
           <SectionHeading as="h3" variant="overline" title={t("downloads:active")} count={formatNumber(currentActive.length, i18n.language)} />
           <AnimatePresence initial={false}>
             {currentActive.slice(0, 3).map(task => {
@@ -197,7 +188,7 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
               const total = bytes ? task.bytesTotal : task.total;
               const completed = bytes ? task.bytesCompleted : task.completed;
               const percent = total > 0 ? t("downloads:progress.percent", { percent: formatNumber(Math.round(100 * Math.min(1, Math.max(0, completed / total))), i18n.language) }) : undefined;
-              return <QueueRowMotion key={task.id}>
+              return <Fold key={task.id}>
                 <div className="vx-queue-popup__active-row" data-queue-task={task.id}>
                   <ListRow divider={false} leading={<Icon size={ICON.md} aria-label={kind} role="img" />} title={<span title={title}>{title}</span>}
                     description={<span title={stage}>{stage}</span>}
@@ -211,44 +202,44 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
                   <LatticeProgress variant="compact" completed={completed} total={total} unit={bytes ? "bytes" : "items"}
                     label={title} status={task.status === "paused" ? "paused" : "active"} />
                 </div>
-              </QueueRowMotion>;
+              </Fold>;
             })}
           </AnimatePresence>
-        </QueueRowMotion> : null}
-        {currentAttention.length ? <QueueRowMotion key="attention">
+        </Fold> : null}
+        {currentAttention.length ? <Fold key="attention">
           <SectionHeading as="h3" variant="overline" title={t("shell:queuePopover.attention")} count={formatNumber(currentAttention.length, i18n.language)} />
           <AnimatePresence initial={false}>
             {currentAttention.map(task => {
               const title = titleFor(task);
               const reason = taskFailure(task, t, i18n.language);
-              return <QueueRowMotion key={task.id}>
+              return <Fold key={task.id}>
                 <ListRow className="vx-queue-popup__attention-row" divider={false} leading={<StatusMark state="error" />}
                   title={<span title={title}>{title}</span>} description={<span title={reason}>{reason}</span>}
                   actions={taskActions(task.status, task.retryable).includes("retry") ? <Button size="sm" variant="secondary" disabled={blocked}
                     onClick={event => act(task, "retry", event.currentTarget)}>{t("common:actions.retry")}</Button> : undefined} />
-              </QueueRowMotion>;
+              </Fold>;
             })}
           </AnimatePresence>
-        </QueueRowMotion> : null}
-        {currentDone.length ? <QueueRowMotion key="done">
+        </Fold> : null}
+        {currentDone.length ? <Fold key="done">
           <SectionHeading as="h3" variant="overline" title={t("shell:queuePopover.done")} count={formatNumber(currentDone.length, i18n.language)} />
           <AnimatePresence initial={false}>
             {currentDone.map(task => {
               const title = titleFor(task);
               const instance = taskInstance(task, data.instances ?? [], config);
-              return <QueueRowMotion key={task.id}>
+              return <Fold key={task.id}>
                 <ListRow className="vx-queue-popup__done-row" divider={false} leading={<StatusMark state="ok" />}
                   title={<span title={title}>{title}</span>}
                   actions={instance ? <Button size="sm" variant="ghost" onClick={() => go(() => void openResult(instance))}>{t("shell:queuePopover.open")}</Button> : undefined} />
-              </QueueRowMotion>;
+              </Fold>;
             })}
           </AnimatePresence>
-        </QueueRowMotion> : null}
+        </Fold> : null}
       </AnimatePresence>
     </div>
-    {currentActive.length ? <footer className="vx-launcher-popover__footer vx-queue-popup__footer">
+    <AnimatePresence initial={false}>{currentActive.length ? <Fold key="footer"><footer className="vx-launcher-popover__footer vx-queue-popup__footer">
       <Button size="sm" variant="ghost" disabled={blocked || !currentActive.some(task => task.status === "running")}
         onClick={() => { openRef.current?.focus({ preventScroll: true }); void pauseAll(); }}>{t("shell:queuePopover.pauseAll")}</Button>
-    </footer> : null}
+    </footer></Fold> : null}</AnimatePresence>
   </LauncherPopover>;
 }

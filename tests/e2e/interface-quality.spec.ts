@@ -240,6 +240,8 @@ nativeTest("R2-18 two hundred real fixture tasks retain counts in compact paged 
   await page.setViewportSize({ width: 1920, height: 1080 }); await prepare(page, { stress: true }); await navigate(page, "downloads");
   const history = page.locator(".vx-task-section--history"), rows = history.locator("[data-task-id]");
   await expect(rows).toHaveCount(30); await expect(page.getByLabel("199 in history", { exact: true })).toBeVisible();
+  // Rows are measured at rest: on their way in they stand between pixels.
+  await page.waitForFunction(() => !document.getAnimations().some(animation => (animation as CSSAnimation).animationName === "vx-arrive-rise"));
   const result = await page.evaluate(() => {
     const rows = [...document.querySelectorAll<HTMLElement>(".vx-task-section--history [data-task-id]")].map(element => element.getBoundingClientRect().toJSON());
     const active = document.querySelector("#downloads-active")!.getBoundingClientRect(), history = document.querySelector("#downloads-history")!.getBoundingClientRect();

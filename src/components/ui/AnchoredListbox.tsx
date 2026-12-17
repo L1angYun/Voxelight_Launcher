@@ -34,7 +34,8 @@ export interface AnchoredListboxProps extends AriaAttributes {
   /** Tooltip for the closed trigger, when its text alone does not say what it does. */
   triggerTitle?: string;
 }
-interface Placement { left: number; top: number; width: number; maxHeight: number; anchorX: number; side: "top" | "bottom" }
+/** The window edge a popup is laid out from: its top, or its bottom for a panel that grows upwards. */
+interface Placement { left: number; top?: number; bottom?: number; width: number; maxHeight: number; anchorX: number; side: "top" | "bottom" }
 
 interface AnchorOptions {
   triggerRef: RefObject<HTMLButtonElement | null>;
@@ -186,7 +187,7 @@ export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, a
     const position = () => {
       const size = measure();
       if (!size) { close(); return; }
-      const next = size.placement;
+      const next: Placement = size.placement;
       setSide(next.side);
       setPlacement(previous => previous && Object.keys(next).every(key => previous[key as keyof Placement] === next[key as keyof Placement]) ? previous : next);
     };
@@ -224,7 +225,7 @@ export function AnchoredPopup({ popup, id, className, children }: {
   return createPortal(<div ref={popupRef} id={id} popover="manual" className={cn("vx-anchored-popup", className)}
     data-placement={placement.side} data-present={open} inert={!open || undefined} aria-hidden={!open || undefined}
     style={{
-      position: "fixed", left: placement.left, top: placement.top, width: placement.width,
+      position: "fixed", left: placement.left, top: placement.top, bottom: placement.bottom, width: placement.width,
       "--popup-max-height": `${placement.maxHeight}px`,
       "--popup-origin": `${placement.anchorX}px ${placement.side === "top" ? "bottom" : "top"}`,
     } as CSSProperties}

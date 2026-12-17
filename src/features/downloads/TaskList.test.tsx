@@ -46,10 +46,10 @@ afterEach(async () => {
 });
 
 describe("active task list in full motion", () => {
-  it("keeps a finished card in a clipped slot while it collapses instead of dropping it", async () => {
+  it("keeps a finished card in its slot while it folds shut instead of dropping it", async () => {
     const i18n = createLauncherI18n("en-US", "en-US");
     await i18n.initPromise;
-    // The shared test setup skips animations; this list runs its real 180 ms exit.
+    // The shared test setup skips animations; this list runs its real exit.
     const list = (tasks: DownloadTask[]) => createElement(MotionConfig, { skipAnimations: false, reducedMotion: "never" },
       createElement(I18nextProvider, { i18n }, createElement(TaskList, {
         tasks, rates: {}, busyTaskId: null, onAction: vi.fn(),
@@ -57,19 +57,19 @@ describe("active task list in full motion", () => {
     await act(async () => root.render(list([task("finish"), task("stay")])));
     const slots = () => Array.from(container.querySelectorAll<HTMLElement>(".vx-task-row-slot"));
     expect(slots()).toHaveLength(2);
-    expect(slots().every((slot) => !slot.hasAttribute("data-exiting"))).toBe(true);
+    expect(slots().every((slot) => !slot.hasAttribute("data-leaving"))).toBe(true);
 
     await act(async () => root.render(list([task("stay")])));
-    const leaving = container.querySelector<HTMLElement>('.vx-task-row-slot[data-exiting="true"]');
+    const leaving = container.querySelector<HTMLElement>('.vx-task-row-slot[data-leaving]');
     expect(leaving).not.toBeNull();
     expect(slots()).toHaveLength(2);
-    // The collapsing card keeps its content but gives up the task's identity and
+    // The leaving card keeps its content but gives up the task's identity and
     // its actions, so the history row is the only element for that task.
     expect(leaving?.querySelector("h3")?.textContent).toContain("finish");
     expect(leaving?.querySelector("[data-task-id]")).toBeNull();
     expect(leaving?.hasAttribute("inert")).toBe(true);
     expect(container.querySelectorAll('[data-task-id="finish"]')).toHaveLength(0);
-    expect(container.querySelector('[data-task-id="stay"]')?.closest<HTMLElement>(".vx-task-row-slot")?.hasAttribute("data-exiting")).toBe(false);
+    expect(container.querySelector('[data-task-id="stay"]')?.closest<HTMLElement>(".vx-task-row-slot")?.hasAttribute("data-leaving")).toBe(false);
     expect(container.querySelector(".vx-completion-flight")).toBeNull();
 
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)); });

@@ -23,7 +23,8 @@
 }
 
 .vx-downloads-stack {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--gap-group);
   min-width: 0;
 }
@@ -55,29 +56,19 @@
   margin-block-end: calc(var(--space-3) * -1);
 }
 
-/* The closing list and the empty state that follows it share one cell: the
-   panel goes straight to its new height, and the text waits for the card. */
 .vx-downloads-active__body {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
-.vx-downloads-active__body > * {
-  grid-area: 1 / 1;
-  min-width: 0;
-}
-
-.vx-downloads-active__body[data-had-active] > .vx-empty > * {
-  animation-delay: calc(var(--duration-normal) + var(--delay-stagger) * var(--arrive-step));
-}
-
-.vx-task-row-slot {
-  min-width: 0;
-  padding-block-end: var(--space-3);
-}
-
-.vx-task-row-slot[data-exiting="true"] {
-  overflow: hidden;
+/* The space to the next card folds with the card. The empty state brings back
+   what the list takes off below its last one. */
+.vx-task-row-slot::after,
+.vx-downloads-active__body > .vx-fold::before {
+  content: "";
+  display: block;
+  block-size: var(--space-3);
 }
 
 /* One row is 16 padding + 32 header + 8 + 40 progress + 8 + 22 meta + 16
@@ -248,6 +239,11 @@
    The section carries no horizontal inset, so the danger rows share the panel
    outer edge; only the heading takes the panel's content inset (plus its 1px
    border) and keeps the page's single left edge. */
+/* The section folds together with the space below it, and takes the stack's own
+   gap back for it. */
+.vx-downloads-attention-fold { margin-block-end: calc(var(--gap-group) * -1); }
+.vx-downloads-attention-fold::after { content: ""; display: block; block-size: var(--gap-group); }
+
 .vx-downloads-attention {
   display: grid;
   gap: var(--space-3);
@@ -262,10 +258,12 @@
 }
 
 .vx-downloads-attention__rows {
-  display: grid;
-  gap: var(--space-3);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  margin-block-end: calc(var(--space-3) * -1);
 }
+.vx-downloads-attention__rows > .vx-fold::after { content: ""; display: block; block-size: var(--space-3); }
 
 .vx-downloads-attention__row {
   min-block-size: var(--downloads-attention-row);
@@ -302,13 +300,6 @@
   padding-block-end: var(--space-1);
 }
 
-/* The wrapper carries the mount fade, so the calm-tier rule that disables the
-   active cards' scroll entrance cannot remove a Lite fade on the history. */
-.vx-task-list__history-item {
-  min-width: 0;
-  animation: vx-download-row-in var(--duration-normal) var(--ease-out) both;
-}
-
 .vx-task-row--history {
   grid-template-columns: minmax(var(--downloads-name-min), 1fr) var(--downloads-kind-column)
     var(--downloads-size-column) var(--downloads-finished-column)
@@ -324,17 +315,6 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-}
-
-/* A row inserted by a finish or a filter change fades in instead of appearing
-   in one frame. Calm tiers zero the duration token, so it lands at once. */
-@keyframes vx-download-row-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 .vx-task-row__name {

@@ -207,8 +207,6 @@ describe("downloads stylesheet", () => {
     expect(row.get("grid-template-columns")).toContain("var(--downloads-more-column)");
     expect(row.get("min-block-size")).toBe("var(--row-md)");
     expect(row.get("padding-inline")).toBe("var(--page-panel-inset, var(--inset-panel))");
-    expect(declarationMap(".vx-task-list__history-item").get("animation"))
-      .toBe("vx-download-row-in var(--duration-normal) var(--ease-out) both");
     expect(declarationMap(".vx-downloads-attention").get("padding")).toBe("var(--space-1) 0");
     expect(declarationMap(".vx-downloads-attention .vx-section-heading").get("padding-inline"))
       .toBe("calc(var(--page-panel-inset, var(--inset-panel)) + var(--downloads-panel-edge))");
@@ -235,21 +233,14 @@ describe("downloads stylesheet", () => {
     expect(pageSource).toContain("vx-downloads-attention__cause");
   });
 
-  it("fades inserted history rows on mount and reduces to zero duration in calm tiers", () => {
-    const frames = new Map<string, Map<string, string>>();
-    sheet.walkAtRules("keyframes", atRule => {
-      if (atRule.params.trim() !== "vx-download-row-in") return;
-      atRule.walkRules(frame => { frames.set(frame.selector, declarations(frame as Rule)); });
-    });
-    expect([...frames.get("from")!.keys()]).toEqual(["opacity"]);
-    expect(frames.get("from")!.get("opacity")).toBe("0");
-    expect([...frames.get("to")!.keys()]).toEqual(["opacity"]);
-    expect(frames.get("to")!.get("opacity")).toBe("1");
-    // The mount fade uses the shared duration tokens, which are 0 s in the
-    // reduced-motion and high-contrast tiers; Lite keeps the 180 ms fade.
-    expect(css).toContain(".vx-task-list__history-item {");
-    expect(declarationMap(".vx-task-list__history-item").get("animation"))
-      .toBe("vx-download-row-in var(--duration-normal) var(--ease-out) both");
+  it("keeps the space between rows inside the parts that fold, so none appears in one frame", () => {
+    expect(declarationMap(".vx-task-section--active .vx-task-list").get("gap")).toBe("0");
+    expect(declarationMap(".vx-task-list--history").get("gap")).toBe("0");
+    expect(declarationMap(".vx-task-row-slot::after").get("block-size")).toBe("var(--space-3)");
+    expect(declarationMap(".vx-downloads-attention__rows").has("gap")).toBe(false);
+    expect(declarationMap(".vx-downloads-attention__rows > .vx-fold::after").get("block-size")).toBe("var(--space-3)");
+    expect(declarationMap(".vx-downloads-attention-fold").get("margin-block-end")).toBe("calc(var(--gap-group) * -1)");
+    expect(declarationMap(".vx-downloads-attention-fold::after").get("block-size")).toBe("var(--gap-group)");
   });
 
   it("uses only role radii and no raw colour or font literals", () => {

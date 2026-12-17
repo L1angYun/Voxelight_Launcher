@@ -282,20 +282,20 @@
 .vx-create-version-skeleton { padding: var(--space-1) var(--space-2); }
 /* The version list fills the main column, so the dialog has one scroll
    region instead of a list nested in a scrolling column. */
-.vx-create-form[data-mode="version"] .vx-create-column--main {
+.vx-create-columns[data-mode="version"] .vx-create-column--main {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
-.vx-create-form[data-mode="version"] .vx-create-version-field {
+.vx-create-columns[data-mode="version"] .vx-create-version-field {
   display: grid;
   flex: 1 1 auto;
   grid-template-rows: minmax(0, 1fr);
   min-block-size: 0;
 }
 /* The version heading sits 8 px over its tabs, as the loader legend does. */
-.vx-create-form[data-mode="version"] .vx-create-heading { margin-block-end: calc(var(--space-2) - var(--space-4)); }
-.vx-create-form[data-mode="version"] .vx-create-version-well {
+.vx-create-columns[data-mode="version"] .vx-create-heading { margin-block-end: calc(var(--space-2) - var(--space-4)); }
+.vx-create-columns[data-mode="version"] .vx-create-version-well {
   grid-template-rows: minmax(0, 1fr);
   block-size: auto;
   min-block-size: 0;
@@ -386,12 +386,12 @@
 }
 .vx-create-drop[data-active] { border-color: var(--accent-indicator); background: var(--fill-hover); }
 /* Import mode: the drop zone takes the whole main column. */
-.vx-create-form[data-mode="import"] .vx-create-column--main {
+.vx-create-columns[data-mode="import"] .vx-create-column--main {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
-.vx-create-form[data-mode="import"] .vx-create-drop { flex: 1 1 auto; }
+.vx-create-columns[data-mode="import"] .vx-create-drop { flex: 1 1 auto; }
 .vx-create-drop .vx-create-drop__formats {
   max-inline-size: 36ch;
   margin-block-start: var(--space-2);

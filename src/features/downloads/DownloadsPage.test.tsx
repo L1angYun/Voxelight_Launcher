@@ -9,7 +9,6 @@ import { resetViewState } from "../../app/viewState";
 import { createLauncherI18n } from "../../i18n";
 import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { DownloadsPage } from "./DownloadsPage";
-import { taskRowExit } from "./TaskList";
 import {
   taskActions,
   useDownloadTasks,
@@ -445,17 +444,7 @@ describe("download task center", () => {
     expect(container.querySelector(".vx-task-section--history .vx-task-row-slot")).toBeNull();
   });
 
-  it("collapses a finished card only in full motion, fades it in Lite and drops it at once otherwise", () => {
-    const full = taskRowExit("full");
-    expect(full).toMatchObject({ height: 0, paddingBottom: 0, opacity: 0 });
-    expect(full.transition.duration).toBeCloseTo(0.18);
-    const fade = taskRowExit("fade");
-    expect(Object.keys(fade).sort()).toEqual(["opacity", "transition"]);
-    expect(fade.opacity).toBe(0);
-    expect(taskRowExit("none")).toEqual({ opacity: 1, transition: { duration: 0 } });
-  });
-
-  it("spawns a completion flight in full motion without breaking the 180ms active row collapse", async () => {
+  it("spawns a completion flight in full motion without breaking the active row's fold", async () => {
     appearanceMock.effects = "full";
     appearanceMock.reducedMotion = false;
     const target = document.createElement("button");
@@ -488,7 +477,6 @@ describe("download task center", () => {
       expect(container.querySelector(".vx-completion-flight__head")).not.toBeNull();
       expect(container.querySelector('.vx-task-section--active [data-task-id="finish"]')).toBeNull();
       expect(container.querySelector('.vx-task-section--history [data-task-id="finish"]')).not.toBeNull();
-      expect(taskRowExit("full").transition.duration).toBeCloseTo(0.18);
     } finally {
       rectSpy.mockRestore();
       target.remove();

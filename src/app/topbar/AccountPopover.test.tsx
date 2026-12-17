@@ -148,7 +148,7 @@ describe("AccountPopover", () => {
     expect(panel.dataset.placement).toBe("top");
     expect(panel.style.width).toBe("320px");
     expect(Number.parseFloat(panel.style.left)).toBe(24);
-    expect(Number.parseFloat(panel.style.top)).toBeLessThan(anchor.y);
+    expect(720 - Number.parseFloat(panel.style.bottom)).toBe(anchor.y - 8);
     expect(Number.parseFloat(panel.style.left) + 320).toBeLessThanOrEqual(1050);
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.textContent).toContain("Steve");

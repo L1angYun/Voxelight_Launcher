@@ -238,29 +238,20 @@ describe("InstanceSwitcher", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1050 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 720 });
     anchor = { x: 24, y: 460, width: 208, height: 48 };
-    // A full-height panel would otherwise start at the top-bar edge (70 px).
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
-    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
-      configurable: true,
-      get() { return 1000; },
-    });
-    try {
-      await render(<Harness placement="above" />);
-      await click(opener());
+    await render(<Harness placement="above" />);
+    await click(opener());
 
-      const panel = document.querySelector<HTMLElement>(".vx-instance-switcher-popup")!;
-      expect(panel.dataset.placement).toBe("top");
-      expect(panel.style.width).toBe("360px");
-      expect(Number.parseFloat(panel.style.left)).toBeGreaterThanOrEqual(16);
-      expect(Number.parseFloat(panel.style.left) + 360).toBeLessThanOrEqual(1050);
-      expect(Number.parseFloat(panel.style.top)).toBeLessThan(anchor.y);
-      // The upward panel stops below the 82 px shell (plus the 8 px gap), never
-      // against the top bar's bottom edge.
-      expect(Number.parseFloat(panel.style.top)).toBe(90);
-    } finally {
-      if (original) Object.defineProperty(HTMLElement.prototype, "scrollHeight", original);
-      else Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
-    }
+    const panel = document.querySelector<HTMLElement>(".vx-instance-switcher-popup")!;
+    expect(panel.dataset.placement).toBe("top");
+    expect(panel.style.width).toBe("360px");
+    expect(Number.parseFloat(panel.style.left)).toBeGreaterThanOrEqual(16);
+    expect(Number.parseFloat(panel.style.left) + 360).toBeLessThanOrEqual(1050);
+    // It hangs 8 px above its button, so it grows upwards.
+    expect(panel.style.top).toBe("");
+    expect(720 - Number.parseFloat(panel.style.bottom)).toBe(anchor.y - 8);
+    // The upward panel stops below the 82 px shell (plus the 8 px gap), never
+    // against the top bar's bottom edge.
+    expect(anchor.y - 8 - Number.parseFloat(panel.style.getPropertyValue("--popup-max-height"))).toBe(90);
   });
 
   it("keeps the section heading row full width so Manage folders is trailing", () => {

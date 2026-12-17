@@ -834,13 +834,14 @@ export function CreateInstanceDialog({
         </div>
       </div>}
     >
-      <form id={formId} className="vx-create-form" data-mode={mode}
+      <form id={formId} className="vx-create-form"
         onSubmit={mode === "version" ? submitVersion : mode === "import" ? submitImport : submitModpack}
         onKeyDown={formKeyDown}>
         {/* Both columns change with the mode, so the panel the mode switch names
-            holds both and fades in as one. */}
+            holds both and fades in as one. It names the mode: the side that leaves keeps
+            its own layout. */}
         <SectionPanel id={panelId} selectionKey={mode} order={MODES.indexOf(mode)}
-          className="vx-create-columns"
+          className="vx-create-columns" data-mode={mode}
           role={!projectName ? "tabpanel" : undefined}
           aria-labelledby={!projectName ? `${modeId}-mode-${creationMode}` : undefined}>
           <div className="vx-create-column vx-create-column--main">

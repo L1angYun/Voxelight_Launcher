@@ -204,10 +204,11 @@
 /* The heading's own margin and row height belong to a page section. */
 .vx-queue-popup .vx-section-heading { margin: 0; }
 .vx-queue-popup .vx-section-heading__row { min-block-size: 0; }
-.vx-queue-popup__body > div > .vx-section-heading {
+.vx-queue-popup__body .vx-fold > .vx-section-heading {
   padding: var(--space-2) var(--space-2) var(--space-1);
 }
-.vx-queue-popup__body > div + div { margin-block-start: var(--space-1); }
+/* The space between groups belongs to the group, so it folds with it. */
+.vx-queue-popup__body > .vx-fold::after { content: ""; display: block; block-size: var(--space-1); }
 .vx-queue-popup__active-row {
   display: grid;
   align-content: center;
