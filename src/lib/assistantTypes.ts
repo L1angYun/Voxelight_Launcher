@@ -240,6 +240,7 @@ export interface PendingToolCall {
 
 export interface AssistantTurnRequest {
   afterWake?: string;
+  useAuto?: boolean;
   sessionId: string;
   prompt: string;
 }

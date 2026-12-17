@@ -30,6 +30,8 @@ pub struct Start {
     session_id: String,
     prompt: String,
     after_wake: Option<String>,
+    #[serde(default)]
+    use_auto: bool,
 }
 
 #[derive(Deserialize)]
@@ -186,12 +188,17 @@ impl Conversation {
             wake: matches!(input, Input::Wake(_)),
         };
         match input {
-            Input::Start(Start { prompt, .. }) | Input::Wake(Start { prompt, .. }) => {
+            Input::Start(Start { prompt, use_auto, .. }) | Input::Wake(Start { prompt, use_auto, .. }) => {
                 if self.pending.is_some() {
                     return Err(HANDLE.into());
                 }
                 if prompt.chars().count() > llm::MAX_MESSAGE_CHARS {
                     return Err(LIMIT.into());
+                }
+                if use_auto && !request.wake {
+                    // A pre-tool refusal left the committed prefix here, including
+                    // any one-use diagnosis. Only this conversation changes effort.
+                    self.snapshot.profile.thinking = profiles::Effort::Auto;
                 }
                 self.turn_id = token();
                 self.deadline = Instant::now() + llm::TURN_TIMEOUT;

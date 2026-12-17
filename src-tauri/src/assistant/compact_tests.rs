@@ -9,6 +9,7 @@ fn start(id: &str, text: &str) -> Input {
         session_id: id.into(),
         prompt: text.into(),
         after_wake: None,
+        use_auto: false,
     })
 }
 

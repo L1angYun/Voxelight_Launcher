@@ -25,6 +25,7 @@ fn begin(id: &str) -> Input {
         session_id: id.into(),
         prompt: "check".into(),
         after_wake: None,
+        use_auto: false,
     })
 }
 
@@ -299,6 +300,7 @@ fn wake_sessions_are_cancellable_isolated_and_publish_one_read_only_turn() {
             session_id: id.to_owned(),
             prompt: "diagnose".into(),
             after_wake: None,
+            use_auto: false,
         })
     };
     let run = |input| block_on(store.run("main", &ctx, input));
@@ -408,6 +410,32 @@ fn a_cancelled_worker_still_holds_its_permit_until_it_exits() {
         assert!(running.await.is_err());
         store.open("main", snapshot).unwrap();
     });
+}
+
+#[test]
+fn auto_retry_keeps_the_diagnosis_in_the_destination_session() {
+    let mock = MockProvider::openai(vec![openai_text("Missing dependency"), openai_text("Install it")]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let mut snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let wake = store.open_with("main", snapshot.clone(), true, false).unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    run(Input::Wake(serde_json::from_value(json!({"sessionId":wake,"prompt":"Diagnose inst-1"})).unwrap())).unwrap();
+    // The loopback route accepts Auto only.
+    snapshot.profile.thinking = profiles::Effort::High;
+    let id = store.open("main", snapshot).unwrap();
+    let refused = run(Input::Start(serde_json::from_value(json!({
+        "sessionId":id,"afterWake":wake,"prompt":"How do I fix that?"
+    })).unwrap()));
+    assert_eq!(refused.err().as_deref(), Some("assistant.unsupportedEffort"));
+    run(Input::Start(serde_json::from_value(json!({
+        "sessionId":id,"useAuto":true,"prompt":"How do I fix that?"
+    })).unwrap())).unwrap();
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    let quote = requests[1]["messages"][1]["content"].as_str().unwrap();
+    assert!(quote.contains("inst-1") && quote.contains("Missing dependency"));
+    assert_eq!(requests[1]["messages"][2]["content"], "How do I fix that?");
 }
 
 #[test]
@@ -544,6 +572,7 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
         session_id: wake.clone(),
         prompt: "Diagnose".into(),
         after_wake: None,
+        use_auto: false,
     }))
     .unwrap();
     assert_eq!(
@@ -556,6 +585,7 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
             session_id: store.open("main", snapshot.clone()).unwrap(),
             prompt: "What was the second cause?".into(),
             after_wake: Some(wake.clone()),
+            use_auto: false,
         })
     };
     run(follow()).unwrap();

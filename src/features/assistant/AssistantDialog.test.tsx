@@ -742,6 +742,29 @@ describe("AssistantDialog", () => {
       expect(transcript()).not.toContain("New conversation with");
     });
 
+    it("retries the refused follow-up on Auto in the session that received the diagnosis", async () => {
+      let refused = false;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return args?.wake ? "wake" : args?.useAuto ? "empty" : "chat";
+        if (name === "assistant_wake") return { ...answer("Missing dependency"), sessionId: "wake", wakeContextAvailable: true };
+        if (name === "assistant_chat") {
+          if (refused) return { ...answer("Install it"), sessionId: "chat" };
+          refused = true;
+          throw new LauncherError("assistant.unsupportedEffort", {}, "");
+        }
+        return null;
+      });
+      await renderDialog({ wakeRequest: { id: 4, reason: "Crash", prompt: "Diagnose", autoSend: true } });
+      await askTyped("How do I fix that?");
+      await act(async () => buttonByText("Use Auto in this chat").click());
+      expect(requests()).toEqual([
+        { sessionId: "chat", prompt: "How do I fix that?", afterWake: "wake" },
+        { sessionId: "chat", prompt: "How do I fix that?", useAuto: true },
+      ]);
+      expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "chat" });
+    });
+
     it("offers Auto for one conversation when the service refuses the saved thinking level", async () => {
       let calls = 0;
       commandMock.mockImplementation(async (name, args) => {
@@ -750,7 +773,7 @@ describe("AssistantDialog", () => {
         if (name === "assistant_chat") {
           calls += 1;
           if (calls === 1) throw new LauncherError("assistant.unsupportedEffort", {}, "");
-          return { ...answer(`Answer ${calls}`), sessionId: "auto" };
+          return { ...answer(`Answer ${calls}`), sessionId: "plain" };
         }
         return null;
       });
@@ -758,16 +781,15 @@ describe("AssistantDialog", () => {
       await askTyped("Why did it crash?");
       expect(document.querySelector('[role="alert"]')?.textContent).toContain("cannot use the selected thinking setting");
       await act(async () => { buttonByText("Use Auto in this chat").click(); await Promise.resolve(); });
-      expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, useAuto: true });
-      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "plain" });
-      expect(requests().at(-1)).toEqual({ sessionId: "auto", prompt: "Why did it crash?" });
+      expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "plain" });
+      expect(requests().at(-1)).toEqual({ sessionId: "plain", prompt: "Why did it crash?", useAuto: true });
       expect(transcript()).toContain("Thinking is on Auto in this conversation.");
       expect(transcript()).toContain("Answer 2");
       expect(transcript()?.split("Why did it crash?")).toHaveLength(2);
       expect(document.querySelector('[role="alert"]')).toBeNull();
       await askTyped("And now?");
-      expect(requests().at(-1)).toEqual({ sessionId: "auto", prompt: "And now?" });
-      expect(commandMock.mock.calls.filter(([name]) => name === "open_assistant_session")).toHaveLength(2);
+      expect(requests().at(-1)).toEqual({ sessionId: "plain", prompt: "And now?" });
+      expect(commandMock.mock.calls.filter(([name]) => name === "open_assistant_session")).toHaveLength(1);
       expect(commandMock.mock.calls.some(([name]) => name === "edit_assistant_profile")).toBe(false);
     });
 

@@ -584,10 +584,6 @@ export function AssistantDialog({
         watch = await watchChildren(action.request.sessionId);
         response = await retryAssistantAnswer(action.request);
       } else {
-        if (action.useAuto && sessionIdRef.current) {
-          void cancelAssistantSession(sessionIdRef.current).catch(() => {});
-          sessionIdRef.current = null;
-        }
         const sessionId = sessionIdRef.current
           ?? await openAssistantSession({ id: status.profileId, revision: status.revision }, { useAuto: action.useAuto });
         if (action.useAuto && mountedRef.current && generation === generationRef.current) {
@@ -604,7 +600,7 @@ export function AssistantDialog({
         writePossible = status.permission !== "readOnly";
         const afterWake = afterWakeRef.current;
         afterWakeRef.current = undefined;
-        response = await assistantChat({ sessionId, prompt: action.prompt, afterWake });
+        response = await assistantChat({ sessionId, prompt: action.prompt, afterWake, useAuto: action.useAuto });
       }
       // The reply's traces are the record; progress of this turn ends here.
       watch?.reconcile(response);
@@ -625,11 +621,7 @@ export function AssistantDialog({
         "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply",
       ].includes(failure.code);
       if (failure.code === "assistant.unsupportedEffort" && action.kind === "prompt" && !action.useAuto) {
-        // Refused before anything ran: the same prompt can go to a fresh
-        // conversation on Auto once the user asks for it.
-        const refused = sessionIdRef.current;
-        sessionIdRef.current = null;
-        if (refused) void cancelAssistantSession(refused).catch(() => {});
+        // Rust kept the pre-tool history, including any one-use diagnosis.
         lastRequestRef.current = { kind: "prompt", prompt: action.prompt, useAuto: true };
       } else if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
         startSession(false, "fresh");

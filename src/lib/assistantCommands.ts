@@ -34,7 +34,7 @@
  * Send that ID as afterWake on the first prompt of a fresh matching chat
  * when wakeContextAvailable is true, including assistant.replyTruncated.
  * Rust quotes only the prompt and answer with a cutoff marker if partial.
- * An explicit retry with { useAuto: true } opens a fresh conversation and
+ * An explicit retry with { useAuto: true } keeps the conversation and
  * leaves the saved effort unchanged. Never retry a tool or approval this way.
  * testProfileConnection returns reachability, field acceptance, observed
  * signal and inert tool verification separately. Auto has null acceptance.
@@ -87,8 +87,8 @@ export const openAssistantSession = (
 ) => command<string>("open_assistant_session", {
   profileId: id, revision, ...(options.wake && { wake: true }), ...(options.useAuto && { useAuto: true }),
 });
-export const assistantChat = ({ sessionId, prompt, afterWake }: AssistantTurnRequest) =>
-  command<AssistantTurnResponse>("assistant_chat", { request: { sessionId, prompt, ...(afterWake && { afterWake }) } });
+export const assistantChat = ({ sessionId, prompt, afterWake, useAuto }: AssistantTurnRequest) =>
+  command<AssistantTurnResponse>("assistant_chat", { request: { sessionId, prompt, ...(afterWake && { afterWake }), ...(useAuto && { useAuto }) } });
 export const resumeAssistantTurn = ({ sessionId, handle, approved, denied }: AssistantTurnResume) =>
   command<AssistantTurnResponse>("resume_assistant_turn", { request: { sessionId, handle, approved, denied } });
 export const retryAssistantAnswer = ({ sessionId, handle }: AssistantAnswerRetry) =>
