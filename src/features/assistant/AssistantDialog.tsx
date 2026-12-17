@@ -966,7 +966,8 @@ export function AssistantDialog({
                 ) : null}
               </div>
             ) : (
-              entries.map((entry) => entry.role === "assistant" && !entry.content && !entry.traces?.length ? null
+              entries.map((entry) => entry.role === "assistant" && !entry.content && !entry.traces?.length
+                && !entry.steps?.some((step) => step.hasText || step.tokens !== undefined || step.durationMs !== undefined) ? null
                 : entry.role === "boundary" ? (
                 <p key={entry.id} role="status" className="vx-assistant-divider">{boundaryText(entry)}</p>
               ) : entry.role === "wake" ? (

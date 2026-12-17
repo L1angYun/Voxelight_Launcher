@@ -1255,6 +1255,20 @@ describe("AssistantDialog", () => {
     const approve = () => act(async () => button("Approve and run").click());
     const retry = () => act(async () => button("Retry").click());
 
+    it("keeps reasoning expandable when a reply contains only an approval", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(turn({ handle: waiting, pendingApprovals: [call],
+          steps: [{ stepId: "s1", kind: "full", hasText: true }] }))
+        .mockResolvedValueOnce("Check the notes first.");
+      await renderDialog();
+      await askStarter();
+      expect(document.querySelector('[data-testid="lumen-approval"]')).not.toBeNull();
+      const toggle = document.querySelector<HTMLButtonElement>(".vx-assistant-reasoning button");
+      expect(toggle).not.toBeNull();
+      await act(async () => toggle!.click());
+      expect(document.querySelector(".vx-assistant-reasoning")?.textContent).toContain("Check the notes first.");
+    });
+
     it("shows a cut-off answer with a note under it and no Retry", async () => {
       commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
         .mockResolvedValueOnce(turn({ reply: "The first half", error: { code: "assistant.replyTruncated", params: {} } }));
