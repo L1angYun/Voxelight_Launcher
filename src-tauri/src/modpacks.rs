@@ -2757,12 +2757,12 @@ async fn install_modrinth_modpack_body(
         crate::minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)?;
         let api = client(&state, false)?;
         let project: ApiProject =
-            json_response(api.get(format!("{API}/project/{project_id}"))).await?;
+            crate::resources::task_metadata(state, json_response(api.get(format!("{API}/project/{project_id}")))).await?;
         if project.project_type != "modpack" {
             return Err("所选项目不是整合包".into());
         }
         let version: ApiVersion =
-            json_response(api.get(format!("{API}/version/{modpack_version_id}"))).await?;
+            crate::resources::task_metadata(state, json_response(api.get(format!("{API}/version/{modpack_version_id}")))).await?;
         if version.project_id != project.id {
             return Err("整合包版本不属于所选项目".into());
         }
@@ -3071,9 +3071,9 @@ async fn build_shared_export_plan(
     let hashes: Vec<_> = hash_matches.keys().cloned().collect();
     let mut mappings = HashMap::<String, ApiVersion>::new();
     for chunk in hashes.chunks(100) {
-        state.control.checkpoint().await?;
-        let result: HashMap<String, ApiVersion> = json_response(api.post(format!("{API}/version_files"))
-            .json(&json!({"algorithm":"sha512","hashes":chunk}))).await?;
+        let request = api.post(format!("{API}/version_files"))
+            .json(&json!({"algorithm":"sha512","hashes":chunk}));
+        let result: HashMap<String, ApiVersion> = crate::resources::task_metadata(state, json_response(request)).await?;
         mappings.extend(result);
     }
     let mut index_files = Vec::new();

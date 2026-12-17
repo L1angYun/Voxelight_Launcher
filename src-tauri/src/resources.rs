@@ -2046,6 +2046,15 @@ pub async fn create_instance_for_resource(
     run_resource_request(state.inner(), Some(&app), &task_id, request).await?.created()
 }
 
+/// Only task-owned lookups follow pause and cancellation. Include the whole body read.
+pub(crate) async fn task_metadata<T, E: From<String>>(
+    state: &LauncherState,
+    request: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    state.control.checkpoint().await?;
+    state.control.during_cancellable_io(request).await?
+}
+
 async fn create_with_modrinth(
     state: &Arc<LauncherState>,
     app: Option<&AppHandle>,
@@ -2062,13 +2071,13 @@ async fn create_with_modrinth(
         let progress = ResourceProgress::new(app, &game_version);
         progress.stage(state, "resource-preflight", "检查资源及必需前置");
         let api = client(state, false)?;
-        let project: Project = api_json(&api, &format!("project/{project_id}"), &[]).await?;
+        let project: Project = task_metadata(state, api_json(&api, &format!("project/{project_id}"), &[])).await?;
         if project.project_type != kind.project_type() {
             return Err(expected("资源项目类型与所选分类不一致，已拒绝安装"));
         }
         let resource_loader = (kind == ResourceKind::Mod).then_some(loader.as_str());
         let selected = if let Some(id) = resource_version_id.as_deref() {
-            let selected = fetch_pinned_modrinth_version(&api, id, &project.id, kind).await?;
+            let selected = task_metadata(state, fetch_pinned_modrinth_version(&api, id, &project.id, kind)).await?;
             let lite = version_lite(&selected);
             // A "latest" Create of a shader or resource pack accepts any allowed
             // loader for its game version; its pinned retry accepts that version too.
@@ -2079,7 +2088,7 @@ async fn create_with_modrinth(
             }
             selected
         } else {
-            let versions = project_versions(&api, &project.id, &game_version, resource_loader).await?;
+            let versions = task_metadata(state, project_versions(&api, &project.id, &game_version, resource_loader)).await?;
             let metadata: Vec<_> = versions.iter().map(version_lite).collect();
             let chosen =
                 crate::resource_targets::validate_request(&metadata, kind, &loader, &game_version)?;
@@ -5927,6 +5936,43 @@ mod tests {
         assert!(!mods(&state).exists(), "no resource file");
         assert!(journals(&state).is_empty(), "no transaction");
         assert_eq!(task_row(&state, &task).status, "failed");
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
+    fn cancelling_modrinth_identification_stops_later_batches() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        for index in 0..201 {
+            fs::write(directory.join(format!("{index}.jar")), index.to_string()).unwrap();
+        }
+        let cdn = RangeServer::new(Vec::new());
+        let empty = json(serde_json::json!({}));
+        let api = RangeServer::new(vec![
+            modrinth_project(), json(modrinth_version("new", 2, &cdn, b"new")),
+            empty.clone().delayed(Duration::from_secs(1)), empty.clone(), empty,
+        ]);
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let request = modrinth_request(Some("new"));
+        let task = state.control.reserve_resource(request.clone()).unwrap();
+        let (result, ()) = c8_runtime().block_on(async {
+            let install = run_resource_request(&state, None, &task, request);
+            let cancel = async {
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    while api.count() < 3 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }).await.unwrap();
+                state.control.cancel(&task);
+            };
+            futures_util::future::join(install, cancel).await
+        });
+        assert_eq!(result.err().unwrap().code, "download.cancelled");
+        assert_eq!(api.header(2, ":path").as_deref(), Some("/version_files"));
+        assert_eq!(api.count(), 3, "no later identification requests after cancellation");
+        assert_eq!(cdn.count(), 0);
         drop(state);
         cleanup_fixture(root);
     }

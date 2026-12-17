@@ -57,6 +57,7 @@ pub(crate) trait DependencySource {
 }
 
 struct ModrinthSource<'a> {
+    state: &'a LauncherState,
     api: &'a reqwest::Client,
     minecraft: &'a str,
     loader: Option<&'a str>,
@@ -65,14 +66,14 @@ struct ModrinthSource<'a> {
 
 impl DependencySource for ModrinthSource<'_> {
     async fn resolve_required(&self, project: &str) -> Result<RequiredResolution, String> {
-        super::project_versions(self.api, project, self.minecraft, self.loader)
+        task_metadata(self.state, project_versions(self.api, project, self.minecraft, self.loader))
             .await
             .map(RequiredResolution::Versions)
     }
 
     async fn pinned_version(&self, project: Option<&str>, version: &str) -> Result<Version, String> {
         identifier(version)?;
-        let value: Version = api_json(self.api, &format!("version/{version}"), &[]).await?;
+        let value: Version = task_metadata(self.state, api_json(self.api, &format!("version/{version}"), &[])).await?;
         if project.is_some_and(|project| project != value.project_id) {
             return Err("固定前置版本与项目标识不一致".into());
         }
@@ -168,6 +169,7 @@ pub struct RollbackResult {
 }
 
 async fn identify(
+    state: &LauncherState,
     api: &reqwest::Client,
     hashes: &[String],
     output: &mut HashMap<String, Version>,
@@ -201,6 +203,7 @@ async fn identify(
         let versions: HashMap<String, Version> =
             serde_json::from_slice(&bytes).map_err(|_| "Modrinth 资源身份数据格式无效")?;
         output.extend(versions);
+        state.control.checkpoint().await?;
     }
     Ok(())
 }
@@ -212,7 +215,7 @@ async fn scan(
     kind: ResourceKind,
 ) -> Result<Vec<LocalEntry>, String> {
     let mut entries = local_entries(state, directory, kind).await?;
-    identify_entries(api, &mut entries).await?;
+    identify_entries(state, api, &mut entries).await?;
     Ok(entries)
 }
 
@@ -248,12 +251,12 @@ async fn local_entries(
     Ok(entries)
 }
 
-async fn identify_entries(api: &reqwest::Client, entries: &mut [LocalEntry]) -> Result<(), String> {
+async fn identify_entries(state: &LauncherState, api: &reqwest::Client, entries: &mut [LocalEntry]) -> Result<(), String> {
     // Even if a later batch fails, all copies of an already identified
     // hash must stay out of the CurseForge scan.
     let mut values = HashMap::new();
     let hashes = entries.iter().map(|entry| entry.hash.clone()).collect::<Vec<_>>();
-    let result = identify(api, &hashes, &mut values).await;
+    let result = task_metadata(state, identify(state, api, &hashes, &mut values)).await;
     for entry in entries {
         entry.version = values.get(&entry.hash).cloned();
     }
@@ -1383,6 +1386,7 @@ pub(super) async fn preflight(
     kind: ResourceKind,
 ) -> Result<(), String> {
     let source = ModrinthSource {
+        state,
         api,
         minecraft,
         loader,
@@ -1411,6 +1415,7 @@ pub(super) async fn install(
     let api = client(state, false)?;
     let locals = scan(state, &api, directory, kind).await?;
     let source = ModrinthSource {
+        state,
         api: &api,
         minecraft,
         loader,
@@ -1644,7 +1649,7 @@ pub(super) async fn updates(
     let mut locals = local_entries(state, directory, kind).await?;
     let mut results = Vec::new();
     // Every file Modrinth identified, updatable or not: CurseForge skips them.
-    let identification = identify_entries(&api, &mut locals).await;
+    let identification = identify_entries(state, &api, &mut locals).await;
     let identified = locals.iter().filter(|entry| entry.version.is_some()).map(|entry| entry.file_name.clone()).collect();
     if let Err(error) = identification {
         return modrinth_failed(error, results, identified);
@@ -1656,7 +1661,7 @@ pub(super) async fn updates(
             continue;
         };
         if !cache.contains_key(&current.project_id) {
-            let versions = match project_versions(&api, &current.project_id, minecraft, loader).await {
+            let versions = match task_metadata(state, project_versions(&api, &current.project_id, minecraft, loader)).await {
                 Ok(versions) => versions,
                 Err(error) => return modrinth_failed(error, results, identified),
             };
@@ -1746,7 +1751,7 @@ pub(super) async fn update_one(
         .version
         .as_ref()
         .ok_or("无法识别此文件的 Modrinth 身份，未知资源不会被自动替换")?;
-    let new: Version = api_json(&api, &format!("version/{new_id}"), &[]).await?;
+    let new: Version = task_metadata(state, api_json(&api, &format!("version/{new_id}"), &[])).await?;
     if new.id != new_id || new.project_id != current_version.project_id || !compatible(&new, minecraft, loader) {
         return Err("更新版本与当前项目、Minecraft 或加载器不一致".into());
     }
@@ -1763,7 +1768,7 @@ pub(super) async fn update_one(
     install_from_scan(
         state,
         directory,
-        ModrinthSource { api: &api, minecraft, loader, locals: &locals },
+        ModrinthSource { state, api: &api, minecraft, loader, locals: &locals },
         &name,
         new,
         kind,
@@ -2248,7 +2253,7 @@ mod tests {
             version: Some(version),
         });
         let api = crate::storage::test_client();
-        let source = ModrinthSource { api: &api, minecraft: "1.21.1", loader: Some("fabric"), locals: &locals };
+        let source = ModrinthSource { state: &state, api: &api, minecraft: "1.21.1", loader: Some("fabric"), locals: &locals };
         let plan = tauri::async_runtime::block_on(resolve_dependency_plan(
             &state, &source, chain_version("root", Some("dep")), false,
             "1.21.1", Some("fabric"), ResourceKind::Mod,
