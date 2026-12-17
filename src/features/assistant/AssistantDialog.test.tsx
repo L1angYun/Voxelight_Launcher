@@ -1082,7 +1082,8 @@ describe("AssistantDialog", () => {
 
       it("blocks sends during a switch and refreshes the committed profile even when reload fails", async () => {
         let fail!: () => void;
-        const onMutated = () => new Promise<void>((_, reject) => { fail = () => reject(new Error("reload")); });
+        const onMutated = vi.fn(async () => {}).mockImplementationOnce(() =>
+          new Promise<void>((_, reject) => { fail = () => reject(new Error("reload")); }));
         const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
         onTestFinished(() => layout.mockRestore());
         await renderDialog({ onMutated, profiles });
@@ -1097,6 +1098,12 @@ describe("AssistantDialog", () => {
         expect.soft(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session-p" });
         await act(async () => fail());
         expect(picker()?.textContent).toContain("Qwen coder");
+        expect(document.querySelector(".vx-assistant-error")).not.toBeNull();
+        await act(async () => buttonByText("Retry").click());
+        expect(onMutated).toHaveBeenCalledTimes(2);
+        expect(commandMock.mock.calls.filter(([name]) => name === "edit_assistant_profile")).toHaveLength(1);
+        expect(requests()).toHaveLength(1);
+        expect(document.querySelector(".vx-assistant-error")).toBeNull();
         await act(async () => sendButton().click());
         expect(requests().at(-1)).toEqual({ sessionId: "session-q", prompt: "Wait" });
       });

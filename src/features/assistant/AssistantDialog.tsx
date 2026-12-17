@@ -240,7 +240,9 @@ export function AssistantDialog({
   const [entries, setEntries] = useState<TranscriptItem[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<LauncherError | null>(null);
+  const [requestError, setError] = useState<LauncherError | null>(null);
+  const [refreshError, setRefreshError] = useState<LauncherError | null>(null);
+  const error = requestError ?? refreshError;
   const [pendingApprovals, setPendingApprovals] = useState<PendingToolCall[]>([]);
   const [allowedIds, setAllowedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [approvalHandle, setApprovalHandle] = useState<string | null>(null);
@@ -483,14 +485,14 @@ export function AssistantDialog({
   }
 
   /** Reads again what Lumen changed. What is still unread stays marked for the next try. */
-  const refreshChanges = useCallback(async (): Promise<LauncherError | null> => {
-    if (!refreshNeededRef.current) return null;
+  const refreshChanges = useCallback(async () => {
+    if (!refreshNeededRef.current) return;
     try {
       await onMutated();
       refreshNeededRef.current = false;
-      return null;
+      if (mountedRef.current) setRefreshError(null);
     } catch (cause) {
-      return normalizeError(cause);
+      if (mountedRef.current) setRefreshError(normalizeError(cause));
     }
   }, [onMutated]);
 
@@ -529,8 +531,7 @@ export function AssistantDialog({
       // Rust closed this conversation at its limit: what ran stays, nothing
       // is retried, and the next message opens a new one.
       startSession(false, "limit", status?.profileId);
-      const unread = await refreshChanges();
-      if (mountedRef.current && unread) setError(unread);
+      await refreshChanges();
       return;
     }
     setPendingApprovals(response.pendingApprovals);
@@ -540,10 +541,9 @@ export function AssistantDialog({
     lastRequestRef.current = response.error && response.handle
       ? { kind: "retry", request: { sessionId: response.sessionId, handle: response.handle } }
       : null;
-    const unread = await refreshChanges();
+    await refreshChanges();
     if (!mountedRef.current || session !== generationRef.current) return;
     if (failure && !cutOff) setError(failure);
-    else if (unread) setError(unread);
   }, [refreshChanges, startSession, status?.profileId]);
 
   const runTurn = useCallback(async (action: TurnAction) => {
@@ -724,8 +724,7 @@ export function AssistantDialog({
     setBusy(true);
     try {
       if (refreshNeededRef.current) {
-        const unread = await refreshChanges();
-        if (mountedRef.current && session === generationRef.current) setError(unread);
+        await refreshChanges();
       } else if (!managed) {
         await loadLocalStatus();
       }
@@ -818,17 +817,16 @@ export function AssistantDialog({
       if (mountedRef.current) {
         readinessGeneration.current += 1;
         adoptReadiness(result);
-        if (managed) setPendingService(`${next.id}:${next.revision}`);
+        serviceRef.current = `${next.id}:${next.revision}`;
+        if (managed) setPendingService(serviceRef.current);
         startSession(false, "service", id);
       }
-      try {
-        await onMutated();
-      } finally {
-        if (managed) await refreshStatus();
-        else {
-          await loadLocalStatus();
-          if (mountedRef.current && statusFailedRef.current) setLocalStatus(null);
-        }
+      refreshNeededRef.current = true;
+      await refreshChanges();
+      if (managed) await refreshStatus();
+      else {
+        await loadLocalStatus();
+        if (mountedRef.current && statusFailedRef.current) setLocalStatus(null);
       }
     } catch (cause) {
       if (mountedRef.current) setError(normalizeError(cause));
