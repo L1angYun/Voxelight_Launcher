@@ -16,7 +16,7 @@
 部分任务另需：
 
 - Python 3.9 及以上，命令名为 `python`：用于 `npm run source:package` 及其测试。Pillow：用于 `scripts/generate-installer-assets.py`。
-- `npm run test:e2e` 需要 Playwright 的 Chromium：`npx playwright install chromium`。
+- `npm run test:e2e` 和 `node scripts/build-icons.mjs` 需要 Playwright 的 Chromium：`npx playwright install chromium`。
 
 ## 运行和构建
 
@@ -32,7 +32,7 @@ npm run tauri -- build --no-bundle      # 只生成可执行文件
 - `scripts\build.ps1` 进行 Release 构建，列出每个产物的大小和 SHA-256 的前 16 位，日志写到 `<target>\build-logs\`。开关：`-NoBundle`（只生成可执行文件）、`-Clean`（先删除 `dist\` 和旧安装包）、`-CloseRunning -CloseRunningPath <确切路径>`（关闭正在运行的该构建产物，最多等 15 秒后结束进程）、`-PrepareSigning`（见[发布](#发布)）。PowerShell 拒绝运行未签名脚本时，改用 `scripts\build.cmd` 加同样的参数；不要修改系统的执行策略。
 - `scripts\desktop.ps1 -Action dev|build|check|test|sign` 封装了同样的任务（`check`/`test` 分别运行 `cargo check --locked` / `cargo test --locked`）。
 - 构建从不写入 `releases\`，那是[发布](#发布)的步骤。
-- 程序图标画在 `src-tauri/icons/source/drawings.mjs` 里：16 和 20 像素逐个像素绘制，24 到 64 像素每个尺寸都有自己的画法，对齐各自的像素网格；128 和 256 像素用主图。修改后运行 `node scripts/build-icons.mjs`，它会把各个画法写成同目录下的 SVG 文件，并重新生成 `icon.ico`（16 到 256 像素，包括 30 和 36 像素的任务栏尺寸）、`32x32.png`、`128x128.png`，以及安装程序的 `installer.ico` 和 `uninstaller.ico`。
+- 程序图标画在 `src-tauri/icons/source/drawings.mjs` 里：16 和 20 像素逐个像素绘制，24 到 48 像素每个尺寸都有自己的画法，对齐整像素；64 像素是经过微调的矢量图；128 和 256 像素用主图。修改后运行 `node scripts/build-icons.mjs`（需要 Playwright 的 Chromium 和装有 Pillow 的 Python），它会把各个画法写成同目录下的 SVG 文件，并重新生成 `icon.ico`（16 到 256 像素，包括 30 和 36 像素的任务栏尺寸）、`32x32.png`、`128x128.png`，以及安装程序的 `installer.ico`、`uninstaller.ico` 和页眉图 `header.bmp`。
 
 ## 内置凭据
 
@@ -85,7 +85,7 @@ npm run license:check
 
 ## 源码包
 
-`npm run source:package` 生成 `releases\<版本>\VoxelightLauncher-<版本>-source.zip`（`python scripts/package-source.py --output <文件.zip>` 可指定其他路径）。它要求所有版本号和许可证声明一致，打包磁盘上的文件（所以请在干净的代码目录运行，被包含的文件夹里未跟踪的文件也会被打包），附上列出每个文件 SHA-256 的 `SOURCE_MANIFEST.json`，并校验生成的 ZIP。包里有 MiSans 字体及其许可协议，不含依赖、构建产物、用户数据、密钥、证书，以及 Steve 和 Alex 的贴图。
+`npm run source:package` 生成 `releases\<版本>\VoxelightLauncher-<版本>-source.zip`（`python scripts/package-source.py --output <文件.zip>` 可指定其他路径）。它要求启动器的版本号（`setup/` 以外的六个清单）和许可证声明一致，打包磁盘上的文件（所以请在干净的代码目录运行，被包含的文件夹里未跟踪的文件也会被打包），附上列出每个文件 SHA-256 的 `SOURCE_MANIFEST.json`，并校验生成的 ZIP。包里有 MiSans 字体及其许可协议，不含依赖、构建产物、用户数据、密钥、证书，以及 Steve 和 Alex 的贴图。
 
 检查已发布的源码包：解压到任何 Git 仓库之外的空文件夹，在解压出的 `VoxelightLauncher-<版本>` 文件夹里运行：
 
@@ -133,5 +133,5 @@ Release 构建（`scripts\build.ps1`、`npm run desktop:build`）通过 Cargo �
 
 - `VOXELIGHT_LAUNCHER_DATA_DIR` 替换 `%LOCALAPPDATA%\dev.voxelight.launcher`，并关闭自动备用文件夹。
 - `VOXELIGHT_LAUNCHER_GAME_DIR` 替换游戏目录，并保存到所用数据目录的设置里；两者一起设置，才不会改动你自己的设置。
-- `MINECRAFT_LAUNCHER_DATA_DIR` 和 `MINECRAFT_LAUNCHER_GAME_DIR` 仍可作为旧名称使用。它们不迁移任何数据，启动器更新后重启时也不会传递它们。
+- `MINECRAFT_LAUNCHER_DATA_DIR` 和 `MINECRAFT_LAUNCHER_GAME_DIR` 仍可作为旧名称使用。它们不迁移任何数据；用其中任一名称指定的文件夹，在启动器更新后重启时会保留。
 - 更新下载总是暂存在 `%LOCALAPPDATA%\dev.voxelight.launcher\updates`。

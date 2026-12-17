@@ -16,7 +16,7 @@ Windows x64 only.
 For some tasks only:
 
 - Python 3.9+, as `python`: `npm run source:package` and its test. Pillow: `scripts/generate-installer-assets.py`.
-- Playwright Chromium for `npm run test:e2e`: `npx playwright install chromium`.
+- Playwright Chromium for `npm run test:e2e` and `node scripts/build-icons.mjs`: `npx playwright install chromium`.
 
 ## Run and build
 
@@ -32,7 +32,7 @@ npm run tauri -- build --no-bundle      # executable only
 - `scripts\build.ps1` builds Release and prints each artifact's size and the first 16 hex digits of its SHA-256, with a log in `<target>\build-logs\`. Switches: `-NoBundle` (executable only), `-Clean` (remove `dist\` and old bundles first), `-CloseRunning -CloseRunningPath <exact path>` (close that running build output, waiting up to 15 s before ending it), `-PrepareSigning` (see [Releasing](#releasing)). If PowerShell refuses the unsigned script, run `scripts\build.cmd` with the same arguments; don't change the system execution policy.
 - `scripts\desktop.ps1 -Action dev|build|check|test|sign` wraps the same tasks (`check`/`test` run `cargo check --locked` / `cargo test --locked`).
 - Builds never write to `releases\`; that is part of [Releasing](#releasing).
-- The app icon is drawn in `src-tauri/icons/source/drawings.mjs`: 16 and 20 px are drawn pixel by pixel, 24 to 64 px each have their own drawing on their own pixel grid, and the master covers 128 and 256 px. After changing it, run `node scripts/build-icons.mjs`. It writes the drawings as SVG files next to it and rebuilds `icon.ico` (16 to 256 px, with the 30 and 36 px taskbar sizes), `32x32.png`, `128x128.png` and the installer's `installer.ico` and `uninstaller.ico`.
+- The app icon is drawn in `src-tauri/icons/source/drawings.mjs`: 16 and 20 px are drawn pixel by pixel, 24 to 48 px each have their own drawing on whole pixels, 64 px is a hinted vector, and the master covers 128 and 256 px. After changing it, run `node scripts/build-icons.mjs`, which needs Playwright Chromium and Python with Pillow. It writes the drawings as SVG files next to it and rebuilds `icon.ico` (16 to 256 px, with the 30 and 36 px taskbar sizes), `32x32.png`, `128x128.png` and the installer's `installer.ico`, `uninstaller.ico` and page header `header.bmp`.
 
 ## Built-in Client ID and CurseForge key
 
@@ -85,7 +85,7 @@ npm run license:check
 
 ## Source archive
 
-`npm run source:package` writes `releases\<version>\VoxelightLauncher-<version>-source.zip` (`python scripts/package-source.py --output <file.zip>` for another path). It requires all version numbers and license declarations to agree, packs the files on disk (so run it from a clean checkout; untracked files in included folders are packed too), adds a `SOURCE_MANIFEST.json` with every file's SHA-256, and verifies the result. It includes the MiSans fonts with their license and leaves out dependencies, build outputs, user data, keys, certificates and the Steve and Alex textures.
+`npm run source:package` writes `releases\<version>\VoxelightLauncher-<version>-source.zip` (`python scripts/package-source.py --output <file.zip>` for another path). It requires the launcher's version numbers (the six manifests outside `setup/`) and license declarations to agree, packs the files on disk (so run it from a clean checkout; untracked files in included folders are packed too), adds a `SOURCE_MANIFEST.json` with every file's SHA-256, and verifies the result. It includes the MiSans fonts with their license and leaves out dependencies, build outputs, user data, keys, certificates and the Steve and Alex textures.
 
 To check a released source ZIP, extract it into an empty folder outside any Git checkout and run these in the `VoxelightLauncher-<version>` folder it creates:
 
@@ -133,5 +133,5 @@ Never point a test at your own launcher or game folders.
 
 - `VOXELIGHT_LAUNCHER_DATA_DIR` replaces `%LOCALAPPDATA%\dev.voxelight.launcher` and turns off the automatic fallback folder.
 - `VOXELIGHT_LAUNCHER_GAME_DIR` replaces the game directory and is saved into the settings of the data directory in use; set both together to keep your own settings unchanged.
-- `MINECRAFT_LAUNCHER_DATA_DIR` and `MINECRAFT_LAUNCHER_GAME_DIR` still work as older names. They migrate nothing and are not passed on when the launcher restarts after an update.
+- `MINECRAFT_LAUNCHER_DATA_DIR` and `MINECRAFT_LAUNCHER_GAME_DIR` still work as older names. They migrate nothing. A folder chosen with either name is kept when the launcher restarts after an update.
 - Update downloads are always staged in `%LOCALAPPDATA%\dev.voxelight.launcher\updates`.
