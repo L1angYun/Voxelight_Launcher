@@ -731,13 +731,25 @@ fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
 }
 
 fn validate_manifest(value: &Value) -> Result<(), String> {
+    validate_advertised_versions(value)?;
+    validate_manifest_entries(value)
+}
+
+fn validate_advertised_versions(value: &Value) -> Result<(), String> {
     let versions = value["versions"].as_array().ok_or("官方版本清单格式无效")?;
     for kind in ["release", "snapshot"] {
         let latest = value["latest"][kind].as_str().ok_or("官方版本清单缺少最新版本信息")?;
-        if !versions.iter().any(|version| version["id"] == latest) {
+        // A release can also be the latest snapshot until the next preview.
+        let expected = if value["latest"]["release"] == latest { "release" } else { kind };
+        if !versions.iter().any(|version| version["id"] == latest && version["type"] == expected) {
             return Err("官方版本清单缺少最新版本信息".into());
         }
     }
+    Ok(())
+}
+
+fn validate_manifest_entries(value: &Value) -> Result<(), String> {
+    let versions = value["versions"].as_array().ok_or("官方版本清单格式无效")?;
     for version in versions {
         let id = version["id"].as_str().ok_or("版本 entry 缺少 ID")?;
         validate_id(id)?;
@@ -6461,7 +6473,12 @@ mod tests {
         assert!(checked < loader.find("lightweight_loader(").unwrap());
     }
 
-    fn manifest_fixture(versions: Vec<Value>) -> Vec<u8> {
+    fn manifest_fixture(mut versions: Vec<Value>) -> Vec<u8> {
+        for version in &mut versions {
+            if version.get("type").is_none() {
+                version["type"] = json!("release");
+            }
+        }
         let latest = versions.first().and_then(|v| v["id"].as_str()).unwrap_or("source-test");
         serde_json::to_vec(&json!({
             "latest": {"release": latest, "snapshot": latest},
@@ -7779,12 +7796,18 @@ mod tests {
                 "_mirror": "bmclapi"
             });
             let mirror_bytes = serde_json::to_vec(&mirror_value).unwrap();
-            let mirror_manifest = manifest_fixture(vec![json!({
-                "id": "1.21.1",
-                "type": "snapshot",
-                "url": "https://piston-meta.mojang.com/v1/packages/mirror-1.21.1.json",
-                "sha1": format!("{:x}", Sha1::digest(&mirror_bytes)),
-            })]);
+            let mirror_manifest = manifest_fixture(vec![
+                json!({
+                    "id": "1.21", "type": "release",
+                    "url": "https://piston-meta.mojang.com/v1/packages/1.21.json",
+                    "sha1": "a".repeat(40),
+                }),
+                json!({
+                    "id": "1.21.1", "type": "snapshot",
+                    "url": "https://piston-meta.mojang.com/v1/packages/mirror-1.21.1.json",
+                    "sha1": format!("{:x}", Sha1::digest(&mirror_bytes)),
+                }),
+            ]);
             cache_manifest(&state, &mirror_manifest, true).await;
             let cache = verified_profile_path(&state.data_dir, "1.21.1").unwrap();
             fs::create_dir_all(cache.parent().unwrap()).unwrap();
@@ -9260,9 +9283,33 @@ mod tests {
         assert!(parse_manifest(&manifest_fixture(vec![])).is_err());
         let value = json!({
             "latest":{"release":"source-test","snapshot":"missing"},
-            "versions":[{"id":"source-test","url":"https://piston-meta.mojang.com/v.json","sha1":"a".repeat(40)}]
+            "versions":[{"id":"source-test","type":"release","url":"https://piston-meta.mojang.com/v.json","sha1":"a".repeat(40)}]
         });
         assert!(validate_manifest(&value).is_err());
+    }
+
+    #[test]
+    fn advertised_manifest_versions_require_selectable_types() {
+        let mut value = json!({
+            "latest":{"release":"stable","snapshot":"stable"},
+            "versions":[{"id":"stable","url":"https://piston-meta.mojang.com/stable.json","sha1":"a".repeat(40)}]
+        });
+        assert!(validate_manifest(&value).is_err(), "untyped release is not selectable");
+        for kind in ["snapshot", "old_beta", "unknown"] {
+            value["versions"][0]["type"] = json!(kind);
+            assert!(validate_manifest(&value).is_err(), "{kind}");
+        }
+        value["versions"][0]["type"] = json!("release");
+        assert!(validate_manifest(&value).is_ok(), "both IDs may refer to the latest release");
+        value["latest"]["snapshot"] = json!("preview");
+        value["versions"].as_array_mut().unwrap().push(json!({
+            "id":"preview", "url":"https://piston-meta.mojang.com/preview.json", "sha1":"b".repeat(40)
+        }));
+        assert!(validate_manifest(&value).is_err());
+        value["versions"][1]["type"] = json!("release");
+        assert!(validate_manifest(&value).is_err());
+        value["versions"][1]["type"] = json!("snapshot");
+        assert!(validate_manifest(&value).is_ok());
     }
 
     #[test]

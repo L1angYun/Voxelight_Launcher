@@ -31,7 +31,7 @@ enum Route {
 /// What a successful route answers: a valid version manifest.
 const MANIFEST_BODY: &str = r#"{
     "latest":{"release":"1.21","snapshot":"1.21"},
-    "versions":[{"id":"1.21","url":"https://piston-meta.mojang.com/1.21.json","sha1":"0123456789abcdef0123456789abcdef01234567"}]
+    "versions":[{"id":"1.21","type":"release","url":"https://piston-meta.mojang.com/1.21.json","sha1":"0123456789abcdef0123456789abcdef01234567"}]
 }"#;
 
 impl ProbeServer {
