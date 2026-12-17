@@ -576,17 +576,22 @@ fn c10_an_installed_version_modrinth_no_longer_has_allows_any_version_but_a_fail
         older,
         Scripted::status(410),
         scenario.replies().remove(0),
-        Scripted::status(503),
-        scenario.replies().remove(0),
         json_reply(foreign),
+        scenario.replies().remove(0),
+        Scripted::status(500),
+        scenario.replies().remove(0),
+        Scripted::status(503).with_headers(vec![("Retry-After", "60".into())]),
     ]);
     let _api = Api::at(&api);
     assert!(scenario.plan(&runtime, None).is_ok(), "an installed version that is gone: the plan is made");
     assert!(scenario.plan(&runtime, None).is_ok(), "and an older version is not refused (the check says so)");
+    assert_eq!(scenario.plan(&runtime, None).err().unwrap(), VERSION_MISMATCH, "an installed version of another project");
     let error = scenario.plan(&runtime, None).err().unwrap();
     assert_eq!(crate::errors::expected(error).code, "modpack.platformUnavailable", "any other failure stops the plan");
-    assert_eq!(scenario.plan(&runtime, None).err().unwrap(), VERSION_MISMATCH, "an installed version of another project");
-    assert_eq!(api.count(), 8);
+    for _ in 0..2 {
+        assert_eq!(scenario.plan(&runtime, None).err().unwrap(), crate::resources::MODRINTH_RATE_LIMITED);
+    }
+    assert_eq!(api.count(), 10, "a retry respects the pack metadata deadline");
 }
 
 #[test]

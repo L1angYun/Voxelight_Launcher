@@ -447,29 +447,35 @@ pub(crate) fn record_modrinth_limit(origin: &str, response: &reqwest::Response) 
     failure.status == 429 || failure.retry_after.is_some_and(|delay| !delay.is_zero())
 }
 
-async fn api_json<T: DeserializeOwned>(
-    client: &reqwest::Client,
-    endpoint: &str,
-    query: &[(String, String)],
-) -> Result<T, String> {
-    let base = modrinth_api();
+/// All Modrinth API requests, including pack metadata and identification POSTs,
+/// observe the same server deadline before processing their own response format.
+pub(crate) async fn send_modrinth(
+    request: reqwest::RequestBuilder,
+    unavailable: &str,
+) -> Result<reqwest::Response, String> {
     let origin = modrinth_origin()?;
     if crate::request_pacing::cooldown(&origin).is_some() {
         return Err(MODRINTH_RATE_LIMITED.into());
     }
-    let response = client
-        .get(format!("{base}/{endpoint}"))
-        .query(query)
-        .send()
-        .await
+    let response = request.send().await
         .map_err(|error| crate::network::proxy_auth_code(&error)
-            .unwrap_or_else(|| MODRINTH_UNREACHABLE.into()))?;
+            .unwrap_or_else(|| unavailable.into()))?;
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
         return Err(crate::network::Error::Authentication.code().into());
     }
     if record_modrinth_limit(&origin, &response) {
         return Err(MODRINTH_RATE_LIMITED.into());
     }
+    Ok(response)
+}
+
+async fn api_json<T: DeserializeOwned>(
+    client: &reqwest::Client,
+    endpoint: &str,
+    query: &[(String, String)],
+) -> Result<T, String> {
+    let request = client.get(format!("{}/{endpoint}", modrinth_api())).query(query);
+    let response = send_modrinth(request, MODRINTH_UNREACHABLE).await?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(MODRINTH_NOT_FOUND.into());
     }
@@ -5673,6 +5679,34 @@ mod tests {
         drop(state);
         cleanup_fixture(root);
         assert_eq!(errors, vec![Some("proxy.authentication".to_owned()); 2]);
+    }
+
+    #[test]
+    fn modrinth_identification_and_get_share_server_deadlines_in_both_directions() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("local.jar"), b"local").unwrap();
+        let cdn = RangeServer::new(Vec::new());
+        let runtime = c8_runtime();
+        for (get_first, status) in [(true, 429), (false, 503)] {
+            let api = RangeServer::new(vec![
+                Scripted::status(status).with_headers(vec![("Retry-After", "60".into())]),
+                json(serde_json::json!({})),
+            ]);
+            let _endpoints = Endpoints::set(&state, &api, &cdn);
+            let client = client(&state, false).unwrap();
+            let get = || runtime.block_on(api_json::<serde_json::Value>(&client, "search", &[])).err();
+            let identify = || runtime.block_on(resource_transactions::updates(
+                &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod,
+            )).unwrap().2;
+            let (first, second) = if get_first { (get(), identify()) } else { (identify(), get()) };
+            assert_eq!(api.count(), 1, "GET first = {get_first}");
+            assert_eq!(first.as_deref(), Some(MODRINTH_RATE_LIMITED));
+            assert_eq!(second.as_deref(), Some(MODRINTH_RATE_LIMITED));
+        }
+        drop(state);
+        cleanup_fixture(root);
     }
 
     #[test]

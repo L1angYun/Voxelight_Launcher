@@ -265,14 +265,14 @@ pub(crate) const PLATFORM_REFUSED: &str = "整合包平台请求失败（HTTP ";
 pub(crate) const PLATFORM_INTERRUPTED: &str = "整合包元数据传输失败";
 
 async fn json_response<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, String> {
-    let response = request.send().await.map_err(|_| PLATFORM_UNREACHABLE)?;
+    let response = crate::resources::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
     json_body(response).await
 }
 
 /// Like `json_response`, with something the platform no longer has (404 or
 /// 410) as `None`; every other failure is still an error.
 async fn json_response_or_missing<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<Option<T>, String> {
-    let response = request.send().await.map_err(|_| PLATFORM_UNREACHABLE)?;
+    let response = crate::resources::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
     if matches!(response.status().as_u16(), 404 | 410) {
         return Ok(None);
     }

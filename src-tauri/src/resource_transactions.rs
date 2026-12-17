@@ -175,16 +175,10 @@ async fn identify(
     output: &mut HashMap<String, Version>,
 ) -> Result<(), String> {
     for batch in hashes.chunks(100) {
-        let response = api
+        let request = api
             .post(format!("{}/version_files", modrinth_api()))
-            .json(&serde_json::json!({"hashes": batch, "algorithm":"sha512"}))
-            .send()
-            .await
-            .map_err(|error| crate::network::proxy_auth_code(&error)
-                .unwrap_or_else(|| "无法通过 Modrinth 校验本地资源身份".into()))?;
-        if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-            return Err(crate::network::Error::Authentication.code().into());
-        }
+            .json(&serde_json::json!({"hashes": batch, "algorithm":"sha512"}));
+        let response = send_modrinth(request, "无法通过 Modrinth 校验本地资源身份").await?;
         if !response.status().is_success() {
             return Err(format!(
                 "Modrinth 资源识别失败（HTTP {}）",
