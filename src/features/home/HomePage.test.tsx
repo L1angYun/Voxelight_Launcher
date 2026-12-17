@@ -743,6 +743,30 @@ describe("HomePage stage", () => {
     expect(mockLauncher.launch).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["重新启动", "启动游戏"])("retires the dock crash on %s and hands focus to Cancel", async label => {
+    vi.useFakeTimers();
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { instanceId: "fixture-world", hint: "graphicsLibraryRace" } };
+    mockLauncher.dismissNotice = vi.fn(() => { mockLauncher.notice = null; });
+    await render();
+    const start = [...dock().querySelectorAll("button")].find(button => button.textContent === label)!;
+    await act(async () => { start.focus(); start.click(); });
+    expect(mockLauncher.launch).toHaveBeenCalledOnce();
+    // The new launch can issue its own notice before it returns.
+    expect(mockLauncher.dismissNotice).toHaveBeenCalledBefore(vi.mocked(mockLauncher.launch));
+    mockLauncher.preparing = true;
+    await render();
+    expect.soft(dock().querySelector(".vx-home__dock-notice")).toBeNull();
+    expect(document.activeElement).toBe(dock().querySelector('[data-launch-action="preparing"]'));
+  });
+
+  it("leaves other crashes alone when launching the docked instance", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { instanceId: "fixture-other" } };
+    await render();
+    await act(async () => dock().querySelector<HTMLButtonElement>("[data-launch-primary]")!.click());
+    expect(mockLauncher.launch).toHaveBeenCalledOnce();
+    expect(mockLauncher.dismissNotice).not.toHaveBeenCalled();
+  });
+
   it("offers no new start from the notice while a game runs", async () => {
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: -1073741819, instanceId: "fixture-world", hint: "graphicsLibraryRace" } };
     mockLauncher.running = [{ gameId: "other", pid: 9, versionId: "1.21.1", instanceId: "fixture-other", gameDirectory: "C:\\SyntheticFixture\\other" }];
@@ -840,6 +864,20 @@ describe("HomePage stage", () => {
 
       await act(async () => card()!.querySelector<HTMLButtonElement>("button[aria-label='关闭这条说明']")!.click());
       expect(card()).toBeNull();
+    });
+
+    it.each(["running", "preparing"])("returns focus to the live %s action after closing the note", async phase => {
+      vi.useFakeTimers();
+      if (phase === "preparing") await renderWithNote();
+      mockLauncher.running = [patchedGame];
+      mockLauncher.selectedRunningGame = patchedGame;
+      mockLauncher.preparing = phase === "preparing";
+      await renderWithNote();
+      if (mockLauncher.preparing) expect(dock().querySelector("[inert] [data-launch-primary]")).not.toBeNull();
+      const close = card()!.querySelector<HTMLButtonElement>("button[aria-label='关闭这条说明']")!;
+      await act(async () => { close.focus(); close.click(); });
+      expect(card()).toBeNull();
+      expect(document.activeElement).toBe(dock().querySelector(`[data-launch-action="${phase}"]`));
     });
 
     it("leaves another instance's patched start to its toast", async () => {

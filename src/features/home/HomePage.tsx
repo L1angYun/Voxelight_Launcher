@@ -428,6 +428,7 @@ export function HomePage({
   }
 
   async function beginLaunch() {
+    if (crashNotice) closeCrash();
     interruptWorldGlyph();
     setLaunchRequested(true);
     try {
@@ -667,15 +668,20 @@ export function HomePage({
     </div>
   );
 
+  function focusLaunchAction() {
+    // The console keeps the outgoing action inert during the phase transition.
+    homeRef.current?.querySelector<HTMLElement>("[data-launch-content]:not([inert]) [data-launch-action]")
+      ?.focus({ preventScroll: true });
+  }
+
   function closeCrash() {
     dismissNotice();
-    // The control leaves with the card; the launch control takes the focus it held.
-    homeRef.current?.querySelector<HTMLElement>("[data-launch-primary]")?.focus({ preventScroll: true });
+    focusLaunchAction();
   }
 
   function closeLwjglNote() {
     patchedLwjgl.closeFirstUse();
-    homeRef.current?.querySelector<HTMLElement>("[data-launch-primary]")?.focus({ preventScroll: true });
+    focusLaunchAction();
   }
 
   // The collapse plays the card's way in and out, so the dock never jumps; a
