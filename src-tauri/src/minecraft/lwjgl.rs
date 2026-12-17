@@ -392,6 +392,14 @@ impl Applied {
         }
     }
 
+    pub(super) fn still_valid(&self, state: &LauncherState) -> bool {
+        state.snapshot().is_ok_and(|latest| {
+            latest.config.use_patched_lwjgl && latest.patched_lwjgl_generation == self.generation
+                && latest.instances.iter().any(|row| row.id == self.instance_id
+                    && row.failed_patched_lwjgl_sha256.as_deref() != Some(&self.info.sha256))
+        }) && crate::instances::sha256(Path::new(&self.path)).as_deref() == Ok(self.info.sha256.as_str())
+    }
+
     pub(super) fn observe(&self, line: &str) {
         // Only the child's pipes count. Never match our own header or logs.
         if !line

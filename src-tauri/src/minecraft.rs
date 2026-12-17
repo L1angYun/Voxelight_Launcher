@@ -5293,38 +5293,40 @@ async fn launch_prepared(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let (mut child, choice) = state.control.start_game(&task_id, || {
-        let mut start = || {
-            // Account validation can wait past the initial start check.
-            state.control.check_spawn(&task_id)?;
-            // A destroyed webview can no longer cancel its pending preparation.
+    let (mut child, choice) = state.control.start_game_checked(&task_id, |claim| {
+        let mut choice = lwjgl::Launch {
+            enabled: config.use_patched_lwjgl,
+            windows_x64: lwjgl::windows_x64(),
+            java: &java,
+            instance,
+            global_jvm: &snapshot.config.jvm_arguments,
+            environment_override: lwjgl::environment_override(|name| std::env::var_os(name)),
+            metadata: &metadata,
+            libraries: &libraries,
+            classpath: &classpath,
+            natives: &natives,
+        }.prepare(
+            &arguments[..jvm_argument_count],
+            crate::patched_lwjgl::BUILDS,
+            &state,
+            &command,
+            &arguments[jvm_argument_count..],
+        );
+        let start = || {
+            if let Ok(patch) = &choice {
+                if !patch.still_valid(&state) {
+                    choice = Err("patch changed during launch preparation".into());
+                }
+            }
             if graphics_retry && app.get_webview_window("main").is_none() {
                 return Err(crate::downloads::CANCELLED.into());
             }
-            let choice = lwjgl::Launch {
-                enabled: config.use_patched_lwjgl,
-                windows_x64: lwjgl::windows_x64(),
-                java: &java,
-                instance,
-                global_jvm: &snapshot.config.jvm_arguments,
-                environment_override: lwjgl::environment_override(|name| std::env::var_os(name)),
-                metadata: &metadata,
-                libraries: &libraries,
-                classpath: &classpath,
-                natives: &natives,
-            }.prepare(
-                &arguments[..jvm_argument_count],
-                crate::patched_lwjgl::BUILDS,
-                &state,
-                &command,
-                &arguments[jvm_argument_count..],
-            );
+            claim()?;
             lwjgl::append_game(
                 &mut command,
                 &arguments[jvm_argument_count..],
                 choice.as_ref().ok().map(|patch| patch.path.as_str()),
             );
-            state.control.check_spawn(&task_id)?;
             let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
             Ok((child, choice))
         };
