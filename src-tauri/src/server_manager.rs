@@ -1420,7 +1420,7 @@ pub async fn update_managed_server(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     settings: ServerSettings,
-) -> Result<ManagedServerInfo, String> {
+) -> AppResult<ManagedServerInfo> {
     let _guard = registry
         .operation
         .try_lock()
@@ -1431,7 +1431,7 @@ pub async fn update_managed_server(
     let mut definition = load_definition(&dir)?;
     definition.settings = settings;
     save_settings(&dir, &definition)?;
-    server_info(&state, &registry, definition)
+    server_info(&state, &registry, definition).map_err(expected)
 }
 #[tauri::command]
 pub async fn set_managed_server_eula(
@@ -1797,7 +1797,7 @@ pub async fn send_managed_server_command(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     command: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     let dir = server_directory(&state, &server_id)?;
     let command = validate_console_command(&command)?;
     registry.write_command(&server_id, &command, None).await?;
@@ -2812,6 +2812,22 @@ mod tests {
             assert_eq!(registry.logs.lock().unwrap()[id].back().unwrap().message, "b".repeat(100));
             cleanup(&dir);
         });
+    }
+
+    #[test]
+    fn server_command_errors_serialize_specific_codes() {
+        // Infer the actual error type of each Tauri command without a running window.
+        fn wire<A, T, E, F>(_: impl FnOnce(A) -> F, detail: &str) -> Value
+        where
+            F: std::future::Future<Output = Result<T, E>>,
+            E: From<String> + Serialize,
+        {
+            serde_json::to_value(E::from(detail.to_owned())).unwrap()
+        }
+        let settings = wire(|(s, r, id, v)| update_managed_server(s, r, id, v), SETTINGS_NOT_RESTORED);
+        let command = wire(|(a, s, r, id, c)| send_managed_server_command(a, s, r, id, c), CONSOLE_TIMEOUT);
+        assert_eq!(settings["code"], "server.settingsNotRestored");
+        assert_eq!(command["code"], "server.consoleTimeout");
     }
 
     #[test]
