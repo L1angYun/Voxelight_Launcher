@@ -150,7 +150,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     const target = instance?.name ?? (typeof name === "string" ? name : "Minecraft");
     openLumen({
       reason: t("shell:assistant.wake.crashReason", { target, code }),
-      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(instance?.id), code }), hint, patchedLwjgl, t),
+      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(typeof instanceId === "string" ? instanceId : null), code }), hint, patchedLwjgl, t),
       autoSend: true,
     });
   }, [notice, configured, proactive, data.instances, openLumen, t]);
