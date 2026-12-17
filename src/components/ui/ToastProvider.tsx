@@ -46,6 +46,12 @@ function Notification({ toast, present, dismissLabel, dismiss, onHold }: {
   const glass = useGlassProviderAvailable();
   const kind = toast.kind ?? "info";
   const KindIcon = TOAST_ICONS[kind];
+  // A revision to other text or another kind fades the new text and icon in. A
+  // renewal of the same message keeps them, and a first message enters with the toast.
+  const shownContent = `${kind}:${toast.message}`;
+  const [shown, setShown] = useState({ content: shownContent, revised: false });
+  if (shown.content !== shownContent) setShown({ content: shownContent, revised: true });
+  const revised = shown.content !== shownContent || shown.revised || undefined;
   const className = `vx-toast vx-toast--${kind} vx-overlay-motion`;
   const attributes = {
     role: present ? kind === "error" ? "alert" : "status" : undefined,
@@ -61,8 +67,9 @@ function Notification({ toast, present, dismissLabel, dismiss, onHold }: {
   const content = <>
     <span className="vx-toast__stripe" aria-hidden="true" />
     <SizeGlide axis="both" className="vx-toast__size" contentClassName="vx-toast__row">
-      <span className="vx-toast__icon" aria-hidden="true"><KindIcon size={ICON.md} /></span>
-      <span className="vx-toast__body">{toast.message}</span>
+      <span key={`icon:${shownContent}`} className="vx-toast__icon" aria-hidden="true" data-revised={revised}>
+        <KindIcon size={ICON.md} /></span>
+      <span key={`body:${shownContent}`} className="vx-toast__body" data-revised={revised}>{toast.message}</span>
       {toast.action ? <Button size="sm" variant="ghost" disabled={!present}
         onClick={() => { dismiss(toast.id, toast.revision); toast.action?.onClick(); }}>{toast.action.label}</Button> : null}
       <IconButton label={dismissLabel} icon={<X size={ICON.md} />} disabled={!present}

@@ -60,6 +60,36 @@ it("tells the owner when another notification takes its place, without calling i
   expect(launcherReplaced).toHaveBeenCalledTimes(1);
   expect(launcherDismissed).not.toHaveBeenCalled();
 });
+it("fades in a revised message and its icon, but not a first message or a renewal of the same text", async () => {
+  await click("#launcher");
+  const firstBody = document.querySelector(".vx-toast__body")!;
+  expect(firstBody.hasAttribute("data-revised")).toBe(false);
+  await click("#launcher-replace");
+  const body = document.querySelector(".vx-toast__body")!;
+  expect(body).not.toBe(firstBody);
+  expect(body.textContent).toBe("Launch failed");
+  expect(body.hasAttribute("data-revised")).toBe(true);
+  expect(document.querySelector(".vx-toast__icon")!.hasAttribute("data-revised")).toBe(true);
+  // The same message again only renews the timer: nothing fades.
+  await click("#launcher-replace");
+  expect(document.querySelector(".vx-toast__body")).toBe(body);
+  const rules: Record<string, Record<string, string>> = {};
+  const keyframes: string[] = [];
+  parse(readFileSync("src/design/overlays.css", "utf8")).walk((item) => {
+    if (item.type === "atrule" && item.name === "keyframes") keyframes.push(item.params);
+    if (item.type !== "rule") return;
+    for (const selector of item.selectors) {
+      const declarations = rules[selector.trim()] ??= {};
+      item.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value; });
+    }
+  });
+  // A duration token, so the still tier and reduced motion take the new text at once.
+  const fade = rules[".vx-toast [data-revised]"]?.animation ?? "";
+  expect(fade).toMatch(/^vx-toast-revised-in var\(--duration-[\w-]+\) var\(--ease-[\w-]+\) both$/);
+  expect(keyframes).toContain("vx-toast-revised-in");
+  // The semantic stripe changes colour with the kind instead of switching.
+  expect(rules[".vx-toast__stripe"]?.transition).toMatch(/^background-color var\(--duration-[\w-]+\)/);
+});
 it("replaces a notification and lets the visible close action dismiss it", async () => {
   await click("#notify"); await click("#replace");
   expect(document.querySelectorAll(".vx-toast")).toHaveLength(1);
