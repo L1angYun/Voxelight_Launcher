@@ -515,6 +515,37 @@ fn v2_importing_a_folder_keeps_its_files_and_settings_but_turns_the_eula_off() {
 }
 
 #[test]
+fn imported_eula_recovery_is_preserved_without_blocking_new_consent() {
+    let root = scratch();
+    let state = state(&root);
+    let folder = root.join("survival");
+    fs::create_dir(&folder).unwrap();
+    jar(&folder.join("paper.jar"), Some(PAPERCLIP), &[]);
+    let original = b"# original\r\neula=false\r\n";
+    let backup = ".launcher-eula-true.original";
+    fs::write(folder.join(backup), original).unwrap();
+    let staged = ".launcher-eula-false.absent.staged";
+    let pending = ".launcher-eula-false.absent.pending";
+    fs::write(folder.join(staged), b"").unwrap();
+    fs::write(folder.join(pending), b"copied definition").unwrap();
+    fs::write(folder.join("eula.txt"), eula_text(true)).unwrap();
+    let mut definition = import_into(&state, &request(ImportKind::Folder, &folder, "paper.jar"), &folder).unwrap();
+    let dir = server_directory(&state, &definition.id).unwrap();
+    assert!(!eula_file_accepted(&dir));
+    definition.eula_accepted = true;
+    save_eula(&dir, &definition).unwrap();
+    require_eula(&load_definition(&dir).unwrap(), &dir).unwrap();
+    for file in [backup, staged, pending] {
+        assert!(!dir.join(file).exists());
+        let copy = fs::read_dir(&dir).unwrap().flatten()
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(&format!("{file}.saved-"))).unwrap();
+        assert_eq!(fs::read(copy.path()).unwrap(), fs::read(folder.join(file)).unwrap());
+    }
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn imported_properties_decode_escapes_before_validating_managed_fields() {
     let settings = imported_settings(r"server-ip=\:\:1
 server-port=2557\u0030
