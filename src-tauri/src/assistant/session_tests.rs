@@ -113,6 +113,34 @@ fn invalid_arguments_then_provider_failure_retry_only_the_answer() {
 }
 
 #[test]
+fn wake_retries_fresh_after_invalid_arguments_and_a_pre_tool_failure() {
+    let mock = MockProvider::openai(vec![
+        openai_calls(&[("bad", "list_instances", json!({"limit":1}))]),
+        json!({"_mock_status":503,"error":{"message":"unavailable"}}),
+        openai_text("diagnosis"),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let wake = || {
+        let session_id = store.open_with("main", snapshot.clone(), true, false).unwrap();
+        let input = Input::Wake(Start {
+            session_id,
+            prompt: "diagnose".into(),
+            after_wake: None,
+            use_auto: false,
+        });
+        block_on(store.run("main", &ctx, input))
+    };
+    let error = wake().err().expect("return a pre-tool error so the dialog can retry the wake");
+    assert_eq!(crate::errors::expected(error).code, "assistant.providerError");
+    assert_eq!(wake().unwrap().reply, "diagnosis");
+    let sent = mock.requests();
+    assert_eq!(sent[2]["messages"].as_array().unwrap().len(), 2);
+    assert!(!sent[2]["tools"].to_string().contains("update_instance_notes"));
+}
+
+#[test]
 fn answer_recovery_never_reexecutes_actions_and_a_switch_is_empty() {
     let action = openai_calls(&[(
         "write",
