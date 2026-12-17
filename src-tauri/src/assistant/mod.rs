@@ -215,6 +215,7 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
     let profile = list.config.default_profile()?;
     let status = list.statuses.into_iter().find(|s| s.id == profile.id).ok_or("assistant.invalidProfile")?;
     let local = status.key_state == "local";
+    let permission = tools::PermissionTier::parse(&config.assistant_permission);
     let legacy_key_origin = list.legacy.as_ref().and_then(|key| key.key_origin.clone());
     let legacy = list.legacy.filter(|_| !local && status.key_state == "missing");
     let recovery = legacy.as_ref().map(|key| key.key_state.as_str());
@@ -245,12 +246,10 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
         model: profile.model.clone(),
         ready: status.ready,
         loopback_endpoint: local,
-        permission: tools::PermissionTier::parse(&config.assistant_permission)
-            .as_str()
-            .to_owned(),
+        permission: permission.as_str().to_owned(),
         proactive: config.assistant_proactive,
         mcp: mcp.status(config.assistant_mcp_port),
-        tools: tools::summaries(),
+        tools: if controls::supports_tools(profile) { tools::summaries(permission) } else { Vec::new() },
     })
 }
 
@@ -978,6 +977,22 @@ mod tests {
         assert_eq!(decoded.assistant_permission, "readOnly");
         assert_eq!(decoded.assistant_mcp_port, 25590);
         assert!(decoded.assistant_proactive);
+    }
+
+    #[test]
+    fn status_offers_only_the_tools_available_to_the_chat_model_and_permission() {
+        for (model, text_only) in [("gpt-6-astra", true), ("fixture", false)] {
+            let (_root, ctx) = fixture_context();
+            ctx.state.update(|data| {
+                data.config.assistant_base_url = "https://api.openai.com/v1".into();
+                data.config.assistant_model = model.into();
+                Ok(())
+            }).unwrap();
+            let status = build_status(&ctx.state, &McpService::default()).unwrap();
+            assert_eq!(status.tools.is_empty(), text_only);
+            assert!(status.tools.iter().all(|tool| tool.tier == "readOnly"));
+            assert!(!tools::catalog_for_mcp(tools::PermissionTier::ReadOnly).is_empty());
+        }
     }
 
     #[test]

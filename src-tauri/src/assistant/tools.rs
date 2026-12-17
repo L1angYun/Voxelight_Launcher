@@ -683,8 +683,8 @@ pub fn find_tool(name: &str) -> Option<ToolSpec> {
     catalog().into_iter().find(|spec| spec.name == name)
 }
 
-pub fn summaries() -> Vec<ToolSummary> {
-    catalog()
+pub fn summaries(permission: PermissionTier) -> Vec<ToolSummary> {
+    catalog_for_assistant(permission)
         .into_iter()
         .map(|spec| ToolSummary {
             name: spec.name.to_owned(),
