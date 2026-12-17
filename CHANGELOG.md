@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
+The first stable release. Since rc.4, a patched lwjgl.dll ends the start crash of Minecraft 1.14 to 1.21.x on some PCs, Lumen picks from a list of AI services and keeps several profiles, and the launcher has a new icon and a new welcome setup. A full review of the code and the interface before the release led to the fixes below.
+
 ### Added
 - **A patched lwjgl.dll keeps Minecraft 1.14 to 1.21.x from crashing at start on some PCs.** For the affected LWJGL versions only, the launcher uses its own build of that one file with a minimal fix; the game and its own files stay unchanged. The build is unofficial and not made by LWJGL or Mojang. **Settings → Java** explains it and turns it off, the first start that uses it says so, and the game log and the crash diagnosis name the file and its SHA-256. If an instance fails to load it, that instance goes back to the original file.
 - **Lumen opens from the top bar.** Once Lumen is set up, a button with its star sits beside the search on every page and grows in when it first appears. Ctrl+Shift+K opens Lumen as before.
