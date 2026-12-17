@@ -329,7 +329,7 @@ function followedStatus(phase: UpdateState["download"]): UpdateStatus {
  * dismisses it for the session. It also asks about unsaved pages before an
  * install closes the launcher: it sits inside the shell, next to the pages.
  */
-export function UpdateNoticeBridge() {
+export function UpdateNoticeBridge({ launcherNoticeHidden = false }: { launcherNoticeHidden?: boolean }) {
   const { t } = useTranslation();
   const { notice: launcherNotice, preparing, running } = useLauncher();
   const { stage: introStage } = useIntroStage();
@@ -342,7 +342,7 @@ export function UpdateNoticeBridge() {
   const { notify, dismiss } = useToast();
   const [dialog, setDialog] = useState<{ view: UpdateView; open: boolean } | null>(null);
   // HSR shows it only while no session runs (StartupUpdateNotice Visible()).
-  const waiting = introStage !== "off" || Boolean(launcherNotice) || preparing || running.length > 0;
+  const waiting = introStage !== "off" || (Boolean(launcherNotice) && !launcherNoticeHidden) || preparing || running.length > 0;
   useEffect(() => {
     if (!notice) {
       dismiss("launcher-update");
