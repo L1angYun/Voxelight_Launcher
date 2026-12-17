@@ -538,7 +538,7 @@ export function AssistantDialog({
   }, [refreshChanges, startSession, status?.profileId]);
 
   const runTurn = useCallback(async (action: TurnAction) => {
-    if (inFlightRef.current || !status?.ready) return;
+    if (switching || inFlightRef.current || !status?.ready) return;
     const generation = generationRef.current;
     inFlightRef.current = true;
     lastRequestRef.current = null;
@@ -647,11 +647,11 @@ export function AssistantDialog({
         }
       }
     }
-  }, [applyResponse, status, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren]);
+  }, [applyResponse, status, switching, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren]);
 
   const sendPrompt = useCallback(async (rawPrompt: string, options: { wake?: boolean } = {}) => {
     const content = rawPrompt.trim();
-    if (!content || inFlightRef.current) return;
+    if (!content || switching || inFlightRef.current) return;
     if (lastRequestRef.current?.kind === "retry") startSession(false, "fresh");
     const currentEntries = entriesRef.current;
     const nextUser: TranscriptEntry = {
@@ -670,10 +670,10 @@ export function AssistantDialog({
     atLatestRef.current = true;
     setAtLatest(true);
     await runTurn({ kind: options.wake ? "wake" : "prompt", prompt: content });
-  }, [runTurn, startSession]);
+  }, [runTurn, startSession, switching]);
 
   useEffect(() => {
-    if (!open || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
+    if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
     if (!status?.ready) return;
     handledWakeId.current = wakeRequest.id;
     setWakeReason(wakeRequest.reason ?? null);
@@ -687,7 +687,7 @@ export function AssistantDialog({
         setInput((draft) => (draft.trim() ? `${draft}\n\n${prompt}` : prompt));
       }
     }
-  }, [open, wakeRequest, status?.ready, busy, pendingApprovals.length, onConsumeWake, sendPrompt]);
+  }, [open, switching, wakeRequest, status?.ready, busy, pendingApprovals.length, onConsumeWake, sendPrompt]);
 
   async function resolveApprovals(approvedIds: readonly string[]) {
     const sessionId = sessionIdRef.current;
@@ -706,7 +706,7 @@ export function AssistantDialog({
   }
 
   async function retryLastRequest() {
-    if (inFlightRef.current) return;
+    if (switching || inFlightRef.current) return;
     const request = lastRequestRef.current;
     if (request) {
       await runTurn(request);
@@ -780,11 +780,16 @@ export function AssistantDialog({
     setSwitching(true);
     try {
       await setDefaultProfile(next);
-      // The launcher reads the new default (and the service fields older
-      // versions use) again; the status change then starts a new conversation.
-      await onMutated();
-      if (managed) await refreshStatus();
-      else await loadLocalStatus();
+      if (mountedRef.current) startSession(false, "service", id);
+      try {
+        await onMutated();
+      } finally {
+        if (managed) await refreshStatus();
+        else {
+          await loadLocalStatus();
+          if (mountedRef.current && statusFailedRef.current) setLocalStatus(null);
+        }
+      }
     } catch (cause) {
       if (mountedRef.current) setError(normalizeError(cause));
     } finally {
@@ -1031,7 +1036,7 @@ export function AssistantDialog({
                 tone="danger"
                 className="vx-assistant-error"
                 actions={(lastRequestRef.current || refreshNeededRef.current || statusFailedRef.current) && (
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void retryLastRequest()}>
+                  <Button size="sm" variant="secondary" disabled={busy || switching} onClick={() => void retryLastRequest()}>
                     {lastRequestRef.current?.kind === "prompt" && lastRequestRef.current.useAuto
                       ? t("shell:assistant.useAutoHere") : t("common:actions.retry")}
                   </Button>
@@ -1231,7 +1236,7 @@ export function AssistantDialog({
               variant={sendVariant}
               icon={<Send size={ICON.sm} />}
               loading={busy}
-              disabled={!input.trim() || locked || !status?.ready}
+              disabled={!input.trim() || switching || locked || !status?.ready}
             >
               {t("shell:assistant.send")}
             </Button>

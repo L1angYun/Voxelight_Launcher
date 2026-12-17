@@ -1010,6 +1010,27 @@ describe("AssistantDialog", () => {
         });
       });
 
+      it("blocks sends during a switch and refreshes the committed profile even when reload fails", async () => {
+        let fail!: () => void;
+        const onMutated = () => new Promise<void>((_, reject) => { fail = () => reject(new Error("reload")); });
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        await renderDialog({ onMutated, profiles });
+        await askStarter();
+        await act(async () => picker()!.click());
+        await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="q"]')!.click());
+        await askTyped("Wait");
+        const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+        await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+        expect.soft(requests()).toHaveLength(1);
+        expect.soft(field.value).toBe("Wait");
+        expect.soft(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session-p" });
+        await act(async () => fail());
+        expect(picker()?.textContent).toContain("Qwen coder");
+        await act(async () => sendButton().click());
+        expect(requests().at(-1)).toEqual({ sessionId: "session-q", prompt: "Wait" });
+      });
+
       it("switches the profile from the header and starts a new conversation that names it", async () => {
         const onMutated = vi.fn(async () => {});
         // jsdom lays nothing out; the menu opens only for a trigger on screen.
