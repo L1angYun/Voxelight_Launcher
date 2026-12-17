@@ -141,7 +141,7 @@ describe("instance logs workspace", () => {
     expect(css).toMatch(/\.vx-game-log__viewport > \.vx-log-minimap \{[^}]*inline-size: var\(--space-3\);/);
   });
 
-  it("opens the diagnosis only after a real error and keeps the advice in a dialog", async () => {
+  it("opens the diagnosis and keeps the advice in a dialog", async () => {
     await render();
     await act(async () => {
       buttons().find((button) => button.textContent === "Analyze last error")!.click();
@@ -158,6 +158,14 @@ describe("instance logs workspace", () => {
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
   });
   const openDialog = () => document.querySelector<HTMLDialogElement>("dialog[open]");
+
+  it("opens a crash report when latest.log has no error record", async () => {
+    commandMock.mockResolvedValueOnce({ lines: [], truncated: false });
+    await render();
+    await analyze();
+    expect(openDialog()?.textContent).toContain("Missing dependency");
+    expect(openDialog()?.textContent).toContain("Export diagnostics");
+  });
 
   it("never shows an earlier diagnosis as the answer to one that failed", async () => {
     await render();

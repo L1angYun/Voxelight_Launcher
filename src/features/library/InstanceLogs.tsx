@@ -219,7 +219,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
         secondary={<>
           <Button variant="secondary" size="sm" icon={<Copy size={ICON.sm} />} disabled={!gameLog?.lines.length} onClick={() => void copyLog()}>{t("library:workspace.copyLog")}</Button>
           <Button variant="ghost" size="sm" onClick={openLogs}>{t("library:openLogs")}</Button>
-          <Button variant="ghost" size="sm" disabled={!hasError || analyzing} loading={analyzing} onClick={() => void analyze()}>{t("library:workspace.analyzeLastError")}</Button>
+          <Button variant="ghost" size="sm" disabled={analyzing} loading={analyzing} onClick={() => void analyze()}>{t("library:workspace.analyzeLastError")}</Button>
           <LumenHelpButton
             when={Boolean(diagnosis && diagnosis.kind !== "empty") || hasError}
             label={t("shell:assistant.wake.askLogs")}
