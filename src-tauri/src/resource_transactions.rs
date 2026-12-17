@@ -764,10 +764,10 @@ fn history_root(directory: &Path) -> Result<PathBuf, String> {
     safe_join(parent, &format!(".launcher-resource-history/{name}"))
 }
 /// Earlier versions could leave a transaction folder behind when an install
-/// failed before its journal was written. Nothing can recover such a folder.
-/// Remove only exact UUID names without a journal that are older than
-/// `min_age`, never through a link; another launcher sharing this game root
-/// may be staging a younger one right now.
+/// failed before its journal was written. A missing journal alone does not
+/// distinguish those copies from a parked original. Inspect only ordinary
+/// UUID directories older than `min_age`, since another launcher sharing
+/// this game root may be staging a younger one right now.
 fn sweep_unjournaled(root: &Path, min_age: std::time::Duration) {
     let Ok(entries) = fs::read_dir(root) else { return };
     for entry in entries.flatten() {
@@ -783,9 +783,32 @@ fn sweep_unjournaled(root: &Path, min_age: std::time::Duration) {
             .ok()
             .and_then(|time| time.elapsed().ok())
             .is_some_and(|age| age >= min_age);
-        if stat.is_dir() && !linked(&stat) && old && !path.join("journal.json").exists() {
-            let _ = fs::remove_dir_all(&path);
+        if !stat.is_dir() || linked(&stat) || !old {
+            continue;
         }
+        match fs::symlink_metadata(path.join("journal.json")) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("[voxelight/resources] kept {}: {error}", path.display());
+                continue;
+            }
+        }
+        let staging_only = fs::read_dir(&path).is_ok_and(|mut children| children.all(|child| {
+            child.is_ok_and(|child| {
+                matches!(child.file_name().to_str(), Some("next" | "staged-replaced"))
+                    && fs::symlink_metadata(child.path()).is_ok_and(|m| m.is_dir() && !linked(&m))
+            })
+        }));
+        if !staging_only {
+            eprintln!("[voxelight/resources] kept unrecognized transaction {}", path.display());
+            continue;
+        }
+        // Never recursively remove the transaction root. A late park must survive.
+        for name in ["next", "staged-replaced"] {
+            let _ = fs::remove_dir_all(path.join(name));
+        }
+        let _ = fs::remove_dir(&path);
     }
 }
 
@@ -2059,6 +2082,14 @@ mod tests {
         let orphan = history.join(uuid::Uuid::new_v4().to_string());
         fs::create_dir_all(orphan.join("next")).unwrap();
         fs::write(orphan.join("next/copy.jar"), b"leaked copy").unwrap();
+        let retained = ["before", "rolled-forward", "interrupted", "unknown"].map(|name| {
+            let dir = history.join(uuid::Uuid::new_v4().to_string());
+            fs::create_dir_all(dir.join("next")).unwrap();
+            fs::create_dir(dir.join(name)).unwrap();
+            let file = dir.join(name).join("original.jar");
+            fs::write(&file, b"original").unwrap();
+            file
+        });
         let other = history.join("not-a-transaction");
         fs::create_dir_all(&other).unwrap();
         let simple = history.join(uuid::Uuid::new_v4().simple().to_string());
@@ -2067,6 +2098,9 @@ mod tests {
         sweep_unjournaled(&history, std::time::Duration::from_secs(24 * 60 * 60));
         assert!(orphan.is_dir(), "a young folder may belong to another launcher");
         sweep_unjournaled(&history, std::time::Duration::ZERO);
+        for file in retained {
+            assert_eq!(fs::read(file).unwrap(), b"original");
+        }
         let kept = [transaction.is_dir(), other.is_dir(), simple.is_dir(), orphan.exists()];
         cleanup(&root);
         assert_eq!(kept, [true, true, true, false]);
