@@ -104,6 +104,36 @@ it.each([
   expect(document.querySelector('.vx-toast:not([aria-hidden="true"])')).toBeNull();
   expect(launcherDismissed).toHaveBeenCalledTimes(1);
 });
+it("glides the whole row from its previous width when a launcher message shrinks", async () => {
+  appearance.effects = "full"; appearance.reducedMotion = false;
+  const observers: (() => void)[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { observers.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = vi.fn(() => ({ cancel() {} }) as Animation);
+  try {
+    await click("#launcher");
+    const box = document.querySelector<HTMLElement>(".vx-toast .vx-size-glide")!;
+    const content = box.querySelector<HTMLElement>(".vx-size-glide__content")!;
+    let width = 430;
+    Object.defineProperties(content, { offsetWidth: { get: () => width }, offsetHeight: { value: 40 } });
+    observers.forEach(report => report());
+    width = 180;
+    await click("#launcher-replace");
+    expect(box.style.width).toBe("430px");
+    expect(content.querySelector(".vx-toast__body")?.textContent).toBe("Launch failed");
+    expect(content.querySelector("button")).not.toBeNull();
+  } finally {
+    if (animate) Element.prototype.animate = animate;
+    else Reflect.deleteProperty(Element.prototype, "animate");
+    vi.unstubAllGlobals();
+  }
+});
+
 it("retires the outgoing announcement and close action when another logical notification replaces it", async () => {
   await click("#launcher");
   const previous = document.querySelector<HTMLElement>(".vx-toast")!;

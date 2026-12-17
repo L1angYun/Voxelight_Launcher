@@ -60,13 +60,14 @@ function Notification({ toast, present, dismissLabel, dismiss, onHold }: {
   };
   const content = <>
     <span className="vx-toast__stripe" aria-hidden="true" />
-    <span className="vx-toast__icon" aria-hidden="true"><KindIcon size={ICON.md} /></span>
-    {/* A revised message of another length: the toast grows or shrinks to it. */}
-    <SizeGlide className="vx-toast__body">{toast.message}</SizeGlide>
-    {toast.action ? <Button size="sm" variant="ghost" disabled={!present}
-      onClick={() => { dismiss(toast.id, toast.revision); toast.action?.onClick(); }}>{toast.action.label}</Button> : null}
-    <IconButton label={dismissLabel} icon={<X size={ICON.md} />} disabled={!present}
-      onClick={() => dismiss(toast.id, toast.revision)} />
+    <SizeGlide axis="both" className="vx-toast__size" contentClassName="vx-toast__row">
+      <span className="vx-toast__icon" aria-hidden="true"><KindIcon size={ICON.md} /></span>
+      <span className="vx-toast__body">{toast.message}</span>
+      {toast.action ? <Button size="sm" variant="ghost" disabled={!present}
+        onClick={() => { dismiss(toast.id, toast.revision); toast.action?.onClick(); }}>{toast.action.label}</Button> : null}
+      <IconButton label={dismissLabel} icon={<X size={ICON.md} />} disabled={!present}
+        onClick={() => dismiss(toast.id, toast.revision)} />
+    </SizeGlide>
   </>;
   return glass
     ? <GlassSurface variant="toast" overlayRim className={className} {...attributes}>{content}</GlassSurface>
