@@ -217,7 +217,7 @@ pub struct AuthService {
     secrets: Arc<dyn SecretBackend>,
     devices: Mutex<HashMap<String, DeviceSession>>,
     authlib_sessions: Mutex<HashMap<String, AuthlibSession>>,
-    refresh_lock: tokio::sync::Mutex<()>,
+    refresh_lock: Arc<tokio::sync::Mutex<()>>,
     secret_mutation_lock: Mutex<CredentialState>,
 }
 
@@ -312,7 +312,7 @@ impl AuthService {
             secrets,
             devices: Mutex::new(HashMap::new()),
             authlib_sessions: Mutex::new(HashMap::new()),
-            refresh_lock: tokio::sync::Mutex::new(()),
+            refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
             secret_mutation_lock: Mutex::new(CredentialState::default()),
         }
     }
@@ -967,7 +967,7 @@ impl AuthService {
         account_id: &str,
         commit: impl LoginCommit,
     ) -> Result<GameCredentials, String> {
-        self.game_credentials_until_cancelled(account_id, commit, Default::default()).await
+        self.game_credentials_until_cancelled(account_id, commit, Default::default()).await.map(|(game, _)| game)
     }
 
     /// Only the lock wait and read-only calls may be interrupted. Once a
@@ -977,8 +977,10 @@ impl AuthService {
         account_id: &str,
         commit: impl LoginCommit,
         cancellation: crate::downloads::TaskCancellation,
-    ) -> Result<GameCredentials, String> {
-        let _guard = cancellation.clone().during(self.refresh_lock.lock()).await?;
+    ) -> Result<(GameCredentials, tokio::sync::OwnedMutexGuard<()>), String> {
+        // A refresh may invalidate the previous token before the new one is saved.
+        // Launch keeps this guard until Java has consumed its command line.
+        let guard = cancellation.clone().during(self.refresh_lock.clone().lock_owned()).await?;
         let (mut record, generation) = self.record_snapshot(account_id, None)?;
         // Reading the record can block long after the refresh lock was acquired.
         cancellation.check()?;
@@ -1022,7 +1024,7 @@ impl AuthService {
             return Err("凭据类型无效".into());
         }
         self.update_current_account(account_id, &generation, || {
-            Ok(GameCredentials {
+            Ok((GameCredentials {
                 access_token: record.access_token,
                 username: record.username,
                 uuid: record.uuid,
@@ -1031,7 +1033,7 @@ impl AuthService {
                 client_id: record.microsoft_client_id,
                 authlib_server: record.authlib_server,
                 generation: generation.clone(),
-            })
+            }, guard))
         })
     }
 
@@ -3371,6 +3373,23 @@ mod tests {
         };
         auth.register_saved_tokens(&[account]);
         assert_eq!(crate::processes::redact(line), "server rejected <redacted>");
+    }
+
+    #[test]
+    fn h1_authlib_refresh_cannot_rotate_the_token_before_spawn() {
+        let record = auth_record();
+        let id = record.account_id.clone();
+        let (auth, _, _) = service(vec![Box::new(|_| Ok(AuthResponse { status: 204, body: Value::Null }))]);
+        auth.save_record(&record).unwrap();
+        let (credentials, guard) = run(auth.game_credentials_until_cancelled(
+            &id, |_: &AuthenticatedAccount| Ok(()), Default::default(),
+        )).unwrap();
+        auth.start_signed_in(&id, &credentials, || {
+            assert!(auth.refresh_lock.try_lock().is_err(), "another refresh could invalidate Java's token");
+            Ok(())
+        }).unwrap();
+        drop(guard);
+        assert!(auth.refresh_lock.try_lock().is_ok());
     }
 
     #[test]

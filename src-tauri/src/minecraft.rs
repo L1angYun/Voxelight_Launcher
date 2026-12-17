@@ -5018,24 +5018,13 @@ fn metadata_jvm_arguments(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn append_version_launch_arguments(
+async fn logging_argument(
     state: &LauncherState,
     root: &Path,
-    config: &Config,
     logging_source: Option<&str>,
     metadata: &Value,
-    variables: &HashMap<String, String>,
-    natives: &Path,
-    classpath: &str,
-    authlib: Option<(&Path, &str)>,
-    server_address: Option<&str>,
-    arguments: &mut Vec<String>,
     resolver: &(dyn Fn(&str) -> String + Sync),
-) -> Result<usize, String> {
-    arguments.extend(metadata_jvm_arguments(
-        metadata, variables, natives, classpath,
-    )?);
+) -> Result<Option<String>, String> {
     // Log4j config is part of official metadata and must be verified before passing to Java.
     if let Some(file) = metadata["logging"]["client"].get("file") {
         let file_id = file["id"].as_str().ok_or("日志配置缺少文件名")?;
@@ -5058,8 +5047,27 @@ async fn append_version_launch_arguments(
             .as_str()
             .ok_or("日志配置参数缺失")?;
         let paths = HashMap::from([("path".into(), process_path_text(&download.path)?)]);
-        arguments.push(expand(template, &paths)?);
+        return expand(template, &paths).map(Some);
     }
+    Ok(None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_version_launch_arguments(
+    config: &Config,
+    logging: Option<String>,
+    metadata: &Value,
+    variables: &HashMap<String, String>,
+    natives: &Path,
+    classpath: &str,
+    authlib: Option<(&Path, &str)>,
+    server_address: Option<&str>,
+    arguments: &mut Vec<String>,
+) -> Result<usize, String> {
+    arguments.extend(metadata_jvm_arguments(
+        metadata, variables, natives, classpath,
+    )?);
+    arguments.extend(logging);
     if let Some((injector, server)) = authlib {
         arguments.push(javaagent_argument(injector, server)?);
         arguments.push("-Dauthlibinjector.side=client".into());
@@ -5173,18 +5181,30 @@ async fn launch_prepared(
     let classpath = build_classpath(&metadata, &root, &id)?;
     let assets = safe_join(&root, "assets")?;
     let libraries = safe_join(&root, "libraries")?;
+    let logging_source = if metadata["logging"]["client"].get("file").is_some() {
+        Some(crate::source_select::effective_download_source(&state, &config.download_source).await?)
+    } else {
+        None
+    };
+    let logging = logging_argument(&state, &root, logging_source.as_deref(), &metadata, &identity_url).await?;
+    let authlib_injector_path = if account.account_type == "authlib" {
+        Some(crate::loaders::authlib_injector(&state).await?)
+    } else {
+        None
+    };
     // Refresh after dependency downloads, immediately before constructing game arguments.
-    let credentials = if account.account_type != "offline" {
+    let (credentials, refresh_guard) = if account.account_type != "offline" {
         let auth = app
             .try_state::<Arc<crate::auth::AuthService>>()
             .ok_or("认证服务未初始化")?;
         let (auth, saved, refreshed, id) = (auth.inner().clone(), state.clone(), app.clone(), account.id.clone());
-        Some(cancellable_account_check(&state.control, |cancel| async move {
+        let (credentials, guard) = cancellable_account_check(&state.control, |cancel| async move {
             let save = crate::auth_commands::SaveRefresh(&saved, Some(&refreshed));
             auth.game_credentials_until_cancelled(&id, save, cancel).await
-        }).await?)
+        }).await?;
+        (Some(credentials), Some(guard))
     } else {
-        None
+        (None, None)
     };
     let username = credentials
         .as_ref()
@@ -5268,30 +5288,14 @@ async fn launch_prepared(
     let mut arguments = launcher_jvm_options(memory, managed_proxy_args, &custom, || {
         process_path_text(&launch_scratch.java_temp()?)
     })?;
-    let logging_source = if metadata["logging"]["client"].get("file").is_some() {
-        Some(crate::source_select::effective_download_source(&state, &config.download_source).await?)
-    } else {
-        None
-    };
-    let authlib_injector_path = if credentials
-        .as_ref()
-        .and_then(|c| c.authlib_server.as_deref())
-        .is_some()
-    {
-        Some(crate::loaders::authlib_injector(&state).await?)
-    } else {
-        None
-    };
     let authlib = authlib_injector_path.as_deref().zip(
         credentials
             .as_ref()
             .and_then(|c| c.authlib_server.as_deref()),
     );
     let jvm_argument_count = append_version_launch_arguments(
-        &state,
-        &root,
         &config,
-        logging_source.as_deref(),
+        logging,
         &metadata,
         &variables,
         &natives,
@@ -5299,9 +5303,7 @@ async fn launch_prepared(
         authlib,
         server_address.as_deref(),
         &mut arguments,
-        &identity_url,
-    )
-    .await?;
+    )?;
     let mut command = tokio::process::Command::new(to_process_path(Path::new(&java.path))?);
     crate::processes::restrict_java_environment(&mut command);
     // Use the direct command line when Java cannot read a path in the ANSI code page.
@@ -5370,6 +5372,7 @@ async fn launch_prepared(
             None => start(),
         }
     }).await?;
+    drop(refresh_guard);
     launch_scratch.started();
     let game_id = uuid::Uuid::new_v4().to_string();
     let skipped = lwjgl::race_warning(&metadata, &choice);
@@ -5600,9 +5603,9 @@ mod tests {
                 let metadata = merge_metadata(&parent, &child).unwrap();
                 let mut args = Vec::new();
                 let count = append_version_launch_arguments(
-                    &state, &directory, &config, None, &metadata, &variables, Path::new("natives"),
-                    "client.jar", None, None, &mut args, &identity_url,
-                ).await.unwrap();
+                    &config, None, &metadata, &variables, Path::new("natives"),
+                    "client.jar", None, None, &mut args,
+                ).unwrap();
                 let mut expected = vec!["-Djava.library.path=natives", "-cp", "client.jar"];
                 expected.extend(jvm);
                 assert_eq!(&args[..count], expected);
@@ -5632,9 +5635,9 @@ mod tests {
                 ]);
                 let mut args = Vec::new();
                 let count = append_version_launch_arguments(
-                    &state, &directory, &config, None, &metadata, &variables, &directory, "client.jar",
-                    None, None, &mut args, &identity_url,
-                ).await.unwrap();
+                    &config, None, &metadata, &variables, &directory, "client.jar",
+                    None, None, &mut args,
+                ).unwrap();
                 assert_eq!(&args[count + 1..count + 4], ["--username", "Aurora", "--session"]);
                 assert_eq!(args[count + 4], format!("token:{token}:00112233445566778899aabbccddeeff"));
             }
@@ -7358,11 +7361,10 @@ mod tests {
             // The production launch-argument builder, fed the metadata the
             // production install returned: this is the closest testable point
             // to what launch_prepared hands to Java.
+            let logging = logging_argument(&state, &root, Some("official"), &metadata, &resolver).await.unwrap();
             let jvm_count = append_version_launch_arguments(
-                &state,
-                &root,
                 &config,
-                Some("official"),
+                logging,
                 &metadata,
                 &variables,
                 &natives,
@@ -7370,10 +7372,7 @@ mod tests {
                 None,
                 None,
                 &mut arguments,
-                &resolver,
-            )
-            .await
-            .unwrap();
+            ).unwrap();
             assert_eq!(arguments[jvm_count], "net.minecraft.client.main.Main");
             assert!(
                 !arguments.iter().any(|arg| arg.contains("local.unverified.arg")),
