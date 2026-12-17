@@ -271,7 +271,7 @@ fn connection_validation_and_changed_origin_send_nothing() {
             json!({
                 "ok": false, "endpoint": endpoint, "model": model.trim(), "answeredModel": null,
                 "latencyMs": null, "listed": null, "tools": false,
-                "reachable":false,"fieldAccepted":null,"signalObserved":false,"toolExchangeVerified":false,"baselineAccepted":null,
+                "reachable":false,"fieldAccepted":null,"signalObserved":false,"toolResultSubmitted":false,"toolExchangeVerified":false,"baselineAccepted":null,
                 "failure": {"kind": kind, "status": null, "message": ""}
             })
         );
@@ -362,7 +362,7 @@ fn connection_checks_send_one_tool_and_report_the_answering_model() {
             json!({
                 "ok": true, "endpoint": server.origin, "model": "demo", "answeredModel": "answered",
                 "latencyMs": elapsed, "listed": listed, "tools": true, "failure": null,
-                "reachable":true,"fieldAccepted":null,"signalObserved":false,"toolExchangeVerified":provider=="anthropic","baselineAccepted":null
+                "reachable":true,"fieldAccepted":null,"signalObserved":false,"toolResultSubmitted":provider=="anthropic","toolExchangeVerified":provider=="anthropic","baselineAccepted":null
             })
         );
         server.request(get, provider);
@@ -641,7 +641,7 @@ fn failed_tool_followups_never_report_connection_success() {
         let server = Provider::start(vec![Json(200, json!([])), Json(200, call.clone()), Json(status, body)]);
         let (_root, ctx) = fixture("openai", server.port, "readOnly");
         let report = block_on(test_connection(&ctx.state, "openai", &server.origin, "demo")).unwrap();
-        assert!(report.reachable && report.tools);
+        assert!(report.reachable && report.tools && report.tool_result_submitted);
         assert!(!report.ok && !report.tool_exchange_verified);
         assert_eq!(report.failure.unwrap().status, Some(status));
         server.keyless_request("GET /models");

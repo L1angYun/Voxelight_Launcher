@@ -494,6 +494,12 @@
   },
   "assistant": {
     "title": "Lumen",
+    "probe": {
+      "settingSkipped": "思考設定は未確認です",
+      "signalSkipped": "思考内容の有無は未確認です",
+      "toolsSkipped": "ツールとのやり取りは未確認です",
+      "toolsUnsupported": "このモデルはツールに対応していません"
+    },
     "transcript": "会話",
     "ready": "準備完了",
     "notConfigured": "モデル未設定",

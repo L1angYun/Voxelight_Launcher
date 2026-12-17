@@ -1454,13 +1454,35 @@ describe("credentials and section guards", () => {
     expect(lines).toEqual([
       "Reached the service",
       "Refused the thinking setting",
-      "No reasoning came back",
-      "Didn’t answer after a tool result",
+      "Reasoning not checked",
+      "Tool exchange not tested",
     ]);
     expect(container.textContent).toContain("The same request works on Auto.");
     await click("Use Auto");
     await settle();
     expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: expect.objectContaining({ kind: "update", thinking: "auto" }) });
+  });
+
+  it("distinguishes skipped checks, text-only models and failed tool submissions", async () => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    const check = async (extra: object) => {
+      connectionReport = { reachable: true, fieldAccepted: null, signalObserved: false, latencyMs: null,
+        toolResultSubmitted: false, toolExchangeVerified: false, tools: false, ok: false, ...extra };
+      await click("Test connection");
+      await settle();
+      return [...container.querySelectorAll(".vx-assistant-checks li")].map((item) => item.textContent);
+    };
+    expect(await check({ failure: { kind: "unauthorized", status: 401 } })).toEqual([
+      "Reached the service", "Thinking setting not checked", "Reasoning not checked", "Tool exchange not tested",
+    ]);
+    const text = { ok: true, fieldAccepted: true, latencyMs: 12, model: "demo" };
+    expect((await check({ ...text, tools: true })).at(-1)).toBe("Tool exchange not tested");
+    expect((await check(text)).at(-1)).toBe("This model doesn’t support tools");
+    expect((await check({ ...text, ok: false, tools: true, toolResultSubmitted: true })).at(-1))
+      .toBe("Didn’t answer after a tool result");
   });
 
   it("refreshes the active status and profile list after a thinking refusal and a successful retest", async () => {

@@ -135,6 +135,7 @@ export interface AssistantConnectionReport {
   /** Null for Auto or when the response does not establish acceptance. */
   fieldAccepted: boolean | null;
   signalObserved: boolean;
+  toolResultSubmitted: boolean;
   toolExchangeVerified: boolean;
   /** Only the probe may retry a rejected field once without that field. */
   baselineAccepted: boolean | null;

@@ -90,6 +90,7 @@ pub struct AssistantConnectionReport {
     pub reachable: bool,
     pub field_accepted: Option<bool>,
     pub signal_observed: bool,
+    pub tool_result_submitted: bool,
     pub tool_exchange_verified: bool,
     pub baseline_accepted: Option<bool>,
     pub endpoint: String,

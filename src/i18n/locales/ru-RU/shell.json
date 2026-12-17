@@ -506,6 +506,12 @@
   },
   "assistant": {
     "title": "Lumen",
+    "probe": {
+      "settingSkipped": "Настройка размышления не проверялась",
+      "signalSkipped": "Наличие рассуждений не проверялось",
+      "toolsSkipped": "Обмен данными с инструментом не проверялся",
+      "toolsUnsupported": "Эта модель не поддерживает инструменты"
+    },
     "transcript": "Диалог",
     "ready": "Готово",
     "notConfigured": "Модель не настроена",

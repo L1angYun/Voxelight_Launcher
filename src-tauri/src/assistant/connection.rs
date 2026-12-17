@@ -184,6 +184,7 @@ pub(super) async fn probe(
         reachable: false,
         field_accepted: None,
         signal_observed: false,
+        tool_result_submitted: false,
         tool_exchange_verified: false,
         baseline_accepted: None,
         endpoint: String::new(),
@@ -339,6 +340,7 @@ pub(super) async fn probe(
         }],
     );
     let key = connection_key(state, snapshot, &url).map_err(expected)?;
+    report.tool_result_submitted = true;
     let second = llm::send_json(
         post(&messages, pin.as_deref(), &patch),
         provider,

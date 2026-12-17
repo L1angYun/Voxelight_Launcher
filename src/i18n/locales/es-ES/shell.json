@@ -496,6 +496,12 @@
   },
   "assistant": {
     "title": "Lumen",
+    "probe": {
+      "settingSkipped": "No se comprobó el ajuste de razonamiento",
+      "signalSkipped": "No se comprobó si hubo razonamiento",
+      "toolsSkipped": "No se probó el intercambio con herramientas",
+      "toolsUnsupported": "Este modelo no admite herramientas"
+    },
     "transcript": "Conversación",
     "ready": "Listo",
     "notConfigured": "Modelo sin configurar",

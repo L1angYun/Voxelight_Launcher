@@ -79,12 +79,18 @@ function ConnectionChecks({ report, thinking, busy, onUseAuto }: {
     { key: "reach", state: report.reachable ? "ok" : "error", label: t(`settings:assistant.checks.${report.reachable ? "reached" : "notReached"}`) },
   ];
   if (report.reachable) {
+    const received = report.ok || report.tools || report.signalObserved;
     rows.push(
       report.fieldAccepted === null
-        ? { key: "field", state: "unknown", label: t("settings:assistant.checks.fieldAuto") }
+        ? { key: "field", state: "unknown", label: thinking === "auto" && report.latencyMs !== null
+          ? t("settings:assistant.checks.fieldAuto") : t("shell:assistant.probe.settingSkipped") }
         : { key: "field", state: report.fieldAccepted ? "ok" : "error", label: t(`settings:assistant.checks.${report.fieldAccepted ? "fieldAccepted" : "fieldRefused"}`) },
-      { key: "signal", state: report.signalObserved ? "ok" : "unknown", label: t(`settings:assistant.checks.${report.signalObserved ? "signal" : "noSignal"}`) },
-      { key: "tools", state: report.toolExchangeVerified ? "ok" : "error", label: t(`settings:assistant.checks.${report.toolExchangeVerified ? "tools" : "noTools"}`) },
+      { key: "signal", state: report.signalObserved ? "ok" : "unknown", label: received
+        ? t(`settings:assistant.checks.${report.signalObserved ? "signal" : "noSignal"}`) : t("shell:assistant.probe.signalSkipped") },
+      report.toolExchangeVerified || report.toolResultSubmitted
+        ? { key: "tools", state: report.toolExchangeVerified ? "ok" : "error", label: t(`settings:assistant.checks.${report.toolExchangeVerified ? "tools" : "noTools"}`) }
+        : { key: "tools", state: "unknown", label: report.ok && !report.tools
+          ? t("shell:assistant.probe.toolsUnsupported") : t("shell:assistant.probe.toolsSkipped") },
     );
   }
   const autoWorks = report.fieldAccepted === false && report.baselineAccepted === true && thinking !== "auto";
@@ -330,7 +336,7 @@ export function AssistantSettings({
     } catch (cause) {
       if (!mountedRef.current || key !== currentTestKey.current) return;
       setConnection({ key, state: "done", report: {
-        reachable: false, fieldAccepted: null, signalObserved: false, toolExchangeVerified: false, baselineAccepted: null,
+        reachable: false, fieldAccepted: null, signalObserved: false, toolResultSubmitted: false, toolExchangeVerified: false, baselineAccepted: null,
         ok: false, endpoint: currentOrigin ?? "", model: modelName, answeredModel: null, latencyMs: null, listed: null, tools: false,
         failure: failureOf(cause),
       } });

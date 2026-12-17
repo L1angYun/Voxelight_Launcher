@@ -494,6 +494,12 @@
   },
   "assistant": {
     "title": "Lumen",
+    "probe": {
+      "settingSkipped": "未检查思考设置",
+      "signalSkipped": "未检查是否返回思考内容",
+      "toolsSkipped": "未测试工具交互",
+      "toolsUnsupported": "此模型不支持工具调用"
+    },
     "transcript": "对话内容",
     "ready": "已就绪",
     "notConfigured": "尚未配置模型",
