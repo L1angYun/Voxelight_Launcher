@@ -668,6 +668,53 @@ fn empty_probe_replies_are_never_successful() {
 }
 
 #[test]
+fn auto_baseline_rejects_invalid_calls_and_never_verifies_an_exchange() {
+    let valid = super::run_turn_tests::openai_calls(&[("probe", "connection_check", json!({}))]);
+    let mut malformed = valid.clone();
+    malformed["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json!("{");
+    for (reply, accepted) in [(malformed, false), (valid, true)] {
+        let server = Provider::start(vec![
+            Json(200, json!([])),
+            Json(400, json!({"error":{"message":"Unsupported parameter: reasoning_effort"}})),
+            Json(200, reply),
+        ]);
+        let (_root, ctx) = fixture("openai", server.port, "readOnly");
+        let mut target = profiles::default_snapshot(&ctx.state).unwrap();
+        target.profile.thinking = profiles::Effort::High;
+        let report = block_on(connection::probe(&ctx.state, &target, json!({"reasoning_effort":"high"}))).unwrap();
+        assert_eq!(report.baseline_accepted, Some(accepted));
+        assert!(!report.tool_result_submitted && !report.tool_exchange_verified);
+    }
+}
+
+#[test]
+fn openrouter_text_probes_require_an_upstream_including_on_auto() {
+    for baseline in [false, true] {
+        for identified in [false, true] {
+            let mut body = super::run_turn_tests::openai_text("OK");
+            if identified {
+                body["provider"] = json!("example");
+            }
+            let mut replies = vec![Json(200, json!([]))];
+            if baseline {
+                replies.push(Json(400, json!({"error":{"message":"Unsupported parameter: reasoning_effort"}})));
+            }
+            replies.push(Json(200, body));
+            let server = Provider::start(replies);
+            let (_root, ctx) = fixture("openai", server.port, "readOnly");
+            let mut target = profiles::default_snapshot(&ctx.state).unwrap();
+            target.profile.route = profiles::Route::Preset {
+                preset_id: "openrouter".into(), plan: false, style: "openai".into(), base_url: server.origin.clone(),
+            };
+            target.profile.thinking = profiles::Effort::High;
+            let report = block_on(connection::probe(&ctx.state, &target, json!({"reasoning_effort":"high"}))).unwrap();
+            assert_eq!(report.ok, identified && !baseline);
+            assert_eq!(report.baseline_accepted, baseline.then_some(identified));
+        }
+    }
+}
+
+#[test]
 fn empty_baseline_does_not_confirm_automatic_mode() {
     let server = Provider::start(vec![
         Json(200, json!([])),

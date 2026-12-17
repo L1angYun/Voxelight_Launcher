@@ -550,7 +550,7 @@
       "noSignal": "No reasoning came back",
       "tools": "Answered after a tool result",
       "noTools": "Didn’t answer after a tool result",
-      "autoWorks": "The same request works on Auto.",
+      "autoWorks": "The service accepted the first request on Auto.",
       "useAuto": "Use Auto"
     }
   },

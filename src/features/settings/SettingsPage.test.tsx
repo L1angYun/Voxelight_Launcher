@@ -1457,7 +1457,7 @@ describe("credentials and section guards", () => {
       "Reasoning not checked",
       "Tool exchange not tested",
     ]);
-    expect(container.textContent).toContain("The same request works on Auto.");
+    expect(container.textContent).toContain("The service accepted the first request on Auto.");
     await click("Use Auto");
     await settle();
     expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: expect.objectContaining({ kind: "update", thinking: "auto" }) });

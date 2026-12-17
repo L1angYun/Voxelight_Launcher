@@ -252,6 +252,19 @@ pub(super) async fn probe(
     } else {
         Vec::new()
     };
+    // A baseline can verify only the first reply. Apply the same checks
+    // before accepting text or submitting the inert tool result.
+    let validate_first = |body: &Value, key: Option<&str>, turn: &llm::ProviderTurn| {
+        match turn.tool_calls.as_slice() {
+            [] => {}
+            [call] if supports_tools
+                && call.name == "connection_check"
+                && call.args_error.is_none()
+                && call.arguments == json!({}) => {}
+            _ => return Err(()),
+        }
+        replay::upstream(profile, body, None, key).map_err(|_| ())
+    };
     let start = Instant::now();
     let post = |messages: &[Value], pin: Option<&str>, patch: &Value| {
         llm::chat_request(&client, profile, &url, messages, &tools, pin, patch, false)
@@ -285,7 +298,7 @@ pub(super) async fn probe(
                 report.baseline_accepted = Some(baseline.is_ok_and(|(_, body)| {
                     replay::capture(profile, &body, key.as_deref())
                         .and_then(|envelope| llm::parse_chat_response(provider, envelope.body()))
-                        .is_ok()
+                        .is_ok_and(|turn| validate_first(&body, key.as_deref(), &turn).is_ok())
                 }));
             }
             return Ok(report.failed(failure));
@@ -303,6 +316,9 @@ pub(super) async fn probe(
     let Ok(turn) = parsed else {
         return Ok(report.failed(invalid()));
     };
+    let Ok(pin) = validate_first(&body, key.as_deref(), &turn) else {
+        return Ok(report.failed(invalid()));
+    };
     report.field_accepted = (profile.thinking != Effort::Auto).then_some(true);
     report.answered_model = body["model"]
         .as_str()
@@ -311,22 +327,9 @@ pub(super) async fn probe(
     report.tools = supports_tools;
     // A text answer is usable without verifying an exchange. A provider
     // that asks for a result must also accept it and finish the exchange.
-    if turn.tool_calls.is_empty() {
+    let Some(call) = turn.tool_calls.first() else {
         report.ok = true;
         return Ok(report);
-    }
-    let [call] = turn.tool_calls.as_slice() else {
-        return Ok(report.failed(invalid()));
-    };
-    if !supports_tools
-        || call.name != "connection_check"
-        || call.args_error.is_some()
-        || call.arguments != json!({})
-    {
-        return Ok(report.failed(invalid()));
-    }
-    let Ok(pin) = replay::upstream(profile, &body, None, key.as_deref()) else {
-        return Ok(report.failed(invalid()));
     };
     messages.push(assistant);
     llm::append_tool_results(
