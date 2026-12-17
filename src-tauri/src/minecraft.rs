@@ -4295,19 +4295,46 @@ fn prepare_natives(
 /// `DllMain` query the JVM before `JNI_OnLoad` sets its pointer. Since 3.3.5, LWJGL
 /// only queries the JVM on detach for threads it attached itself (upstream 9a485c1).
 fn lwjgl_load_race(metadata: &Value) -> bool {
-    metadata["libraries"].as_array().into_iter().flatten().any(|library| {
-        let name = library["name"].as_str().unwrap_or_default();
-        // "org.lwjgl:lwjgl:3.3.1@jar" names its extension, as `maven_path` accepts.
-        let coordinate = name.split_once('@').map_or(name, |(coordinate, _)| coordinate);
-        let mut parts = coordinate.split(':');
-        if (parts.next(), parts.next()) != (Some("org.lwjgl"), Some("lwjgl")) {
-            return false;
+    let Some(libraries) = metadata["libraries"].as_array() else { return false };
+    let (mut core, mut native) = (None, None);
+    for library in libraries {
+        if !rules_allow(library.get("rules")) {
+            continue;
         }
-        let Some((series, patch)) = parts.next().and_then(|version| version.rsplit_once('.')) else {
-            return false;
+        let Some(name) = library["name"].as_str().and_then(|name| name.strip_prefix("org.lwjgl:lwjgl:")) else {
+            continue;
         };
-        matches!((series, patch.parse::<u32>()), ("3.1", Ok(6)) | ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
-    })
+        let name = name.strip_suffix("@jar").unwrap_or(name);
+        let (version, classifier) = name.split_once(':').unwrap_or((name, ""));
+        if matches!(classifier, "natives-windows-x86" | "natives-windows-arm64") {
+            continue;
+        }
+        if !native_only(library) {
+            let slot = match classifier {
+                "" => &mut core,
+                "natives-windows" => &mut native,
+                _ => return false,
+            };
+            let provider = (version, library["downloads"]["artifact"]["path"].as_str());
+            if slot.replace(provider).is_some_and(|old| old != provider) {
+                return false;
+            }
+        }
+        match native_classifier(library) {
+            Ok(Some(download)) => {
+                let provider = (version, download["path"].as_str());
+                if native.replace(provider).is_some_and(|old| old != provider) {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+            Ok(None) => {}
+        }
+    }
+    let (Some((version, _)), Some((dll, _))) = (core, native) else { return false };
+    let Some((series, patch)) = version.rsplit_once('.') else { return false };
+    version == dll && matches!((series, patch.parse::<u32>()),
+        ("3.1", Ok(6)) | ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
 }
 
 /// The game's own line that its graphics backend is up, so `lwjgl.dll` has loaded.
@@ -7991,8 +8018,32 @@ mod tests {
     }
 
     #[test]
+    fn h1_retry_only_uses_the_active_windows_libraries() {
+        let mut meta = json!({"libraries":[
+            {"name":"org.lwjgl:lwjgl:3.3.5"},
+            {"name":"org.lwjgl:lwjgl:3.3.5:natives-windows"},
+            {"name":"org.lwjgl:lwjgl:3.3.1:natives-linux","rules":[{"action":"allow","os":{"name":"linux"}}]}
+        ]});
+        assert!(!lwjgl_load_race(&meta));
+        meta["libraries"][0]["name"] = json!("org.lwjgl:lwjgl:3.3.1");
+        assert!(!lwjgl_load_race(&meta), "mixed versions");
+        meta["libraries"][1]["name"] = json!("org.lwjgl:lwjgl:3.3.1:natives-windows");
+        assert!(lwjgl_load_race(&meta));
+        meta["libraries"][1]["name"] = json!("org.lwjgl:lwjgl:3.3.1:natives-windows-arm64");
+        assert!(!lwjgl_load_race(&meta), "missing active native");
+        meta["libraries"][1] = json!({"name":"org.lwjgl:lwjgl:3.3.1","natives":{"windows":"natives-windows"},
+            "downloads":{"classifiers":{"natives-windows":{"path":"windows.jar"}}}});
+        assert!(lwjgl_load_race(&meta), "legacy extraction classifier");
+    }
+
+    #[test]
     fn lwjgl_load_race_includes_3_1_6_and_stops_at_3_3_5() {
-        let meta = |name: &str| json!({"libraries":[{"name":"org.ow2.asm:asm:9.2"},{"name": name}]});
+        let meta = |name: &str| {
+            let coordinate = name.trim_end_matches("@jar");
+            let pair = coordinate.strip_suffix(":natives-windows")
+                .map(str::to_owned).unwrap_or_else(|| format!("{coordinate}:natives-windows"));
+            json!({"libraries":[{"name":"org.ow2.asm:asm:9.2"},{"name":name},{"name":pair}]})
+        };
         for name in [
             "org.lwjgl:lwjgl:3.1.6",
             "org.lwjgl:lwjgl:3.2.0",
