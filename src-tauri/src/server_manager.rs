@@ -202,7 +202,8 @@ fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<
     };
     if let Ok(record) = serde_json::from_slice::<ServerRecord>(&data) {
         if data.len() <= 4096 && record.server_id.eq_ignore_ascii_case(id) && record.pid != 0 && record.created != 0 && record.port != 0 {
-            if let Some(saved) = &record.directory {
+            let liveness = process::liveness(Identity { pid: record.pid, created: record.created });
+            if let Some(saved) = record.directory.as_ref().filter(|_| liveness != Liveness::Stale) {
                 let dir = server_directory(state, id)?.canonicalize().map_err(|_| PROCESS_UNVERIFIED)?;
                 #[cfg(windows)]
                 let matches = {
@@ -219,7 +220,7 @@ fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<
                     return Ok(None);
                 }
             }
-            match process::liveness(Identity { pid: record.pid, created: record.created }) {
+            match liveness {
                 Liveness::Alive => return Ok(Some(record)),
                 Liveness::Unknown => return Err(PROCESS_UNVERIFIED.into()),
                 Liveness::Stale => {}
@@ -2702,7 +2703,10 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         assert!(!busy());
         fs::remove_dir(dir).unwrap();
-        assert!(busy(), "an unverifiable process record must also block installation");
+        assert!(!busy(), "a stale process stays stale when its folder disappears");
+        record.created = identity.created;
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(busy(), "a live process with an unverifiable folder must block installation");
         drop(state);
         fs::remove_dir_all(root).unwrap();
     }
