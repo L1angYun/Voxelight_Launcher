@@ -46,8 +46,8 @@ impl GameExit {
     /// ends in that moment runs the library's `DllMain` before the library knows the Java VM,
     /// which ends the game with an access violation and no crash report. Threads of mods (a
     /// helper process's log readers, for one) can end there by chance, so a new start usually
-    /// works. `at_risk` is the game's LWJGL version; `graphics_started` is the game's own line
-    /// that its graphics backend is up, after which the library has long been loaded.
+    /// works. `at_risk` reflects the game's LWJGL version. A graphics log marker or a
+    /// visible GLFW window sets `graphics_started` once the library has loaded.
     pub fn graphics_load_hint(&self, at_risk: bool, graphics_started: bool, elapsed: Duration) -> Option<&'static str> {
         const ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
         (at_risk && elapsed < GRAPHICS_STARTUP_LIMIT && !graphics_started
@@ -373,7 +373,8 @@ fn visit_window(child: &GameChild, close: bool) -> bool {
             GetProcessId, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
         },
         UI::WindowsAndMessaging::{
-            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+            EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+            WM_CLOSE,
         },
     };
 
@@ -404,6 +405,15 @@ fn visit_window(child: &GameChild, close: bool) -> bool {
         let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         if thread == 0 || pid != visit.pid {
             return BOOL(1);
+        }
+        // A loader can show a Swing splash before LWJGL loads. Only a GLFW
+        // window confirms graphics, but all owned windows can receive WM_CLOSE.
+        if !visit.close {
+            let mut class = [0u16; 64];
+            let len = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+            if !class[..len].iter().copied().eq("GLFW30".encode_utf16()) {
+                return BOOL(1);
+            }
         }
         // Access by PID here only checks the window's owner against the actual
         // child handle; a numeric PID is never used for process termination.
@@ -631,6 +641,7 @@ mod tests {
     use std::{fs, path::Path, process::Stdio};
 
     const GUI_FIXTURE_DIR: &str = "VOXELIGHT_M09_GUI_TEST_DIR";
+    const GUI_FIXTURE_CLASS: &str = "VOXELIGHT_GUI_TEST_CLASS";
 
     #[test]
     fn close_window_child_fixture() {
@@ -667,7 +678,11 @@ mod tests {
             }
         }
 
-        let class = w!("VoxelightOwnedStopFixture");
+        let class = match std::env::var(GUI_FIXTURE_CLASS).unwrap().as_str() {
+            "GLFW30" => w!("GLFW30"),
+            "SunAwtFrame" => w!("SunAwtFrame"),
+            _ => panic!("unexpected fixture class"),
+        };
         let registration = WNDCLASSW {
             lpfnWndProc: Some(window),
             hCursor: HCURSOR::default(),
@@ -710,6 +725,15 @@ mod tests {
 
     #[test]
     fn m09_close_requests_are_delivered_to_an_owned_gui_and_allow_normal_exit() {
+        check_owned_window("GLFW30", true);
+    }
+
+    #[test]
+    fn follow_swing_loader_window_keeps_graphics_retry_armed_and_allows_stop() {
+        check_owned_window("SunAwtFrame", false);
+    }
+
+    fn check_owned_window(class: &str, expect_graphics: bool) {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/process-tests")
@@ -718,6 +742,7 @@ mod tests {
             let child = tokio::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "game_process::tests::close_window_child_fixture"])
                 .env(GUI_FIXTURE_DIR, &directory)
+                .env(GUI_FIXTURE_CLASS, class)
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit())
                 .kill_on_drop(true)
@@ -726,18 +751,19 @@ mod tests {
             let (mut actor, owner) = GameProcess::new(child);
             let graphics = Arc::new(AtomicBool::new(false));
             actor.graphics_watch = Some((Instant::now(), graphics.clone()));
-            let wait = tokio::spawn(actor.wait_with(
-                request_window_close,
-                Duration::from_secs(2),
-                REQUESTED_STOP_WINDOW,
-            ));
+            // Start the watcher after creation so its first probe sees the visible window.
             tokio::time::timeout(Duration::from_secs(2), async {
-                while !directory.join("ready").exists() || !graphics.load(Ordering::Acquire) {
+                while !directory.join("ready").exists() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             })
             .await
             .unwrap();
+            let wait = tokio::spawn(actor.wait_with(
+                request_window_close,
+                Duration::from_secs(2),
+                REQUESTED_STOP_WINDOW,
+            ));
             assert!(!directory.join("close").exists(), "observing the window must not close it");
             assert_eq!(owner.request(false).await.unwrap(), StopStatus::Stopped);
             let exit = wait.await.unwrap();
@@ -745,6 +771,7 @@ mod tests {
             assert!(exit.requested_stop);
             assert_eq!(fs::read(directory.join("close")).unwrap(), b"WM_CLOSE");
             fs::remove_dir_all(directory).unwrap();
+            assert_eq!(graphics.load(Ordering::Acquire), expect_graphics, "{class}");
         });
     }
 }
