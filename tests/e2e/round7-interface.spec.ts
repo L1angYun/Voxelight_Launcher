@@ -34,6 +34,23 @@ test("the first-run OOBE introduces optional Lumen setup and can be skipped with
   expect(recorded.some((call) => call.name === "save_config")).toBe(false);
 });
 
+test("finishing setup saves a changed download source", async ({ page }) => {
+  await installLauncherFixture(page, { tourCompleted: false, language: "en-US" });
+  await page.goto("/?next-ui");
+  const tour = page.getByRole("dialog", { name: "Welcome to Voxelight" });
+  const next = tour.getByRole("button", { name: "Next", exact: true });
+  await next.click();
+  await next.click();
+  await tour.getByRole("button", { name: "BMCLAPI", exact: true }).click();
+  await next.click();
+  await next.click();
+  await tour.getByRole("button", { name: "Start using Voxelight" }).click();
+  await expect(tour).toBeHidden();
+  expect(await calls(page)).toContainEqual(expect.objectContaining({
+    name: "save_config", args: expect.objectContaining({ config: expect.objectContaining({ downloadSource: "bmclapi" }) }),
+  }));
+});
+
 test("keyboard shortcuts move between pages and Ctrl+F finds the page's search", async ({ page }) => {
   await installLauncherFixture(page);
   await page.goto("/?next-ui");

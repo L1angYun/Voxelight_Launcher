@@ -1158,6 +1158,7 @@ export async function installLauncherFixture(
             target.hidden = false;
             return structuredClone(target);
           }
+          if (name === "get_config") return structuredClone(config);
           if (name === "save_config") {
             if (settingsOperationLocked) throw { code: "config.busy", params: {} };
             const appearance = args?.preserveAppearance === true
