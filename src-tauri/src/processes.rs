@@ -69,8 +69,8 @@ struct TrackedGame {
 }
 
 impl TrackedGame {
-    fn elapsed_seconds(&self) -> u64 {
-        self.exited_at.unwrap_or_else(Instant::now).saturating_duration_since(self.clock).as_secs()
+    fn elapsed_seconds_at(&self, at: Instant) -> u64 {
+        self.exited_at.map_or(at, |exit| exit.min(at)).saturating_duration_since(self.clock).as_secs()
     }
 }
 
@@ -564,10 +564,21 @@ fn checkpoint_game(data: &Path, game: &RunningGame, seconds: u64) -> Result<(), 
 
 #[cfg(windows)]
 pub(crate) fn checkpoint_games(state: &LauncherState) {
+    checkpoint_games_with(state, checkpoint_game);
+}
+
+#[cfg(windows)]
+fn checkpoint_games_with(
+    state: &LauncherState,
+    mut save: impl FnMut(&Path, &RunningGame, u64) -> Result<(), String>,
+) {
+    // An exit can be waiting on this lock while an earlier record is written.
+    // Sample once before locking so that wait never counts as time in game.
+    let at = Instant::now();
     // Serialize with unregister so an older checkpoint cannot replace the final one.
     let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
     for game in games.values() {
-        if let Err(error) = checkpoint_game(&state.data_dir, &game.info, game.elapsed_seconds()) {
+        if let Err(error) = save(&state.data_dir, &game.info, game.elapsed_seconds_at(at)) {
             eprintln!("[voxelight/game] cannot save play time checkpoint: {error}");
         }
     }
@@ -875,7 +886,7 @@ fn unregister(
 ) -> Result<bool, String> {
     let removed = state.games.change(|games| {
         let game = games.remove(game_id)?;
-        let seconds = game.elapsed_seconds();
+        let seconds = game.elapsed_seconds_at(Instant::now());
         #[cfg(windows)]
         if let Err(error) = checkpoint_game(&state.data_dir, &game.info, seconds) {
             eprintln!("[voxelight/game] cannot save final play time checkpoint: {error}");
@@ -2912,6 +2923,43 @@ mod tests {
         });
         std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         (fixture, game, path)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn follow_slow_first_checkpoint_does_not_credit_a_second_games_exit_delay() {
+        let (fixture, game, _) = ended_session();
+        let state = &fixture.state;
+        let mut second = game.clone();
+        second.game_id = uuid::Uuid::new_v4().to_string();
+        state.games.track(game, None, 0, |_| {});
+        state.games.track(second, None, 0, |_| {});
+        let start = Instant::now() - std::time::Duration::from_secs(10);
+        for game in state.games.games.lock().unwrap().values_mut() {
+            game.clock = start;
+        }
+        let mut saved = Vec::new();
+        let ids: Vec<_> = state.games.games.lock().unwrap().keys().cloned().collect();
+        std::thread::scope(|scope| {
+            checkpoint_games_with(state, |_, game, seconds| {
+                saved.push(seconds);
+                if saved.len() == 1 {
+                    let other = ids.iter().find(|id| **id != game.game_id).unwrap();
+                    let (send, captured) = std::sync::mpsc::channel();
+                    scope.spawn(move || {
+                        let exit = Instant::now();
+                        send.send(()).unwrap();
+                        state.games.mark_exited(other, exit);
+                    });
+                    captured.recv().unwrap();
+                    // Keep the first write pending while the other exit waits on the registry.
+                    std::thread::sleep(std::time::Duration::from_millis(1100));
+                }
+                Ok(())
+            });
+        });
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0], saved[1]);
     }
 
     #[cfg(windows)]
