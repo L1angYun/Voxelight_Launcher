@@ -1365,6 +1365,21 @@ describe("credentials and section guards", () => {
     });
   });
 
+  it("releases the test button when a probe finishes while another profile is selected", async () => {
+    withTwoProfiles();
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    const probe = deferred<object>();
+    commandMock.mockImplementationOnce(() => probe.promise);
+    await click("Test connection");
+    await selectOtherProfile();
+    await act(async () => probe.resolve({ reachable: true, ok: true }));
+    await act(async () => container.querySelectorAll<HTMLElement>('.vx-lumen-profiles [role="radio"]')[0].click());
+    expect(inputValue("Model")).toBe("deepseek-flash");
+    expect(button("Test connection").disabled).toBe(false);
+  });
+
   it("uses the saved coding plan after choosing Custom on another profile", async () => {
     withTwoProfiles();
     const other = mockLauncher.config.assistant!.profiles[1];
@@ -1446,6 +1461,23 @@ describe("credentials and section guards", () => {
     await click("Use Auto");
     await settle();
     expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: expect.objectContaining({ kind: "update", thinking: "auto" }) });
+  });
+
+  it("refreshes the active status and profile list after a thinking refusal and a successful retest", async () => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    for (const ready of [false, true]) {
+      commandMock.mockClear();
+      statusExtra = { ready, notReadyReason: ready ? null : "unsupportedEffort" };
+      connectionReport = { ok: ready, reachable: true, fieldAccepted: ready, baselineAccepted: null };
+      await click("Test connection");
+      await settle();
+      expect(commandMock).toHaveBeenCalledWith("get_assistant_status");
+      expect(commandMock).toHaveBeenCalledWith("list_assistant_profiles");
+      expect(Boolean(container.querySelector(".vx-settings-ready"))).toBe(ready);
+    }
   });
 
   it("does not count a refused tool round trip as connected", async () => {

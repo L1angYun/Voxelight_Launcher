@@ -112,6 +112,7 @@ export function LumenProfiles({
   effortLabel,
   beforeSwitch,
   keyPending,
+  statusTick,
 }: {
   config: Config;
   onPersistedPatch: (patch: Partial<Config>) => Promise<void>;
@@ -121,6 +122,7 @@ export function LumenProfiles({
   effortLabel: (effort: Effort) => string;
   beforeSwitch?: () => Promise<boolean>;
   keyPending?: boolean;
+  statusTick?: number;
 }) {
   const { t } = useTranslation();
   const confirm = useConfirm();
@@ -154,7 +156,7 @@ export function LumenProfiles({
 
   useEffect(() => {
     if (savedKey) void reload();
-  }, [reload, savedKey]);
+  }, [reload, savedKey, statusTick]);
 
   if (!saved) return null;
   const profiles = list?.config.profiles ?? saved.profiles;

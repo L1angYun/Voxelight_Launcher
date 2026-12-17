@@ -140,6 +140,7 @@ export function AssistantSettings({
   const [modelList, setModelList] = useState<ModelListState | null>(null);
   const [listTick, setListTick] = useState(0);
   const [connection, setConnection] = useState<ConnectionTest | null>(null);
+  const [statusTick, setStatusTick] = useState(0);
   const [busyEffort, setBusyEffort] = useState(false);
 
   useEffect(() => {
@@ -231,6 +232,8 @@ export function AssistantSettings({
 
   const listKey = `${ref?.id}|${ref?.revision}|${presetId}|${config.assistantProvider}|${shownAddress}`;
   const testKey = `${listKey}|${modelName}`;
+  const currentTestKey = useRef(testKey);
+  currentTestKey.current = testKey;
   // Thinking belongs to the saved profile: the levels on offer are the saved
   // model's, so the choice waits while a model change is being saved.
   const thinking: Effort = savedDefaultProfile(config)?.thinking ?? "auto";
@@ -323,14 +326,21 @@ export function AssistantSettings({
     setConnection({ key, state: "running" });
     try {
       const report = await testProfileConnection(target);
-      if (mountedRef.current) setConnection({ key, state: "done", report });
+      if (mountedRef.current && key === currentTestKey.current) setConnection({ key, state: "done", report });
     } catch (cause) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || key !== currentTestKey.current) return;
       setConnection({ key, state: "done", report: {
         reachable: false, fieldAccepted: null, signalObserved: false, toolExchangeVerified: false, baselineAccepted: null,
         ok: false, endpoint: currentOrigin ?? "", model: modelName, answeredModel: null, latencyMs: null, listed: null, tools: false,
         failure: failureOf(cause),
       } });
+    } finally {
+      // A probe can change which efforts are supported without changing the saved revision.
+      if (mountedRef.current) {
+        setStatusTick((tick) => tick + 1);
+        if (key === currentTestKey.current) await refreshStatus();
+        else setConnection((current) => current?.key === key ? null : current);
+      }
     }
   }
 
@@ -518,6 +528,7 @@ export function AssistantSettings({
         onNotice={onNotice}
         onStatusChanged={refreshStatus}
         effortLabel={plainEffort}
+        statusTick={statusTick}
         keyPending={keyPending}
         beforeSwitch={keyPending ? requestKeyChange : undefined}
       />
