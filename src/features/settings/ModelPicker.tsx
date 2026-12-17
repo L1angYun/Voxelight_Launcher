@@ -8,6 +8,7 @@ export interface ModelPickerProps {
   id?: string;
   value: string;
   onChange: (value: string) => void;
+  onCommit: (input: HTMLInputElement) => void;
   models: AssistantModelInfo[];
   label: string;
   /** Names the list button, which shows every model whatever is typed. */
@@ -20,7 +21,7 @@ export interface ModelPickerProps {
  * A model name field with the provider's list under it: typing filters the
  * list, and any name can still be typed, for a provider without a list.
  */
-export function ModelPicker({ id, value, onChange, models, label, listLabel, placeholder, describedBy }: ModelPickerProps) {
+export function ModelPicker({ id, value, onChange, onCommit, models, label, listLabel, placeholder, describedBy }: ModelPickerProps) {
   const listId = `${useId()}-models`;
   const anchorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -66,6 +67,8 @@ export function ModelPicker({ id, value, onChange, models, label, listLabel, pla
     const model = shown[index];
     if (!model) return;
     onChange(model.id);
+    // Choosing an exact match confirms the field even if its text did not change.
+    if (inputRef.current) onCommit(inputRef.current);
     setQuery(null);
     close();
     inputRef.current?.focus({ preventScroll: true });

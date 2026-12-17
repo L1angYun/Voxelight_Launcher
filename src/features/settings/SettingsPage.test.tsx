@@ -1238,7 +1238,7 @@ describe("credentials and section guards", () => {
     expect(inputValue("Model")).toBe("deepseek-v4-pro");
   });
 
-  it("saves only the highlighted model on Enter and never the search fragment", async () => {
+  it.each(["pro", "deepseek-v4-pro"])("saves only the highlighted model on Enter without blurring the query %s", async (selection) => {
     withProfile("high");
     savedKeyEndpoint = "https://api.deepseek.com";
     await render();
@@ -1246,7 +1246,7 @@ describe("credentials and section guards", () => {
     await wait(500);
     await settle();
     const input = container.querySelector<HTMLInputElement>('input[aria-label="Model"]')!;
-    for (const query of ["flash", "pro"]) {
+    for (const query of ["flash", selection]) {
       await fill("Model", query);
       expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
       await act(async () => {
@@ -1254,6 +1254,7 @@ describe("credentials and section guards", () => {
       });
       await settleSave();
     }
+    expect(document.activeElement).toBe(input);
     expect(saveConfigMock.mock.calls.map(([config]) => config.assistantModel)).toEqual(["deepseek-v4-pro"]);
   });
 

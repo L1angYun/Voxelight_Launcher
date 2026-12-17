@@ -123,7 +123,12 @@ export function AssistantSettings({
   onNotice,
   onOpenAssistant,
   requestKeyChange,
-}: SettingsSectionProps & { requestKeyChange: () => Promise<boolean>; onOpenAssistant?: () => void }) {
+  onModelCommit,
+}: SettingsSectionProps & {
+  requestKeyChange: () => Promise<boolean>;
+  onOpenAssistant?: () => void;
+  onModelCommit: (input: HTMLInputElement) => void;
+}) {
   const { t, i18n } = useTranslation();
   const { tier } = useMotionTier();
   const lumen = useLumen();
@@ -733,6 +738,7 @@ export function AssistantSettings({
             id={`${modelHintId}-input`}
             value={config.assistantModel}
             onChange={(value) => onChange({ ...config, assistantModel: value })}
+            onCommit={onModelCommit}
             models={listedModels}
             label={t("settings:assistant.model")}
             listLabel={t("settings:assistant.modelList")}

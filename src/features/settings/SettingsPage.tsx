@@ -1100,7 +1100,7 @@ export function SettingsPage({
                   {section === "game" ? <GameSettings {...sectionProps} /> : null}
                   {section === "java" ? <JavaSettings {...sectionProps} /> : null}
                   {section === "downloads" ? <DownloadSettings {...sectionProps} savedConfig={savedRef.current} /> : null}
-                  {section === "assistant" ? <AssistantSettings {...sectionProps} requestKeyChange={sectionGuard.requestLeave} onOpenAssistant={onOpenAssistant} /> : null}
+                  {section === "assistant" ? <AssistantSettings {...sectionProps} onModelCommit={commitField} requestKeyChange={sectionGuard.requestLeave} onOpenAssistant={onOpenAssistant} /> : null}
                   {section === "about" ? <AboutSettings {...sectionProps} focusUpdates={focusUpdates} onFocusHandled={focusHandled} /> : null}
                 </LeaveGuardScope>
               </SectionPanel>
