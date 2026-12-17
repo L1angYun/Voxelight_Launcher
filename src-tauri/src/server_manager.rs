@@ -161,6 +161,7 @@ pub struct ServerStateEvent {
 }
 pub(crate) const CONSOLE_TIMEOUT: &str = "服务端控制台写入超时，请尝试强制停止服务端";
 pub(crate) const PROCESS_UNVERIFIED: &str = "无法确认服务端进程状态";
+pub(crate) const EULA_NOT_RESTORED: &str = "无法还原 eula.txt：";
 pub(crate) const SETTINGS_NOT_RESTORED: &str = "无法替换服务端配置，且无法还原 server.properties";
 pub(crate) const SERVER_STILL_RUNNING: &str = "此服务端仍在其他启动器会话中运行，请先停止该进程，PID ";
 
@@ -1438,7 +1439,7 @@ pub async fn set_managed_server_eula(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     accepted: bool,
-) -> Result<ManagedServerInfo, String> {
+) -> AppResult<ManagedServerInfo> {
     let _guard = registry
         .operation
         .try_lock()
@@ -1449,36 +1450,91 @@ pub async fn set_managed_server_eula(
     definition.eula_accepted = accepted;
     definition.eula_accepted_at = accepted.then(|| chrono::Utc::now().to_rfc3339());
     save_eula(&dir, &definition)?;
-    server_info(&state, &registry, definition)
+    server_info(&state, &registry, definition).map_err(expected)
 }
-/// Saves both EULA records, or neither: a failed server.json puts the
-/// previous eula.txt (or its absence) back, as `save_settings` does.
-fn save_eula(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
-    let previous = match fs::File::open(safe_join(dir, "eula.txt")?) {
+fn existing_eula(dir: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::File::open(safe_join(dir, "eula.txt")?) {
         Ok(file) => {
             let mut bytes = Vec::new();
             file.take(MAX_PROPERTIES_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "无法读取服务端配置")?;
             if bytes.len() as u64 > MAX_PROPERTIES_BYTES {
                 return Err("服务端配置过大".into());
             }
-            Some(bytes)
+            Ok(Some(bytes))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err("无法读取服务端配置".into()),
-    };
-    let text = format!("# Minecraft EULA: {EULA_URL}\neula={}\n", definition.eula_accepted);
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("无法读取服务端配置".into()),
+    }
+}
+
+fn eula_text(accepted: bool) -> String {
+    format!("# Minecraft EULA: {EULA_URL}\neula={accepted}\n")
+}
+
+fn eula_backup(dir: &Path, accepted: bool, existed: bool) -> Result<PathBuf, String> {
+    let kind = if existed { "original" } else { "absent" };
+    safe_join(dir, &format!(".launcher-eula-{accepted}.{kind}"))
+}
+
+fn restore_eula(target: &Path, backup: &Path, existed: bool) -> std::io::Result<()> {
+    crate::storage::retry_transient_io(|| {
+        if existed { fs::rename(backup, target) } else { fs::remove_file(target) }
+    })
+}
+
+/// Retry only the failed save's exact output. A later manual edit belongs to the user.
+fn recover_eula(dir: &Path) -> Result<(), String> {
+    let target = safe_join(dir, "eula.txt")?;
+    for accepted in [true, false] {
+        for existed in [true, false] {
+            let backup = eula_backup(dir, accepted, existed)?;
+            let failed = || format!("{EULA_NOT_RESTORED}{}", backup.display());
+            let meta = match fs::symlink_metadata(&backup) {
+                Ok(meta) if meta.is_file() => meta,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                _ => return Err(failed()),
+            };
+            if meta.len() > if existed { MAX_PROPERTIES_BYTES } else { 0 } {
+                return Err(failed());
+            }
+            let current = existing_eula(dir).map_err(|_| failed())?;
+            if existed || current.is_some() {
+                if current.as_deref() != Some(eula_text(accepted).as_bytes()) {
+                    return Err(failed());
+                }
+                restore_eula(&target, &backup, existed).map_err(|_| failed())?;
+            }
+            if !existed {
+                crate::storage::retry_transient_io(|| fs::remove_file(&backup)).map_err(|_| failed())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn save_eula(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
+    recover_eula(dir)?;
+    let previous = existing_eula(dir)?;
+    let text = eula_text(definition.eula_accepted);
     let eula = StagedFile::prepare(dir, "eula.txt", text.as_bytes())?;
     let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
     let config = StagedFile::prepare(dir, "server.json", &json)?;
-    let rollback = previous.map(|bytes| StagedFile::prepare(dir, "eula.txt", &bytes)).transpose()?;
+    let existed = previous.is_some();
+    let backup = eula_backup(dir, definition.eula_accepted, existed)?;
+    let mut rollback = StagedFile::prepare(dir, "eula.txt", previous.as_deref().unwrap_or_default())?;
     eula.publish()?;
+    #[cfg(all(test, windows))]
+    let _scanner = tests::lock_new_eula(&eula.target);
     if let Err(error) = config.publish() {
-        // If eula.txt cannot be put back either, the records disagree and
-        // require_eula still refuses to start the server.
-        let _ = match rollback {
-            Some(old) => old.publish(),
-            None => fs::remove_file(&eula.target).map_err(|_| String::new()),
-        };
+        if restore_eula(&eula.target, &rollback.temp, existed).is_err() {
+            // Keep the synced original even if moving it to the recovery name fails.
+            let temp = std::mem::take(&mut rollback.temp);
+            let kept = match crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(&temp, &backup)) {
+                Ok(()) => backup,
+                Err(_) => temp,
+            };
+            return Err(format!("{EULA_NOT_RESTORED}{}", kept.display()));
+        }
         return Err(error);
     }
     Ok(())
@@ -1498,6 +1554,7 @@ async fn start_managed_server_inner(
     let records = server_records(state)?;
     check_previous_server(state, &server_id)?;
     let mut definition = load_definition(&dir)?;
+    recover_eula(&dir)?;
     require_eula(&definition, &dir)?;
     let settings = settings_from_properties(&properties(&dir)?, &definition.settings)?;
     let (launch, port) = launch_args_in_dir(&definition, &settings, &dir)?;
@@ -2072,6 +2129,54 @@ mod tests {
         assert!(properties(&dir).unwrap().contains("server-port=25570"));
         assert_eq!(load_definition(&dir).unwrap().settings.port, 25570);
         cleanup(&dir);
+    }
+
+    #[cfg(windows)]
+    thread_local! {
+        static LOCK_EULA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(windows)]
+    pub(super) fn lock_new_eula(path: &Path) -> Option<fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        LOCK_EULA.with(|flag| flag.replace(false)).then(|| {
+            fs::OpenOptions::new().read(true).share_mode(1).open(path).unwrap()
+        })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_eula_rollback_reports_the_retained_recovery_file() {
+        for previous in [None, Some("# original\r\neula=false\r\n")] {
+            let dir = fixture_directory();
+            let mut value = definition();
+            value.id = dir.file_name().unwrap().to_str().unwrap().into();
+            let path = dir.join("eula.txt");
+            if let Some(bytes) = previous {
+                fs::write(&path, bytes).unwrap();
+            }
+            save_definition(&dir, &value).unwrap();
+            use std::os::windows::fs::OpenOptionsExt;
+            let config = fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("server.json")).unwrap();
+            value.eula_accepted = true;
+            LOCK_EULA.with(|flag| flag.set(true));
+            let error = expected(save_eula(&dir, &value).unwrap_err());
+            drop(config);
+            assert!(eula_file_accepted(&dir));
+            assert_eq!(error.code, "server.eulaNotRestored");
+            let recovery = Path::new(error.params["path"].as_str().unwrap());
+            assert!(recovery.starts_with(&dir) && recovery.is_file());
+            let published = fs::read(&path).unwrap();
+            fs::write(&path, "user edit").unwrap();
+            assert!(recover_eula(&dir).is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"user edit");
+            assert!(recovery.is_file());
+            fs::write(&path, published).unwrap();
+            recover_eula(&dir).unwrap();
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), previous);
+            assert!(!recovery.exists());
+            cleanup(&dir);
+        }
     }
 
     #[test]

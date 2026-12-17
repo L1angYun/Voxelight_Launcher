@@ -365,6 +365,7 @@
     "server.forceStopFailed": "Voxelight could not stop the server process and its child processes. Check whether the server is still running and try again.",
     "server.processUnverified": "Voxelight cannot tell whether this server is still running from an earlier session. Try again; if it stays like this, restart Windows.",
     "server.consoleTimeout": "The server did not accept the command in time. It may be frozen: wait a moment, or force it to stop.",
+    "server.eulaNotRestored": "The EULA choice could not be saved or rolled back. Recovery information is in {{path}}. The launcher will retry before starting the server.",
     "server.settingsNotRestored": "The settings were not saved, and server.properties could not be put back. Check that file before you start the server.",
     "versions.unavailable": "Version list unavailable.",
     "desktop.required": "Use the desktop app for this action.",

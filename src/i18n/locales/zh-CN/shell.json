@@ -364,6 +364,7 @@
     "server.forceStopFailed": "Voxelight 无法结束服务端进程及其子进程。请检查服务端是否仍在运行，然后重试。",
     "server.processUnverified": "无法确认之前启动的服务端是否仍在运行。请重试。如果问题仍未解决，请重启 Windows。",
     "server.consoleTimeout": "服务端没有及时接收命令，可能已经卡住。请稍等，或强制停止它。",
+    "server.eulaNotRestored": "无法保存或还原 EULA 选项。恢复信息保存在 {{path}}。启动服务端前，启动器会再次尝试还原。",
     "server.settingsNotRestored": "设置没有保存，server.properties 也没能还原。启动服务端前，请先检查这个文件。",
     "versions.unavailable": "无法获取版本列表。",
     "desktop.required": "请使用桌面版执行此操作。",

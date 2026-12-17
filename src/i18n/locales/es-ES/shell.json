@@ -366,6 +366,7 @@
     "server.forceStopFailed": "Voxelight no ha podido detener el proceso del servidor y sus procesos secundarios. Comprueba si el servidor sigue en ejecución e inténtalo de nuevo.",
     "server.processUnverified": "No se puede saber si este servidor sigue en ejecución desde una sesión anterior. Inténtalo de nuevo; si continúa igual, reinicia Windows.",
     "server.consoleTimeout": "El servidor no aceptó el comando a tiempo. Puede estar bloqueado: espera un momento o fuerza su detención.",
+    "server.eulaNotRestored": "No se pudo guardar ni deshacer la elección del EULA. Los datos de recuperación están en {{path}}. El lanzador volverá a intentarlo antes de iniciar el servidor.",
     "server.settingsNotRestored": "Los ajustes no se guardaron y no se pudo restaurar server.properties. Revisa ese archivo antes de iniciar el servidor.",
     "versions.unavailable": "Lista de versiones no disponible.",
     "desktop.required": "Usa la aplicación de escritorio para esta acción.",

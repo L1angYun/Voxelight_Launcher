@@ -364,6 +364,7 @@
     "server.forceStopFailed": "Voxelight はサーバープロセスとその子プロセスを停止できませんでした。サーバーがまだ動作しているか確認してから、もう一度お試しください。",
     "server.processUnverified": "以前起動したサーバーがまだ動作しているか確認できません。もう一度お試しください。問題が解決しない場合は Windows を再起動してください。",
     "server.consoleTimeout": "サーバーが時間内にコマンドを受け取りませんでした。応答しなくなっている可能性があります。少し待つか、強制停止してください。",
+    "server.eulaNotRestored": "EULA の設定を保存できず、元に戻すこともできませんでした。復旧用ファイルは {{path}} にあります。サーバーの起動前に再度復旧を試みます。",
     "server.settingsNotRestored": "設定は保存されず、server.properties も元に戻せませんでした。サーバーを起動する前にこのファイルを確認してください。",
     "versions.unavailable": "バージョン一覧を取得できません。",
     "desktop.required": "この操作にはデスクトップ版アプリが必要です。",

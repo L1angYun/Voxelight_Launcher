@@ -410,6 +410,11 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     if detail.starts_with(LOADER_ARTIFACT_MISSING_PREFIX) {
         return AppError::new("version.loaderArtifactMissing").with_detail(detail);
     }
+    if let Some(path) = detail.strip_prefix(crate::server_manager::EULA_NOT_RESTORED) {
+        return AppError::new("server.eulaNotRestored")
+            .with_param("path", path)
+            .with_detail(detail);
+    }
     if let Some(pid) = detail.strip_prefix(crate::server_manager::SERVER_STILL_RUNNING)
         .and_then(|pid| pid.parse::<u32>().ok())
     {
