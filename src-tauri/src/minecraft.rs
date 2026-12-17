@@ -2791,15 +2791,19 @@ async fn official_metadata_at_paths_with_prefetched(
             };
             (bytes, value)
         };
-        // An unusable URL or unrelated malformed entry cannot revoke a publisher digest.
+        // Only a fully validated publisher response can supersede a disk pin.
+        // A malformed response can still pin a digest before mirror fallback.
+        let validation = validate_manifest(&manifest);
         if let Some(digest) = manifest_digest(&manifest, id) {
-            if let Err(error) = check_publisher_digest(&mut publisher_digest, candidate.mirror, digest) {
+            if !candidate.mirror && validation.is_ok() {
+                publisher_digest = Some(digest.to_owned());
+            } else if let Err(error) = check_publisher_digest(&mut publisher_digest, candidate.mirror, digest) {
                 saw_metadata_validation_error = true;
                 errors.push(format!("{}：{error}", candidate.url));
                 continue;
             }
         }
-        if let Err(error) = validate_manifest(&manifest) {
+        if let Err(error) = validation {
             crate::source_select::invalid_manifest(state, candidate.mirror);
             errors.push(format!("{}：{error}", candidate.url));
             continue;
@@ -9694,6 +9698,28 @@ mod tests {
             assert!(!directory.join(manifest_cache_file(true)).exists());
             drop(state);
             fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn validated_official_manifest_can_refresh_a_stale_digest() {
+        block_on(async {
+            let dir = source_test_directory("publisher-refresh");
+            let state = source_test_state(&dir);
+            let bytes = br#"{"id":"source-test","mainClass":"net.minecraft.client.main.Main","libraries":[]}"#;
+            let manifest = |sha1: String| manifest_fixture(vec![json!({
+                "id":"source-test","url":"https://piston-meta.mojang.com/v1/packages/source-test.json","sha1":sha1
+            })]);
+            let fresh = manifest(format!("{:x}", Sha1::digest(bytes)));
+            cache_manifest(&state, &manifest("a".repeat(40)), false).await;
+            let server = TestServer::new(&[
+                ("/piston-meta.mojang.com/mc/game/version_manifest_v2.json", 200, &fresh),
+                ("/piston-meta.mojang.com/v1/packages/source-test.json", 200, bytes),
+            ]);
+            official_metadata_with_resolver(&state, "source-test", &dir, "official", &server.resolver()).await.unwrap();
+            assert_eq!(fs::read(dir.join(manifest_cache_file(false))).unwrap(), fresh);
+            drop(state);
+            fs::remove_dir_all(dir).unwrap();
         });
     }
 
