@@ -8,7 +8,9 @@ import { createLauncherI18n } from "../i18n";
 import { ToastProvider } from "../components/ui/ToastProvider";
 import type { LauncherNotice } from "./controller/types";
 import type { NavigationPage } from "./FloatingNav";
-import type { RunningGame } from "../lib/launcher";
+import { command, type RunningGame } from "../lib/launcher";
+import { LeaveGuardProvider } from "./leaveGuard";
+import { LauncherUpdateProvider } from "../features/updates/LauncherUpdates";
 
 const launcher = vi.hoisted(() => ({
   notice: null as LauncherNotice | null,
@@ -16,11 +18,17 @@ const launcher = vi.hoisted(() => ({
   refresh: vi.fn(async () => true),
   bootstrapped: true,
   config: { patchedLwjglNoticeShown: false },
-  data: { config: { patchedLwjglNoticeShown: false }, instances: [{ id: "fixture-world", name: "合成测试世界" }] },
+  data: { config: { patchedLwjglNoticeShown: false, checkForUpdates: false }, capabilities: {}, instances: [{ id: "fixture-world", name: "合成测试世界" }] },
   running: [] as RunningGame[],
   markPatchedLwjglNoticeShown: vi.fn(async () => ({})),
 }));
 
+vi.mock("../lib/launcher", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/launcher")>()),
+  desktop: true,
+  command: vi.fn(),
+  events: async () => () => {},
+}));
 vi.mock("./controller/LauncherProvider", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./controller/LauncherProvider")>()),
   useLauncher: () => launcher,
@@ -52,7 +60,11 @@ async function show(page: NavigationPage, homeInstanceId = "fixture-world") {
     root.render(
       <I18nextProvider i18n={i18n}>
         <ToastProvider>
-          <LauncherNoticeBridge introActive={false} page={page} homeInstanceId={homeInstanceId} />
+          <LeaveGuardProvider>
+            <LauncherUpdateProvider>
+              <LauncherNoticeBridge introActive={false} page={page} homeInstanceId={homeInstanceId} />
+            </LauncherUpdateProvider>
+          </LeaveGuardProvider>
         </ToastProvider>
       </I18nextProvider>,
     );
@@ -72,6 +84,8 @@ beforeAll(async () => {
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   launcher.notice = null;
+  launcher.data.config.checkForUpdates = false;
+  vi.mocked(command).mockReset();
   launcher.dismissNotice.mockReset();
   container = document.createElement("div");
   document.body.append(container);
@@ -118,6 +132,33 @@ describe("crash notices beside Home's crash card", () => {
     expect(launcher.dismissNotice).not.toHaveBeenCalled();
   });
 
+  async function showCrashWithPendingUpdate() {
+    launcher.data.config.checkForUpdates = true;
+    vi.mocked(command).mockResolvedValueOnce({ download: "idle", check: null })
+      .mockResolvedValueOnce({ status: "newer", latestVersion: "0.7.1", installerSize: null });
+    launcher.notice = crash("fixture-world");
+    await show("home");
+    expect(command).toHaveBeenCalledWith("check_launcher_update");
+    expect(toast()).toBeNull();
+  }
+
+  it("offers the pending startup update after leaving Home without replaying or clearing the crash", async () => {
+    await showCrashWithPendingUpdate();
+    await show("library");
+    expect(toast()?.textContent).toContain("0.7.1");
+    expect(launcher.dismissNotice).not.toHaveBeenCalled();
+  });
+
+  it("holds the startup update for a new crash on leaving Home", async () => {
+    await showCrashWithPendingUpdate();
+    launcher.notice = crash("fixture-world");
+    await show("library");
+    expect(toast()?.textContent).toContain("Pack starts");
+    launcher.notice = null;
+    await show("library");
+    expect(toast()?.textContent).toContain("0.7.1");
+  });
+
   it("clears an earlier notice's toast without taking the crash away from Home's card", async () => {
     launcher.notice = { kind: "error", code: "refresh.failed" };
     await show("home");
@@ -156,10 +197,12 @@ describe("patched lwjgl.dll notices", () => {
       root.render(
         <I18nextProvider i18n={i18n}>
           <ToastProvider>
-            <PatchedLwjglProvider>
-              <LauncherNoticeBridge introActive={false} page={page} homeInstanceId={homeInstanceId} />
-              <PatchedLwjglNoticeBridge introActive={false} page={page} homeInstanceId={homeInstanceId} />
-            </PatchedLwjglProvider>
+            <LeaveGuardProvider>
+              <PatchedLwjglProvider>
+                <LauncherNoticeBridge introActive={false} page={page} homeInstanceId={homeInstanceId} />
+                <PatchedLwjglNoticeBridge introActive={false} page={page} homeInstanceId={homeInstanceId} />
+              </PatchedLwjglProvider>
+            </LeaveGuardProvider>
           </ToastProvider>
         </I18nextProvider>,
       );

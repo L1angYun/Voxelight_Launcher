@@ -76,20 +76,21 @@ export function LauncherNoticeBridge({ introActive, page, homeInstanceId }: {
   const patchedLwjgl = usePatchedLwjgl();
   const firstUse = useRef(patchedLwjgl.firstUse);
   firstUse.current = patchedLwjgl.firstUse;
-  const latest = useRef(notice);
-  latest.current = notice;
-  // The notice a page has shown in place. It stays for that page, and leaving
-  // the page does not bring its toast back.
-  const shownInPage = useRef<LauncherNotice | null>(null);
+  // Keep the card's notice for a return visit. While hidden it neither
+  // replays its toast nor holds up the startup update.
+  const [shownInPage, setShownInPage] = useState<LauncherNotice | null>(null);
+  const placement = notice && noticePlacement(notice.code, notice.params, { page, homeInstanceId });
+  const hidden = placement === "toast" && shownInPage === notice;
+  const activeToast = useRef<LauncherNotice | null>(null);
+  activeToast.current = placement === "toast" && !hidden ? notice : null;
   useEffect(() => {
     if (!notice) { dismiss("launcher"); return; }
-    const placement = noticePlacement(notice.code, notice.params, { page, homeInstanceId });
     if (placement === "none") {
       dismissNotice();
       return;
     }
-    if (placement === "page" || shownInPage.current === notice) {
-      shownInPage.current = notice;
+    if (placement === "page" || hidden) {
+      setShownInPage(notice);
       // A toast raised before the page showed it plays its own exit.
       dismiss("launcher");
       return;
@@ -105,7 +106,7 @@ export function LauncherNoticeBridge({ introActive, page, homeInstanceId }: {
     const key = [`shell:notifications.${notice.code}`, `shell:errors.${notice.code}`, `settings:errors.${notice.code}`, `accounts:errors.${notice.code}`].find(key => i18n.exists(key));
     // A toast that leaves ends its own notice, never a newer one or one a page shows.
     const release = () => {
-      if (latest.current === notice && shownInPage.current !== notice) dismissNotice();
+      if (activeToast.current === notice) dismissNotice();
     };
     const lwjglFailure = patchedLwjglFailure(notice);
     notify({
@@ -118,8 +119,8 @@ export function LauncherNoticeBridge({ introActive, page, homeInstanceId }: {
       action: notice.code === "refresh.failed" ? { label: t("common:actions.retry"), onClick: () => void refresh() }
         : lwjglFailure ? { label: t("settings:patchedLwjgl.learnMore"), onClick: patchedLwjgl.openInfo } : undefined,
     });
-  }, [notice, introActive, page, homeInstanceId, dismissNotice, refresh, t, i18n, notify, dismiss, patchedLwjgl.openInfo]);
-  return null;
+  }, [notice, introActive, page, homeInstanceId, placement, hidden, dismissNotice, refresh, t, i18n, notify, dismiss, patchedLwjgl.openInfo]);
+  return <UpdateNoticeBridge launcherNoticeHidden={hidden} />;
 }
 
 function PageStage({ page, direction, firstHome = false, restoreFocus, children }: {
@@ -592,7 +593,6 @@ function AppShellContent() {
         homeInstanceId={page === "home" ? homeInstance(config, data.instances ?? [], selectedInstance)?.id : undefined} /> : null}
       {shellReady ? <PatchedLwjglNoticeBridge introActive={introStage !== "off"} page={page}
         homeInstanceId={page === "home" ? homeInstance(config, data.instances ?? [], selectedInstance)?.id : undefined} /> : null}
-      {shellReady ? <UpdateNoticeBridge /> : null}
       {shellReady ? <a className="vx-skip-link" href="#main-content" inert={scenicActive}>{t("shell:a11y.skipToContent")}</a> : null}
       <div className="vx-app-body" data-current-page={page} data-quiet-mode={quietMode === "none" ? undefined : quietMode} data-scenic={scenicActive ? "true" : undefined}>
         <AmbientLayer

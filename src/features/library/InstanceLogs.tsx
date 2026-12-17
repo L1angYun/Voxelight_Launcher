@@ -114,6 +114,8 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     [level, searchedLines],
   );
   const visibleLevels = useMemo(() => visibleLines.map((line) => line.level), [visibleLines]);
+  // Before latest.log exists, the only line the launcher can supply is the patched LWJGL disclosure.
+  const hasLaunchDisclosure = gameLog?.path === null && gameLog.lines[0]?.level === "info";
   const hasError = useMemo(() => (gameLog?.lines ?? []).some((line) => line.level === "error"), [gameLog]);
 
   const syncScrollState = useCallback(() => {
@@ -222,7 +224,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
           <Button variant="ghost" size="sm" onClick={openLogs}>{t("library:openLogs")}</Button>
           <Button variant="ghost" size="sm" disabled={analyzing} loading={analyzing} onClick={() => void analyze()}>{t("library:workspace.analyzeLastError")}</Button>
           <LumenHelpButton
-            when={Boolean(diagnosis && diagnosis.kind !== "empty") || hasError}
+            when={Boolean(diagnosis && diagnosis.kind !== "empty") || hasLaunchDisclosure || hasError}
             label={t("shell:assistant.wake.askLogs")}
             reason={t("shell:assistant.wake.logReason", { target: instanceId ?? versionId })}
             prompt={t("shell:assistant.wake.logPrompt", { target: assistantTarget(instanceId) })}
