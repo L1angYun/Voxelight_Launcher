@@ -1427,6 +1427,17 @@ fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instanc
         .min()
 }
 
+// Without a file inventory, an exact even second less than a second before
+// launch may be a rounded-down report. Assign it to just the later session.
+fn report_predates_launch(time: SystemTime, launch: SystemTime) -> bool {
+    if time >= launch {
+        return false;
+    }
+    let even_second = time.duration_since(SystemTime::UNIX_EPOCH)
+        .is_ok_and(|stamp| stamp.subsec_nanos() == 0 && stamp.as_secs() % 2 == 0);
+    !even_second || launch.duration_since(time).is_ok_and(|age| age.as_secs() >= 1)
+}
+
 // Inside the rounding interval, compare against the files seen immediately
 // before this spawn and the first subsequent spawn in the same directory.
 fn current_file(
@@ -1439,7 +1450,7 @@ fn current_file(
         }
         match files.and_then(|f| f.before.as_ref()).and_then(|f| f.unchanged(path, log)) {
             Some(true) => return false,
-            None if !log && time < start => return false,
+            None if !log && report_predates_launch(time, start) => return false,
             _ => {}
         }
     }
@@ -1449,7 +1460,7 @@ fn current_file(
                 return false;
             }
             return files.and_then(|f| f.after.as_ref()).and_then(|f| f.unchanged(path, log))
-                .unwrap_or(time < end);
+                .unwrap_or_else(|| if log { time < end } else { report_predates_launch(time, end) });
         }
     }
     true
@@ -1471,11 +1482,9 @@ pub(crate) fn diagnose_instance_inner(
         metadata.is_file().then_some((metadata.modified().ok()?, path))
     });
     let session_end = next_shared_launch(&data, instance);
-    let session_start = instance.and_then(launch_time)
-        .or_else(|| {
-            // Allow coarse filesystem timestamps and trailing shutdown log lines.
-            latest.as_ref()?.0.checked_sub(std::time::Duration::from_secs(2))
-        });
+    let session_start = instance.and_then(launch_time);
+    // The fallback cutoff already includes the allowance for coarse timestamps.
+    let fallback_start = latest.as_ref().and_then(|(time, _)| time.checked_sub(ROUNDING));
     let files = instance.and_then(|row| data.session_files.get(&row.id));
     let latest = latest.filter(|(time, path)| current_file(path, *time, true, session_start, session_end, files))
         .map(|(_, path)| path);
@@ -1487,6 +1496,9 @@ pub(crate) fn diagnose_instance_inner(
                 && entry.file_type().is_ok_and(|t| t.is_file())
             {
                 if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+                    if session_start.is_none() && fallback_start.is_some_and(|start| modified < start) {
+                        continue;
+                    }
                     if current_file(&path, modified, false, session_start, session_end, files) {
                         candidates.push((modified, path));
                     }
@@ -2530,7 +2542,11 @@ mod tests {
         let set_time = |time| std::fs::File::options().write(true).open(&crash).unwrap().set_modified(time).unwrap();
         let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap().kind;
         // Without launch history, allow only two seconds before latest.log.
-        let latest = fixture.game.join("logs/latest.log").metadata().unwrap().modified().unwrap();
+        let latest = launch + ROUNDING;
+        std::fs::File::options().write(true).open(fixture.game.join("logs/latest.log")).unwrap()
+            .set_modified(latest).unwrap();
+        set_time(previous_even);
+        assert_eq!(diagnose(), DiagnosisKind::Mods);
         set_time(latest - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
         set_time(latest - std::time::Duration::from_secs(2));
@@ -2541,12 +2557,23 @@ mod tests {
                 game_directory: fixture.game.display().to_string(), last_played: Some(date),
                 ..Default::default()
             });
+            data.instances.push(Instance {
+                id: "earlier".into(), version_id: "earlier".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(),
+                last_played: Some(chrono::Utc.timestamp_opt(1_699_999_990, 0).unwrap().to_rfc3339()),
+                ..Default::default()
+            });
             Ok(())
         }).unwrap();
         set_time(launch - std::time::Duration::from_secs(3));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
-        // Windows FAT rounds last writes up. The preceding even second is already stale.
+        // Without a pre-launch inventory, a report at the preceding even second
+        // can be the current crash rounded down from just after launch.
         set_time(previous_even);
+        assert_eq!(diagnose(), DiagnosisKind::Memory);
+        let earlier = diagnose_instance_inner(&fixture.state, "earlier".into(), Some("earlier".into())).unwrap();
+        assert!(earlier.excerpt.is_empty());
+        set_time(previous_even + std::time::Duration::from_millis(250));
         assert_eq!(diagnose(), DiagnosisKind::Mods);
         set_time(launch);
         assert_eq!(diagnose(), DiagnosisKind::Memory);
