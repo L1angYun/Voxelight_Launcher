@@ -742,6 +742,7 @@ describe("login dialog", () => {
     expect(dialog.textContent).toContain("Using your saved custom Microsoft Client ID.");
     await click("Restore built-in app");
     expect(commandMock).toHaveBeenCalledWith("save_config", {
+      preserveAppearance: true,
       config: expect.objectContaining({ microsoftClientId: "" }),
     });
     expect(mockLauncher.reload).toHaveBeenCalledTimes(1);
@@ -758,7 +759,7 @@ describe("login dialog", () => {
     expect(button("Restore built-in app").disabled).toBe(false);
     vi.useFakeTimers();
     await click("Sign in with Microsoft");
-    expect(commandMock.mock.calls[0]).toEqual(["save_config", { config: expect.objectContaining({ microsoftClientId: "" }) }]);
+    expect(commandMock.mock.calls[0]).toEqual(["save_config", { preserveAppearance: true, config: expect.objectContaining({ microsoftClientId: "" }) }]);
     expect(commandMock.mock.calls[1]?.[0]).toBe("begin_microsoft_login");
   });
 
@@ -771,6 +772,7 @@ describe("login dialog", () => {
     vi.useFakeTimers();
     await click("Sign in with Microsoft");
     expect(commandMock.mock.calls[0]).toEqual(["save_config", {
+      preserveAppearance: true,
       config: expect.objectContaining({ microsoftClientId: "22222222-2222-2222-2222-222222222222" }),
     }]);
     expect(commandMock.mock.calls[1]?.[0]).toBe("begin_microsoft_login");
@@ -784,6 +786,10 @@ describe("login dialog", () => {
     await fill("Custom Microsoft Client ID (optional)", "22222222-2222-2222-2222-222222222222");
     expect(dialog.textContent).toContain("Using the built-in Microsoft app.");
     await click("Save Client ID");
+    expect(commandMock).toHaveBeenCalledWith("save_config", {
+      preserveAppearance: true,
+      config: expect.objectContaining({ microsoftClientId: "22222222-2222-2222-2222-222222222222" }),
+    });
     expect(dialog.textContent).toContain("Using your saved custom Microsoft Client ID.");
     expect(button("Restore built-in app").disabled).toBe(false);
   });
