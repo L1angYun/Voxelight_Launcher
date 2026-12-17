@@ -1675,7 +1675,8 @@ async fn check_dependencies(
             if let Some((name, _)) = enabled_projects.get(&dependency.mod_id).and_then(|files| files.first()) {
                 return Err(format!("{}{name}", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
             }
-            continue;
+            // A fingerprint miss cannot rule out a conflict. Long local names
+            // and MD5-only files can still match the project's file hashes.
         }
         let class = project.data.class_id.unwrap_or(0);
         let known = installed.get(&class).filter(|hashes| !hashes.is_empty());
@@ -1719,7 +1720,11 @@ async fn check_dependencies(
                 }
             }
         }
-        if let Some(file) = found {
+        if dependency.relation_type == 5 {
+            if found.is_some() {
+                return Err(format!("{}{}", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX, project.data.name));
+            }
+        } else if let Some(file) = found {
             pending.extend(file.dependencies);
         } else {
             let kind = kind_for_class(class).ok_or_else(|| dependency_install_first_error(&project.data, None))?;
@@ -3775,6 +3780,43 @@ mod tests {
         )).unwrap_err());
         assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
         assert_eq!(api.header(1, ":path").as_deref(), Some("/fingerprints/432"));
+    }
+
+    fn assert_shader_hash_conflict(name: &str, md5_only: bool) {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mods = folder.path().join("mods");
+        fs::create_dir(&mods).unwrap();
+        fs::write(mods.join(name), b"abc").unwrap();
+        let mut shader = example();
+        shader.file_name = "shader.zip".into();
+        shader.dependencies = vec![Dependency { mod_id: 999, relation_type: 5 }];
+        let mut project = u27_project(Some(true), None);
+        project["id"] = 999.into();
+        let mut installed = u27_file(Some(U27_CDN));
+        installed["modId"] = 999.into();
+        installed["fileFingerprint"] = fingerprint::fingerprint_bytes(b"abc").into();
+        let mut answers = vec![api_answer(project)];
+        if md5_only {
+            installed["hashes"].as_array_mut().unwrap().remove(0);
+            answers.push(api_answer(serde_json::json!({"exactMatches": [{"id": 999, "file": installed}]})));
+        }
+        answers.push(api_answer(serde_json::json!([installed])));
+        let api = RangeServer::new(answers);
+        let error = expected(run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
+        )).unwrap_err());
+        assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+    }
+
+    #[test]
+    fn shader_update_rejects_conflicting_mod_with_long_local_name() {
+        assert_shader_hash_conflict(&format!("{}.jar", "模".repeat(53)), false);
+    }
+
+    #[test]
+    fn shader_update_rejects_conflicting_md5_only_mod() {
+        assert_shader_hash_conflict("conflict.jar", true);
     }
 
     #[test]
