@@ -6,8 +6,9 @@
 // 2. renders every size from its own drawing in Chromium (the master for 128 and 256 px);
 // 3. writes src-tauri/icons/icon.ico (PNG entries, 16 to 256 px, including the 30 and 36 px
 //    taskbar sizes of 125% and 150% scaling), 32x32.png and 128x128.png, and the installer's
-//    installer.ico and uninstaller.ico.
+//    installer.ico, uninstaller.ico and header.bmp (requires Python with Pillow).
 //   node scripts/build-icons.mjs
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -65,6 +66,7 @@ try {
   fs.writeFileSync(path.join(icons, "128x128.png"), entries.find(entry => entry.size === 128).png);
   fs.writeFileSync(path.join(assets, "installer.ico"), icon);
   fs.writeFileSync(path.join(assets, "uninstaller.ico"), icon);
+  execFileSync("python", [path.join(root, "scripts", "generate-installer-assets.py"), "--header-only"], { windowsHide: true });
   console.log(`icon.ico: ${ICO_SIZES.map(size => `${size} from ${drawingFor(size)}`).join(", ")}`);
 } finally {
   await browser.close();
