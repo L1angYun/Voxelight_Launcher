@@ -4,6 +4,8 @@
 .vx-loading-swap { display: grid; min-width: 0; }
 .vx-loading-swap > * { grid-area: 1 / 1; min-width: 0; }
 .vx-loading-swap__placeholder { align-self: start; pointer-events: none; }
+/* Still waiting to appear: no height yet, so a quick answer moves nothing. */
+.vx-loading-swap__placeholder[data-waiting] { block-size: 0; overflow: clip; }
 /* The leaving placeholder closes up to the height of the content. */
 .vx-loading-swap:not([data-loading]) > .vx-loading-swap__placeholder { overflow: clip; }
 /* Outgoing content crossfades with the placeholder fading in (both about

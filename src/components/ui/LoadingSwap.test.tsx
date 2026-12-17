@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { parse } from "postcss";
+import { MotionConfig } from "motion/react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -36,6 +39,40 @@ it("keeps a placeholder unseen at first, so a quick answer never flashes one", a
   const placeholder = container.querySelector<HTMLElement>(".vx-loading-swap__placeholder")!;
   expect(placeholder.style.opacity).toBe("0");
   await vi.waitFor(() => expect(placeholder.style.opacity).toBe("1"), { timeout: 3000 });
+});
+
+it("keeps a placeholder out of the layout while it waits, so a quick answer never moves the panel", async () => {
+  appearance.reducedMotion = false;
+  act(() => root.render(<LoadingSwap loading placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap>));
+  const placeholder = container.querySelector<HTMLElement>(".vx-loading-swap__placeholder")!;
+  // Unseen and without height: a panel around it keeps the height it has.
+  expect(placeholder.hasAttribute("data-waiting")).toBe(true);
+  const waiting: Record<string, string> = {};
+  parse(readFileSync("src/components/ui/loading-swap.css", "utf8")).walkRules((rule) => {
+    if (!rule.selectors.some(selector => selector.trim() === ".vx-loading-swap__placeholder[data-waiting]")) return;
+    rule.walkDecls((declaration) => { waiting[declaration.prop] = declaration.value; });
+  });
+  expect(waiting["block-size"]).toBe("0");
+  expect(waiting.overflow).toBe("clip");
+  // Once the wait is over it takes its place as it fades in.
+  await vi.waitFor(() => expect(placeholder.hasAttribute("data-waiting")).toBe(false), { timeout: 3000 });
+  // A second load waits again.
+  await act(async () => root.render(<LoadingSwap loading={false} placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap>));
+  act(() => root.render(<LoadingSwap loading placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap>));
+  const next = [...container.querySelectorAll<HTMLElement>(".vx-loading-swap__placeholder")].at(-1)!;
+  expect(next.hasAttribute("data-waiting")).toBe(true);
+});
+
+it("lets a placeholder whose answer came during its wait leave without taking height", async () => {
+  appearance.reducedMotion = false;
+  // Motion runs here, so the placeholder is still there on its way out.
+  const swap = (loading: boolean) => <MotionConfig skipAnimations={false} reducedMotion="never">
+    <LoadingSwap loading={loading} placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap></MotionConfig>;
+  act(() => root.render(swap(true)));
+  act(() => root.render(swap(false)));
+  const left = container.querySelector<HTMLElement>(".vx-loading-swap__placeholder");
+  expect(left).not.toBeNull();
+  expect(left!.hasAttribute("data-waiting")).toBe(true);
 });
 
 it("fades a placeholder in when loading starts after mount", async () => {

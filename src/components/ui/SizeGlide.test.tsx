@@ -200,6 +200,44 @@ describe("SizeGlide", () => {
     expect(box().style.height).toBe("");
   });
 
+  it("does not shrink towards content still waiting for its answer, then glides once to the answer", async () => {
+    await render("Logs", { width: 300, height: 330 });
+    await frame();
+    // The next section is loading; its placeholder waits unseen and takes no height.
+    const waiting = (shown: boolean) => <SizeGlide clock={clock}><div className="vx-loading-swap" data-loading="">
+      <p className="vx-loading-swap__placeholder" data-waiting={shown ? undefined : ""}>Loading</p></div></SizeGlide>;
+    await show(waiting(false), { width: 300, height: 120 });
+    for (let index = 0; index < 10; index++) await frame();
+    expect(height()).toBe(330);
+    await resize({ width: 300, height: 100 });
+    expect(height()).toBe(330);
+    // The answer comes, taller than the old section: one glide up, never down first.
+    await show(<SizeGlide clock={clock}><div className="vx-loading-swap"><p>Rows</p></div></SizeGlide>, { width: 300, height: 563 });
+    let previous = 330;
+    for (let index = 0; index < 40 && box().style.height; index++) {
+      await frame();
+      if (!box().style.height) break;
+      expect(height()).toBeGreaterThanOrEqual(previous);
+      previous = height();
+    }
+    expect(box().style.height).toBe("");
+  });
+
+  it("shrinks to a loading placeholder once it shows", async () => {
+    await render("Logs", { width: 300, height: 330 });
+    await frame();
+    const loading = (shown: boolean) => <SizeGlide clock={clock}><div className="vx-loading-swap" data-loading="">
+      <p className="vx-loading-swap__placeholder" data-waiting={shown ? undefined : ""}>Loading</p></div></SizeGlide>;
+    await show(loading(false), { width: 300, height: 120 });
+    await frame();
+    expect(height()).toBe(330);
+    await show(loading(true), { width: 300, height: 200 });
+    await frame();
+    expect(height()).toBeLessThan(330);
+    for (let index = 0; index < 40; index++) await frame();
+    expect(box().style.height).toBe("");
+  });
+
   it("keeps the box's own padding around the content it holds", async () => {
     const padded = (text: string, size: Size) => show(
       <SizeGlide clock={clock} style={{ boxSizing: "border-box", paddingTop: "8px", paddingBottom: "4px", borderBottom: "1px solid" }}><p>{text}</p></SizeGlide>, size);

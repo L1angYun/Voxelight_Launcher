@@ -110,6 +110,17 @@ export class Glide {
   /** Pinned or moving: the layout does not set this length now. */
   get held(): boolean { return this.shown !== null; }
 
+  /** The length on screen while held. */
+  get length(): number | null { return this.shown; }
+
+  /** Stops a held length where it is on screen and keeps it there until `to` or `release`. */
+  hold(): void {
+    if (this.shown === null) return;
+    if (this.handle !== null) this.clock.cancel(this.handle);
+    this.handle = null;
+    this.run = null;
+  }
+
   /** Pins the length where it is on screen; `to` then glides it on or lets it go. A held length stays where it is. */
   pin(value: number): void {
     if (this.shown !== null) return;
