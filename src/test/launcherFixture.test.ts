@@ -15,7 +15,18 @@ async function fixture() {
   return host.__TAURI_INTERNALS__.invoke;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("uses the same ASCII mask for MCP start, rotation and status", async () => {
+  const invoke = await fixture();
+  expect.soft(await invoke("start_mcp_server")).toMatchObject({ tokenMasked: "********000001" });
+  vi.spyOn(Date, "now").mockReturnValue(123456789);
+  expect.soft(await invoke("rotate_mcp_token")).toMatchObject({ tokenMasked: "********456789" });
+  expect(await invoke("get_assistant_status")).toMatchObject({ mcp: { tokenMasked: "********456789" } });
+});
 
 it("reads an independent snapshot before finishing setup with a changed download source", async () => {
   const invoke = await fixture();

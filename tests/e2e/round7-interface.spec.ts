@@ -309,7 +309,12 @@ test("Lumen shortcuts require setup, approvals resume chat, crash diagnosis carr
   });
 
   await page.getByRole("button", { name: "启动 MCP 服务", exact: true }).click();
-  await expect(page.getByTestId("mcp-status-card")).toContainText("127.0.0.1:25590");
+  const mcp = page.getByTestId("mcp-status-card");
+  await expect(mcp).toContainText("127.0.0.1:25590");
+  await expect(mcp.getByText("********000001", { exact: true })).toBeVisible();
+  await mcp.getByRole("button", { name: "轮换令牌", exact: true }).click();
+  await expect(page.getByText("MCP 访问令牌已轮换，请更新已连接客户端中的令牌。")).toBeVisible();
+  await expect(mcp.getByText(/^\*{8}\d{6}$/)).toBeVisible();
   await expect(page.getByRole("button", { name: "复制 MCP 配置 JSON", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "停止 MCP 服务", exact: true }).click();
   await expect(page.getByTestId("mcp-status-card")).toContainText("已停止");

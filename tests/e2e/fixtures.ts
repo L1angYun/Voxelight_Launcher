@@ -1778,7 +1778,7 @@ export async function installLauncherFixture(
               running: true,
               port: mcpPort,
               url: `http://127.0.0.1:${mcpPort}/mcp`,
-              tokenMasked: `••••••••${mcpToken.slice(-6)}`,
+              tokenMasked: `********${mcpToken.slice(-6)}`,
             };
           }
           if (name === "stop_mcp_server") {
@@ -1791,7 +1791,7 @@ export async function installLauncherFixture(
               running: mcpRunning,
               port: mcpPort,
               url: mcpRunning ? `http://127.0.0.1:${mcpPort}/mcp` : null,
-              tokenMasked: mcpRunning ? `••••••••${mcpToken.slice(-6)}` : null,
+              tokenMasked: mcpRunning ? `********${mcpToken.slice(-6)}` : null,
             };
           }
           if (name === "get_mcp_token") {
