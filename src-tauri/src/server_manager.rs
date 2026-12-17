@@ -392,11 +392,14 @@ impl ServerRegistry {
         }
     }
     fn log(&self, id: &str, dir: &Path, stream: &str, text: &str, app: &Option<AppHandle>) {
+        self.log_line(id, dir, stream, text, false, app);
+    }
+    fn log_line(&self, id: &str, dir: &Path, stream: &str, text: &str, truncated: bool, app: &Option<AppHandle>) {
         let event = ServerLog {
             server_id: id.into(),
             timestamp: chrono::Utc::now().to_rfc3339(),
             stream: stream.into(),
-            message: redact_console(text),
+            message: redact_console_line(text, truncated),
         };
         if let Ok(mut logs) = self.logs.lock() {
             let ring = logs.entry(id.into()).or_default();
@@ -603,13 +606,8 @@ impl ServerRegistry {
                 Ok(size) => {
                     for byte in &chunk[..size] {
                         if *byte == b'\n' {
-                            let mut text = String::from_utf8_lossy(&line)
-                                .trim_end_matches('\r')
-                                .to_string();
-                            if truncated {
-                                text.push_str(LINE_TRUNCATED);
-                            }
-                            self.process_line(&entry, &id, &dir, stream, &text, &app);
+                            let text = String::from_utf8_lossy(&line);
+                            self.process_line(&entry, &id, &dir, stream, text.trim_end_matches('\r'), truncated, &app);
                             line.clear();
                             truncated = false;
                         } else if line.len() < 16384 {
@@ -626,11 +624,8 @@ impl ServerRegistry {
             }
         }
         if !line.is_empty() {
-            let mut text = String::from_utf8_lossy(&line).into_owned();
-            if truncated {
-                text.push_str(LINE_TRUNCATED);
-            }
-            self.process_line(&entry, &id, &dir, stream, &text, &app);
+            let text = String::from_utf8_lossy(&line);
+            self.process_line(&entry, &id, &dir, stream, &text, truncated, &app);
         }
     }
     fn process_line(
@@ -640,9 +635,10 @@ impl ServerRegistry {
         dir: &Path,
         stream: &str,
         text: &str,
+        truncated: bool,
         app: &Option<AppHandle>,
     ) {
-        self.log(id, dir, stream, text, app);
+        self.log_line(id, dir, stream, text, truncated, app);
         if text.contains("Done (") && text.contains("For help") {
             if let Ok(Some(entry)) = self.process(id) {
                 if Arc::ptr_eq(origin, &entry) && entry.alive.load(Ordering::SeqCst) {
@@ -1833,6 +1829,11 @@ fn validate_console_command(command: &str) -> Result<String, String> {
     Ok(command.into())
 }
 fn redact_console(text: &str) -> String {
+    // Both saved and in-memory log rows pass through redaction again on read.
+    redact_console_line(text, text.ends_with(LINE_TRUNCATED))
+}
+
+fn redact_console_line(text: &str, truncated: bool) -> String {
     static PASSWORD_COMMAND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)^>\s*/?(?:login|l|register|reg|changepassword|changepw|authme\s+(?:register|password|changepassword)\s+\S+)\s+")
             .expect("constant regex")
@@ -1844,7 +1845,7 @@ fn redact_console(text: &str) -> String {
     };
     let mut chars = safe.chars().filter(|c| !c.is_control() || *c == '\t');
     let mut kept: String = chars.by_ref().take(LINE_CHARS).collect();
-    if chars.next().is_some() {
+    if chars.next().is_some() || (truncated && !kept.ends_with(LINE_TRUNCATED)) {
         // Keep room for the marker, so a cut line still says it was cut.
         kept = kept.chars().take(LINE_CHARS - LINE_TRUNCATED.chars().count()).collect();
         kept.push_str(LINE_TRUNCATED);
@@ -2807,6 +2808,32 @@ mod tests {
             assert_eq!(*current.status.lock().unwrap(), "running");
             cleanup(&dir);
         });
+    }
+
+    #[test]
+    fn redacted_console_lines_keep_truncation_on_both_log_read_paths() {
+        let root = fixture_directory();
+        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let value = definition();
+        let id = &value.id;
+        let dir = server_directory(&state, id).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        save_definition(&dir, &value).unwrap();
+        let registry = ServerRegistry::default();
+        registry.fixture_alive(id);
+        let entry = registry.process(id).unwrap().unwrap();
+        let line = format!("Authorization: Bearer {}", "private".repeat(3000));
+        let input = format!("{line}\n{line}");
+        run(registry.pump(input.as_bytes(), entry, id.clone(), dir, "stdout", None));
+        for reader in [&registry, &ServerRegistry::default()] {
+            let logs = read_managed_server_logs_for_state(&state, reader, id, None).unwrap();
+            assert_eq!(logs.len(), 2);
+            for log in logs {
+                assert_eq!(log.message, format!("Authorization: [已隐藏]{LINE_TRUNCATED}"));
+            }
+        }
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
