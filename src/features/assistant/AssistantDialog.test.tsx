@@ -985,9 +985,10 @@ describe("AssistantDialog", () => {
       });
       const profiles = [profile("p", "Daily", "deepseek-flash"), profile("q", "Qwen coder", "qwen3.5-27b")];
       let current = "p";
+      let missing = "";
       const list = () => ({
         config: { schemaVersion: 2, defaultProfileId: current, profiles },
-        statuses: profiles.map((item) => ({ id: item.id, ready: true, notReadyReason: null, recoveryEffort: null,
+        statuses: profiles.map((item) => ({ id: item.id, ready: item.id !== missing, notReadyReason: item.id === missing ? "keyMissing" : null, recoveryEffort: null,
           origin: null, allowed: ["auto"], defaultLabel: null, keyState: "saved", keyOrigin: null })),
         legacy: null,
       });
@@ -995,6 +996,7 @@ describe("AssistantDialog", () => {
 
       beforeEach(() => {
         current = "p";
+        missing = "";
         commandMock.mockImplementation(async (name, args) => {
           if (name === "get_assistant_status") return statusFixture({ profileId: current, model: current === "p" ? "deepseek-flash" : "qwen3.5-27b" });
           if (name === "list_assistant_profiles") return list();
@@ -1055,6 +1057,19 @@ describe("AssistantDialog", () => {
         expect(document.querySelector(".vx-assistant-reasoning button")).toBeNull();
         await askTyped("Hello");
         expect(requests().at(-1)).toEqual({ sessionId: "session-q", prompt: "Hello" });
+      });
+
+      it("disables a duplicate that has a model but no key and explains why", async () => {
+        missing = "q";
+        await renderDialog({ profiles });
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        await act(async () => picker()!.click());
+        const option = document.querySelector<HTMLElement>('[role="option"][data-value="q"]')!;
+        expect(option.getAttribute("aria-disabled")).toBe("true");
+        expect(option.textContent).toContain("Needs an API key");
+        await act(async () => option.click());
+        expect(current).toBe("p");
       });
 
       it("hides the switcher with a single profile and offers no profile without a model", async () => {

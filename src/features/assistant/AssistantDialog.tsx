@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
-  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listenAssistantChildren, openAssistantSession,
+  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, openAssistantSession,
   resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile,
 } from "../../lib/assistantCommands";
 import { composing } from "../../lib/composition";
@@ -29,6 +29,7 @@ import type {
   AssistantTurnResponse,
   ChatMessage,
   ModelProfile,
+  ProfileStatus,
   PendingToolCall,
   ToolTraceItem,
 } from "../../lib/assistantTypes";
@@ -774,9 +775,23 @@ export function AssistantDialog({
     return null;
   }
 
+  const [readiness, setReadiness] = useState(new Map<string, ProfileStatus>());
+  const profileKey = profiles.length > 1 ? profiles.map((item) => `${item.id}:${item.revision}`).join(",") : "";
+  useEffect(() => {
+    if (!open || !profileKey) return;
+    let active = true;
+    setReadiness(new Map());
+    void listProfiles().then((list) => {
+      if (active) setReadiness(new Map(list.statuses.map((item) => [item.id, item])));
+    }).catch((cause) => {
+      if (active) setError(normalizeError(cause));
+    });
+    return () => { active = false; };
+  }, [open, profileKey]);
+
   async function switchProfile(id: string) {
     const next = profiles.find((item) => item.id === id);
-    if (!next || id === status?.profileId || switching || inFlightRef.current) return;
+    if (!next?.model || !readiness.get(id)?.ready || id === status?.profileId || switching || inFlightRef.current) return;
     setSwitching(true);
     try {
       await setDefaultProfile(next);
@@ -876,8 +891,12 @@ export function AssistantDialog({
           value={status.profileId}
           disabled={switching || busy || locked}
           onChange={(value) => void switchProfile(value)}
-          options={profiles.map((item) => ({ value: item.id, label: item.name,
-            metadata: item.model || t("shell:assistant.profileNoModel"), disabled: !item.model }))}
+          options={profiles.map((item) => {
+            const state = readiness.get(item.id);
+            const metadata = state?.notReadyReason ? t(`settings:assistant.profiles.state.${state.notReadyReason}`)
+              : item.model || t("shell:assistant.profileNoModel");
+            return { value: item.id, label: item.name, metadata, disabled: !item.model || !state?.ready };
+          })}
         />
       ) : undefined}
     >
