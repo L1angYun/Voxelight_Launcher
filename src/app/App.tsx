@@ -97,7 +97,7 @@ export function LauncherNoticeBridge({ introActive, page, homeInstanceId }: {
     // The note that this start used the patched lwjgl.dll names the game and
     // says it started, so the launch toast gives way to it.
     const launched = notice.code === "game.launched" || notice.code === "game.launchedNamed";
-    if (launched && firstUse.current?.shown === "toast") {
+    if (launched && firstUse.current?.shown === "toast" && firstUse.current.gameId === notice.params?.gameId) {
       dismissNotice();
       return;
     }
