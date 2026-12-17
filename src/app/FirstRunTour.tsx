@@ -203,7 +203,9 @@ export function FirstRunTour({
         appearancePatchRef.current = {};
       }
       if (Object.keys(otherPatchRef.current).length > 0) {
-        initialConfigRef.current = await saveConfig({ ...initialConfigRef.current, ...otherPatchRef.current }, { preserveAppearance: true });
+        // Player can save a client ID independently of this tour's preview.
+        const saved = await command<Config>("get_config");
+        initialConfigRef.current = await saveConfig({ ...saved, ...otherPatchRef.current }, { preserveAppearance: true });
         otherPatchRef.current = {};
       }
     } catch (cause) {

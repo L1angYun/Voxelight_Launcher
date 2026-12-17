@@ -79,6 +79,7 @@ function installLauncher({ bootstrapped = true, tourCompleted = false }: { boots
     stub.config = next;
     return next;
   });
+  vi.mocked(command).mockImplementation(async (name) => name === "get_config" ? stub.config : undefined);
   state.launcher = stub as unknown as LauncherContextValue;
   return stub;
 }
@@ -727,6 +728,17 @@ describe("FirstRunTour", () => {
     await click(source);
     for (let i = 0; i < 2; i += 1) await click(tourButton("Next"));
   }
+
+  it("keeps the client ID saved in Player when finishing with only a runtime change", async () => {
+    const stub = installLauncher();
+    await render(createElement(FirstRunTour));
+    // The login dialog saved independently, even if refreshing the controller failed.
+    vi.mocked(command).mockResolvedValue({ ...stub.config, microsoftClientId: "new-client" });
+    await chooseSecondSource();
+    await click(tourButton("Start using Voxelight"));
+    expect(stub.config.microsoftClientId).toBe("new-client");
+    expect(stub.config.downloadSource).not.toBe(defaults.downloadSource);
+  });
 
   it("keeps choices that could not be saved, and saves them on Retry", async () => {
     const stub = installLauncher();
