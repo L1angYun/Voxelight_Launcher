@@ -126,7 +126,9 @@ export function AssistantSettings({
   onOpenAssistant,
   requestKeyChange,
   onModelCommit,
+  flushAssistant,
 }: SettingsSectionProps & {
+  flushAssistant: () => Promise<SettingsSectionProps["config"] | null>;
   requestKeyChange: () => Promise<boolean>;
   onOpenAssistant?: () => void;
   onModelCommit: (input: HTMLInputElement) => void;
@@ -258,7 +260,20 @@ export function AssistantSettings({
     });
   }
 
-  const listKey = `${ref?.id}|${ref?.revision}|${presetId}|${config.assistantProvider}|${shownAddress}`;
+  async function flushedTarget(): Promise<ProfileTarget | null> {
+    if (!target) return null;
+    const latest = await flushAssistant();
+    // Keep the destination the user chose. Never redirect a pending action
+    // to a different profile, endpoint or model while awaiting the save.
+    if (!mountedRef.current || !latest || latest.assistant?.defaultProfileId !== config.assistant?.defaultProfileId
+      || latest.assistantProvider !== config.assistantProvider || latest.assistantModel.trim() !== modelName
+      || effectiveBaseUrl(latest.assistantProvider, latest.assistantBaseUrl) !== shownAddress) return null;
+    return { ...target, revision: savedDefaultProfile(latest)?.revision ?? target.revision };
+  }
+
+  const listKeyFor = (revision?: number) => `${ref?.id}|${revision}|${presetId}|${config.assistantProvider}|${shownAddress}`;
+  const listKey = listKeyFor(ref?.revision);
+  const testGeneration = useRef(0);
   const testKey = `${listKey}|${modelName}`;
   const currentTestKey = useRef(testKey);
   currentTestKey.current = testKey;
@@ -350,22 +365,30 @@ export function AssistantSettings({
 
   async function testConnection() {
     if (!target) return;
-    const key = testKey;
-    setConnection({ key, state: "running" });
+    const generation = ++testGeneration.current;
+    setConnection({ key: testKey, state: "running" });
+    const next = await flushedTarget();
+    if (!mountedRef.current || generation !== testGeneration.current) return;
+    if (!next) {
+      setConnection(null);
+      return;
+    }
+    const key = `${listKeyFor(next.revision)}|${modelName}`;
+    if (key !== testKey) setConnection({ key, state: "running" });
+    // A quick reply can arrive before React renders the saved revision.
+    const stillCurrent = () => currentTestKey.current === key || currentTestKey.current === testKey;
+    let report: AssistantConnectionReport;
     try {
-      const report = await testProfileConnection(target);
-      if (mountedRef.current && key === currentTestKey.current) setConnection({ key, state: "done", report });
+      report = await testProfileConnection(next);
     } catch (cause) {
-      if (!mountedRef.current || key !== currentTestKey.current) return;
-      setConnection({ key, state: "done", report: {
+      report = {
         reachable: null, fieldAccepted: null, signalObserved: false, toolResultSubmitted: false, toolExchangeVerified: false, baselineAccepted: null,
         ok: false, endpoint: currentOrigin ?? "", model: modelName, answeredModel: null, latencyMs: null, listed: null, tools: false,
         failure: failureOf(cause),
-      } });
-    } finally {
-      if (mountedRef.current && key !== currentTestKey.current) {
-        setConnection((current) => current?.key === key ? null : current);
-      }
+      };
+    }
+    if (mountedRef.current && generation === testGeneration.current) {
+      setConnection(stillCurrent() ? { key, state: "done", report } : null);
     }
   }
 
@@ -382,10 +405,12 @@ export function AssistantSettings({
     return keySave.run(async () => {
       setBusyKey(true);
       try {
-        if (!target || (secret.trim() && keyDraft?.destination !== destination)) return false;
+        if (secret.trim() && keyDraft?.destination !== destination) return false;
+        const next = await flushedTarget();
+        if (!next) return false;
         const result = secret.trim()
-          ? await saveProfileKey(target, currentOrigin ?? "", secret)
-          : effectiveStatus?.legacyRecovery ? await clearLegacyKey() : await clearProfileKey(target);
+          ? await saveProfileKey(next, currentOrigin ?? "", secret)
+          : effectiveStatus?.legacyRecovery ? await clearLegacyKey() : await clearProfileKey(next);
         if (mountedRef.current) {
           setKeyDraft((draft) => draft === keyDraft && draft?.secret === secret ? null : draft);
           await onPersistedPatch(profilePatch(result.config));

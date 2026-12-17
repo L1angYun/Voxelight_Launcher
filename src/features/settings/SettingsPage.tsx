@@ -34,6 +34,7 @@ import { GameSettings } from "./GameSettings";
 import { JavaSettings } from "./JavaSettings";
 import { DownloadSettings } from "./DownloadSettings";
 import { AssistantSettings } from "./AssistantSettings";
+import { draftPending } from "./LumenProfiles";
 import { AboutSettings } from "./AboutSettings";
 import { SettingsSaveStatus, type SettingsSavePhase } from "./SettingsSaveStatus";
 import {
@@ -515,6 +516,16 @@ export function SettingsPage({
     runningRef.current = promise;
     return promise;
   }, [pendingBlocker, pendingChanges, persistLoop]);
+
+  const flushAssistant = useCallback(async () => {
+    // A click can follow the field's blur before the new profile revision renders.
+    if (runningRef.current || draftPending(draftRef.current)) {
+      uncommitted.current.delete("assistantModel");
+      uncommitted.current.delete("assistantBaseUrl");
+      if (!(await save(false)).ok) return null;
+    }
+    return draftRef.current;
+  }, [save]);
 
   const scheduleSave = useCallback((delay = 400) => {
     window.clearTimeout(saveTimer.current);
@@ -1100,7 +1111,10 @@ export function SettingsPage({
                   {section === "game" ? <GameSettings {...sectionProps} /> : null}
                   {section === "java" ? <JavaSettings {...sectionProps} /> : null}
                   {section === "downloads" ? <DownloadSettings {...sectionProps} savedConfig={savedRef.current} /> : null}
-                  {section === "assistant" ? <AssistantSettings {...sectionProps} onModelCommit={commitField} requestKeyChange={sectionGuard.requestLeave} onOpenAssistant={onOpenAssistant} /> : null}
+                  {section === "assistant" ? (
+                    <AssistantSettings {...sectionProps} onModelCommit={commitField} flushAssistant={flushAssistant}
+                      requestKeyChange={sectionGuard.requestLeave} onOpenAssistant={onOpenAssistant} />
+                  ) : null}
                   {section === "about" ? <AboutSettings {...sectionProps} focusUpdates={focusUpdates} onFocusHandled={focusHandled} /> : null}
                 </LeaveGuardScope>
               </SectionPanel>

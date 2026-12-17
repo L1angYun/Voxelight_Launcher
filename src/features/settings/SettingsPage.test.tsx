@@ -1201,6 +1201,101 @@ describe("credentials and section guards", () => {
     expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("OpenAI");
   });
 
+  async function pendingModelSave() {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    const write = deferred<Config>();
+    saveConfigMock.mockImplementationOnce(() => write.promise);
+    await render();
+    await click("Lumen & MCP");
+    await fill("Model", "deepseek-v4-pro");
+    await blurField("Model");
+    const saved = structuredClone(saveConfigMock.mock.calls[0][0]);
+    Object.assign(saved.assistant!.profiles[0], { revision: 8, model: saved.assistantModel, thinking: "auto" });
+    return {
+      finish: () => act(async () => write.resolve(saved)),
+      fail: () => act(async () => write.reject(new LauncherError("storage.stateChanged"))),
+    };
+  }
+
+  it.each([true, false])("keeps the connection result when the model save finishes after the click (success %s)", async (ok) => {
+    const save = await pendingModelSave();
+    const probe = deferred<object>();
+    connectionReport = probe.promise;
+    await click("Test connection");
+    expect.soft(commandMock).not.toHaveBeenCalledWith("test_assistant_connection", expect.anything());
+    await save.finish();
+    expect.soft(commandMock).toHaveBeenCalledWith("test_assistant_connection", {
+      target: expect.objectContaining({ id: "p", revision: 8, model: "deepseek-v4-pro" }),
+    });
+    expect.soft(container.querySelector<HTMLButtonElement>(".vx-assistant-test button")?.disabled).toBe(true);
+    await act(async () => probe.resolve({
+      ok, model: "deepseek-v4-pro", latencyMs: 23, reachable: true, fieldAccepted: null,
+      failure: ok ? null : { kind: "balance", status: 402 },
+    }));
+    expect(container.querySelector(".vx-assistant-test__result")?.textContent)
+      .toContain(ok ? "Connected" : "Insufficient credit");
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears only the saved key at the new revision after an address edit", async () => {
+    withProfile();
+    savedKeyEndpoint = "https://api.deepseek.com";
+    const write = deferred<Config>();
+    saveConfigMock.mockImplementationOnce(() => write.promise);
+    await render();
+    await click("Lumen & MCP");
+    const baseUrl = "https://relay.example.invalid/v1";
+    await fill("API address", baseUrl);
+    await blurField("API address");
+    await click("Clear saved key");
+    expect.soft(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    const saved = structuredClone(saveConfigMock.mock.calls[0][0]);
+    Object.assign(saved.assistant!.profiles[0], { revision: 8, route: { kind: "custom", style: "openai", baseUrl } });
+    await act(async () => write.resolve(saved));
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: { kind: "clearKey", id: "p", revision: 8 } });
+  });
+
+  it("does not send the old probe if the model changes again during the save", async () => {
+    const save = await pendingModelSave();
+    await click("Test connection");
+    await fill("Model", "another-model");
+    await save.finish();
+    expect(commandMock).not.toHaveBeenCalledWith("test_assistant_connection", expect.anything());
+    expect(inputValue("Model")).toBe("another-model");
+    expect(button("Test connection").disabled).toBe(false);
+  });
+
+  it("saves a key against the revision returned by the pending model save", async () => {
+    const save = await pendingModelSave();
+    await fill("Lumen API key", "replacement");
+    await click("Save key");
+    expect.soft(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    await save.finish();
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", {
+      change: expect.objectContaining({ kind: "saveKey", id: "p", revision: 8, model: "deepseek-v4-pro", secret: "replacement" }),
+    });
+    expect(inputValue("Lumen API key")).toBe("");
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the key draft and skips the key write if the pending model save fails", async () => {
+    const save = await pendingModelSave();
+    await fill("Lumen API key", "replacement");
+    await click("Save key");
+    await save.fail();
+    expect(inputValue("Lumen API key")).toBe("replacement");
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+  });
+
+  it("uses the saved revision even when the connection reply arrives before the next render", async () => {
+    const save = await pendingModelSave();
+    connectionReport = { ok: true, model: "deepseek-v4-pro", latencyMs: 5, reachable: true, fieldAccepted: null };
+    await click("Test connection");
+    await save.finish();
+    expect(container.querySelector(".vx-assistant-test__result")?.textContent).toContain("Connected");
+  });
+
   it("adopts a cloned profile revision before saving a key without resubmitting the old draft", async () => {
     const baseUrl = "https://api.deepseek.com";
     mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: baseUrl,
