@@ -119,8 +119,11 @@ it("glides both dimensions when a wrapped launcher message shrinks to one line",
     await click("#launcher");
     const box = document.querySelector<HTMLElement>(".vx-toast .vx-size-glide")!;
     const content = box.querySelector<HTMLElement>(".vx-size-glide__content")!;
+    const dismiss = content.querySelector("button")!;
+    await act(async () => dismiss.focus());
     const size: Record<string, string> = {};
-    parse(readFileSync("src/design/overlays.css", "utf8")).walkRules(".vx-toast__size", rule => {
+    parse(readFileSync("src/design/overlays.css", "utf8")).walkRules(/^\.vx-toast__size/, rule => {
+      if (!box.matches(rule.selector)) return;
       rule.walkDecls(decl => { size[decl.prop] = decl.value; });
     });
     // jsdom has no flex layout. A stretched row measures the pinned height until release.
@@ -137,7 +140,10 @@ it("glides both dimensions when a wrapped launcher message shrinks to one line",
     expect(box.style.height).toBe("80px");
     expect(content.offsetHeight).toBe(40);
     expect(content.querySelector(".vx-toast__body")?.textContent).toBe("Launch failed");
-    expect(content.querySelector("button")).not.toBeNull();
+    expect(document.activeElement).toBe(dismiss);
+    expect(box.style.overflow).toBe("clip");
+    // The halo extends one pixel past the outer edge of the focus ring.
+    expect(size["overflow-clip-margin"]).toBe("calc(var(--focus-ring-offset) + var(--focus-ring-width) + 1px)");
   } finally {
     if (animate) Element.prototype.animate = animate;
     else Reflect.deleteProperty(Element.prototype, "animate");
