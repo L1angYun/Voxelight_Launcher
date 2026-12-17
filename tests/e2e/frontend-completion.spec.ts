@@ -313,3 +313,25 @@ test("completion: the first-run card never half-covers the home column", async (
   await expect(page.locator(".vx-tour__card")).toHaveCount(0);
   await expect(page.locator(".vx-home__stage")).toHaveCSS("visibility", "visible");
 });
+
+test("completion: the window can be moved, minimized and closed during the first-run setup", async ({ page }) => {
+  await installLauncherFixture(page, { tourCompleted: false, effects: "full" });
+  await page.goto("/?next-ui");
+  await expect(page.locator(".vx-tour__card")).toBeVisible();
+  const under = await page.evaluate(() => {
+    const at = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    };
+    const bar = document.querySelector(".vx-window-chrome")!;
+    return {
+      buttons: [...bar.querySelectorAll(".vx-window-chrome__controls button")].map(button => button.contains(at(button))),
+      // The brand still drags the window, and so does what stands locked in the bar.
+      drags: [".vx-window-chrome__brand", ".vx-floating-nav", ".vx-topbar"].map(part => at(bar.querySelector(part)!)?.closest("[data-tauri-drag-region]") === bar),
+      // Pages and panels stay out of reach until the setup is done.
+      pages: [...bar.querySelectorAll(".vx-floating-nav__item, .vx-topbar button")].filter(item => item.contains(at(item))).length,
+      content: document.querySelector("#main-content")!.contains(document.elementFromPoint(innerWidth - 200, innerHeight - 200)),
+    };
+  });
+  expect(under).toEqual({ buttons: [true, true, true], drags: [true, true, true], pages: 0, content: false });
+});

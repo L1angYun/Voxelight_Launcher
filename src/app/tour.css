@@ -58,8 +58,8 @@
 
 /* First-run setup: a 600 px card on the reading-page left edge. At 1440 it
    starts at x=112 and ends well short of the character; at 1050 it starts at
-   x=24. The bar above stays visible as the map. */
-.vx-tour { position: fixed; inset: 0; z-index: var(--z-popover); pointer-events: auto; }
+   x=24. The bar above stays visible as the map, and its window buttons stay in reach. */
+.vx-tour { position: fixed; inset: var(--shell-height, 82px) 0 0; z-index: var(--z-popover); pointer-events: auto; }
 .vx-tour[data-present="false"] { pointer-events: none; }
 /* The card owns the screen while it is open: the Home dock and hotbar step
    back completely. The dock fades back in once the card is gone, because both

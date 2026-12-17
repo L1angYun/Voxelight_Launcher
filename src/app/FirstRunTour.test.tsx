@@ -792,11 +792,27 @@ describe("FirstRunTour", () => {
     page.append(main);
     await render(createElement(FirstRunTour));
     expect(tour()!.getAttribute("aria-modal")).toBe("true");
-    expect(page.inert).toBe(true);
+    expect(main.inert).toBe(true);
     await pressKey("Escape");
-    expect(page.inert).toBe(false);
+    expect(main.inert).toBe(false);
     expect(document.activeElement).toBe(main);
     page.replaceWith(main);
+  });
+
+  it("locks the title bar's pages but not its window buttons", async () => {
+    installLauncher();
+    const page = document.createElement("div");
+    page.className = "vx-app-body";
+    page.innerHTML = `<header class="vx-window-chrome"><div class="vx-window-chrome__bar"><div class="vx-window-chrome__identity"></div>
+      <nav></nav><div class="vx-topbar"></div><div class="vx-window-chrome__controls"></div></div></header>`;
+    document.body.append(page);
+    try {
+      await render(createElement(FirstRunTour));
+      const locked = [...page.querySelectorAll<HTMLElement>("*")].filter((element) => element.inert).map((element) => element.className || element.localName);
+      expect(locked).toEqual(["nav", "vx-topbar"]);
+    } finally {
+      page.remove();
+    }
   });
 
   it("leaves the keyboard to a dialog that opened over it", async () => {

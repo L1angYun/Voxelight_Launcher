@@ -83,6 +83,8 @@ function proxyHostKey(host: string) {
   }
 }
 
+const COVERED = ".vx-skip-link, .vx-app-body > :not(.vx-window-chrome), .vx-window-chrome__bar > :not(.vx-window-chrome__identity, .vx-window-chrome__controls)";
+
 /** A drawer that was open under the setup is still the active layer. */
 function focusCoveredLayer() {
   (document.querySelector<HTMLElement>('.vx-app-body [role="dialog"][aria-modal="true"]')
@@ -151,11 +153,12 @@ export function FirstRunTour({
   const visible = tourOpen && introStage === "off";
   const presenting = visible || (present && introStage === "off");
   useOverlayGlass(cardRef, "sheet", presenting);
-  // The setup is modal: what it covers cannot be reached or read behind it.
+  // The setup is modal: what it covers cannot be reached or read behind it. The title
+  // bar keeps its window buttons and still drags the window; only its pages are locked.
   // First of the effects, so the page is live again before focus returns there.
   useLayoutEffect(() => {
     if (!visible) return;
-    const covered = [...document.querySelectorAll<HTMLElement>(".vx-app-body, .vx-skip-link")].filter((element) => !element.inert);
+    const covered = [...document.querySelectorAll<HTMLElement>(COVERED)].filter((element) => !element.inert);
     for (const element of covered) element.inert = true;
     return () => { for (const element of covered) element.inert = false; };
   }, [visible]);

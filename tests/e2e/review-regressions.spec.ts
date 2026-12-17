@@ -126,7 +126,9 @@ test("a tour opened from scenic mode owns the keyboard and focus", async ({ page
   await expect(tour).toBeVisible();
   // The scenic overlay must be gone before the tour can receive key presses.
   await expect(page.locator(".vx-scenic-overlay")).toHaveCount(0);
-  await expect(page.locator(".vx-app-main")).not.toHaveAttribute("inert", "");
+  await expect(page.locator(".vx-window-chrome")).not.toHaveAttribute("inert", "");
+  // The setup itself locks the page it covers.
+  await expect(page.locator(".vx-app-main")).toHaveAttribute("inert", "");
 
   // From the focused tour heading, Shift+Tab reaches Skip; Enter operates it.
   await expect(tour.locator(".vx-tour__heading")).toBeFocused();
@@ -135,6 +137,7 @@ test("a tour opened from scenic mode owns the keyboard and focus", async ({ page
   await expect(skip).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(tour).toHaveCount(0);
+  await expect(page.locator(".vx-app-main")).not.toHaveAttribute("inert", "");
   await expect(page.getByRole("main")).toBeFocused();
 });
 
