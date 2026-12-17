@@ -564,6 +564,7 @@ impl PackFileDownload<'_> {
                 };
                 let error = match result {
                     Ok(()) => return Ok(()),
+                    Err(error) if error == crate::network::Error::Authentication.code() => return Err(error),
                     Err(error) => error,
                 };
                 let after = slot.as_ref().map(crate::parts::ResumablePart::mark);
@@ -670,7 +671,12 @@ async fn fetch_whole(
     if let Some(failure) = crate::request_pacing::cooldown(&origin) {
         return Err(format!("整合包文件下载失败（HTTP {}）", failure.status));
     }
-    let response = within_stall(&control, request.send()).await?.map_err(|_| "整合包文件下载失败")?;
+    let response = crate::parts::transfer_response(within_stall(&control, request.send()).await?)
+        .map_err(|error| if error == crate::network::Error::Authentication.code() {
+            error
+        } else {
+            "整合包文件下载失败".into()
+        })?;
     if !response.status().is_success() {
         // The wait the server asks for holds for every later request to it.
         let failure = crate::request_pacing::HttpFailure::from_response(&response);
@@ -2561,7 +2567,7 @@ async fn curseforge_pack_versions(
 }
 
 #[tauri::command]
-pub async fn list_modpack_versions(state: State<'_, Arc<LauncherState>>, project_id: String) -> Result<Vec<ModpackVersion>, String> {
+pub async fn list_modpack_versions(state: State<'_, Arc<LauncherState>>, project_id: String) -> crate::errors::AppResult<Vec<ModpackVersion>> {
     let mut versions = fetch_pack_versions(&state, &project_id).await?;
     versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
     versions

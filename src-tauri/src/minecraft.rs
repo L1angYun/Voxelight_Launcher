@@ -1947,10 +1947,9 @@ async fn download_once(
         return Err(TransferError::Http(http));
     }
     let request = client.get(request_url).timeout(crate::parts::TRANSFER_TIMEOUT);
-    let response = crate::parts::within_stall(&policy, request.send())
-        .await?
-        // reqwest errors print the request URL; keep it (and any signed query) out of logs.
-        .map_err(|error| error.without_url().to_string())?;
+    let response = crate::parts::transfer_response(
+        crate::parts::within_stall(&policy, request.send()).await?,
+    )?;
     if response.status().is_client_error() || response.status().is_server_error() {
         let http = crate::request_pacing::HttpFailure::from_response(&response);
         // Make the deadline visible before releasing the connection permit.
@@ -2246,6 +2245,9 @@ async fn ensure_download_with_policy(
             }
             refetched |= discarded;
             let Err(error) = result else { return Ok(true) };
+            if matches!(&error, TransferError::Other(message) if message == crate::network::Error::Authentication.code()) {
+                return Err(crate::network::Error::Authentication.code().into());
+            }
             // No full URL: a signed query string must not reach the log.
             errors.push(format!("{}：{error}", candidate_label(&candidate.url, candidate.mirror)));
             let delay = Duration::from_millis(500 * attempt.max(1) as u64);

@@ -1106,6 +1106,9 @@ pub(crate) fn resource_parts(state: &LauncherState, directory: &Path) -> Option<
 /// HTTP status and for what the HTTP library reports in English (a dropped
 /// connection, a broken body); the launcher's own messages stay as they are.
 pub(crate) fn transfer_message(error: String, source: &str) -> String {
+    if error == crate::network::Error::Authentication.code() {
+        return error;
+    }
     if let Some(rest) = error.strip_prefix("下载失败（HTTP ") {
         return format!("{source} 资源下载失败（HTTP {rest}");
     }
@@ -1226,7 +1229,8 @@ async fn download_resumable(
             failures += 1;
         }
         // No retry changes these answers, as before C9: they end the download.
-        let settled = refused(&error)
+        let settled = error == crate::network::Error::Authentication.code()
+            || refused(&error)
             || error == crate::parts::SIZE_MISMATCH
             || error == crate::parts::OVERRUN
             || untrusted.load(std::sync::atomic::Ordering::SeqCst);
@@ -1332,9 +1336,15 @@ async fn download_verified_progress(
                 }
             };
             let control = &state.control;
-            let response = crate::parts::within_stall(&control, client.get(url.clone()).send())
-                .await?
-                .map_err(|_| DownloadAttemptError::Retry("下载 Modrinth 资源失败，请重试".into()))?;
+            let response = crate::parts::transfer_response(
+                crate::parts::within_stall(&control, client.get(url.clone()).send()).await?,
+            ).map_err(|error| {
+                if error == crate::network::Error::Authentication.code() {
+                    DownloadAttemptError::Fatal(error)
+                } else {
+                    DownloadAttemptError::Retry("下载 Modrinth 资源失败，请重试".into())
+                }
+            })?;
             if !response.status().is_success() {
                 let http = crate::request_pacing::HttpFailure::from_response(&response);
                 http.record(&origin, Duration::from_millis(500 * (attempt + 1)));
@@ -9976,6 +9986,37 @@ mod tests {
 
     fn c9_bytes() -> Vec<u8> {
         (0..2 * C9_MIB + 7).map(|index| (index * 7 % 251) as u8).collect()
+    }
+
+    #[test]
+    fn modrinth_proxy_authentication_ends_small_and_resumable_downloads_immediately() {
+        let (root, state) = resource_fixture();
+        let parts = crate::parts::Reuse::new(crate::parts::PartStore::new(root.join("parts")));
+        let runtime = c8_runtime();
+        let mut outcomes = Vec::new();
+        for tunnel in [true, false] {
+            for size in [3, crate::parts::RESUME_MIN] {
+                let proxy = RangeServer::repeating(vec![Scripted::status(407)]);
+                let builder = reqwest::Client::builder();
+                let (client, url) = if tunnel {
+                    let tunnel = reqwest::Proxy::all(format!("http://{}", proxy.address)).unwrap();
+                    (builder.proxy(tunnel), "https://cdn.modrinth.com/data/test.jar".to_owned())
+                } else {
+                    (builder.no_proxy().resolve("cdn.modrinth.com", proxy.address.parse().unwrap()), c9_url(&proxy))
+                };
+                let file = ResourceFile {
+                    filename: "test.jar".into(), primary: true, url, size,
+                    hashes: FileHashes { sha512: "a".repeat(128) },
+                };
+                let result = runtime.block_on(download_verified_progress(
+                    &state, &file, &root.join("next"), Some(&parts), ResourceKind::Mod, client.build().unwrap(), None,
+                ));
+                outcomes.push((proxy.count(), result.unwrap_err()));
+            }
+        }
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(outcomes, vec![(1, "proxy.authentication".to_owned()); 4]);
     }
 
     #[test]
