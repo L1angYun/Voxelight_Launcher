@@ -1792,9 +1792,10 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
         let journal = read_journal(&path, directory)?;
         let can_recover = match recovery_kind(&journal, folder)? {
             None => false,
-            Some(Recovery::Commit) if matches!(journal.status.as_str(), "staged" | "parking") => has_copy(folder, "next"),
             Some(Recovery::Rollback) if has_copy(folder, "rolled-forward") => true,
+            // Parked originals can reappear even if next cannot be inspected right now.
             Some(_) if has_copy(folder, "before") => true,
+            Some(Recovery::Commit) if matches!(journal.status.as_str(), "staged" | "parking") => has_copy(folder, "next"),
             // A first install can publish next without ever creating a backup.
             Some(_) if !journal.before_exists && directory.is_dir() => {
                 snapshot(directory)?.as_ref() == Some(&journal.after)
@@ -2525,6 +2526,24 @@ mod tests {
         let reopened = reopened.unwrap();
         assert_eq!(reopened.before, journal.before);
         assert_eq!(reopened.after, journal.after);
+    }
+
+    #[test]
+    fn parked_originals_block_planning_while_next_is_unavailable() {
+        let (root, live, transaction, path, mut journal) = setup();
+        journal.status = "parking".into();
+        save_journal(&path, &journal).unwrap();
+        fs::rename(&live, transaction.join("before")).unwrap();
+        // Make the next lookup fail while the original is still parked.
+        let next = transaction.join("next");
+        let unavailable = transaction.join("unavailable");
+        fs::rename(&next, &unavailable).unwrap();
+        let check = require_no_pending(&live);
+        fs::rename(unavailable, next).unwrap();
+        recover_one(&live, &journal.id).unwrap();
+        assert!(live.join("old.jar").is_file());
+        cleanup(&root);
+        assert_eq!(check.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED);
     }
 
     #[test]
