@@ -2682,6 +2682,9 @@ async fn official_metadata_at_paths_with_prefetched(
     needed_by: Option<&str>,
 ) -> Result<Value, String> {
     validate_id(id)?;
+    if read_only_installed.is_none() {
+        crate::instances::require_version_available(state, root, id)?;
+    }
     record_active_data_dir(&state.data_dir);
     let relative = format!("versions/{id}/{id}.json");
     let local_path = safe_join(root, &relative)?;
@@ -3236,6 +3239,9 @@ async fn install_with_effective_source_resolved(
         .as_str()
         .unwrap_or(id)
         .to_owned();
+    if client_id != id {
+        crate::instances::require_version_available(state, root, &client_id)?;
+    }
     let mut files = BTreeMap::new();
     let mut client = download_from(
         &metadata["downloads"]["client"],
@@ -6427,6 +6433,37 @@ mod tests {
             "versions": versions,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn inherited_repair_respects_a_parked_parent() {
+        block_on(async {
+            let dir = source_test_directory("parked-parent");
+            let state = source_test_state(&dir);
+            let root = dir.join("game");
+            let parent = root.join("versions/source-test");
+            let loader = root.join("versions/loader-test");
+            fs::create_dir_all(&loader).unwrap();
+            fs::write(loader.join("loader-test.json"), br#"{"id":"loader-test","inheritsFrom":"source-test"}"#).unwrap();
+            let profile = br#"{"id":"source-test","mainClass":"net.minecraft.client.main.Main","libraries":[]}"#;
+            let manifest = manifest_fixture(vec![json!({
+                "id":"source-test", "url":"https://piston-meta.mojang.com/v1/packages/source-test.json",
+                "sha1":format!("{:x}", Sha1::digest(profile))
+            })]);
+            cache_manifest(&state, &manifest, false).await;
+            cache_verified_profile(&state, "source-test", profile).await.unwrap();
+            let folder = dir.join("instance-backups/base");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("restore-in-progress.json"), json!({
+                "token":uuid::Uuid::new_v4(), "before":{"gameDirectory":parent},
+                "after":{"gameDirectory":parent}, "selected":{"id":uuid::Uuid::new_v4(),"manifestSha256":"test"}
+            }).to_string()).unwrap();
+            let result = resolve_metadata_resolved(&state, "loader-test", &root, "official", &|_| panic!()).await;
+            assert!(!parent.exists());
+            assert_eq!(result.unwrap_err(), crate::errors::RESTORE_PENDING);
+            drop(state);
+            fs::remove_dir_all(dir).unwrap();
+        });
     }
 
     #[test]
