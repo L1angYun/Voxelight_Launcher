@@ -1016,7 +1016,7 @@ where
     action().await
 }
 
-pub(super) async fn run_queued_write<T>(
+pub(crate) async fn run_queued_write<T>(
     ctx: &ToolContext,
     name: &str,
     admitted: Admission,

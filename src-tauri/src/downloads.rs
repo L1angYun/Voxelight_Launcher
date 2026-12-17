@@ -1034,9 +1034,9 @@ impl DownloadControl {
     fn create(&self, job: NewJob<'_>) -> Result<String, String> {
         let folder = job.retry.as_ref().and_then(|_| self.current_retry_folder());
         let id = uuid::Uuid::new_v4().to_string();
-        // Managed servers start under the operation lock immediately. They
-        // still need the same session owner as a queued game launch.
-        let track_owner = job.reservation.is_some() || job.kind == "server-start";
+        // Immediate starts under the operation lock still need the same
+        // session owner and admission deadline as a queued game launch.
+        let track_owner = job.reservation.is_some() || matches!(job.kind, "server-start" | "loader");
         let mut refusal = "已有下载或启动准备任务运行";
         self.mutate(true, |state| {
             // Immediate starts bypass wait_for_turn and activate. Check under

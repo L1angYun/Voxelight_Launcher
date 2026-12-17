@@ -3335,20 +3335,25 @@ pub(crate) async fn change_instance_loader_for_state(
     tools::recheck_write(ctx, "change_instance_loader", admitted)?;
 
     async fn change_instance_loader_for_state_locked(
+        ctx: &tools::ToolContext,
+        admitted: tools::Admission,
         app: &tauri::AppHandle,
-        state: &Arc<LauncherState>,
         instance_id: &str,
         loader: &str,
         loader_version: Option<String>,
-    ) -> Result<InstanceLoaderChange, String> {
+    ) -> Result<InstanceLoaderChange, ToolExecError> {
+        let state = &ctx.state;
         let plan = plan_loader_switch(state, instance_id, loader, loader_version)
-            .map_err(|error| error.detail.unwrap_or(error.code))?;
-        switch_instance_loader(app, state, plan, LoaderSwitchBackup::Required).await
+            .map_err(|error| ToolExecError::Failed(error.detail.unwrap_or(error.code)))?;
+        tools::run_queued_write(ctx, "change_instance_loader", admitted, async {
+            switch_instance_loader(app, state, plan, LoaderSwitchBackup::Required)
+                .await
+                .map_err(ToolExecError::Failed)
+        }).await
     }
 
-    change_instance_loader_for_state_locked(tools::require_app(ctx)?, state, instance_id, loader, loader_version)
+    change_instance_loader_for_state_locked(ctx, admitted, tools::require_app(ctx)?, instance_id, loader, loader_version)
         .await
-        .map_err(ToolExecError::Failed)
 }
 
 pub(crate) async fn clone_instance_for_state_locked(

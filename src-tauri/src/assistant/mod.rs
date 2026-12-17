@@ -2602,6 +2602,9 @@ mod tests {
         let check = loader.find("recheck_write(").unwrap();
         let write = loader.rfind("change_instance_loader_for_state_locked(").unwrap();
         assert!(locked < check && check < write && !loader[locked..write].contains("drop("));
+        let plan = loader.find("plan_loader_switch(").unwrap();
+        let admission = loader.find("run_queued_write(").expect("check admission again after planning");
+        assert!(plan < admission && admission < loader.find("switch_instance_loader(").unwrap());
     }
 
     #[test]

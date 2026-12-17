@@ -226,6 +226,21 @@ fn the_turn_deadline_cancels_a_waiting_reservation_but_not_a_started_task() {
 }
 
 #[test]
+fn an_expired_loader_switch_cannot_publish_a_running_job() {
+    block_on(async {
+        let (_root, ctx) = fixture("openai", 9, "fullAccess");
+        let control = &ctx.state.control;
+        let owner = (Arc::new(|| true) as crate::downloads::AdmissionCheck,
+            Some(std::time::Instant::now()), Box::new(|_: &crate::downloads::DownloadControl, _: &str| {}) as _);
+        let result = crate::downloads::RESERVATION_OWNER.scope(owner, async {
+            control.begin_with_display("loader", "1.21.4", "fixture", "loader")
+        }).await;
+        assert!(control.list().is_empty(), "the expired switch published a job");
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+    });
+}
+
+#[test]
 fn an_expired_server_start_cannot_insert_a_running_task() {
     block_on(async {
         let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
