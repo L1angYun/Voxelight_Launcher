@@ -1274,7 +1274,10 @@ fn resolve_local_chain(
                 parse_json(&local_bytes?)?
             }
         };
-        if metadata["id"].as_str() != Some(current.as_str()) {
+        if metadata["id"].as_str() != Some(current.as_str())
+            && (listed_in_manifest || !local_profile_matches(&metadata, root, &current)
+                || metadata["id"].as_str().is_some_and(|id| manifests.iter().any(|m| manifest_version(m, id).is_ok())))
+        {
             return Err(format!("版本目录与元数据 ID 不匹配：{current}").into());
         }
         if parent.is_none() && !listed_in_manifest {
@@ -1300,6 +1303,10 @@ fn resolve_local_chain(
         }
     }
     Ok(merge_chain(chain, minecraft)?)
+}
+
+fn local_profile_matches(profile: &Value, root: &Path, folder: &str) -> bool {
+    profile["id"].as_str().is_some_and(|id| crate::instances::same_version_folder(root, id, folder))
 }
 
 pub(crate) fn read_local_profile(path: &Path, id: &str) -> Result<Vec<u8>, String> {
@@ -1439,6 +1446,17 @@ async fn resolve_metadata_at_roots(
             // metadata at the terminal owner, and must not be replaced by name alone.
             Some(Err(_)) | None => None,
         };
+        // A case rename must never turn a publisher id into a custom loader.
+        if let Some(declared) = local.as_ref().and_then(|profile| profile["id"].as_str())
+            .filter(|id| *id != current && crate::instances::same_version_folder(root, id, &current))
+        {
+            if is_official_id_in_allowed_manifests(
+                state, declared, source, resolver, preview_cache.is_none().then_some(&state.control),
+                &mut prefetched_manifests,
+            ).await? {
+                return Err(format!("版本目录与元数据 ID 不匹配：{current}"));
+            }
+        }
         let local_parent = local
             .as_ref()
             .and_then(|metadata| crate::merged_profile::parent(metadata, &current))
@@ -1478,7 +1496,7 @@ async fn resolve_metadata_at_roots(
                 .any(|manifest| manifest_version(manifest, &current).is_ok());
         if let Some(parent) = parent {
             let metadata = local.ok_or("继承元数据丢失")?;
-            if metadata["id"].as_str() != Some(current.as_str())
+            if !local_profile_matches(&metadata, root, &current)
                 || (metadata.get("mainClass").is_some() && !valid_main_class(&metadata))
             {
                 if known_loader_profile(state, &current)? {
@@ -1530,7 +1548,7 @@ async fn resolve_metadata_at_roots(
             // Voxelight wrote this profile itself (its hash is recorded), so a
             // named instance profile is trusted without a Mojang manifest entry.
             let metadata = local.ok_or("实例版本配置缺失")?;
-            if metadata["id"].as_str() != Some(current.as_str())
+            if !local_profile_matches(&metadata, root, &current)
                 || (metadata.get("mainClass").is_some() && !valid_main_class(&metadata))
             {
                 return Err("实例版本配置无效".into());
@@ -1589,7 +1607,7 @@ async fn complete_profile(
 ) -> Result<Option<(Value, String)>, String> {
     let Some(profile) = local.filter(|profile| {
         crate::merged_profile::is_complete(profile)
-            && profile["id"].as_str() == Some(id)
+            && local_profile_matches(profile, root, id)
             && valid_main_class(profile)
     }) else {
         return Ok(None);
@@ -7825,6 +7843,22 @@ mod tests {
             let (_, pack) = prepare("Pack").await.unwrap();
             assert_eq!(fs::read(&public).unwrap(), b"modified");
             assert_eq!(fs::read(build_classpath(&pack, root, "Pack").unwrap()).unwrap(), client);
+            #[cfg(windows)]
+            {
+                fs::rename(&child, child.with_file_name("pack")).unwrap();
+                if child.exists() {
+                    let (_, renamed) = prepare("pack").await.unwrap();
+                    assert_eq!(fs::read(build_classpath(&renamed, root, "pack").unwrap()).unwrap(), client);
+                    let manifest = manifest_fixture(vec![
+                        json!({"id":"source-test", "url":"https://piston-meta.mojang.com/base.json",
+                            "sha1":format!("{:x}", Sha1::digest(&profile))}),
+                        json!({"id":"Pack", "url":"https://piston-meta.mojang.com/pack.json", "sha1":"a".repeat(40)}),
+                    ]);
+                    cache_manifest(&state, &manifest, false).await;
+                    assert!(resolve_local_chain(root, "pack", None, &[parse_manifest(&manifest).unwrap()]).is_err());
+                    assert!(prepare("pack").await.is_err());
+                }
+            }
             let (_, direct) = prepare("source-test").await.unwrap();
             assert_eq!(PathBuf::from(build_classpath(&direct, root, "source-test").unwrap()), private);
             assert_eq!(fs::read(&public).unwrap(), b"modified");

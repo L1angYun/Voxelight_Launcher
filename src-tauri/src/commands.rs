@@ -1091,7 +1091,7 @@ pub(crate) fn replace_version_folder_profile<T>(
     let existing = std::fs::read(&path).map_err(|error| format!("无法读取实例版本配置：{error}"))?;
     let current: Value = serde_json::from_slice(&existing)
         .map_err(|error| format!("实例版本配置无效：{error}"))?;
-    if current["id"].as_str() != Some(folder) {
+    if !current["id"].as_str().is_some_and(|id| crate::instances::same_version_folder(root, id, folder)) {
         return Err("实例版本配置的 ID 与其文件夹不一致，已保留原文件".into());
     }
     let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
@@ -6693,6 +6693,9 @@ mod scoped_settings_save_tests {
             assert_eq!(snapshot.instances.len(), 2, "base and one pack");
             let item = snapshot.instances.iter().find(|i| i.id == before.id).unwrap();
             assert_eq!(item.version_id, "pack");
+            assert!(item.issue.is_none(), "{:?}", item.issue);
+            replace_version_folder_profile(&root, "pack", &json!({"id":"pack","inheritsFrom":"1.21.1"}),
+                |_, _, _| Ok(()), |_, _| Ok(())).unwrap();
             assert_eq!(item.name, before.name);
             assert_eq!(item.notes, before.notes);
             assert_eq!(item.isolated, isolated);

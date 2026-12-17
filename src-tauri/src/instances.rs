@@ -1405,32 +1405,35 @@ pub(crate) fn normalized_folder_identity(folder: &str) -> String {
 }
 
 pub(crate) fn matches_version_folder(record: &Instance, folder: &str, version: &str) -> bool {
-    if !record.is_version_folder() {
-        return false;
-    }
-    if record.version_id == version {
-        return crate::models::same_game_folder_path(&record.game_folder, folder);
+    record.is_version_folder()
+        && crate::models::same_game_folder_path(&record.game_folder, folder)
+        && same_version_folder(Path::new(folder), &record.version_id, version)
+}
+
+/// An old spelling is valid only if both names still resolve to one directory.
+pub(crate) fn same_version_folder(root: &Path, id: &str, version: &str) -> bool {
+    if id == version {
+        return true;
     }
     if !cfg!(windows) {
         return false;
     }
-    let same_name = if record.version_id.is_ascii() && version.is_ascii() {
-        record.version_id.eq_ignore_ascii_case(version)
+    let same_name = if id.is_ascii() && version.is_ascii() {
+        id.eq_ignore_ascii_case(version)
     } else {
-        record.version_id.chars().flat_map(char::to_uppercase)
-            .eq(version.chars().flat_map(char::to_uppercase))
+        id.chars().flat_map(char::to_uppercase).eq(version.chars().flat_map(char::to_uppercase))
     };
-    if !same_name || !crate::models::same_game_folder_path(&record.game_folder, folder) {
+    if !same_name {
         return false;
     }
     // Case-sensitive directories can contain both spellings.
     let identity = |name: &str| {
-        safe_join(Path::new(folder), &format!("versions/{name}"))
+        safe_join(root, &format!("versions/{name}"))
             .ok()?
             .canonicalize()
             .ok()
     };
-    identity(version).is_some_and(|path| identity(&record.version_id) == Some(path))
+    identity(version).is_some_and(|path| identity(id) == Some(path))
 }
 
 pub(crate) fn set_version_directory(record: &mut Instance, directory: &str) {
