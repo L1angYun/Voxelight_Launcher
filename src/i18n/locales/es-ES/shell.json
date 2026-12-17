@@ -496,6 +496,11 @@
   },
   "assistant": {
     "title": "Lumen",
+    "oldKey": {
+      "review": "Hay que revisar una clave de API de una versión anterior.",
+      "remove": "Eliminar clave anterior",
+      "confirm": "¿Quieres eliminar la clave de API guardada por la versión anterior del lanzador? Se conservarán las claves de los perfiles. Esta acción no se puede deshacer."
+    },
     "probe": {
       "settingSkipped": "No se comprobó el ajuste de razonamiento",
       "signalSkipped": "No se comprobó si hubo razonamiento",

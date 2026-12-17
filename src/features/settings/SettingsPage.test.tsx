@@ -11,6 +11,7 @@ import { LauncherError } from "../../lib/errors";
 import { readAmbientDaylightEnabled } from "../../design/daylightAmbient";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { useLauncherController } from "../../app/controller/useLauncherController";
+import { ConfirmProvider } from "../../components/ui/ConfirmDialog";
 import { LeaveGuardProvider, useLeaveGuardController } from "../../app/leaveGuard";
 import { resetViewState } from "../../app/viewState";
 import { settingsSectionRegistry } from "../../app/registry";
@@ -118,7 +119,7 @@ async function render(props: Parameters<typeof SettingsPage>[0] = {}, language: 
   await act(async () => root.render(createElement(I18nextProvider, { i18n }, createElement(
     ToastProvider,
     null,
-    createElement(LeaveGuardProvider, null, createElement(SettingsPage, props)),
+    createElement(LeaveGuardProvider, null, createElement(ConfirmProvider, null, createElement(SettingsPage, props))),
   ))));
 }
 
@@ -1020,6 +1021,26 @@ describe("credentials and section guards", () => {
     expect.soft(container.querySelector('[data-settings-target="assistant-status"] button')?.textContent).toBe(label);
     await search("Open Lumen");
     expect(searchResult("assistant-status").textContent).toContain(label);
+  });
+
+  it("requires confirmation before removing only the legacy key from an unresolved migration", async () => {
+    withProfile();
+    statusExtra = { retirementNeedsReview: true, cleanupPending: true };
+    await render();
+    await click("Lumen & MCP");
+    commandMock.mockClear();
+    await click("Remove old key");
+    expect(leaveDialog()?.textContent).toContain("Profile keys will stay in place.");
+    await act(async () => dialogButton("Cancel").click());
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    await click("Remove old key");
+    statusExtra = { retirementNeedsReview: false, cleanupPending: false };
+    await act(async () => dialogButton("Remove old key").click());
+    expect(commandMock.mock.calls.filter(([name]) => name === "edit_assistant_profile"))
+      .toEqual([["edit_assistant_profile", { change: { kind: "clearLegacy" } }]]);
+    expect(commandMock).toHaveBeenCalledWith("list_assistant_profiles");
+    expect(commandMock).toHaveBeenCalledWith("get_assistant_status");
+    expect(container.querySelector(".vx-settings-section")?.textContent).not.toContain("Remove old key");
   });
 
   it("can clear an unreadable Lumen key without confirming it", async () => {

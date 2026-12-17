@@ -8,6 +8,7 @@ import {
   saveProfileKey, testProfileConnection, updateProfile,
 } from "../../lib/assistantCommands";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
+import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
@@ -126,6 +127,7 @@ export function AssistantSettings({
   const { t, i18n } = useTranslation();
   const { tier } = useMotionTier();
   const lumen = useLumen();
+  const confirm = useConfirm();
   const { dismiss } = useToast();
   const apiKeyInputId = useId();
   const [keyDraft, setKeyDraft] = useState<{ destination: string; secret: string } | null>(null);
@@ -386,6 +388,27 @@ export function AssistantSettings({
         if (mountedRef.current) setBusyKey(false);
       }
     });
+  }
+
+  async function removeOldKey() {
+    if (busyKey || !effectiveStatus?.retirementNeedsReview) return;
+    const accepted = await confirm(t("shell:assistant.oldKey.confirm"), {
+      confirmLabel: t("shell:assistant.oldKey.remove"),
+      tone: "danger",
+    });
+    if (!accepted || !mountedRef.current) return;
+    setBusyKey(true);
+    try {
+      await clearLegacyKey();
+    } catch (cause) {
+      if (mountedRef.current) onError(cause);
+    } finally {
+      if (mountedRef.current) {
+        setStatusTick((tick) => tick + 1);
+        setBusyKey(false);
+      }
+      await refreshStatus();
+    }
   }
 
   async function confirmApiKey(expectedOrigin: string) {
@@ -675,7 +698,14 @@ export function AssistantSettings({
             {t("settings:assistant.apiKeyUnconfirmed", { endpoint: unconfirmedEndpoint })}
           </Notice>
         ) : null}
-        {apiKeyEndpoint !== null || apiKeyUnreadable ? (
+        {effectiveStatus?.retirementNeedsReview ? (
+          <p role="status">
+            {t("shell:assistant.oldKey.review")}{" "}
+            <Button variant="ghost" disabled={busyKey} onClick={() => void removeOldKey()}>
+              {t("shell:assistant.oldKey.remove")}
+            </Button>
+          </p>
+        ) : apiKeyEndpoint !== null || apiKeyUnreadable ? (
           <p role="status">
             {apiKeyUnreadable
               ? t("settings:service.keyUnreadable")

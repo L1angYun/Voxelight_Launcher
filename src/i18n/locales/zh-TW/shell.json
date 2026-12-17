@@ -494,6 +494,11 @@
   },
   "assistant": {
     "title": "Lumen",
+    "oldKey": {
+      "review": "請確認如何處理舊版啟動器儲存的 API 金鑰。",
+      "remove": "刪除舊金鑰",
+      "confirm": "確定要刪除舊版啟動器儲存的 API 金鑰嗎？各設定檔中的金鑰都會保留。此操作無法復原。"
+    },
     "probe": {
       "settingSkipped": "未檢查思考設定",
       "signalSkipped": "未檢查是否傳回思考內容",

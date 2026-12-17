@@ -494,6 +494,11 @@
   },
   "assistant": {
     "title": "Lumen",
+    "oldKey": {
+      "review": "需要确认如何处理旧版启动器保存的 API 密钥。",
+      "remove": "删除旧密钥",
+      "confirm": "确定要删除旧版启动器保存的 API 密钥吗？各个配置中的密钥都会保留。此操作无法撤销。"
+    },
     "probe": {
       "settingSkipped": "未检查思考设置",
       "signalSkipped": "未检查是否返回思考内容",
