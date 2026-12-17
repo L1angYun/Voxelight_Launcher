@@ -526,7 +526,7 @@
   padding: var(--space-half) var(--space-2);
   border: var(--rule);
   border-radius: var(--radius-pill);
-  background: var(--surface-sunken);
+  background: var(--well-fill);
   color: var(--text-secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-regular);
@@ -1152,8 +1152,8 @@
 .vx-reset-confirm__safe {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  box-shadow: var(--edge-shade);
+  background: var(--well-fill);
+  box-shadow: var(--edge-well);
   color: var(--text-primary);
 }
 
@@ -1163,8 +1163,8 @@
   gap: var(--space-2);
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  box-shadow: var(--edge-shade);
+  background: var(--well-fill);
+  box-shadow: var(--edge-well);
   max-width: 640px;
 }
 
@@ -1280,9 +1280,14 @@
   margin: 0;
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  box-shadow: var(--edge-shade);
+  background: var(--well-fill);
+  box-shadow: var(--edge-well);
   animation: vx-settings-actions-in var(--duration-fast) var(--ease-out) both;
+}
+
+/* Borderless wells take the same hairline ring as .vx-well on the layered material. */
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) :is(.vx-reset-confirm__safe, .vx-proxy-detected, .vx-mcp-details) {
+  box-shadow: inset 0 0 0 1px var(--border-subtle), var(--edge-layer-inner);
 }
 
 .vx-mcp-details dl {

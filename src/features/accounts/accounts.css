@@ -687,8 +687,8 @@ p.vx-account-list__feedback {
   padding: var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  box-shadow: var(--edge-shade);
+  background: var(--well-fill);
+  box-shadow: var(--edge-well);
 }
 
 .vx-skin-dropped strong {

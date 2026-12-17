@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
-import { parse, type AtRule, type Node } from "postcss";
+import { readdirSync, readFileSync } from "node:fs";
+import { parse, type AtRule, type Node, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
 
 // A checkbox stretched to the full form width pushes its label out of the
@@ -189,6 +189,22 @@ describe("shared field states", () => {
     const layered = roles(':root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-well');
     expect(layered.background).toBe("var(--layer-well)");
     expect(layered["box-shadow"]).toBe("inset 0 0 0 1px var(--border-subtle), var(--edge-layer-inner)");
+  });
+
+  it("leaves the fill of every well to the material, so none stays an opaque plate on the glass", () => {
+    // What is no well: image placeholders, grooves, the character's stage and a disabled tile.
+    const solid = new Set([".vx-well", ".vx-oobe__panel", ".vx-latency-radar__stage", ".vx-range__track", ".vx-appearance-preview__viewport",
+      ".vx-cape-field:disabled .vx-cape-choice__tile", ".vx-project-details__art", ".vx-create-project__icon", ".vx-world-row__icon",
+      ".vx-world-shot", ".vx-server-row__icon"]);
+    const plates: string[] = [];
+    for (const file of readdirSync("src", { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".css")) continue;
+      parse(readFileSync(`src/${file}`, "utf8")).walkDecls(/^background(-color)?$/, (declaration) => {
+        const selector = (declaration.parent as Rule).selector;
+        if (declaration.value.includes("var(--surface-sunken)") && !solid.has(selector)) plates.push(selector);
+      });
+    }
+    expect(plates).toEqual([]);
   });
 
   it("wraps dialog copy with pretty", () => {

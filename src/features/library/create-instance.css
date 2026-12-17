@@ -171,8 +171,8 @@
   padding: 0 var(--space-1) 0 var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  box-shadow: var(--edge-shade);
+  background: var(--well-fill);
+  box-shadow: var(--edge-well);
 }
 .vx-create-folder-row__icon { display: grid; place-items: center; color: var(--text-tertiary); }
 .vx-create-folder-row__body { display: grid; min-width: 0; }
@@ -208,8 +208,8 @@
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  box-shadow: var(--edge-shade);
+  background: var(--well-fill);
+  box-shadow: var(--edge-well);
 }
 .vx-create-version-list {
   position: relative;
@@ -379,8 +379,8 @@
   padding: var(--space-5);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  box-shadow: var(--edge-shade);
+  background: var(--well-fill);
+  box-shadow: var(--edge-well);
   text-align: center;
   transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
@@ -414,6 +414,10 @@
   background: var(--surface-card);
   opacity: 1;
   transition: opacity var(--duration-fast) var(--ease-out);
+}
+:root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-create-file {
+  background: var(--layer-inner);
+  box-shadow: var(--edge-layer-inner);
 }
 @starting-style {
   .vx-create-file { opacity: 0; }

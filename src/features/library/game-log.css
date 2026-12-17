@@ -22,8 +22,12 @@
     overflow: auto;
     padding: var(--space-3);
     border-radius: var(--radius-md);
-    background: var(--surface-sunken);
-    box-shadow: var(--edge-shade);
+    background: var(--well-fill);
+    box-shadow: var(--edge-well);
+  }
+
+  :root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-game-log__lines {
+    box-shadow: inset 0 0 0 1px var(--border-subtle), var(--edge-layer-inner);
   }
 
   .vx-game-log__viewport > .vx-log-minimap {

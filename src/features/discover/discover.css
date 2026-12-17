@@ -584,7 +584,7 @@
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  background: var(--well-fill);
 }
 .vx-install-target__folder-label { display: flex; align-items: center; gap: var(--space-1); color: var(--text-secondary); font: var(--type-meta); }
 .vx-install-target__folder strong { color: var(--text-primary); font: var(--type-body-strong); overflow-wrap: anywhere; }
