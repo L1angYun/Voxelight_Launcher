@@ -1449,9 +1449,16 @@ impl<'p> Shared<'p> {
         self.pieces.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn terminal_error(&self) -> Option<String> {
+        self.untrusted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
     /// The first free piece of at least the segment floor, now taken;
     /// smaller ones are left to the first response and what follows it.
     fn take_free(&self) -> Option<(u64, u64)> {
+        if self.terminal_error().is_some() {
+            return None;
+        }
         let mut pieces = self.pieces();
         let piece = pieces.iter_mut().find(|piece| piece.state == PieceState::Free && piece.end - piece.start >= SEGMENT_FLOOR)?;
         piece.state = PieceState::Taken;
@@ -1662,6 +1669,9 @@ impl Fetcher<'_, '_, '_> {
         let result = async {
             loop {
                 if at >= end {
+                    if let Some(error) = self.shared.terminal_error() {
+                        return Err(error);
+                    }
                     // Run on into the next piece if nobody has it (bytes
                     // before it are already in place and arrive again).
                     let mut pieces = self.shared.pieces();
@@ -1709,7 +1719,7 @@ impl Fetcher<'_, '_, '_> {
     }
 
     /// An extra segment: free pieces, one after another, on its own permit.
-    /// Every failure is local: the piece is free again and the segment ends.
+    /// A failed piece is free again unless a terminal error stops all helpers.
     async fn helper<H: Hooks>(&self, permit: crate::downloads::ConnectionPermit<'_>, hooks: &H) {
         while let Some((from, to)) = self.shared.take_free() {
             if self.fetch(from, to, hooks).await < to {
@@ -1747,6 +1757,10 @@ impl Fetcher<'_, '_, '_> {
             .header(reqwest::header::RANGE, format!("bytes={from}-{}", to - 1))
             .header(reqwest::header::IF_RANGE, self.validator.if_range().unwrap_or_default());
         hooks.checkpoint().await?;
+        // Another helper can have received a terminal response while we were paused.
+        if let Some(error) = self.shared.terminal_error() {
+            return Err(error);
+        }
         // A server that asked to wait gets no more segments; the piece is left
         // to the stream that finishes the transfer.
         if let Some(failure) = crate::request_pacing::cooldown(&origin(self.requested)) {
