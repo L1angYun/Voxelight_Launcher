@@ -689,6 +689,8 @@ describe("FirstRunTour", () => {
     expect(tour()?.textContent).toContain(i18n.t("shell:tour.oobe.account.added", { name: "Aurora" }));
     expect(tour()!.querySelector('[role="alert"]')).toBeNull();
     expect(launcher.refresh).toHaveBeenCalledOnce();
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    expect(tour()?.textContent).toContain(i18n.t("shell:tour.oobe.account.added", { name: "Aurora" }));
   });
 
   it("distinguishes a duplicate offline player from a malformed name", async () => {
@@ -707,6 +709,22 @@ describe("FirstRunTour", () => {
     expect(await submit("!")).toContain("Use 3–16 characters");
     vi.mocked(command).mockRejectedValueOnce({ code: "auth.offlineAccountExists" });
     expect(await submit("Aurora")).toContain("This offline account already exists. Choose it from the account list.");
+  });
+
+  it("translates a retained Player error after changing the language on Look", async () => {
+    installLauncher();
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    const input = tour()!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "ab");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(tourButton("Add player"));
+    await click(tourButton("Back"));
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    await click(tourButton(i18n.t("shell:tour.next")));
+    expect(tour()!.querySelector('[role="alert"]')?.textContent).toContain(i18n.t("shell:tour.oobe.account.invalidName"));
   });
 
   it("announces the newly selected step through a polite live region", async () => {
@@ -774,6 +792,16 @@ describe("FirstRunTour", () => {
     await click(tourButton("Start using Voxelight"));
     expect(stub.config.microsoftClientId).toBe("new-client");
     expect(stub.config.downloadSource).not.toBe(defaults.downloadSource);
+  });
+
+  it("translates the retained save failure in the current language", async () => {
+    const stub = installLauncher();
+    vi.mocked(stub.saveConfig).mockRejectedValueOnce({ code: "proxy.invalidPort" });
+    await render(createElement(FirstRunTour));
+    await chooseSecondSource();
+    await click(tourButton("Start using Voxelight"));
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    expect(tour()?.textContent).toContain(i18n.t("shell:errors.proxy.invalidPort"));
   });
 
   it("keeps choices that could not be saved, and saves them on Retry", async () => {

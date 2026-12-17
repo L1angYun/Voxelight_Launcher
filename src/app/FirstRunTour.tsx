@@ -112,15 +112,15 @@ export function FirstRunTour({
   const [draft, setDraft] = useState<Config>(config);
   const [offlineName, setOfflineName] = useState("");
   const [accountBusy, setAccountBusy] = useState(false);
-  const [accountNotice, setAccountNotice] = useState("");
-  const [accountError, setAccountError] = useState("");
+  const [addedPlayer, setAddedPlayer] = useState("");
+  const [accountError, setAccountError] = useState<{ key: string; params?: Record<string, unknown> } | null>(null);
   const [javaList, setJavaList] = useState<JavaRuntime[] | null>(null);
   const [javaBusy, setJavaBusy] = useState(desktop);
   const [memoryOverview, setMemoryOverview] = useState<MemoryOverview | null>(null);
   const [proxyReport, setProxyReport] = useState<LocalProxyReport | null>(null);
   const [finishing, setFinishing] = useState(false);
   /** Why the choices could not be saved, and where Finish was going to lead. */
-  const [unsaved, setUnsaved] = useState<{ reason: string; after?: () => void } | null>(null);
+  const [unsaved, setUnsaved] = useState<{ key?: string; params: Record<string, unknown>; after?: () => void } | null>(null);
 
   const cardRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -213,7 +213,7 @@ export function FirstRunTour({
       closing.current = false;
       const { code, params } = normalizeError(cause);
       const key = [`shell:errors.${code}`, `settings:errors.${code}`].find((candidate) => i18n.exists(candidate));
-      setUnsaved({ reason: key ? t(key, params) : "", after });
+      setUnsaved({ key, params, after });
       return;
     } finally {
       setFinishing(false);
@@ -226,7 +226,7 @@ export function FirstRunTour({
     } catch {
       // Leave closed for this session.
     }
-  }, [i18n, onDismissed, saveConfig, setTourCompleted, t]);
+  }, [i18n, onDismissed, saveConfig, setTourCompleted]);
 
   const skipRef = useRef(skip);
   skipRef.current = skip;
@@ -265,25 +265,25 @@ export function FirstRunTour({
   async function addOfflinePlayer() {
     const trimmed = offlineName.trim();
     if (!/^[A-Za-z0-9_]{3,16}$/.test(trimmed)) {
-      setAccountError(t("shell:tour.oobe.account.invalidName"));
-      setAccountNotice("");
+      setAccountError({ key: "shell:tour.oobe.account.invalidName" });
+      setAddedPlayer("");
       return;
     }
     const fromButton = document.activeElement instanceof HTMLButtonElement;
     setAccountBusy(true);
-    setAccountError("");
-    setAccountNotice("");
+    setAccountError(null);
+    setAddedPlayer("");
     try {
       await command("add_offline_account", { username: trimmed });
       setOfflineName("");
-      setAccountNotice(t("shell:tour.oobe.account.added", { name: trimmed }));
+      setAddedPlayer(trimmed);
       // The emptied name turns the pressed button off; the next step is Next.
       if (fromButton) nextRef.current?.focus({ preventScroll: true });
       await refresh();
     } catch (cause) {
       const err = normalizeError(cause);
       const key = [`accounts:errors.${err.code}`, `shell:errors.${err.code}`, `settings:errors.${err.code}`].find((candidate) => i18n.exists(candidate));
-      setAccountError(key ? t(key, err.params) : t("common:errors.internalUnexpected"));
+      setAccountError({ key: key ?? "common:errors.internalUnexpected", params: err.params });
     } finally {
       setAccountBusy(false);
     }
@@ -362,8 +362,8 @@ export function FirstRunTour({
     appearancePatchRef.current = {};
     otherPatchRef.current = {};
     setDraft(config);
-    setAccountNotice("");
-    setAccountError("");
+    setAddedPlayer("");
+    setAccountError(null);
     setOfflineName("");
     setJavaList(null);
     setJavaBusy(desktop);
@@ -723,8 +723,8 @@ export function FirstRunTour({
                   {t("shell:tour.oobe.account.addOffline")}
                 </Button>
               </form>
-              {accountNotice ? <p className="vx-oobe__status" role="status">{accountNotice}</p> : null}
-              {accountError ? <p className="vx-oobe__error" role="alert">{accountError}</p> : null}
+              {addedPlayer ? <p className="vx-oobe__status" role="status">{t("shell:tour.oobe.account.added", { name: addedPlayer })}</p> : null}
+              {accountError ? <p className="vx-oobe__error" role="alert">{t(accountError.key, accountError.params)}</p> : null}
             </div>
 
             <div className="vx-oobe__panel vx-oobe__offer">
@@ -936,7 +936,7 @@ export function FirstRunTour({
             <Notice className="vx-tour__unsaved" tone="danger" actions={
               <Button variant="secondary" size="sm" onClick={() => skip(unsaved.after)}>{t("shell:tour.leaveUnsaved")}</Button>
             }>
-              {t("shell:tour.unsaved")}{unsaved.reason ? ` ${unsaved.reason}` : ""}
+              {t("shell:tour.unsaved")}{unsaved.key ? ` ${t(unsaved.key, unsaved.params)}` : ""}
             </Notice>
           ) : null}
         </Collapse>
