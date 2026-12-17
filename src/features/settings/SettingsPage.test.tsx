@@ -1546,6 +1546,24 @@ describe("credentials and section guards", () => {
     expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: expect.objectContaining({ kind: "update", thinking: "auto" }) });
   });
 
+  it("distinguishes local refusal from a failed connection attempt", async () => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    const checks = () => [...container.querySelectorAll(".vx-assistant-checks li")].map((item) => item.textContent);
+    commandMock.mockRejectedValueOnce(new LauncherError("assistant.unsupportedEffort"));
+    await click("Test connection");
+    expect(container.querySelector(".vx-assistant-test__result")?.textContent).toContain("cannot use the selected thinking setting");
+    expect.soft(checks()).toEqual(["Connection not checked"]);
+    connectionReport = { reachable: null, ok: false, latencyMs: null, failure: { kind: "keyMissing" } };
+    await click("Test connection");
+    expect.soft(checks()).toEqual(["Connection not checked"]);
+    connectionReport = { reachable: false, ok: false, latencyMs: 0, failure: { kind: "network" } };
+    await click("Test connection");
+    expect(checks()).toEqual(["Didn’t reach the service"]);
+  });
+
   it("distinguishes skipped checks, text-only models and failed tool submissions", async () => {
     withProfile("high");
     savedKeyEndpoint = "https://api.deepseek.com";

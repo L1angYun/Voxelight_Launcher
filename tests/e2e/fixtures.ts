@@ -530,7 +530,7 @@ export async function installLauncherFixture(
         if (name === "list_assistant_models")
           return { endpoint: s.origin, models: ids.map(id => ({ id, name: null, ownedBy: null })) } satisfies AssistantModelList;
         return {
-          ok: s.ready, reachable: s.ready, fieldAccepted: s.ready && p.thinking !== "auto" ? true : null,
+          ok: s.ready, reachable: s.ready ? true : null, fieldAccepted: s.ready && p.thinking !== "auto" ? true : null,
           signalObserved: s.ready && s.allowed.length > 1 && p.thinking !== "off",
           toolResultSubmitted: s.ready, toolExchangeVerified: s.ready,
           baselineAccepted: null, endpoint: s.origin, model: p.model, answeredModel: s.ready ? p.model : null,

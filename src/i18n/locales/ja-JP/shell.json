@@ -500,6 +500,7 @@
       "confirm": "以前のランチャーで保存した API キーを削除しますか？ 各プロファイルのキーは残ります。この操作は取り消せません。"
     },
     "probe": {
+      "connectionSkipped": "接続は未確認です",
       "settingSkipped": "思考設定は未確認です",
       "signalSkipped": "思考内容の有無は未確認です",
       "toolsSkipped": "ツールとのやり取りは未確認です",

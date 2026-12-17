@@ -77,7 +77,9 @@ function ConnectionChecks({ report, thinking, busy, onUseAuto }: {
 }) {
   const { t } = useTranslation();
   const rows: { key: string; state: "ok" | "error" | "unknown"; label: string }[] = [
-    { key: "reach", state: report.reachable ? "ok" : "error", label: t(`settings:assistant.checks.${report.reachable ? "reached" : "notReached"}`) },
+    report.reachable === null
+      ? { key: "reach", state: "unknown", label: t("shell:assistant.probe.connectionSkipped") }
+      : { key: "reach", state: report.reachable ? "ok" : "error", label: t(`settings:assistant.checks.${report.reachable ? "reached" : "notReached"}`) },
   ];
   if (report.reachable) {
     const received = report.ok || report.tools || report.signalObserved;
@@ -356,7 +358,7 @@ export function AssistantSettings({
     } catch (cause) {
       if (!mountedRef.current || key !== currentTestKey.current) return;
       setConnection({ key, state: "done", report: {
-        reachable: false, fieldAccepted: null, signalObserved: false, toolResultSubmitted: false, toolExchangeVerified: false, baselineAccepted: null,
+        reachable: null, fieldAccepted: null, signalObserved: false, toolResultSubmitted: false, toolExchangeVerified: false, baselineAccepted: null,
         ok: false, endpoint: currentOrigin ?? "", model: modelName, answeredModel: null, latencyMs: null, listed: null, tools: false,
         failure: failureOf(cause),
       } });

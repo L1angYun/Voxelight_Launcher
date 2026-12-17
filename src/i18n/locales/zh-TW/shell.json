@@ -500,6 +500,7 @@
       "confirm": "確定要刪除舊版啟動器儲存的 API 金鑰嗎？各設定檔中的金鑰都會保留。此操作無法復原。"
     },
     "probe": {
+      "connectionSkipped": "未檢查連線",
       "settingSkipped": "未檢查思考設定",
       "signalSkipped": "未檢查是否傳回思考內容",
       "toolsSkipped": "未測試工具互動",

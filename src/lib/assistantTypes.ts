@@ -132,7 +132,8 @@ export interface AssistantFailure {
 }
 
 export interface AssistantConnectionReport {
-  reachable: boolean;
+  /** Null when the connection was not checked. */
+  reachable: boolean | null;
   /** Null for Auto or when the response does not establish acceptance. */
   fieldAccepted: boolean | null;
   signalObserved: boolean;

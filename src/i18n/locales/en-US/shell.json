@@ -501,6 +501,7 @@
       "confirm": "Remove the API key saved by the older launcher? Profile keys will stay in place. This can’t be undone."
     },
     "probe": {
+      "connectionSkipped": "Connection not checked",
       "settingSkipped": "Thinking setting not checked",
       "signalSkipped": "Reasoning not checked",
       "toolsSkipped": "Tool exchange not tested",

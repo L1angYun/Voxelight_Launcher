@@ -88,7 +88,8 @@ pub struct AssistantModelInfo {
 #[serde(rename_all = "camelCase")]
 pub struct AssistantConnectionReport {
     pub ok: bool,
-    pub reachable: bool,
+    /// None when the probe stopped before sending a request.
+    pub reachable: Option<bool>,
     pub field_accepted: Option<bool>,
     pub signal_observed: bool,
     pub tool_result_submitted: bool,

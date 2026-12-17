@@ -502,6 +502,7 @@
       "confirm": "¿Quieres eliminar la clave de API guardada por la versión anterior del lanzador? Se conservarán las claves de los perfiles. Esta acción no se puede deshacer."
     },
     "probe": {
+      "connectionSkipped": "No se comprobó la conexión",
       "settingSkipped": "No se comprobó el ajuste de razonamiento",
       "signalSkipped": "No se comprobó si hubo razonamiento",
       "toolsSkipped": "No se probó el intercambio con herramientas",

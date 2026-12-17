@@ -40,7 +40,9 @@ impl AssistantFailure {
 impl AssistantConnectionReport {
     fn failed(mut self, mut failure: AssistantFailure) -> Self {
         self.ok = false;
-        self.reachable |= failure.status.is_some();
+        if failure.status.is_some() {
+            self.reachable = Some(true);
+        }
         if failure
             .status
             .is_none_or(|status| (200..300).contains(&status))
@@ -181,7 +183,7 @@ pub(super) async fn probe(
     let model = &snapshot.profile.model;
     let mut report = AssistantConnectionReport {
         ok: false,
-        reachable: false,
+        reachable: None,
         field_accepted: None,
         signal_observed: false,
         tool_result_submitted: false,
@@ -215,7 +217,7 @@ pub(super) async fn probe(
     };
     let list = fetch_models(&client, provider, models_url, key.as_deref()).await;
     snapshot.check(state).map_err(expected)?;
-    report.reachable = list.as_ref().map_or_else(|e| e.status.is_some(), |_| true);
+    report.reachable = Some(list.as_ref().map_or_else(|e| e.status.is_some(), |_| true));
     match list {
         Ok(list) => report.listed = Some(list.models.iter().any(|item| item.id == report.model)),
         Err(failure)
@@ -305,7 +307,7 @@ pub(super) async fn probe(
         }
         Err(failure) => return Ok(report.failed(failure)),
     };
-    report.reachable = true;
+    report.reachable = Some(true);
     let invalid = || AssistantFailure::provider(Some(status), "invalid response".into());
     let Ok(envelope) = replay::capture(profile, &body, key.as_deref()) else {
         return Ok(report.failed(invalid()));

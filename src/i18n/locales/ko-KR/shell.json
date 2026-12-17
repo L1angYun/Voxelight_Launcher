@@ -500,6 +500,7 @@
       "confirm": "이전 버전의 런처에서 저장한 API 키를 삭제할까요? 각 프로필의 키는 그대로 유지됩니다. 이 작업은 되돌릴 수 없습니다."
     },
     "probe": {
+      "connectionSkipped": "연결을 확인하지 않았습니다",
       "settingSkipped": "사고 설정을 확인하지 않았습니다",
       "signalSkipped": "추론 내용이 있는지 확인하지 않았습니다",
       "toolsSkipped": "도구 응답을 테스트하지 않았습니다",
