@@ -420,7 +420,7 @@ impl LaunchFiles {
             if path.extension().is_some_and(|ext| ext == "txt") && entry.file_type().ok()?.is_file()
                 && entry.metadata().ok()?.modified().ok()? >= now - ROUNDING
             {
-                reports.insert(entry.file_name().into_string().ok()?, file_stamp(&path)?);
+                reports.insert(entry.file_name().into_string().ok()?, file_stamp(&path, DIAGNOSTIC_TAIL_BYTES)?);
             }
         }
         Some(reports)
@@ -432,7 +432,8 @@ impl LaunchFiles {
         } else {
             self.reports.as_ref()?.get(path.file_name()?.to_str()?)
         };
-        Some(old.is_some_and(|stamp| file_stamp(path).is_some_and(|now| stamp.unchanged(&now))))
+        let limit = if log { GAME_LOG_TAIL_BYTES } else { DIAGNOSTIC_TAIL_BYTES };
+        Some(old.is_some_and(|stamp| file_stamp(path, limit).is_some_and(|now| stamp.unchanged(&now))))
     }
 }
 
@@ -1347,22 +1348,23 @@ impl FileStamp {
     }
 }
 
-fn tail_hash(file: &mut std::fs::File, end: u64) -> Option<String> {
-    let count = end.min(4096);
+fn tail_hash(file: &mut std::fs::File, end: u64, limit: u64) -> Option<String> {
+    // Include the byte that tells read_tail_lines whether its first line is complete.
+    let count = end.min(limit + 1);
     file.seek(io::SeekFrom::Start(end - count)).ok()?;
     let mut bytes = vec![0; count as usize];
     file.read_exact(&mut bytes).ok()?;
     Some(crate::instances::sha256_bytes(&bytes))
 }
 
-fn file_stamp(path: &Path) -> Option<FileStamp> {
+fn file_stamp(path: &Path, limit: u64) -> Option<FileStamp> {
     let metadata = path.symlink_metadata().ok()?;
     if !metadata.is_file() || crate::resources::linked(&metadata) {
         return None;
     }
     // A replacement on a coarse filesystem can even have the same size and timestamps.
     let size = metadata.len();
-    let tail = std::fs::File::open(path).ok().and_then(|mut file| tail_hash(&mut file, size));
+    let tail = std::fs::File::open(path).ok().and_then(|mut file| tail_hash(&mut file, size, limit));
     Some(FileStamp {
         modified: metadata.modified().ok()?.into(),
         created: metadata.created().ok().map(Into::into),
@@ -1372,12 +1374,12 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
 }
 
 pub(crate) fn latest_stamp(root: &Path) -> Option<FileStamp> {
-    file_stamp(&safe_join(root, "logs/latest.log").ok()?)
+    file_stamp(&safe_join(root, "logs/latest.log").ok()?, GAME_LOG_TAIL_BYTES)
 }
 
 pub(crate) fn logged_graphics_start(root: &Path, previous: Option<&FileStamp>) -> bool {
     let Ok(path) = safe_join(root, "logs/latest.log") else { return false };
-    let Some(now) = file_stamp(&path) else { return false };
+    let Some(now) = file_stamp(&path, GAME_LOG_TAIL_BYTES) else { return false };
     if previous.is_some_and(|old| old.unchanged(&now)) {
         return false;
     }
@@ -1386,7 +1388,7 @@ pub(crate) fn logged_graphics_start(root: &Path, previous: Option<&FileStamp>) -
     // there, only the new records can establish this game's graphics startup.
     let mut boundary = 0;
     if let Some(old) = previous.filter(|old| old.size <= now.size && old.tail.is_some()) {
-        if tail_hash(&mut file, old.size) == old.tail {
+        if tail_hash(&mut file, old.size, GAME_LOG_TAIL_BYTES) == old.tail {
             boundary = old.size;
         }
     }
@@ -2366,6 +2368,31 @@ mod tests {
         fixture.cleanup();
         assert_eq!((before.as_str(), after.as_str()), ("", "current.txt"));
         assert_eq!(earlier.excerpt, "old.txt");
+    }
+
+    #[test]
+    fn follow_same_stamp_rewrite_with_long_common_suffix_is_current() {
+        let fixture = patched_session(Some(b""));
+        let latest = fixture.game.join("logs/latest.log");
+        let report = fixture.game.join("crash-reports/reused.txt");
+        std::fs::create_dir_all(report.parent().unwrap()).unwrap();
+        let game = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
+        let start = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let write = |path: &Path, message: &str| {
+            std::fs::write(path, format!("{message}\n{}", "same stack\n".repeat(500))).unwrap();
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(start.into()).unwrap();
+        };
+        write(&latest, "old log");
+        write(&report, "old report");
+        let files = LaunchFiles::capture(&fixture.game, start.into());
+        save_launch_history(&fixture.state, &game, files).unwrap();
+        write(&latest, "new log");
+        write(&report, "new report");
+        let log = fixture.read().unwrap();
+        let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        fixture.cleanup();
+        let first = log.lines.first().and_then(|line| line.message.lines().next());
+        assert_eq!((first, diagnosis.excerpt.lines().next()), (Some("new log"), Some("new report")));
     }
 
     #[test]
