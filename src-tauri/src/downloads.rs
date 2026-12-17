@@ -2702,6 +2702,11 @@ mod tests {
     }
 
     #[test]
+    fn a_new_pack_revives_a_reused_hidden_record() {
+        check_published_pack(Some(Instance { hidden: true, ..Default::default() }), "Pack");
+    }
+
+    #[test]
     fn a_published_pack_does_not_complete_against_a_visible_shared_record() {
         check_published_pack(Some(Instance::default()), "Pack");
     }
@@ -2765,6 +2770,12 @@ mod tests {
         assert_eq!(result.result_game_folder, Some(scanned.game_folder));
         assert!(!result.retryable);
         assert_eq!(job(&journal.load(), &task).status, "completed");
+        state.update(|data| {
+            data.instances[0].hidden = true;
+            Ok(())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        assert!(state.snapshot().unwrap().instances[0].hidden);
     }
 
     #[test]
