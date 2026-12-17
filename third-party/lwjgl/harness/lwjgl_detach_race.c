@@ -89,9 +89,9 @@ static int RunThread(LPTHREAD_START_ROUTINE fn) {
     if (t == NULL) {
         return 0;
     }
-    WaitForSingleObject(t, INFINITE);
+    DWORD wait = WaitForSingleObject(t, INFINITE);
     CloseHandle(t);
-    return 1;
+    return wait == WAIT_OBJECT_0;
 }
 
 static HMODULE Load(const char *path) {
@@ -130,8 +130,8 @@ static int ModeFakeVM(const char *path, int early) {
     }
 
     /* 1. thread ends between LoadLibrary and JNI_OnLoad: must not reach the VM (stock crashes here) */
-    if (early) {
-        RunThread(EndAtOnce);
+    if (early && !RunThread(EndAtOnce)) {
+        return 3;
     }
     g0 = getEnvCalls;
 
@@ -139,17 +139,17 @@ static int ModeFakeVM(const char *path, int early) {
     version = onLoad(&fakeVM, NULL);
 
     /* 3. after initialisation, a thread without a JNIEnv ends: stock behaviour asks the VM once */
-    RunThread(EndAtOnce);
+    if (!RunThread(EndAtOnce)) return 3;
     g1 = getEnvCalls;
 
     /* 4. a thread the VM reports as attached ends: stock behaviour detaches it */
-    RunThread(EndAttached);
+    if (!RunThread(EndAttached)) return 3;
     g2 = getEnvCalls;
     d2 = detachCalls;
 
     /* 5. after JNI_OnUnload (TLS index freed), a thread ends */
     onUnload(&fakeVM, NULL);
-    RunThread(EndAttached);
+    if (!RunThread(EndAttached)) return 3;
     g3 = getEnvCalls;
     d3 = detachCalls;
 
@@ -180,7 +180,7 @@ static int ModeTlsFail(const char *path) {
     while (n > 0) {
         TlsFree(taken[--n]);
     }
-    RunThread(EndAtOnce);
+    if (!RunThread(EndAtOnce)) return 3;
     g = getEnvCalls;
     FreeLibrary(h);
     printf("RESULT mode=tlsfail onload=0x%lx getenv_after_exit=%ld\n", (unsigned long)version, g);
