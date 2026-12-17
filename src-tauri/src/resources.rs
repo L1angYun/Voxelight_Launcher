@@ -3407,11 +3407,12 @@ fn require_no_deletions(game: &Path) -> Result<(), String> {
 }
 
 /// Only callers holding the operation lock may retry a deletion.
-fn recover_game_deletions(state: &LauncherState, game: &Path) -> Result<(), String> {
+pub(crate) fn recover_game_deletions(state: &LauncherState, game: &Path) -> Result<(), String> {
     let stages = deletion_stages(game)?;
     if stages.is_empty() {
         return Ok(());
     }
+    crate::instances::require_directory_available(state, game)?;
     state.games.require_directory_stopped(game, None, false)?;
     let mut pending = None;
     for stage in stages {
@@ -3955,6 +3956,25 @@ mod tests {
         crate::modpacks::cleanup_stale_pack_staging(&fixture.state);
         assert!(!directory.join("B.jar").exists(), "a committed deletion is not undone");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 0, "the stage is reclaimed");
+    }
+
+    #[test]
+    fn committed_deletion_waits_for_restore_recovery() {
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = interrupted_delete_stage(&directory);
+        fs::write(stage.join(DELETE_COMMITTED), b"").unwrap();
+        let folder = fixture.state.data_dir.join("instance-backups/base");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("restore-in-progress.json");
+        fs::write(&path, serde_json::json!({
+            "token":uuid::Uuid::new_v4(), "before":{"gameDirectory":fixture.game},
+            "after":{"gameDirectory":fixture.game}, "selected":{"id":uuid::Uuid::new_v4(),"manifestSha256":"test"}
+        }).to_string()).unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert!(stage.join("mods/A.jar").is_file());
+        fs::remove_file(path).unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert!(!stage.exists());
     }
 
     #[test]

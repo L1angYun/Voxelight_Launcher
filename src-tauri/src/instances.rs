@@ -4810,6 +4810,7 @@ fn restore_inner_using(
     }
 
     let (previous_backup, original) = if directory_present(&paths.live)? {
+        crate::resources::recover_game_deletions(state, &paths.live)?;
         let backup = backup_inner(state, &current)?;
         let id = Uuid::parse_str(&backup.id).map_err(|_| "恢复前备份标识无效")?;
         let original = identify_archive(id, &read_backup(Path::new(&backup.path))?)?;
@@ -4955,6 +4956,7 @@ pub(crate) fn stage_pack_update(state: &LauncherState, current: &Instance) -> Ap
     if directory_present(&paths.previous)? || directory_present(&paths.stage)? {
         return Err("更新副本目录已存在".into());
     }
+    crate::resources::recover_game_deletions(state, &directory)?;
     let previous_backup = backup_inner(state, current)?;
     crate::modpacks::pack_update::at(&directory, "backup");
     let id = Uuid::parse_str(&previous_backup.id).map_err(|_| "更新前备份标识无效")?;
@@ -6024,6 +6026,11 @@ mod backup_recovery_tests {
             tokio::task::spawn_blocking(move || {
                 let backup = backup_inner(&state, &before.instance).unwrap();
                 fs::write(live.join("fixture"), b"user edits after backup").unwrap();
+                let stage = live.join(format!("mods/.launcher-delete-{}", Uuid::new_v4()));
+                fs::create_dir_all(stage.join("mods")).unwrap();
+                fs::write(stage.join("mods/A.jar"), b"deleted").unwrap();
+                fs::write(stage.join("delete-intent.json"), br#"{"files":[{"folder":"mods","name":"A.jar"}]}"#).unwrap();
+                fs::write(stage.join("committed"), b"").unwrap();
                 let result = restore_inner(&state, &before.instance.id, &backup.id).unwrap();
                 assert_eq!(
                     fs::read(live.join("fixture")).unwrap(),
@@ -6036,6 +6043,7 @@ mod backup_recovery_tests {
         });
         crate::modpacks::cleanup_stale_pack_staging(&state);
         let preserve = PathBuf::from(result.previous_directory.unwrap());
+        assert_eq!(fs::read_dir(preserve.join("mods")).unwrap().count(), 0);
         assert_eq!(
             fs::read(preserve.join("fixture")).unwrap(),
             b"user edits after backup"
