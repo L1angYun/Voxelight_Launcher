@@ -4305,7 +4305,7 @@ fn prepare_natives(
 /// only queries the JVM on detach for threads it attached itself (upstream 9a485c1).
 fn lwjgl_load_race(metadata: &Value) -> bool {
     let Some(libraries) = metadata["libraries"].as_array() else { return false };
-    let (mut core, mut native) = (None, None);
+    let (mut core, mut native) = (HashSet::new(), HashSet::new());
     for library in libraries {
         if !rules_allow(library.get("rules")) {
             continue;
@@ -4318,29 +4318,29 @@ fn lwjgl_load_race(metadata: &Value) -> bool {
         if matches!(classifier, "natives-windows-x86" | "natives-windows-arm64") {
             continue;
         }
-        if !native_only(library) {
+        let Ok(artifact) = classpath_artifact_path(library) else { return false };
+        if let Some(path) = artifact {
             let slot = match classifier {
                 "" => &mut core,
                 "natives-windows" => &mut native,
                 _ => return false,
             };
-            let provider = (version, library["downloads"]["artifact"]["path"].as_str());
-            if slot.replace(provider).is_some_and(|old| old != provider) {
-                return false;
-            }
+            slot.insert((version, PathBuf::from(path)));
         }
         match native_classifier(library) {
             Ok(Some(download)) => {
-                let provider = (version, download["path"].as_str());
-                if native.replace(provider).is_some_and(|old| old != provider) {
-                    return false;
-                }
+                let Some(path) = download["path"].as_str() else { return false };
+                native.insert((version, PathBuf::from(path)));
             }
             Err(_) => return false,
             Ok(None) => {}
         }
     }
-    let (Some((version, _)), Some((dll, _))) = (core, native) else { return false };
+    if core.len() != 1 || native.len() != 1 {
+        return false;
+    }
+    let (version, _) = core.into_iter().next().unwrap();
+    let (dll, _) = native.into_iter().next().unwrap();
     let Some((series, patch)) = version.rsplit_once('.') else { return false };
     version == dll && matches!((series, patch.parse::<u32>()),
         ("3.1", Ok(6)) | ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
@@ -4547,17 +4547,18 @@ fn read_arguments(
     Ok(result)
 }
 
-fn classpath_artifact(library: &Value, libraries: &Path) -> Result<Option<PathBuf>, String> {
+fn classpath_artifact_path(library: &Value) -> Result<Option<String>, String> {
     if let Some(path) = library["downloads"]["artifact"]["path"].as_str() {
-        Ok(Some(safe_join(libraries, path)?))
+        Ok(Some(path.to_owned()))
     } else if !native_only(library) {
-        Ok(Some(safe_join(
-            libraries,
-            &maven_path(library["name"].as_str().ok_or("库名称缺失")?)?,
-        )?))
+        maven_path(library["name"].as_str().ok_or("库名称缺失")?).map(Some)
     } else {
         Ok(None)
     }
+}
+
+fn classpath_artifact(library: &Value, libraries: &Path) -> Result<Option<PathBuf>, String> {
+    classpath_artifact_path(library)?.map(|path| safe_join(libraries, &path)).transpose()
 }
 
 fn build_classpath(metadata: &Value, root: &Path, id: &str) -> Result<String, String> {
@@ -8031,6 +8032,19 @@ mod tests {
             drop(state);
             fs::remove_dir_all(root).unwrap();
         });
+    }
+
+    #[test]
+    fn follow_legacy_core_deduplicates_implicit_and_explicit_maven_paths() {
+        let meta = json!({"libraries": [
+            {"name":"org.lwjgl:lwjgl:3.1.6", "downloads":{"artifact":{
+                "path":"org/lwjgl/lwjgl/3.1.6/lwjgl-3.1.6.jar"
+            }}},
+            {"name":"org.lwjgl:lwjgl:3.1.6", "sha1":"0123456789012345678901234567890123456789",
+                "natives":{"windows":"natives-windows"},
+                "downloads":{"classifiers":{"natives-windows":{"path":"windows.jar"}}}}
+        ]});
+        assert!(lwjgl_load_race(&meta));
     }
 
     #[test]
