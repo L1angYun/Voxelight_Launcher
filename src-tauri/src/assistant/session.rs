@@ -257,7 +257,21 @@ struct Diagnosis {
 }
 
 impl Diagnosis {
-    fn context(self) -> Value {
+    fn shorter_context(mut self) -> Value {
+        // Preserve the full launcher prompt (instance and known cause) and
+        // both ends of the visible answer, including its concluding advice.
+        const KEEP: usize = 1024;
+        let count = self.answer.chars().count();
+        if count > KEEP * 2 + 8 {
+            let head: String = self.answer.chars().take(KEEP).collect();
+            let tail: String = self.answer.chars().skip(count - KEEP).collect();
+            self.answer = format!("{head}\n...\n{tail}");
+            self.truncated = true;
+        }
+        self.context()
+    }
+
+    fn context(&self) -> Value {
         let mut quote = serde_json::json!({"prompt": self.prompt, "answer": self.answer});
         if self.truncated {
             quote["truncated"] = serde_json::json!(true);
@@ -478,7 +492,7 @@ impl Sessions {
             let request = turn.prepare(input)?;
             if let Some(diagnosis) = diagnosis {
                 turn.history.push(diagnosis.context());
-                turn.ledger.close(&turn.history);
+                turn.ledger.close_diagnosis(&turn.history, diagnosis.shorter_context());
             }
             slot.signal.write_admitted.store(false, Ordering::Release);
             slot.expires = turn.deadline;
