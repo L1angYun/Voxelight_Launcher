@@ -64,8 +64,16 @@ pub struct RunningGame {
 struct TrackedGame {
     info: RunningGame,
     clock: Instant,
+    exited_at: Option<Instant>,
     owner: Option<Arc<StopHandle>>,
 }
+
+impl TrackedGame {
+    fn elapsed_seconds(&self) -> u64 {
+        self.exited_at.unwrap_or_else(Instant::now).saturating_duration_since(self.clock).as_secs()
+    }
+}
+
 #[derive(Default)]
 pub struct GameRegistry {
     publish: Mutex<()>,
@@ -177,6 +185,12 @@ pub(crate) fn same_canonical_directory(path: &Path, active: &Path) -> bool {
 }
 
 impl GameRegistry {
+    pub(crate) fn mark_exited(&self, game_id: &str, at: Instant) {
+        if let Some(game) = self.games.lock().unwrap_or_else(|e| e.into_inner()).get_mut(game_id) {
+            game.exited_at.get_or_insert(at);
+        }
+    }
+
     fn stop_handle(&self, game_id: &str) -> Result<Arc<StopHandle>, String> {
         self.games
             .lock()
@@ -211,6 +225,7 @@ impl GameRegistry {
         let game_id = "fixture-canonical-game".to_owned();
         self.games.lock().unwrap().insert(game_id.clone(), TrackedGame {
             clock: Instant::now(),
+            exited_at: None,
             owner: None,
             info: RunningGame { game_id, pid: 12, version_id: "first-test-version".into(), instance_id: instance_id.map(str::to_owned),
                 // Store the spelling as given, like register(): the comparator
@@ -551,7 +566,7 @@ pub(crate) fn checkpoint_games(state: &LauncherState) {
     // Serialize with unregister so an older checkpoint cannot replace the final one.
     let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
     for game in games.values() {
-        if let Err(error) = checkpoint_game(&state.data_dir, &game.info, game.clock.elapsed().as_secs()) {
+        if let Err(error) = checkpoint_game(&state.data_dir, &game.info, game.elapsed_seconds()) {
             eprintln!("[voxelight/game] cannot save play time checkpoint: {error}");
         }
     }
@@ -725,7 +740,7 @@ impl GameRegistry {
         #[cfg(windows)]
         self.watched_records.lock().unwrap_or_else(|e| e.into_inner()).insert(info.game_id.clone());
         self.change(|games| {
-            games.insert(info.game_id.clone(), TrackedGame { info, clock, owner });
+            games.insert(info.game_id.clone(), TrackedGame { info, clock, exited_at: None, owner });
         }, publish);
         elapsed.as_secs()
     }
@@ -859,7 +874,7 @@ fn unregister(
 ) -> Result<bool, String> {
     let removed = state.games.change(|games| {
         let game = games.remove(game_id)?;
-        let seconds = game.clock.elapsed().as_secs();
+        let seconds = game.elapsed_seconds();
         #[cfg(windows)]
         if let Err(error) = checkpoint_game(&state.data_dir, &game.info, seconds) {
             eprintln!("[voxelight/game] cannot save final play time checkpoint: {error}");
@@ -2838,6 +2853,22 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn h1_output_drain_time_is_not_credited_or_checkpointed() {
+        let (fixture, game, path) = ended_session();
+        let state = &fixture.state;
+        let id = game.game_id.clone();
+        state.games.track(game, None, 0, |_| {});
+        let exit = state.games.games.lock().unwrap()[&id].clock + std::time::Duration::from_secs(12);
+        state.games.mark_exited(&id, exit);
+        checkpoint_games(state);
+        let checkpoint = read_game_record(&path).unwrap().unwrap().checkpoint;
+        unregister(state, &id, |_| {}).unwrap();
+        assert_eq!(checkpoint, Some(12));
+        assert_eq!(state.snapshot().unwrap().instances[0].total_play_time, 12);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn an_ended_game_credits_only_its_last_checkpoint() {
         use std::fs;
         let (fixture, _, path) = ended_session();
@@ -3103,6 +3134,7 @@ mod tests {
                         library_root: String::new(),
                     },
                     clock: Instant::now(),
+                    exited_at: None,
                     owner: Some(Arc::new(handle)),
                 },
             );
@@ -3803,6 +3835,7 @@ mod tests {
                     library_root: String::new(),
                 },
                 clock: Instant::now(),
+                exited_at: None,
                 owner: None,
             },
         );
@@ -3829,6 +3862,7 @@ mod tests {
                     library_root: String::new(),
                 },
                 clock: Instant::now(),
+                exited_at: None,
                 owner: None,
             },
         );

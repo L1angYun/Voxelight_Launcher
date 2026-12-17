@@ -5482,7 +5482,9 @@ async fn launch_prepared(
     let directory_for_exit = game_dir.clone();
     tauri::async_runtime::spawn(async move {
         let exit = process.wait().await;
-        let elapsed = started.elapsed();
+        let exited_at = std::time::Instant::now();
+        state_for_exit.games.mark_exited(&id_for_exit, exited_at);
+        let elapsed = exited_at.saturating_duration_since(started);
         launch_scratch.finished();
         drop(launch_scratch);
         // Read the game's last lines first. A helper process that kept the pipes open must
