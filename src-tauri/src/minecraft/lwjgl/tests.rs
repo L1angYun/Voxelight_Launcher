@@ -647,6 +647,23 @@ fn a_direct_command_near_the_windows_limit_keeps_its_remaining_space() {
 
 #[cfg(windows)]
 #[test]
+fn follow_cp936_path_that_is_also_utf8_still_disables_failed_patch() {
+    let f = Fixture::new();
+    let state = profile(&f);
+    let path = r"C:\Games\茅\patched-lwjgl\3.3.3\lwjgl.dll";
+    // C3 A9 encodes 茅 in CP936 and é in UTF-8.
+    let line = format!("java.lang.UnsatisfiedLinkError: {}\n", path.replace('茅', "é"));
+    let attempt = Applied::new(&BUILDS[4], path.into(), "survival", 0);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut reader = line.as_bytes();
+        let shown = next_game_line(&mut reader, Some(&attempt), 936).await.unwrap().unwrap();
+        assert_eq!(shown, line.trim_end());
+        assert!(attempt.failure_notice(&state, false, false, true).is_some());
+    });
+}
+
+#[cfg(windows)]
+#[test]
 fn windows_1252_game_output_triggers_the_fallback_for_an_accented_path() {
     let f = Fixture::new();
     let state = profile(&f);

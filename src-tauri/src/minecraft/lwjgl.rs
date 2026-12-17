@@ -392,11 +392,18 @@ pub(super) async fn next_game_line<R: tokio::io::AsyncBufRead + Unpin>(
     patch: Option<&Applied>,
     code_page: u32,
 ) -> Result<Option<String>, String> {
-    let line = crate::process_output::next_process_line_with(reader, Some(code_page)).await?;
-    if let (Some(patch), Some(text)) = (patch, &line) {
-        patch.observe(text);
-    }
-    Ok(line)
+    crate::process_output::next_process_line_with(reader, |bytes| {
+        let text = crate::process_output::decode_output(bytes, code_page);
+        if let Some(patch) = patch {
+            patch.observe(&text);
+            // A Windows path can also be valid UTF-8. Check both interpretations
+            // against the deployed DLL, but keep the UTF-8 rendering for the log.
+            if code_page != 65001 && !bytes.is_ascii() && text.as_bytes() == bytes {
+                patch.observe(&crate::process_output::decode_code_page(bytes, code_page));
+            }
+        }
+        text
+    }).await
 }
 
 impl Applied {
