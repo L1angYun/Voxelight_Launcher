@@ -3416,7 +3416,7 @@ fn deletion_stages(game: &Path, include_unpublished: bool) -> Result<Vec<PathBuf
             reject_links(&stage)?;
             if entry.file_type().map_err(|_| crate::errors::RESOURCE_RECOVERY_REQUIRED)?.is_dir()
                 && (stage.join(DELETE_INTENT).try_exists().unwrap_or(true)
-                    || include_unpublished && stage.join(DELETE_INTENT).with_extension("part").is_file())
+                    || include_unpublished && stage.join(DELETE_INTENT).with_extension("part").try_exists().unwrap_or(true))
             {
                 stages.push(stage);
             }
@@ -3479,14 +3479,16 @@ fn recover_deletion(stage: &Path) -> Result<(), String> {
         Ok(intent) => intent,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let path = intent_path.with_extension("part");
-            if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && !linked(&m)) {
-                return Ok(());
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_file() && !linked(&meta) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                _ => return Err(deletion_pending(stage)),
             }
-            let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&path) else { return Ok(()) };
-            if file.try_lock().is_ok() {
-                let _ = reclaim_empty_deletion(stage, &path, file);
-            }
-            return Ok(());
+            // A later cleanup would invalidate any inventory that captured this file.
+            let file = fs::OpenOptions::new().read(true).write(true).open(&path)
+                .map_err(|_| deletion_pending(stage))?;
+            file.try_lock().map_err(|_| deletion_pending(stage))?;
+            return reclaim_empty_deletion(stage, &path, file);
         }
         Err(error) => return Err(format!("cannot open the deletion record in {}: {error}", stage.display())),
     };
@@ -4068,6 +4070,39 @@ mod tests {
         fs::remove_file(path).unwrap();
         recover_interrupted_deletions(&fixture.state);
         assert!(!stage.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_unpublished_deletion_defers_updates_but_not_launch() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = directory.join(format!("{DELETE_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        let part = stage.join(DELETE_INTENT).with_extension("part");
+        fs::write(&part, b"{").unwrap();
+        let state = Arc::new(fixture.state);
+        let update = |scanner: Option<fs::File>| tauri::async_runtime::block_on(resource_transactions::stage_commit_checked(
+            &state, &directory, "update", vec![], None, None, |_, _, _| true,
+            move |next, _| async move {
+                // Release after copying but before the directory swap.
+                drop(scanner);
+                fs::write(next.join("new.jar"), b"new").unwrap();
+                Ok(())
+            },
+        ));
+        // A scanner can prevent either opening for write or removal alone.
+        for share in [1, 3] {
+            let scanner = fs::OpenOptions::new().read(true).share_mode(share).open(&part).unwrap();
+            resource_transactions::require_launch_ready(&fixture.game).unwrap();
+            let error = update(Some(scanner)).unwrap_err();
+            assert!(error.starts_with(crate::errors::RESOURCE_DELETE_INCOMPLETE_PREFIX), "{error}");
+            assert!(!directory.join("new.jar").exists());
+        }
+        let (id, ()) = update(None).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+        resource_transactions::rollback(&directory, &id).unwrap();
+        assert!(!stage.exists() && !directory.join("new.jar").exists());
     }
 
     #[test]
