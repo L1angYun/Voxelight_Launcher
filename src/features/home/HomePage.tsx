@@ -51,25 +51,31 @@ import "./home.css";
  */
 function useTitleSwap(value: string, instant = false) {
   const [swap, setSwap] = useState<{ current: string; previous?: string }>({ current: value });
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readyAt = useRef(0);
   useLayoutEffect(() => {
     if (instant) {
+      readyAt.current = 0;
       setSwap({ current: value });
       return;
     }
-    setSwap(previous => previous.current === value
-      ? previous
-      : { current: value, previous: previous.current });
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      setSwap(current => current.previous === undefined ? current : { current: current.current });
-    }, MOTION.duration.slow * 1000 + 40);
-    return () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-      timer.current = null;
+    if (value === swap.current) return;
+    // A title still fading in cannot yet leave at full opacity. Keep only
+    // the latest request until the delay and entrance in home.css finish.
+    const start = () => {
+      readyAt.current = performance.now() + (MOTION.duration.exit / 2 + MOTION.duration.content) * 1000;
+      setSwap({ current: value, previous: swap.current });
     };
-  }, [instant, value]);
+    const wait = readyAt.current - performance.now();
+    if (wait <= 0) return start();
+    const pending = setTimeout(start, wait);
+    return () => clearTimeout(pending);
+  }, [instant, value, swap.current]);
+
+  useLayoutEffect(() => {
+    if (swap.previous === undefined) return;
+    const timer = setTimeout(() => setSwap({ current: swap.current }), MOTION.duration.slow * 1000 + 40);
+    return () => clearTimeout(timer);
+  }, [swap.current, swap.previous]);
   return swap;
 }
 
@@ -719,7 +725,7 @@ export function HomePage({
           <div className="vx-home__identity" data-picker-open={pickerLayer.open || accountOpen}
             inert={introHidden || undefined}>
             <h1 id="home-instance-title" className="vx-home__console-name" title={title}>
-              <span className="vx-home__title-swap" data-swap={titleSwap.previous ? "true" : undefined}>
+              <span key={titleSwap.current} className="vx-home__title-swap" data-swap={titleSwap.previous ? "true" : undefined}>
                 {titleSwap.previous ? (
                   <span className="vx-home__title-line" data-swap="out" aria-hidden="true">{titleSwap.previous}</span>
                 ) : null}

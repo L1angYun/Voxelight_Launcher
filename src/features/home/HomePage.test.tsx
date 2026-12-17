@@ -614,8 +614,36 @@ describe("HomePage stage", () => {
     expect(incoming?.textContent).toBe("第二个测试世界");
     // Both stand on the last line, so a name of another length moves neither.
     expect(getComputedStyle(incoming!).alignSelf).toBe("end");
-    await act(async () => vi.advanceTimersByTime(300));
+    // Both CSS fades have ended, but the first pair of spans still exists.
+    await act(async () => vi.advanceTimersByTime(220));
+    mockLauncher.data.instances.push(instance("fixture-c", "C"));
+    mockLauncher.selectedInstance = mockLauncher.data.instances[2];
+    await render();
+    const nextOut = container.querySelector(".vx-home__title-line[data-swap='out']");
+    const nextIn = container.querySelector(".vx-home__title-line[data-swap='in']");
+    expect(nextOut?.textContent).toBe("第二个测试世界");
+    expect(nextIn?.textContent).toBe("C");
+    expect(nextOut).not.toBe(outgoing);
+    expect(nextIn).not.toBe(incoming);
+    await act(async () => vi.advanceTimersByTime(100));
+    expect(nextOut?.isConnected).toBe(true);
+    await act(async () => vi.advanceTimersByTime(200));
     expect(container.querySelector(".vx-home__title-line[data-swap='out']")).toBeNull();
+  });
+
+  it("lets the visible title finish fading before the next swap starts", async () => {
+    vi.useFakeTimers();
+    await render();
+    mockLauncher.selectedInstance = instance("fixture-b", "B");
+    await render();
+    const outgoing = container.querySelector(".vx-home__title-line[data-swap='out']");
+    await act(async () => vi.advanceTimersByTime(20));
+    mockLauncher.selectedInstance = instance("fixture-c", "C");
+    await render();
+    expect(outgoing?.isConnected).toBe(true);
+    await act(async () => vi.advanceTimersByTime(160));
+    expect(container.querySelector(".vx-home__title-line[data-swap='out']")?.textContent).toBe("B");
+    expect(container.querySelector(".vx-home__title-line[data-swap='in']")?.textContent).toBe("C");
   });
 
   it("marks only the details that another instance changes", async () => {
