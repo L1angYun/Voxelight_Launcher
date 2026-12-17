@@ -79,6 +79,7 @@ function installLauncher({ bootstrapped = true, tourCompleted = false }: { boots
     stub.config = next;
     return next;
   });
+  vi.mocked(command).mockImplementation(async (name) => name === "get_config" ? stub.config : undefined);
   state.launcher = stub as unknown as LauncherContextValue;
   return stub;
 }
@@ -287,6 +288,66 @@ describe("FirstRunTour", () => {
     await act(async () => finishJava());
     expect(tour()?.textContent).toContain("Java runtimes found: 1 (up to Java 21)");
     expect(tourButton("Re-scan").disabled).toBe(false);
+  });
+
+  it.each([
+    ["http", "proxy.example", "127.0.0.1", false],
+    ["https", "127.0.0.1", "127.0.0.1", false],
+    ["http", " 127.0.0.1 ", "127.0.0.1", true],
+    ["http", "[0:0:0:0:0:0:0:1]", "[::1]", true],
+    ["http", "[::1]", "[0:0:0:0:0:0:0:1]", true],
+    ["http", "[::2]", "[::1]", false],
+  ] as const)("matches %s://%s against detected host %s on the same port", async (proxyScheme, proxyHost, host, matches) => {
+    const stub = installLauncher();
+    Object.assign(stub.config, { proxyMode: "custom", proxyScheme, proxyHost, proxyPort: 7890 });
+    state.desktop = true;
+    const local = { scheme: "http", host, port: 7890, url: `http://${host}:7890`, label: "HTTPS_PROXY", source: "environment" };
+    vi.mocked(command).mockImplementation(async (name) => {
+      if (name === "detect_local_proxies") return { systemProxy: null, candidates: [local] };
+      return name === "detect_java" ? [] : null;
+    });
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    if (!matches) {
+      expect(tour()?.textContent).toContain(local.url);
+      await click(tourButton("Use proxy"));
+    }
+    expect(tourButton("Selected").disabled).toBe(true);
+  });
+
+  it.each([
+    ["environment", "corp.example", "HTTPS_PROXY", "Environment variable HTTPS_PROXY specifies the proxy http://corp.example:8080."],
+    ["localPort", "127.0.0.1", "Local", "Detected local proxy http://127.0.0.1:8080 (Local)."],
+  ])("identifies a proxy from %s alongside a custom proxy", async (source, host, label, message) => {
+    const stub = installLauncher();
+    Object.assign(stub.config, { proxyMode: "custom", proxyScheme: "http", proxyHost: "other.example", proxyPort: 8080 });
+    state.desktop = true;
+    const candidate = { source, host, label, scheme: "http", port: 8080, url: `http://${host}:8080` };
+    vi.mocked(command).mockImplementation(async name => {
+      if (name === "detect_local_proxies") return { systemProxy: null, candidates: [candidate] };
+      return name === "detect_java" ? [] : null;
+    });
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    expect(tour()?.textContent).toContain("http://other.example:8080");
+    expect(tour()?.textContent).toContain(message);
+  });
+
+  it("reports a direct connection when proxies are off even if Windows has a proxy", async () => {
+    const stub = installLauncher();
+    stub.config.proxyMode = "none";
+    state.desktop = true;
+    vi.mocked(command).mockImplementation(async name => {
+      if (name === "detect_local_proxies") return { systemProxy: { url: "http://proxy.example:7890" }, candidates: [] };
+      return name === "detect_java" ? [] : null;
+    });
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    expect(tour()?.textContent).not.toContain("proxy.example");
+    expect(tour()?.textContent).toContain("Proxy off. Connecting directly.");
   });
 
   it("opens Settings > Lumen from Set up now after the first run ends", async () => {
@@ -652,6 +713,8 @@ describe("FirstRunTour", () => {
     expect(tour()?.textContent).toContain(i18n.t("shell:tour.oobe.account.added", { name: "Aurora" }));
     expect(tour()!.querySelector('[role="alert"]')).toBeNull();
     expect(launcher.refresh).toHaveBeenCalledOnce();
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    expect(tour()?.textContent).toContain(i18n.t("shell:tour.oobe.account.added", { name: "Aurora" }));
   });
 
   it("distinguishes a duplicate offline player from a malformed name", async () => {
@@ -670,6 +733,22 @@ describe("FirstRunTour", () => {
     expect(await submit("!")).toContain("Use 3–16 characters");
     vi.mocked(command).mockRejectedValueOnce({ code: "auth.offlineAccountExists" });
     expect(await submit("Aurora")).toContain("This offline account already exists. Choose it from the account list.");
+  });
+
+  it("translates a retained Player error after changing the language on Look", async () => {
+    installLauncher();
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    const input = tour()!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "ab");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(tourButton("Add player"));
+    await click(tourButton("Back"));
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    await click(tourButton(i18n.t("shell:tour.next")));
+    expect(tour()!.querySelector('[role="alert"]')?.textContent).toContain(i18n.t("shell:tour.oobe.account.invalidName"));
   });
 
   it("announces the newly selected step through a polite live region", async () => {
@@ -727,6 +806,78 @@ describe("FirstRunTour", () => {
     await click(source);
     for (let i = 0; i < 2; i += 1) await click(tourButton("Next"));
   }
+
+  it("keeps the client ID saved in Player when finishing with only a runtime change", async () => {
+    const stub = installLauncher();
+    await render(createElement(FirstRunTour));
+    // The login dialog saved independently, even if refreshing the controller failed.
+    vi.mocked(command).mockResolvedValue({ ...stub.config, microsoftClientId: "new-client" });
+    await chooseSecondSource();
+    await click(tourButton("Start using Voxelight"));
+    expect(stub.config.microsoftClientId).toBe("new-client");
+    expect(stub.config.downloadSource).not.toBe(defaults.downloadSource);
+  });
+
+  it("translates the retained save failure in the current language", async () => {
+    const stub = installLauncher();
+    vi.mocked(stub.saveConfig).mockRejectedValueOnce({ code: "proxy.invalidPort" });
+    await render(createElement(FirstRunTour));
+    await chooseSecondSource();
+    await click(tourButton("Start using Voxelight"));
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    expect(tour()?.textContent).toContain(i18n.t("shell:errors.proxy.invalidPort"));
+  });
+
+  async function failLumenSave(visitReadyFirst = false) {
+    const stub = installLauncher();
+    const onSetUpLumen = vi.fn();
+    vi.mocked(stub.saveConfig).mockRejectedValueOnce({ code: "config.busy", params: {} });
+    await render(createElement(FirstRunTour, { onSetUpLumen }));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    await click(tourButton("BMCLAPI"));
+    await click(tourButton("Next"));
+    if (visitReadyFirst) {
+      await click(tourButton("Next"));
+      await click(tourButton("Back"));
+    }
+    await click(tourButton("Set up now"));
+    expect(tour()!.querySelector("[role=alert]")?.textContent).toContain("Your choices are not saved yet.");
+    expect(onSetUpLumen).not.toHaveBeenCalled();
+    return { stub, onSetUpLumen };
+  }
+
+  it("keeps Next available after a failed Lumen save and finishes on Ready with the chosen source", async () => {
+    const { stub, onSetUpLumen } = await failLumenSave();
+    await click(tourButton("Next"));
+    expect(tour()?.dataset.tourStep).toBe("5");
+    expect(tour()?.querySelector("[role=alert]")).toBeNull();
+    await click(tourButton("Start using Voxelight"));
+    expect(stub.config.downloadSource).toBe("bmclapi");
+    expect(stub.config.tourCompleted).toBe(true);
+    expect(onSetUpLumen).not.toHaveBeenCalled();
+  });
+
+  it.each(["Back", "Ready"])("drops the failed Lumen destination when leaving via %s", async (button) => {
+    const { onSetUpLumen } = await failLumenSave(true);
+    await click(tourButton(button));
+    expect(tour()?.querySelector("[role=alert]")).toBeNull();
+    if (button === "Back") {
+      expect(tourButton("Next").disabled).toBe(false);
+      await click(tourButton("Ready"));
+    }
+    await click(tourButton("Start using Voxelight"));
+    expect(tour()).toBeNull();
+    expect(onSetUpLumen).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed Lumen save on its own step and opens Lumen once", async () => {
+    const { stub, onSetUpLumen } = await failLumenSave();
+    await click(tourButton("Retry"));
+    expect(stub.config.downloadSource).toBe("bmclapi");
+    expect(onSetUpLumen).toHaveBeenCalledTimes(1);
+    expect(tour()).toBeNull();
+  });
 
   it("keeps choices that could not be saved, and saves them on Retry", async () => {
     const stub = installLauncher();

@@ -189,6 +189,19 @@ describe("instance workspace frame", () => {
     expect(container.querySelector('[aria-label="Open full page"]')).toBeNull();
   });
 
+  it("keeps a single height glide around changing tabs on the full page only", async () => {
+    await render("page");
+    const frame = container.querySelector(".vx-detail-workspace.vx-size-glide");
+    expect(frame).not.toBeNull();
+    expect(frame?.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")).toBe("instance-tab-overview");
+    await act(async () => container.querySelector<HTMLButtonElement>("#instance-tab-logs")!.click());
+    expect(container.querySelector(".vx-detail-workspace")).toBe(frame);
+    expect(frame?.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")).toBe("instance-tab-logs");
+    await render("drawer");
+    expect(container.querySelector('.vx-detail-workspace[role="tabpanel"]')).not.toBeNull();
+    expect(container.querySelector(".vx-detail-workspace.vx-size-glide")).toBeNull();
+  });
+
   it("opens the backup dialog from More and offers one primary delete action", async () => {
     await render();
     const more = container.querySelector<HTMLButtonElement>(".vx-detail-header .vx-menu__trigger")!;

@@ -35,6 +35,13 @@ def app_icon(size: int) -> Image.Image:
     return icon.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
 
 
+def save_header(out: Path = ASSETS):
+    header = Image.new("RGB", (150, 57), BACKGROUND)
+    mark = app_icon(44)
+    header.paste(mark, (99, 6), mark)
+    header.save(out / "header.bmp")
+
+
 def save_assets(out: Path = ASSETS):
     scene = Image.open(SOURCE).convert("RGB")
     # The art column of the welcome and finish pages shows at about 175x314
@@ -43,10 +50,7 @@ def save_assets(out: Path = ASSETS):
     # Tauri's sidebarImage setting needs this file, but the custom full-window
     # welcome/finish pages never display it; it is not an uninstaller sidebar.
     upright(scene, (164, 314)).save(out / "sidebar.bmp")
-    header = Image.new("RGB", (150, 57), BACKGROUND)
-    mark = app_icon(44)
-    header.paste(mark, (99, 6), mark)
-    header.save(out / "header.bmp")
+    save_header(out)
     # The app's own icon file, with its hand-made small sizes.
     for name in ("installer", "uninstaller"):
         shutil.copyfile(APP_ICON, out / f"{name}.ico")
@@ -54,4 +58,7 @@ def save_assets(out: Path = ASSETS):
 
 
 if __name__ == "__main__":
-    save_assets(Path(sys.argv[1]) if len(sys.argv) > 1 else ASSETS)
+    if sys.argv[1:] == ["--header-only"]:
+        save_header()
+    else:
+        save_assets(Path(sys.argv[1]) if len(sys.argv) > 1 else ASSETS)

@@ -454,7 +454,7 @@ export function useLauncherController(): LauncherContextValue {
         setLastLaunched({ ...result, instanceId });
         const name = resolveGameName(result.gameId, instanceId, versionId);
         runningGameTargets.current.set(result.gameId, { ...runningGameTargets.current.get(result.gameId), name, instanceId });
-        showNotice(name ? "game.launchedNamed" : "game.launched", "success", name ? { name } : undefined);
+        showNotice(name ? "game.launchedNamed" : "game.launched", "success", { gameId: result.gameId, name });
       }
       // The game is running whatever the next read of the launcher's data says.
       await refresh();
@@ -699,6 +699,7 @@ export function useLauncherController(): LauncherContextValue {
     busy,
     notice,
     gamePid,
+    lastLaunchedGameId: lastLaunched?.gameId,
     selectedGamePid,
     reload,
     refresh,

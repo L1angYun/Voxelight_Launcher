@@ -351,7 +351,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
   useLayoutEffect(() => { if (unavailable && openRef.current) close(); }, [close, openRef, unavailable]);
   useLayoutEffect(() => {
     const list = listRef.current;
-    const option = list?.children[active] as HTMLElement | undefined;
+    const option = list?.querySelector<HTMLElement>('[role="option"][data-active="true"]');
     if (!open || !list || !option) return;
     if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
     else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight;

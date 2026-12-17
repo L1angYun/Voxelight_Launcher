@@ -34,6 +34,23 @@ test("the first-run OOBE introduces optional Lumen setup and can be skipped with
   expect(recorded.some((call) => call.name === "save_config")).toBe(false);
 });
 
+test("finishing setup saves a changed download source", async ({ page }) => {
+  await installLauncherFixture(page, { tourCompleted: false, language: "en-US" });
+  await page.goto("/?next-ui");
+  const tour = page.getByRole("dialog", { name: "Welcome to Voxelight" });
+  const next = tour.getByRole("button", { name: "Next", exact: true });
+  await next.click();
+  await next.click();
+  await tour.getByRole("button", { name: "BMCLAPI", exact: true }).click();
+  await next.click();
+  await next.click();
+  await tour.getByRole("button", { name: "Start using Voxelight" }).click();
+  await expect(tour).toBeHidden();
+  expect(await calls(page)).toContainEqual(expect.objectContaining({
+    name: "save_config", args: expect.objectContaining({ config: expect.objectContaining({ downloadSource: "bmclapi" }) }),
+  }));
+});
+
 test("keyboard shortcuts move between pages and Ctrl+F finds the page's search", async ({ page }) => {
   await installLauncherFixture(page);
   await page.goto("/?next-ui");
@@ -292,7 +309,12 @@ test("Lumen shortcuts require setup, approvals resume chat, crash diagnosis carr
   });
 
   await page.getByRole("button", { name: "启动 MCP 服务", exact: true }).click();
-  await expect(page.getByTestId("mcp-status-card")).toContainText("127.0.0.1:25590");
+  const mcp = page.getByTestId("mcp-status-card");
+  await expect(mcp).toContainText("127.0.0.1:25590");
+  await expect(mcp.getByText("********000001", { exact: true })).toBeVisible();
+  await mcp.getByRole("button", { name: "轮换令牌", exact: true }).click();
+  await expect(page.getByText("MCP 访问令牌已轮换，请更新已连接客户端中的令牌。")).toBeVisible();
+  await expect(mcp.getByText(/^\*{8}\d{6}$/)).toBeVisible();
   await expect(page.getByRole("button", { name: "复制 MCP 配置 JSON", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "停止 MCP 服务", exact: true }).click();
   await expect(page.getByTestId("mcp-status-card")).toContainText("已停止");

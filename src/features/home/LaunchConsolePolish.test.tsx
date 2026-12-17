@@ -147,6 +147,29 @@ describe("launch console progress figure", () => {
     expect(formatElapsed(3_665_000)).toBe("1:01:05");
   });
 
+  it("cancels the pending swap frame on phase replacement and unmount", async () => {
+    vi.stubGlobal("Animation", class {});
+    let id = 100;
+    const cancel = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => ++id));
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    Element.prototype.animate = vi.fn(() => ({ cancel() {} }) as Animation);
+    try {
+      await renderConsole("en-US", { running: true });
+      await renderConsole("en-US", {});
+      const first = id;
+      expect(first).toBeGreaterThan(100);
+      await renderConsole("en-US", { running: true });
+      expect.soft(cancel).toHaveBeenCalledWith(first);
+      const second = id;
+      expect(second).toBeGreaterThan(first);
+      await act(async () => root.render(null));
+      expect(cancel).toHaveBeenCalledWith(second);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
   it("times every capsule edge to the world clock", () => {
     const launch = resolveLaunchEdge("idle", "preparing", "full")!;
     expect(launch.kind).toBe("launch");

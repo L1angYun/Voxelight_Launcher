@@ -22,6 +22,7 @@ import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { Notice } from "../../components/ui/Notice";
 import { Collapse } from "../../components/ui/Collapse";
 import { PageShell } from "../../components/ui/PageShell";
+import { SizeGlide } from "../../components/ui/SizeGlide";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { instanceTabRegistry } from "../../app/registry";
 import { Select } from "../../components/ui/Select";
@@ -417,6 +418,11 @@ export function InstanceDetailPage({
     </div>
   );
 
+  // Only the tab contents fade and slide. The page's bordered panel stays in place.
+  const workspace = (panel: ReactNode) => mode === "page"
+    ? <SizeGlide className="vx-detail-workspace">{panel}</SizeGlide>
+    : panel;
+
   return (
     <PageShell
       className={cn("vx-detail-page", mode === "drawer" ? "vx-detail-page--drawer" : "vx-detail-page--page")}
@@ -449,14 +455,14 @@ export function InstanceDetailPage({
         <Collapse open={blocksLaunch}>
           <Notice tone="warning" live="off" className="vx-detail-content__notice">{blockedText}</Notice>
         </Collapse>
-        <SectionPanel
+        {workspace(<SectionPanel
           selectionKey={tab}
           order={instanceTabRegistry.ids().indexOf(tab)}
           onArrive={scrollToTop}
           id="instance-detail-panel"
           role="tabpanel"
           aria-labelledby={`instance-tab-${tab}`}
-          className="vx-detail-workspace"
+          className={mode === "drawer" ? "vx-detail-workspace" : undefined}
         >
           {deferContent ? <WorkspaceSkeleton /> : (
             <>
@@ -515,7 +521,7 @@ export function InstanceDetailPage({
               ) : null}
             </>
           )}
-        </SectionPanel>
+        </SectionPanel>)}
       </div>
 
       <Dialog

@@ -51,25 +51,31 @@ import "./home.css";
  */
 function useTitleSwap(value: string, instant = false) {
   const [swap, setSwap] = useState<{ current: string; previous?: string }>({ current: value });
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readyAt = useRef(0);
   useLayoutEffect(() => {
     if (instant) {
+      readyAt.current = 0;
       setSwap({ current: value });
       return;
     }
-    setSwap(previous => previous.current === value
-      ? previous
-      : { current: value, previous: previous.current });
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      setSwap(current => current.previous === undefined ? current : { current: current.current });
-    }, MOTION.duration.slow * 1000 + 40);
-    return () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-      timer.current = null;
+    if (value === swap.current) return;
+    // A title still fading in cannot yet leave at full opacity. Keep only
+    // the latest request until the delay and entrance in home.css finish.
+    const start = () => {
+      readyAt.current = performance.now() + (MOTION.duration.exit / 2 + MOTION.duration.content) * 1000;
+      setSwap({ current: value, previous: swap.current });
     };
-  }, [instant, value]);
+    const wait = readyAt.current - performance.now();
+    if (wait <= 0) return start();
+    const pending = setTimeout(start, wait);
+    return () => clearTimeout(pending);
+  }, [instant, value, swap.current]);
+
+  useLayoutEffect(() => {
+    if (swap.previous === undefined) return;
+    const timer = setTimeout(() => setSwap({ current: swap.current }), MOTION.duration.slow * 1000 + 40);
+    return () => clearTimeout(timer);
+  }, [swap.current, swap.previous]);
   return swap;
 }
 
@@ -114,6 +120,7 @@ export function HomePage({
     startingAgain,
     busy,
     gamePid,
+    lastLaunchedGameId,
     selectedGamePid,
     selectInstance,
     launch,
@@ -189,11 +196,16 @@ export function HomePage({
     }
     return ids;
   }, [runningGames, data.instances]);
-  const anyRunning = running || runningGames.length > 0;
-  const launchPhase = anyRunning ? "running" : preparing ? "preparing" : "idle";
-  const previousLaunchPhase = useRef(launchPhase);
+  const anyRunning = running || runningGames.length > 0 || Boolean(gamePid);
+  const launchActive = anyRunning || preparing;
+  const wasActive = useRef(launchActive);
+  const previousGameId = useRef(lastLaunchedGameId);
   const previousIntroStage = useRef(intro.stage);
-  const [characterResting, setCharacterResting] = useState(anyRunning);
+  // A running game gets the GPU: shortly after it starts, the character rests
+  // and stops drawing. Another launch wakes it for that launch.
+  const launching = preparing || launchRequested;
+  const [characterResting, setCharacterResting] = useState(anyRunning && !launching);
+  const resting = characterResting && anyRunning && !launching;
 
   useEffect(() => {
     if (intro.stage !== "off") {
@@ -218,22 +230,21 @@ export function HomePage({
   }, []);
 
   useEffect(() => {
-    if (previousLaunchPhase.current === "preparing" && launchPhase === "running") {
-      const pid = gamePid ?? selectedRunningGame?.pid ?? runningGames[0]?.pid;
-      if (pid) play({ id: `game-launched-${pid}`, kind: "game-launched" });
+    // The overture remembers cue IDs across launches, and the OS can reuse a PID.
+    if (lastLaunchedGameId && previousGameId.current !== lastLaunchedGameId) {
+      play({ id: `game-launched-${lastLaunchedGameId}`, kind: "game-launched" });
     }
-    if (previousLaunchPhase.current !== "idle" && launchPhase === "idle") {
-      suppressPillFor(1000);
-    }
-    previousLaunchPhase.current = launchPhase;
-  }, [gamePid, selectedRunningGame, runningGames, launchPhase, play]);
+    previousGameId.current = lastLaunchedGameId;
+    if (wasActive.current && !launchActive) suppressPillFor(1000);
+    wasActive.current = launchActive;
+  }, [lastLaunchedGameId, launchActive, play]);
 
   useEffect(() => {
-    if (!anyRunning) { setCharacterResting(false); return; }
+    if (!anyRunning || launching) { setCharacterResting(false); return; }
     if (characterResting) return;
     const timer = setTimeout(() => setCharacterResting(true), MOTION.delay.characterIdleMs);
     return () => clearTimeout(timer);
-  }, [anyRunning, characterResting]);
+  }, [anyRunning, launching, characterResting]);
 
   useLayoutEffect(() => {
     let active = true;
@@ -346,12 +357,9 @@ export function HomePage({
   const currentProgress =
     preparing && progress?.versionId === currentInstance?.versionId ? progress : null;
 
-  // Animation: a launch walks (preparing and the first moments of the game
-  // alike, so its start changes nothing on screen); then manual choice; then idle
+  // A launch walks, and the first moments of its game too, so the start changes nothing on screen.
   const currentAnimation: CharacterAnimation =
-    anyRunning ? characterResting ? "idle" : "walk" :
-    preparing || launchRequested ? "walk" :
-    manualAnimation ?? "idle";
+    resting ? "idle" : launchActive || launchRequested ? "walk" : manualAnimation ?? "idle";
 
   function onPillZonePointerMove() {
     if (intro.stage !== "off" || anyRunning || preparing || staticScene) return;
@@ -392,7 +400,7 @@ export function HomePage({
   }
 
   function onCharPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (staticScene || characterResting) return;
+    if (staticScene || anyRunning) return;
     // No layout reads on the pointer path: the rect is cached on enter and on
     // resize, so head tracking never forces a synchronous layout per move.
     const rect = characterRectRef.current;
@@ -420,6 +428,7 @@ export function HomePage({
   }
 
   async function beginLaunch() {
+    if (crashNotice) closeCrash();
     interruptWorldGlyph();
     setLaunchRequested(true);
     try {
@@ -659,15 +668,20 @@ export function HomePage({
     </div>
   );
 
+  function focusLaunchAction() {
+    // The console keeps the outgoing action inert during the phase transition.
+    homeRef.current?.querySelector<HTMLElement>("[data-launch-content]:not([inert]) [data-launch-action]")
+      ?.focus({ preventScroll: true });
+  }
+
   function closeCrash() {
     dismissNotice();
-    // The control leaves with the card; the launch control takes the focus it held.
-    homeRef.current?.querySelector<HTMLElement>("[data-launch-primary]")?.focus({ preventScroll: true });
+    focusLaunchAction();
   }
 
   function closeLwjglNote() {
     patchedLwjgl.closeFirstUse();
-    homeRef.current?.querySelector<HTMLElement>("[data-launch-primary]")?.focus({ preventScroll: true });
+    focusLaunchAction();
   }
 
   // The collapse plays the card's way in and out, so the dock never jumps; a
@@ -732,7 +746,7 @@ export function HomePage({
           <div className="vx-home__identity" data-picker-open={pickerLayer.open || accountOpen}
             inert={introHidden || undefined}>
             <h1 id="home-instance-title" className="vx-home__console-name" title={title}>
-              <span className="vx-home__title-swap" data-swap={titleSwap.previous ? "true" : undefined}>
+              <span key={titleSwap.current} className="vx-home__title-swap" data-swap={titleSwap.previous ? "true" : undefined}>
                 {titleSwap.previous ? (
                   <span className="vx-home__title-line" data-swap="out" aria-hidden="true">{titleSwap.previous}</span>
                 ) : null}
@@ -857,7 +871,7 @@ export function HomePage({
                 capeUrl={onlineAccount ? accountAppearance.capeUrl : null}
                 model={onlineAccount ? accountAppearance.model : defaultSkin.model}
                 deferMs={returning && tier !== "none" && !staticScene ? MOTION.delay.characterMs : 0}
-                paused={staticScene || (anyRunning && characterResting)}
+                paused={staticScene || resting}
                 freeze={staticScene}
                 keepWarm
                 animation={currentAnimation}

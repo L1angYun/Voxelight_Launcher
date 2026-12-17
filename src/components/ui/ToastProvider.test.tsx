@@ -104,6 +104,53 @@ it.each([
   expect(document.querySelector('.vx-toast:not([aria-hidden="true"])')).toBeNull();
   expect(launcherDismissed).toHaveBeenCalledTimes(1);
 });
+it("glides both dimensions when a wrapped launcher message shrinks to one line", async () => {
+  appearance.effects = "full"; appearance.reducedMotion = false;
+  const observers: (() => void)[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { observers.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = vi.fn(() => ({ cancel() {} }) as Animation);
+  try {
+    await click("#launcher");
+    const box = document.querySelector<HTMLElement>(".vx-toast .vx-size-glide")!;
+    const content = box.querySelector<HTMLElement>(".vx-size-glide__content")!;
+    const dismiss = content.querySelector("button")!;
+    await act(async () => dismiss.focus());
+    const size: Record<string, string> = {};
+    parse(readFileSync("src/design/overlays.css", "utf8")).walkRules(/^\.vx-toast__size/, rule => {
+      if (!box.matches(rule.selector)) return;
+      rule.walkDecls(decl => { size[decl.prop] = decl.value; });
+    });
+    // jsdom has no flex layout. A stretched row measures the pinned height until release.
+    const stretches = size.display === "flex" && ["normal", "stretch"].includes(size["align-items"] ?? "normal");
+    let width = 430, height = 80;
+    Object.defineProperties(content, {
+      offsetWidth: { get: () => width },
+      offsetHeight: { get: () => stretches && box.style.height ? parseFloat(box.style.height) : height },
+    });
+    observers.forEach(report => report());
+    width = 180; height = 40;
+    await click("#launcher-replace");
+    expect(box.style.width).toBe("430px");
+    expect(box.style.height).toBe("80px");
+    expect(content.offsetHeight).toBe(40);
+    expect(content.querySelector(".vx-toast__body")?.textContent).toBe("Launch failed");
+    expect(document.activeElement).toBe(dismiss);
+    expect(box.style.overflow).toBe("clip");
+    // The halo extends one pixel past the outer edge of the focus ring.
+    expect(size["overflow-clip-margin"]).toBe("calc(var(--focus-ring-offset) + var(--focus-ring-width) + 1px)");
+  } finally {
+    if (animate) Element.prototype.animate = animate;
+    else Reflect.deleteProperty(Element.prototype, "animate");
+    vi.unstubAllGlobals();
+  }
+});
+
 it("retires the outgoing announcement and close action when another logical notification replaces it", async () => {
   await click("#launcher");
   const previous = document.querySelector<HTMLElement>(".vx-toast")!;

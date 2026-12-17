@@ -1323,12 +1323,12 @@ fn save_dismissed(data_dir: &Path, dismissed: &BTreeSet<String>) -> Result<(), S
     let value = DismissedSources {
         dismissed: dismissed.iter().cloned().collect(),
     };
-    let bytes = serde_json::to_vec_pretty(&value).map_err(|error| unavailable(error))?;
+    let bytes = serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?;
     let result = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, &path));
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
-    result.map_err(unavailable)
+    result.map_err(|error| error.to_string())
 }
 
 pub(crate) fn dismiss_suggestion(data_dir: &Path, path: &str) -> Result<(), String> {
@@ -2739,7 +2739,12 @@ mod tests {
     fn failed_dismissal_removes_the_temporary_file() {
         let root = test_root();
         fs::create_dir_all(root.join(SOURCE_STATE_FILE)).unwrap();
-        assert!(dismiss_suggestion(&root, "C:/test/source").is_err());
+        let failure = dismiss_suggestion(&root, "C:/test/source").unwrap_err();
+        let error = crate::errors::expected(failure);
+        assert_eq!(error.code, crate::errors::LAUNCHER_SOURCE_DISMISS_FAILED);
+        let reason = error.params["reason"].as_str().unwrap();
+        assert!(!reason.is_empty());
+        assert!(!reason.contains(SOURCE_UNAVAILABLE_PREFIX), "{reason}");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         cleanup(&root);
     }

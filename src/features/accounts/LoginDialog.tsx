@@ -185,7 +185,7 @@ export function LoginDialog({
     setError("");
     setNotice("");
     try {
-      await command("save_config", { config: { ...config, microsoftClientId: clientId.trim() } });
+      await command("save_config", { preserveAppearance: true, config: { ...config, microsoftClientId: clientId.trim() } });
       if (mounted.current) setSavedClientId(clientId.trim());
       await callbacks.current.onChanged();
       if (mounted.current) setNotice(t("accounts:notice.clientIdSaved"));
@@ -202,7 +202,7 @@ export function LoginDialog({
     setError("");
     setNotice("");
     try {
-      await command("save_config", { config: { ...config, microsoftClientId: "" } });
+      await command("save_config", { preserveAppearance: true, config: { ...config, microsoftClientId: "" } });
       if (mounted.current) {
         setClientId("");
         setSavedClientId("");
@@ -224,7 +224,7 @@ export function LoginDialog({
     const attempt = newAttempt();
     try {
       if (clientId.trim() !== savedClientId.trim()) {
-        await command("save_config", { config: { ...config, microsoftClientId: clientId.trim() } });
+        await command("save_config", { preserveAppearance: true, config: { ...config, microsoftClientId: clientId.trim() } });
         if (!isCurrent(attempt)) throw cancelled();
         setSavedClientId(clientId.trim());
         await callbacks.current.onChanged();

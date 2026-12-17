@@ -172,6 +172,7 @@ export function LaunchConsole({
   const lastProgressRef = useRef<Progress | null>(null);
   const surfaceEdgeRef = useRef<LaunchEdge | null>(null);
   const [, setSurfaceEpoch] = useState(0);
+  const swapFrameRef = useRef<number | null>(null);
   const swapTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const swapAnimationsRef = useRef<Animation[]>([]);
   const swapGenerationRef = useRef(0);
@@ -183,6 +184,10 @@ export function LaunchConsole({
   }
 
   function clearSwap() {
+    if (swapFrameRef.current !== null) {
+      cancelAnimationFrame(swapFrameRef.current);
+      swapFrameRef.current = null;
+    }
     clearTimers(swapTimersRef.current);
     for (const animation of swapAnimationsRef.current) {
       try { animation.cancel(); } catch { /* already cancelled */ }
@@ -310,7 +315,8 @@ export function LaunchConsole({
     };
 
     if (supportsWaapi()) {
-      const frame = requestAnimationFrame((time) => {
+      swapFrameRef.current = requestAnimationFrame((time) => {
+        swapFrameRef.current = null;
         const host = actionsRef.current;
         if (!host || !live()) return;
         const oldElement = host.querySelector<HTMLElement>(`[data-layer-id="${previousId}"]`);
@@ -338,7 +344,6 @@ export function LaunchConsole({
           }, edge.outMs));
         }
       });
-      swapTimersRef.current.push(frame as unknown as ReturnType<typeof setTimeout>);
     } else {
       swapTimersRef.current.push(setTimeout(() => {
         if (live()) setActiveVisibility("visible");

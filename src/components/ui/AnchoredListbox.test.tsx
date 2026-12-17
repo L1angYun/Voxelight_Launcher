@@ -5,6 +5,7 @@ import { parse } from "postcss";
 import { act, createElement, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GlassProvider } from "../../visual/glass/GlassSystem";
 import { AnchoredListbox, AnchoredPopup, useAnchoredPopup } from "./AnchoredListbox";
 
 vi.mock("../../app/AppearanceProvider", () => ({
@@ -74,6 +75,25 @@ describe("AnchoredListbox trigger truncation title", () => {
     expect(container.querySelector(".vx-select__value")?.getAttribute("title")).toBe("Truncated label");
     expect(container.querySelector(".vx-select__metadata")?.getAttribute("title")).toBe("Truncated metadata");
   });
+});
+
+it("scrolls the active option into view past group headings on End", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 200, 240, 44));
+  await act(async () => root.render(
+    <GlassProvider effects="lite">
+      <AnchoredListbox value="a" onChange={() => {}} aria-label="Provider"
+        options={[{ value: "a", label: "A", group: "First" }, { value: "b", label: "Custom", group: "Last" }]} />
+    </GlassProvider>,
+  ));
+  const button = container.querySelector("button")!;
+  await act(async () => button.click());
+  const list = document.querySelector<HTMLElement>('[role="listbox"]')!;
+  Object.defineProperty(list, "clientHeight", { value: 60 });
+  const last = list.querySelectorAll('[role="option"]')[1];
+  Object.defineProperties(last, { offsetTop: { value: 90 }, offsetHeight: { value: 30 } });
+  await act(async () => { button.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })); });
+  expect(button.getAttribute("aria-activedescendant")).toBe(last.id);
+  expect(list.scrollTop).toBe(60);
 });
 
 function declarationsFor(file: string, selector: string): Record<string, string> {

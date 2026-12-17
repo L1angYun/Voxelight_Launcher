@@ -63,6 +63,13 @@ function declarationsIn(selector: string, media: string | undefined): Record<str
 }
 
 describe("discover result rows", () => {
+  it("keeps the closed Load more glide measurable while centering its warning", () => {
+    expect(declarations(".vx-discover-load-more > .vx-collapse")["align-self"]).toBe("stretch");
+    expect(declarations(".vx-discover-load-more .vx-discover-error")).toMatchObject({
+      width: "fit-content", "margin-inline": "auto",
+    });
+  });
+
   it("set the 112/120 block height once and let the L-22 skeleton mirror it", () => {
     expect(declarationsIn(".vx-discover-page", undefined)["--discover-row-block"]).toBe("112px");
     expect(declarationsIn(".vx-discover-page", "(max-width: 1179px)")["--discover-row-block"]).toBe("120px");

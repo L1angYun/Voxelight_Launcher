@@ -71,6 +71,17 @@ const barLayerItems = [
   { id: "accounts", icon: UserRound },
 ] as const;
 
+function proxyHostKey(host: string) {
+  const name = host.trim().toLowerCase();
+  if (!/^\[[\da-f:.]+\]$/.test(name)) return name;
+  // Detection compresses IPv6 addresses. A saved host can still be expanded.
+  try {
+    return new URL(`http://${name}`).hostname;
+  } catch {
+    return name;
+  }
+}
+
 /** A drawer that was open under the setup is still the active layer. */
 function focusCoveredLayer() {
   (document.querySelector<HTMLElement>('.vx-app-body [role="dialog"][aria-modal="true"]')
@@ -103,6 +114,8 @@ export function FirstRunTour({
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [loginOpen, setLoginOpen] = useState(false);
   const setStep = (next: number) => {
+    // Leave the failed action behind, keeping the draft for the next save.
+    setUnsaved(null);
     setDirection(next < step ? "back" : "forward");
     setStepState(next);
     setReached((previous) => Math.max(previous, next));
@@ -112,15 +125,15 @@ export function FirstRunTour({
   const [draft, setDraft] = useState<Config>(config);
   const [offlineName, setOfflineName] = useState("");
   const [accountBusy, setAccountBusy] = useState(false);
-  const [accountNotice, setAccountNotice] = useState("");
-  const [accountError, setAccountError] = useState("");
+  const [addedPlayer, setAddedPlayer] = useState("");
+  const [accountError, setAccountError] = useState<{ key: string; params?: Record<string, unknown> } | null>(null);
   const [javaList, setJavaList] = useState<JavaRuntime[] | null>(null);
   const [javaBusy, setJavaBusy] = useState(desktop);
   const [memoryOverview, setMemoryOverview] = useState<MemoryOverview | null>(null);
   const [proxyReport, setProxyReport] = useState<LocalProxyReport | null>(null);
   const [finishing, setFinishing] = useState(false);
   /** Why the choices could not be saved, and where Finish was going to lead. */
-  const [unsaved, setUnsaved] = useState<{ reason: string; after?: () => void } | null>(null);
+  const [unsaved, setUnsaved] = useState<{ key?: string; params: Record<string, unknown>; after?: () => void } | null>(null);
 
   const cardRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -203,7 +216,9 @@ export function FirstRunTour({
         appearancePatchRef.current = {};
       }
       if (Object.keys(otherPatchRef.current).length > 0) {
-        initialConfigRef.current = await saveConfig({ ...initialConfigRef.current, ...otherPatchRef.current }, { preserveAppearance: true });
+        // Player can save a client ID independently of this tour's preview.
+        const saved = await command<Config>("get_config");
+        initialConfigRef.current = await saveConfig({ ...saved, ...otherPatchRef.current }, { preserveAppearance: true });
         otherPatchRef.current = {};
       }
     } catch (cause) {
@@ -211,7 +226,7 @@ export function FirstRunTour({
       closing.current = false;
       const { code, params } = normalizeError(cause);
       const key = [`shell:errors.${code}`, `settings:errors.${code}`].find((candidate) => i18n.exists(candidate));
-      setUnsaved({ reason: key ? t(key, params) : "", after });
+      setUnsaved({ key, params, after });
       return;
     } finally {
       setFinishing(false);
@@ -224,7 +239,7 @@ export function FirstRunTour({
     } catch {
       // Leave closed for this session.
     }
-  }, [i18n, onDismissed, saveConfig, setTourCompleted, t]);
+  }, [i18n, onDismissed, saveConfig, setTourCompleted]);
 
   const skipRef = useRef(skip);
   skipRef.current = skip;
@@ -263,25 +278,25 @@ export function FirstRunTour({
   async function addOfflinePlayer() {
     const trimmed = offlineName.trim();
     if (!/^[A-Za-z0-9_]{3,16}$/.test(trimmed)) {
-      setAccountError(t("shell:tour.oobe.account.invalidName"));
-      setAccountNotice("");
+      setAccountError({ key: "shell:tour.oobe.account.invalidName" });
+      setAddedPlayer("");
       return;
     }
     const fromButton = document.activeElement instanceof HTMLButtonElement;
     setAccountBusy(true);
-    setAccountError("");
-    setAccountNotice("");
+    setAccountError(null);
+    setAddedPlayer("");
     try {
       await command("add_offline_account", { username: trimmed });
       setOfflineName("");
-      setAccountNotice(t("shell:tour.oobe.account.added", { name: trimmed }));
+      setAddedPlayer(trimmed);
       // The emptied name turns the pressed button off; the next step is Next.
       if (fromButton) nextRef.current?.focus({ preventScroll: true });
       await refresh();
     } catch (cause) {
       const err = normalizeError(cause);
       const key = [`accounts:errors.${err.code}`, `shell:errors.${err.code}`, `settings:errors.${err.code}`].find((candidate) => i18n.exists(candidate));
-      setAccountError(key ? t(key, err.params) : t("common:errors.internalUnexpected"));
+      setAccountError({ key: key ?? "common:errors.internalUnexpected", params: err.params });
     } finally {
       setAccountBusy(false);
     }
@@ -360,8 +375,8 @@ export function FirstRunTour({
     appearancePatchRef.current = {};
     otherPatchRef.current = {};
     setDraft(config);
-    setAccountNotice("");
-    setAccountError("");
+    setAddedPlayer("");
+    setAccountError(null);
     setOfflineName("");
     setJavaList(null);
     setJavaBusy(desktop);
@@ -516,6 +531,21 @@ export function FirstRunTour({
   const morePlayers = accounts.length - shownPlayers.length;
   const javaState: StatusMarkState = javaBusy ? "busy" : javaList && javaList.length > 0 ? "ok" : "unknown";
   const showNetwork = Boolean(proxyReport) || desktop;
+  const candidate = !proxyReport?.systemProxy ? proxyReport?.candidates[0] : undefined;
+  const customProxy = draft.proxyMode === "custom" && draft.proxyHost.trim();
+  const selectedProxy = Boolean(candidate && customProxy
+    && draft.proxyScheme.trim().toLowerCase() === candidate.scheme
+    && proxyHostKey(customProxy) === proxyHostKey(candidate.host)
+    && draft.proxyPort === candidate.port);
+  const proxyStatus = draft.proxyMode === "none"
+    ? t("shell:tour.oobe.environment.proxyOff")
+    : !proxyReport
+      ? t("shell:tour.oobe.environment.proxyChecking")
+      : customProxy
+        ? t("shell:tour.oobe.environment.proxyCustom", { url: `${draft.proxyScheme}://${customProxy}:${draft.proxyPort}` })
+        : proxyReport.systemProxy
+          ? t("shell:tour.oobe.environment.proxySystem", { url: proxyReport.systemProxy.url })
+          : candidate ? "" : t("shell:tour.oobe.environment.proxyDirect");
   const noVersions = (data?.instances.length ?? 0) === 0;
   const lumenKeys = assistantShortcut(t);
 
@@ -706,8 +736,8 @@ export function FirstRunTour({
                   {t("shell:tour.oobe.account.addOffline")}
                 </Button>
               </form>
-              {accountNotice ? <p className="vx-oobe__status" role="status">{accountNotice}</p> : null}
-              {accountError ? <p className="vx-oobe__error" role="alert">{accountError}</p> : null}
+              {addedPlayer ? <p className="vx-oobe__status" role="status">{t("shell:tour.oobe.account.added", { name: addedPlayer })}</p> : null}
+              {accountError ? <p className="vx-oobe__error" role="alert">{t(accountError.key, accountError.params)}</p> : null}
             </div>
 
             <div className="vx-oobe__panel vx-oobe__offer">
@@ -787,31 +817,25 @@ export function FirstRunTour({
                   <span className="vx-oobe__check-text">
                     <span className="vx-oobe__check-title"><Radar size={14} aria-hidden="true" />{t("shell:tour.oobe.environment.proxyTitle")}</span>
                     <span className="vx-oobe__muted">
-                      {!proxyReport
-                        ? t("shell:tour.oobe.environment.proxyChecking")
-                        : draft.proxyMode === "custom" && draft.proxyHost
-                          ? t("shell:tour.oobe.environment.proxyCustom", {
-                            url: `${draft.proxyScheme}://${draft.proxyHost}:${draft.proxyPort}`,
-                          })
-                          : proxyReport.systemProxy
-                            ? t("shell:tour.oobe.environment.proxySystem", { url: proxyReport.systemProxy.url })
-                            : proxyReport.candidates[0]
-                              ? t("shell:tour.oobe.environment.proxyLocalFound", {
-                                url: proxyReport.candidates[0].url,
-                                label: proxyReport.candidates[0].label,
-                              })
-                              : t("shell:tour.oobe.environment.proxyDirect")}
+                      {proxyStatus}
+                      {candidate && !selectedProxy && (
+                        <>
+                          {proxyStatus && " "}
+                          {candidate.source === "environment"
+                            ? t("shell:tour.oobe.environment.proxyEnvironmentFound", { url: candidate.url, label: candidate.label })
+                            : t("shell:tour.oobe.environment.proxyLocalFound", { url: candidate.url, label: candidate.label })}
+                        </>
+                      )}
                     </span>
                   </span>
-                  {proxyReport && !proxyReport.systemProxy && proxyReport.candidates[0] ? (
+                  {candidate ? (
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => adoptLocalProxy(proxyReport.candidates[0])}
+                      disabled={selectedProxy}
+                      onClick={() => adoptLocalProxy(candidate)}
                     >
-                      {draft.proxyMode === "custom" && draft.proxyPort === proxyReport.candidates[0].port
-                        ? t("shell:tour.oobe.environment.proxyApplied")
-                        : t("shell:tour.oobe.environment.proxyUse")}
+                      {selectedProxy ? t("shell:tour.oobe.environment.proxyApplied") : t("shell:tour.oobe.environment.proxyUse")}
                     </Button>
                   ) : null}
                 </li>
@@ -851,7 +875,7 @@ export function FirstRunTour({
             </p>
             <div className="vx-oobe__lumen-actions">
               <Button variant="secondary" loading={finishing} onClick={() => void finish(onSetUpLumen)}>
-                {t("shell:tour.oobe.lumen.setUp")}
+                {unsaved ? t("common:actions.retry") : t("shell:tour.oobe.lumen.setUp")}
               </Button>
             </div>
           </div>
@@ -930,7 +954,7 @@ export function FirstRunTour({
             <Notice className="vx-tour__unsaved" tone="danger" actions={
               <Button variant="secondary" size="sm" onClick={() => skip(unsaved.after)}>{t("shell:tour.leaveUnsaved")}</Button>
             }>
-              {t("shell:tour.unsaved")}{unsaved.reason ? ` ${unsaved.reason}` : ""}
+              {t("shell:tour.unsaved")}{unsaved.key ? ` ${t(unsaved.key, unsaved.params)}` : ""}
             </Notice>
           ) : null}
         </Collapse>
@@ -942,9 +966,9 @@ export function FirstRunTour({
             ref={nextRef}
             variant="primary"
             loading={finishing}
-            onClick={unsaved ? () => void finish(unsaved.after) : last ? () => void finish() : () => setStep(step + 1)}
+            onClick={last ? () => void finish(unsaved?.after) : () => setStep(step + 1)}
           >
-            {unsaved ? t("common:actions.retry") : last ? t("shell:tour.finish") : t("shell:tour.next")}
+            {!last ? t("shell:tour.next") : unsaved ? t("common:actions.retry") : t("shell:tour.finish")}
           </Button>
         </div>
       </div>

@@ -614,8 +614,38 @@ describe("HomePage stage", () => {
     expect(incoming?.textContent).toBe("第二个测试世界");
     // Both stand on the last line, so a name of another length moves neither.
     expect(getComputedStyle(incoming!).alignSelf).toBe("end");
-    await act(async () => vi.advanceTimersByTime(300));
+    // Both CSS fades have ended, but the first pair of spans still exists.
+    await act(async () => vi.advanceTimersByTime(220));
+    mockLauncher.data.instances.push(instance("fixture-c", "C"));
+    mockLauncher.selectedInstance = mockLauncher.data.instances[2];
+    await render();
+    const nextOut = container.querySelector(".vx-home__title-line[data-swap='out']");
+    const nextIn = container.querySelector(".vx-home__title-line[data-swap='in']");
+    expect(nextOut?.textContent).toBe("第二个测试世界");
+    expect(nextIn?.textContent).toBe("C");
+    expect(nextOut).not.toBe(outgoing);
+    expect(nextIn).not.toBe(incoming);
+    await act(async () => vi.advanceTimersByTime(100));
+    expect(nextOut?.isConnected).toBe(true);
+    await act(async () => vi.advanceTimersByTime(200));
     expect(container.querySelector(".vx-home__title-line[data-swap='out']")).toBeNull();
+  });
+
+  it("lets the visible title finish fading before the next swap starts", async () => {
+    vi.useFakeTimers();
+    await render();
+    mockLauncher.selectedInstance = instance("fixture-b", "B");
+    await render();
+    const outgoing = container.querySelector(".vx-home__title-line[data-swap='out']");
+    await act(async () => vi.advanceTimersByTime(20));
+    mockLauncher.selectedInstance = instance("fixture-c", "C");
+    await render();
+    expect(outgoing?.isConnected).toBe(true);
+    expect(outgoing?.textContent).toBe("合成测试世界");
+    expect(container.querySelector(".vx-home__title-line[data-swap='in']")?.textContent).toBe("B");
+    await act(async () => vi.advanceTimersByTime(160));
+    expect(container.querySelector(".vx-home__title-line[data-swap='out']")?.textContent).toBe("B");
+    expect(container.querySelector(".vx-home__title-line[data-swap='in']")?.textContent).toBe("C");
   });
 
   it("marks only the details that another instance changes", async () => {
@@ -711,6 +741,30 @@ describe("HomePage stage", () => {
     const again = Array.from(notice.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === "重新启动")!;
     await act(async () => again.click());
     expect(mockLauncher.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["重新启动", "启动游戏"])("retires the dock crash on %s and hands focus to Cancel", async label => {
+    vi.useFakeTimers();
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { instanceId: "fixture-world", hint: "graphicsLibraryRace" } };
+    mockLauncher.dismissNotice = vi.fn(() => { mockLauncher.notice = null; });
+    await render();
+    const start = [...dock().querySelectorAll("button")].find(button => button.textContent === label)!;
+    await act(async () => { start.focus(); start.click(); });
+    expect(mockLauncher.launch).toHaveBeenCalledOnce();
+    // The new launch can issue its own notice before it returns.
+    expect(mockLauncher.dismissNotice).toHaveBeenCalledBefore(vi.mocked(mockLauncher.launch));
+    mockLauncher.preparing = true;
+    await render();
+    expect.soft(dock().querySelector(".vx-home__dock-notice")).toBeNull();
+    expect(document.activeElement).toBe(dock().querySelector('[data-launch-action="preparing"]'));
+  });
+
+  it("leaves other crashes alone when launching the docked instance", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { instanceId: "fixture-other" } };
+    await render();
+    await act(async () => dock().querySelector<HTMLButtonElement>("[data-launch-primary]")!.click());
+    expect(mockLauncher.launch).toHaveBeenCalledOnce();
+    expect(mockLauncher.dismissNotice).not.toHaveBeenCalled();
   });
 
   it("offers no new start from the notice while a game runs", async () => {
@@ -810,6 +864,20 @@ describe("HomePage stage", () => {
 
       await act(async () => card()!.querySelector<HTMLButtonElement>("button[aria-label='关闭这条说明']")!.click());
       expect(card()).toBeNull();
+    });
+
+    it.each(["running", "preparing"])("returns focus to the live %s action after closing the note", async phase => {
+      vi.useFakeTimers();
+      if (phase === "preparing") await renderWithNote();
+      mockLauncher.running = [patchedGame];
+      mockLauncher.selectedRunningGame = patchedGame;
+      mockLauncher.preparing = phase === "preparing";
+      await renderWithNote();
+      if (mockLauncher.preparing) expect(dock().querySelector("[inert] [data-launch-primary]")).not.toBeNull();
+      const close = card()!.querySelector<HTMLButtonElement>("button[aria-label='关闭这条说明']")!;
+      await act(async () => { close.focus(); close.click(); });
+      expect(card()).toBeNull();
+      expect(document.activeElement).toBe(dock().querySelector(`[data-launch-action="${phase}"]`));
     });
 
     it("leaves another instance's patched start to its toast", async () => {
@@ -1098,6 +1166,36 @@ describe("HomePage stage", () => {
     await render();
     expect(container.querySelector("[data-launch-primary]")?.textContent).toContain("启动游戏");
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
+  it("rests on return to Home while a game runs, walks for a second launch and cues only that launch", async () => {
+    vi.useFakeTimers();
+    mockLauncher.running = [{ gameId: "other", pid: 9, versionId: "1.21.1", instanceId: "other" }];
+    mockLauncher.gamePid = 9;
+    mockLauncher.lastLaunchedGameId = "other";
+    await render();
+    const character = () => container.querySelector<HTMLElement>('[data-testid="character-canvas"]')!;
+    // A running game keeps the GPU: the character rests instead of walking.
+    expect(character().dataset.animation).toBe("idle");
+    expect(character().dataset.paused).toBe("true");
+    mockLauncher.preparing = true;
+    await render();
+    expect(character().dataset.animation).toBe("walk");
+    expect(character().dataset.paused).toBe("false");
+    await act(async () => vi.advanceTimersByTime(3000));
+    expect(character().dataset.animation).toBe("walk");
+    expect(overturePlay).not.toHaveBeenCalled();
+    mockLauncher.preparing = false;
+    mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
+    mockLauncher.lastLaunchedGameId = "new-game";
+    await render();
+    expect(overturePlay).toHaveBeenCalledExactlyOnceWith({ id: "game-launched-new-game", kind: "game-launched" });
+    expect(character().dataset.animation).toBe("walk");
+    await act(async () => vi.advanceTimersByTime(1499));
+    expect(character().dataset.paused).toBe("false");
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(character().dataset.animation).toBe("idle");
+    expect(character().dataset.paused).toBe("true");
   });
 
   it("walks the character through a real launch and rests it after the idle delay", async () => {
