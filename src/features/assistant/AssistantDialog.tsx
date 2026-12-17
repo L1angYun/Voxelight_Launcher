@@ -232,7 +232,8 @@ export function AssistantDialog({
   const { t, i18n } = useTranslation();
   const { managed, status: contextStatus, refreshStatus, profileSwitchGuard } = useLumen();
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
-  const [switching, setSwitching] = useState(false);
+  const [changingDefault, setSwitching] = useState(false);
+  const [pendingService, setPendingService] = useState<string | null>(null);
   const status = managed ? contextStatus : localStatus;
   const [entries, setEntries] = useState<TranscriptItem[]>([]);
   const [input, setInput] = useState("");
@@ -271,6 +272,11 @@ export function AssistantDialog({
   // Backend revisions change with the destination, model, key or effort.
   // A rename alone keeps the same session.
   const service = status ? `${status.profileId}:${status.revision}` : undefined;
+  // A newer status read can supersede the one awaited by switchProfile.
+  const switching = changingDefault || (pendingService !== null && pendingService !== service);
+  useEffect(() => {
+    if (pendingService === service) setPendingService(null);
+  }, [pendingService, service]);
   const serviceRef = useRef(service);
   const generationRef = useRef(0);
   const sessionIdRef = useRef<string | null>(null);
@@ -793,7 +799,10 @@ export function AssistantDialog({
       if (profileSwitchGuard?.current && !await profileSwitchGuard.current()) return;
       if (!mountedRef.current) return;
       await setDefaultProfile(next);
-      if (mountedRef.current) startSession(false, "service", id);
+      if (mountedRef.current) {
+        if (managed) setPendingService(`${next.id}:${next.revision}`);
+        startSession(false, "service", id);
+      }
       try {
         await onMutated();
       } finally {

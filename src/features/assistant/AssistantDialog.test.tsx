@@ -19,6 +19,10 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   desktop: true,
 }));
 
+vi.mock("../../app/controller/LauncherProvider", () => ({
+  useLauncher: () => ({ bootstrapped: false, config: {}, data: { instances: [] } }),
+}));
+
 // The header's profile menu reads the look; the dialog is otherwise mounted bare.
 vi.mock("../../app/AppearanceProvider", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../app/AppearanceProvider")>()),
@@ -1024,7 +1028,7 @@ describe("AssistantDialog", () => {
         current = "p";
         missing = "";
         commandMock.mockImplementation(async (name, args) => {
-          if (name === "get_assistant_status") return statusFixture({ profileId: current, model: current === "p" ? "deepseek-flash" : "qwen3.5-27b" });
+          if (name === "get_assistant_status") return statusFixture({ profileId: current, revision: 3, model: current === "p" ? "deepseek-flash" : "qwen3.5-27b" });
           if (name === "list_assistant_profiles") return list();
           if (name === "edit_assistant_profile") {
             current = (args?.change as { id: string }).id;
@@ -1036,6 +1040,44 @@ describe("AssistantDialog", () => {
           if (name === "get_assistant_reasoning") return "Read the list first.";
           return null;
         });
+      });
+
+      it("waits for the newer managed status when overlapping refreshes finish oldest first", async () => {
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        const reads: Array<(status: AssistantStatus) => void> = [];
+        const original = commandMock.getMockImplementation()!;
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "get_assistant_status" && current === "q") {
+            return new Promise<AssistantStatus>((resolve) => reads.push(resolve));
+          }
+          return original(name, args);
+        });
+        let refresh!: lumen.LumenContextValue["refreshStatus"];
+        function ManagedDialog() {
+          refresh = lumen.useLumen().refreshStatus;
+          return <AssistantDialog open profiles={profiles} onOpenChange={vi.fn()} onConfigure={vi.fn()} onMutated={async () => {}} />;
+        }
+        const i18n = createLauncherI18n("en-US", "en-US");
+        await i18n.initPromise;
+        await act(async () => root.render(
+          <I18nextProvider i18n={i18n}><lumen.LumenProvider><ManagedDialog /></lumen.LumenProvider></I18nextProvider>,
+        ));
+        await act(async () => picker()!.click());
+        await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="q"]')!.click());
+        await act(async () => { void refresh(); });
+        expect(reads).toHaveLength(2);
+        const next = statusFixture({ profileId: "q", revision: 3, model: "qwen3.5-27b" });
+        await act(async () => reads[0](next));
+        await askTyped("For Qwen");
+        const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+        await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+        expect(commandMock).not.toHaveBeenCalledWith("open_assistant_session", expect.anything());
+        expect(field.value).toBe("For Qwen");
+        await act(async () => reads[1](next));
+        await act(async () => sendButton().click());
+        expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "q", revision: 3 });
+        expect(requests()).toEqual([{ sessionId: "session-q", prompt: "For Qwen" }]);
       });
 
       it("blocks sends during a switch and refreshes the committed profile even when reload fails", async () => {
