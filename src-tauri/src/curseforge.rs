@@ -2919,25 +2919,33 @@ fn candidate_names(directory: &Path, kind: ResourceKind, skip: &HashSet<String>)
     names
 }
 
-/// Fingerprints and hashes the named files, one blocking task each, with a
-/// cancel and pause check between files. Names that are not plain names,
+/// Fingerprints and hashes the named files, one blocking task each, with
+/// cancel and pause checks on every read. Names that are not plain names,
 /// links, folders, unreadable files and files over 1 GiB are skipped.
 async fn local_files(state: &LauncherState, directory: &Path, names: Vec<(String, bool)>) -> Result<Vec<LocalFile>, String> {
     let mut files = Vec::new();
     for (name, enabled) in names {
         state.control.checkpoint().await?;
         let Ok(path) = safe_join(directory, &name) else { continue };
+        let checkpoint = state.control.blocking_checkpoint();
         let file = tokio::task::spawn_blocking(move || {
-            let stat = fs::symlink_metadata(&path).ok()?;
-            if !stat.is_file() || crate::resources::linked(&stat) || stat.len() > MAX_FILE {
-                return None;
-            }
-            let fingerprint = fingerprint::fingerprint_file(&path, MAX_FILE).ok()?;
-            let (sha1, _, size) = file_hashes(&path).ok()?;
-            Some(LocalFile { name, enabled, fingerprint, sha1, size })
+            let scan = || {
+                let stat = fs::symlink_metadata(&path).ok()?;
+                if !stat.is_file() || crate::resources::linked(&stat) || stat.len() > MAX_FILE {
+                    return None;
+                }
+                let fingerprint = fingerprint::fingerprint_file_checked(&path, MAX_FILE, || {
+                    checkpoint().map_err(std::io::Error::other)
+                }).ok()?;
+                let (sha1, _, size) = file_hashes_checked(&path, &checkpoint).ok()?;
+                Some(LocalFile { name, enabled, fingerprint, sha1, size })
+            };
+            let file = scan();
+            // Read failures skip a file. Cancellation must stop the entire scan.
+            checkpoint().map(|_| file)
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())??;
         files.extend(file);
     }
     Ok(files)
@@ -3868,6 +3876,28 @@ mod tests {
         assert!(elapsed < Duration::from_secs(1), "the cancel waited {elapsed:?}");
         assert_eq!(api.count(), 0);
         state.control.finish(&task, Some(crate::downloads::CANCELLED));
+    }
+
+    #[test]
+    fn update_fingerprint_scan_stops_inside_a_file_when_cancelled() {
+        let (folder, state) = u27_state();
+        let name = "large.zip";
+        fs::File::create(folder.path().join(name)).unwrap().set_len(64 << 20).unwrap();
+        let task = state.control.begin("resource-update", name, "更新资源及必需前置").unwrap();
+        let api = RangeServer::new(Vec::new());
+        let (result, cancelled) = run_api(&api, async {
+            let scan = local_files(&state, folder.path(), vec![(name.into(), true)]);
+            let cancel = async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                state.control.cancel(&task);
+                Instant::now()
+            };
+            futures_util::future::join(scan, cancel).await
+        });
+        let elapsed = cancelled.elapsed();
+        state.control.finish(&task, Some(crate::downloads::CANCELLED));
+        assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+        assert!(elapsed < Duration::from_secs(1), "the cancel waited {elapsed:?}");
     }
 
     #[test]
