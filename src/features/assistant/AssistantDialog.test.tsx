@@ -721,11 +721,11 @@ describe("AssistantDialog", () => {
       expect(transcript()).toContain("Fresh");
     });
 
-    it("starts over with a plain line, not a service change, after a failure it cannot retry", async () => {
+    it("marks an expired session and keeps the unsent follow-up for manual resubmission", async () => {
       let calls = 0;
       commandMock.mockImplementation(async (name) => {
         if (name === "get_assistant_status") return statusFixture();
-        if (name === "open_assistant_session") return "session";
+        if (name === "open_assistant_session") return calls === 0 ? "session" : "fresh";
         if (name === "assistant_chat") {
           calls += 1;
           if (calls === 2) throw new LauncherError("assistant.invalidSession", {}, "");
@@ -740,6 +740,10 @@ describe("AssistantDialog", () => {
       await askTyped("Two");
       expect(transcript()).toContain("New conversation. Lumen doesn’t see the messages above.");
       expect(transcript()).not.toContain("New conversation with");
+      expect(requests()).toHaveLength(2);
+      expect(document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")?.value).toBe("Two");
+      await act(async () => sendButton().click());
+      expect(requests().at(-1)).toEqual({ sessionId: "fresh", prompt: "Two" });
     });
 
     it("retries the refused follow-up on Auto in the session that received the diagnosis", async () => {

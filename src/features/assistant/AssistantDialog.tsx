@@ -625,6 +625,10 @@ export function AssistantDialog({
         lastRequestRef.current = { kind: "prompt", prompt: action.prompt, useAuto: true };
       } else if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
         startSession(false, "fresh");
+        if (action.kind === "prompt" && failure.code === "assistant.invalidSession") {
+          // Let the user restate the question across the conversation boundary.
+          setInput((draft) => draft ? `${action.prompt}\n\n${draft}` : action.prompt);
+        }
         if (managed) void refreshStatus();
         else void loadLocalStatus();
       } else {
