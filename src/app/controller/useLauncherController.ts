@@ -508,7 +508,8 @@ export function useLauncherController(): LauncherContextValue {
         return command<GameStopResult>("stop_game", { gameId, force: true });
       });
       if (result?.status === "stopped") {
-        if (!recentlyExitedGames.current.includes(gameId)) requestedStopGames.current.add(gameId);
+        if (recentlyExitedGames.current.includes(gameId)) return;
+        requestedStopGames.current.add(gameId);
         setRunningGames(games => games.filter(game => game.gameId !== gameId));
         setLastLaunched(game => game?.gameId === gameId ? undefined : game);
         showNotice("game.stopped");
@@ -609,7 +610,8 @@ export function useLauncherController(): LauncherContextValue {
         const snapshot = gameLogs.current.get(result.gameId) ?? [];
         gameLogs.current.delete(result.gameId);
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
-        const requestedStop = result.requestedStop === true || locallyRequested || stoppingGames.current.has(result.gameId);
+        // Pending force-stop consent does not mean a close reached Java.
+        const requestedStop = result.requestedStop ?? locallyRequested;
         // Voxelight's patched lwjgl.dll did not load. This comes before the
         // generic crash text, and names the instance even for an unlisted game.
         const lwjglFailure = result.notice?.code === "patchedLwjglLoadFailed" ? result.notice.params : undefined;

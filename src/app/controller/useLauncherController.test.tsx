@@ -660,6 +660,27 @@ describe("launcher controller", () => {
     expect(current.notice?.error).toBeInstanceOf(LauncherError);
   });
 
+  it("reports a real crash while force-stop consent is still pending", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let decline!: () => void;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "stop_game") return normal(name, args);
+      if (!args?.force) return { status: "forceRequired" };
+      return new Promise(resolve => { decline = () => resolve({ status: "declined" }); });
+    });
+    await render();
+    act(() => listeners.get("launcher://games")?.([{ gameId: "owned", instanceId: "fixture-world", versionId: "1.21.1" }]));
+    let stopping!: Promise<unknown>;
+    await act(async () => { stopping = current.stop(); });
+    await act(async () => {
+      listeners.get("launcher://game-exit")?.({ gameId: "owned", code: 1, requestedStop: false,
+        notice: { code: "patchedLwjglLoadFailed", params: { instanceId: "fixture-world", version: "3.3.3" } } });
+      decline();
+      await stopping;
+    });
+    expect(current.notice).toMatchObject({ code: "game.crashed", params: { patchedLwjgl: { version: "3.3.3" } } });
+  });
+
   it("requests grace before native consent and a decline leaves the selected game running", async () => {
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {
