@@ -1820,6 +1820,7 @@ fn scan_folders_once(
         .unwrap_or_default();
     let published_packs = state.control.deferred_pack_directories(&config);
     let mut folders_changed = false;
+    let mut expired_icons = Vec::new();
     let reconciled = state.update(|data| {
         if data.config.game_folder_roots() != snapshot.config.game_folder_roots() {
             folders_changed = true;
@@ -2014,7 +2015,9 @@ fn scan_folders_once(
             release_loader_parent(data, &parent, &folder);
         }
         for index in expired.into_iter().rev() {
-            data.instances.remove(index);
+            if let Some(icon) = data.instances.remove(index).icon_path {
+                expired_icons.push(icon);
+            }
             changed = true;
         }
         // 2. Records written before this model have no kind; they are managed
@@ -2058,6 +2061,9 @@ fn scan_folders_once(
         return Ok(None);
     }
     reconciled?;
+    for icon in expired_icons {
+        release_unused_icon(state, Some(&icon));
+    }
     Ok(Some(InstanceScanReport { active_versions }))
 }
 
@@ -2674,7 +2680,7 @@ pub(crate) fn icon_is_referenced(state: &LauncherState, icon: &str) -> Result<bo
     Ok(false)
 }
 
-fn release_unused_icon(state: &LauncherState, icon: Option<&str>) {
+pub(crate) fn release_unused_icon(state: &LauncherState, icon: Option<&str>) {
     let Some(icon) = icon else { return };
     if let Some(path) = custom_icon_path(state, icon) {
         // If even one backup cannot be checked, keep the image.
