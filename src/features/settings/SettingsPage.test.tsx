@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { command, defaults, type Bootstrap, type Config, type Instance } from "../../lib/launcher";
 import { LauncherError } from "../../lib/errors";
@@ -17,6 +17,8 @@ import { resetViewState } from "../../app/viewState";
 import { settingsSectionRegistry } from "../../app/registry";
 import { createLauncherI18n } from "../../i18n";
 import { ToastProvider } from "../../components/ui/ToastProvider";
+import { LumenProvider, useLumen } from "../../app/controller/LumenProvider";
+import { AssistantDialog } from "../assistant/AssistantDialog";
 import { SettingsPage } from "./SettingsPage";
 import { searchSettings, settingsIndex } from "./settingsIndex";
 import type { LauncherUpdates } from "../updates/LauncherUpdates";
@@ -1370,6 +1372,45 @@ describe("credentials and section guards", () => {
       { kind: "setDefault", id: "b", revision: 7 },
     ]);
     expect(inputValue("Lumen API key")).toBe("");
+  });
+
+  it("asks about the Settings key draft before a profile switch in chat", async () => {
+    withTwoProfiles();
+    statusExtra = { ready: true };
+    const original = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_assistant_profiles") return {
+        config: mockLauncher.config.assistant,
+        statuses: mockLauncher.config.assistant!.profiles.map(({ id }) => ({ id, ready: true })),
+      };
+      return original(name, args);
+    });
+    function WithChat() {
+      const lumen = useLumen();
+      return <>
+        <SettingsPage focusAssistant={1} onOpenAssistant={lumen.openLumen} />
+        <AssistantDialog open={lumen.open} onOpenChange={lumen.closeLumen} onConfigure={vi.fn()}
+          profiles={mockLauncher.config.assistant!.profiles} onMutated={mockLauncher.reload} />
+      </>;
+    }
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(
+      <I18nextProvider i18n={i18n}><ToastProvider><ConfirmProvider><LumenProvider>
+        <LeaveGuardProvider><WithChat /></LeaveGuardProvider>
+      </LumenProvider></ConfirmProvider></ToastProvider></I18nextProvider>,
+    ));
+    await fill("Lumen API key", "replacement");
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-settings-target="assistant-status"] button')!.click());
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+    onTestFinished(() => layout.mockRestore());
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Profile"]')!.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="b"]')!.click());
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    const stay = [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find((item) => item.textContent === "Stay");
+    await act(async () => stay!.click());
+    expect(inputValue("Lumen API key")).toBe("replacement");
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
   });
 
   it("keeps the original key destination when the user stays", async () => {

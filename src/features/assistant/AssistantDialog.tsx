@@ -230,7 +230,7 @@ export function AssistantDialog({
   onConsumeWake?: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const { managed, status: contextStatus, refreshStatus } = useLumen();
+  const { managed, status: contextStatus, refreshStatus, profileSwitchGuard } = useLumen();
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
   const [switching, setSwitching] = useState(false);
   const status = managed ? contextStatus : localStatus;
@@ -790,6 +790,8 @@ export function AssistantDialog({
     if (!next?.model || !readiness.get(id)?.ready || id === status?.profileId || switching || inFlightRef.current) return;
     setSwitching(true);
     try {
+      if (profileSwitchGuard?.current && !await profileSwitchGuard.current()) return;
+      if (!mountedRef.current) return;
       await setDefaultProfile(next);
       if (mountedRef.current) startSession(false, "service", id);
       try {

@@ -231,6 +231,13 @@ export function AssistantSettings({
   const apiKey = keyDraft?.destination === destination ? keyDraft.secret : "";
   const keyPending = Boolean(apiKey.trim()) || busyKey;
 
+  const { profileSwitchGuard } = lumen;
+  useEffect(() => {
+    if (!profileSwitchGuard || !keyPending) return;
+    profileSwitchGuard.current = requestKeyChange;
+    return () => { profileSwitchGuard.current = null; };
+  }, [profileSwitchGuard, keyPending, requestKeyChange]);
+
   function changeDestination(change: () => void) {
     if (!keyPending) change();
     else void requestKeyChange().then((allowed) => {

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -31,6 +32,8 @@ export interface LumenContextValue {
   status: AssistantStatus | null;
   open: boolean;
   wakeRequest: LumenWakeRequest | null;
+  /** Settings owns the credential and its leave prompt, even when chat initiates a switch. */
+  profileSwitchGuard?: RefObject<(() => Promise<boolean>) | null>;
   refreshStatus: () => Promise<AssistantStatus | null>;
   openLumen: (request?: Omit<LumenWakeRequest, "id">) => void;
   closeLumen: () => void;
@@ -69,6 +72,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [wakeRequest, setWakeRequest] = useState<LumenWakeRequest | null>(null);
   const wakeCounter = useRef(0);
+  const profileSwitchGuard = useRef<(() => Promise<boolean>) | null>(null);
   const refreshGen = useRef(0);
   const lastNotice = useRef(notice);
 
@@ -163,6 +167,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
       status,
       open: configured && open,
       wakeRequest,
+      profileSwitchGuard,
       refreshStatus,
       openLumen,
       closeLumen,
