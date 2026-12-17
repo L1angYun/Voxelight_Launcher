@@ -834,6 +834,9 @@ fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
 fn save_settings(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
     let previous = existing_properties(dir)?;
     let updated = update_properties(previous.as_deref().unwrap_or_default(), &definition.settings);
+    if updated.len() as u64 > MAX_PROPERTIES_BYTES {
+        return Err("server.properties 过大".into());
+    }
     let properties = StagedFile::prepare(dir, "server.properties", updated.as_bytes())?;
     let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
     let config = StagedFile::prepare(dir, "server.json", &json)?;
@@ -2293,6 +2296,22 @@ mod tests {
             assert!(fs::metadata(&previous).unwrap().len() > LOG_LIMIT, "round {round} lost the archive");
             assert_eq!(fs::read_to_string(&current).unwrap().lines().count(), 2, "round {round}");
         }
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn saving_properties_cannot_exceed_the_read_limit() {
+        let dir = fixture_directory();
+        let mut value = definition();
+        value.id = dir.file_name().unwrap().to_str().unwrap().into();
+        save_definition(&dir, &value).unwrap();
+        let json = fs::read(dir.join("server.json")).unwrap();
+        let comment = "#".repeat(MAX_PROPERTIES_BYTES as usize);
+        fs::write(dir.join("server.properties"), &comment).unwrap();
+        value.settings.max_memory_mb = 4096;
+        assert_eq!(save_settings(&dir, &value).unwrap_err(), "server.properties 过大");
+        assert_eq!(fs::read(dir.join("server.json")).unwrap(), json);
+        assert!(properties(&dir).unwrap() == comment);
         cleanup(&dir);
     }
 
