@@ -253,6 +253,16 @@ fn toml_scalar<'a>(input: &'a str, lines: &mut std::str::Lines<'a>, read: bool) 
     else { Some(None) }
 }
 
+fn toml_key(key: &str) -> Option<String> {
+    let key = key.trim();
+    if key.starts_with(['"', '\'']) {
+        let (name, tail) = toml_string(key, &mut "".lines(), true)?;
+        tail.is_empty().then_some(name)
+    } else {
+        Some(key.to_owned())
+    }
+}
+
 fn parse_toml(loader: &'static str, input: &str, jar_version: Option<&str>) -> Option<ModMetadata> {
     let mut global = Map::new();
     let mut mods: Vec<Map<String, Value>> = vec![];
@@ -265,7 +275,8 @@ fn parse_toml(loader: &'static str, input: &str, jar_version: Option<&str>) -> O
         if line.is_empty() || line.starts_with('#') { continue; }
         if line.starts_with('[') {
             let heading = line.split('#').next()?.trim();
-            section = if heading == "[[mods]]" {
+            let table = heading.strip_prefix("[[").and_then(|v| v.strip_suffix("]]"));
+            section = if table.and_then(toml_key).as_deref() == Some("mods") {
                 mods.push(Map::new()); Section::Mod(mods.len() - 1)
             } else if let Some(id) = heading.strip_prefix("[[dependencies.").and_then(|v| v.strip_suffix("]]")) {
                 deps.push((id.to_owned(), Map::new())); Section::Dependency(deps.len() - 1)
@@ -273,7 +284,8 @@ fn parse_toml(loader: &'static str, input: &str, jar_version: Option<&str>) -> O
             continue;
         }
         let Some((key, raw)) = line.split_once('=') else { continue; };
-        let key = key.trim();
+        let key = toml_key(key).unwrap_or_default();
+        let key = key.as_str();
         let read = match section {
             Section::Global => key == "logoFile",
             Section::Mod(_) => matches!(key, "modId" | "displayName" | "version" | "description" | "authors" | "logoFile"),
@@ -391,6 +403,17 @@ mandatory = true
             assert_eq!(meta.authors, ["Aurora #1", "Team [two]"]);
             assert_eq!(meta.additional_mods, 0);
             assert_eq!(meta.dependencies[0].id, "support");
+        }
+    }
+
+    #[test]
+    fn quoted_toml_keys_keep_all_forge_bundle_ids() {
+        for (heading, key) in [("[[mods]]", r#""modId""#), ("[[ 'mods' ]]", "'modId'"), (r#"[["mods"]]"#, r#""mod\u0049d""#)] {
+            let toml = format!("[[mods]]\nmodId = 'alpha'\n{heading}\n{key} = 'beta'\n");
+            let existing = parse_toml("forge", &toml, None).unwrap().declared_ids;
+            let replacement = BTreeSet::from(["alpha".to_owned()]);
+            let error = check_bundle_replacement("bundle.jar", &existing, &replacement).unwrap_err();
+            assert!(error.contains("beta"));
         }
     }
 
