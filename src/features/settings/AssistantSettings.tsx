@@ -115,13 +115,16 @@ export function AssistantSettings({
   onError,
   onNotice,
   onOpenAssistant,
-}: SettingsSectionProps & { onOpenAssistant?: () => void }) {
+  requestKeyChange,
+}: SettingsSectionProps & { requestKeyChange: () => Promise<boolean>; onOpenAssistant?: () => void }) {
   const { t, i18n } = useTranslation();
   const { tier } = useMotionTier();
   const lumen = useLumen();
   const { dismiss } = useToast();
   const apiKeyInputId = useId();
-  const [apiKey, setApiKey] = useState("");
+  const [keyDraft, setKeyDraft] = useState<{ destination: string; secret: string } | null>(null);
+  const latestConfig = useRef(config);
+  latestConfig.current = config;
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
   const [mcpOverride, setMcpOverride] = useState<McpStatus | null>(null);
   const [busyKey, setBusyKey] = useState(false);
@@ -212,6 +215,17 @@ export function AssistantSettings({
     route: presetId === CUSTOM_PRESET ? { kind: "custom", ...endpoint }
       : { kind: "preset", presetId, plan: onPlan, ...endpoint },
   };
+  const destination = JSON.stringify([ref?.id, target?.route]);
+  const apiKey = keyDraft?.destination === destination ? keyDraft.secret : "";
+  const keyPending = Boolean(apiKey.trim()) || busyKey;
+
+  function changeDestination(change: () => void) {
+    if (!keyPending) change();
+    else void requestKeyChange().then((allowed) => {
+      if (allowed && mountedRef.current) change();
+    });
+  }
+
   const listKey = `${ref?.id}|${ref?.revision}|${presetId}|${config.assistantProvider}|${shownAddress}`;
   const testKey = `${listKey}|${modelName}`;
   // Thinking belongs to the saved profile: the levels on offer are the saved
@@ -265,7 +279,7 @@ export function AssistantSettings({
     // A model name belongs to one service; the new one's list offers its own.
     // Someone on a plan most likely has the next service's plan too.
     const endpoint = onPlan && next.plan ? next.plan : next;
-    onChange({ ...config, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: endpoint.exampleModel ?? next.exampleModel ?? "" });
+    onChange({ ...latestConfig.current, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: endpoint.exampleModel ?? next.exampleModel ?? "" });
   }
 
   function chooseBilling(service: AssistantPreset, plan: boolean) {
@@ -277,7 +291,7 @@ export function AssistantSettings({
     const leaving = plan ? service.exampleModel : service.plan.exampleModel;
     const model = endpoint.exampleModel
       ?? (modelName && modelName !== leaving ? config.assistantModel : service.exampleModel ?? "");
-    onChange({ ...config, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: model });
+    onChange({ ...latestConfig.current, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: model });
   }
 
   useEffect(() => {
@@ -330,12 +344,12 @@ export function AssistantSettings({
     return keySave.run(async () => {
       setBusyKey(true);
       try {
-        if (!target) return false;
+        if (!target || (secret.trim() && keyDraft?.destination !== destination)) return false;
         const result = secret.trim()
           ? await saveProfileKey(target, currentOrigin ?? "", secret)
           : effectiveStatus?.legacyRecovery ? await clearLegacyKey() : await clearProfileKey(target);
         if (mountedRef.current) {
-          setApiKey((typed) => typed === secret ? "" : typed);
+          setKeyDraft((draft) => draft === keyDraft && draft?.secret === secret ? null : draft);
           await onPersistedPatch(profilePatch(result.config));
         }
         await refreshStatus();
@@ -468,7 +482,7 @@ export function AssistantSettings({
       if (!apiKey.trim()) return { ok: true };
       return (await saveApiKey(apiKey)) ? { ok: true } : { ok: false };
     },
-    discard: () => setApiKey(""),
+    discard: () => setKeyDraft(null),
     running: keySave.current,
   });
 
@@ -501,6 +515,8 @@ export function AssistantSettings({
         onNotice={onNotice}
         onStatusChanged={refreshStatus}
         effortLabel={plainEffort}
+        keyPending={keyPending}
+        beforeSwitch={keyPending ? requestKeyChange : undefined}
       />
 
       <section className="vx-settings-group">
@@ -513,7 +529,7 @@ export function AssistantSettings({
             <Select
               aria-label={t("settings:assistant.vendor")}
               value={presetId}
-              onChange={choosePreset}
+              onChange={(id) => changeDestination(() => choosePreset(id))}
               options={[
                 ...orderedPresets(i18n.resolvedLanguage ?? i18n.language).map((item) => ({
                   value: item.id,
@@ -537,7 +553,7 @@ export function AssistantSettings({
                 semantic="toggle"
                 label={t("settings:assistant.billing")}
                 value={onPlan ? "plan" : "usage"}
-                onChange={(value) => chooseBilling(preset, value === "plan")}
+                onChange={(value) => changeDestination(() => chooseBilling(preset, value === "plan"))}
                 options={[
                   { value: "usage", label: t("settings:assistant.billingUsage") },
                   { value: "plan", label: preset.plan.name },
@@ -551,7 +567,7 @@ export function AssistantSettings({
               <Select
                 aria-label={t("settings:assistant.provider")}
                 value={config.assistantProvider}
-                onChange={(value) => onChange({ ...config, assistantProvider: value as AssistantProvider })}
+                onChange={(value) => changeDestination(() => onChange({ ...latestConfig.current, assistantProvider: value as AssistantProvider }))}
                 options={[
                   { value: "openai", label: t("settings:assistant.providers.openai") },
                   { value: "anthropic", label: t("settings:assistant.providers.anthropic") },
@@ -576,8 +592,11 @@ export function AssistantSettings({
             onFocus={() => setAddressDraft(shownAddress)}
             onBlur={() => setAddressDraft(null)}
             onChange={(event) => {
-              setAddressDraft(event.target.value);
-              onChange({ ...config, assistantBaseUrl: event.target.value });
+              const value = event.target.value;
+              changeDestination(() => {
+                setAddressDraft(value);
+                onChange({ ...latestConfig.current, assistantBaseUrl: value });
+              });
             }}
           />
         </label>
@@ -591,14 +610,14 @@ export function AssistantSettings({
               aria-label={t("settings:assistant.apiKey")}
               type="password"
               autoComplete="off"
-              disabled={loopback}
+              disabled={loopback || !target || busyKey}
               value={apiKey}
               placeholder={
                 apiKeyConfigured
                   ? t("settings:service.keyConfiguredPlaceholder")
                   : t("settings:assistant.apiKeyPlaceholder")
               }
-              onChange={(event) => setApiKey(event.target.value)}
+              onChange={(event) => setKeyDraft({ destination, secret: event.target.value })}
             />
             <Button
               variant="secondary"

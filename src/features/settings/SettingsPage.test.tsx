@@ -351,7 +351,14 @@ beforeEach(() => {
       tools: [],
       ...statusExtra,
     };
+    if (name === "list_assistant_profiles" && mockLauncher.config.assistant) {
+      return { config: mockLauncher.config.assistant, statuses: [] };
+    }
     if (name === "edit_assistant_profile") {
+      const change = args?.change as { kind: string; id: string };
+      if (change.kind === "setDefault") {
+        return { config: { ...mockLauncher.config.assistant, defaultProfileId: change.id }, statuses: [] };
+      }
       if ((args?.change as { kind: string }).kind === "confirmLegacy") savedKeyEndpoint = "https://api.openai.com";
       savedKeyUnconfirmed = false;
       savedKeyUnreadable = false;
@@ -1298,6 +1305,46 @@ describe("credentials and section guards", () => {
       }] } } as typeof mockLauncher.config;
     mockLauncher.data.config = mockLauncher.config;
   }
+
+  function withTwoProfiles() {
+    withProfile();
+    const profiles = mockLauncher.config.assistant!.profiles;
+    profiles.push({ ...profiles[0], id: "b", name: "Other" });
+  }
+
+  async function selectOtherProfile() {
+    await act(async () => container.querySelectorAll<HTMLElement>('.vx-lumen-profiles [role="radio"]')[1].click());
+  }
+
+  it.each(["Save", "Discard"])("resolves a draft key before switching profiles with %s", async (choice) => {
+    withTwoProfiles();
+    await render();
+    await click("Lumen & MCP");
+    await fill("Lumen API key", "replacement");
+    await selectOtherProfile();
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    await act(async () => dialogButton(choice).click());
+    const edits = commandMock.mock.calls.filter(([name]) => name === "edit_assistant_profile").map(([, args]) => args?.change);
+    expect(edits).toEqual([
+      ...(choice === "Save" ? [expect.objectContaining({ kind: "saveKey", id: "p" })] : []),
+      { kind: "setDefault", id: "b", revision: 7 },
+    ]);
+    expect(inputValue("Lumen API key")).toBe("");
+  });
+
+  it("keeps the original key destination when the user stays", async () => {
+    withProfile();
+    await render();
+    await click("Lumen & MCP");
+    await fill("Lumen API key", "replacement");
+    await fill("API address", "https://api.deepseek.com/other");
+    expect(inputValue("API address")).toBe("https://api.deepseek.com");
+    await act(async () => dialogButton("Stay").click());
+    await click("Save key");
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", {
+      change: expect.objectContaining({ id: "p", route: expect.objectContaining({ baseUrl: "https://api.deepseek.com" }) }),
+    });
+  });
 
   it("offers only the thinking levels the model takes, names Auto's default, and saves a choice to the profile", async () => {
     withProfile();
