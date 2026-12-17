@@ -913,7 +913,7 @@ pub async fn plan_modpack_update(
 /// No resource transaction of the instance waits for recovery: an
 /// interrupted one can leave a content folder parked beside its journal (so
 /// missing), which a plan would read as the user's deletions.
-fn require_no_resource_transaction(directory: &Path) -> Result<(), String> {
+pub(crate) fn require_no_resource_transaction(directory: &Path) -> Result<(), String> {
     for folder in ["mods", "resourcepacks", "shaderpacks"] {
         crate::resources::resource_transactions::require_no_pending(&safe_join(directory, folder)?)?;
     }

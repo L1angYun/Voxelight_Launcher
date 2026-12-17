@@ -1632,6 +1632,7 @@ async fn check_dependencies(
     {
         return Ok(());
     }
+    crate::modpacks::pack_update::require_no_resource_transaction(game_dir)?;
     let directory = game_dir.to_owned();
     let checkpoint = state.control.blocking_checkpoint();
     let installed = tokio::task::spawn_blocking(move || local_enabled_hashes(&directory, &checkpoint))
@@ -2466,6 +2467,7 @@ async fn prepare_install(
     let installed = if needs_local_identity {
         match local_directory {
             Some(directory) => {
+                crate::modpacks::pack_update::require_no_resource_transaction(directory.parent().ok_or("资源目录无效")?)?;
                 installed_dependencies(
                     state,
                     client,
@@ -3486,6 +3488,40 @@ mod tests {
             assert_eq!(api.header(1, ":path").as_deref(), Some("/fingerprints/432"));
             assert_eq!(api.count(), 3, "one shared fingerprint scan and one lookup per label");
         }
+    }
+
+    #[test]
+    fn shader_planning_waits_for_parked_mods_before_checking_conflicts() {
+        let (folder, state) = u27_state();
+        let game = folder.path();
+        let id = uuid::Uuid::new_v4().to_string();
+        let transaction = game.join(".launcher-resource-history/mods").join(&id);
+        let before = transaction.join("before");
+        fs::create_dir_all(&before).unwrap();
+        fs::write(before.join("conflict.jar"), b"abc").unwrap();
+        fs::create_dir(transaction.join("next")).unwrap();
+        fs::write(transaction.join("journal.json"), serde_json::json!({
+            "id": id, "name": "Fixture", "createdAt": "2026-01-01T00:00:00Z",
+            "status": "parking", "directory": game.join("mods"), "projects": [],
+            "beforeExists": true, "before": crate::instances::collect_files(&before).unwrap(), "after": []
+        }).to_string()).unwrap();
+        let client = api_client(&state).unwrap();
+        let api = RangeServer::new(Vec::new());
+        let mut project: Project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        project.class_id = Some(6552);
+        let mut shader = example();
+        shader.file_name = "shader.zip".into();
+        shader.dependencies = vec![Dependency { mod_id: 999, relation_type: 5 }];
+        let install = run_api(&api, prepare_install(
+            &state, &client, "fixture-key", &project, &shader, Some(&game.join("shaderpacks")),
+            "1.21.1", None, Some("fabric"), ResourceKind::Shader, "shader",
+        ));
+        assert_eq!(install.err().as_deref(), Some(crate::errors::RESOURCE_RECOVERY_REQUIRED));
+        let update = run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &shader, game, "1.21.1", Some("fabric"),
+        ));
+        assert_eq!(update.err().as_deref(), Some(crate::errors::RESOURCE_RECOVERY_REQUIRED));
+        assert_eq!(api.count(), 0);
     }
 
     #[test]
