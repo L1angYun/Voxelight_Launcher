@@ -4,7 +4,7 @@ export const MOTION = {
   // The light/dark View Transition wave takes slow; ambient is the Lite palette cross-fade.
   // The CSS --duration-* tokens are generated from this table.
   duration: { exit: .08, enter: .18, content: .14, slow: .24, highlight: 1.5, ambient: .45 },
-  delay: { characterMs: 80, loadingMs: 150, cancelGuardMs: 250 },
+  delay: { characterMs: 80, loadingMs: 150, cancelGuardMs: 250, characterIdleMs: 1500 },
   overture: { flashStrength: 1.1, decayMs: 450, maxMs: 1400 },
   world: {
     frontStart: 30, thawMs: 1000, thawMinMs: 300, bandCells: 1.5,

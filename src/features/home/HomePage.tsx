@@ -201,6 +201,11 @@ export function HomePage({
   const wasActive = useRef(launchActive);
   const previousGameId = useRef(lastLaunchedGameId);
   const previousIntroStage = useRef(intro.stage);
+  // A running game gets the GPU: shortly after it starts, the character rests
+  // and stops drawing. Another launch wakes it for that launch.
+  const launching = preparing || launchRequested;
+  const [characterResting, setCharacterResting] = useState(anyRunning && !launching);
+  const resting = characterResting && anyRunning && !launching;
 
   useEffect(() => {
     if (intro.stage !== "off") {
@@ -233,6 +238,13 @@ export function HomePage({
     if (wasActive.current && !launchActive) suppressPillFor(1000);
     wasActive.current = launchActive;
   }, [lastLaunchedGameId, launchActive, play]);
+
+  useEffect(() => {
+    if (!anyRunning || launching) { setCharacterResting(false); return; }
+    if (characterResting) return;
+    const timer = setTimeout(() => setCharacterResting(true), MOTION.delay.characterIdleMs);
+    return () => clearTimeout(timer);
+  }, [anyRunning, launching, characterResting]);
 
   useLayoutEffect(() => {
     let active = true;
@@ -345,7 +357,9 @@ export function HomePage({
   const currentProgress =
     preparing && progress?.versionId === currentInstance?.versionId ? progress : null;
 
-  const currentAnimation: CharacterAnimation = launchActive || launchRequested ? "walk" : manualAnimation ?? "idle";
+  // A launch walks, and the first moments of its game too, so the start changes nothing on screen.
+  const currentAnimation: CharacterAnimation =
+    resting ? "idle" : launchActive || launchRequested ? "walk" : manualAnimation ?? "idle";
 
   function onPillZonePointerMove() {
     if (intro.stage !== "off" || anyRunning || preparing || staticScene) return;
@@ -851,7 +865,7 @@ export function HomePage({
                 capeUrl={onlineAccount ? accountAppearance.capeUrl : null}
                 model={onlineAccount ? accountAppearance.model : defaultSkin.model}
                 deferMs={returning && tier !== "none" && !staticScene ? MOTION.delay.characterMs : 0}
-                paused={staticScene}
+                paused={staticScene || resting}
                 freeze={staticScene}
                 keepWarm
                 animation={currentAnimation}
