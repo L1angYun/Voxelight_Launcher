@@ -114,6 +114,8 @@ export function FirstRunTour({
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [loginOpen, setLoginOpen] = useState(false);
   const setStep = (next: number) => {
+    // Leave the failed action behind, keeping the draft for the next save.
+    setUnsaved(null);
     setDirection(next < step ? "back" : "forward");
     setStepState(next);
     setReached((previous) => Math.max(previous, next));
@@ -873,7 +875,7 @@ export function FirstRunTour({
             </p>
             <div className="vx-oobe__lumen-actions">
               <Button variant="secondary" loading={finishing} onClick={() => void finish(onSetUpLumen)}>
-                {t("shell:tour.oobe.lumen.setUp")}
+                {unsaved ? t("common:actions.retry") : t("shell:tour.oobe.lumen.setUp")}
               </Button>
             </div>
           </div>
@@ -964,9 +966,9 @@ export function FirstRunTour({
             ref={nextRef}
             variant="primary"
             loading={finishing}
-            onClick={unsaved ? () => void finish(unsaved.after) : last ? () => void finish() : () => setStep(step + 1)}
+            onClick={last ? () => void finish(unsaved?.after) : () => setStep(step + 1)}
           >
-            {unsaved ? t("common:actions.retry") : last ? t("shell:tour.finish") : t("shell:tour.next")}
+            {!last ? t("shell:tour.next") : unsaved ? t("common:actions.retry") : t("shell:tour.finish")}
           </Button>
         </div>
       </div>

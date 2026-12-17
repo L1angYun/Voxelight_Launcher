@@ -828,6 +828,57 @@ describe("FirstRunTour", () => {
     expect(tour()?.textContent).toContain(i18n.t("shell:errors.proxy.invalidPort"));
   });
 
+  async function failLumenSave(visitReadyFirst = false) {
+    const stub = installLauncher();
+    const onSetUpLumen = vi.fn();
+    vi.mocked(stub.saveConfig).mockRejectedValueOnce({ code: "config.busy", params: {} });
+    await render(createElement(FirstRunTour, { onSetUpLumen }));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    await click(tourButton("BMCLAPI"));
+    await click(tourButton("Next"));
+    if (visitReadyFirst) {
+      await click(tourButton("Next"));
+      await click(tourButton("Back"));
+    }
+    await click(tourButton("Set up now"));
+    expect(tour()!.querySelector("[role=alert]")?.textContent).toContain("Your choices are not saved yet.");
+    expect(onSetUpLumen).not.toHaveBeenCalled();
+    return { stub, onSetUpLumen };
+  }
+
+  it("keeps Next available after a failed Lumen save and finishes on Ready with the chosen source", async () => {
+    const { stub, onSetUpLumen } = await failLumenSave();
+    await click(tourButton("Next"));
+    expect(tour()?.dataset.tourStep).toBe("5");
+    expect(tour()?.querySelector("[role=alert]")).toBeNull();
+    await click(tourButton("Start using Voxelight"));
+    expect(stub.config.downloadSource).toBe("bmclapi");
+    expect(stub.config.tourCompleted).toBe(true);
+    expect(onSetUpLumen).not.toHaveBeenCalled();
+  });
+
+  it.each(["Back", "Ready"])("drops the failed Lumen destination when leaving via %s", async (button) => {
+    const { onSetUpLumen } = await failLumenSave(true);
+    await click(tourButton(button));
+    expect(tour()?.querySelector("[role=alert]")).toBeNull();
+    if (button === "Back") {
+      expect(tourButton("Next").disabled).toBe(false);
+      await click(tourButton("Ready"));
+    }
+    await click(tourButton("Start using Voxelight"));
+    expect(tour()).toBeNull();
+    expect(onSetUpLumen).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed Lumen save on its own step and opens Lumen once", async () => {
+    const { stub, onSetUpLumen } = await failLumenSave();
+    await click(tourButton("Retry"));
+    expect(stub.config.downloadSource).toBe("bmclapi");
+    expect(onSetUpLumen).toHaveBeenCalledTimes(1);
+    expect(tour()).toBeNull();
+  });
+
   it("keeps choices that could not be saved, and saves them on Retry", async () => {
     const stub = installLauncher();
     vi.mocked(stub.saveConfig).mockRejectedValueOnce({ code: "operation.busy", params: {} });
