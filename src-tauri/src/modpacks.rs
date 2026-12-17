@@ -2071,7 +2071,9 @@ fn import_folder_name(
 ) -> Result<String, String> {
     // An unfinished restore or pack update keeps its parked folder's name.
     let name = crate::commands::unique_version_folder_name_unless(root, desired, fallback, |name| {
-        instances::require_version_available(state, root, name).is_err()
+        instances::require_version_available(state, root, name).is_err_and(|error| {
+            matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
+        })
     });
     crate::commands::require_non_official_folder_name(state, config, &name)?;
     instances::require_version_available(state, root, &name)?;
@@ -6400,6 +6402,12 @@ mod tests {
             crate::models::Persisted { config: config.clone(), ..Default::default() },
             crate::storage::test_client(),
         );
+        cache_official_import_name(&state);
+        let error = import_folder_name(&state, &config, &root, "1.19.4", "1.21.1").unwrap_err();
+        assert_eq!(crate::errors::expected(error).code, "instance.officialVersionName");
+    }
+
+    fn cache_official_import_name(state: &LauncherState) {
         let manifest = serde_json::json!({
             "latest": { "release": "1.19.4", "snapshot": "1.19.4" },
             "versions": [{
@@ -6409,8 +6417,23 @@ mod tests {
             }]
         });
         std::fs::write(state.data_dir.join("version-manifest-mojang.json"), manifest.to_string()).unwrap();
-        let error = import_folder_name(&state, &config, &root, "1.19.4", "1.21.1").unwrap_err();
-        assert_eq!(crate::errors::expected(error).code, "instance.officialVersionName");
+    }
+
+    #[test]
+    fn a_conversion_directory_error_does_not_exhaust_import_names() {
+        let holder = instances::StagingDirectory::create(test_root()).unwrap();
+        let state = import_fixture(holder.path());
+        let config = state.snapshot().unwrap().config;
+        let root = Path::new(&config.game_directory);
+        fs::write(state.data_dir.join("instance-conversions"), b"not a directory").unwrap();
+
+        // Only the requested name is official. Trying a suffix or UUID would bypass this check.
+        cache_official_import_name(&state);
+        let error = import_folder_name(&state, &config, root, "1.19.4", "1.21.1").unwrap_err();
+        assert_eq!(error, crate::errors::INSTANCE_OFFICIAL_NAME);
+
+        let error = instances::require_version_available(&state, root, "Pack").unwrap_err();
+        assert_eq!(import_folder_name(&state, &config, root, "Pack", "1.21.1").unwrap_err(), error);
     }
 
     #[test]
