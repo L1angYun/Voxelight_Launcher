@@ -94,9 +94,12 @@ normally do.
 - **Snapshots and other versions not in the table**, including every version
   that already has the upstream fix.
 
-When the original library is an affected version (including 3.1.6) and the game
-exits with `0xC0000005` before reporting its graphics backend, the launcher
-starts the game once more unless the player asked it to stop.
+When the original library is an affected version (including 3.1.6) and a game
+started from the launcher's own interface exits with `0xC0000005` within 60
+seconds, before a GLFW game window is visible and before the log reports the
+graphics backend, the launcher starts the game once more, unless the player
+asked it to stop or changed the instance or its launch settings in the
+meantime. Starts requested through Lumen or MCP are not repeated.
 
 ## How the launcher decides when to use it
 
