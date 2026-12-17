@@ -348,7 +348,7 @@ pub(super) struct Applied {
     pub path: String,
     instance_id: String,
     generation: u64,
-    named: AtomicBool,
+    load_attempt: AtomicBool,
     link_error: AtomicBool,
 }
 
@@ -387,7 +387,7 @@ impl Applied {
             path,
             instance_id: instance_id.into(),
             generation,
-            named: AtomicBool::new(false),
+            load_attempt: AtomicBool::new(false),
             link_error: AtomicBool::new(false),
         }
     }
@@ -411,15 +411,21 @@ impl Applied {
         }
         let normalized = line.replace('/', "\\").to_lowercase();
         let path = self.path.to_lowercase();
-        if normalized.match_indices(&path).any(|(index, _)| {
-            normalized[index + path.len()..]
-                .chars()
-                .next()
-                .is_none_or(|c| c.is_whitespace() || ":,;'\")]}>".contains(c))
-        }) {
-            self.named.store(true, Ordering::Release);
-            if line.contains("UnsatisfiedLinkError") {
+        for (index, _) in normalized.match_indices(&path) {
+            let prefix = normalized[..index].trim_end_matches(['\'', '"']);
+            if normalized[index + path.len()..].chars().next()
+                .is_some_and(|c| !c.is_whitespace() && !":,;'\")]}>".contains(c))
+                || prefix.contains("org.lwjgl.libname")
+            {
+                continue;
+            }
+            if prefix.contains("unsatisfiedlinkerror:") {
                 self.link_error.store(true, Ordering::Release);
+            } else if ["loading ", "loading library ", "loading native library ", "failed to load ",
+                "can't load library: ", "could not load library: "].iter().any(|marker| {
+                prefix.strip_suffix(marker).is_some_and(|before| !before.ends_with(char::is_alphanumeric))
+            }) {
+                self.load_attempt.store(true, Ordering::Release);
             }
         }
     }
@@ -434,7 +440,7 @@ impl Applied {
         if success
             || requested_stop
             || !(self.link_error.load(Ordering::Acquire)
-                || (!graphics_started && self.named.load(Ordering::Acquire)))
+                || (!graphics_started && self.load_attempt.load(Ordering::Acquire)))
         {
             return None;
         }

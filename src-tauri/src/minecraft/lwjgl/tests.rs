@@ -461,6 +461,20 @@ fn profile(f: &Fixture) -> LauncherState {
 }
 
 #[test]
+fn h1_properties_and_argument_dumps_do_not_disable_a_build() {
+    let f = Fixture::new();
+    let state = profile(&f);
+    let attempt = applied();
+    attempt.observe(&format!("    org.lwjgl.libname = {DLL}"));
+    attempt.observe(&format!("JVM args: -Dorg.lwjgl.libname={DLL}"));
+    attempt.observe(&format!("Unloading {DLL}"));
+    attempt.observe(&format!("Downloading {DLL}"));
+    attempt.observe("ModResolutionException");
+    assert!(attempt.failure_notice(&state, false, false, false).is_none());
+    assert!(state.snapshot().unwrap().instances[0].failed_patched_lwjgl_sha256.is_none());
+}
+
+#[test]
 fn failure_notice_names_the_build_and_only_blocks_it_for_the_failing_instance() {
     let mut f = Fixture::new();
     let state = profile(&f);
@@ -507,7 +521,7 @@ fn a_reset_while_the_game_is_running_is_not_undone_by_its_exit() {
     let f = Fixture::new();
     let state = profile(&f);
     let attempt = Applied::new(&BUILDS[4], DLL.into(), "survival", 1);
-    attempt.observe(DLL);
+    attempt.observe(&format!("Loading {DLL}"));
     let notice = attempt.failure_notice(&state, false, false, false).unwrap();
     assert_eq!(notice["params"]["persisted"], false);
     assert!(!f.root.path().join("state.json").exists());
@@ -519,7 +533,7 @@ fn failure_notice_does_not_promise_fallback_if_the_state_cannot_be_saved() {
     let state = profile(&f);
     fs::create_dir(f.root.path().join("state.json")).unwrap();
     let attempt = applied();
-    attempt.observe(DLL);
+    attempt.observe(&format!("Loading {DLL}"));
     let notice = attempt.failure_notice(&state, false, false, false).unwrap();
     assert_eq!(notice["params"]["persisted"], false);
 }
@@ -564,7 +578,7 @@ fn a_previous_exit_during_launch_preparation_prevents_reusing_the_failed_build()
     let state = profile(&f);
     let pending = f.launch();
     let previous = applied();
-    previous.observe(DLL);
+    previous.observe(&format!("Loading {DLL}"));
     previous.failure_notice(&state, false, false, false).unwrap();
     let command = tokio::process::Command::new("java");
     assert_eq!(
