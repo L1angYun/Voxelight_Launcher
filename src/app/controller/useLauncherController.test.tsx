@@ -1017,7 +1017,7 @@ describe("launcher controller", () => {
       expect(launches()).toHaveLength(1);
     });
 
-    it.each(["close", "switch", "another game", "another reservation", "another task", "new settings"])("releases an automatic reservation on %s before dispatch", async reason => {
+    it.each(["close", "switch", "another game", "another reservation", "another task", "new settings", "patched LWJGL change"])("releases an automatic reservation on %s before dispatch", async reason => {
       await act(async () => current.launch());
       let release!: (id: string) => void;
       const normal = commandMock.getMockImplementation()!;
@@ -1039,6 +1039,11 @@ describe("launcher controller", () => {
       if (reason === "new settings") {
         bootstrap.instances[0] = { ...bootstrap.instances[0], jvmArguments: "-Dupdated=true" };
         await act(async () => current.reload());
+      }
+      if (reason === "patched LWJGL change") {
+        await act(async () => {
+          await current.saveConfig({ ...current.config, usePatchedLwjgl: !current.config.usePatchedLwjgl });
+        });
       }
       await act(async () => release("task-2"));
       expect(commandMock).toHaveBeenCalledWith("cancel_download_task", { taskId: "task-2" });

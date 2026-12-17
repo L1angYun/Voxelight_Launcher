@@ -68,7 +68,7 @@ function launchSettings(config: Config, instance?: Instance) {
     instance.javaPath, instance.jvmArguments, instance.maxMemoryMb, instance.minMemoryMb,
     instance.memoryMode, instance.screenWidth, instance.screenHeight, instance.gameProxyMode,
     config.javaPath, config.javaAutoDownload, config.jvmArguments, config.maxMemoryMb, config.minMemoryMb, config.memoryMode,
-    config.screenWidth, config.screenHeight, config.gameProxyMode,
+    config.screenWidth, config.screenHeight, config.gameProxyMode, config.usePatchedLwjgl,
     config.proxyMode, config.proxyScheme, config.proxyHost, config.proxyPort,
   ]);
 }
