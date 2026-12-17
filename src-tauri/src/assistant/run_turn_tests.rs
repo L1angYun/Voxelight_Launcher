@@ -2030,6 +2030,21 @@ fn a_later_round_limit_keeps_completed_write_traces() {
 }
 
 #[test]
+fn oversized_diagnosis_keeps_the_cause_patch_and_newest_log_lines() {
+    let budget = output_budget(6);
+    let patch = json!({"version":"3.3.3","sha256":"verified","persisted":true});
+    let tail = "尾部\"\\\nNEWEST";
+    let value = json!({"kind":"graphics","patchedLwjgl":patch,"excerpt":format!("{}{}", "中".repeat(7900),tail)});
+    let result = bounded_output(value, budget);
+    assert!(embedded_bytes(&result) <= budget);
+    let kept: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(kept["kind"], "graphics");
+    assert_eq!(kept["patchedLwjgl"], patch);
+    assert_eq!(kept["excerptTruncated"], true);
+    assert!(kept["excerpt"].as_str().unwrap().ends_with(tail));
+}
+
+#[test]
 fn huge_escaped_results_have_a_utf8_excerpt_original_size_and_valid_envelope() {
     let value = json!({"id":"inst-1","log":"🔥\\\"\n".repeat(50_000)});
     let budget = output_budget(16);

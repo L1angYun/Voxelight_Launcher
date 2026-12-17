@@ -615,6 +615,33 @@ pub(super) fn bounded_output(mut value: Value, budget: usize) -> String {
         }
     }
     let original_bytes = prefix.size;
+    let char_cost = |ch: char| match ch {
+        '"' | '\\' => 4,
+        '\n' | '\r' | '\t' | '\x08' | '\x0c' => 3,
+        '\x00'..='\x1f' => 7,
+        c => c.len_utf8(),
+    };
+
+    // Diagnosis logs end with the latest failure. Keep the structured
+    // cause and patch information even when a multi-call budget is small.
+    if let (Some(kind), Some(log)) = (value["kind"].as_str(), value["excerpt"].as_str()) {
+        let mut diagnosis = json!({
+            "kind":kind, "originalBytes":original_bytes, "excerptTruncated":true, "excerpt":""
+        });
+        if let Some(patch) = value.get("patchedLwjgl") {
+            diagnosis["patchedLwjgl"] = patch.clone();
+        }
+        if let Some(mut left) = budget.checked_sub(embedded_bytes(&diagnosis.to_string())) {
+            let mut start = log.len();
+            for (index, ch) in log.char_indices().rev() {
+                let Some(rest) = left.checked_sub(char_cost(ch)) else { break };
+                left = rest;
+                start = index;
+            }
+            diagnosis["excerpt"] = json!(&log[start..]);
+            return diagnosis.to_string();
+        }
+    }
 
     if value.is_array() {
         value = Value::Object([("items".to_owned(), value)].into_iter().collect());
@@ -669,11 +696,7 @@ pub(super) fn bounded_output(mut value: Value, budget: usize) -> String {
         if let Some(text) = field.as_str() {
             let mut remaining = left;
             let head: String = text.chars().take_while(|ch| {
-                let upper = match ch {
-                    '"' | '\\' => 4,
-                    c if c.is_control() => 7,
-                    c => c.len_utf8(),
-                };
+                let upper = char_cost(*ch);
                 if upper > remaining { return false; }
                 remaining -= upper;
                 true
