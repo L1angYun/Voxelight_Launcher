@@ -189,11 +189,11 @@ export function HomePage({
     }
     return ids;
   }, [runningGames, data.instances]);
-  const anyRunning = running || runningGames.length > 0;
-  const launchPhase = anyRunning ? "running" : preparing ? "preparing" : "idle";
-  const previousLaunchPhase = useRef(launchPhase);
+  const anyRunning = running || runningGames.length > 0 || Boolean(gamePid);
+  const launchActive = anyRunning || preparing;
+  const wasActive = useRef(launchActive);
+  const previousGamePid = useRef(gamePid);
   const previousIntroStage = useRef(intro.stage);
-  const [characterResting, setCharacterResting] = useState(anyRunning);
 
   useEffect(() => {
     if (intro.stage !== "off") {
@@ -218,22 +218,14 @@ export function HomePage({
   }, []);
 
   useEffect(() => {
-    if (previousLaunchPhase.current === "preparing" && launchPhase === "running") {
-      const pid = gamePid ?? selectedRunningGame?.pid ?? runningGames[0]?.pid;
-      if (pid) play({ id: `game-launched-${pid}`, kind: "game-launched" });
+    // Only a new launch changes gamePid. Selecting another instance does not.
+    if (gamePid && previousGamePid.current !== gamePid) {
+      play({ id: `game-launched-${gamePid}`, kind: "game-launched" });
     }
-    if (previousLaunchPhase.current !== "idle" && launchPhase === "idle") {
-      suppressPillFor(1000);
-    }
-    previousLaunchPhase.current = launchPhase;
-  }, [gamePid, selectedRunningGame, runningGames, launchPhase, play]);
-
-  useEffect(() => {
-    if (!anyRunning) { setCharacterResting(false); return; }
-    if (characterResting) return;
-    const timer = setTimeout(() => setCharacterResting(true), MOTION.delay.characterIdleMs);
-    return () => clearTimeout(timer);
-  }, [anyRunning, characterResting]);
+    previousGamePid.current = gamePid;
+    if (wasActive.current && !launchActive) suppressPillFor(1000);
+    wasActive.current = launchActive;
+  }, [gamePid, launchActive, play]);
 
   useLayoutEffect(() => {
     let active = true;
@@ -346,12 +338,7 @@ export function HomePage({
   const currentProgress =
     preparing && progress?.versionId === currentInstance?.versionId ? progress : null;
 
-  // Animation: a launch walks (preparing and the first moments of the game
-  // alike, so its start changes nothing on screen); then manual choice; then idle
-  const currentAnimation: CharacterAnimation =
-    anyRunning ? characterResting ? "idle" : "walk" :
-    preparing || launchRequested ? "walk" :
-    manualAnimation ?? "idle";
+  const currentAnimation: CharacterAnimation = launchActive || launchRequested ? "walk" : manualAnimation ?? "idle";
 
   function onPillZonePointerMove() {
     if (intro.stage !== "off" || anyRunning || preparing || staticScene) return;
@@ -392,7 +379,7 @@ export function HomePage({
   }
 
   function onCharPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (staticScene || characterResting) return;
+    if (staticScene || anyRunning) return;
     // No layout reads on the pointer path: the rect is cached on enter and on
     // resize, so head tracking never forces a synchronous layout per move.
     const rect = characterRectRef.current;
@@ -857,7 +844,7 @@ export function HomePage({
                 capeUrl={onlineAccount ? accountAppearance.capeUrl : null}
                 model={onlineAccount ? accountAppearance.model : defaultSkin.model}
                 deferMs={returning && tier !== "none" && !staticScene ? MOTION.delay.characterMs : 0}
-                paused={staticScene || (anyRunning && characterResting)}
+                paused={staticScene}
                 freeze={staticScene}
                 keepWarm
                 animation={currentAnimation}

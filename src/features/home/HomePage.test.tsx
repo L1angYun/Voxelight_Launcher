@@ -1100,7 +1100,28 @@ describe("HomePage stage", () => {
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
   });
 
-  it("walks the character through a real launch and rests it after the idle delay", async () => {
+  it("keeps walking on return to Home and cues only the new launch while another game runs", async () => {
+    mockLauncher.running = [{ gameId: "other", pid: 9, versionId: "1.21.1", instanceId: "other" }];
+    mockLauncher.gamePid = 9;
+    await render();
+    const character = container.querySelector<HTMLElement>('[data-testid="character-canvas"]')!;
+    expect.soft(character.dataset.animation).toBe("walk");
+    mockLauncher.preparing = true;
+    await render();
+    expect.soft(character.dataset.paused).toBe("false");
+    mockLauncher.preparing = false;
+    await render();
+    expect(overturePlay).not.toHaveBeenCalled();
+    mockLauncher.preparing = true;
+    await render();
+    mockLauncher.preparing = false;
+    mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
+    await render();
+    expect(overturePlay).toHaveBeenCalledExactlyOnceWith({ id: "game-launched-42", kind: "game-launched" });
+    expect(character.dataset.animation).toBe("walk");
+  });
+
+  it("walks the character until the last game exits", async () => {
     vi.useFakeTimers();
     await render();
     mockLauncher.preparing = true;
@@ -1113,13 +1134,12 @@ describe("HomePage stage", () => {
     await render();
     // The game starting keeps the same calm walk: no change of gait on screen.
     expect(character().getAttribute("data-animation")).toBe("walk");
-    await act(async () => vi.advanceTimersByTime(1499));
+    await act(async () => vi.advanceTimersByTime(3000));
+    expect(character().getAttribute("data-animation")).toBe("walk");
     expect(character().getAttribute("data-paused")).toBe("false");
-    await act(async () => vi.advanceTimersByTime(1));
-    expect(character().getAttribute("data-animation")).toBe("idle");
-    expect(character().getAttribute("data-paused")).toBe("true");
     mockLauncher.gamePid = mockLauncher.selectedGamePid = undefined;
     await render();
+    expect(character().getAttribute("data-animation")).toBe("idle");
     expect(character().getAttribute("data-paused")).toBe("false");
   });
 });
