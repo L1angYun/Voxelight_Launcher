@@ -120,6 +120,7 @@ export function HomePage({
     startingAgain,
     busy,
     gamePid,
+    lastLaunchedGameId,
     selectedGamePid,
     selectInstance,
     launch,
@@ -198,7 +199,7 @@ export function HomePage({
   const anyRunning = running || runningGames.length > 0 || Boolean(gamePid);
   const launchActive = anyRunning || preparing;
   const wasActive = useRef(launchActive);
-  const previousGamePid = useRef(gamePid);
+  const previousGameId = useRef(lastLaunchedGameId);
   const previousIntroStage = useRef(intro.stage);
 
   useEffect(() => {
@@ -224,14 +225,14 @@ export function HomePage({
   }, []);
 
   useEffect(() => {
-    // Only a new launch changes gamePid. Selecting another instance does not.
-    if (gamePid && previousGamePid.current !== gamePid) {
-      play({ id: `game-launched-${gamePid}`, kind: "game-launched" });
+    // The overture remembers cue IDs across launches, and the OS can reuse a PID.
+    if (lastLaunchedGameId && previousGameId.current !== lastLaunchedGameId) {
+      play({ id: `game-launched-${lastLaunchedGameId}`, kind: "game-launched" });
     }
-    previousGamePid.current = gamePid;
+    previousGameId.current = lastLaunchedGameId;
     if (wasActive.current && !launchActive) suppressPillFor(1000);
     wasActive.current = launchActive;
-  }, [gamePid, launchActive, play]);
+  }, [lastLaunchedGameId, launchActive, play]);
 
   useLayoutEffect(() => {
     let active = true;

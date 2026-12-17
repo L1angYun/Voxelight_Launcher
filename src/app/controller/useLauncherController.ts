@@ -699,6 +699,7 @@ export function useLauncherController(): LauncherContextValue {
     busy,
     notice,
     gamePid,
+    lastLaunchedGameId: lastLaunched?.gameId,
     selectedGamePid,
     reload,
     refresh,

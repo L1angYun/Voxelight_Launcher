@@ -46,6 +46,7 @@ export interface LauncherContextValue {
   notice: LauncherNotice | null;
   /** The last game this launcher started, whichever instance it belongs to. */
   gamePid?: number;
+  lastLaunchedGameId?: string;
   /** The last started game's pid only while it belongs to the selected instance, so
       switching to another instance while one runs offers Launch for that one. */
   selectedGamePid?: number;

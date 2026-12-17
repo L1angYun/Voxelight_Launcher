@@ -790,9 +790,11 @@ describe("launcher controller", () => {
     });
     await render();
     await act(async () => current.launch());
+    expect(current.lastLaunchedGameId).toBe("notice-game");
     expect(current.notice).toMatchObject({ kind: "success", code: "game.launchedNamed", params: { gameId: "notice-game", name: "合成测试世界" } });
 
     act(() => listeners.get("launcher://game-exit")?.({ gameId: "notice-game", pid: 77, code: 0 }));
+    expect(current.lastLaunchedGameId).toBeUndefined();
     expect(current.notice).toMatchObject({ kind: "info", code: "game.exitedNamed", params: { name: "合成测试世界", code: 0, requestedStop: false } });
 
     act(() => listeners.get("launcher://games")?.([{ gameId: "crash-game", pid: 88, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world" }]));

@@ -1131,6 +1131,7 @@ describe("HomePage stage", () => {
   it("keeps walking on return to Home and cues only the new launch while another game runs", async () => {
     mockLauncher.running = [{ gameId: "other", pid: 9, versionId: "1.21.1", instanceId: "other" }];
     mockLauncher.gamePid = 9;
+    mockLauncher.lastLaunchedGameId = "other";
     await render();
     const character = container.querySelector<HTMLElement>('[data-testid="character-canvas"]')!;
     expect.soft(character.dataset.animation).toBe("walk");
@@ -1144,9 +1145,23 @@ describe("HomePage stage", () => {
     await render();
     mockLauncher.preparing = false;
     mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
+    mockLauncher.lastLaunchedGameId = "new-game";
     await render();
-    expect(overturePlay).toHaveBeenCalledExactlyOnceWith({ id: "game-launched-42", kind: "game-launched" });
+    expect(overturePlay).toHaveBeenCalledExactlyOnceWith({ id: "game-launched-new-game", kind: "game-launched" });
     expect(character.dataset.animation).toBe("walk");
+  });
+
+  it("gives each launch a distinct cue when the operating system reuses a PID", async () => {
+    await render();
+    for (const gameId of ["first", "second"]) {
+      mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
+      mockLauncher.lastLaunchedGameId = gameId;
+      await render();
+      mockLauncher.gamePid = mockLauncher.selectedGamePid = undefined;
+      mockLauncher.lastLaunchedGameId = undefined;
+      await render();
+    }
+    expect(overturePlay.mock.calls.map(([event]) => event.id)).toEqual(["game-launched-first", "game-launched-second"]);
   });
 
   it("walks the character until the last game exits", async () => {
