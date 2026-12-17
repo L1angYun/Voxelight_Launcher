@@ -1292,19 +1292,25 @@ fn has_copy(transaction: &Path, name: &str) -> bool {
 }
 
 fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
-    let forward = has_copy(transaction, "rolled-forward");
-    let before = has_copy(transaction, "before");
+    let inspect = |name: &str| match retry_transient_io(|| fs::symlink_metadata(transaction.join(name))) {
+        Ok(meta) if meta.is_dir() && !linked(&meta) => Some(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(false),
+        _ => None,
+    };
+    let (Some(forward), Some(before)) = (inspect("rolled-forward"), inspect("before")) else {
+        return true;
+    };
     if !forward && !before {
         return false;
     }
     let path = transaction.join("journal.json");
     if checked_absolute(&path).is_err() {
-        return false;
+        return true;
     }
     retry_transient_io(|| {
         let meta = fs::symlink_metadata(&path)?;
         if !meta.is_file() || linked(&meta) {
-            return Ok(false);
+            return Ok(true);
         }
         // Finished rows have the status before both inventories.
         let mut reader = BufReader::new(fs::File::open(&path)?);
@@ -1330,14 +1336,21 @@ pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
     super::require_no_deletions(game)?;
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
-        let Ok(root) = history_root(&directory) else { continue };
-        let Ok(entries) = retry_transient_io(|| fs::read_dir(&root)) else { continue };
-        for entry in entries.flatten() {
-            if uuid::Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok()
-                && retry_transient_io(|| entry.metadata()).is_ok_and(|meta| meta.is_dir() && !linked(&meta))
-                && parked_transaction(&directory, &entry.path())
-            {
-                return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
+        let pending = crate::errors::RESOURCE_RECOVERY_REQUIRED;
+        let root = history_root(&directory).map_err(|_| pending)?;
+        let entries = match retry_transient_io(|| fs::read_dir(&root)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(_) => return Err(pending.into()),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|_| pending)?;
+            if uuid::Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err() {
+                continue;
+            }
+            let meta = retry_transient_io(|| entry.metadata()).map_err(|_| pending)?;
+            if linked(&meta) || meta.is_dir() && parked_transaction(&directory, &entry.path()) {
+                return Err(pending.into());
             }
         }
     }
@@ -2104,6 +2117,16 @@ mod tests {
         let kept = [transaction.is_dir(), other.is_dir(), simple.is_dir(), orphan.exists()];
         cleanup(&root);
         assert_eq!(kept, [true, true, true, false]);
+    }
+
+    #[test]
+    fn unlistable_history_blocks_launch() {
+        let root = root();
+        fs::create_dir_all(root.join(".launcher-resource-history")).unwrap();
+        fs::write(root.join(".launcher-resource-history/mods"), b"unlistable").unwrap();
+        let result = require_launch_ready(&root);
+        cleanup(&root);
+        assert_eq!(result.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED);
     }
 
     #[test]
