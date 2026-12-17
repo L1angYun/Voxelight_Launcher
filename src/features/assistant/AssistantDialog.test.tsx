@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
@@ -17,6 +17,10 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
   command: vi.fn(),
   desktop: true,
+}));
+
+vi.mock("../../app/controller/LauncherProvider", () => ({
+  useLauncher: () => ({ bootstrapped: false, config: {}, data: { instances: [] } }),
 }));
 
 // The header's profile menu reads the look; the dialog is otherwise mounted bare.
@@ -721,11 +725,11 @@ describe("AssistantDialog", () => {
       expect(transcript()).toContain("Fresh");
     });
 
-    it("starts over with a plain line, not a service change, after a failure it cannot retry", async () => {
+    it("marks an expired session and keeps the unsent follow-up for manual resubmission", async () => {
       let calls = 0;
       commandMock.mockImplementation(async (name) => {
         if (name === "get_assistant_status") return statusFixture();
-        if (name === "open_assistant_session") return "session";
+        if (name === "open_assistant_session") return calls === 0 ? "session" : "fresh";
         if (name === "assistant_chat") {
           calls += 1;
           if (calls === 2) throw new LauncherError("assistant.invalidSession", {}, "");
@@ -740,6 +744,105 @@ describe("AssistantDialog", () => {
       await askTyped("Two");
       expect(transcript()).toContain("New conversation. Lumen doesn’t see the messages above.");
       expect(transcript()).not.toContain("New conversation with");
+      expect(requests()).toHaveLength(2);
+      expect(document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")?.value).toBe("Two");
+      await act(async () => sendButton().click());
+      expect(requests().at(-1)).toEqual({ sessionId: "fresh", prompt: "Two" });
+    });
+
+    it("keeps a refused crash diagnosis open for a fresh read-only Auto wake and follow-up", async () => {
+      let wakes = 0;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture({ ready: wakes === 0 });
+        if (name === "open_assistant_session") return args?.wake ? `wake-${wakes}` : "follow-up";
+        if (name === "assistant_wake") {
+          wakes += 1;
+          if (wakes === 1) throw new LauncherError("assistant.unsupportedEffort");
+          if (wakes === 2) throw new LauncherError("assistant.providerError", { status: 503 });
+          return { ...answer("Missing dependency"), sessionId: "wake-2", wakeContextAvailable: true };
+        }
+        if (name === "assistant_chat") return { ...answer("Install it"), sessionId: "follow-up" };
+        return null;
+      });
+      function ManagedWake() {
+        const { refreshStatus, configured } = lumen.useLumen();
+        useEffect(() => { void refreshStatus(); }, [refreshStatus]);
+        return configured ? <AssistantDialog open onOpenChange={vi.fn()} onConfigure={vi.fn()} onMutated={async () => {}}
+          wakeRequest={{ id: 1, reason: "Crash", prompt: "Diagnose this crash", autoSend: true }} /> : null;
+      }
+      const i18n = createLauncherI18n("en-US", "en-US");
+      await i18n.initPromise;
+      await act(async () => root.render(
+        <I18nextProvider i18n={i18n}><lumen.LumenProvider><ManagedWake /></lumen.LumenProvider></I18nextProvider>,
+      ));
+      expect(wakes).toBe(1);
+      await act(async () => buttonByText("Use Auto in this chat").click());
+      await act(async () => buttonByText("Retry").click());
+      expect(commandMock.mock.calls.filter(([name]) => name === "open_assistant_session").map(([, args]) => args))
+        .toEqual([
+          { profileId: "p", revision: 7, wake: true },
+          { profileId: "p", revision: 7, wake: true, useAuto: true },
+          { profileId: "p", revision: 7, wake: true, useAuto: true },
+        ]);
+      expect(commandMock).toHaveBeenCalledWith("assistant_wake", { request: { sessionId: "wake-2", prompt: "Diagnose this crash" } });
+      expect(requests()).toEqual([]);
+      expect(transcript()?.split("Diagnose this crash")).toHaveLength(2);
+      expect(transcript()).toContain("Missing dependency");
+      await askTyped("What now?");
+      expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, useAuto: true });
+      expect(requests()).toEqual([{ sessionId: "follow-up", prompt: "What now?", afterWake: "wake-2" }]);
+      expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    });
+
+    it("retries the refused follow-up on Auto in the session that received the diagnosis", async () => {
+      let refused = false;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return args?.wake ? "wake" : args?.useAuto ? "empty" : "chat";
+        if (name === "assistant_wake") return { ...answer("Missing dependency"), sessionId: "wake", wakeContextAvailable: true };
+        if (name === "assistant_chat") {
+          if (refused) return { ...answer("Install it"), sessionId: "chat" };
+          refused = true;
+          throw new LauncherError("assistant.unsupportedEffort", {}, "");
+        }
+        return null;
+      });
+      await renderDialog({ wakeRequest: { id: 4, reason: "Crash", prompt: "Diagnose", autoSend: true } });
+      await askTyped("How do I fix that?");
+      await act(async () => buttonByText("Use Auto in this chat").click());
+      expect(requests()).toEqual([
+        { sessionId: "chat", prompt: "How do I fix that?", afterWake: "wake" },
+        { sessionId: "chat", prompt: "How do I fix that?", useAuto: true },
+      ]);
+      expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "chat" });
+    });
+
+    it("retries a pre-tool failure after Use Auto without repeating the session divider", async () => {
+      let calls = 0;
+      commandMock.mockImplementation(async (name) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "plain";
+        if (name === "assistant_chat") {
+          calls += 1;
+          if (calls === 1) throw new LauncherError("assistant.unsupportedEffort");
+          if (calls === 2) throw new LauncherError("assistant.providerError", { status: 503 });
+          return { ...answer("Recovered"), sessionId: "plain" };
+        }
+        return null;
+      });
+      await renderDialog();
+      await askTyped("Why?");
+      await act(async () => buttonByText("Use Auto in this chat").click());
+      const retry = document.querySelector<HTMLButtonElement>(".vx-assistant-error button")!;
+      expect.soft(retry.textContent).toBe("Retry");
+      await act(async () => retry.click());
+      expect.soft(transcript()?.split("Thinking is on Auto in this conversation.")).toHaveLength(2);
+      expect(requests()).toEqual([
+        { sessionId: "plain", prompt: "Why?" },
+        { sessionId: "plain", prompt: "Why?", useAuto: true },
+        { sessionId: "plain", prompt: "Why?" },
+      ]);
+      expect(transcript()).toContain("Recovered");
     });
 
     it("offers Auto for one conversation when the service refuses the saved thinking level", async () => {
@@ -750,7 +853,7 @@ describe("AssistantDialog", () => {
         if (name === "assistant_chat") {
           calls += 1;
           if (calls === 1) throw new LauncherError("assistant.unsupportedEffort", {}, "");
-          return { ...answer(`Answer ${calls}`), sessionId: "auto" };
+          return { ...answer(`Answer ${calls}`), sessionId: "plain" };
         }
         return null;
       });
@@ -758,16 +861,15 @@ describe("AssistantDialog", () => {
       await askTyped("Why did it crash?");
       expect(document.querySelector('[role="alert"]')?.textContent).toContain("cannot use the selected thinking setting");
       await act(async () => { buttonByText("Use Auto in this chat").click(); await Promise.resolve(); });
-      expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, useAuto: true });
-      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "plain" });
-      expect(requests().at(-1)).toEqual({ sessionId: "auto", prompt: "Why did it crash?" });
+      expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "plain" });
+      expect(requests().at(-1)).toEqual({ sessionId: "plain", prompt: "Why did it crash?", useAuto: true });
       expect(transcript()).toContain("Thinking is on Auto in this conversation.");
       expect(transcript()).toContain("Answer 2");
       expect(transcript()?.split("Why did it crash?")).toHaveLength(2);
       expect(document.querySelector('[role="alert"]')).toBeNull();
       await askTyped("And now?");
-      expect(requests().at(-1)).toEqual({ sessionId: "auto", prompt: "And now?" });
-      expect(commandMock.mock.calls.filter(([name]) => name === "open_assistant_session")).toHaveLength(2);
+      expect(requests().at(-1)).toEqual({ sessionId: "plain", prompt: "And now?" });
+      expect(commandMock.mock.calls.filter(([name]) => name === "open_assistant_session")).toHaveLength(1);
       expect(commandMock.mock.calls.some(([name]) => name === "edit_assistant_profile")).toBe(false);
     });
 
@@ -985,9 +1087,10 @@ describe("AssistantDialog", () => {
       });
       const profiles = [profile("p", "Daily", "deepseek-flash"), profile("q", "Qwen coder", "qwen3.5-27b")];
       let current = "p";
+      let missing = "";
       const list = () => ({
         config: { schemaVersion: 2, defaultProfileId: current, profiles },
-        statuses: profiles.map((item) => ({ id: item.id, ready: true, notReadyReason: null, recoveryEffort: null,
+        statuses: profiles.map((item) => ({ id: item.id, ready: item.id !== missing, notReadyReason: item.id === missing ? (item.id === "p" ? "unsupportedEffort" : "keyMissing") : null, recoveryEffort: null,
           origin: null, allowed: ["auto"], defaultLabel: null, keyState: "saved", keyOrigin: null })),
         legacy: null,
       });
@@ -995,8 +1098,9 @@ describe("AssistantDialog", () => {
 
       beforeEach(() => {
         current = "p";
+        missing = "";
         commandMock.mockImplementation(async (name, args) => {
-          if (name === "get_assistant_status") return statusFixture({ profileId: current, model: current === "p" ? "deepseek-flash" : "qwen3.5-27b" });
+          if (name === "get_assistant_status") return statusFixture({ profileId: current, revision: 3, model: current === "p" ? "deepseek-flash" : "qwen3.5-27b" });
           if (name === "list_assistant_profiles") return list();
           if (name === "edit_assistant_profile") {
             current = (args?.change as { id: string }).id;
@@ -1008,6 +1112,72 @@ describe("AssistantDialog", () => {
           if (name === "get_assistant_reasoning") return "Read the list first.";
           return null;
         });
+      });
+
+      it("waits for the newer managed status when overlapping refreshes finish oldest first", async () => {
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        const reads: Array<(status: AssistantStatus) => void> = [];
+        const original = commandMock.getMockImplementation()!;
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "get_assistant_status" && current === "q") {
+            return new Promise<AssistantStatus>((resolve) => reads.push(resolve));
+          }
+          return original(name, args);
+        });
+        let refresh!: lumen.LumenContextValue["refreshStatus"];
+        function ManagedDialog() {
+          refresh = lumen.useLumen().refreshStatus;
+          return <AssistantDialog open profiles={profiles} onOpenChange={vi.fn()} onConfigure={vi.fn()} onMutated={async () => {}} />;
+        }
+        const i18n = createLauncherI18n("en-US", "en-US");
+        await i18n.initPromise;
+        await act(async () => root.render(
+          <I18nextProvider i18n={i18n}><lumen.LumenProvider><ManagedDialog /></lumen.LumenProvider></I18nextProvider>,
+        ));
+        await act(async () => picker()!.click());
+        await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="q"]')!.click());
+        await act(async () => { void refresh(); });
+        expect(reads).toHaveLength(2);
+        const next = statusFixture({ profileId: "q", revision: 3, model: "qwen3.5-27b" });
+        await act(async () => reads[0](next));
+        await askTyped("For Qwen");
+        const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+        await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+        expect(commandMock).not.toHaveBeenCalledWith("open_assistant_session", expect.anything());
+        expect(field.value).toBe("For Qwen");
+        await act(async () => reads[1](next));
+        await act(async () => sendButton().click());
+        expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "q", revision: 3 });
+        expect(requests()).toEqual([{ sessionId: "session-q", prompt: "For Qwen" }]);
+      });
+
+      it("blocks sends during a switch and refreshes the committed profile even when reload fails", async () => {
+        let fail!: () => void;
+        const onMutated = vi.fn(async () => {}).mockImplementationOnce(() =>
+          new Promise<void>((_, reject) => { fail = () => reject(new Error("reload")); }));
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        await renderDialog({ onMutated, profiles });
+        await askStarter();
+        await act(async () => picker()!.click());
+        await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="q"]')!.click());
+        await askTyped("Wait");
+        const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+        await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+        expect.soft(requests()).toHaveLength(1);
+        expect.soft(field.value).toBe("Wait");
+        expect.soft(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session-p" });
+        await act(async () => fail());
+        expect(picker()?.textContent).toContain("Qwen coder");
+        expect(document.querySelector(".vx-assistant-error")).not.toBeNull();
+        await act(async () => buttonByText("Retry").click());
+        expect(onMutated).toHaveBeenCalledTimes(2);
+        expect(commandMock.mock.calls.filter(([name]) => name === "edit_assistant_profile")).toHaveLength(1);
+        expect(requests()).toHaveLength(1);
+        expect(document.querySelector(".vx-assistant-error")).toBeNull();
+        await act(async () => sendButton().click());
+        expect(requests().at(-1)).toEqual({ sessionId: "session-q", prompt: "Wait" });
       });
 
       it("switches the profile from the header and starts a new conversation that names it", async () => {
@@ -1034,6 +1204,70 @@ describe("AssistantDialog", () => {
         expect(document.querySelector(".vx-assistant-reasoning button")).toBeNull();
         await askTyped("Hello");
         expect(requests().at(-1)).toEqual({ sessionId: "session-q", prompt: "Hello" });
+      });
+
+      async function openProfileMenu() {
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        await act(async () => picker()!.click());
+        return (id: string) => [...document.querySelectorAll<HTMLElement>(`[role="option"][data-value="${id}"]`)]
+          .find((item) => !item.closest('[aria-hidden="true"]'))!;
+      }
+
+      it("refreshes refusal readiness without losing Use Auto or offering the refused profile again", async () => {
+        const original = commandMock.getMockImplementation()!;
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "assistant_chat") {
+            missing = "p";
+            throw new LauncherError("assistant.unsupportedEffort", {}, "");
+          }
+          return original(name, args);
+        });
+        await renderDialog({ profiles: [{ ...profiles[0], thinking: "high" }, profiles[1]] });
+        await askStarter();
+        expect(buttonByText("Use Auto in this chat").disabled).toBe(false);
+        const option = await openProfileMenu();
+        expect.soft(option("p").getAttribute("aria-disabled")).toBe("true");
+        await act(async () => option("q").click());
+        expect(current).toBe("q");
+        await act(async () => picker()!.click());
+        expect(option("p").getAttribute("aria-disabled")).toBe("true");
+      });
+
+      it("rechecks readiness before switching after a background probe", async () => {
+        await renderDialog({ profiles });
+        const option = await openProfileMenu();
+        missing = "q";
+        await act(async () => option("q").click());
+        expect(current).toBe("p");
+        expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+      });
+
+      it("uses the statuses returned by a default change even at the same revision", async () => {
+        const original = commandMock.getMockImplementation()!;
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "edit_assistant_profile") missing = "p";
+          return original(name, args);
+        });
+        await renderDialog({ profiles });
+        const option = await openProfileMenu();
+        await act(async () => option("q").click());
+        expect(current).toBe("q");
+        await act(async () => picker()!.click());
+        expect(option("p").getAttribute("aria-disabled")).toBe("true");
+      });
+
+      it("disables a duplicate that has a model but no key and explains why", async () => {
+        missing = "q";
+        await renderDialog({ profiles });
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        await act(async () => picker()!.click());
+        const option = document.querySelector<HTMLElement>('[role="option"][data-value="q"]')!;
+        expect(option.getAttribute("aria-disabled")).toBe("true");
+        expect(option.textContent).toContain("Needs an API key");
+        await act(async () => option.click());
+        expect(current).toBe("p");
       });
 
       it("hides the switcher with a single profile and offers no profile without a model", async () => {
@@ -1196,6 +1430,20 @@ describe("AssistantDialog", () => {
     const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((item) => item.textContent === label)!;
     const approve = () => act(async () => button("Approve and run").click());
     const retry = () => act(async () => button("Retry").click());
+
+    it("keeps reasoning expandable when a reply contains only an approval", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockResolvedValueOnce(turn({ handle: waiting, pendingApprovals: [call],
+          steps: [{ stepId: "s1", kind: "full", hasText: true }] }))
+        .mockResolvedValueOnce("Check the notes first.");
+      await renderDialog();
+      await askStarter();
+      expect(document.querySelector('[data-testid="lumen-approval"]')).not.toBeNull();
+      const toggle = document.querySelector<HTMLButtonElement>(".vx-assistant-reasoning button");
+      expect(toggle).not.toBeNull();
+      await act(async () => toggle!.click());
+      expect(document.querySelector(".vx-assistant-reasoning")?.textContent).toContain("Check the notes first.");
+    });
 
     it("shows a cut-off answer with a note under it and no Retry", async () => {
       commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")

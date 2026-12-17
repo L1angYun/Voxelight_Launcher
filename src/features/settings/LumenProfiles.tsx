@@ -110,6 +110,9 @@ export function LumenProfiles({
   onNotice,
   onStatusChanged,
   effortLabel,
+  beforeSwitch,
+  keyPending,
+  statusTick,
 }: {
   config: Config;
   onPersistedPatch: (patch: Partial<Config>) => Promise<void>;
@@ -117,6 +120,9 @@ export function LumenProfiles({
   onNotice: (code: string, params?: Record<string, unknown>) => void;
   onStatusChanged: () => Promise<unknown>;
   effortLabel: (effort: Effort) => string;
+  beforeSwitch?: () => Promise<boolean>;
+  keyPending?: boolean;
+  statusTick?: number;
 }) {
   const { t } = useTranslation();
   const confirm = useConfirm();
@@ -150,7 +156,7 @@ export function LumenProfiles({
 
   useEffect(() => {
     if (savedKey) void reload();
-  }, [reload, savedKey]);
+  }, [reload, savedKey, statusTick]);
 
   if (!saved) return null;
   const profiles = list?.config.profiles ?? saved.profiles;
@@ -191,11 +197,12 @@ export function LumenProfiles({
     }
   }
 
-  function choose(id: string) {
+  async function choose(id: string) {
     const profile = profiles.find((p) => p.id === id);
     // A list that greys out for every save would flicker; a choice made while
     // a change is being saved is ignored instead.
     if (!profile || locked || (id === defaultId && !needsChoice)) return;
+    if (beforeSwitch && !await beforeSwitch()) return;
     void run(() => setDefaultProfile(profile), "assistantProfileSelected", { name: profile.name });
   }
 
@@ -286,7 +293,7 @@ export function LumenProfiles({
           onClick={() => current && setNaming({ mode: "rename", profile: current, initial: current.name })}>
           {t("settings:assistant.profiles.rename")}
         </Button>
-        <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} disabled={locked || !current || needsChoice || profiles.length < 2}
+        <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} disabled={locked || keyPending || !current || needsChoice || profiles.length < 2 || current.id === list?.retirementProfileId}
           onClick={() => void remove()}>
           {t("settings:assistant.profiles.delete")}
         </Button>

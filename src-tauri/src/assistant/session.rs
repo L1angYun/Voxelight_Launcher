@@ -18,7 +18,7 @@ use std::{
 use uuid::Uuid;
 
 const IDLE: Duration = Duration::from_secs(1800);
-const INVALID: &str = "assistant.invalidSession";
+pub(crate) const INVALID: &str = "assistant.invalidSession";
 const HANDLE: &str = "assistant.invalidHandle";
 const LIMIT: &str = "assistant.sessionLimit";
 pub(super) const SLOT_BYTES: usize = 8 * 1024 * 1024;
@@ -30,6 +30,8 @@ pub struct Start {
     session_id: String,
     prompt: String,
     after_wake: Option<String>,
+    #[serde(default)]
+    use_auto: bool,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +82,9 @@ pub struct Reply {
 #[derive(Default)]
 pub(crate) struct Signal {
     stopped: AtomicBool,
+    // After write admission the worker must be able to report the outcome,
+    // even when the deadline prevents any further action.
+    pub(super) write_admitted: AtomicBool,
     publication: Mutex<()>,
     pub(super) reservations: super::tools::TurnReservations,
     // Only a running worker or blocking scan should extend the slot lifetime.
@@ -96,7 +101,7 @@ impl Signal {
     pub(super) fn set_deadline(&self, deadline: Instant) {
         *self.deadline.lock().unwrap_or_else(|p| p.into_inner()) = Some(deadline);
     }
-    pub(super) fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         *self.deadline.lock().unwrap_or_else(|p| p.into_inner())
     }
     pub(super) fn expired(&self) -> bool {
@@ -183,12 +188,17 @@ impl Conversation {
             wake: matches!(input, Input::Wake(_)),
         };
         match input {
-            Input::Start(Start { prompt, .. }) | Input::Wake(Start { prompt, .. }) => {
+            Input::Start(Start { prompt, use_auto, .. }) | Input::Wake(Start { prompt, use_auto, .. }) => {
                 if self.pending.is_some() {
                     return Err(HANDLE.into());
                 }
                 if prompt.chars().count() > llm::MAX_MESSAGE_CHARS {
                     return Err(LIMIT.into());
+                }
+                if use_auto && !request.wake {
+                    // A pre-tool refusal left the committed prefix here, including
+                    // any one-use diagnosis. Only this conversation changes effort.
+                    self.snapshot.profile.thinking = profiles::Effort::Auto;
                 }
                 self.turn_id = token();
                 self.deadline = Instant::now() + llm::TURN_TIMEOUT;
@@ -254,7 +264,21 @@ struct Diagnosis {
 }
 
 impl Diagnosis {
-    fn context(self) -> Value {
+    fn shorter_context(mut self) -> Value {
+        // Preserve the full launcher prompt (instance and known cause) and
+        // both ends of the visible answer, including its concluding advice.
+        const KEEP: usize = 1024;
+        let count = self.answer.chars().count();
+        if count > KEEP * 2 + 8 {
+            let head: String = self.answer.chars().take(KEEP).collect();
+            let tail: String = self.answer.chars().skip(count - KEEP).collect();
+            self.answer = format!("{head}\n...\n{tail}");
+            self.truncated = true;
+        }
+        self.context()
+    }
+
+    fn context(&self) -> Value {
         let mut quote = serde_json::json!({"prompt": self.prompt, "answer": self.answer});
         if self.truncated {
             quote["truncated"] = serde_json::json!(true);
@@ -314,7 +338,12 @@ impl Sessions {
     }
 
     pub fn expire(&self, now: Instant) {
-        self.lock().retain(|_, s| s.expires > now);
+        self.lock().retain(|_, s| {
+            s.expires > now
+                || (s.data.is_none()
+                    && s.signal.write_admitted.load(Ordering::Acquire)
+                    && Arc::strong_count(&s.permit) > 1)
+        });
     }
 
     pub fn invalidate(&self, config: Option<&profiles::AssistantConfigV2>) {
@@ -470,8 +499,9 @@ impl Sessions {
             let request = turn.prepare(input)?;
             if let Some(diagnosis) = diagnosis {
                 turn.history.push(diagnosis.context());
-                turn.ledger.close(&turn.history);
+                turn.ledger.close_diagnosis(&turn.history, diagnosis.shorter_context());
             }
+            slot.signal.write_admitted.store(false, Ordering::Release);
             slot.expires = turn.deadline;
             let (turn, registry) = slot.data.take().ok_or(INVALID)?;
             (slot.permit.clone(), turn, registry, request)

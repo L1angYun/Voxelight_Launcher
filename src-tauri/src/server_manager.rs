@@ -706,7 +706,7 @@ impl ServerRegistry {
         self.log(&id, &dir, "launcher", &message, &app);
         self.emit_state(&id, &app);
     }
-    async fn write_command(&self, id: &str, command: &str, deadline: Option<std::time::Instant>) -> Result<(), String> {
+    async fn write_command(&self, id: &str, command: &str, turn: Option<&crate::assistant::session::Signal>) -> Result<(), String> {
         let command = validate_console_command(command)?;
         let entry = self
             .process(id)?
@@ -714,16 +714,24 @@ impl ServerRegistry {
             .ok_or("此服务端未由当前启动器运行，无法发送命令")?;
         tokio::time::timeout(Duration::from_secs(5), async {
             // Bound only the wait for stdin. A write in progress keeps the console timeout.
-            let mut stdin = match deadline {
-                Some(end) => {
-                    let guard = tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
-                        .map_err(|_| crate::assistant::llm::TURN_EXPIRED)?;
-                    if std::time::Instant::now() >= end {
-                        return Err(crate::assistant::llm::TURN_EXPIRED.into());
+            let mut stdin = if let Some(turn) = turn {
+                let deadline = turn.deadline();
+                let guard = turn.until_cancelled(async {
+                    match deadline {
+                        Some(end) => tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
+                            .map_err(|_| crate::assistant::llm::TURN_EXPIRED),
+                        None => Ok(entry.stdin.lock().await),
                     }
-                    guard
+                }).await??;
+                if turn.stopped() {
+                    return Err(crate::assistant::session::INVALID.into());
                 }
-                None => entry.stdin.lock().await,
+                if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+                    return Err(crate::assistant::llm::TURN_EXPIRED.into());
+                }
+                guard
+            } else {
+                entry.stdin.lock().await
             };
             let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
             stdin
@@ -739,7 +747,7 @@ impl ServerRegistry {
         .map_err(|_| CONSOLE_TIMEOUT)?
     }
     async fn stop(
-        &self, id: &str, force: bool, app: &Option<AppHandle>, deadline: Option<std::time::Instant>,
+        &self, id: &str, force: bool, app: &Option<AppHandle>, turn: Option<&crate::assistant::session::Signal>,
     ) -> Result<(), String> {
         let entry = self
             .process(id)?
@@ -751,7 +759,7 @@ impl ServerRegistry {
                 .try_send(())
                 .map_err(|_| "强制停止请求正在处理中")?;
         } else {
-            self.write_command(id, "stop", deadline).await?;
+            self.write_command(id, "stop", turn).await?;
         }
         if let Ok(mut status) = entry.status.lock() {
             *status = "stopping".into();
@@ -1710,11 +1718,11 @@ pub(crate) async fn stop_managed_server_for_state(
     registry: &ServerRegistry,
     server_id: &str,
     force: bool,
-    deadline: Option<std::time::Instant>,
+    turn: Option<&crate::assistant::session::Signal>,
 ) -> Result<(), String> {
     // A blocked console must never prevent an owned server's force stop.
     if registry.running(server_id) {
-        return registry.stop(server_id, force, &app, deadline).await;
+        return registry.stop(server_id, force, &app, turn).await;
     }
     let _guard = registry.operation.try_lock().map_err(|_| "已有服务端操作正在进行")?;
     if registry.running(server_id) {

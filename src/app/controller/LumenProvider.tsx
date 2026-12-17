@@ -7,10 +7,12 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { patchedLwjglFailure } from "../../features/lwjgl/patchedLwjglNotice";
+import { onProfileTested } from "../../lib/assistantCommands";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { command, desktop } from "../../lib/launcher";
 import { useLauncher } from "./LauncherProvider";
@@ -32,6 +34,8 @@ export interface LumenContextValue {
   status: AssistantStatus | null;
   open: boolean;
   wakeRequest: LumenWakeRequest | null;
+  /** Settings owns the credential and its leave prompt, even when chat initiates a switch. */
+  profileSwitchGuard?: RefObject<(() => Promise<boolean>) | null>;
   refreshStatus: () => Promise<AssistantStatus | null>;
   openLumen: (request?: Omit<LumenWakeRequest, "id">) => void;
   closeLumen: () => void;
@@ -70,6 +74,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [wakeRequest, setWakeRequest] = useState<LumenWakeRequest | null>(null);
   const wakeCounter = useRef(0);
+  const profileSwitchGuard = useRef<(() => Promise<boolean>) | null>(null);
   const refreshGen = useRef(0);
   const lastNotice = useRef(notice);
 
@@ -113,6 +118,8 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     refreshStatus,
   ]);
 
+  useEffect(() => onProfileTested(refreshStatus), [refreshStatus]);
+
   const configured = Boolean(status?.ready);
   const proactive = Boolean(status?.ready && status?.proactive);
 
@@ -152,7 +159,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     const target = instance?.name ?? (typeof name === "string" ? name : "Minecraft");
     openLumen({
       reason: t("shell:assistant.wake.crashReason", { target, code }),
-      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(instance?.id), code }), hint, patchedLwjgl, t),
+      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(typeof instanceId === "string" ? instanceId : null), code }), hint, patchedLwjgl, t),
       autoSend: true,
     });
   }, [notice, configured, proactive, data.instances, openLumen, t]);
@@ -165,6 +172,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
       status,
       open: configured && open,
       wakeRequest,
+      profileSwitchGuard,
       refreshStatus,
       openLumen,
       closeLumen,

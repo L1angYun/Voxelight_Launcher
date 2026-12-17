@@ -42,6 +42,7 @@ export interface ProfileCleanup {
   cleanupPending?: boolean;
   /** A legacy key cannot be linked to its original slot. Only an explicit clear may remove it. */
   retirementNeedsReview?: boolean;
+  retirementProfileId?: string | null;
 }
 export interface DefaultChoice extends ProfileRef {
   name: string;
@@ -131,10 +132,12 @@ export interface AssistantFailure {
 }
 
 export interface AssistantConnectionReport {
-  reachable: boolean;
+  /** Null when the connection was not checked. */
+  reachable: boolean | null;
   /** Null for Auto or when the response does not establish acceptance. */
   fieldAccepted: boolean | null;
   signalObserved: boolean;
+  toolResultSubmitted: boolean;
   toolExchangeVerified: boolean;
   /** Only the probe may retry a rejected field once without that field. */
   baselineAccepted: boolean | null;
@@ -240,6 +243,7 @@ export interface PendingToolCall {
 
 export interface AssistantTurnRequest {
   afterWake?: string;
+  useAuto?: boolean;
   sessionId: string;
   prompt: string;
 }

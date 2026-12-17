@@ -34,6 +34,7 @@ import { GameSettings } from "./GameSettings";
 import { JavaSettings } from "./JavaSettings";
 import { DownloadSettings } from "./DownloadSettings";
 import { AssistantSettings } from "./AssistantSettings";
+import { draftPending } from "./LumenProfiles";
 import { AboutSettings } from "./AboutSettings";
 import { SettingsSaveStatus, type SettingsSavePhase } from "./SettingsSaveStatus";
 import {
@@ -516,6 +517,16 @@ export function SettingsPage({
     return promise;
   }, [pendingBlocker, pendingChanges, persistLoop]);
 
+  const flushAssistant = useCallback(async () => {
+    // A click can follow the field's blur before the new profile revision renders.
+    if (runningRef.current || draftPending(draftRef.current)) {
+      uncommitted.current.delete("assistantModel");
+      uncommitted.current.delete("assistantBaseUrl");
+      if (!(await save(false)).ok) return null;
+    }
+    return draftRef.current;
+  }, [save]);
+
   const scheduleSave = useCallback((delay = 400) => {
     window.clearTimeout(saveTimer.current);
     saveTimerPending.current = true;
@@ -668,6 +679,8 @@ export function SettingsPage({
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     const target = event.target;
     if (!(target instanceof HTMLInputElement) || !isDeferredInput(target)) return;
+    // The picker handles Enter in the bubbling phase and commits its highlighted option.
+    if (target.matches('[role="combobox"][aria-expanded="true"][aria-activedescendant]')) return;
     event.preventDefault();
     const error = validateField(target);
     if (error) {
@@ -1098,7 +1111,10 @@ export function SettingsPage({
                   {section === "game" ? <GameSettings {...sectionProps} /> : null}
                   {section === "java" ? <JavaSettings {...sectionProps} /> : null}
                   {section === "downloads" ? <DownloadSettings {...sectionProps} savedConfig={savedRef.current} /> : null}
-                  {section === "assistant" ? <AssistantSettings {...sectionProps} onOpenAssistant={onOpenAssistant} /> : null}
+                  {section === "assistant" ? (
+                    <AssistantSettings {...sectionProps} onModelCommit={commitField} flushAssistant={flushAssistant}
+                      requestKeyChange={sectionGuard.requestLeave} onOpenAssistant={onOpenAssistant} />
+                  ) : null}
                   {section === "about" ? <AboutSettings {...sectionProps} focusUpdates={focusUpdates} onFocusHandled={focusHandled} /> : null}
                 </LeaveGuardScope>
               </SectionPanel>

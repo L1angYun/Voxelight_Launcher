@@ -500,6 +500,18 @@
   },
   "assistant": {
     "title": "Lumen",
+    "oldKey": {
+      "review": "以前のバージョンで保存した API キーの確認が必要です。",
+      "remove": "古いキーを削除",
+      "confirm": "以前のランチャーで保存した API キーを削除しますか？ 各プロファイルのキーは残ります。この操作は取り消せません。"
+    },
+    "probe": {
+      "connectionSkipped": "接続は未確認です",
+      "settingSkipped": "思考設定は未確認です",
+      "signalSkipped": "思考内容の有無は未確認です",
+      "toolsSkipped": "ツールとのやり取りは未確認です",
+      "toolsUnsupported": "このモデルはツールに対応していません"
+    },
     "transcript": "会話",
     "ready": "準備完了",
     "notConfigured": "モデル未設定",

@@ -14,6 +14,7 @@ fn start(id: &str) -> Start {
         session_id: id.into(),
         prompt: "parent-only question".into(),
         after_wake: None,
+        use_auto: false,
     }
 }
 

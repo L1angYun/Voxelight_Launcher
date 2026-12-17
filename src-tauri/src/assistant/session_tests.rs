@@ -25,6 +25,7 @@ fn begin(id: &str) -> Input {
         session_id: id.into(),
         prompt: "check".into(),
         after_wake: None,
+        use_auto: false,
     })
 }
 
@@ -90,6 +91,56 @@ fn same_provider_id_is_scoped_to_the_window_and_turn() {
 }
 
 #[test]
+fn invalid_arguments_then_provider_failure_retry_only_the_answer() {
+    let mock = MockProvider::openai(vec![
+        openai_calls(&[("bad", "list_instances", json!({"limit":1}))]),
+        json!({"_mock_status":503,"error":{"message":"unavailable"}}),
+        openai_text("No list"),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let id = store.open("main", profiles::default_snapshot(&ctx.state).unwrap()).unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    let first = run(begin(&id)).expect("keep the resolved argument error");
+    assert_eq!(first.traces[0].status, "error");
+    assert_eq!(first.error.unwrap().code, "assistant.providerError");
+    let retry = run(Input::Retry(Retry { session_id: id, handle: first.handle.unwrap() })).unwrap();
+    assert!(retry.traces.is_empty());
+    assert_eq!(retry.reply, "No list");
+    let sent = mock.requests();
+    assert!(sent[2].get("tools").is_none());
+    assert_eq!(sent[2]["messages"], sent[1]["messages"]);
+}
+
+#[test]
+fn wake_retries_fresh_after_invalid_arguments_and_a_pre_tool_failure() {
+    let mock = MockProvider::openai(vec![
+        openai_calls(&[("bad", "list_instances", json!({"limit":1}))]),
+        json!({"_mock_status":503,"error":{"message":"unavailable"}}),
+        openai_text("diagnosis"),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let wake = || {
+        let session_id = store.open_with("main", snapshot.clone(), true, false).unwrap();
+        let input = Input::Wake(Start {
+            session_id,
+            prompt: "diagnose".into(),
+            after_wake: None,
+            use_auto: false,
+        });
+        block_on(store.run("main", &ctx, input))
+    };
+    let error = wake().err().expect("return a pre-tool error so the dialog can retry the wake");
+    assert_eq!(crate::errors::expected(error).code, "assistant.providerError");
+    assert_eq!(wake().unwrap().reply, "diagnosis");
+    let sent = mock.requests();
+    assert_eq!(sent[2]["messages"].as_array().unwrap().len(), 2);
+    assert!(!sent[2]["tools"].to_string().contains("update_instance_notes"));
+}
+
+#[test]
 fn answer_recovery_never_reexecutes_actions_and_a_switch_is_empty() {
     let action = openai_calls(&[(
         "write",
@@ -126,6 +177,38 @@ fn answer_recovery_never_reexecutes_actions_and_a_switch_is_empty() {
     assert!(requests[2].get("tools").is_none());
     assert_eq!(requests[3]["messages"][4]["content"], "written");
     assert_eq!(requests[4]["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn cleanup_keeps_an_admitted_server_start_until_it_reports_or_is_cancelled() {
+    use crate::assistant::tools::{run_queued_write, Admission};
+
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        let store = Sessions::default();
+        let id = store.open("main", profiles::default_snapshot(&ctx.state).unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let (_permit, _data) = {
+            let mut slots = store.lock();
+            let slot = slots.get_mut(&id).unwrap();
+            slot.signal.set_deadline(deadline);
+            ctx.turn = Some(slot.signal.clone());
+            slot.expires = deadline;
+            (slot.permit.clone(), slot.data.take().unwrap())
+        };
+        let control = &ctx.state.control;
+        let admitted = Admission { permission: PermissionTier::FullAccess, explicitly_approved: true };
+        run_queued_write(&ctx, "start_managed_server", admitted, async {
+            let job = control.begin_with_display("server-start", "1.21.4", "fixture", "server").unwrap();
+            store.expire(deadline);
+            assert!(control.checkpoint().await.is_ok(), "cleanup cancelled an admitted start");
+            assert!(store.lock().contains_key(&id));
+            store.cancel("main", &id).unwrap();
+            assert!(control.checkpoint().await.is_err());
+            control.finish(&job, Some(crate::downloads::CANCELLED));
+            Ok(())
+        }).await.unwrap();
+    });
 }
 
 #[test]
@@ -267,6 +350,7 @@ fn wake_sessions_are_cancellable_isolated_and_publish_one_read_only_turn() {
             session_id: id.to_owned(),
             prompt: "diagnose".into(),
             after_wake: None,
+            use_auto: false,
         })
     };
     let run = |input| block_on(store.run("main", &ctx, input));
@@ -376,6 +460,32 @@ fn a_cancelled_worker_still_holds_its_permit_until_it_exits() {
         assert!(running.await.is_err());
         store.open("main", snapshot).unwrap();
     });
+}
+
+#[test]
+fn auto_retry_keeps_the_diagnosis_in_the_destination_session() {
+    let mock = MockProvider::openai(vec![openai_text("Missing dependency"), openai_text("Install it")]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let mut snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let wake = store.open_with("main", snapshot.clone(), true, false).unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    run(Input::Wake(serde_json::from_value(json!({"sessionId":wake,"prompt":"Diagnose inst-1"})).unwrap())).unwrap();
+    // The loopback route accepts Auto only.
+    snapshot.profile.thinking = profiles::Effort::High;
+    let id = store.open("main", snapshot).unwrap();
+    let refused = run(Input::Start(serde_json::from_value(json!({
+        "sessionId":id,"afterWake":wake,"prompt":"How do I fix that?"
+    })).unwrap()));
+    assert_eq!(refused.err().as_deref(), Some("assistant.unsupportedEffort"));
+    run(Input::Start(serde_json::from_value(json!({
+        "sessionId":id,"useAuto":true,"prompt":"How do I fix that?"
+    })).unwrap())).unwrap();
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    let quote = requests[1]["messages"][1]["content"].as_str().unwrap();
+    assert!(quote.contains("inst-1") && quote.contains("Missing dependency"));
+    assert_eq!(requests[1]["messages"][2]["content"], "How do I fix that?");
 }
 
 #[test]
@@ -512,6 +622,7 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
         session_id: wake.clone(),
         prompt: "Diagnose".into(),
         after_wake: None,
+        use_auto: false,
     }))
     .unwrap();
     assert_eq!(
@@ -524,6 +635,7 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
             session_id: store.open("main", snapshot.clone()).unwrap(),
             prompt: "What was the second cause?".into(),
             after_wake: Some(wake.clone()),
+            use_auto: false,
         })
     };
     run(follow()).unwrap();

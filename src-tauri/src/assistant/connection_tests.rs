@@ -271,7 +271,7 @@ fn connection_validation_and_changed_origin_send_nothing() {
             json!({
                 "ok": false, "endpoint": endpoint, "model": model.trim(), "answeredModel": null,
                 "latencyMs": null, "listed": null, "tools": false,
-                "reachable":false,"fieldAccepted":null,"signalObserved":false,"toolExchangeVerified":false,"baselineAccepted":null,
+                "reachable":null,"fieldAccepted":null,"signalObserved":false,"toolResultSubmitted":false,"toolExchangeVerified":false,"baselineAccepted":null,
                 "failure": {"kind": kind, "status": null, "message": ""}
             })
         );
@@ -362,7 +362,7 @@ fn connection_checks_send_one_tool_and_report_the_answering_model() {
             json!({
                 "ok": true, "endpoint": server.origin, "model": "demo", "answeredModel": "answered",
                 "latencyMs": elapsed, "listed": listed, "tools": true, "failure": null,
-                "reachable":true,"fieldAccepted":null,"signalObserved":false,"toolExchangeVerified":provider=="anthropic","baselineAccepted":null
+                "reachable":true,"fieldAccepted":null,"signalObserved":false,"toolResultSubmitted":provider=="anthropic","toolExchangeVerified":provider=="anthropic","baselineAccepted":null
             })
         );
         server.request(get, provider);
@@ -558,7 +558,7 @@ fn signal_and_verified_exchange_are_independent() {
             Json(200,json!({"choices":[{"message":{"content":"OK"}}]}))]);
         let (_root,ctx)=fixture("openai",server.port,"fullAccess");
         let report=block_on(test_connection(&ctx.state,"openai",&server.origin,"demo")).unwrap();
-        assert!(report.reachable && report.signal_observed);
+        assert!(report.reachable == Some(true) && report.signal_observed);
         assert_eq!(report.tool_exchange_verified, verified);
         assert_eq!(report.ok, verified);
         assert_eq!(report.failure.is_some(), !verified);
@@ -602,7 +602,7 @@ fn only_an_explicit_initial_rejection_spends_a_baseline_request() {
         server.assert_no_requests();
         // Exercise only the transport against a synthetic server with a known patch.
         let report=block_on(connection::probe(&ctx.state,&target,json!({"reasoning_effort":"high"}))).unwrap();
-        assert!(!report.ok && report.reachable);
+        assert!(!report.ok && report.reachable == Some(true));
         assert_eq!(report.field_accepted,retry.then_some(false));
         assert_eq!(report.baseline_accepted,retry.then_some(true));
         server.keyless_request("GET /v1/models");
@@ -625,7 +625,7 @@ fn accepted_control_can_have_no_observable_effect() {
     target.profile.thinking=profiles::Effort::High;
     let report=block_on(connection::probe(&ctx.state,&target,json!({"reasoning_effort":"high"}))).unwrap();
     assert_eq!(report.field_accepted,Some(true));
-    assert!(report.ok && report.reachable && !report.signal_observed && !report.tool_exchange_verified);
+    assert!(report.ok && report.reachable == Some(true) && !report.signal_observed && !report.tool_exchange_verified);
 }
 
 #[test]
@@ -641,7 +641,7 @@ fn failed_tool_followups_never_report_connection_success() {
         let server = Provider::start(vec![Json(200, json!([])), Json(200, call.clone()), Json(status, body)]);
         let (_root, ctx) = fixture("openai", server.port, "readOnly");
         let report = block_on(test_connection(&ctx.state, "openai", &server.origin, "demo")).unwrap();
-        assert!(report.reachable && report.tools);
+        assert!(report.reachable == Some(true) && report.tools && report.tool_result_submitted);
         assert!(!report.ok && !report.tool_exchange_verified);
         assert_eq!(report.failure.unwrap().status, Some(status));
         server.keyless_request("GET /models");
@@ -662,8 +662,55 @@ fn empty_probe_replies_are_never_successful() {
         let server = Provider::start(vec![Json(200, json!([])), Json(200, body)]);
         let (_root, ctx) = fixture(style, server.port, "readOnly");
         let report = block_on(test_connection(&ctx.state, style, &server.origin, "demo")).unwrap();
-        assert!(report.reachable && !report.ok && !report.tool_exchange_verified);
+        assert!(report.reachable == Some(true) && !report.ok && !report.tool_exchange_verified);
         assert_eq!(report.failure.unwrap().kind, "invalidResponse");
+    }
+}
+
+#[test]
+fn auto_baseline_rejects_invalid_calls_and_never_verifies_an_exchange() {
+    let valid = super::run_turn_tests::openai_calls(&[("probe", "connection_check", json!({}))]);
+    let mut malformed = valid.clone();
+    malformed["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json!("{");
+    for (reply, accepted) in [(malformed, false), (valid, true)] {
+        let server = Provider::start(vec![
+            Json(200, json!([])),
+            Json(400, json!({"error":{"message":"Unsupported parameter: reasoning_effort"}})),
+            Json(200, reply),
+        ]);
+        let (_root, ctx) = fixture("openai", server.port, "readOnly");
+        let mut target = profiles::default_snapshot(&ctx.state).unwrap();
+        target.profile.thinking = profiles::Effort::High;
+        let report = block_on(connection::probe(&ctx.state, &target, json!({"reasoning_effort":"high"}))).unwrap();
+        assert_eq!(report.baseline_accepted, Some(accepted));
+        assert!(!report.tool_result_submitted && !report.tool_exchange_verified);
+    }
+}
+
+#[test]
+fn openrouter_text_probes_require_an_upstream_including_on_auto() {
+    for baseline in [false, true] {
+        for identified in [false, true] {
+            let mut body = super::run_turn_tests::openai_text("OK");
+            if identified {
+                body["provider"] = json!("example");
+            }
+            let mut replies = vec![Json(200, json!([]))];
+            if baseline {
+                replies.push(Json(400, json!({"error":{"message":"Unsupported parameter: reasoning_effort"}})));
+            }
+            replies.push(Json(200, body));
+            let server = Provider::start(replies);
+            let (_root, ctx) = fixture("openai", server.port, "readOnly");
+            let mut target = profiles::default_snapshot(&ctx.state).unwrap();
+            target.profile.route = profiles::Route::Preset {
+                preset_id: "openrouter".into(), plan: false, style: "openai".into(), base_url: server.origin.clone(),
+            };
+            target.profile.thinking = profiles::Effort::High;
+            let report = block_on(connection::probe(&ctx.state, &target, json!({"reasoning_effort":"high"}))).unwrap();
+            assert_eq!(report.ok, identified && !baseline);
+            assert_eq!(report.baseline_accepted, baseline.then_some(identified));
+        }
     }
 }
 

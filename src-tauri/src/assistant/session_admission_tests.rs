@@ -75,6 +75,38 @@ fn a_clear_queued_past_the_deadline_leaves_download_history_intact() {
 }
 
 #[test]
+fn stopping_mcp_before_clear_admission_preserves_history() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+            let generation = Arc::new(AtomicU64::new(1));
+            ctx.mcp_session = Some(tools::McpSession::new(1, generation.clone(), Arc::new(AtomicBool::new(false))));
+            let control = &ctx.state.control;
+            let id = control.enqueue("install", "1.20.1", "Minecraft").unwrap();
+            control.finish(&id, Some("failed"));
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || held.recv_timeout(Duration::from_secs(5)));
+            let args = json!({});
+            let mut clear = tools::execute_tool(
+                &ctx, "clear_unfinished_downloads", &args, PermissionTier::FullAccess, true,
+            );
+            assert!(futures_util::poll!(&mut clear).is_pending());
+            generation.fetch_add(1, Ordering::SeqCst);
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+            let result = clear.await;
+            assert_eq!(control.list().len(), 1, "an obsolete MCP session cleared history");
+            assert!(matches!(result, Err(ToolExecError::PermissionDenied(_))), "{result:?}");
+        });
+}
+
+#[test]
 fn a_started_clear_finishes_after_the_turn_deadline() {
     block_on(async {
         let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
@@ -107,6 +139,25 @@ fn stopping_a_server_times_out_while_waiting_for_stdin() {
         let result = ctx.servers.with_locked_stdin("fixture", tokio::time::timeout(Duration::from_secs(1), stop)).await;
         assert!(matches!(result, Ok(Err(ToolExecError::PermissionDenied(ref reason)))
             if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+    });
+}
+
+#[test]
+fn a_cancelled_stop_cannot_use_stdin_on_a_late_handoff() {
+    block_on(async {
+        let (_root, mut ctx) = fixture("openai", 9, "fullAccess");
+        ctx.servers.fixture_alive("fixture");
+        let turn = Arc::new(Signal::default());
+        ctx.turn = Some(turn.clone());
+        let args = json!({"serverId": "fixture"});
+        let mut stop = tools::execute_tool(&ctx, "stop_managed_server", &args, PermissionTier::FullAccess, true);
+        ctx.servers.with_locked_stdin("fixture", async {
+            assert!(futures_util::poll!(&mut stop).is_pending());
+            turn.stop();
+        }).await;
+        // A closed-console error means the cancelled tool reached the pipe.
+        let result = stop.await;
+        assert!(matches!(result, Err(ToolExecError::PermissionDenied(_))), "{result:?}");
     });
 }
 
@@ -222,6 +273,21 @@ fn the_turn_deadline_cancels_a_waiting_reservation_but_not_a_started_task() {
         .await;
         assert_eq!(result.unwrap(), 1);
         assert_eq!(control.list().last().unwrap().status, "completed");
+    });
+}
+
+#[test]
+fn an_expired_loader_switch_cannot_publish_a_running_job() {
+    block_on(async {
+        let (_root, ctx) = fixture("openai", 9, "fullAccess");
+        let control = &ctx.state.control;
+        let owner = (Arc::new(|| true) as crate::downloads::AdmissionCheck,
+            Some(std::time::Instant::now()), Box::new(|_: &crate::downloads::DownloadControl, _: &str| {}) as _);
+        let result = crate::downloads::RESERVATION_OWNER.scope(owner, async {
+            control.begin_with_display("loader", "1.21.4", "fixture", "loader")
+        }).await;
+        assert!(control.list().is_empty(), "the expired switch published a job");
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
     });
 }
 

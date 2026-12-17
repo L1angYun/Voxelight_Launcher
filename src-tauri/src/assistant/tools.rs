@@ -683,8 +683,8 @@ pub fn find_tool(name: &str) -> Option<ToolSpec> {
     catalog().into_iter().find(|spec| spec.name == name)
 }
 
-pub fn summaries() -> Vec<ToolSummary> {
-    catalog()
+pub fn summaries(permission: PermissionTier) -> Vec<ToolSummary> {
+    catalog_for_assistant(permission)
         .into_iter()
         .map(|spec| ToolSummary {
             name: spec.name.to_owned(),
@@ -811,8 +811,12 @@ pub(crate) fn recheck_write(
     check_admission(&ctx.state, ctx.mcp_session.as_ref(), ctx.turn.as_deref(), name, admitted)?;
     // The scheduler enforces the deadline up to activation. Later permission
     // checks at process start still use check_admission for an active task.
-    if ctx.turn.as_ref().is_some_and(|turn| turn.expired()) {
-        return Err(turn_expired());
+    if let Some(turn) = &ctx.turn {
+        // Protect the worker from cleanup before the final deadline check.
+        turn.write_admitted.store(true, Ordering::Release);
+        if turn.expired() {
+            return Err(turn_expired());
+        }
     }
     Ok(())
 }
@@ -1012,7 +1016,7 @@ where
     action().await
 }
 
-pub(super) async fn run_queued_write<T>(
+pub(crate) async fn run_queued_write<T>(
     ctx: &ToolContext,
     name: &str,
     admitted: Admission,
@@ -1872,6 +1876,7 @@ async fn run_tool(
             recheck_write(ctx, name, admitted)?;
             let state = ctx.state.clone();
             let turn = ctx.turn.clone();
+            let mcp = ctx.mcp_session.clone();
             let deadline = turn.as_ref().and_then(|turn| turn.deadline());
             // The waiter and the worker compete for one decision. Once the worker
             // commits under the scheduler lock, wait through journal and part cleanup.
@@ -1880,6 +1885,7 @@ async fn run_tool(
             let mut worker = tokio::task::spawn_blocking(move || {
                 crate::downloads::clear_unfinished_downloads_for_state(&state, || {
                     !worker_decided.swap(true, Ordering::AcqRel)
+                        && mcp.as_ref().is_none_or(McpSession::is_current)
                         && !turn.as_ref().is_some_and(|turn| turn.stopped())
                         && !deadline.is_some_and(|end| std::time::Instant::now() >= end)
                 })
@@ -1945,12 +1951,14 @@ async fn run_tool(
                 &ctx.servers,
                 &server_id,
                 false,
-                ctx.turn.as_ref().and_then(|turn| turn.deadline()),
+                ctx.turn.as_deref(),
             )
             .await
             .map_err(|error| {
                 if error == super::llm::TURN_EXPIRED {
                     turn_expired()
+                } else if error == super::session::INVALID {
+                    ToolExecError::PermissionDenied(error)
                 } else {
                     ToolExecError::Failed(error)
                 }

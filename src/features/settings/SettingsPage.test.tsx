@@ -4,18 +4,21 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { command, defaults, type Bootstrap, type Config, type Instance } from "../../lib/launcher";
 import { LauncherError } from "../../lib/errors";
 import { readAmbientDaylightEnabled } from "../../design/daylightAmbient";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { useLauncherController } from "../../app/controller/useLauncherController";
+import { ConfirmProvider } from "../../components/ui/ConfirmDialog";
 import { LeaveGuardProvider, useLeaveGuardController } from "../../app/leaveGuard";
 import { resetViewState } from "../../app/viewState";
 import { settingsSectionRegistry } from "../../app/registry";
 import { createLauncherI18n } from "../../i18n";
 import { ToastProvider } from "../../components/ui/ToastProvider";
+import { LumenProvider, useLumen } from "../../app/controller/LumenProvider";
+import { AssistantDialog } from "../assistant/AssistantDialog";
 import { SettingsPage } from "./SettingsPage";
 import { searchSettings, settingsIndex } from "./settingsIndex";
 import type { LauncherUpdates } from "../updates/LauncherUpdates";
@@ -118,7 +121,7 @@ async function render(props: Parameters<typeof SettingsPage>[0] = {}, language: 
   await act(async () => root.render(createElement(I18nextProvider, { i18n }, createElement(
     ToastProvider,
     null,
-    createElement(LeaveGuardProvider, null, createElement(SettingsPage, props)),
+    createElement(LeaveGuardProvider, null, createElement(ConfirmProvider, null, createElement(SettingsPage, props))),
   ))));
 }
 
@@ -351,7 +354,14 @@ beforeEach(() => {
       tools: [],
       ...statusExtra,
     };
+    if (name === "list_assistant_profiles" && mockLauncher.config.assistant) {
+      return { config: mockLauncher.config.assistant, statuses: [] };
+    }
     if (name === "edit_assistant_profile") {
+      const change = args?.change as { kind: string; id: string };
+      if (change.kind === "setDefault") {
+        return { config: { ...mockLauncher.config.assistant, defaultProfileId: change.id }, statuses: [] };
+      }
       if ((args?.change as { kind: string }).kind === "confirmLegacy") savedKeyEndpoint = "https://api.openai.com";
       savedKeyUnconfirmed = false;
       savedKeyUnreadable = false;
@@ -1015,6 +1025,44 @@ describe("credentials and section guards", () => {
     expect(searchResult("assistant-status").textContent).toContain(label);
   });
 
+  it("keeps an unrelated profile key editable during unresolved legacy recovery", async () => {
+    withTwoProfiles();
+    savedKeyEndpoint = "https://api.deepseek.com";
+    statusExtra = { retirementNeedsReview: true, retirementProfileId: "p", cleanupPending: true };
+    await render();
+    await click("Lumen & MCP");
+    expect.soft(container.querySelector<HTMLInputElement>('input[aria-label="Lumen API key"]')?.disabled).toBe(true);
+    expect.soft(container.querySelector<HTMLButtonElement>('[data-settings-target="assistant-clear-key"]')?.disabled).toBe(true);
+    statusExtra = { ...statusExtra, profileId: "b" };
+    await selectOtherProfile();
+    expect(button("Remove old key").disabled).toBe(false);
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Lumen API key"]')?.disabled).toBe(false);
+    commandMock.mockClear();
+    await click("Clear saved key");
+    expect(commandMock.mock.calls.filter(([name]) => name === "edit_assistant_profile"))
+      .toEqual([["edit_assistant_profile", { change: { kind: "clearKey", id: "b", revision: 7 } }]]);
+  });
+
+  it("requires confirmation before removing only the legacy key from an unresolved migration", async () => {
+    withProfile();
+    statusExtra = { retirementNeedsReview: true, cleanupPending: true };
+    await render();
+    await click("Lumen & MCP");
+    commandMock.mockClear();
+    await click("Remove old key");
+    expect(leaveDialog()?.textContent).toContain("Profile keys will stay in place.");
+    await act(async () => dialogButton("Cancel").click());
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    await click("Remove old key");
+    statusExtra = { retirementNeedsReview: false, cleanupPending: false };
+    await act(async () => dialogButton("Remove old key").click());
+    expect(commandMock.mock.calls.filter(([name]) => name === "edit_assistant_profile"))
+      .toEqual([["edit_assistant_profile", { change: { kind: "clearLegacy" } }]]);
+    expect(commandMock).toHaveBeenCalledWith("list_assistant_profiles");
+    expect(commandMock).toHaveBeenCalledWith("get_assistant_status");
+    expect(container.querySelector(".vx-settings-section")?.textContent).not.toContain("Remove old key");
+  });
+
   it("can clear an unreadable Lumen key without confirming it", async () => {
     savedKeyUnreadable = true;
     await render();
@@ -1153,6 +1201,101 @@ describe("credentials and section guards", () => {
     expect(container.querySelector('[role="combobox"][aria-label="Service"]')?.textContent).toContain("OpenAI");
   });
 
+  async function pendingModelSave() {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    const write = deferred<Config>();
+    saveConfigMock.mockImplementationOnce(() => write.promise);
+    await render();
+    await click("Lumen & MCP");
+    await fill("Model", "deepseek-v4-pro");
+    await blurField("Model");
+    const saved = structuredClone(saveConfigMock.mock.calls[0][0]);
+    Object.assign(saved.assistant!.profiles[0], { revision: 8, model: saved.assistantModel, thinking: "auto" });
+    return {
+      finish: () => act(async () => write.resolve(saved)),
+      fail: () => act(async () => write.reject(new LauncherError("storage.stateChanged"))),
+    };
+  }
+
+  it.each([true, false])("keeps the connection result when the model save finishes after the click (success %s)", async (ok) => {
+    const save = await pendingModelSave();
+    const probe = deferred<object>();
+    connectionReport = probe.promise;
+    await click("Test connection");
+    expect.soft(commandMock).not.toHaveBeenCalledWith("test_assistant_connection", expect.anything());
+    await save.finish();
+    expect.soft(commandMock).toHaveBeenCalledWith("test_assistant_connection", {
+      target: expect.objectContaining({ id: "p", revision: 8, model: "deepseek-v4-pro" }),
+    });
+    expect.soft(container.querySelector<HTMLButtonElement>(".vx-assistant-test button")?.disabled).toBe(true);
+    await act(async () => probe.resolve({
+      ok, model: "deepseek-v4-pro", latencyMs: 23, reachable: true, fieldAccepted: null,
+      failure: ok ? null : { kind: "balance", status: 402 },
+    }));
+    expect(container.querySelector(".vx-assistant-test__result")?.textContent)
+      .toContain(ok ? "Connected" : "Insufficient credit");
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears only the saved key at the new revision after an address edit", async () => {
+    withProfile();
+    savedKeyEndpoint = "https://api.deepseek.com";
+    const write = deferred<Config>();
+    saveConfigMock.mockImplementationOnce(() => write.promise);
+    await render();
+    await click("Lumen & MCP");
+    const baseUrl = "https://relay.example.invalid/v1";
+    await fill("API address", baseUrl);
+    await blurField("API address");
+    await click("Clear saved key");
+    expect.soft(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    const saved = structuredClone(saveConfigMock.mock.calls[0][0]);
+    Object.assign(saved.assistant!.profiles[0], { revision: 8, route: { kind: "custom", style: "openai", baseUrl } });
+    await act(async () => write.resolve(saved));
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: { kind: "clearKey", id: "p", revision: 8 } });
+  });
+
+  it("does not send the old probe if the model changes again during the save", async () => {
+    const save = await pendingModelSave();
+    await click("Test connection");
+    await fill("Model", "another-model");
+    await save.finish();
+    expect(commandMock).not.toHaveBeenCalledWith("test_assistant_connection", expect.anything());
+    expect(inputValue("Model")).toBe("another-model");
+    expect(button("Test connection").disabled).toBe(false);
+  });
+
+  it("saves a key against the revision returned by the pending model save", async () => {
+    const save = await pendingModelSave();
+    await fill("Lumen API key", "replacement");
+    await click("Save key");
+    expect.soft(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    await save.finish();
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", {
+      change: expect.objectContaining({ kind: "saveKey", id: "p", revision: 8, model: "deepseek-v4-pro", secret: "replacement" }),
+    });
+    expect(inputValue("Lumen API key")).toBe("");
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the key draft and skips the key write if the pending model save fails", async () => {
+    const save = await pendingModelSave();
+    await fill("Lumen API key", "replacement");
+    await click("Save key");
+    await save.fail();
+    expect(inputValue("Lumen API key")).toBe("replacement");
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+  });
+
+  it("uses the saved revision even when the connection reply arrives before the next render", async () => {
+    const save = await pendingModelSave();
+    connectionReport = { ok: true, model: "deepseek-v4-pro", latencyMs: 5, reachable: true, fieldAccepted: null };
+    await click("Test connection");
+    await save.finish();
+    expect(container.querySelector(".vx-assistant-test__result")?.textContent).toContain("Connected");
+  });
+
   it("adopts a cloned profile revision before saving a key without resubmitting the old draft", async () => {
     const baseUrl = "https://api.deepseek.com";
     mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: baseUrl,
@@ -1206,6 +1349,26 @@ describe("credentials and section guards", () => {
     expect(option).toBeDefined();
     await act(async () => option!.click());
     expect(inputValue("Model")).toBe("deepseek-v4-pro");
+  });
+
+  it.each(["pro", "deepseek-v4-pro"])("saves only the highlighted model on Enter without blurring the query %s", async (selection) => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    await wait(500);
+    await settle();
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Model"]')!;
+    for (const query of ["flash", selection]) {
+      await fill("Model", query);
+      expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      await settleSave();
+    }
+    expect(document.activeElement).toBe(input);
+    expect(saveConfigMock.mock.calls.map(([config]) => config.assistantModel)).toEqual(["deepseek-v4-pro"]);
   });
 
   it("picks a model with the keyboard, narrows the list by what is typed, and closes it on Escape", async () => {
@@ -1299,6 +1462,119 @@ describe("credentials and section guards", () => {
     mockLauncher.data.config = mockLauncher.config;
   }
 
+  function withTwoProfiles() {
+    withProfile();
+    const profiles = mockLauncher.config.assistant!.profiles;
+    profiles.push({ ...profiles[0], id: "b", name: "Other" });
+  }
+
+  async function selectOtherProfile() {
+    await act(async () => container.querySelectorAll<HTMLElement>('.vx-lumen-profiles [role="radio"]')[1].click());
+  }
+
+  it.each(["Save", "Discard"])("resolves a draft key before switching profiles with %s", async (choice) => {
+    withTwoProfiles();
+    await render();
+    await click("Lumen & MCP");
+    await fill("Lumen API key", "replacement");
+    await selectOtherProfile();
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    await act(async () => dialogButton(choice).click());
+    const edits = commandMock.mock.calls.filter(([name]) => name === "edit_assistant_profile").map(([, args]) => args?.change);
+    expect(edits).toEqual([
+      ...(choice === "Save" ? [expect.objectContaining({ kind: "saveKey", id: "p" })] : []),
+      { kind: "setDefault", id: "b", revision: 7 },
+    ]);
+    expect(inputValue("Lumen API key")).toBe("");
+  });
+
+  it("asks about the Settings key draft before a profile switch in chat", async () => {
+    withTwoProfiles();
+    statusExtra = { ready: true };
+    const original = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_assistant_profiles") return {
+        config: mockLauncher.config.assistant,
+        statuses: mockLauncher.config.assistant!.profiles.map(({ id }) => ({ id, ready: true })),
+      };
+      return original(name, args);
+    });
+    function WithChat() {
+      const lumen = useLumen();
+      return <>
+        <SettingsPage focusAssistant={1} onOpenAssistant={lumen.openLumen} />
+        <AssistantDialog open={lumen.open} onOpenChange={lumen.closeLumen} onConfigure={vi.fn()}
+          profiles={mockLauncher.config.assistant!.profiles} onMutated={mockLauncher.reload} />
+      </>;
+    }
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(
+      <I18nextProvider i18n={i18n}><ToastProvider><ConfirmProvider><LumenProvider>
+        <LeaveGuardProvider><WithChat /></LeaveGuardProvider>
+      </LumenProvider></ConfirmProvider></ToastProvider></I18nextProvider>,
+    ));
+    await fill("Lumen API key", "replacement");
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-settings-target="assistant-status"] button')!.click());
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+    onTestFinished(() => layout.mockRestore());
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Profile"]')!.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="b"]')!.click());
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+    const stay = [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find((item) => item.textContent === "Stay");
+    await act(async () => stay!.click());
+    expect(inputValue("Lumen API key")).toBe("replacement");
+    expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+  });
+
+  it("keeps the original key destination when the user stays", async () => {
+    withProfile();
+    await render();
+    await click("Lumen & MCP");
+    await fill("Lumen API key", "replacement");
+    await fill("API address", "https://api.deepseek.com/other");
+    expect(inputValue("API address")).toBe("https://api.deepseek.com");
+    await act(async () => dialogButton("Stay").click());
+    await click("Save key");
+    expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", {
+      change: expect.objectContaining({ id: "p", route: expect.objectContaining({ baseUrl: "https://api.deepseek.com" }) }),
+    });
+  });
+
+  it("releases the test button when a probe finishes while another profile is selected", async () => {
+    withTwoProfiles();
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    const probe = deferred<object>();
+    commandMock.mockImplementationOnce(() => probe.promise);
+    await click("Test connection");
+    await selectOtherProfile();
+    await act(async () => probe.resolve({ reachable: true, ok: true }));
+    await act(async () => container.querySelectorAll<HTMLElement>('.vx-lumen-profiles [role="radio"]')[0].click());
+    expect(inputValue("Model")).toBe("deepseek-flash");
+    expect(button("Test connection").disabled).toBe(false);
+    expect(container.querySelector(".vx-assistant-checks")).toBeNull();
+    expect(container.querySelector(".vx-assistant-test__result")?.textContent).not.toContain("Connected");
+  });
+
+  it("uses the saved coding plan after choosing Custom on another profile", async () => {
+    withTwoProfiles();
+    const other = mockLauncher.config.assistant!.profiles[1];
+    other.route = { kind: "preset", presetId: "zhipu", style: "openai", plan: true, baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4" };
+    other.model = "glm-5";
+    savedKeyEndpoint = "https://open.bigmodel.cn";
+    await render();
+    await click("Lumen & MCP");
+    await select("Service", "custom");
+    await selectOtherProfile();
+    await click("Test connection");
+    expect(commandMock).toHaveBeenCalledWith("test_assistant_connection", {
+      target: { id: "b", revision: 7, route: other.route, model: "glm-5" },
+    });
+    expect(container.querySelector('[data-settings-target="assistant-api-style"]')).toBeNull();
+  });
+
   it("offers only the thinking levels the model takes, names Auto's default, and saves a choice to the profile", async () => {
     withProfile();
     statusExtra = { allowed: ["auto", "off", "low", "high", "max"], defaultLabel: "high" };
@@ -1356,13 +1632,94 @@ describe("credentials and section guards", () => {
     expect(lines).toEqual([
       "Reached the service",
       "Refused the thinking setting",
-      "No reasoning came back",
-      "Didn’t answer after a tool result",
+      "Reasoning not checked",
+      "Tool exchange not tested",
     ]);
-    expect(container.textContent).toContain("The same request works on Auto.");
+    expect(container.textContent).toContain("The service accepted the first request on Auto.");
     await click("Use Auto");
     await settle();
     expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", { change: expect.objectContaining({ kind: "update", thinking: "auto" }) });
+  });
+
+  it("distinguishes local refusal from a failed connection attempt", async () => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    const checks = () => [...container.querySelectorAll(".vx-assistant-checks li")].map((item) => item.textContent);
+    commandMock.mockRejectedValueOnce(new LauncherError("assistant.unsupportedEffort"));
+    await click("Test connection");
+    expect(container.querySelector(".vx-assistant-test__result")?.textContent).toContain("cannot use the selected thinking setting");
+    expect.soft(checks()).toEqual(["Connection not checked"]);
+    connectionReport = { reachable: null, ok: false, latencyMs: null, failure: { kind: "keyMissing" } };
+    await click("Test connection");
+    expect.soft(checks()).toEqual(["Connection not checked"]);
+    connectionReport = { reachable: false, ok: false, latencyMs: 0, failure: { kind: "network" } };
+    await click("Test connection");
+    expect(checks()).toEqual(["Didn’t reach the service"]);
+  });
+
+  it("distinguishes skipped checks, text-only models and failed tool submissions", async () => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    const check = async (extra: object) => {
+      connectionReport = { reachable: true, fieldAccepted: null, signalObserved: false, latencyMs: null,
+        toolResultSubmitted: false, toolExchangeVerified: false, tools: false, ok: false, ...extra };
+      await click("Test connection");
+      await settle();
+      return [...container.querySelectorAll(".vx-assistant-checks li")].map((item) => item.textContent);
+    };
+    expect(await check({ failure: { kind: "unauthorized", status: 401 } })).toEqual([
+      "Reached the service", "Thinking setting not checked", "Reasoning not checked", "Tool exchange not tested",
+    ]);
+    const text = { ok: true, fieldAccepted: true, latencyMs: 12, model: "demo" };
+    expect((await check({ ...text, tools: true })).at(-1)).toBe("Tool exchange not tested");
+    expect((await check(text)).at(-1)).toBe("This model doesn’t support tools");
+    expect((await check({ ...text, ok: false, tools: true, toolResultSubmitted: true })).at(-1))
+      .toBe("Didn’t answer after a tool result");
+  });
+
+  it.each(["model edit", "section remount"])("refreshes readiness after a probe outlives a %s", async (change) => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    statusExtra = { ready: true };
+    await render();
+    await click("Lumen & MCP");
+    const probe = deferred<object>();
+    commandMock.mockImplementationOnce(() => probe.promise);
+    await click("Test connection");
+    if (change === "model edit") await fill("Model", "frag");
+    else {
+      await click("Game");
+      await click("Lumen & MCP");
+    }
+    expect(container.querySelector(".vx-settings-ready")).not.toBeNull();
+    commandMock.mockClear();
+    statusExtra = { ready: false, notReadyReason: "unsupportedEffort" };
+    await act(async () => probe.resolve({ ok: false, reachable: true, fieldAccepted: false }));
+    if (change === "model edit") await fill("Model", "deepseek-flash");
+    expect(container.querySelector(".vx-settings-ready")).toBeNull();
+    expect(commandMock).toHaveBeenCalledWith("list_assistant_profiles");
+    expect(container.querySelector(".vx-assistant-checks")).toBeNull();
+  });
+
+  it("refreshes the active status and profile list after a thinking refusal and a successful retest", async () => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    for (const ready of [false, true]) {
+      commandMock.mockClear();
+      statusExtra = { ready, notReadyReason: ready ? null : "unsupportedEffort" };
+      connectionReport = { ok: ready, reachable: true, fieldAccepted: ready, baselineAccepted: null };
+      await click("Test connection");
+      await settle();
+      expect(commandMock).toHaveBeenCalledWith("get_assistant_status");
+      expect(commandMock).toHaveBeenCalledWith("list_assistant_profiles");
+      expect(Boolean(container.querySelector(".vx-settings-ready"))).toBe(ready);
+    }
   });
 
   it("does not count a refused tool round trip as connected", async () => {

@@ -216,6 +216,15 @@ describe("LumenContext", () => {
     expect(latest.wakeRequest?.prompt).toBe("shell:assistant.wake.crashPrompt: Minecraft");
   });
 
+  it("uses the exit notice ID after the active game folder changes", async () => {
+    launcherState.instances = [{ id: "version-other", name: "Pack" }];
+    commandMock.mockResolvedValue(readyStatus);
+    await mountProvider();
+    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Pack", instanceId: "version-old" } });
+    expect(latest.wakeRequest?.reason).toContain("Pack");
+    expect(latest.wakeRequest?.prompt).toBe('shell:assistant.wake.crashPrompt: instanceId "version-old"');
+  });
+
   it("tells Lumen the cause the launcher already found, so its diagnosis starts from it", async () => {
     launcherState.instances = [{ id: "version-1.21.1", name: "Pack" }];
     commandMock.mockResolvedValue(readyStatus);

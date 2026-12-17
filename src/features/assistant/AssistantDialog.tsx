@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
-  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listenAssistantChildren, openAssistantSession,
+  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
   resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile,
 } from "../../lib/assistantCommands";
 import { composing } from "../../lib/composition";
@@ -29,6 +29,8 @@ import type {
   AssistantTurnResponse,
   ChatMessage,
   ModelProfile,
+  ProfileStatus,
+  ProfileList,
   PendingToolCall,
   ToolTraceItem,
 } from "../../lib/assistantTypes";
@@ -57,11 +59,10 @@ type TranscriptItem =
   | { id: string; role: "auto" }
   | { id: string; role: "condensed"; recap: string };
 type ChildWatch = Awaited<ReturnType<typeof listenAssistantChildren>>;
-/** useAuto: the service refused the saved thinking level, so this prompt
-    opens a conversation on Auto; the saved setting is left alone. */
+/** An explicit Auto retry changes this conversation only. */
 type Retryable =
   | { kind: "prompt"; prompt: string; useAuto?: boolean }
-  | { kind: "wake"; prompt: string }
+  | { kind: "wake"; prompt: string; useAuto?: boolean }
   | { kind: "retry"; request: AssistantAnswerRetry };
 type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
 
@@ -229,14 +230,18 @@ export function AssistantDialog({
   onConsumeWake?: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const { managed, status: contextStatus, refreshStatus } = useLumen();
+  const { managed, status: contextStatus, refreshStatus, profileSwitchGuard } = useLumen();
+  const [readinessTick, setReadinessTick] = useState(0);
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
-  const [switching, setSwitching] = useState(false);
+  const [changingDefault, setSwitching] = useState(false);
+  const [pendingService, setPendingService] = useState<string | null>(null);
   const status = managed ? contextStatus : localStatus;
   const [entries, setEntries] = useState<TranscriptItem[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<LauncherError | null>(null);
+  const [requestError, setError] = useState<LauncherError | null>(null);
+  const [refreshError, setRefreshError] = useState<LauncherError | null>(null);
+  const error = requestError ?? refreshError;
   const [pendingApprovals, setPendingApprovals] = useState<PendingToolCall[]>([]);
   const [allowedIds, setAllowedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [approvalHandle, setApprovalHandle] = useState<string | null>(null);
@@ -270,11 +275,16 @@ export function AssistantDialog({
   // Backend revisions change with the destination, model, key or effort.
   // A rename alone keeps the same session.
   const service = status ? `${status.profileId}:${status.revision}` : undefined;
+  // A newer status read can supersede the one awaited by switchProfile.
+  const switching = changingDefault || (pendingService !== null && pendingService !== service);
+  useEffect(() => {
+    if (pendingService === service) setPendingService(null);
+  }, [pendingService, service]);
   const serviceRef = useRef(service);
   const generationRef = useRef(0);
   const sessionIdRef = useRef<string | null>(null);
   const wakeIdRef = useRef<string | null>(null);
-  const afterWakeRef = useRef<string | undefined>(undefined);
+  const afterWakeRef = useRef<{ id: string; useAuto?: boolean } | undefined>(undefined);
   const childWatchRef = useRef<{ sessionId: string; watch: Promise<ChildWatch | null> } | null>(null);
 
   const stopChildWatch = useCallback(() => {
@@ -474,14 +484,14 @@ export function AssistantDialog({
   }
 
   /** Reads again what Lumen changed. What is still unread stays marked for the next try. */
-  const refreshChanges = useCallback(async (): Promise<LauncherError | null> => {
-    if (!refreshNeededRef.current) return null;
+  const refreshChanges = useCallback(async () => {
+    if (!refreshNeededRef.current) return;
     try {
       await onMutated();
       refreshNeededRef.current = false;
-      return null;
+      if (mountedRef.current) setRefreshError(null);
     } catch (cause) {
-      return normalizeError(cause);
+      if (mountedRef.current) setRefreshError(normalizeError(cause));
     }
   }, [onMutated]);
 
@@ -520,8 +530,7 @@ export function AssistantDialog({
       // Rust closed this conversation at its limit: what ran stays, nothing
       // is retried, and the next message opens a new one.
       startSession(false, "limit", status?.profileId);
-      const unread = await refreshChanges();
-      if (mountedRef.current && unread) setError(unread);
+      await refreshChanges();
       return;
     }
     setPendingApprovals(response.pendingApprovals);
@@ -531,14 +540,13 @@ export function AssistantDialog({
     lastRequestRef.current = response.error && response.handle
       ? { kind: "retry", request: { sessionId: response.sessionId, handle: response.handle } }
       : null;
-    const unread = await refreshChanges();
+    await refreshChanges();
     if (!mountedRef.current || session !== generationRef.current) return;
     if (failure && !cutOff) setError(failure);
-    else if (unread) setError(unread);
   }, [refreshChanges, startSession, status?.profileId]);
 
   const runTurn = useCallback(async (action: TurnAction) => {
-    if (inFlightRef.current || !status?.ready) return;
+    if (switching || inFlightRef.current || !status?.ready) return;
     const generation = generationRef.current;
     inFlightRef.current = true;
     lastRequestRef.current = null;
@@ -556,7 +564,7 @@ export function AssistantDialog({
           setEntries((items) => items.map((entry) => entry.role === "assistant" && entry.sessionId === previous
             ? { ...entry, steps: undefined, sessionId: undefined } : entry));
         }
-        const sessionId = await openAssistantSession({ id: status.profileId, revision: status.revision }, { wake: true });
+        const sessionId = await openAssistantSession({ id: status.profileId, revision: status.revision }, { wake: true, useAuto: action.useAuto });
         if (!mountedRef.current || generation !== generationRef.current) {
           void cancelAssistantSession(sessionId).catch(() => {});
           return;
@@ -569,7 +577,7 @@ export function AssistantDialog({
           const old = sessionIdRef.current;
           sessionIdRef.current = null;
           if (old) void cancelAssistantSession(old).catch(() => {});
-          afterWakeRef.current = sessionId;
+          afterWakeRef.current = { id: sessionId, useAuto: action.useAuto };
         }
       } else if (action.kind === "resume") {
         // Consume the handle locally even if the command fails in transit.
@@ -583,14 +591,13 @@ export function AssistantDialog({
         watch = await watchChildren(action.request.sessionId);
         response = await retryAssistantAnswer(action.request);
       } else {
-        if (action.useAuto && sessionIdRef.current) {
-          void cancelAssistantSession(sessionIdRef.current).catch(() => {});
-          sessionIdRef.current = null;
-        }
+        const useAuto = action.useAuto || afterWakeRef.current?.useAuto;
         const sessionId = sessionIdRef.current
-          ?? await openAssistantSession({ id: status.profileId, revision: status.revision }, { useAuto: action.useAuto });
-        if (action.useAuto && mountedRef.current && generation === generationRef.current) {
-          entriesRef.current = [...entriesRef.current, { id: `auto-${sessionId}`, role: "auto" }];
+          ?? await openAssistantSession({ id: status.profileId, revision: status.revision }, { useAuto });
+        const autoId = `auto-${sessionId}`;
+        if (useAuto && mountedRef.current && generation === generationRef.current
+          && !entriesRef.current.some((entry) => entry.id === autoId)) {
+          entriesRef.current = [...entriesRef.current, { id: autoId, role: "auto" }];
           setEntries(entriesRef.current);
         }
         if (!mountedRef.current || generation !== generationRef.current) {
@@ -601,9 +608,9 @@ export function AssistantDialog({
         watch = await watchChildren(sessionId);
         if (!mountedRef.current || generation !== generationRef.current) return;
         writePossible = status.permission !== "readOnly";
-        const afterWake = afterWakeRef.current;
+        const afterWake = afterWakeRef.current?.id;
         afterWakeRef.current = undefined;
-        response = await assistantChat({ sessionId, prompt: action.prompt, afterWake });
+        response = await assistantChat({ sessionId, prompt: action.prompt, afterWake, useAuto: action.useAuto });
       }
       // The reply's traces are the record; progress of this turn ends here.
       watch?.reconcile(response);
@@ -623,19 +630,24 @@ export function AssistantDialog({
       const beforeTools = [
         "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply",
       ].includes(failure.code);
-      if (failure.code === "assistant.unsupportedEffort" && action.kind === "prompt" && !action.useAuto) {
-        // Refused before anything ran: the same prompt can go to a fresh
-        // conversation on Auto once the user asks for it.
-        const refused = sessionIdRef.current;
-        sessionIdRef.current = null;
-        if (refused) void cancelAssistantSession(refused).catch(() => {});
-        lastRequestRef.current = { kind: "prompt", prompt: action.prompt, useAuto: true };
+      if (failure.code === "assistant.unsupportedEffort" && (action.kind === "prompt" || action.kind === "wake") && !action.useAuto) {
+        // Update the switcher without closing the chat that can still use Auto.
+        setReadinessTick((tick) => tick + 1);
+        // Chat retains its history. A failed wake must reopen as a read-only wake.
+        lastRequestRef.current = { ...action, useAuto: true };
       } else if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
         startSession(false, "fresh");
+        if (action.kind === "prompt" && failure.code === "assistant.invalidSession") {
+          // Let the user restate the question across the conversation boundary.
+          setInput((draft) => draft ? `${action.prompt}\n\n${draft}` : action.prompt);
+        }
         if (managed) void refreshStatus();
         else void loadLocalStatus();
       } else {
-        lastRequestRef.current = action;
+        // The session already switched to Auto before the provider request.
+        lastRequestRef.current = action.kind === "prompt" && action.useAuto && sessionIdRef.current
+          ? { kind: "prompt", prompt: action.prompt }
+          : action;
       }
       setError(failure);
     } finally {
@@ -647,11 +659,11 @@ export function AssistantDialog({
         }
       }
     }
-  }, [applyResponse, status, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren]);
+  }, [applyResponse, status, switching, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren]);
 
   const sendPrompt = useCallback(async (rawPrompt: string, options: { wake?: boolean } = {}) => {
     const content = rawPrompt.trim();
-    if (!content || inFlightRef.current) return;
+    if (!content || switching || inFlightRef.current) return;
     if (lastRequestRef.current?.kind === "retry") startSession(false, "fresh");
     const currentEntries = entriesRef.current;
     const nextUser: TranscriptEntry = {
@@ -670,10 +682,10 @@ export function AssistantDialog({
     atLatestRef.current = true;
     setAtLatest(true);
     await runTurn({ kind: options.wake ? "wake" : "prompt", prompt: content });
-  }, [runTurn, startSession]);
+  }, [runTurn, startSession, switching]);
 
   useEffect(() => {
-    if (!open || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
+    if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
     if (!status?.ready) return;
     handledWakeId.current = wakeRequest.id;
     setWakeReason(wakeRequest.reason ?? null);
@@ -687,7 +699,7 @@ export function AssistantDialog({
         setInput((draft) => (draft.trim() ? `${draft}\n\n${prompt}` : prompt));
       }
     }
-  }, [open, wakeRequest, status?.ready, busy, pendingApprovals.length, onConsumeWake, sendPrompt]);
+  }, [open, switching, wakeRequest, status?.ready, busy, pendingApprovals.length, onConsumeWake, sendPrompt]);
 
   async function resolveApprovals(approvedIds: readonly string[]) {
     const sessionId = sessionIdRef.current;
@@ -706,7 +718,7 @@ export function AssistantDialog({
   }
 
   async function retryLastRequest() {
-    if (inFlightRef.current) return;
+    if (switching || inFlightRef.current) return;
     const request = lastRequestRef.current;
     if (request) {
       await runTurn(request);
@@ -717,8 +729,7 @@ export function AssistantDialog({
     setBusy(true);
     try {
       if (refreshNeededRef.current) {
-        const unread = await refreshChanges();
-        if (mountedRef.current && session === generationRef.current) setError(unread);
+        await refreshChanges();
       } else if (!managed) {
         await loadLocalStatus();
       }
@@ -774,17 +785,54 @@ export function AssistantDialog({
     return null;
   }
 
+  const [readiness, setReadiness] = useState(new Map<string, ProfileStatus>());
+  useEffect(() => onProfileTested(() => setReadinessTick((tick) => tick + 1)), []);
+  const readinessGeneration = useRef(0);
+  const adoptReadiness = useCallback((list: ProfileList) => {
+    setReadiness(new Map(list.statuses.map((item) => [item.id, item])));
+  }, []);
+  const profileKey = profiles.length > 1 ? profiles.map((item) => `${item.id}:${item.revision}`).join(",") : "";
+  useEffect(() => {
+    if (!open || !profileKey) return;
+    const gen = ++readinessGeneration.current;
+    setReadiness(new Map());
+    void listProfiles().then((list) => {
+      if (gen === readinessGeneration.current) adoptReadiness(list);
+    }).catch((cause) => {
+      if (gen === readinessGeneration.current) setError(normalizeError(cause));
+    });
+    return () => { readinessGeneration.current += 1; };
+  }, [open, profileKey, readinessTick, adoptReadiness]);
+
   async function switchProfile(id: string) {
     const next = profiles.find((item) => item.id === id);
-    if (!next || id === status?.profileId || switching || inFlightRef.current) return;
+    if (!next?.model || !readiness.get(id)?.ready || id === status?.profileId || switching || inFlightRef.current) return;
     setSwitching(true);
     try {
-      await setDefaultProfile(next);
-      // The launcher reads the new default (and the service fields older
-      // versions use) again; the status change then starts a new conversation.
-      await onMutated();
+      if (profileSwitchGuard?.current && !await profileSwitchGuard.current()) return;
+      if (!mountedRef.current) return;
+      // Effort probes can change readiness without bumping a profile revision.
+      const gen = ++readinessGeneration.current;
+      const latest = await listProfiles();
+      if (!mountedRef.current || gen !== readinessGeneration.current) return;
+      adoptReadiness(latest);
+      if (!latest.statuses.some((item) => item.id === id && item.ready)
+        || !latest.config.profiles.some((item) => item.id === id && item.revision === next.revision)) return;
+      const result = await setDefaultProfile(next);
+      if (mountedRef.current) {
+        readinessGeneration.current += 1;
+        adoptReadiness(result);
+        serviceRef.current = `${next.id}:${next.revision}`;
+        if (managed) setPendingService(serviceRef.current);
+        startSession(false, "service", id);
+      }
+      refreshNeededRef.current = true;
+      await refreshChanges();
       if (managed) await refreshStatus();
-      else await loadLocalStatus();
+      else {
+        await loadLocalStatus();
+        if (mountedRef.current && statusFailedRef.current) setLocalStatus(null);
+      }
     } catch (cause) {
       if (mountedRef.current) setError(normalizeError(cause));
     } finally {
@@ -871,8 +919,12 @@ export function AssistantDialog({
           value={status.profileId}
           disabled={switching || busy || locked}
           onChange={(value) => void switchProfile(value)}
-          options={profiles.map((item) => ({ value: item.id, label: item.name,
-            metadata: item.model || t("shell:assistant.profileNoModel"), disabled: !item.model }))}
+          options={profiles.map((item) => {
+            const state = readiness.get(item.id);
+            const metadata = state?.notReadyReason ? t(`settings:assistant.profiles.state.${state.notReadyReason}`)
+              : item.model || t("shell:assistant.profileNoModel");
+            return { value: item.id, label: item.name, metadata, disabled: !item.model || !state?.ready };
+          })}
         />
       ) : undefined}
     >
@@ -950,7 +1002,8 @@ export function AssistantDialog({
                 ) : null}
               </div>
             ) : (
-              entries.map((entry) => entry.role === "assistant" && !entry.content && !entry.traces?.length ? null
+              entries.map((entry) => entry.role === "assistant" && !entry.content && !entry.traces?.length
+                && !entry.steps?.some((step) => step.hasText || step.tokens !== undefined || step.durationMs !== undefined) ? null
                 : entry.role === "boundary" ? (
                 <p key={entry.id} role="status" className="vx-assistant-divider">{boundaryText(entry)}</p>
               ) : entry.role === "wake" ? (
@@ -1031,8 +1084,8 @@ export function AssistantDialog({
                 tone="danger"
                 className="vx-assistant-error"
                 actions={(lastRequestRef.current || refreshNeededRef.current || statusFailedRef.current) && (
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void retryLastRequest()}>
-                    {lastRequestRef.current?.kind === "prompt" && lastRequestRef.current.useAuto
+                  <Button size="sm" variant="secondary" disabled={busy || switching} onClick={() => void retryLastRequest()}>
+                    {error.code === "assistant.unsupportedEffort" && lastRequestRef.current && lastRequestRef.current.kind !== "retry" && lastRequestRef.current.useAuto
                       ? t("shell:assistant.useAutoHere") : t("common:actions.retry")}
                   </Button>
                 )}
@@ -1231,7 +1284,7 @@ export function AssistantDialog({
               variant={sendVariant}
               icon={<Send size={ICON.sm} />}
               loading={busy}
-              disabled={!input.trim() || locked || !status?.ready}
+              disabled={!input.trim() || switching || locked || !status?.ready}
             >
               {t("shell:assistant.send")}
             </Button>

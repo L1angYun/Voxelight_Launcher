@@ -237,6 +237,12 @@ describe("Lumen profiles", () => {
     expect(patches.at(-1)).toMatchObject({ assistantModel: "qwen3.5-27b" });
   });
 
+  it.each(["a", "b"])("only protects deletion of the migration source %s", async (retirementProfileId) => {
+    commandMock.mockResolvedValueOnce({ ...list(), retirementNeedsReview: true, retirementProfileId });
+    await render();
+    expect(button("Delete").disabled).toBe(retirementProfileId === "a");
+  });
+
   it("keeps the last profile", async () => {
     saved.profiles = [saved.profiles[0]];
     statuses = [statuses[0]];

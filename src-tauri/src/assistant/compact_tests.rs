@@ -9,11 +9,39 @@ fn start(id: &str, text: &str) -> Input {
         session_id: id.into(),
         prompt: text.into(),
         after_wake: None,
+        use_auto: false,
     })
 }
 
 fn overflow() -> Value {
     json!({"_mock_status":400,"error":{"code":"context_length_exceeded","message":"private-sentinel"}})
+}
+
+#[test]
+fn overflow_keeps_a_bounded_diagnosis_with_the_first_followup() {
+    let mut answer = openai_text(&format!("First cause. {}Second cause.", "details ".repeat(1400)));
+    answer["choices"][0]["message"]["reasoning_content"] = json!("private analysis");
+    let mock = MockProvider::openai(vec![answer, overflow(), openai_text("fixed")]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    let wake = store.open_with("main", snapshot.clone(), true, false).unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input)).unwrap();
+    run(Input::Wake(serde_json::from_value(json!({
+        "sessionId":wake,"prompt":"Diagnose inst-1, known graphics race"
+    })).unwrap()));
+    let id = store.open("main", snapshot).unwrap();
+    run(Input::Start(serde_json::from_value(json!({
+        "sessionId":id,"prompt":"Fix the second one","afterWake":wake
+    })).unwrap()));
+    let sent = mock.requests();
+    let retry = &sent[2]["messages"];
+    assert!(retry.to_string().len() < sent[1]["messages"].to_string().len());
+    let quote = retry[1]["content"].as_str().unwrap();
+    assert!(quote.contains("inst-1") && quote.contains("known graphics race"));
+    assert!(quote.contains("First cause.") && quote.contains("Second cause."));
+    assert!(quote.contains("truncated") && !quote.contains("private analysis"));
+    assert_eq!(retry[2]["content"], "Fix the second one");
 }
 
 #[test]

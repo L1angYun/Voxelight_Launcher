@@ -44,6 +44,7 @@ pub struct AssistantStatus {
     pub legacy_recovery: bool,
     pub cleanup_pending: bool,
     pub retirement_needs_review: bool,
+    pub retirement_profile_id: Option<String>,
     pub legacy_key_origin: Option<String>,
     pub not_ready_reason: Option<&'static str>,
     pub recovery_effort: Option<profiles::Effort>,
@@ -87,9 +88,11 @@ pub struct AssistantModelInfo {
 #[serde(rename_all = "camelCase")]
 pub struct AssistantConnectionReport {
     pub ok: bool,
-    pub reachable: bool,
+    /// None when the probe stopped before sending a request.
+    pub reachable: Option<bool>,
     pub field_accepted: Option<bool>,
     pub signal_observed: bool,
+    pub tool_result_submitted: bool,
     pub tool_exchange_verified: bool,
     pub baseline_accepted: Option<bool>,
     pub endpoint: String,
@@ -214,6 +217,7 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
     let profile = list.config.default_profile()?;
     let status = list.statuses.into_iter().find(|s| s.id == profile.id).ok_or("assistant.invalidProfile")?;
     let local = status.key_state == "local";
+    let permission = tools::PermissionTier::parse(&config.assistant_permission);
     let legacy_key_origin = list.legacy.as_ref().and_then(|key| key.key_origin.clone());
     let legacy = list.legacy.filter(|_| !local && status.key_state == "missing");
     let recovery = legacy.as_ref().map(|key| key.key_state.as_str());
@@ -223,6 +227,7 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
         legacy_recovery: recovery.is_some(),
         cleanup_pending: list.cleanup_pending,
         retirement_needs_review: list.retirement_needs_review,
+        retirement_profile_id: list.retirement_profile_id,
         legacy_key_origin,
         not_ready_reason: status.not_ready_reason,
         recovery_effort: status.recovery_effort,
@@ -244,12 +249,10 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
         model: profile.model.clone(),
         ready: status.ready,
         loopback_endpoint: local,
-        permission: tools::PermissionTier::parse(&config.assistant_permission)
-            .as_str()
-            .to_owned(),
+        permission: permission.as_str().to_owned(),
         proactive: config.assistant_proactive,
         mcp: mcp.status(config.assistant_mcp_port),
-        tools: tools::summaries(),
+        tools: if controls::supports_tools(profile) { tools::summaries(permission) } else { Vec::new() },
     })
 }
 
@@ -977,6 +980,22 @@ mod tests {
         assert_eq!(decoded.assistant_permission, "readOnly");
         assert_eq!(decoded.assistant_mcp_port, 25590);
         assert!(decoded.assistant_proactive);
+    }
+
+    #[test]
+    fn status_offers_only_the_tools_available_to_the_chat_model_and_permission() {
+        for (model, text_only) in [("gpt-6-astra", true), ("fixture", false)] {
+            let (_root, ctx) = fixture_context();
+            ctx.state.update(|data| {
+                data.config.assistant_base_url = "https://api.openai.com/v1".into();
+                data.config.assistant_model = model.into();
+                Ok(())
+            }).unwrap();
+            let status = build_status(&ctx.state, &McpService::default()).unwrap();
+            assert_eq!(status.tools.is_empty(), text_only);
+            assert!(status.tools.iter().all(|tool| tool.tier == "readOnly"));
+            assert!(!tools::catalog_for_mcp(tools::PermissionTier::ReadOnly).is_empty());
+        }
     }
 
     #[test]
@@ -2602,6 +2621,9 @@ mod tests {
         let check = loader.find("recheck_write(").unwrap();
         let write = loader.rfind("change_instance_loader_for_state_locked(").unwrap();
         assert!(locked < check && check < write && !loader[locked..write].contains("drop("));
+        let plan = loader.find("plan_loader_switch(").unwrap();
+        let admission = loader.find("run_queued_write(").expect("check admission again after planning");
+        assert!(plan < admission && admission < loader.find("switch_instance_loader(").unwrap());
     }
 
     #[test]

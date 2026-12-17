@@ -27,6 +27,8 @@ struct Closed {
 #[derive(Default)]
 pub(super) struct Ledger {
     closed: VecDeque<Closed>,
+    // The first follow-up depends on this quote until that turn commits.
+    diagnosis_retry: Option<Value>,
     // Entries are made from local outcomes, never parsed from model messages,
     // tool output prose, provider IDs or a previous recap.
     actions: Vec<String>,
@@ -74,7 +76,13 @@ impl Ledger {
         }
     }
 
+    pub fn close_diagnosis(&mut self, group: &[Value], quote: Value) {
+        self.close(group);
+        self.diagnosis_retry = Some(quote);
+    }
+
     pub fn close(&mut self, group: &[Value]) {
+        self.diagnosis_retry = None;
         self.turns += 1;
         self.closed.push_back(Closed {
             len: group.len(),
@@ -172,6 +180,19 @@ pub(super) fn fit(
     if recovery && std::mem::replace(&mut session.ledger.rebuilt, true) {
         return false;
     }
+    if recovery {
+        if let Some(quote) = &session.ledger.diagnosis_retry {
+            // A wake can only be attached to a fresh chat. This is its sole
+            // closed group, including when an approval owns the transcript.
+            if *closed != 1 || messages.is_empty() {
+                return false;
+            }
+            messages[0] = quote.clone();
+            if let Some(stored) = session.history.first_mut() {
+                *stored = quote.clone();
+            }
+        }
+    }
     let pending = if let Phase::Admit(n) = phase { n } else { 0 };
     let answer = if matches!(phase, Phase::Finish) {
         0
@@ -226,7 +247,10 @@ pub(super) fn fit(
         }
         let ledger = &mut session.ledger;
         // Keep the newest complete exchange on ordinary soft pressure.
-        if !ledger.closed.is_empty() && (ledger.closed.len() > 1 || !fits || recovery) {
+        if ledger.diagnosis_retry.is_none()
+            && !ledger.closed.is_empty()
+            && (ledger.closed.len() > 1 || !fits || recovery)
+        {
             let group = ledger.closed.pop_front().unwrap();
             if group.len > *closed {
                 return false;

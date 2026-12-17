@@ -4,10 +4,11 @@ import { useTranslation } from "react-i18next";
 import { Activity, Bot, Copy, KeyRound, Play, RefreshCw, Square } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
-  clearLegacyKey, clearProfileKey, confirmLegacyKey, listProfileModels,
+  clearLegacyKey, clearProfileKey, confirmLegacyKey, listProfileModels, onProfileTested,
   saveProfileKey, testProfileConnection, updateProfile,
 } from "../../lib/assistantCommands";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
+import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
@@ -76,15 +77,23 @@ function ConnectionChecks({ report, thinking, busy, onUseAuto }: {
 }) {
   const { t } = useTranslation();
   const rows: { key: string; state: "ok" | "error" | "unknown"; label: string }[] = [
-    { key: "reach", state: report.reachable ? "ok" : "error", label: t(`settings:assistant.checks.${report.reachable ? "reached" : "notReached"}`) },
+    report.reachable === null
+      ? { key: "reach", state: "unknown", label: t("shell:assistant.probe.connectionSkipped") }
+      : { key: "reach", state: report.reachable ? "ok" : "error", label: t(`settings:assistant.checks.${report.reachable ? "reached" : "notReached"}`) },
   ];
   if (report.reachable) {
+    const received = report.ok || report.tools || report.signalObserved;
     rows.push(
       report.fieldAccepted === null
-        ? { key: "field", state: "unknown", label: t("settings:assistant.checks.fieldAuto") }
+        ? { key: "field", state: "unknown", label: thinking === "auto" && report.latencyMs !== null
+          ? t("settings:assistant.checks.fieldAuto") : t("shell:assistant.probe.settingSkipped") }
         : { key: "field", state: report.fieldAccepted ? "ok" : "error", label: t(`settings:assistant.checks.${report.fieldAccepted ? "fieldAccepted" : "fieldRefused"}`) },
-      { key: "signal", state: report.signalObserved ? "ok" : "unknown", label: t(`settings:assistant.checks.${report.signalObserved ? "signal" : "noSignal"}`) },
-      { key: "tools", state: report.toolExchangeVerified ? "ok" : "error", label: t(`settings:assistant.checks.${report.toolExchangeVerified ? "tools" : "noTools"}`) },
+      { key: "signal", state: report.signalObserved ? "ok" : "unknown", label: received
+        ? t(`settings:assistant.checks.${report.signalObserved ? "signal" : "noSignal"}`) : t("shell:assistant.probe.signalSkipped") },
+      report.toolExchangeVerified || report.toolResultSubmitted
+        ? { key: "tools", state: report.toolExchangeVerified ? "ok" : "error", label: t(`settings:assistant.checks.${report.toolExchangeVerified ? "tools" : "noTools"}`) }
+        : { key: "tools", state: "unknown", label: report.ok && !report.tools
+          ? t("shell:assistant.probe.toolsUnsupported") : t("shell:assistant.probe.toolsSkipped") },
     );
   }
   const autoWorks = report.fieldAccepted === false && report.baselineAccepted === true && thinking !== "auto";
@@ -115,13 +124,24 @@ export function AssistantSettings({
   onError,
   onNotice,
   onOpenAssistant,
-}: SettingsSectionProps & { onOpenAssistant?: () => void }) {
+  requestKeyChange,
+  onModelCommit,
+  flushAssistant,
+}: SettingsSectionProps & {
+  flushAssistant: () => Promise<SettingsSectionProps["config"] | null>;
+  requestKeyChange: () => Promise<boolean>;
+  onOpenAssistant?: () => void;
+  onModelCommit: (input: HTMLInputElement) => void;
+}) {
   const { t, i18n } = useTranslation();
   const { tier } = useMotionTier();
   const lumen = useLumen();
+  const confirm = useConfirm();
   const { dismiss } = useToast();
   const apiKeyInputId = useId();
-  const [apiKey, setApiKey] = useState("");
+  const [keyDraft, setKeyDraft] = useState<{ destination: string; secret: string } | null>(null);
+  const latestConfig = useRef(config);
+  latestConfig.current = config;
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
   const [mcpOverride, setMcpOverride] = useState<McpStatus | null>(null);
   const [busyKey, setBusyKey] = useState(false);
@@ -130,11 +150,14 @@ export function AssistantSettings({
   const loadGenRef = useRef(0);
   const keySave = useSharedSave<boolean>();
   const modelHintId = useId();
-  const [customChosen, setCustomChosen] = useState(false);
-  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const profileId = config.assistant?.defaultProfileId ?? "";
+  const [customProfile, setCustomProfile] = useState<string | null>(null);
+  const customChosen = customProfile === profileId;
+  const [addressDraft, setAddressDraft] = useState<{ profileId: string; value: string } | null>(null);
   const [modelList, setModelList] = useState<ModelListState | null>(null);
   const [listTick, setListTick] = useState(0);
   const [connection, setConnection] = useState<ConnectionTest | null>(null);
+  const [statusTick, setStatusTick] = useState(0);
   const [busyEffort, setBusyEffort] = useState(false);
 
   useEffect(() => {
@@ -164,6 +187,11 @@ export function AssistantSettings({
     void refreshStatus();
   }, [refreshStatus]);
 
+  useEffect(() => onProfileTested(() => {
+    setStatusTick((tick) => tick + 1);
+    if (!lumen.managed) void loadStandaloneStatus();
+  }), [lumen.managed, loadStandaloneStatus]);
+
   const effectiveStatus = lumen.managed ? lumen.status : localStatus;
   // A saved key belongs to one address. The address on screen may not be saved
   // yet, so it is compared here and not through the saved settings' status.
@@ -192,9 +220,10 @@ export function AssistantSettings({
 
   // The service on screen: a known one fills in the API style and address.
   const savedProfile = config.assistant?.profiles.find((p) => p.id === config.assistant?.defaultProfileId);
-  const derivedService = savedProfile?.route.kind === "custom" && savedProfile.route.style === config.assistantProvider
-    && savedProfile.route.baseUrl === config.assistantBaseUrl
-    ? { id: CUSTOM_PRESET, plan: false } : serviceFor(config.assistantProvider, config.assistantBaseUrl);
+  const savedRoute = savedProfile?.route.style === config.assistantProvider
+    && savedProfile.route.baseUrl === config.assistantBaseUrl ? savedProfile.route : null;
+  const derivedService = savedRoute?.kind === "preset" ? { id: savedRoute.presetId, plan: savedRoute.plan }
+    : savedRoute ? { id: CUSTOM_PRESET, plan: false } : serviceFor(config.assistantProvider, config.assistantBaseUrl);
   const derivedPreset = derivedService.id;
   const presetId = customChosen ? CUSTOM_PRESET : derivedPreset;
   const preset = presetById(presetId);
@@ -209,11 +238,45 @@ export function AssistantSettings({
   const endpoint = { style: config.assistantProvider, baseUrl: shownAddress };
   const target: ProfileTarget | null = ref && {
     id: ref.id, revision: ref.revision, model: modelName,
-    route: presetId === CUSTOM_PRESET ? { kind: "custom", ...endpoint }
+    route: savedRoute && !customChosen ? savedRoute : presetId === CUSTOM_PRESET ? { kind: "custom", ...endpoint }
       : { kind: "preset", presetId, plan: onPlan, ...endpoint },
   };
-  const listKey = `${ref?.id}|${ref?.revision}|${presetId}|${config.assistantProvider}|${shownAddress}`;
+  const destination = JSON.stringify([ref?.id, target?.route]);
+  const apiKey = keyDraft?.destination === destination ? keyDraft.secret : "";
+  const keyProtected = Boolean(target && effectiveStatus?.retirementProfileId === target.id);
+  const keyPending = Boolean(apiKey.trim()) || busyKey;
+
+  const { profileSwitchGuard } = lumen;
+  useEffect(() => {
+    if (!profileSwitchGuard || !keyPending) return;
+    profileSwitchGuard.current = requestKeyChange;
+    return () => { profileSwitchGuard.current = null; };
+  }, [profileSwitchGuard, keyPending, requestKeyChange]);
+
+  function changeDestination(change: () => void) {
+    if (!keyPending) change();
+    else void requestKeyChange().then((allowed) => {
+      if (allowed && mountedRef.current) change();
+    });
+  }
+
+  async function flushedTarget(): Promise<ProfileTarget | null> {
+    if (!target) return null;
+    const latest = await flushAssistant();
+    // Keep the destination the user chose. Never redirect a pending action
+    // to a different profile, endpoint or model while awaiting the save.
+    if (!mountedRef.current || !latest || latest.assistant?.defaultProfileId !== config.assistant?.defaultProfileId
+      || latest.assistantProvider !== config.assistantProvider || latest.assistantModel.trim() !== modelName
+      || effectiveBaseUrl(latest.assistantProvider, latest.assistantBaseUrl) !== shownAddress) return null;
+    return { ...target, revision: savedDefaultProfile(latest)?.revision ?? target.revision };
+  }
+
+  const listKeyFor = (revision?: number) => `${ref?.id}|${revision}|${presetId}|${config.assistantProvider}|${shownAddress}`;
+  const listKey = listKeyFor(ref?.revision);
+  const testGeneration = useRef(0);
   const testKey = `${listKey}|${modelName}`;
+  const currentTestKey = useRef(testKey);
+  currentTestKey.current = testKey;
   // Thinking belongs to the saved profile: the levels on offer are the saved
   // model's, so the choice waits while a model change is being saved.
   const thinking: Effort = savedDefaultProfile(config)?.thinking ?? "auto";
@@ -254,18 +317,18 @@ export function AssistantSettings({
 
   function choosePreset(id: string) {
     if (id === CUSTOM_PRESET) {
-      setCustomChosen(true);
+      setCustomProfile(profileId);
       return;
     }
     const next = presetById(id);
     if (!next) return;
-    setCustomChosen(false);
+    setCustomProfile(null);
     setAddressDraft(null);
     if (next.id === derivedPreset) return;
     // A model name belongs to one service; the new one's list offers its own.
     // Someone on a plan most likely has the next service's plan too.
     const endpoint = onPlan && next.plan ? next.plan : next;
-    onChange({ ...config, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: endpoint.exampleModel ?? next.exampleModel ?? "" });
+    onChange({ ...latestConfig.current, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: endpoint.exampleModel ?? next.exampleModel ?? "" });
   }
 
   function chooseBilling(service: AssistantPreset, plan: boolean) {
@@ -277,7 +340,7 @@ export function AssistantSettings({
     const leaving = plan ? service.exampleModel : service.plan.exampleModel;
     const model = endpoint.exampleModel
       ?? (modelName && modelName !== leaving ? config.assistantModel : service.exampleModel ?? "");
-    onChange({ ...config, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: model });
+    onChange({ ...latestConfig.current, assistantProvider: endpoint.provider, assistantBaseUrl: endpoint.baseUrl, assistantModel: model });
   }
 
   useEffect(() => {
@@ -302,18 +365,30 @@ export function AssistantSettings({
 
   async function testConnection() {
     if (!target) return;
-    const key = testKey;
-    setConnection({ key, state: "running" });
+    const generation = ++testGeneration.current;
+    setConnection({ key: testKey, state: "running" });
+    const next = await flushedTarget();
+    if (!mountedRef.current || generation !== testGeneration.current) return;
+    if (!next) {
+      setConnection(null);
+      return;
+    }
+    const key = `${listKeyFor(next.revision)}|${modelName}`;
+    if (key !== testKey) setConnection({ key, state: "running" });
+    // A quick reply can arrive before React renders the saved revision.
+    const stillCurrent = () => currentTestKey.current === key || currentTestKey.current === testKey;
+    let report: AssistantConnectionReport;
     try {
-      const report = await testProfileConnection(target);
-      if (mountedRef.current) setConnection({ key, state: "done", report });
+      report = await testProfileConnection(next);
     } catch (cause) {
-      if (!mountedRef.current) return;
-      setConnection({ key, state: "done", report: {
-        reachable: false, fieldAccepted: null, signalObserved: false, toolExchangeVerified: false, baselineAccepted: null,
+      report = {
+        reachable: null, fieldAccepted: null, signalObserved: false, toolResultSubmitted: false, toolExchangeVerified: false, baselineAccepted: null,
         ok: false, endpoint: currentOrigin ?? "", model: modelName, answeredModel: null, latencyMs: null, listed: null, tools: false,
         failure: failureOf(cause),
-      } });
+      };
+    }
+    if (mountedRef.current && generation === testGeneration.current) {
+      setConnection(stillCurrent() ? { key, state: "done", report } : null);
     }
   }
 
@@ -330,12 +405,14 @@ export function AssistantSettings({
     return keySave.run(async () => {
       setBusyKey(true);
       try {
-        if (!target) return false;
+        if (secret.trim() && keyDraft?.destination !== destination) return false;
+        const next = await flushedTarget();
+        if (!next) return false;
         const result = secret.trim()
-          ? await saveProfileKey(target, currentOrigin ?? "", secret)
-          : effectiveStatus?.legacyRecovery ? await clearLegacyKey() : await clearProfileKey(target);
+          ? await saveProfileKey(next, currentOrigin ?? "", secret)
+          : effectiveStatus?.legacyRecovery ? await clearLegacyKey() : await clearProfileKey(next);
         if (mountedRef.current) {
-          setApiKey((typed) => typed === secret ? "" : typed);
+          setKeyDraft((draft) => draft === keyDraft && draft?.secret === secret ? null : draft);
           await onPersistedPatch(profilePatch(result.config));
         }
         await refreshStatus();
@@ -353,6 +430,27 @@ export function AssistantSettings({
         if (mountedRef.current) setBusyKey(false);
       }
     });
+  }
+
+  async function removeOldKey() {
+    if (busyKey || !effectiveStatus?.retirementNeedsReview) return;
+    const accepted = await confirm(t("shell:assistant.oldKey.confirm"), {
+      confirmLabel: t("shell:assistant.oldKey.remove"),
+      tone: "danger",
+    });
+    if (!accepted || !mountedRef.current) return;
+    setBusyKey(true);
+    try {
+      await clearLegacyKey();
+    } catch (cause) {
+      if (mountedRef.current) onError(cause);
+    } finally {
+      if (mountedRef.current) {
+        setStatusTick((tick) => tick + 1);
+        setBusyKey(false);
+      }
+      await refreshStatus();
+    }
   }
 
   async function confirmApiKey(expectedOrigin: string) {
@@ -468,7 +566,7 @@ export function AssistantSettings({
       if (!apiKey.trim()) return { ok: true };
       return (await saveApiKey(apiKey)) ? { ok: true } : { ok: false };
     },
-    discard: () => setApiKey(""),
+    discard: () => setKeyDraft(null),
     running: keySave.current,
   });
 
@@ -501,6 +599,9 @@ export function AssistantSettings({
         onNotice={onNotice}
         onStatusChanged={refreshStatus}
         effortLabel={plainEffort}
+        statusTick={statusTick}
+        keyPending={keyPending}
+        beforeSwitch={keyPending ? requestKeyChange : undefined}
       />
 
       <section className="vx-settings-group">
@@ -513,7 +614,7 @@ export function AssistantSettings({
             <Select
               aria-label={t("settings:assistant.vendor")}
               value={presetId}
-              onChange={choosePreset}
+              onChange={(id) => changeDestination(() => choosePreset(id))}
               options={[
                 ...orderedPresets(i18n.resolvedLanguage ?? i18n.language).map((item) => ({
                   value: item.id,
@@ -537,7 +638,7 @@ export function AssistantSettings({
                 semantic="toggle"
                 label={t("settings:assistant.billing")}
                 value={onPlan ? "plan" : "usage"}
-                onChange={(value) => chooseBilling(preset, value === "plan")}
+                onChange={(value) => changeDestination(() => chooseBilling(preset, value === "plan"))}
                 options={[
                   { value: "usage", label: t("settings:assistant.billingUsage") },
                   { value: "plan", label: preset.plan.name },
@@ -551,7 +652,7 @@ export function AssistantSettings({
               <Select
                 aria-label={t("settings:assistant.provider")}
                 value={config.assistantProvider}
-                onChange={(value) => onChange({ ...config, assistantProvider: value as AssistantProvider })}
+                onChange={(value) => changeDestination(() => onChange({ ...latestConfig.current, assistantProvider: value as AssistantProvider }))}
                 options={[
                   { value: "openai", label: t("settings:assistant.providers.openai") },
                   { value: "anthropic", label: t("settings:assistant.providers.anthropic") },
@@ -570,14 +671,17 @@ export function AssistantSettings({
           {t("settings:assistant.baseUrl")}
           <input
             aria-label={t("settings:assistant.baseUrl")}
-            value={addressDraft ?? shownAddress}
+            value={addressDraft?.profileId === profileId ? addressDraft.value : shownAddress}
             placeholder={baseUrlPlaceholder}
             spellCheck={false}
-            onFocus={() => setAddressDraft(shownAddress)}
+            onFocus={() => setAddressDraft({ profileId, value: shownAddress })}
             onBlur={() => setAddressDraft(null)}
             onChange={(event) => {
-              setAddressDraft(event.target.value);
-              onChange({ ...config, assistantBaseUrl: event.target.value });
+              const value = event.target.value;
+              changeDestination(() => {
+                setAddressDraft({ profileId, value });
+                onChange({ ...latestConfig.current, assistantBaseUrl: value });
+              });
             }}
           />
         </label>
@@ -591,21 +695,21 @@ export function AssistantSettings({
               aria-label={t("settings:assistant.apiKey")}
               type="password"
               autoComplete="off"
-              disabled={loopback}
+              disabled={loopback || !target || busyKey || keyProtected}
               value={apiKey}
               placeholder={
                 apiKeyConfigured
                   ? t("settings:service.keyConfiguredPlaceholder")
                   : t("settings:assistant.apiKeyPlaceholder")
               }
-              onChange={(event) => setApiKey(event.target.value)}
+              onChange={(event) => setKeyDraft({ destination, secret: event.target.value })}
             />
             <Button
               variant="secondary"
               icon={<KeyRound size={14} />}
               data-settings-target="assistant-save-key"
               loading={busyKey}
-              disabled={!apiKey.trim() || loopback || !target}
+              disabled={!apiKey.trim() || loopback || !target || keyProtected}
               onClick={() => void saveApiKey(apiKey)}
             >
               {t("settings:service.saveKey")}
@@ -622,12 +726,12 @@ export function AssistantSettings({
                   variant="secondary"
                   size="sm"
                   data-settings-target="assistant-confirm-key"
-                  disabled={busyKey || currentOrigin !== unconfirmedEndpoint}
+                  disabled={busyKey || keyProtected || currentOrigin !== unconfirmedEndpoint}
                   onClick={() => void confirmApiKey(unconfirmedEndpoint)}
                 >
                   {t("settings:assistant.apiKeyConfirm")}
                 </Button>
-                <Button variant="ghost" size="sm" data-settings-target="assistant-clear-key" disabled={busyKey} onClick={() => void saveApiKey("")}>
+                <Button variant="ghost" size="sm" data-settings-target="assistant-clear-key" disabled={busyKey || keyProtected} onClick={() => void saveApiKey("")}>
                   {t("settings:service.clearKey")}
                 </Button>
               </>
@@ -636,6 +740,14 @@ export function AssistantSettings({
             {t("settings:assistant.apiKeyUnconfirmed", { endpoint: unconfirmedEndpoint })}
           </Notice>
         ) : null}
+        {effectiveStatus?.retirementNeedsReview ? (
+          <p role="status">
+            {t("shell:assistant.oldKey.review")}{" "}
+            <Button variant="ghost" disabled={busyKey} onClick={() => void removeOldKey()}>
+              {t("shell:assistant.oldKey.remove")}
+            </Button>
+          </p>
+        ) : null}
         {apiKeyEndpoint !== null || apiKeyUnreadable ? (
           <p role="status">
             {apiKeyUnreadable
@@ -643,7 +755,7 @@ export function AssistantSettings({
               : apiKeyConfigured
                 ? t("settings:service.configured")
                 : t("settings:assistant.apiKeyElsewhere", { endpoint: apiKeyEndpoint })}{" "}
-            <Button variant="ghost" data-settings-target="assistant-clear-key" disabled={busyKey} onClick={() => void saveApiKey("")}>
+            <Button variant="ghost" data-settings-target="assistant-clear-key" disabled={busyKey || keyProtected} onClick={() => void saveApiKey("")}>
               {t("settings:service.clearKey")}
             </Button>
           </p>
@@ -655,6 +767,7 @@ export function AssistantSettings({
             id={`${modelHintId}-input`}
             value={config.assistantModel}
             onChange={(value) => onChange({ ...config, assistantModel: value })}
+            onCommit={onModelCommit}
             models={listedModels}
             label={t("settings:assistant.model")}
             listLabel={t("settings:assistant.modelList")}

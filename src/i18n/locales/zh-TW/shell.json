@@ -500,6 +500,18 @@
   },
   "assistant": {
     "title": "Lumen",
+    "oldKey": {
+      "review": "請確認如何處理舊版啟動器儲存的 API 金鑰。",
+      "remove": "刪除舊金鑰",
+      "confirm": "確定要刪除舊版啟動器儲存的 API 金鑰嗎？各設定檔中的金鑰都會保留。此操作無法復原。"
+    },
+    "probe": {
+      "connectionSkipped": "未檢查連線",
+      "settingSkipped": "未檢查思考設定",
+      "signalSkipped": "未檢查是否傳回思考內容",
+      "toolsSkipped": "未測試工具互動",
+      "toolsUnsupported": "此模型不支援工具呼叫"
+    },
     "transcript": "對話內容",
     "ready": "已就緒",
     "notConfigured": "尚未設定模型",

@@ -501,6 +501,18 @@
   },
   "assistant": {
     "title": "Lumen",
+    "oldKey": {
+      "review": "An API key from an older version needs review.",
+      "remove": "Remove old key",
+      "confirm": "Remove the API key saved by the older launcher? Profile keys will stay in place. This can’t be undone."
+    },
+    "probe": {
+      "connectionSkipped": "Connection not checked",
+      "settingSkipped": "Thinking setting not checked",
+      "signalSkipped": "Reasoning not checked",
+      "toolsSkipped": "Tool exchange not tested",
+      "toolsUnsupported": "This model doesn’t support tools"
+    },
     "transcript": "Conversation",
     "ready": "Ready",
     "notConfigured": "Model not configured",

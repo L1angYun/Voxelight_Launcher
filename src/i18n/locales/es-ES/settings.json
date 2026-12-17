@@ -550,7 +550,7 @@
       "noSignal": "No llegó razonamiento",
       "tools": "Respondió tras el resultado de una herramienta",
       "noTools": "No respondió tras el resultado de una herramienta",
-      "autoWorks": "La misma solicitud funciona en automático.",
+      "autoWorks": "El servicio aceptó la primera solicitud en modo automático.",
       "useAuto": "Usar automático"
     }
   },

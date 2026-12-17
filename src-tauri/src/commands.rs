@@ -48,9 +48,17 @@ pub(crate) async fn bootstrap_inner(state: &Arc<LauncherState>) -> Result<Value,
         crate::modpacks::cleanup_stale_pack_staging_at_startup(&scan_state);
         crate::instances::recover_pending_conversions(&scan_state);
         let report = crate::instances::sync_version_instances_reporting(&scan_state);
-        let data = scan_state.snapshot().map(|mut data| {
+        let data = scan_state.snapshot().and_then(|mut data| {
+            if data.config.assistant.is_none() {
+                // The first Settings draft needs the migrated profile and its normalized
+                // mirror together. A failed migration can retry on the next status read.
+                if let Err(error) = crate::assistant::profiles::list(&scan_state) {
+                    eprintln!("[voxelight/assistant] profile migration deferred: {error}");
+                }
+                data = scan_state.snapshot()?;
+            }
             data.config = data.config.with_folder_availability();
-            data
+            Ok(data)
         });
         (report, data)
     })
@@ -6475,6 +6483,41 @@ mod scoped_settings_save_tests {
             .unwrap_err();
         assert!(error.contains("版本配置"), "{error}");
         assert!(!root.join("versions/Broken Copy").exists());
+    }
+
+    #[test]
+    fn bootstrap_migrates_rc4_lumen_before_the_first_settings_edit() {
+        let (_holder, _root, state) = version_fixture();
+        state.update(|data| {
+            data.config.assistant = None;
+            data.config.assistant_provider = "openai".into();
+            data.config.assistant_base_url.clear();
+            data.config.assistant_model = "old-model".into();
+            Ok(())
+        }).unwrap();
+        let legacy: Value = serde_json::from_slice(&fs::read(state.data_dir.join("state.json")).unwrap()).unwrap();
+        assert!(legacy["config"].get("assistant").is_none());
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let first = runtime.block_on(bootstrap_inner(&state)).unwrap();
+        let mut draft: Config = serde_json::from_value(first["config"].clone()).unwrap();
+        let profile = draft.assistant.as_ref().expect("profile in first bootstrap").default_profile().unwrap();
+        assert_eq!(profile.model, "old-model");
+        assert_eq!(draft.assistant_base_url, "https://api.openai.com/v1");
+        assert_eq!(profile.route.base_url(), draft.assistant_base_url);
+        let patch = serde_json::from_value(json!({ "theme": "dark" })).unwrap();
+        let appearance = save_appearance_config_inner(&state, patch).unwrap();
+        assert_eq!(appearance.assistant, draft.assistant);
+        assert_eq!(appearance.assistant_base_url, draft.assistant_base_url);
+
+        draft.assistant_model = "new-model".into();
+        let saved = save_config_inner(&state, draft.clone()).unwrap();
+        let updated = saved.assistant.unwrap();
+        assert_eq!(updated.default_profile_id, profile.id);
+        assert_eq!(updated.default_profile().unwrap().model, "new-model");
+        assert_eq!(updated.default_profile().unwrap().revision, profile.revision + 1);
+        let next = runtime.block_on(bootstrap_inner(&state)).unwrap();
+        assert_eq!(next["config"]["assistant"], serde_json::to_value(updated).unwrap());
     }
 
     #[test]
