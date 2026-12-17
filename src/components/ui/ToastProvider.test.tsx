@@ -104,7 +104,7 @@ it.each([
   expect(document.querySelector('.vx-toast:not([aria-hidden="true"])')).toBeNull();
   expect(launcherDismissed).toHaveBeenCalledTimes(1);
 });
-it("glides the whole row from its previous width when a launcher message shrinks", async () => {
+it("glides both dimensions when a wrapped launcher message shrinks to one line", async () => {
   appearance.effects = "full"; appearance.reducedMotion = false;
   const observers: (() => void)[] = [];
   vi.stubGlobal("ResizeObserver", class {
@@ -119,12 +119,23 @@ it("glides the whole row from its previous width when a launcher message shrinks
     await click("#launcher");
     const box = document.querySelector<HTMLElement>(".vx-toast .vx-size-glide")!;
     const content = box.querySelector<HTMLElement>(".vx-size-glide__content")!;
-    let width = 430;
-    Object.defineProperties(content, { offsetWidth: { get: () => width }, offsetHeight: { value: 40 } });
+    const size: Record<string, string> = {};
+    parse(readFileSync("src/design/overlays.css", "utf8")).walkRules(".vx-toast__size", rule => {
+      rule.walkDecls(decl => { size[decl.prop] = decl.value; });
+    });
+    // jsdom has no flex layout. A stretched row measures the pinned height until release.
+    const stretches = size.display === "flex" && ["normal", "stretch"].includes(size["align-items"] ?? "normal");
+    let width = 430, height = 80;
+    Object.defineProperties(content, {
+      offsetWidth: { get: () => width },
+      offsetHeight: { get: () => stretches && box.style.height ? parseFloat(box.style.height) : height },
+    });
     observers.forEach(report => report());
-    width = 180;
+    width = 180; height = 40;
     await click("#launcher-replace");
     expect(box.style.width).toBe("430px");
+    expect(box.style.height).toBe("80px");
+    expect(content.offsetHeight).toBe(40);
     expect(content.querySelector(".vx-toast__body")?.textContent).toBe("Launch failed");
     expect(content.querySelector("button")).not.toBeNull();
   } finally {
