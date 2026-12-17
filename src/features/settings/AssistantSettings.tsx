@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Activity, Bot, Copy, KeyRound, Play, RefreshCw, Square } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
-  clearLegacyKey, clearProfileKey, confirmLegacyKey, listProfileModels,
+  clearLegacyKey, clearProfileKey, confirmLegacyKey, listProfileModels, onProfileTested,
   saveProfileKey, testProfileConnection, updateProfile,
 } from "../../lib/assistantCommands";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
@@ -178,6 +178,11 @@ export function AssistantSettings({
     void refreshStatus();
   }, [refreshStatus]);
 
+  useEffect(() => onProfileTested(() => {
+    setStatusTick((tick) => tick + 1);
+    if (!lumen.managed) void loadStandaloneStatus();
+  }), [lumen.managed, loadStandaloneStatus]);
+
   const effectiveStatus = lumen.managed ? lumen.status : localStatus;
   // A saved key belongs to one address. The address on screen may not be saved
   // yet, so it is compared here and not through the saved settings' status.
@@ -350,11 +355,8 @@ export function AssistantSettings({
         failure: failureOf(cause),
       } });
     } finally {
-      // A probe can change which efforts are supported without changing the saved revision.
-      if (mountedRef.current) {
-        setStatusTick((tick) => tick + 1);
-        if (key === currentTestKey.current) await refreshStatus();
-        else setConnection((current) => current?.key === key ? null : current);
+      if (mountedRef.current && key !== currentTestKey.current) {
+        setConnection((current) => current?.key === key ? null : current);
       }
     }
   }

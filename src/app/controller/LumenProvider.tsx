@@ -11,6 +11,7 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { onProfileTested } from "../../lib/assistantCommands";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { command, desktop } from "../../lib/launcher";
 import { useLauncher } from "./LauncherProvider";
@@ -115,6 +116,8 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     config.assistantProactive,
     refreshStatus,
   ]);
+
+  useEffect(() => onProfileTested(refreshStatus), [refreshStatus]);
 
   const configured = Boolean(status?.ready);
   const proactive = Boolean(status?.ready && status?.proactive);

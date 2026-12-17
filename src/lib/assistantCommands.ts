@@ -79,8 +79,15 @@ export const clearLegacyKey = () => edit({ kind: "clearLegacy" });
 const draft = (p: ProfileTarget) => ({ ...ref(p), route: p.route, model: p.model });
 export const listProfileModels = (p: ProfileTarget) =>
   command<AssistantModelList>("list_assistant_models", { target: draft(p) });
+// A probe can update effort support after the Settings section that started it has gone.
+const probeListeners = new Set<() => void>();
+export function onProfileTested(listener: () => void) {
+  probeListeners.add(listener);
+  return () => { probeListeners.delete(listener); };
+}
 export const testProfileConnection = (p: ProfileTarget) =>
-  command<AssistantConnectionReport>("test_assistant_connection", { target: draft(p) });
+  command<AssistantConnectionReport>("test_assistant_connection", { target: draft(p) })
+    .finally(() => { for (const listener of probeListeners) listener(); });
 
 export const openAssistantSession = (
   { id, revision }: ProfileRef, options: { wake?: boolean; useAuto?: boolean } = {},

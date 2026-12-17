@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
-  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, openAssistantSession,
+  assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
   resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile,
 } from "../../lib/assistantCommands";
 import { composing } from "../../lib/composition";
@@ -782,6 +782,7 @@ export function AssistantDialog({
   }
 
   const [readiness, setReadiness] = useState(new Map<string, ProfileStatus>());
+  useEffect(() => onProfileTested(() => setReadinessTick((tick) => tick + 1)), []);
   const readinessGeneration = useRef(0);
   const adoptReadiness = useCallback((list: ProfileList) => {
     setReadiness(new Map(list.statuses.map((item) => [item.id, item])));

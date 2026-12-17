@@ -1547,6 +1547,30 @@ describe("credentials and section guards", () => {
       .toBe("Didn’t answer after a tool result");
   });
 
+  it.each(["model edit", "section remount"])("refreshes readiness after a probe outlives a %s", async (change) => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    statusExtra = { ready: true };
+    await render();
+    await click("Lumen & MCP");
+    const probe = deferred<object>();
+    commandMock.mockImplementationOnce(() => probe.promise);
+    await click("Test connection");
+    if (change === "model edit") await fill("Model", "frag");
+    else {
+      await click("Game");
+      await click("Lumen & MCP");
+    }
+    expect(container.querySelector(".vx-settings-ready")).not.toBeNull();
+    commandMock.mockClear();
+    statusExtra = { ready: false, notReadyReason: "unsupportedEffort" };
+    await act(async () => probe.resolve({ ok: false, reachable: true, fieldAccepted: false }));
+    if (change === "model edit") await fill("Model", "deepseek-flash");
+    expect(container.querySelector(".vx-settings-ready")).toBeNull();
+    expect(commandMock).toHaveBeenCalledWith("list_assistant_profiles");
+    expect(container.querySelector(".vx-assistant-checks")).toBeNull();
+  });
+
   it("refreshes the active status and profile list after a thinking refusal and a successful retest", async () => {
     withProfile("high");
     savedKeyEndpoint = "https://api.deepseek.com";
