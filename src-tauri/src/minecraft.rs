@@ -3451,14 +3451,15 @@ const JAVA_EXECUTABLE: &str = "java.exe";
 #[cfg(not(windows))]
 const JAVA_EXECUTABLE: &str = "java";
 
-fn java_probe_command(path: &Path) -> Option<tokio::process::Command> {
-    let name = path.file_name()?.to_str()?;
+fn java_executable_name(name: &std::ffi::OsStr) -> bool {
     #[cfg(windows)]
-    if !name.eq_ignore_ascii_case(JAVA_EXECUTABLE) && !name.eq_ignore_ascii_case("javaw.exe") {
-        return None;
-    }
+    { name.eq_ignore_ascii_case(JAVA_EXECUTABLE) || name.eq_ignore_ascii_case("javaw.exe") }
     #[cfg(not(windows))]
-    if name != JAVA_EXECUTABLE {
+    { name == JAVA_EXECUTABLE }
+}
+
+fn java_probe_command(path: &Path) -> Option<tokio::process::Command> {
+    if !java_executable_name(path.file_name()?) {
         return None;
     }
     let mut command = tokio::process::Command::new(path);
@@ -3850,7 +3851,7 @@ async fn pick_intact_java(
 fn managed_runtime_root(data_dir: &Path, java: &str) -> Option<PathBuf> {
     use std::path::Component::Normal;
     let java = Path::new(java);
-    if !java.file_name()?.eq_ignore_ascii_case(JAVA_EXECUTABLE) {
+    if !java_executable_name(java.file_name()?) {
         return None;
     }
     // Resolve the directories so aliases still match if Java disappears after probing.
@@ -11327,10 +11328,12 @@ mod managed_runtime_path_tests {
             let manifest = json!({"files": {
                 "bin": {"type": "directory"},
                 "bin/java.exe": entry(b"java"),
+                "bin/javaw.exe": entry(b"javaw"),
                 "lib/security/cacerts": entry(b"certificates"),
             }});
             for (path, bytes) in [
                 ("bin/java.exe", b"java".as_slice()),
+                ("bin/javaw.exe", b"javaw".as_slice()),
                 ("lib/security/cacerts", b"certificates"),
                 ("runtime-manifest.json", &serde_json::to_vec(&manifest).unwrap()),
             ] {
@@ -11363,6 +11366,16 @@ mod managed_runtime_path_tests {
             let pinned = Config { java_path: managed.path.clone(), ..auto.clone() };
             let damaged = pick(pinned).await.unwrap_err();
             assert_eq!(crate::errors::expected(damaged.to_string()).code, "java.managedDamaged");
+            #[cfg(windows)]
+            {
+                let windowed = JavaRuntime {
+                    path: root.join("bin/javaw.exe").to_string_lossy().into_owned(),
+                    ..managed.clone()
+                };
+                let pin = Config { java_path: windowed.path.clone(), ..auto.clone() };
+                let error = pick_intact_java(vec![windowed], &pin, &data, &constraint).await.unwrap_err();
+                assert_eq!(crate::errors::expected(error.to_string()).code, "java.managedDamaged");
+            }
             let external = Config { java_path: runtimes[1].path.clone(), ..auto.clone() };
             assert_eq!(pick(external).await.unwrap().major, 21);
             // A path can still exist and no longer be a readable file.
