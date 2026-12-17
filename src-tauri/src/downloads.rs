@@ -2727,12 +2727,20 @@ mod tests {
         data.config.game_directory = game.display().to_string();
         let pack = Instance { version_id: recorded_version.into(), game_folder: data.config.game_directory.clone(), ..Default::default() };
         let revived = previous.is_some();
+        let has_child = previous.as_ref().is_some_and(|record| record.hidden);
         if let Some(record) = previous {
             data.instances.push(Instance {
                 id: "old".into(), kind: "version".into(), version_id: pack.version_id.clone(),
                 game_folder: pack.game_folder.clone(), game_directory: pack.game_folder.clone(),
                 isolated: false, ..record
             });
+            if has_child {
+                data.instances.push(Instance {
+                    id: "child".into(), kind: "managed".into(), version_id: "Fabric".into(),
+                    game_folder: pack.game_folder.clone(), derived_from: Some(pack.version_id.clone()),
+                    ..Default::default()
+                });
+            }
         }
         let control = journal.load();
         let task = control.begin_recorded("modpack", "pack", "Pack", None, RetryRequest::ModrinthModpack {
@@ -2757,6 +2765,10 @@ mod tests {
         crate::instances::sync_version_instances(&state).unwrap();
         let mut saved = state.snapshot().unwrap();
         let scanned = saved.instances.remove(0);
+        if has_child {
+            assert!(!scanned.hidden, "a child of the old loader hid the new pack");
+            assert_eq!(saved.instances[0].derived_from, None);
+        }
         assert_eq!(scanned.version_id, "Pack");
         if revived {
             assert_eq!(scanned.id, "old");

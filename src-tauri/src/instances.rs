@@ -1831,6 +1831,7 @@ fn scan_folders_once(
         }
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut changed = config_changed;
+        let mut replaced_loaders = Vec::new();
         for scan in &scans {
             let Some(root) = scan.root.as_deref() else {
                 continue;
@@ -1915,13 +1916,14 @@ fn scan_folders_once(
                 // register_version_instance could switch it to the pack directory.
                 if !published_packs.is_empty() {
                     let directory = root.join("versions").join(&name);
-                    if published_packs.contains(&directory)
-                        && (record.hidden || !record.isolated || Path::new(&record.game_directory) != directory)
-                    {
-                        record.hidden = false;
-                        set_version_directory(record, &crate::storage::display_profile_path(&directory));
-                        record.isolated = true;
-                        changed = true;
+                    if published_packs.contains(&directory) {
+                        replaced_loaders.push((&scan.configured, &version.id));
+                        if record.hidden || !record.isolated || Path::new(&record.game_directory) != directory {
+                            record.hidden = false;
+                            set_version_directory(record, &crate::storage::display_profile_path(&directory));
+                            record.isolated = true;
+                            changed = true;
+                        }
                     }
                 }
                 let vanilla = record.loader == "vanilla";
@@ -2031,6 +2033,17 @@ fn scan_folders_once(
         // 3. A loader profile that only exists because a named instance was
         //    published from it is kept on disk but hidden. Restoring it clears
         //    the reference, so the user's choice survives the next scan.
+        // A published pack may have reused a deleted loader's folder name.
+        for child in &mut data.instances {
+            let Some(parent) = child.derived_from.as_deref() else { continue };
+            if replaced_loaders.iter().any(|(folder, name)| {
+                crate::models::same_game_folder_path(&child.game_folder, folder)
+                    && same_version_folder(Path::new(folder), parent, name)
+            }) {
+                child.derived_from = None;
+                changed = true;
+            }
+        }
         let parent_keys: std::collections::HashSet<(String, String)> = data
             .instances
             .iter()
