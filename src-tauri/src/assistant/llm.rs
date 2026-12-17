@@ -1378,7 +1378,9 @@ pub(super) async fn run_in_session(
                 session.upstream=pin;
                 turn
             },
-            Err(error) if ran_tool || answered_approvals => {
+            // A resolved argument error is also a completed exchange. Retry
+            // only its answer, even when no tool was executed.
+            Err(error) if ran_tool || answered_approvals || round > 0 => {
                 let mut error = crate::errors::expected(error);
                 error.detail = None;
                 let can_retry = Instant::now() < deadline

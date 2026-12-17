@@ -91,6 +91,28 @@ fn same_provider_id_is_scoped_to_the_window_and_turn() {
 }
 
 #[test]
+fn invalid_arguments_then_provider_failure_retry_only_the_answer() {
+    let mock = MockProvider::openai(vec![
+        openai_calls(&[("bad", "list_instances", json!({"limit":1}))]),
+        json!({"_mock_status":503,"error":{"message":"unavailable"}}),
+        openai_text("No list"),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let id = store.open("main", profiles::default_snapshot(&ctx.state).unwrap()).unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    let first = run(begin(&id)).expect("keep the resolved argument error");
+    assert_eq!(first.traces[0].status, "error");
+    assert_eq!(first.error.unwrap().code, "assistant.providerError");
+    let retry = run(Input::Retry(Retry { session_id: id, handle: first.handle.unwrap() })).unwrap();
+    assert!(retry.traces.is_empty());
+    assert_eq!(retry.reply, "No list");
+    let sent = mock.requests();
+    assert!(sent[2].get("tools").is_none());
+    assert_eq!(sent[2]["messages"], sent[1]["messages"]);
+}
+
+#[test]
 fn answer_recovery_never_reexecutes_actions_and_a_switch_is_empty() {
     let action = openai_calls(&[(
         "write",
