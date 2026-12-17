@@ -364,9 +364,9 @@ beforeEach(() => {
     if (name === "test_assistant_connection") return connectionReport;
     if (name === "detect_local_proxies") return { systemProxy: null, autoConfigUrl: null, candidates: [] };
     if (name === "reset_launcher_state") return { ...defaults, tourCompleted: false };
-    if (name === "start_mcp_server") return { running: true, port: 25590, url: "http://127.0.0.1:25590/mcp", tokenMasked: "••••••••abcdef" };
+    if (name === "start_mcp_server") return { running: true, port: 25590, url: "http://127.0.0.1:25590/mcp", tokenMasked: "********abcdef" };
     if (name === "stop_mcp_server") return { running: false, port: 25590, url: null, tokenMasked: null };
-    if (name === "rotate_mcp_token") return { running: true, port: 25590, url: "http://127.0.0.1:25590/mcp", tokenMasked: "••••••••999999" };
+    if (name === "rotate_mcp_token") return { running: true, port: 25590, url: "http://127.0.0.1:25590/mcp", tokenMasked: "********999999" };
     if (name === "get_mcp_token") return "synthetic-mcp-token-abcdef";
     if (name === "detect_java") return [{ path: "C:\\SyntheticFixture\\java.exe", version: "21.0.1", major: 21 }];
     if (name === "get_memory_overview") return { totalMb: 16384, availableMb: 10240, recommendedMb: 4096 };

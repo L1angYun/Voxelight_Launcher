@@ -142,10 +142,16 @@ fn generate_token() -> String {
 
 fn mask_token(token: &str) -> String {
     if token.len() <= 6 {
-        return "••••••".into();
+        return "******".into();
     }
     let tail = &token[token.len() - 6..];
-    format!("••••••••{tail}")
+    format!("********{tail}")
+}
+
+#[test]
+fn mcp_token_mask_uses_ascii_and_reveals_only_the_last_six_characters() {
+    assert_eq!(mask_token("123456"), "******");
+    assert_eq!(mask_token("1234567890abcdef"), "********abcdef");
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
@@ -261,7 +267,7 @@ impl McpService {
         let masked = credentials
             .lock()
             .map(|value| mask_token(&value.token))
-            .unwrap_or_else(|_| "••••••".into());
+            .unwrap_or_else(|_| "******".into());
         #[cfg(test)]
         thread::sleep(self.start_pause);
         *guard = Some(RunningMcp {
