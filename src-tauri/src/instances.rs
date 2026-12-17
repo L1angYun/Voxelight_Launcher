@@ -1040,15 +1040,14 @@ fn conversion_profile_path(journal: &ConversionJournal, target: &Path) -> Result
     safe_join(target, &format!("{}.json", journal.name))
 }
 
-/// A prepared target is only rolled back when it is provably ours: its profile
-/// hash is recorded and it holds nothing but the profile (and possibly an
-/// identical jar copy). Anything else is left untouched and the journal kept.
+/// Only the profile can be verified, even for legacy journals. Leave any
+/// other contents untouched and retain the journal for explicit recovery.
 fn rollback_prepared_conversion(
     state: &LauncherState,
     journal: &ConversionJournal,
 ) -> Result<(), String> {
     let target = conversion_target(journal)?;
-    if target.exists() {
+    if target.try_exists().map_err(|error| error.to_string())? {
         if !target.is_dir() {
             return Err("实例转换目标已存在且不是文件夹，已保留原内容".into());
         }
@@ -1068,29 +1067,13 @@ fn rollback_prepared_conversion(
         }
         // A crash between creating the folder and writing its profile leaves an
         // empty folder we just made. Anything else must be provably ours.
-        if owned && journal.profile_sha256.is_some() {
+        if owned {
             if entries != 1 {
                 return Err("实例转换目标含有非启动器创建的文件，已保留原文件夹".into());
             }
             fs::remove_file(&profile).map_err(|error| format!("无法回滚实例转换：{error}"))?;
-        } else if owned {
-            let allowed = [
-                format!("{}.json", journal.name),
-                format!("{}.jar", journal.name),
-            ];
-            for entry in fs::read_dir(&target).map_err(|error| error.to_string())? {
-                let entry = entry.map_err(|error| error.to_string())?;
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !allowed.iter().any(|value| value.eq_ignore_ascii_case(&name)) {
-                    return Err("实例转换目标含有非启动器创建的文件，已保留原文件夹".into());
-                }
-            }
         }
-        if owned && journal.profile_sha256.is_none() {
-            fs::remove_dir_all(&target)
-        } else {
-            fs::remove_dir(&target)
-        }.map_err(|error| format!("无法回滚实例转换：{error}"))?;
+        fs::remove_dir(&target).map_err(|error| format!("无法回滚实例转换：{error}"))?;
         // The folder is gone: a record a scan made for it goes too.
         let root = conversion_target_root(journal)?;
         state.update(|data| {
@@ -9371,6 +9354,22 @@ mod backup_recovery_tests {
         assert!(require_no_pending_restore(&state, "pending").is_err());
         assert!(crate::commands::delete_instance_inner(&state, "pending", true, true).is_err());
         assert!(source.join("saves/World/level.dat").exists());
+    }
+
+    #[test]
+    fn legacy_conversion_preserves_an_unverified_jar() {
+        let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
+        let target = root.join("versions/First");
+        crate::commands::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+        let journal = conversion_journal("original", &source, &target, "First", "prepared");
+        write_conversion_journal(&state, &journal).unwrap();
+        fs::write(target.join("First.jar"), b"user copy").unwrap();
+        recover_pending_conversions(&state);
+        assert_eq!(fs::read(target.join("First.jar")).unwrap(), b"user copy");
+        assert!(conversion_journal_path(&state, "original").unwrap().is_file());
+        fs::remove_file(target.join("First.jar")).unwrap();
+        recover_conversion_inner(&state, "original").unwrap();
+        assert!(!target.exists());
     }
 
     #[test]
