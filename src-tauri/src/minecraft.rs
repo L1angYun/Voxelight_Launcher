@@ -4311,7 +4311,7 @@ fn lwjgl_load_race(metadata: &Value) -> bool {
 }
 
 /// The game's own line that its graphics backend is up, so `lwjgl.dll` has loaded.
-fn graphics_backend_line(line: &str) -> bool {
+pub(crate) fn graphics_backend_line(line: &str) -> bool {
     line.contains("Backend library:") || line.contains("LWJGL Version:")
 }
 
@@ -5293,7 +5293,7 @@ async fn launch_prepared(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let (mut child, choice) = state.control.start_game_checked(&task_id, |claim| {
+    let (mut child, choice, previous_log, started) = state.control.start_game_checked(&task_id, |claim| {
         let mut choice = lwjgl::Launch {
             enabled: config.use_patched_lwjgl,
             windows_x64: lwjgl::windows_x64(),
@@ -5312,6 +5312,7 @@ async fn launch_prepared(
             &command,
             &arguments[jvm_argument_count..],
         );
+        let previous_log = crate::processes::latest_stamp(&game_dir);
         let start = || {
             if let Ok(patch) = &choice {
                 if !patch.still_valid(&state) {
@@ -5327,8 +5328,9 @@ async fn launch_prepared(
                 &arguments[jvm_argument_count..],
                 choice.as_ref().ok().map(|patch| patch.path.as_str()),
             );
+            let started = std::time::Instant::now();
             let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
-            Ok((child, choice))
+            Ok((child, choice, previous_log, started))
         };
         match &credentials {
             Some(credentials) => app
@@ -5429,20 +5431,26 @@ async fn launch_prepared(
         });
     }
     drop(readers);
-    let (process, owner) = crate::game_process::GameProcess::new(child);
+    let (mut process, owner) = crate::game_process::GameProcess::new(child);
+    if load_race_risk {
+        process.graphics_watch = Some((started, graphics_started.clone()));
+    }
     crate::processes::register(&app, &state, game, owner);
     let app_for_exit = app.clone();
     let state_for_exit = state.clone();
     let id_for_exit = game_id.clone();
+    let directory_for_exit = game_dir.clone();
     tauri::async_runtime::spawn(async move {
         let exit = process.wait().await;
+        let elapsed = started.elapsed();
         launch_scratch.finished();
         drop(launch_scratch);
         // Read the game's last lines first. A helper process that kept the pipes open must
         // not hold the exit back for long.
         let _ = tokio::time::timeout(Duration::from_secs(2), readers_done.recv()).await;
         let graphics_started = graphics_started.load(std::sync::atomic::Ordering::Acquire);
-        let hint = exit.graphics_load_hint(load_race_risk, graphics_started);
+        let hint = exit.graphics_load_hint(load_race_risk, graphics_started, elapsed)
+            .filter(|_| !crate::processes::logged_graphics_start(&directory_for_exit, previous_log.as_ref()));
         let notice = patch.and_then(|patch| {
             patch.failure_notice(&state_for_exit, exit.success(), exit.requested_stop, graphics_started)
         });

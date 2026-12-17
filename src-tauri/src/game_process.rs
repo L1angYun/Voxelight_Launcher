@@ -20,6 +20,8 @@ const CLOSE_GRACE: Duration = Duration::from_secs(8);
 /// included). A game that keeps running past it and exits later ended on its own.
 const REQUESTED_STOP_WINDOW: Duration = Duration::from_secs(120);
 
+pub(crate) const GRAPHICS_STARTUP_LIMIT: Duration = Duration::from_secs(60);
+
 /// The exit hint for a crash while the graphics library loads; see `GameExit::graphics_load_hint`.
 pub(crate) const GRAPHICS_LOAD_RACE: &str = "graphicsLibraryRace";
 
@@ -46,9 +48,10 @@ impl GameExit {
     /// helper process's log readers, for one) can end there by chance, so a new start usually
     /// works. `at_risk` is the game's LWJGL version; `graphics_started` is the game's own line
     /// that its graphics backend is up, after which the library has long been loaded.
-    pub fn graphics_load_hint(&self, at_risk: bool, graphics_started: bool) -> Option<&'static str> {
+    pub fn graphics_load_hint(&self, at_risk: bool, graphics_started: bool, elapsed: Duration) -> Option<&'static str> {
         const ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
-        (at_risk && !graphics_started && !self.requested_stop && self.code() == Some(ACCESS_VIOLATION))
+        (at_risk && elapsed < GRAPHICS_STARTUP_LIMIT && !graphics_started
+            && !self.requested_stop && self.code() == Some(ACCESS_VIOLATION))
             .then_some(GRAPHICS_LOAD_RACE)
     }
 
@@ -215,6 +218,7 @@ impl ExitWait {
 
 pub(crate) struct GameProcess {
     child: GameChild,
+    pub graphics_watch: Option<(Instant, Arc<AtomicBool>)>,
     wait: ExitWait,
     requests: mpsc::Receiver<(bool, oneshot::Sender<StopReply>)>,
     force_required: Arc<AtomicBool>,
@@ -247,6 +251,7 @@ impl GameProcess {
             Self {
                 child,
                 wait: ExitWait::default(),
+                graphics_watch: None,
                 requests: receiver,
                 force_required: force_required.clone(),
                 completion,
@@ -288,11 +293,31 @@ impl GameProcess {
             requested_stop: close_requested.is_some_and(|at| at.elapsed() <= stop_window),
         };
         loop {
+            let mut watch_window = false;
+            #[cfg(windows)]
+            if let Some((start, graphics)) = &self.graphics_watch {
+                if start.elapsed() < GRAPHICS_STARTUP_LIMIT && !graphics.load(Ordering::Acquire) {
+                    if visit_window(&self.child, false) {
+                        graphics.store(true, Ordering::Release);
+                    } else {
+                        watch_window = true;
+                    }
+                }
+            }
             let request = {
                 let exited = self.wait.wait(&mut self.child);
                 let request = self.requests.recv();
                 pin_mut!(exited, request);
-                match futures_util::future::select(exited, request).await {
+                let next = futures_util::future::select(exited, request);
+                let ready = if watch_window {
+                    let Ok(ready) = tokio::time::timeout(Duration::from_millis(500), next).await else {
+                        continue;
+                    };
+                    ready
+                } else {
+                    next.await
+                };
+                match ready {
                     Either::Left((status, _)) => return exit(status, close_requested),
                     Either::Right((request, _)) => request,
                 }
@@ -334,6 +359,11 @@ impl GameProcess {
 
 #[cfg(windows)]
 fn request_window_close(child: &GameChild) -> bool {
+    visit_window(child, true)
+}
+
+#[cfg(windows)]
+fn visit_window(child: &GameChild, close: bool) -> bool {
     use windows::core::BOOL;
     use windows::Win32::{
         Foundation::{
@@ -359,10 +389,11 @@ fn request_window_close(child: &GameChild) -> bool {
     struct Visit {
         source: HANDLE,
         pid: u32,
-        posted: bool,
+        close: bool,
+        found: bool,
     }
 
-    // EnumWindows is synchronous: Visit belongs to request_window_close for
+    // EnumWindows is synchronous: Visit belongs to visit_window for
     // the full callback lifetime. The associated GameChild owns the source handle.
     unsafe extern "system" fn request(hwnd: HWND, context: LPARAM) -> BOOL {
         let visit = unsafe { &mut *(context.0 as *mut Visit) };
@@ -387,9 +418,9 @@ fn request_window_close(child: &GameChild) -> bool {
             && unsafe { WaitForSingleObject(visit.source, 0) } == WAIT_TIMEOUT
             && unsafe { GetWindowThreadProcessId(hwnd, Some(&mut checked)) } == thread
             && checked == visit.pid
-            && unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() }
+            && (!visit.close || unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() })
         {
-            visit.posted = true;
+            visit.found = true;
         }
         BOOL(1)
     }
@@ -397,10 +428,11 @@ fn request_window_close(child: &GameChild) -> bool {
     let mut visit = Visit {
         source,
         pid,
-        posted: false,
+        close,
+        found: false,
     };
     let _ = unsafe { EnumWindows(Some(request), LPARAM((&mut visit as *mut Visit) as isize)) };
-    visit.posted
+    visit.found
 }
 
 #[cfg(not(windows))]
@@ -550,18 +582,30 @@ mod stop_request_tests {
 
     #[cfg(windows)]
     #[test]
+    fn h1_a_silent_gameplay_crash_must_not_restart_java() {
+        use std::os::windows::process::ExitStatusExt;
+        let crash = GameExit {
+            status: Some(ExitStatus::from_raw(0xC000_0005)),
+            requested_stop: false,
+        };
+        let elapsed = Duration::from_secs(300);
+        assert_eq!(crash.graphics_load_hint(true, false, elapsed), None, "silent after {elapsed:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn an_access_violation_before_the_graphics_backend_names_the_library_load_race() {
         use std::os::windows::process::ExitStatusExt;
         let exit = |code: u32, requested_stop| GameExit { status: Some(ExitStatus::from_raw(code)), requested_stop };
         let crash = exit(0xC000_0005, false);
-        assert_eq!(crash.graphics_load_hint(true, false), Some(GRAPHICS_LOAD_RACE));
-        let payload = crash.event_payload("g-5", 10, crash.graphics_load_hint(true, false));
+        assert_eq!(crash.graphics_load_hint(true, false, Duration::from_secs(3)), Some(GRAPHICS_LOAD_RACE));
+        let payload = crash.event_payload("g-5", 10, crash.graphics_load_hint(true, false, Duration::from_secs(3)));
         assert_eq!(payload["hint"], "graphicsLibraryRace");
         // The backend line came, so the library had loaded; or this LWJGL checks first.
-        assert_eq!(crash.graphics_load_hint(true, true), None);
-        assert_eq!(crash.graphics_load_hint(false, false), None);
-        assert_eq!(exit(0xC000_0005, true).graphics_load_hint(true, false), None);
-        assert_eq!(exit(1, false).graphics_load_hint(true, false), None);
+        assert_eq!(crash.graphics_load_hint(true, true, Duration::from_secs(3)), None);
+        assert_eq!(crash.graphics_load_hint(false, false, Duration::from_secs(3)), None);
+        assert_eq!(exit(0xC000_0005, true).graphics_load_hint(true, false, Duration::from_secs(3)), None);
+        assert_eq!(exit(1, false).graphics_load_hint(true, false, Duration::from_secs(3)), None);
         assert!(exit(1, false).event_payload("g-6", 11, None).get("hint").is_none());
     }
 
@@ -679,19 +723,22 @@ mod tests {
                 .kill_on_drop(true)
                 .spawn()
                 .unwrap();
-            let (actor, owner) = GameProcess::new(child);
+            let (mut actor, owner) = GameProcess::new(child);
+            let graphics = Arc::new(AtomicBool::new(false));
+            actor.graphics_watch = Some((Instant::now(), graphics.clone()));
             let wait = tokio::spawn(actor.wait_with(
                 request_window_close,
                 Duration::from_secs(2),
                 REQUESTED_STOP_WINDOW,
             ));
             tokio::time::timeout(Duration::from_secs(2), async {
-                while !directory.join("ready").exists() {
+                while !directory.join("ready").exists() || !graphics.load(Ordering::Acquire) {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             })
             .await
             .unwrap();
+            assert!(!directory.join("close").exists(), "observing the window must not close it");
             assert_eq!(owner.request(false).await.unwrap(), StopStatus::Stopped);
             let exit = wait.await.unwrap();
             assert!(exit.success());

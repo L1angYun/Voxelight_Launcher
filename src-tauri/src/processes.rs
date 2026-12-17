@@ -1256,6 +1256,59 @@ pub fn diagnose_instance(
     reviewed_diagnosis(&state, &version_id, instance_id.as_deref()).map_err(expected)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub(crate) struct FileStamp {
+    modified: chrono::DateTime<chrono::Utc>,
+    created: Option<chrono::DateTime<chrono::Utc>>,
+    size: u64,
+    tail: Option<String>,
+}
+
+impl FileStamp {
+    fn unchanged(&self, other: &Self) -> bool {
+        // A sharing lock can prevent sampling one tail. Losing or regaining
+        // read access alone does not establish that the file was rewritten.
+        self.modified == other.modified && self.created == other.created && self.size == other.size
+            && self.tail.as_ref().zip(other.tail.as_ref()).is_none_or(|(a, b)| a == b)
+    }
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_file() || crate::resources::linked(&metadata) {
+        return None;
+    }
+    // A replacement on a coarse filesystem can even have the same size and timestamps.
+    let size = metadata.len();
+    let tail = std::fs::File::open(path).ok().and_then(|mut file| {
+        file.seek(io::SeekFrom::Start(size.saturating_sub(4096))).ok()?;
+        let mut bytes = Vec::new();
+        file.take(4096).read_to_end(&mut bytes).ok()?;
+        Some(crate::instances::sha256_bytes(&bytes))
+    });
+    Some(FileStamp {
+        modified: metadata.modified().ok()?.into(),
+        created: metadata.created().ok().map(Into::into),
+        size,
+        tail,
+    })
+}
+
+pub(crate) fn latest_stamp(root: &Path) -> Option<FileStamp> {
+    file_stamp(&safe_join(root, "logs/latest.log").ok()?)
+}
+
+pub(crate) fn logged_graphics_start(root: &Path, previous: Option<&FileStamp>) -> bool {
+    let Ok(path) = safe_join(root, "logs/latest.log") else { return false };
+    let Some(now) = file_stamp(&path) else { return false };
+    if previous.is_some_and(|old| old.unchanged(&now)) {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    read_tail_lines(&mut file, now.size, DIAGNOSTIC_TAIL_BYTES)
+        .is_ok_and(|text| text.lines().any(crate::minecraft::graphics_backend_line))
+}
+
 fn launch_time(instance: &Instance) -> Option<SystemTime> {
     chrono::DateTime::parse_from_rfc3339(instance.last_played.as_deref()?).ok().map(SystemTime::from)
 }
@@ -1950,6 +2003,16 @@ mod tests {
             Ok(())
         }).unwrap();
         fixture
+    }
+
+    #[test]
+    fn graphics_evidence_must_come_from_the_new_launch() {
+        let fixture = GameLogFixture::new(Some(b"[main/INFO]: LWJGL Version: 3.1.6"));
+        let before = latest_stamp(&fixture.game);
+        assert!(!logged_graphics_start(&fixture.game, before.as_ref()));
+        std::fs::write(fixture.game.join("logs/latest.log"), "[main/INFO]: Backend library: LWJGL").unwrap();
+        assert!(logged_graphics_start(&fixture.game, before.as_ref()));
+        fixture.cleanup();
     }
 
     #[test]
