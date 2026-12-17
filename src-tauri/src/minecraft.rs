@@ -3516,6 +3516,10 @@ fn find_java(directory: &Path, depth: usize, output: &mut Vec<PathBuf>) {
 }
 
 fn java_candidates(config: &Config, data_dir: &Path) -> Vec<PathBuf> {
+    java_candidates_with_path(config, data_dir, std::env::var_os("PATH"))
+}
+
+fn java_candidates_with_path(config: &Config, data_dir: &Path, paths: Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if !config.java_path.trim().is_empty() {
         candidates.push(PathBuf::from(&config.java_path));
@@ -3523,11 +3527,16 @@ fn java_candidates(config: &Config, data_dir: &Path) -> Vec<PathBuf> {
     if let Some(home) = std::env::var_os("JAVA_HOME") {
         candidates.push(PathBuf::from(home).join("bin").join(JAVA_EXECUTABLE));
     }
-    if let Some(paths) = std::env::var_os("PATH") {
+    if let Some(paths) = paths {
         for directory in std::env::split_paths(&paths) {
             candidates.push(directory.join(JAVA_EXECUTABLE));
         }
     }
+    let mut unique = HashSet::new();
+    let mut keep = |p: &PathBuf| p.is_file() && crate::instances::checked_absolute(p).is_ok()
+        && unique.insert(p.canonicalize().unwrap_or_else(|_| p.clone()));
+    candidates.retain(&mut keep);
+    let mut discovered = Vec::new();
     for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
         if let Some(base) = std::env::var_os(key) {
             for directory in [
@@ -3538,17 +3547,14 @@ fn java_candidates(config: &Config, data_dir: &Path) -> Vec<PathBuf> {
                 "BellSoft",
                 "Programs/Eclipse Adoptium",
             ] {
-                find_java(&PathBuf::from(&base).join(directory), 4, &mut candidates);
+                find_java(&PathBuf::from(&base).join(directory), 4, &mut discovered);
             }
         }
     }
     // Choosing a game-data directory never authorizes arbitrary executables in it.
-    find_java(&data_dir.join("runtimes"), 5, &mut candidates);
-    // Keep the first spelling (in particular a user pin), but probe each
-    // physical path only once, including non-ASCII case aliases on Windows.
-    let mut unique = HashSet::new();
-    candidates.retain(|p| p.is_file() && crate::instances::checked_absolute(p).is_ok()
-        && unique.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
+    let mut managed = Vec::new();
+    find_java(&data_dir.join("runtimes"), 5, &mut managed);
+    candidates.extend(discovered.into_iter().chain(managed).filter(keep));
     candidates
 }
 
@@ -11283,6 +11289,20 @@ mod managed_runtime_path_tests {
             fs::remove_file(&java).unwrap();
             assert!(managed_runtime_root(&data, alias.to_str().unwrap()).is_some());
         });
+    }
+
+    #[test]
+    fn h1_long_path_does_not_hide_managed_java() {
+        let data = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
+                .join(format!("long-path-{}", uuid::Uuid::new_v4())),
+        ).unwrap();
+        let java = data.path().join("runtimes/java-runtime-gamma/17/bin").join(JAVA_EXECUTABLE);
+        fs::create_dir_all(java.parent().unwrap()).unwrap();
+        fs::write(&java, b"java").unwrap();
+        let paths = std::env::join_paths((0..81).map(|i| data.path().join(format!("missing-{i}")))).unwrap();
+        let found = java_candidates_with_path(&Config::default(), data.path(), Some(paths));
+        assert!(found.contains(&java));
     }
 
     #[test]
