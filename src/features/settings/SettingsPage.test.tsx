@@ -1459,6 +1459,8 @@ describe("credentials and section guards", () => {
     await act(async () => container.querySelectorAll<HTMLElement>('.vx-lumen-profiles [role="radio"]')[0].click());
     expect(inputValue("Model")).toBe("deepseek-flash");
     expect(button("Test connection").disabled).toBe(false);
+    expect(container.querySelector(".vx-assistant-checks")).toBeNull();
+    expect(container.querySelector(".vx-assistant-test__result")?.textContent).not.toContain("Connected");
   });
 
   it("uses the saved coding plan after choosing Custom on another profile", async () => {
