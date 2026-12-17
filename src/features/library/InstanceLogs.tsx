@@ -40,7 +40,7 @@ const GameLogRows = memo(function GameLogRows({ lines }: { lines: readonly GameL
 
 export function InstanceLogs({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
   const { t } = useTranslation();
-  const { running = [], run } = useLauncher();
+  const { running = [], lastGameId, run } = useLauncher();
   const [gameLog, setGameLog] = useState<GameLog | null>(null);
   const [logLoading, setLogLoading] = useState(true);
   const [logError, setLogError] = useState("");
@@ -61,6 +61,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const gameId = running.find((game) => instanceId
     ? game.instanceId === instanceId
     : game.instanceId == null && game.versionId === versionId)?.gameId;
+  const sessionId = lastGameId?.(versionId, instanceId);
 
   const loadGameLog = useCallback(async () => {
     const request = ++logRequest.current;
@@ -91,7 +92,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     if (!gameId) return;
     const timer = window.setInterval(() => void loadGameLog(), GAME_LOG_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [loadGameLog, gameId]);
+  }, [loadGameLog, gameId, sessionId]);
 
   useEffect(() => () => { logRequest.current += 1; }, []);
 

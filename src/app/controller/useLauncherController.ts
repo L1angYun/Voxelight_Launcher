@@ -100,6 +100,10 @@ function reconcileSelection(previous: Selection, result: Bootstrap): Selection {
   };
 }
 
+function gameLogKey(versionId: string, instanceId?: string | null) {
+  return instanceId == null ? `version:${versionId}` : `instance:${instanceId}`;
+}
+
 export function useLauncherController(): LauncherContextValue {
   const [bootstrapped, setBootstrapped] = useState(false);
   const [bootstrapFailed, setBootstrapFailed] = useState(false);
@@ -120,6 +124,7 @@ export function useLauncherController(): LauncherContextValue {
   // (from a callback created before it) still resolves the new instance.
   const instancesRef = useRef<Instance[]>([]);
   const [running, setRunningGames] = useState<RunningGame[]>([]);
+  const [lastGameIds, setLastGameIds] = useState(() => new Map<string, string>());
   const [preparing, setPreparing] = useState<{ instanceId?: string; graphicsRetry: boolean } | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [resourceProgress, setResourceProgress] = useState<Progress | null>(null);
@@ -181,6 +186,12 @@ export function useLauncherController(): LauncherContextValue {
       });
     }
     setRunningGames(games);
+    // React can batch a game's start and exit into one render with no running game.
+    if (games.length) setLastGameIds(previous => {
+      const next = new Map(previous);
+      for (const game of games) next.set(gameLogKey(game.versionId, game.instanceId), game.gameId);
+      return next;
+    });
   }, [resolveGameName]);
 
   const showNotice = useCallback(
@@ -704,6 +715,7 @@ export function useLauncherController(): LauncherContextValue {
     selectedVersionId,
     selectedRunningGame,
     running,
+    lastGameId: (versionId, instanceId) => lastGameIds.get(gameLogKey(versionId, instanceId)),
     preparing: preparing !== null,
     preparingInstanceId: preparing?.instanceId,
     startingAgain: preparing?.graphicsRetry ?? false,

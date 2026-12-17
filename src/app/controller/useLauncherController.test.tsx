@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InstanceLogs } from "../../features/library/InstanceLogs";
+import { createLauncherI18n } from "../../i18n";
+import { GlassProvider } from "../../visual/glass/GlassSystem";
+import { AppearanceProvider } from "../AppearanceProvider";
 import {
   command,
   defaults,
@@ -633,6 +638,49 @@ describe("launcher controller", () => {
     });
     expect(current.notice?.code).toBe("game.crashed");
     expect(current.logs.map(entry => entry.message)).toEqual(["[main/ERROR]: Stock failure"]);
+  });
+
+  it("replaces the visible and copied patched log when a stock game starts and exits in one batch", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let message = "patched DLL hash";
+    commandMock.mockImplementation(async (name, args) => name === "read_game_log"
+      ? { path: null, lines: [{ time: null, thread: null, level: "info", message }], truncated: false }
+      : normal(name, args));
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(
+      <I18nextProvider i18n={i18n}>
+        <LauncherProvider>
+          <AppearanceProvider config={bootstrap.config}>
+            <GlassProvider effects="lite" reducedMotion>
+              <InstanceLogs versionId="1.21.1" instanceId="fixture-world" />
+            </GlassProvider>
+          </AppearanceProvider>
+        </LauncherProvider>
+      </I18nextProvider>,
+    ));
+    expect(container.textContent).toContain("patched DLL hash");
+    const game: RunningGame = { gameId: "stock", pid: 99, versionId: "1.21.1", instanceId: "fixture-world" };
+    const briefSession = async (session: RunningGame) => act(async () => {
+      listeners.get("launcher://games")!([session]);
+      listeners.get("launcher://games")!([]);
+      listeners.get("launcher://game-exit")!({ gameId: session.gameId, pid: session.pid, code: 1, requestedStop: false });
+    });
+    message = "unrelated exit";
+    await briefSession({ ...game, gameId: "other", instanceId: "other-world" });
+    expect(container.textContent).toContain("patched DLL hash");
+    message = "stock exit";
+    await briefSession(game);
+    expect(container.textContent).not.toContain("patched DLL hash");
+    expect(container.textContent).toContain("stock exit");
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "Copy log")!.click());
+      expect(writeText).toHaveBeenCalledWith("info stock exit");
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 
   it("applies running events and exposes normalized busy errors", async () => {
