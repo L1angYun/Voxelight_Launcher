@@ -311,6 +311,21 @@ describe("FirstRunTour", () => {
     expect(tourButton("Selected").disabled).toBe(true);
   });
 
+  it("reports a direct connection when proxies are off even if Windows has a proxy", async () => {
+    const stub = installLauncher();
+    stub.config.proxyMode = "none";
+    state.desktop = true;
+    vi.mocked(command).mockImplementation(async name => {
+      if (name === "detect_local_proxies") return { systemProxy: { url: "http://proxy.example:7890" }, candidates: [] };
+      return name === "detect_java" ? [] : null;
+    });
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    expect(tour()?.textContent).not.toContain("proxy.example");
+    expect(tour()?.textContent).toContain("Proxy off. Connecting directly.");
+  });
+
   it("opens Settings > Lumen from Set up now after the first run ends", async () => {
     const stub = installLauncher();
     const onSetUpLumen = vi.fn();

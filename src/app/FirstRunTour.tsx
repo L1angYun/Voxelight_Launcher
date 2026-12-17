@@ -524,13 +524,15 @@ export function FirstRunTour({
     && draft.proxyScheme.trim().toLowerCase() === candidate.scheme
     && customProxy.toLowerCase() === candidate.host.trim().toLowerCase()
     && draft.proxyPort === candidate.port);
-  const proxyStatus = !proxyReport
-    ? t("shell:tour.oobe.environment.proxyChecking")
-    : customProxy
-      ? t("shell:tour.oobe.environment.proxyCustom", { url: `${draft.proxyScheme}://${customProxy}:${draft.proxyPort}` })
-      : proxyReport.systemProxy
-        ? t("shell:tour.oobe.environment.proxySystem", { url: proxyReport.systemProxy.url })
-        : candidate ? "" : t("shell:tour.oobe.environment.proxyDirect");
+  const proxyStatus = draft.proxyMode === "none"
+    ? t("shell:tour.oobe.environment.proxyOff")
+    : !proxyReport
+      ? t("shell:tour.oobe.environment.proxyChecking")
+      : customProxy
+        ? t("shell:tour.oobe.environment.proxyCustom", { url: `${draft.proxyScheme}://${customProxy}:${draft.proxyPort}` })
+        : proxyReport.systemProxy
+          ? t("shell:tour.oobe.environment.proxySystem", { url: proxyReport.systemProxy.url })
+          : candidate ? "" : t("shell:tour.oobe.environment.proxyDirect");
   const noVersions = (data?.instances.length ?? 0) === 0;
   const lumenKeys = assistantShortcut(t);
 

@@ -151,6 +151,7 @@
         "proxySystem": "已自动跟随系统代理（{{url}}）。",
         "proxyLocalFound": "检测到本机代理 {{url}}（{{label}}）。",
         "proxyCustom": "将使用自定义代理 {{url}}。",
+        "proxyOff": "代理已关闭，使用直连。",
         "proxyDirect": "跟随系统代理（当前无系统代理，直连）。",
         "proxyUse": "采用此代理",
         "proxyApplied": "已选择",

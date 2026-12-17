@@ -151,6 +151,7 @@
         "proxySystem": "Windows システムプロキシに従います（{{url}}）。",
         "proxyLocalFound": "ローカルプロキシ {{url}}（{{label}}）を検出しました。",
         "proxyCustom": "カスタムプロキシ {{url}} を使用します。",
+        "proxyOff": "プロキシはオフです。直接接続します。",
         "proxyDirect": "システム設定に従います。プロキシが無効のため直接接続します。",
         "proxyUse": "このプロキシを使用",
         "proxyApplied": "選択済み",

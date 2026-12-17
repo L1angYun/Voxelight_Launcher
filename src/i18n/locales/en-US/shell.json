@@ -152,6 +152,7 @@
         "proxySystem": "Following Windows system proxy ({{url}}).",
         "proxyLocalFound": "Detected local proxy {{url}} ({{label}}).",
         "proxyCustom": "Will use custom proxy {{url}}.",
+        "proxyOff": "Proxy off. Connecting directly.",
         "proxyDirect": "Following system proxy (no proxy active; direct connection).",
         "proxyUse": "Use proxy",
         "proxyApplied": "Selected",
