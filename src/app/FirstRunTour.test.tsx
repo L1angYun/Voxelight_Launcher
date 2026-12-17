@@ -316,6 +316,25 @@ describe("FirstRunTour", () => {
     expect(tourButton("Selected").disabled).toBe(true);
   });
 
+  it.each([
+    ["environment", "corp.example", "HTTPS_PROXY", "Environment variable HTTPS_PROXY specifies the proxy http://corp.example:8080."],
+    ["localPort", "127.0.0.1", "Local", "Detected local proxy http://127.0.0.1:8080 (Local)."],
+  ])("identifies a proxy from %s alongside a custom proxy", async (source, host, label, message) => {
+    const stub = installLauncher();
+    Object.assign(stub.config, { proxyMode: "custom", proxyScheme: "http", proxyHost: "other.example", proxyPort: 8080 });
+    state.desktop = true;
+    const candidate = { source, host, label, scheme: "http", port: 8080, url: `http://${host}:8080` };
+    vi.mocked(command).mockImplementation(async name => {
+      if (name === "detect_local_proxies") return { systemProxy: null, candidates: [candidate] };
+      return name === "detect_java" ? [] : null;
+    });
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    expect(tour()?.textContent).toContain("http://other.example:8080");
+    expect(tour()?.textContent).toContain(message);
+  });
+
   it("reports a direct connection when proxies are off even if Windows has a proxy", async () => {
     const stub = installLauncher();
     stub.config.proxyMode = "none";

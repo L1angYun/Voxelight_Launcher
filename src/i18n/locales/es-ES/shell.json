@@ -151,6 +151,7 @@
         "memoryAuto": "Si Voxelight detecta la memoria del sistema, aquí verás la cantidad recomendada.",
         "proxyTitle": "Proxy de red",
         "proxySystem": "Proxy del sistema de Windows ({{url}})",
+        "proxyEnvironmentFound": "La variable de entorno {{label}} indica el proxy {{url}}.",
         "proxyLocalFound": "Se detectó el proxy local {{url}} ({{label}}).",
         "proxyCustom": "Se usará el proxy personalizado {{url}}.",
         "proxyOff": "Proxy desactivado. Conexión directa.",

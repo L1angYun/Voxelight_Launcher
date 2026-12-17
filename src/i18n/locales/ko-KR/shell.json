@@ -149,6 +149,7 @@
         "memoryAuto": "시스템 메모리 용량을 확인할 수 있으면 여기에 권장 할당량이 표시됩니다.",
         "proxyTitle": "네트워크 프록시",
         "proxySystem": "Windows 시스템 프록시를 따르는 중({{url}}).",
+        "proxyEnvironmentFound": "환경 변수 {{label}}에 프록시 {{url}}이(가) 지정되어 있습니다.",
         "proxyLocalFound": "로컬 프록시 {{url}} 감지됨({{label}}).",
         "proxyCustom": "사용자 지정 프록시 {{url}} 사용 예정.",
         "proxyOff": "프록시가 꺼져 있어 직접 연결합니다.",

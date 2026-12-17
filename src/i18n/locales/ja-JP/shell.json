@@ -149,6 +149,7 @@
         "memoryAuto": "システムのメモリ容量を取得できると、ここに推奨の割り当て量が表示されます。",
         "proxyTitle": "ネットワークプロキシ",
         "proxySystem": "Windows システムプロキシに従います（{{url}}）。",
+        "proxyEnvironmentFound": "環境変数 {{label}} でプロキシ {{url}} が指定されています。",
         "proxyLocalFound": "ローカルプロキシ {{url}}（{{label}}）を検出しました。",
         "proxyCustom": "カスタムプロキシ {{url}} を使用します。",
         "proxyOff": "プロキシはオフです。直接接続します。",

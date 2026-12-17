@@ -817,7 +817,12 @@ export function FirstRunTour({
                     <span className="vx-oobe__muted">
                       {proxyStatus}
                       {candidate && !selectedProxy && (
-                        <>{proxyStatus && " "}{t("shell:tour.oobe.environment.proxyLocalFound", { url: candidate.url, label: candidate.label })}</>
+                        <>
+                          {proxyStatus && " "}
+                          {candidate.source === "environment"
+                            ? t("shell:tour.oobe.environment.proxyEnvironmentFound", { url: candidate.url, label: candidate.label })
+                            : t("shell:tour.oobe.environment.proxyLocalFound", { url: candidate.url, label: candidate.label })}
+                        </>
                       )}
                     </span>
                   </span>
