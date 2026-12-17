@@ -117,15 +117,24 @@ async fn cache_verified_profile(state: &LauncherState, id: &str, bytes: &[u8]) -
     Ok(())
 }
 
-fn read_manifest_cache_sync(data_dir: &Path, file: &str) -> Option<Value> {
+fn read_manifest_cache_sync(data_dir: &Path, name: &str) -> Option<Value> {
     use std::io::Read;
-    let file = fs::File::open(data_dir.join(file)).ok()?;
+    let file = fs::File::open(data_dir.join(name)).ok()?;
     if file.metadata().ok()?.len() > MAX_MANIFEST_BYTES as u64 {
         return None;
     }
     let mut bytes = Vec::new();
     file.take(MAX_MANIFEST_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
-    parse_manifest(&bytes).ok()
+    if name != manifest_cache_file(false) {
+        return parse_manifest(&bytes).ok();
+    }
+    // Older Mojang caches can pin valid hashes even when an advertised
+    // version is missing. Preserve the original schema checks for these pins.
+    let value = parse_manifest_json(&bytes).ok()?;
+    value["latest"]["release"].as_str()?;
+    value["latest"]["snapshot"].as_str()?;
+    validate_manifest_entries(&value).ok()?;
+    Some(value)
 }
 
 fn read_cached_manifests_sync(data_dir: &Path, source: &str) -> Vec<Value> {
@@ -721,11 +730,15 @@ pub(crate) async fn valid_manifest_response(response: reqwest::Response) -> bool
     read_metadata_bytes(response, MAX_MANIFEST_BYTES).await.and_then(|bytes| parse_manifest(&bytes)).is_ok()
 }
 
-fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
+fn parse_manifest_json(bytes: &[u8]) -> Result<Value, String> {
     if bytes.len() > MAX_MANIFEST_BYTES {
         return Err(METADATA_TOO_LARGE.into());
     }
-    let value = parse_json(bytes)?;
+    parse_json(bytes)
+}
+
+fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
+    let value = parse_manifest_json(bytes)?;
     validate_manifest(&value)?;
     Ok(value)
 }
@@ -831,6 +844,13 @@ async fn read_cached_manifests(state: &LauncherState, source: &str) -> Result<Ve
     read_cached_manifests_with_origin(state, source).await.map(|(manifests, _)| manifests)
 }
 
+async fn cached_catalog(state: &LauncherState, source: &str) -> Result<Option<Value>, String> {
+    // A publisher cache usable for pins or a mirror filtered by those pins
+    // can lack a selectable latest version.
+    Ok(read_cached_manifests(state, source).await?.into_iter()
+        .find(|manifest| validate_advertised_versions(manifest).is_ok()))
+}
+
 async fn read_cached_manifests_with_origin(state: &LauncherState, source: &str) -> Result<(Vec<Value>, Option<usize>), String> {
     let mut files = download_url_candidates(MANIFEST_URL, source)?
         .into_iter()
@@ -879,8 +899,7 @@ async fn manifest_with_resolver(
         let result = match fetch_manifest_candidate(state, &candidate, resolver, None).await {
             Ok(result) => result,
             // Without a usable client no origin can answer, but the cache still can.
-            Err(error) => return read_cached_manifests(state, source).await?.into_iter()
-                .find(|manifest| validate_manifest(manifest).is_ok()).ok_or(error),
+            Err(error) => return cached_catalog(state, source).await?.ok_or(error),
         };
         let error = match result {
             Ok(bytes) => match parse_manifest(&bytes) {
@@ -897,9 +916,7 @@ async fn manifest_with_resolver(
         };
         errors.push(format!("{}：{error}", candidate.url));
     }
-    // Publisher digest filtering can remove an advertised entry from a mirror cache.
-    read_cached_manifests(state, source).await?.into_iter()
-        .find(|manifest| validate_manifest(manifest).is_ok())
+    cached_catalog(state, source).await?
         .ok_or_else(|| format!("元数据候选均失败：{}", errors.join("；")))
 }
 
@@ -1397,7 +1414,7 @@ async fn is_official_id_in_allowed_manifests(
     {
         return Ok(true);
     }
-    if !cached.is_empty() {
+    if cached.iter().any(|manifest| validate_advertised_versions(manifest).is_ok()) {
         return Ok(false);
     }
     if prefetched.is_none() {
@@ -1663,7 +1680,7 @@ pub(crate) async fn resolve_preview_metadata(
             // The passive preview can reuse a valid cached latest pointer.
             // Refresh fetches on cold start, while ordinary version listing
             // retains its existing online refresh policy.
-            let manifest = match read_cached_manifests(state, source).await?.into_iter().next() {
+            let manifest = match cached_catalog(state, source).await? {
                 Some(manifest) => manifest,
                 None => manifest_with_resolver(state, source, &identity_url).await?,
             };
@@ -2754,9 +2771,11 @@ async fn official_metadata_at_paths_with_prefetched(
             .is_some_and(is_valid_profile_json);
     // Offline checksums must come from a manifest origin allowed by the current source.
     let (mut cached_manifests, publisher) = read_cached_manifests_with_origin(state, source).await?;
+    let disk_digest = publisher.and_then(|index| manifest_digest(&cached_manifests[index], id));
     let mut publisher_digest = prefetched.into_iter().flatten()
-        .find_map(|(mirror, _, manifest)| if *mirror { None } else { manifest_digest(manifest, id) })
-        .or_else(|| publisher.and_then(|index| manifest_digest(&cached_manifests[index], id)))
+        .filter(|(mirror, _, manifest)| !*mirror && (disk_digest.is_none() || validate_manifest(manifest).is_ok()))
+        .find_map(|(_, _, manifest)| manifest_digest(manifest, id))
+        .or(disk_digest)
         .map(str::to_owned);
     if let Some(hash) = publisher_digest.as_deref() {
         cached_manifests.retain(|manifest| manifest_digest(manifest, id).is_some_and(|sha| hash.eq_ignore_ascii_case(sha)));
@@ -9809,6 +9828,49 @@ mod tests {
             assert_eq!(fs::read(dir.join(manifest_cache_file(false))).unwrap(), fresh);
             drop(state);
             fs::remove_dir_all(dir).unwrap();
+        });
+    }
+
+    #[test]
+    fn incomplete_publisher_cache_keeps_its_digest_but_cannot_supply_the_catalog() {
+        block_on(async {
+            let directory = source_test_directory("incomplete-publisher");
+            let state = source_test_state(&directory);
+            let bytes = br#"{"id":"fixture","mainClass":"net.minecraft.client.main.Main","libraries":[]}"#;
+            let mirror = manifest_fixture(vec![json!({
+                "id":"fixture","type":"release","url":"https://piston-meta.mojang.com/v1/packages/fixture.json",
+                "sha1":format!("{:x}", Sha1::digest(bytes))
+            })]);
+            let mut publisher = parse_json(&mirror).unwrap();
+            publisher["latest"]["snapshot"] = json!("missing");
+            let incomplete_refresh = serde_json::to_vec(&publisher).unwrap();
+            publisher["versions"][0]["sha1"] = json!("a".repeat(40));
+            fs::write(directory.join(manifest_cache_file(false)), publisher.to_string()).unwrap();
+            fs::write(directory.join(manifest_cache_file(true)), &mirror).unwrap();
+            fs::create_dir_all(directory.join("versions/fixture")).unwrap();
+            fs::write(directory.join("versions/fixture/fixture.json"), bytes).unwrap();
+            let manifests = read_cached_manifests_sync(&directory, "bmclapi");
+            assert!(verify_bytes_against_manifests(bytes, "fixture", &manifests).is_none());
+            let offline = TestServer::new(&[]);
+            for source in ["official", "bmclapi"] {
+                assert!(manifest_with_resolver(&state, source, &offline.resolver()).await.is_err());
+            }
+            let server = TestServer::new(&[("/bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json", 200, &mirror)]);
+            let error = official_metadata_with_resolver(&state, "fixture", &directory, "bmclapi", &server.resolver()).await.unwrap_err();
+            assert!(error.contains("SHA-1"), "{error}");
+
+            // Looking up an unknown child can prefetch an incomplete publisher response.
+            // Only a validated refresh can supersede the parent's disk pin.
+            fs::create_dir_all(directory.join("versions/child")).unwrap();
+            fs::write(directory.join("versions/child/child.json"), br#"{"id":"child","inheritsFrom":"fixture"}"#).unwrap();
+            let server = TestServer::new(&[
+                ("/piston-meta.mojang.com/mc/game/version_manifest_v2.json", 200, &incomplete_refresh),
+                ("/bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json", 200, &mirror),
+            ]);
+            let error = resolve_metadata_resolved(&state, "child", &directory, "auto", &server.resolver()).await.unwrap_err();
+            assert!(error.contains("SHA-1"), "{error}");
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
         });
     }
 
