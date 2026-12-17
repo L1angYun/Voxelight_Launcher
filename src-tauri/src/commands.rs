@@ -3167,7 +3167,7 @@ pub(crate) async fn reset_launcher_state_inner(
     if !state.games.snapshot()?.is_empty() {
         return Err(crate::errors::RESET_GAME_RUNNING.into());
     }
-    if servers.any_running() {
+    if servers.any_running_with_records(state) {
         return Err(crate::errors::RESET_SERVER_RUNNING.into());
     }
     // Paused tasks count too. The history itself goes after the commit: a

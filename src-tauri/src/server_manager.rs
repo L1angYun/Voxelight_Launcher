@@ -284,12 +284,17 @@ impl ServerRegistry {
             .get(id)
             .cloned())
     }
-    /// Any managed server alive (a lock failure counts as running).
+    /// Only children this session can stop (a lock failure counts as running).
     pub(crate) fn any_running(&self) -> bool {
         self.processes
             .lock()
             .map(|processes| processes.values().any(|entry| entry.alive.load(Ordering::SeqCst)))
             .unwrap_or(true)
+    }
+
+    /// Reset and update must also wait for earlier sessions' servers.
+    pub(crate) fn any_running_with_records(&self, state: &LauncherState) -> bool {
+        self.any_running() || self.previous_running(state, None).unwrap_or(true)
     }
 
     #[cfg(test)]
@@ -332,6 +337,10 @@ impl ServerRegistry {
         {
             return Ok(true);
         }
+        self.previous_running(state, Some(binding))
+    }
+
+    fn previous_running(&self, state: &LauncherState, binding: Option<SocketAddr>) -> Result<bool, String> {
         let files = match fs::read_dir(server_records(state)?) {
             Ok(files) => files,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -344,10 +353,14 @@ impl ServerRegistry {
             if uuid::Uuid::parse_str(id).is_err() || self.running(id) {
                 continue;
             }
-            if let Ok(Some(record)) = live_record(state, id, false) {
-                if bindings_overlap(SocketAddr::new(record.bind_address, record.port), binding) {
-                    return Ok(true);
-                }
+            match live_record(state, id, false) {
+                Ok(Some(record)) if binding.is_none_or(|addr|
+                    bindings_overlap(SocketAddr::new(record.bind_address, record.port), addr)
+                ) => return Ok(true),
+                // Only a verified binding reserves a port. Idle checks must
+                // also wait when the process state cannot be determined.
+                Err(error) if binding.is_none() => return Err(error),
+                _ => {}
             }
         }
         Ok(false)
@@ -2532,6 +2545,41 @@ mod tests {
     #[test]
     fn previous_server_graceful_stop_requires_force_and_preserves_record() {
         run(previous_server_fixture(false, PreviousRecord::Matching));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn surviving_server_blocks_update_and_reset_without_becoming_an_owned_child() {
+        let root = fixture_directory();
+        let state = Arc::new(LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client()));
+        let id = definition().id;
+        let dir = server_directory(&state, &id).unwrap();
+        let records = server_records(&state).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&records).unwrap();
+        let identity = process::current().unwrap();
+        let mut record = ServerRecord {
+            server_id: id.clone(), directory: Some(dir.canonicalize().unwrap()),
+            pid: identity.pid, created: identity.created, bind_address: "127.0.0.1".parse().unwrap(), port: 25570,
+        };
+        let path = records.join(format!("{id}.json"));
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let registry = ServerRegistry::default();
+        let updates = crate::updates::UpdateService::default();
+        let busy = || crate::updates::activity(&state, &updates, &registry).unwrap().servers;
+        assert!(!registry.any_running());
+        assert!(busy());
+        let auth = crate::auth::AuthService::new(state.data_dir.clone(), &state.snapshot().unwrap().config);
+        let mcp = crate::assistant::McpService::default();
+        let reset = run(crate::commands::reset_launcher_state_inner(&state, &auth, &registry, &mcp, &updates));
+        assert_eq!(reset.err().as_deref(), Some(crate::errors::RESET_SERVER_RUNNING));
+        record.created += 1;
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(!busy());
+        fs::remove_dir(dir).unwrap();
+        assert!(busy(), "an unverifiable process record must also block installation");
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(windows)]

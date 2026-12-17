@@ -697,7 +697,7 @@ pub(crate) fn activity(
 ) -> Result<install::Activity, String> {
     Ok(install::Activity {
         games: state.games.snapshot()?.len(),
-        servers: servers.any_running(),
+        servers: servers.any_running_with_records(state),
         tasks: !state.control.is_idle(),
         update_download: service.download_state.load(std::sync::atomic::Ordering::SeqCst) != IDLE,
     })
