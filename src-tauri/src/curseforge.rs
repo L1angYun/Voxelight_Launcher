@@ -2835,7 +2835,7 @@ async fn replace_with_file(
             }
             let duplicates = if enabled { Duplicates::SetAside(&aside) } else { Duplicates::Keep };
             let downloaded = download(state, project, file, &next, kind, duplicates, reuse, None).await?;
-            if enabled && kind == ResourceKind::Mod {
+            if kind == ResourceKind::Mod {
                 crate::mod_metadata::check_parked_bundle(&safe_join(&aside, &current.name)?, &current.name, &downloaded.path)?;
             }
             if !enabled {
@@ -3559,6 +3559,39 @@ mod tests {
         )).err().unwrap();
         assert_eq!(expected(error).code, "resource.dependencyConflict");
         assert_eq!(api.count(), 2);
+    }
+
+    #[test]
+    fn disabled_curseforge_update_must_keep_the_original_bundle_ids() {
+        use std::io::Write;
+        let (folder, state) = u27_state();
+        let directory = folder.path().join("mods");
+        fs::create_dir(&directory).unwrap();
+        let bundle = directory.join("bundle.jar.disabled");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+        zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"[[mods]]\nmodId='alpha'\n[[mods]]\nmodId='beta'\n").unwrap();
+        drop(zip.finish().unwrap());
+        let current = LocalFile {
+            name: "bundle.jar.disabled".into(), enabled: false, fingerprint: 0,
+            sha1: file_hashes(&bundle).unwrap().0, size: fs::metadata(&bundle).unwrap().len(),
+        };
+        let bytes = c9_jar("gamma", "2");
+        let cdn = RangeServer::new(vec![Scripted::ok(&bytes, "\"new\"")]);
+        let port = cdn.address.parse::<std::net::SocketAddr>().unwrap().port();
+        let mut file = example();
+        file.download_url = Some(format!("http://mediafilez.forgecdn.net:{port}/example.jar"));
+        file.file_length = bytes.len() as u64;
+        file.hashes[0].value = format!("{:x}", Sha1::digest(&bytes));
+        file.hashes[1].value = format!("{:x}", md5::compute(&bytes));
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let result = run_api(&cdn, replace_with_file(
+            &Arc::new(state), &directory, ResourceKind::Mod, &project, &file, &current, false,
+        ));
+        assert_eq!(cdn.count(), 1);
+        let error = expected(result.err().expect("disabled bundle lost both IDs"));
+        assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+        assert_eq!(file_hashes(&bundle).unwrap().0, current.sha1);
     }
 
     #[test]
