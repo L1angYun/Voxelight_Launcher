@@ -625,6 +625,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             crate::server_manager::CONSOLE_TIMEOUT => "server.consoleTimeout",
             crate::server_manager::PROCESS_UNVERIFIED => "server.processUnverified",
             crate::server_manager::SETTINGS_NOT_RESTORED => "server.settingsNotRestored",
+            "server.properties 过大" => "server.propertiesTooLarge",
             // Codes another step already chose.
             "discover.projectNotFound" => "discover.projectNotFound",
             crate::server_manager::IMPORTED_JAR_MISSING => "server.importedJarMissing",

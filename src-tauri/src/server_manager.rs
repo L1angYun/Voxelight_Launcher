@@ -2368,7 +2368,8 @@ mod tests {
         let comment = "#".repeat(MAX_PROPERTIES_BYTES as usize);
         fs::write(dir.join("server.properties"), &comment).unwrap();
         value.settings.max_memory_mb = 4096;
-        assert_eq!(save_settings(&dir, &value).unwrap_err(), "server.properties 过大");
+        let error = crate::errors::AppError::from(save_settings(&dir, &value).unwrap_err());
+        assert_eq!(error.code, "server.propertiesTooLarge");
         assert_eq!(fs::read(dir.join("server.json")).unwrap(), json);
         assert!(properties(&dir).unwrap() == comment);
         cleanup(&dir);

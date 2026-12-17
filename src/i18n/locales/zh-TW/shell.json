@@ -366,6 +366,7 @@
     "server.processUnverified": "無法確認先前啟動的伺服器是否仍在執行。請再試一次。如果問題仍未解決，請重新啟動 Windows。",
     "server.consoleTimeout": "伺服器沒有及時接收命令，可能已經卡住。請稍等，或強制停止它。",
     "server.eulaNotRestored": "無法儲存或還原 EULA 選項。復原資訊已儲存在 {{path}}。啟動伺服器前，啟動器會再次嘗試還原。",
+    "server.propertiesTooLarge": "server.properties 將超過 1 MiB 的大小限制。請縮減檔案內容後再試一次。",
     "server.settingsNotRestored": "設定沒有儲存，server.properties 也無法還原。啟動伺服器前，請先檢查這個檔案。",
     "versions.unavailable": "無法取得版本清單。",
     "desktop.required": "請使用桌面版執行此操作。",
