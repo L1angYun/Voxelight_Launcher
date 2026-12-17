@@ -54,6 +54,7 @@ fn overrides(args: &[String]) -> bool {
     args.iter().any(|arg| {
         let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
         matches!(key, "-Dorg.lwjgl.libname" | "-Dorg.lwjgl.librarypath" | "-XX:VMOptionsFile")
+            || arg.starts_with("-Xbootclasspath")
             || arg.starts_with('@')
     })
 }

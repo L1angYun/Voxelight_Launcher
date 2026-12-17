@@ -331,6 +331,18 @@ fn java_machine_must_be_known_and_x64() {
 }
 
 #[test]
+fn h1_bootstrap_classpath_disables_injection() {
+    let f = Fixture::new();
+    for flag in ["-Xbootclasspath:", "-Xbootclasspath/p:", "-Xbootclasspath/a:"] {
+        let arg = format!(r"{flag}C:\mods\fork.jar");
+        let mut args = f.jvm();
+        args.push(arg.clone());
+        assert_eq!(f.launch().select(&args, &[f.build]).err(), Some("existing LWJGL override"));
+        assert!(environment_override(|_| Some(arg.clone().into())));
+    }
+}
+
+#[test]
 fn respects_the_global_override_even_when_instance_options_replace_it() {
     let f = Fixture::new();
     for arg in [r#"-Dorg.lwjgl.librarypath="C:\My Mods""#, "-Dorg.lwjgl.libname"] {
