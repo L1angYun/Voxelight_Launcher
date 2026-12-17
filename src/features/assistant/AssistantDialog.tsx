@@ -594,8 +594,10 @@ export function AssistantDialog({
       } else {
         const sessionId = sessionIdRef.current
           ?? await openAssistantSession({ id: status.profileId, revision: status.revision }, { useAuto: action.useAuto });
-        if (action.useAuto && mountedRef.current && generation === generationRef.current) {
-          entriesRef.current = [...entriesRef.current, { id: `auto-${sessionId}`, role: "auto" }];
+        const autoId = `auto-${sessionId}`;
+        if (action.useAuto && mountedRef.current && generation === generationRef.current
+          && !entriesRef.current.some((entry) => entry.id === autoId)) {
+          entriesRef.current = [...entriesRef.current, { id: autoId, role: "auto" }];
           setEntries(entriesRef.current);
         }
         if (!mountedRef.current || generation !== generationRef.current) {
@@ -642,7 +644,10 @@ export function AssistantDialog({
         if (managed) void refreshStatus();
         else void loadLocalStatus();
       } else {
-        lastRequestRef.current = action;
+        // The session already switched to Auto before the provider request.
+        lastRequestRef.current = action.kind === "prompt" && action.useAuto && sessionIdRef.current
+          ? { kind: "prompt", prompt: action.prompt }
+          : action;
       }
       setError(failure);
     } finally {

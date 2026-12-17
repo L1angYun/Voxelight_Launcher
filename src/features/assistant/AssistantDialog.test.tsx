@@ -773,6 +773,34 @@ describe("AssistantDialog", () => {
       expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "chat" });
     });
 
+    it("retries a pre-tool failure after Use Auto without repeating the session divider", async () => {
+      let calls = 0;
+      commandMock.mockImplementation(async (name) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "plain";
+        if (name === "assistant_chat") {
+          calls += 1;
+          if (calls === 1) throw new LauncherError("assistant.unsupportedEffort");
+          if (calls === 2) throw new LauncherError("assistant.providerError", { status: 503 });
+          return { ...answer("Recovered"), sessionId: "plain" };
+        }
+        return null;
+      });
+      await renderDialog();
+      await askTyped("Why?");
+      await act(async () => buttonByText("Use Auto in this chat").click());
+      const retry = document.querySelector<HTMLButtonElement>(".vx-assistant-error button")!;
+      expect.soft(retry.textContent).toBe("Retry");
+      await act(async () => retry.click());
+      expect.soft(transcript()?.split("Thinking is on Auto in this conversation.")).toHaveLength(2);
+      expect(requests()).toEqual([
+        { sessionId: "plain", prompt: "Why?" },
+        { sessionId: "plain", prompt: "Why?", useAuto: true },
+        { sessionId: "plain", prompt: "Why?" },
+      ]);
+      expect(transcript()).toContain("Recovered");
+    });
+
     it("offers Auto for one conversation when the service refuses the saved thinking level", async () => {
       let calls = 0;
       commandMock.mockImplementation(async (name, args) => {
