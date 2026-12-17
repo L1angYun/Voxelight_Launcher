@@ -691,6 +691,16 @@ describe("download task center", () => {
     expect(history.getAttribute("title")).toBe(error);
   });
 
+  it("explains how to recover a changed server import in attention and history", async () => {
+    currentTasks = [task({
+      id: "changed", status: "failed", stage: "failed", kind: "server-import", error: "复制时文件已更改", cause: { code: "server.importChanged", params: {}, detail: "复制时文件已更改" },
+    })];
+    await render();
+    const explanation = "If it is running, stop it, then import again.";
+    expect(container.querySelector(".vx-downloads-attention__cause")?.textContent).toContain(explanation);
+    expect(article("changed").querySelector(".vx-task-row__failure")?.textContent).toContain(explanation);
+  });
+
   it("reveals the matching history row from Details even through a filter", async () => {
     currentTasks = [
       task({ id: "failed", status: "failed", stage: "failed" }),

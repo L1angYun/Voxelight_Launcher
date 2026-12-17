@@ -13,7 +13,7 @@ export function taskTitle(task: DownloadTask, t: TFunction): string {
 
 /** Why a download command was refused, in the user's language: the Downloads texts first, then the app's. */
 export function downloadErrorText(error: LauncherError, t: TFunction, fallback: string): string {
-  return t([`downloads:errors.${error.code}`, `shell:errors.${error.code}`, `accounts:errors.${error.code}`], {
+  return t([`downloads:errors.${error.code}`, `shell:errors.${error.code}`, `accounts:errors.${error.code}`, `multiplayer:errors.${error.code}`], {
     ...localizedErrorParams(error.code, error.params, t),
     defaultValue: fallback,
   });

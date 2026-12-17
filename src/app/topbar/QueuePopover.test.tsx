@@ -197,6 +197,12 @@ describe("QueuePopover", () => {
     expect(openInstance).not.toHaveBeenCalled();
   });
 
+  it("explains how to retry a changed server import in the queue", async () => {
+    const failed = task("Server", "failed", { kind: "server-import", error: "复制时文件已更改", cause: { code: "server.importChanged", params: {}, detail: "复制时文件已更改" } });
+    await render([failed], model([], [failed]));
+    expect(dialog()?.textContent).toContain("If it is running, stop it, then import again.");
+  });
+
   it("localizes duplicate files and keeps unknown native details out of the summary", async () => {
     const failed = [
       task("Duplicate", "failed", { error: "已存在", cause: { code: "resource.alreadyExists", params: { file: "Aurora.jar" } } }),
