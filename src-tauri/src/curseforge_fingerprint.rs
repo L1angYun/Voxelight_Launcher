@@ -110,7 +110,11 @@ pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> u32 {
 /// The fingerprint of a file, streamed in 128 KiB reads in two passes (the
 /// first counts normalized bytes, the second hashes), refusing files larger
 /// than `limit` bytes (raw size) with an io::Error of kind InvalidData.
-pub(crate) fn fingerprint_file(path: &Path, limit: u64) -> io::Result<u32> {
+pub(crate) fn fingerprint_file_checked(
+    path: &Path,
+    limit: u64,
+    checkpoint: impl Fn() -> io::Result<()>,
+) -> io::Result<u32> {
     let mut file = File::open(path)?;
 
     if file.metadata()?.len() > limit {
@@ -124,6 +128,7 @@ pub(crate) fn fingerprint_file(path: &Path, limit: u64) -> io::Result<u32> {
     let mut normalized_len: u64 = 0;
     let mut raw_len: u64 = 0;
     loop {
+        checkpoint()?;
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -145,6 +150,7 @@ pub(crate) fn fingerprint_file(path: &Path, limit: u64) -> io::Result<u32> {
     let mut hasher = NormalizedMurmur2::new(normalized_len as u32);
     let mut hashed: u64 = 0;
     loop {
+        checkpoint()?;
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -229,6 +235,10 @@ mod tests {
             bytes.push((state >> 16) as u8);
         }
         bytes
+    }
+
+    fn fingerprint_file(path: &Path, limit: u64) -> io::Result<u32> {
+        fingerprint_file_checked(path, limit, || Ok(()))
     }
 
     fn assert_streaming_matches(data: &[u8]) {

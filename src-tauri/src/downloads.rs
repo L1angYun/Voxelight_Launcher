@@ -2752,6 +2752,11 @@ mod tests {
     }
 
     #[test]
+    fn a_new_pack_revives_a_reused_hidden_record() {
+        check_published_pack(Some(Instance { hidden: true, ..Default::default() }), "Pack");
+    }
+
+    #[test]
     fn a_published_pack_does_not_complete_against_a_visible_shared_record() {
         check_published_pack(Some(Instance::default()), "Pack");
     }
@@ -2772,12 +2777,20 @@ mod tests {
         data.config.game_directory = game.display().to_string();
         let pack = Instance { version_id: recorded_version.into(), game_folder: data.config.game_directory.clone(), ..Default::default() };
         let revived = previous.is_some();
+        let has_child = previous.as_ref().is_some_and(|record| record.hidden);
         if let Some(record) = previous {
             data.instances.push(Instance {
                 id: "old".into(), kind: "version".into(), version_id: pack.version_id.clone(),
                 game_folder: pack.game_folder.clone(), game_directory: pack.game_folder.clone(),
                 isolated: false, ..record
             });
+            if has_child {
+                data.instances.push(Instance {
+                    id: "child".into(), kind: "managed".into(), version_id: "Fabric".into(),
+                    game_folder: pack.game_folder.clone(), derived_from: Some(pack.version_id.clone()),
+                    ..Default::default()
+                });
+            }
         }
         let control = journal.load();
         let task = control.begin_recorded("modpack", "pack", "Pack", None, RetryRequest::ModrinthModpack {
@@ -2802,6 +2815,10 @@ mod tests {
         crate::instances::sync_version_instances(&state).unwrap();
         let mut saved = state.snapshot().unwrap();
         let scanned = saved.instances.remove(0);
+        if has_child {
+            assert!(!scanned.hidden, "a child of the old loader hid the new pack");
+            assert_eq!(saved.instances[0].derived_from, None);
+        }
         assert_eq!(scanned.version_id, "Pack");
         if revived {
             assert_eq!(scanned.id, "old");
@@ -2815,6 +2832,12 @@ mod tests {
         assert_eq!(result.result_game_folder, Some(scanned.game_folder));
         assert!(!result.retryable);
         assert_eq!(job(&journal.load(), &task).status, "completed");
+        state.update(|data| {
+            data.instances[0].hidden = true;
+            Ok(())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        assert!(state.snapshot().unwrap().instances[0].hidden);
     }
 
     #[test]

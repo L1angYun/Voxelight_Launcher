@@ -1498,6 +1498,21 @@ describe("library and instance details", () => {
     expect(onInstalled).toHaveBeenCalledWith("1.21.11-OptiFine_HD_U_J3", "created-instance");
   });
 
+  it("explains proxy authentication when loading pack versions and clears the message on retry", async () => {
+    let attempts = 0;
+    commandMock.mockImplementation(async (name) => {
+      if (name !== "list_modpack_versions") return mockLauncher.manifest;
+      if (++attempts === 1) throw { code: "proxy.authentication" };
+      throw new Error("other failure");
+    });
+    await render(createElement(CreateInstanceDialog, { open: true, onOpenChange: vi.fn(), onInstalled: vi.fn(), project: pack("restricted") }), "en-US");
+    expect(container.textContent).toContain("The proxy requires valid credentials.");
+    const retry = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Retry")!;
+    await act(async () => retry.click());
+    expect(container.textContent).toContain("Could not load this modpack’s versions.");
+    expect(container.textContent).not.toContain("The proxy requires valid credentials.");
+  });
+
   it("distinguishes an empty Modrinth release list from a failed request and retries just the pack", async () => {
     const mystery = pack("mystery");
     let attempts = 0;

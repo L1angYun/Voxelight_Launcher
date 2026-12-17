@@ -1228,6 +1228,19 @@ pub(crate) async fn within_stall<H: Hooks, F: std::future::Future>(hooks: &H, fu
     }
 }
 
+/// Classify a refused CONNECT and a direct HTTP 407 alike. Strip signed URLs
+/// from other request errors before passing them to the transfer's caller.
+pub(crate) fn transfer_response(
+    result: Result<reqwest::Response, reqwest::Error>,
+) -> Result<reqwest::Response, String> {
+    let response = result.map_err(|error| crate::network::proxy_auth_code(&error)
+        .unwrap_or_else(|| error.without_url().to_string()))?;
+    if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        return Err(crate::network::Error::Authentication.code().into());
+    }
+    Ok(response)
+}
+
 /// One attempt to bring the part in `slot` to `size` bytes from `requested`.
 /// Asks for the rest with `Range` and `If-Range` when the part came from the
 /// same origin, writes a 206 for exactly that range, starts again on a 200,
@@ -1269,10 +1282,7 @@ pub(crate) async fn transfer<H: Hooks>(
     let main = connection(hooks).await?;
     // Another request may have been asked to wait while this one waited for its connection.
     origin_ready(hooks, requested).await?;
-    let response = within_stall(hooks, request.send())
-        .await?
-        // reqwest errors print the request URL; keep it (and any signed query) out of logs.
-        .map_err(|error| error.without_url().to_string())?;
+    let response = transfer_response(within_stall(hooks, request.send()).await?)?;
     let content_range = response
         .headers()
         .get(reqwest::header::CONTENT_RANGE)
@@ -1439,9 +1449,16 @@ impl<'p> Shared<'p> {
         self.pieces.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn terminal_error(&self) -> Option<String> {
+        self.untrusted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
     /// The first free piece of at least the segment floor, now taken;
     /// smaller ones are left to the first response and what follows it.
     fn take_free(&self) -> Option<(u64, u64)> {
+        if self.terminal_error().is_some() {
+            return None;
+        }
         let mut pieces = self.pieces();
         let piece = pieces.iter_mut().find(|piece| piece.state == PieceState::Free && piece.end - piece.start >= SEGMENT_FLOOR)?;
         piece.state = PieceState::Taken;
@@ -1586,7 +1603,7 @@ async fn continue_rest<H: Hooks>(
         .ok_or("下载请求无法复制")?
         .header(reqwest::header::RANGE, format!("bytes={from}-"))
         .header(reqwest::header::IF_RANGE, validator.if_range().unwrap_or_default());
-    let response = within_stall(hooks, request.send()).await?.map_err(|error| error.without_url().to_string())?;
+    let response = transfer_response(within_stall(hooks, request.send()).await?)?;
     let content_range = response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
     let mut at = match classify_range(response.status().as_u16(), content_range.as_deref(), from, size - 1, size) {
         Reply::Continue => {
@@ -1652,6 +1669,9 @@ impl Fetcher<'_, '_, '_> {
         let result = async {
             loop {
                 if at >= end {
+                    if let Some(error) = self.shared.terminal_error() {
+                        return Err(error);
+                    }
                     // Run on into the next piece if nobody has it (bytes
                     // before it are already in place and arrive again).
                     let mut pieces = self.shared.pieces();
@@ -1699,7 +1719,7 @@ impl Fetcher<'_, '_, '_> {
     }
 
     /// An extra segment: free pieces, one after another, on its own permit.
-    /// Every failure is local: the piece is free again and the segment ends.
+    /// A failed piece is free again unless a terminal error stops all helpers.
     async fn helper<H: Hooks>(&self, permit: crate::downloads::ConnectionPermit<'_>, hooks: &H) {
         while let Some((from, to)) = self.shared.take_free() {
             if self.fetch(from, to, hooks).await < to {
@@ -1714,7 +1734,11 @@ impl Fetcher<'_, '_, '_> {
     /// the transfer's own checkpoint).
     async fn fetch<H: Hooks>(&self, from: u64, to: u64, hooks: &H) -> u64 {
         let mut at = from;
-        let _ = self.fetch_into(from, to, &mut at, hooks).await;
+        if let Err(error) = self.fetch_into(from, to, &mut at, hooks).await {
+            if error == crate::network::Error::Authentication.code() {
+                self.shared.untrusted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(error);
+            }
+        }
         self.shared.release(from, at);
         at
     }
@@ -1733,12 +1757,16 @@ impl Fetcher<'_, '_, '_> {
             .header(reqwest::header::RANGE, format!("bytes={from}-{}", to - 1))
             .header(reqwest::header::IF_RANGE, self.validator.if_range().unwrap_or_default());
         hooks.checkpoint().await?;
+        // Another helper can have received a terminal response while we were paused.
+        if let Some(error) = self.shared.terminal_error() {
+            return Err(error);
+        }
         // A server that asked to wait gets no more segments; the piece is left
         // to the stream that finishes the transfer.
         if let Some(failure) = crate::request_pacing::cooldown(&origin(self.requested)) {
             return Err(format!("下载失败（HTTP {}）", failure.status));
         }
-        let response = within_stall(hooks, request.send()).await?.map_err(|error| error.without_url().to_string())?;
+        let response = transfer_response(within_stall(hooks, request.send()).await?)?;
         let content_range = response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|value| value.to_str().ok()).map(str::to_owned);
         match classify_range(response.status().as_u16(), content_range.as_deref(), from, to - 1, self.size) {
             Reply::Continue => {}

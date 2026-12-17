@@ -524,7 +524,12 @@ pub(crate) async fn download_with(
         return Err(SOURCE_CHANGED.into());
     }
     let cancelled = || service.download_state.load(Ordering::SeqCst) == CANCELLING;
-    match staged.as_mut().filter(|current| current.channel == channel && same_installer(&current.update.package, &package)) {
+    match staged.as_mut().filter(|current| {
+        current.channel == channel && same_installer(&current.update.package, &package)
+            // A previous hand-off may have left its helper behind. Never replace it.
+            && std::fs::symlink_metadata(current.update.directory.join(helper::HELPER_EXE))
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    }) {
         // Reused for this check, which may have used another source.
         Some(current) => current.preference = preference,
         // The earlier verified file goes only once its replacement is verified.
@@ -697,7 +702,7 @@ pub(crate) fn activity(
 ) -> Result<install::Activity, String> {
     Ok(install::Activity {
         games: state.games.snapshot()?.len(),
-        servers: servers.any_running(),
+        servers: servers.any_running_with_records(state),
         tasks: !state.control.is_idle(),
         update_download: service.download_state.load(std::sync::atomic::Ordering::SeqCst) != IDLE,
     })
@@ -802,8 +807,10 @@ pub(crate) async fn install_launcher_update_and_exit(
     let (staged, helper_exe) = prepare_hand_off(&state, &mut slot, &executable)?;
     let command = install::helper_command(&helper_exe, &staged.update, parent, &executable, &error_text, &logs_text);
     if let Err(error) = install::hand_off(command).await {
-        let _ = std::fs::remove_file(&helper_exe);
-        *slot = Some(staged);
+        let removed = crate::storage::retry_transient_io(|| std::fs::remove_file(&helper_exe));
+        if removed.is_ok() || removed.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+            *slot = Some(staged);
+        }
         return Err(AppError::new("update.handOffFailed").with_detail(error));
     }
     staged.update.hand_off();

@@ -161,6 +161,7 @@ pub struct ServerStateEvent {
 }
 pub(crate) const CONSOLE_TIMEOUT: &str = "服务端控制台写入超时，请尝试强制停止服务端";
 pub(crate) const PROCESS_UNVERIFIED: &str = "无法确认服务端进程状态";
+pub(crate) const EULA_NOT_RESTORED: &str = "无法还原 eula.txt：";
 pub(crate) const SETTINGS_NOT_RESTORED: &str = "无法替换服务端配置，且无法还原 server.properties";
 pub(crate) const SERVER_STILL_RUNNING: &str = "此服务端仍在其他启动器会话中运行，请先停止该进程，PID ";
 
@@ -201,7 +202,8 @@ fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<
     };
     if let Ok(record) = serde_json::from_slice::<ServerRecord>(&data) {
         if data.len() <= 4096 && record.server_id.eq_ignore_ascii_case(id) && record.pid != 0 && record.created != 0 && record.port != 0 {
-            if let Some(saved) = &record.directory {
+            let liveness = process::liveness(Identity { pid: record.pid, created: record.created });
+            if let Some(saved) = record.directory.as_ref().filter(|_| liveness != Liveness::Stale) {
                 let dir = server_directory(state, id)?.canonicalize().map_err(|_| PROCESS_UNVERIFIED)?;
                 #[cfg(windows)]
                 let matches = {
@@ -218,7 +220,7 @@ fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<
                     return Ok(None);
                 }
             }
-            match process::liveness(Identity { pid: record.pid, created: record.created }) {
+            match liveness {
                 Liveness::Alive => return Ok(Some(record)),
                 Liveness::Unknown => return Err(PROCESS_UNVERIFIED.into()),
                 Liveness::Stale => {}
@@ -284,12 +286,17 @@ impl ServerRegistry {
             .get(id)
             .cloned())
     }
-    /// Any managed server alive (a lock failure counts as running).
+    /// Only children this session can stop (a lock failure counts as running).
     pub(crate) fn any_running(&self) -> bool {
         self.processes
             .lock()
             .map(|processes| processes.values().any(|entry| entry.alive.load(Ordering::SeqCst)))
             .unwrap_or(true)
+    }
+
+    /// Reset and update must also wait for earlier sessions' servers.
+    pub(crate) fn any_running_with_records(&self, state: &LauncherState) -> bool {
+        self.any_running() || self.previous_running(state, None).unwrap_or(true)
     }
 
     #[cfg(test)]
@@ -332,6 +339,10 @@ impl ServerRegistry {
         {
             return Ok(true);
         }
+        self.previous_running(state, Some(binding))
+    }
+
+    fn previous_running(&self, state: &LauncherState, binding: Option<SocketAddr>) -> Result<bool, String> {
         let files = match fs::read_dir(server_records(state)?) {
             Ok(files) => files,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -344,10 +355,14 @@ impl ServerRegistry {
             if uuid::Uuid::parse_str(id).is_err() || self.running(id) {
                 continue;
             }
-            if let Ok(Some(record)) = live_record(state, id, false) {
-                if bindings_overlap(SocketAddr::new(record.bind_address, record.port), binding) {
-                    return Ok(true);
-                }
+            match live_record(state, id, false) {
+                Ok(Some(record)) if binding.is_none_or(|addr|
+                    bindings_overlap(SocketAddr::new(record.bind_address, record.port), addr)
+                ) => return Ok(true),
+                // Only a verified binding reserves a port. Idle checks must
+                // also wait when the process state cannot be determined.
+                Err(error) if binding.is_none() => return Err(error),
+                _ => {}
             }
         }
         Ok(false)
@@ -378,11 +393,14 @@ impl ServerRegistry {
         }
     }
     fn log(&self, id: &str, dir: &Path, stream: &str, text: &str, app: &Option<AppHandle>) {
+        self.log_line(id, dir, stream, text, false, app);
+    }
+    fn log_line(&self, id: &str, dir: &Path, stream: &str, text: &str, truncated: bool, app: &Option<AppHandle>) {
         let event = ServerLog {
             server_id: id.into(),
             timestamp: chrono::Utc::now().to_rfc3339(),
             stream: stream.into(),
-            message: redact_console(text),
+            message: redact_console_line(text, truncated),
         };
         if let Ok(mut logs) = self.logs.lock() {
             let ring = logs.entry(id.into()).or_default();
@@ -589,13 +607,8 @@ impl ServerRegistry {
                 Ok(size) => {
                     for byte in &chunk[..size] {
                         if *byte == b'\n' {
-                            let mut text = String::from_utf8_lossy(&line)
-                                .trim_end_matches('\r')
-                                .to_string();
-                            if truncated {
-                                text.push_str(LINE_TRUNCATED);
-                            }
-                            self.process_line(&entry, &id, &dir, stream, &text, &app);
+                            let text = String::from_utf8_lossy(&line);
+                            self.process_line(&entry, &id, &dir, stream, text.trim_end_matches('\r'), truncated, &app);
                             line.clear();
                             truncated = false;
                         } else if line.len() < 16384 {
@@ -612,11 +625,8 @@ impl ServerRegistry {
             }
         }
         if !line.is_empty() {
-            let mut text = String::from_utf8_lossy(&line).into_owned();
-            if truncated {
-                text.push_str(LINE_TRUNCATED);
-            }
-            self.process_line(&entry, &id, &dir, stream, &text, &app);
+            let text = String::from_utf8_lossy(&line);
+            self.process_line(&entry, &id, &dir, stream, &text, truncated, &app);
         }
     }
     fn process_line(
@@ -626,9 +636,10 @@ impl ServerRegistry {
         dir: &Path,
         stream: &str,
         text: &str,
+        truncated: bool,
         app: &Option<AppHandle>,
     ) {
-        self.log(id, dir, stream, text, app);
+        self.log_line(id, dir, stream, text, truncated, app);
         if text.contains("Done (") && text.contains("For help") {
             if let Ok(Some(entry)) = self.process(id) {
                 if Arc::ptr_eq(origin, &entry) && entry.alive.load(Ordering::SeqCst) {
@@ -820,6 +831,9 @@ fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
 fn save_settings(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
     let previous = existing_properties(dir)?;
     let updated = update_properties(previous.as_deref().unwrap_or_default(), &definition.settings);
+    if updated.len() as u64 > MAX_PROPERTIES_BYTES {
+        return Err("server.properties 过大".into());
+    }
     let properties = StagedFile::prepare(dir, "server.properties", updated.as_bytes())?;
     let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
     let config = StagedFile::prepare(dir, "server.json", &json)?;
@@ -1406,7 +1420,7 @@ pub async fn update_managed_server(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     settings: ServerSettings,
-) -> Result<ManagedServerInfo, String> {
+) -> AppResult<ManagedServerInfo> {
     let _guard = registry
         .operation
         .try_lock()
@@ -1417,7 +1431,7 @@ pub async fn update_managed_server(
     let mut definition = load_definition(&dir)?;
     definition.settings = settings;
     save_settings(&dir, &definition)?;
-    server_info(&state, &registry, definition)
+    server_info(&state, &registry, definition).map_err(expected)
 }
 #[tauri::command]
 pub async fn set_managed_server_eula(
@@ -1425,7 +1439,7 @@ pub async fn set_managed_server_eula(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     accepted: bool,
-) -> Result<ManagedServerInfo, String> {
+) -> AppResult<ManagedServerInfo> {
     let _guard = registry
         .operation
         .try_lock()
@@ -1436,36 +1450,126 @@ pub async fn set_managed_server_eula(
     definition.eula_accepted = accepted;
     definition.eula_accepted_at = accepted.then(|| chrono::Utc::now().to_rfc3339());
     save_eula(&dir, &definition)?;
-    server_info(&state, &registry, definition)
+    server_info(&state, &registry, definition).map_err(expected)
 }
-/// Saves both EULA records, or neither: a failed server.json puts the
-/// previous eula.txt (or its absence) back, as `save_settings` does.
-fn save_eula(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
-    let previous = match fs::File::open(safe_join(dir, "eula.txt")?) {
+fn existing_eula(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::File::open(path) {
         Ok(file) => {
             let mut bytes = Vec::new();
             file.take(MAX_PROPERTIES_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "无法读取服务端配置")?;
             if bytes.len() as u64 > MAX_PROPERTIES_BYTES {
                 return Err("服务端配置过大".into());
             }
-            Some(bytes)
+            Ok(Some(bytes))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err("无法读取服务端配置".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("无法读取服务端配置".into()),
+    }
+}
+
+fn eula_text(accepted: bool) -> String {
+    format!("# Minecraft EULA: {EULA_URL}\neula={accepted}\n")
+}
+
+fn eula_files(dir: &Path, accepted: bool, existed: bool) -> Result<[PathBuf; 3], String> {
+    let kind = if existed { "original" } else { "absent" };
+    let name = format!(".launcher-eula-{accepted}.{kind}");
+    Ok([
+        safe_join(dir, &name)?, // Backups from older failed saves.
+        safe_join(dir, &format!("{name}.staged"))?,
+        safe_join(dir, &format!("{name}.pending"))?,
+    ])
+}
+
+fn set_aside_eula(path: &Path) -> std::io::Result<()> {
+    if path.try_exists()? {
+        let mut saved = path.as_os_str().to_owned();
+        saved.push(format!(".saved-{}", uuid::Uuid::new_v4()));
+        crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(path, Path::new(&saved)))?;
+    }
+    Ok(())
+}
+
+fn restore_eula(target: &Path, backup: &Path, existed: bool) -> std::io::Result<()> {
+    crate::storage::retry_transient_io(|| {
+        if existed { fs::rename(backup, target) } else { fs::remove_file(target) }
+    })
+}
+
+/// Retry only the failed save's exact output. A later manual edit belongs to the user.
+fn recover_eula_file(target: &Path, backup: &Path, accepted: bool, existed: bool) -> Result<(), String> {
+    let failed = || format!("{EULA_NOT_RESTORED}{}", backup.display());
+    let meta = match fs::symlink_metadata(backup) {
+        Ok(meta) if meta.is_file() => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        _ => return Err(failed()),
     };
-    let text = format!("# Minecraft EULA: {EULA_URL}\neula={}\n", definition.eula_accepted);
+    if meta.len() > if existed { MAX_PROPERTIES_BYTES } else { 0 } {
+        return Err(failed());
+    }
+    let current = existing_eula(target).map_err(|_| failed())?;
+    if current.as_deref() == Some(eula_text(accepted).as_bytes()) {
+        restore_eula(target, backup, existed).map_err(|_| failed())?;
+        if existed {
+            return Ok(());
+        }
+    } else {
+        // The launcher may have stopped before publishing eula.txt.
+        let original = if existed { existing_eula(backup).map_err(|_| failed())? } else { None };
+        if current != original {
+            return Err(failed());
+        }
+    }
+    crate::storage::retry_transient_io(|| fs::remove_file(backup)).map_err(|_| failed())
+}
+
+fn recover_eula(dir: &Path) -> Result<(), String> {
+    let target = safe_join(dir, "eula.txt")?;
+    for accepted in [true, false] {
+        for existed in [true, false] {
+            let [legacy, backup, pending] = eula_files(dir, accepted, existed)?;
+            recover_eula_file(&target, &legacy, accepted, existed)?;
+            let failed = || format!("{EULA_NOT_RESTORED}{}", backup.display());
+            if pending.try_exists().map_err(|_| failed())? {
+                recover_eula_file(&target, &backup, accepted, existed)?;
+                crate::storage::retry_transient_io(|| fs::remove_file(&pending)).map_err(|_| failed())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn save_eula(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
+    recover_eula(dir)?;
+    let previous = existing_eula(&safe_join(dir, "eula.txt")?)?;
+    let text = eula_text(definition.eula_accepted);
     let eula = StagedFile::prepare(dir, "eula.txt", text.as_bytes())?;
     let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
-    let config = StagedFile::prepare(dir, "server.json", &json)?;
-    let rollback = previous.map(|bytes| StagedFile::prepare(dir, "eula.txt", &bytes)).transpose()?;
+    let mut config = StagedFile::prepare(dir, "server.json", &json)?;
+    let existed = previous.is_some();
+    let [_, backup, pending] = eula_files(dir, definition.eula_accepted, existed)?;
+    #[cfg(all(test, windows))]
+    let _scanner;
+    let mut rollback = StagedFile::prepare(dir, "eula.txt", previous.as_deref().unwrap_or_default())?;
+    // The pending definition is the recovery marker. Committing server.json
+    // consumes it atomically, even if a scanner prevents backup cleanup.
+    set_aside_eula(&backup).map_err(|_| "无法替换服务端配置")?;
+    for (file, path) in [(&mut rollback, backup), (&mut config, pending)] {
+        crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(&file.temp, &path))
+            .map_err(|_| "无法替换服务端配置")?;
+        file.temp = path;
+    }
     eula.publish()?;
+    #[cfg(all(test, windows))]
+    {
+        _scanner = tests::lock_new_eula(&eula.target, &rollback.temp);
+    }
     if let Err(error) = config.publish() {
-        // If eula.txt cannot be put back either, the records disagree and
-        // require_eula still refuses to start the server.
-        let _ = match rollback {
-            Some(old) => old.publish(),
-            None => fs::remove_file(&eula.target).map_err(|_| String::new()),
-        };
+        if restore_eula(&eula.target, &rollback.temp, existed).is_err() {
+            let _ = std::mem::take(&mut config.temp);
+            let kept = std::mem::take(&mut rollback.temp);
+            return Err(format!("{EULA_NOT_RESTORED}{}", kept.display()));
+        }
         return Err(error);
     }
     Ok(())
@@ -1485,6 +1589,7 @@ async fn start_managed_server_inner(
     let records = server_records(state)?;
     check_previous_server(state, &server_id)?;
     let mut definition = load_definition(&dir)?;
+    recover_eula(&dir)?;
     require_eula(&definition, &dir)?;
     let settings = settings_from_properties(&properties(&dir)?, &definition.settings)?;
     let (launch, port) = launch_args_in_dir(&definition, &settings, &dir)?;
@@ -1727,7 +1832,7 @@ pub async fn send_managed_server_command(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     command: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     let dir = server_directory(&state, &server_id)?;
     let command = validate_console_command(&command)?;
     registry.write_command(&server_id, &command, None).await?;
@@ -1760,6 +1865,11 @@ fn validate_console_command(command: &str) -> Result<String, String> {
     Ok(command.into())
 }
 fn redact_console(text: &str) -> String {
+    // Both saved and in-memory log rows pass through redaction again on read.
+    redact_console_line(text, text.ends_with(LINE_TRUNCATED))
+}
+
+fn redact_console_line(text: &str, truncated: bool) -> String {
     static PASSWORD_COMMAND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)^>\s*/?(?:login|l|register|reg|changepassword|changepw|authme\s+(?:register|password|changepassword)\s+\S+)\s+")
             .expect("constant regex")
@@ -1771,7 +1881,7 @@ fn redact_console(text: &str) -> String {
     };
     let mut chars = safe.chars().filter(|c| !c.is_control() || *c == '\t');
     let mut kept: String = chars.by_ref().take(LINE_CHARS).collect();
-    if chars.next().is_some() {
+    if chars.next().is_some() || (truncated && !kept.ends_with(LINE_TRUNCATED)) {
         // Keep room for the marker, so a cut line still says it was cut.
         kept = kept.chars().take(LINE_CHARS - LINE_TRUNCATED.chars().count()).collect();
         kept.push_str(LINE_TRUNCATED);
@@ -2061,6 +2171,76 @@ mod tests {
         cleanup(&dir);
     }
 
+    #[cfg(windows)]
+    thread_local! {
+        static LOCK_EULA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(windows)]
+    pub(super) fn lock_new_eula(path: &Path, backup: &Path) -> Option<[fs::File; 2]> {
+        use std::os::windows::fs::OpenOptionsExt;
+        LOCK_EULA.with(|flag| flag.replace(false)).then(|| {
+            // Simulate a scanner preventing both rollback and relocation of the original.
+            [path, backup].map(|file| fs::OpenOptions::new().read(true).share_mode(1).open(file).unwrap())
+        })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_eula_rollback_reports_the_retained_recovery_file() {
+        for previous in [None, Some("# original\r\neula=false\r\n")] {
+            let dir = fixture_directory();
+            let mut value = definition();
+            value.id = dir.file_name().unwrap().to_str().unwrap().into();
+            let path = dir.join("eula.txt");
+            if let Some(bytes) = previous {
+                fs::write(&path, bytes).unwrap();
+            }
+            save_definition(&dir, &value).unwrap();
+            use std::os::windows::fs::OpenOptionsExt;
+            let config = fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("server.json")).unwrap();
+            value.eula_accepted = true;
+            LOCK_EULA.with(|flag| flag.set(true));
+            let error = expected(save_eula(&dir, &value).unwrap_err());
+            drop(config);
+            assert!(eula_file_accepted(&dir));
+            assert_eq!(error.code, "server.eulaNotRestored");
+            let recovery = Path::new(error.params["path"].as_str().unwrap());
+            assert!(recovery.starts_with(&dir) && recovery.is_file());
+            let published = fs::read(&path).unwrap();
+            fs::write(&path, "user edit").unwrap();
+            assert!(recover_eula(&dir).is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"user edit");
+            assert!(recovery.is_file());
+            fs::write(&path, published).unwrap();
+            recover_eula(&dir).unwrap();
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), previous);
+            assert!(!recovery.exists());
+            cleanup(&dir);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retained_original_cannot_undo_a_committed_eula_save() {
+        let dir = fixture_directory();
+        let mut value = definition();
+        value.id = dir.file_name().unwrap().to_str().unwrap().into();
+        save_definition(&dir, &value).unwrap();
+        fs::write(dir.join("eula.txt"), "eula=false\n").unwrap();
+        value.eula_accepted = true;
+        LOCK_EULA.with(|flag| flag.set(true));
+        save_eula(&dir, &value).unwrap();
+        let backup = dir.join(".launcher-eula-true.original.staged");
+        assert!(backup.exists(), "the scanner should have prevented cleanup");
+        recover_eula(&dir).unwrap();
+        require_eula(&load_definition(&dir).unwrap(), &dir).unwrap();
+        value.eula_accepted = false;
+        save_eula(&dir, &value).unwrap();
+        assert!(!eula_file_accepted(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn failed_eula_save_restores_the_previous_eula_file_or_its_absence() {
         let dir = fixture_directory();
@@ -2175,6 +2355,23 @@ mod tests {
             assert!(fs::metadata(&previous).unwrap().len() > LOG_LIMIT, "round {round} lost the archive");
             assert_eq!(fs::read_to_string(&current).unwrap().lines().count(), 2, "round {round}");
         }
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn saving_properties_cannot_exceed_the_read_limit() {
+        let dir = fixture_directory();
+        let mut value = definition();
+        value.id = dir.file_name().unwrap().to_str().unwrap().into();
+        save_definition(&dir, &value).unwrap();
+        let json = fs::read(dir.join("server.json")).unwrap();
+        let comment = "#".repeat(MAX_PROPERTIES_BYTES as usize);
+        fs::write(dir.join("server.properties"), &comment).unwrap();
+        value.settings.max_memory_mb = 4096;
+        let error = crate::errors::AppError::from(save_settings(&dir, &value).unwrap_err());
+        assert_eq!(error.code, "server.propertiesTooLarge");
+        assert_eq!(fs::read(dir.join("server.json")).unwrap(), json);
+        assert!(properties(&dir).unwrap() == comment);
         cleanup(&dir);
     }
 
@@ -2536,6 +2733,44 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn surviving_server_blocks_update_and_reset_without_becoming_an_owned_child() {
+        let root = fixture_directory();
+        let state = Arc::new(LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client()));
+        let id = definition().id;
+        let dir = server_directory(&state, &id).unwrap();
+        let records = server_records(&state).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&records).unwrap();
+        let identity = process::current().unwrap();
+        let mut record = ServerRecord {
+            server_id: id.clone(), directory: Some(dir.canonicalize().unwrap()),
+            pid: identity.pid, created: identity.created, bind_address: "127.0.0.1".parse().unwrap(), port: 25570,
+        };
+        let path = records.join(format!("{id}.json"));
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let registry = ServerRegistry::default();
+        let updates = crate::updates::UpdateService::default();
+        let busy = || crate::updates::activity(&state, &updates, &registry).unwrap().servers;
+        assert!(!registry.any_running());
+        assert!(busy());
+        let auth = crate::auth::AuthService::new(state.data_dir.clone(), &state.snapshot().unwrap().config);
+        let mcp = crate::assistant::McpService::default();
+        let reset = run(crate::commands::reset_launcher_state_inner(&state, &auth, &registry, &mcp, &updates));
+        assert_eq!(reset.err().as_deref(), Some(crate::errors::RESET_SERVER_RUNNING));
+        record.created += 1;
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(!busy());
+        fs::remove_dir(dir).unwrap();
+        assert!(!busy(), "a stale process stays stale when its folder disappears");
+        record.created = identity.created;
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(busy(), "a live process with an unverifiable folder must block installation");
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn server_records_refuse_only_verified_processes_and_discard_stale_data() {
         let root = fixture_directory();
         let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
@@ -2638,6 +2873,32 @@ mod tests {
     }
 
     #[test]
+    fn redacted_console_lines_keep_truncation_on_both_log_read_paths() {
+        let root = fixture_directory();
+        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let value = definition();
+        let id = &value.id;
+        let dir = server_directory(&state, id).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        save_definition(&dir, &value).unwrap();
+        let registry = ServerRegistry::default();
+        registry.fixture_alive(id);
+        let entry = registry.process(id).unwrap().unwrap();
+        let line = format!("Authorization: Bearer {}", "private".repeat(3000));
+        let input = format!("{line}\n{line}");
+        run(registry.pump(input.as_bytes(), entry, id.clone(), dir, "stdout", None));
+        for reader in [&registry, &ServerRegistry::default()] {
+            let logs = read_managed_server_logs_for_state(&state, reader, id, None).unwrap();
+            assert_eq!(logs.len(), 2);
+            for log in logs {
+                assert_eq!(log.message, format!("Authorization: [已隐藏]{LINE_TRUNCATED}"));
+            }
+        }
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn long_console_lines_keep_their_truncation_marker() {
         run(async {
             let dir = fixture_directory();
@@ -2659,6 +2920,22 @@ mod tests {
             assert_eq!(registry.logs.lock().unwrap()[id].back().unwrap().message, "b".repeat(100));
             cleanup(&dir);
         });
+    }
+
+    #[test]
+    fn server_command_errors_serialize_specific_codes() {
+        // Infer the actual error type of each Tauri command without a running window.
+        fn wire<A, T, E, F>(_: impl FnOnce(A) -> F, detail: &str) -> Value
+        where
+            F: std::future::Future<Output = Result<T, E>>,
+            E: From<String> + Serialize,
+        {
+            serde_json::to_value(E::from(detail.to_owned())).unwrap()
+        }
+        let settings = wire(|(s, r, id, v)| update_managed_server(s, r, id, v), SETTINGS_NOT_RESTORED);
+        let command = wire(|(a, s, r, id, c)| send_managed_server_command(a, s, r, id, c), CONSOLE_TIMEOUT);
+        assert_eq!(settings["code"], "server.settingsNotRestored");
+        assert_eq!(command["code"], "server.consoleTimeout");
     }
 
     #[test]

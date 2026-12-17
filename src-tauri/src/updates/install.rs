@@ -47,7 +47,7 @@ pub(crate) fn copy_helper(executable: &Path, staged: &StagedUpdate) -> Result<Pa
     let copied = std::io::copy(&mut source, &mut copy).and_then(|_| copy.sync_all());
     if copied.is_err() {
         drop(copy);
-        let _ = std::fs::remove_file(&target);
+        let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&target));
         return Err("无法准备更新交接程序".into());
     }
     Ok(target)

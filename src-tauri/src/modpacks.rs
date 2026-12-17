@@ -265,14 +265,14 @@ pub(crate) const PLATFORM_REFUSED: &str = "整合包平台请求失败（HTTP ";
 pub(crate) const PLATFORM_INTERRUPTED: &str = "整合包元数据传输失败";
 
 async fn json_response<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, String> {
-    let response = request.send().await.map_err(|_| PLATFORM_UNREACHABLE)?;
+    let response = crate::resources::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
     json_body(response).await
 }
 
 /// Like `json_response`, with something the platform no longer has (404 or
 /// 410) as `None`; every other failure is still an error.
 async fn json_response_or_missing<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<Option<T>, String> {
-    let response = request.send().await.map_err(|_| PLATFORM_UNREACHABLE)?;
+    let response = crate::resources::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
     if matches!(response.status().as_u16(), 404 | 410) {
         return Ok(None);
     }
@@ -564,6 +564,7 @@ impl PackFileDownload<'_> {
                 };
                 let error = match result {
                     Ok(()) => return Ok(()),
+                    Err(error) if error == crate::network::Error::Authentication.code() => return Err(error),
                     Err(error) => error,
                 };
                 let after = slot.as_ref().map(crate::parts::ResumablePart::mark);
@@ -670,7 +671,12 @@ async fn fetch_whole(
     if let Some(failure) = crate::request_pacing::cooldown(&origin) {
         return Err(format!("整合包文件下载失败（HTTP {}）", failure.status));
     }
-    let response = within_stall(&control, request.send()).await?.map_err(|_| "整合包文件下载失败")?;
+    let response = crate::parts::transfer_response(within_stall(&control, request.send()).await?)
+        .map_err(|error| if error == crate::network::Error::Authentication.code() {
+            error
+        } else {
+            "整合包文件下载失败".into()
+        })?;
     if !response.status().is_success() {
         // The wait the server asks for holds for every later request to it.
         let failure = crate::request_pacing::HttpFailure::from_response(&response);
@@ -2065,7 +2071,9 @@ fn import_folder_name(
 ) -> Result<String, String> {
     // An unfinished restore or pack update keeps its parked folder's name.
     let name = crate::commands::unique_version_folder_name_unless(root, desired, fallback, |name| {
-        instances::require_version_available(state, root, name).is_err()
+        instances::require_version_available(state, root, name).is_err_and(|error| {
+            matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
+        })
     });
     crate::commands::require_non_official_folder_name(state, config, &name)?;
     instances::require_version_available(state, root, &name)?;
@@ -2561,7 +2569,7 @@ async fn curseforge_pack_versions(
 }
 
 #[tauri::command]
-pub async fn list_modpack_versions(state: State<'_, Arc<LauncherState>>, project_id: String) -> Result<Vec<ModpackVersion>, String> {
+pub async fn list_modpack_versions(state: State<'_, Arc<LauncherState>>, project_id: String) -> crate::errors::AppResult<Vec<ModpackVersion>> {
     let mut versions = fetch_pack_versions(&state, &project_id).await?;
     versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
     versions
@@ -2757,12 +2765,12 @@ async fn install_modrinth_modpack_body(
         crate::minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)?;
         let api = client(&state, false)?;
         let project: ApiProject =
-            json_response(api.get(format!("{API}/project/{project_id}"))).await?;
+            crate::resources::task_metadata(state, json_response(api.get(format!("{API}/project/{project_id}")))).await?;
         if project.project_type != "modpack" {
             return Err("所选项目不是整合包".into());
         }
         let version: ApiVersion =
-            json_response(api.get(format!("{API}/version/{modpack_version_id}"))).await?;
+            crate::resources::task_metadata(state, json_response(api.get(format!("{API}/version/{modpack_version_id}")))).await?;
         if version.project_id != project.id {
             return Err("整合包版本不属于所选项目".into());
         }
@@ -3071,9 +3079,9 @@ async fn build_shared_export_plan(
     let hashes: Vec<_> = hash_matches.keys().cloned().collect();
     let mut mappings = HashMap::<String, ApiVersion>::new();
     for chunk in hashes.chunks(100) {
-        state.control.checkpoint().await?;
-        let result: HashMap<String, ApiVersion> = json_response(api.post(format!("{API}/version_files"))
-            .json(&json!({"algorithm":"sha512","hashes":chunk}))).await?;
+        let request = api.post(format!("{API}/version_files"))
+            .json(&json!({"algorithm":"sha512","hashes":chunk}));
+        let result: HashMap<String, ApiVersion> = crate::resources::task_metadata(state, json_response(request)).await?;
         mappings.extend(result);
     }
     let mut index_files = Vec::new();
@@ -6394,6 +6402,12 @@ mod tests {
             crate::models::Persisted { config: config.clone(), ..Default::default() },
             crate::storage::test_client(),
         );
+        cache_official_import_name(&state);
+        let error = import_folder_name(&state, &config, &root, "1.19.4", "1.21.1").unwrap_err();
+        assert_eq!(crate::errors::expected(error).code, "instance.officialVersionName");
+    }
+
+    fn cache_official_import_name(state: &LauncherState) {
         let manifest = serde_json::json!({
             "latest": { "release": "1.19.4", "snapshot": "1.19.4" },
             "versions": [{
@@ -6403,8 +6417,23 @@ mod tests {
             }]
         });
         std::fs::write(state.data_dir.join("version-manifest-mojang.json"), manifest.to_string()).unwrap();
-        let error = import_folder_name(&state, &config, &root, "1.19.4", "1.21.1").unwrap_err();
-        assert_eq!(crate::errors::expected(error).code, "instance.officialVersionName");
+    }
+
+    #[test]
+    fn a_conversion_directory_error_does_not_exhaust_import_names() {
+        let holder = instances::StagingDirectory::create(test_root()).unwrap();
+        let state = import_fixture(holder.path());
+        let config = state.snapshot().unwrap().config;
+        let root = Path::new(&config.game_directory);
+        fs::write(state.data_dir.join("instance-conversions"), b"not a directory").unwrap();
+
+        // Only the requested name is official. Trying a suffix or UUID would bypass this check.
+        cache_official_import_name(&state);
+        let error = import_folder_name(&state, &config, root, "1.19.4", "1.21.1").unwrap_err();
+        assert_eq!(error, crate::errors::INSTANCE_OFFICIAL_NAME);
+
+        let error = instances::require_version_available(&state, root, "Pack").unwrap_err();
+        assert_eq!(import_folder_name(&state, &config, root, "Pack", "1.21.1").unwrap_err(), error);
     }
 
     #[test]

@@ -732,7 +732,9 @@ async fn prepare(state: &Arc<LauncherState>, instance_id: &str, new_version_id: 
 async fn modrinth_upstream(state: &Arc<LauncherState>, pack: &ManagedPack, new_version_id: &str, include_optional: bool) -> Result<Upstream, String> {
     let api = client(state, false)?;
     let base = modrinth_api();
-    let version: ApiVersion = json_response(api.get(format!("{base}/version/{new_version_id}"))).await?;
+    let version: ApiVersion = crate::resources::task_metadata(
+        state, json_response(api.get(format!("{base}/version/{new_version_id}"))),
+    ).await?;
     if version.project_id != pack.project_id || version.id != new_version_id {
         return Err(VERSION_MISMATCH.into());
     }
@@ -745,7 +747,9 @@ async fn modrinth_upstream(state: &Arc<LauncherState>, pack: &ManagedPack, new_v
     // An installed version Modrinth no longer has (404 or 410) cannot be
     // compared, so any other version of the pack is allowed (the check says
     // so); any other failure stops the plan.
-    let installed = json_response_or_missing::<ApiVersion>(api.get(format!("{base}/version/{}", pack.version_id))).await?;
+    let installed = crate::resources::task_metadata(
+        state, json_response_or_missing::<ApiVersion>(api.get(format!("{base}/version/{}", pack.version_id))),
+    ).await?;
     if let Some(installed) = installed {
         if installed.project_id != pack.project_id {
             return Err(VERSION_MISMATCH.into());
@@ -913,7 +917,7 @@ pub async fn plan_modpack_update(
 /// No resource transaction of the instance waits for recovery: an
 /// interrupted one can leave a content folder parked beside its journal (so
 /// missing), which a plan would read as the user's deletions.
-fn require_no_resource_transaction(directory: &Path) -> Result<(), String> {
+pub(crate) fn require_no_resource_transaction(directory: &Path) -> Result<(), String> {
     for folder in ["mods", "resourcepacks", "shaderpacks"] {
         crate::resources::resource_transactions::require_no_pending(&safe_join(directory, folder)?)?;
     }

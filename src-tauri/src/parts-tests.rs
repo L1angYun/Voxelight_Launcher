@@ -1274,6 +1274,24 @@ fn a_segment_told_to_wait_long_ends_the_transfer_without_asking_for_the_rest() {
 }
 
 #[test]
+fn a_proxy_refusal_stops_other_helpers_from_retrying_the_range() {
+    use range_server::{RangeServer, Scripted};
+    let whole = big(24 * MIB);
+    let root = Root::new();
+    let server = RangeServer::repeating(vec![
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().paced(512 * 1024, Duration::from_millis(20)),
+        Scripted::status(407),
+        Scripted::ranged(&whole, "\"v\"").delayed(Duration::from_millis(50)),
+    ]);
+    let hooks = Limited::new(3);
+    let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
+    let (result, _) = segmented_once(&server, &mut slot, whole.len() as u64, &hooks);
+    assert_eq!(result.unwrap_err(), crate::network::Error::Authentication.code());
+    assert_eq!(server.count(), 3, "the successful helper must not retry the refused range");
+    assert_eq!(hooks.connections.in_use(), 0);
+}
+
+#[test]
 fn a_segment_from_an_untrusted_answer_fails_the_transfer() {
     use range_server::{RangeServer, Scripted};
     let whole = big(32 * MIB);

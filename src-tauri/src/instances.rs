@@ -1040,15 +1040,14 @@ fn conversion_profile_path(journal: &ConversionJournal, target: &Path) -> Result
     safe_join(target, &format!("{}.json", journal.name))
 }
 
-/// A prepared target is only rolled back when it is provably ours: its profile
-/// hash is recorded and it holds nothing but the profile (and possibly an
-/// identical jar copy). Anything else is left untouched and the journal kept.
+/// Only the profile can be verified, even for legacy journals. Leave any
+/// other contents untouched and retain the journal for explicit recovery.
 fn rollback_prepared_conversion(
     state: &LauncherState,
     journal: &ConversionJournal,
 ) -> Result<(), String> {
     let target = conversion_target(journal)?;
-    if target.exists() {
+    if target.try_exists().map_err(|error| error.to_string())? {
         if !target.is_dir() {
             return Err("实例转换目标已存在且不是文件夹，已保留原内容".into());
         }
@@ -1068,29 +1067,13 @@ fn rollback_prepared_conversion(
         }
         // A crash between creating the folder and writing its profile leaves an
         // empty folder we just made. Anything else must be provably ours.
-        if owned && journal.profile_sha256.is_some() {
+        if owned {
             if entries != 1 {
                 return Err("实例转换目标含有非启动器创建的文件，已保留原文件夹".into());
             }
             fs::remove_file(&profile).map_err(|error| format!("无法回滚实例转换：{error}"))?;
-        } else if owned {
-            let allowed = [
-                format!("{}.json", journal.name),
-                format!("{}.jar", journal.name),
-            ];
-            for entry in fs::read_dir(&target).map_err(|error| error.to_string())? {
-                let entry = entry.map_err(|error| error.to_string())?;
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !allowed.iter().any(|value| value.eq_ignore_ascii_case(&name)) {
-                    return Err("实例转换目标含有非启动器创建的文件，已保留原文件夹".into());
-                }
-            }
         }
-        if owned && journal.profile_sha256.is_none() {
-            fs::remove_dir_all(&target)
-        } else {
-            fs::remove_dir(&target)
-        }.map_err(|error| format!("无法回滚实例转换：{error}"))?;
+        fs::remove_dir(&target).map_err(|error| format!("无法回滚实例转换：{error}"))?;
         // The folder is gone: a record a scan made for it goes too.
         let root = conversion_target_root(journal)?;
         state.update(|data| {
@@ -1422,32 +1405,35 @@ pub(crate) fn normalized_folder_identity(folder: &str) -> String {
 }
 
 pub(crate) fn matches_version_folder(record: &Instance, folder: &str, version: &str) -> bool {
-    if !record.is_version_folder() {
-        return false;
-    }
-    if record.version_id == version {
-        return crate::models::same_game_folder_path(&record.game_folder, folder);
+    record.is_version_folder()
+        && crate::models::same_game_folder_path(&record.game_folder, folder)
+        && same_version_folder(Path::new(folder), &record.version_id, version)
+}
+
+/// An old spelling is valid only if both names still resolve to one directory.
+pub(crate) fn same_version_folder(root: &Path, id: &str, version: &str) -> bool {
+    if id == version {
+        return true;
     }
     if !cfg!(windows) {
         return false;
     }
-    let same_name = if record.version_id.is_ascii() && version.is_ascii() {
-        record.version_id.eq_ignore_ascii_case(version)
+    let same_name = if id.is_ascii() && version.is_ascii() {
+        id.eq_ignore_ascii_case(version)
     } else {
-        record.version_id.chars().flat_map(char::to_uppercase)
-            .eq(version.chars().flat_map(char::to_uppercase))
+        id.chars().flat_map(char::to_uppercase).eq(version.chars().flat_map(char::to_uppercase))
     };
-    if !same_name || !crate::models::same_game_folder_path(&record.game_folder, folder) {
+    if !same_name {
         return false;
     }
     // Case-sensitive directories can contain both spellings.
     let identity = |name: &str| {
-        safe_join(Path::new(folder), &format!("versions/{name}"))
+        safe_join(root, &format!("versions/{name}"))
             .ok()?
             .canonicalize()
             .ok()
     };
-    identity(version).is_some_and(|path| identity(&record.version_id) == Some(path))
+    identity(version).is_some_and(|path| identity(id) == Some(path))
 }
 
 pub(crate) fn set_version_directory(record: &mut Instance, directory: &str) {
@@ -1834,6 +1820,7 @@ fn scan_folders_once(
         .unwrap_or_default();
     let published_packs = state.control.deferred_pack_directories(&config);
     let mut folders_changed = false;
+    let mut expired_icons = Vec::new();
     let reconciled = state.update(|data| {
         if data.config.game_folder_roots() != snapshot.config.game_folder_roots() {
             folders_changed = true;
@@ -1844,6 +1831,7 @@ fn scan_folders_once(
         }
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut changed = config_changed;
+        let mut replaced_loaders = Vec::new();
         for scan in &scans {
             let Some(root) = scan.root.as_deref() else {
                 continue;
@@ -1894,6 +1882,10 @@ fn scan_folders_once(
                 };
                 let record = &mut data.instances[index];
                 seen.insert(record.id.clone());
+                // Recovery validates the exact identity saved before the swap.
+                if !matches!(backup_folder(state, &record.id).and_then(|folder| read_intent(&folder)), Ok(None)) {
+                    continue;
+                }
                 if record.folder_missing_since.take().is_some() {
                     changed = true;
                 }
@@ -1922,14 +1914,16 @@ fn scan_folders_once(
                 }
                 // Publication may have replaced a deleted shared version before
                 // register_version_instance could switch it to the pack directory.
-                if !record.hidden && !published_packs.is_empty() {
+                if !published_packs.is_empty() {
                     let directory = root.join("versions").join(&name);
-                    if published_packs.contains(&directory)
-                        && (!record.isolated || Path::new(&record.game_directory) != directory)
-                    {
-                        set_version_directory(record, &crate::storage::display_profile_path(&directory));
-                        record.isolated = true;
-                        changed = true;
+                    if published_packs.contains(&directory) {
+                        replaced_loaders.push((&scan.configured, &version.id));
+                        if record.hidden || !record.isolated || Path::new(&record.game_directory) != directory {
+                            record.hidden = false;
+                            set_version_directory(record, &crate::storage::display_profile_path(&directory));
+                            record.isolated = true;
+                            changed = true;
+                        }
                     }
                 }
                 let vanilla = record.loader == "vanilla";
@@ -2023,7 +2017,9 @@ fn scan_folders_once(
             release_loader_parent(data, &parent, &folder);
         }
         for index in expired.into_iter().rev() {
-            data.instances.remove(index);
+            if let Some(icon) = data.instances.remove(index).icon_path {
+                expired_icons.push(icon);
+            }
             changed = true;
         }
         // 2. Records written before this model have no kind; they are managed
@@ -2037,6 +2033,17 @@ fn scan_folders_once(
         // 3. A loader profile that only exists because a named instance was
         //    published from it is kept on disk but hidden. Restoring it clears
         //    the reference, so the user's choice survives the next scan.
+        // A published pack may have reused a deleted loader's folder name.
+        for child in &mut data.instances {
+            let Some(parent) = child.derived_from.as_deref() else { continue };
+            if replaced_loaders.iter().any(|(folder, name)| {
+                crate::models::same_game_folder_path(&child.game_folder, folder)
+                    && same_version_folder(Path::new(folder), parent, name)
+            }) {
+                child.derived_from = None;
+                changed = true;
+            }
+        }
         let parent_keys: std::collections::HashSet<(String, String)> = data
             .instances
             .iter()
@@ -2067,6 +2074,9 @@ fn scan_folders_once(
         return Ok(None);
     }
     reconciled?;
+    for icon in expired_icons {
+        release_unused_icon(state, Some(&icon));
+    }
     Ok(Some(InstanceScanReport { active_versions }))
 }
 
@@ -2683,7 +2693,7 @@ pub(crate) fn icon_is_referenced(state: &LauncherState, icon: &str) -> Result<bo
     Ok(false)
 }
 
-fn release_unused_icon(state: &LauncherState, icon: Option<&str>) {
+pub(crate) fn release_unused_icon(state: &LauncherState, icon: Option<&str>) {
     let Some(icon) = icon else { return };
     if let Some(path) = custom_icon_path(state, icon) {
         // If even one backup cannot be checked, keep the image.
@@ -4827,6 +4837,7 @@ fn restore_inner_using(
     }
 
     let (previous_backup, original) = if directory_present(&paths.live)? {
+        crate::resources::recover_game_deletions(state, &paths.live)?;
         let backup = backup_inner(state, &current)?;
         let id = Uuid::parse_str(&backup.id).map_err(|_| "恢复前备份标识无效")?;
         let original = identify_archive(id, &read_backup(Path::new(&backup.path))?)?;
@@ -4972,6 +4983,7 @@ pub(crate) fn stage_pack_update(state: &LauncherState, current: &Instance) -> Ap
     if directory_present(&paths.previous)? || directory_present(&paths.stage)? {
         return Err("更新副本目录已存在".into());
     }
+    crate::resources::recover_game_deletions(state, &directory)?;
     let previous_backup = backup_inner(state, current)?;
     crate::modpacks::pack_update::at(&directory, "backup");
     let id = Uuid::parse_str(&previous_backup.id).map_err(|_| "更新前备份标识无效")?;
@@ -6041,6 +6053,11 @@ mod backup_recovery_tests {
             tokio::task::spawn_blocking(move || {
                 let backup = backup_inner(&state, &before.instance).unwrap();
                 fs::write(live.join("fixture"), b"user edits after backup").unwrap();
+                let stage = live.join(format!("mods/.launcher-delete-{}", Uuid::new_v4()));
+                fs::create_dir_all(stage.join("mods")).unwrap();
+                fs::write(stage.join("mods/A.jar"), b"deleted").unwrap();
+                fs::write(stage.join("delete-intent.json"), br#"{"files":[{"folder":"mods","name":"A.jar"}]}"#).unwrap();
+                fs::write(stage.join("committed"), b"").unwrap();
                 let result = restore_inner(&state, &before.instance.id, &backup.id).unwrap();
                 assert_eq!(
                     fs::read(live.join("fixture")).unwrap(),
@@ -6053,6 +6070,7 @@ mod backup_recovery_tests {
         });
         crate::modpacks::cleanup_stale_pack_staging(&state);
         let preserve = PathBuf::from(result.previous_directory.unwrap());
+        assert_eq!(fs::read_dir(preserve.join("mods")).unwrap().count(), 0);
         assert_eq!(
             fs::read(preserve.join("fixture")).unwrap(),
             b"user edits after backup"
@@ -7379,6 +7397,38 @@ mod backup_recovery_tests {
             ]));
         }
         assert_eq!(fs::read(folder("broken").join(RESTORE_INTENT)).unwrap(), b"unfinished");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn case_rename_keeps_a_published_update_recoverable() {
+        let (holder, old, mut record, state) = c10_setup("renamed-version");
+        let game = holder.path().join("game");
+        let live = game.join("versions/Pack");
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::rename(old, &live).unwrap();
+        fs::write(live.join("Pack.json"), br#"{"id":"Pack"}"#).unwrap();
+        record.version_id = "Pack".into();
+        record.kind = "version".into();
+        record.isolated = true;
+        record.loader = "vanilla".into();
+        record.game_folder = game.display().to_string();
+        record.game_directory = live.display().to_string();
+        state.update(|data| {
+            data.instances[0] = record.clone();
+            Ok(())
+        }).unwrap();
+        blocking(&runtime(), move || {
+            let (stage, _) = c10_prepare_intent(&state, &record);
+            fs::rename(&live, &stage.paths.previous).unwrap();
+            fs::rename(stage.path(), &live).unwrap();
+            drop(stage);
+            fs::rename(&live, live.with_file_name("pack")).unwrap();
+            sync_version_instances(&state).unwrap();
+            assert_eq!(interrupted_instances(&state).unwrap().len(), 1);
+            recover_restore_inner(&state, &record.id).unwrap();
+            assert!(interrupted_instances(&state).unwrap().is_empty());
+        });
     }
 
     #[test]
@@ -9371,6 +9421,22 @@ mod backup_recovery_tests {
         assert!(require_no_pending_restore(&state, "pending").is_err());
         assert!(crate::commands::delete_instance_inner(&state, "pending", true, true).is_err());
         assert!(source.join("saves/World/level.dat").exists());
+    }
+
+    #[test]
+    fn legacy_conversion_preserves_an_unverified_jar() {
+        let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
+        let target = root.join("versions/First");
+        crate::commands::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+        let journal = conversion_journal("original", &source, &target, "First", "prepared");
+        write_conversion_journal(&state, &journal).unwrap();
+        fs::write(target.join("First.jar"), b"user copy").unwrap();
+        recover_pending_conversions(&state);
+        assert_eq!(fs::read(target.join("First.jar")).unwrap(), b"user copy");
+        assert!(conversion_journal_path(&state, "original").unwrap().is_file());
+        fs::remove_file(target.join("First.jar")).unwrap();
+        recover_conversion_inner(&state, "original").unwrap();
+        assert!(!target.exists());
     }
 
     #[test]

@@ -447,29 +447,35 @@ pub(crate) fn record_modrinth_limit(origin: &str, response: &reqwest::Response) 
     failure.status == 429 || failure.retry_after.is_some_and(|delay| !delay.is_zero())
 }
 
-async fn api_json<T: DeserializeOwned>(
-    client: &reqwest::Client,
-    endpoint: &str,
-    query: &[(String, String)],
-) -> Result<T, String> {
-    let base = modrinth_api();
+/// All Modrinth API requests, including pack metadata and identification POSTs,
+/// observe the same server deadline before processing their own response format.
+pub(crate) async fn send_modrinth(
+    request: reqwest::RequestBuilder,
+    unavailable: &str,
+) -> Result<reqwest::Response, String> {
     let origin = modrinth_origin()?;
     if crate::request_pacing::cooldown(&origin).is_some() {
         return Err(MODRINTH_RATE_LIMITED.into());
     }
-    let response = client
-        .get(format!("{base}/{endpoint}"))
-        .query(query)
-        .send()
-        .await
+    let response = request.send().await
         .map_err(|error| crate::network::proxy_auth_code(&error)
-            .unwrap_or_else(|| MODRINTH_UNREACHABLE.into()))?;
+            .unwrap_or_else(|| unavailable.into()))?;
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
         return Err(crate::network::Error::Authentication.code().into());
     }
     if record_modrinth_limit(&origin, &response) {
         return Err(MODRINTH_RATE_LIMITED.into());
     }
+    Ok(response)
+}
+
+async fn api_json<T: DeserializeOwned>(
+    client: &reqwest::Client,
+    endpoint: &str,
+    query: &[(String, String)],
+) -> Result<T, String> {
+    let request = client.get(format!("{}/{endpoint}", modrinth_api())).query(query);
+    let response = send_modrinth(request, MODRINTH_UNREACHABLE).await?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(MODRINTH_NOT_FOUND.into());
     }
@@ -1100,6 +1106,9 @@ pub(crate) fn resource_parts(state: &LauncherState, directory: &Path) -> Option<
 /// HTTP status and for what the HTTP library reports in English (a dropped
 /// connection, a broken body); the launcher's own messages stay as they are.
 pub(crate) fn transfer_message(error: String, source: &str) -> String {
+    if error == crate::network::Error::Authentication.code() {
+        return error;
+    }
     if let Some(rest) = error.strip_prefix("下载失败（HTTP ") {
         return format!("{source} 资源下载失败（HTTP {rest}");
     }
@@ -1220,7 +1229,8 @@ async fn download_resumable(
             failures += 1;
         }
         // No retry changes these answers, as before C9: they end the download.
-        let settled = refused(&error)
+        let settled = error == crate::network::Error::Authentication.code()
+            || refused(&error)
             || error == crate::parts::SIZE_MISMATCH
             || error == crate::parts::OVERRUN
             || untrusted.load(std::sync::atomic::Ordering::SeqCst);
@@ -1326,9 +1336,15 @@ async fn download_verified_progress(
                 }
             };
             let control = &state.control;
-            let response = crate::parts::within_stall(&control, client.get(url.clone()).send())
-                .await?
-                .map_err(|_| DownloadAttemptError::Retry("下载 Modrinth 资源失败，请重试".into()))?;
+            let response = crate::parts::transfer_response(
+                crate::parts::within_stall(&control, client.get(url.clone()).send()).await?,
+            ).map_err(|error| {
+                if error == crate::network::Error::Authentication.code() {
+                    DownloadAttemptError::Fatal(error)
+                } else {
+                    DownloadAttemptError::Retry("下载 Modrinth 资源失败，请重试".into())
+                }
+            })?;
             if !response.status().is_success() {
                 let http = crate::request_pacing::HttpFailure::from_response(&response);
                 http.record(&origin, Duration::from_millis(500 * (attempt + 1)));
@@ -2046,6 +2062,15 @@ pub async fn create_instance_for_resource(
     run_resource_request(state.inner(), Some(&app), &task_id, request).await?.created()
 }
 
+/// Only task-owned lookups follow pause and cancellation. Include the whole body read.
+pub(crate) async fn task_metadata<T, E: From<String>>(
+    state: &LauncherState,
+    request: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    state.control.checkpoint().await?;
+    state.control.during_cancellable_io(request).await?
+}
+
 async fn create_with_modrinth(
     state: &Arc<LauncherState>,
     app: Option<&AppHandle>,
@@ -2062,13 +2087,13 @@ async fn create_with_modrinth(
         let progress = ResourceProgress::new(app, &game_version);
         progress.stage(state, "resource-preflight", "检查资源及必需前置");
         let api = client(state, false)?;
-        let project: Project = api_json(&api, &format!("project/{project_id}"), &[]).await?;
+        let project: Project = task_metadata(state, api_json(&api, &format!("project/{project_id}"), &[])).await?;
         if project.project_type != kind.project_type() {
             return Err(expected("资源项目类型与所选分类不一致，已拒绝安装"));
         }
         let resource_loader = (kind == ResourceKind::Mod).then_some(loader.as_str());
         let selected = if let Some(id) = resource_version_id.as_deref() {
-            let selected = fetch_pinned_modrinth_version(&api, id, &project.id, kind).await?;
+            let selected = task_metadata(state, fetch_pinned_modrinth_version(&api, id, &project.id, kind)).await?;
             let lite = version_lite(&selected);
             // A "latest" Create of a shader or resource pack accepts any allowed
             // loader for its game version; its pinned retry accepts that version too.
@@ -2079,7 +2104,7 @@ async fn create_with_modrinth(
             }
             selected
         } else {
-            let versions = project_versions(&api, &project.id, &game_version, resource_loader).await?;
+            let versions = task_metadata(state, project_versions(&api, &project.id, &game_version, resource_loader)).await?;
             let metadata: Vec<_> = versions.iter().map(version_lite).collect();
             let chosen =
                 crate::resource_targets::validate_request(&metadata, kind, &loader, &game_version)?;
@@ -3238,10 +3263,12 @@ struct DeleteEntry {
 
 fn write_delete_intent(path: &Path, intent: &DeleteIntent) -> std::io::Result<fs::File> {
     use std::io::Write;
-    let mut file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
+    let temporary = path.with_extension("part");
+    let mut file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&temporary)?;
     file.lock()?;
     file.write_all(&serde_json::to_vec(intent)?)?;
     file.sync_all()?;
+    crate::instances::publish_archive_file(&temporary, path)?;
     Ok(file)
 }
 
@@ -3268,9 +3295,11 @@ fn delete_batch_using(
     let intent_path = stage.join(DELETE_INTENT);
     let committed = stage.join(DELETE_COMMITTED);
     // Two folders can have a file with the same name.
-    let cleanup = || {
-        let _ = fs::remove_file(&committed);
-        let _ = fs::remove_file(&intent_path);
+    let cleanup = |published: bool| {
+        if published {
+            let _ = fs::remove_file(&committed);
+            let _ = fs::remove_file(&intent_path);
+        }
         for folder in folders {
             let _ = fs::remove_dir(stage.join(folder));
         }
@@ -3278,7 +3307,7 @@ fn delete_batch_using(
     };
     for folder in folders {
         if let Err(error) = fs::create_dir(stage.join(folder)) {
-            cleanup();
+            cleanup(false);
             return Err(expected(format!("无法创建独立暂存目录：{error}")));
         }
     }
@@ -3290,7 +3319,7 @@ fn delete_batch_using(
     let intent = match write_delete_intent(&intent_path, &record) {
         Ok(intent) => intent,
         Err(error) => {
-            cleanup();
+            cleanup(false);
             return Err(expected(format!("无法创建独立暂存目录：{error}")));
         }
     };
@@ -3324,7 +3353,7 @@ fn delete_batch_using(
             return Err(expected(detail).with_param("removed", removed));
         }
         drop(intent);
-        cleanup();
+        cleanup(true);
         return Err(expected(message));
     }
     // Cleanup cannot turn an already committed deletion into a partial failure.
@@ -3339,7 +3368,7 @@ fn delete_batch_using(
     }
     if !kept {
         drop(intent);
-        cleanup();
+        cleanup(true);
     }
     Ok(())
 }
@@ -3368,7 +3397,7 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
 }
 
 // The stage in one resource folder can hold files from all three.
-fn deletion_stages(game: &Path) -> Result<Vec<PathBuf>, String> {
+fn deletion_stages(game: &Path, include_unpublished: bool) -> Result<Vec<PathBuf>, String> {
     let mut stages = Vec::new();
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
@@ -3386,7 +3415,8 @@ fn deletion_stages(game: &Path) -> Result<Vec<PathBuf>, String> {
             let stage = entry.path();
             reject_links(&stage)?;
             if entry.file_type().map_err(|_| crate::errors::RESOURCE_RECOVERY_REQUIRED)?.is_dir()
-                && stage.join(DELETE_INTENT).try_exists().unwrap_or(true)
+                && (stage.join(DELETE_INTENT).try_exists().unwrap_or(true)
+                    || include_unpublished && stage.join(DELETE_INTENT).with_extension("part").try_exists().unwrap_or(true))
             {
                 stages.push(stage);
             }
@@ -3400,18 +3430,19 @@ fn deletion_pending(stage: &Path) -> String {
 }
 
 fn require_no_deletions(game: &Path) -> Result<(), String> {
-    if let Some(stage) = deletion_stages(game)?.first() {
+    if let Some(stage) = deletion_stages(game, false)?.first() {
         return Err(deletion_pending(stage));
     }
     Ok(())
 }
 
 /// Only callers holding the operation lock may retry a deletion.
-fn recover_game_deletions(state: &LauncherState, game: &Path) -> Result<(), String> {
-    let stages = deletion_stages(game)?;
+pub(crate) fn recover_game_deletions(state: &LauncherState, game: &Path) -> Result<(), String> {
+    let stages = deletion_stages(game, true)?;
     if stages.is_empty() {
         return Ok(());
     }
+    crate::instances::require_directory_available(state, game)?;
     state.games.require_directory_stopped(game, None, false)?;
     let mut pending = None;
     for stage in stages {
@@ -3423,13 +3454,42 @@ fn recover_game_deletions(state: &LauncherState, game: &Path) -> Result<(), Stri
     pending.map_or(Ok(()), Err)
 }
 
+// An interrupted write can leave only the locked record and empty folders.
+// Never discard the record if any staged resource or unknown entry remains.
+fn reclaim_empty_deletion(stage: &Path, path: &Path, file: fs::File) -> Result<(), String> {
+    for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
+        let folder = stage.join(kind.folder());
+        if fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir() && !linked(&m)) {
+            let _ = fs::remove_dir(folder);
+        }
+    }
+    if !fs::read_dir(stage).is_ok_and(|mut entries| {
+        matches!(entries.next(), Some(Ok(entry)) if entry.path() == path) && entries.next().is_none()
+    }) {
+        return Err(deletion_pending(stage));
+    }
+    drop(file);
+    fs::remove_file(path).and_then(|_| fs::remove_dir(stage)).map_err(|error| error.to_string())
+}
+
 fn recover_deletion(stage: &Path) -> Result<(), String> {
     let intent_path = stage.join(DELETE_INTENT);
     reject_links(&intent_path)?;
     let mut intent = match fs::OpenOptions::new().read(true).write(true).open(&intent_path) {
         Ok(intent) => intent,
-        // An earlier version's stage has no record and stays as it is.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let path = intent_path.with_extension("part");
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_file() && !linked(&meta) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                _ => return Err(deletion_pending(stage)),
+            }
+            // A later cleanup would invalidate any inventory that captured this file.
+            let file = fs::OpenOptions::new().read(true).write(true).open(&path)
+                .map_err(|_| deletion_pending(stage))?;
+            file.try_lock().map_err(|_| deletion_pending(stage))?;
+            return reclaim_empty_deletion(stage, &path, file);
+        }
         Err(error) => return Err(format!("cannot open the deletion record in {}: {error}", stage.display())),
     };
     match intent.try_lock() {
@@ -3442,8 +3502,14 @@ fn recover_deletion(stage: &Path) -> Result<(), String> {
     }
     let mut bytes = Vec::new();
     (&mut intent).take(MAX_DELETE_INTENT_BYTES).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
-    let record: DeleteIntent = serde_json::from_slice(&bytes)
-        .map_err(|_| format!("the deletion record in {} is invalid; its files are kept", stage.display()))?;
+    let record: DeleteIntent = match serde_json::from_slice(&bytes) {
+        Ok(record) => record,
+        // Legacy writers could stop partway through the final file itself.
+        Err(error) if error.is_eof() && (bytes.len() as u64) < MAX_DELETE_INTENT_BYTES => {
+            return reclaim_empty_deletion(stage, &intent_path, intent);
+        }
+        Err(_) => return Err(format!("the deletion record in {} is invalid; its files are kept", stage.display())),
+    };
     let game = stage.parent().and_then(Path::parent).ok_or("invalid resource folder")?;
     let committed = match fs::symlink_metadata(stage.join(DELETE_COMMITTED)) {
         Ok(meta) if meta.is_file() && !linked(&meta) => true,
@@ -3860,6 +3926,36 @@ mod tests {
     }
 
     #[test]
+    fn deletion_publishes_only_complete_intents_and_reclaims_empty_stages() {
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = directory.join(format!("{DELETE_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        let intent = stage.join(DELETE_INTENT);
+        fs::write(intent.with_extension("part"), b"{").unwrap();
+        let record = DeleteIntent { files: vec![] };
+        assert!(write_delete_intent(&intent, &record).is_err());
+        assert!(!intent.exists());
+        require_no_deletions(&fixture.game).unwrap();
+        fs::write(stage.join("mods/A.jar"), b"user").unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert_eq!(fs::read(stage.join("mods/A.jar")).unwrap(), b"user");
+        fs::remove_file(stage.join("mods/A.jar")).unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert!(!stage.exists());
+
+        // Earlier versions wrote directly to the final name.
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        fs::write(&intent, b"{").unwrap();
+        fs::write(stage.join("mods/A.jar"), b"original").unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert!(intent.exists() && stage.join("mods/A.jar").is_file());
+        fs::remove_file(stage.join("mods/A.jar")).unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        require_no_deletions(&fixture.game).unwrap();
+        assert!(!stage.exists());
+    }
+
+    #[test]
     fn follow_c10_refresh_retries_after_reconnect_but_skips_busy_games() {
         let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
         let stage = interrupted_delete_stage(&directory);
@@ -3955,6 +4051,58 @@ mod tests {
         crate::modpacks::cleanup_stale_pack_staging(&fixture.state);
         assert!(!directory.join("B.jar").exists(), "a committed deletion is not undone");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 0, "the stage is reclaimed");
+    }
+
+    #[test]
+    fn committed_deletion_waits_for_restore_recovery() {
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = interrupted_delete_stage(&directory);
+        fs::write(stage.join(DELETE_COMMITTED), b"").unwrap();
+        let folder = fixture.state.data_dir.join("instance-backups/base");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("restore-in-progress.json");
+        fs::write(&path, serde_json::json!({
+            "token":uuid::Uuid::new_v4(), "before":{"gameDirectory":fixture.game},
+            "after":{"gameDirectory":fixture.game}, "selected":{"id":uuid::Uuid::new_v4(),"manifestSha256":"test"}
+        }).to_string()).unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert!(stage.join("mods/A.jar").is_file());
+        fs::remove_file(path).unwrap();
+        recover_interrupted_deletions(&fixture.state);
+        assert!(!stage.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_unpublished_deletion_defers_updates_but_not_launch() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = directory.join(format!("{DELETE_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        let part = stage.join(DELETE_INTENT).with_extension("part");
+        fs::write(&part, b"{").unwrap();
+        let state = Arc::new(fixture.state);
+        let update = |scanner: Option<fs::File>| tauri::async_runtime::block_on(resource_transactions::stage_commit_checked(
+            &state, &directory, "update", vec![], None, None, |_, _, _| true,
+            move |next, _| async move {
+                // Release after copying but before the directory swap.
+                drop(scanner);
+                fs::write(next.join("new.jar"), b"new").unwrap();
+                Ok(())
+            },
+        ));
+        // A scanner can prevent either opening for write or removal alone.
+        for share in [1, 3] {
+            let scanner = fs::OpenOptions::new().read(true).share_mode(share).open(&part).unwrap();
+            resource_transactions::require_launch_ready(&fixture.game).unwrap();
+            let error = update(Some(scanner)).unwrap_err();
+            assert!(error.starts_with(crate::errors::RESOURCE_DELETE_INCOMPLETE_PREFIX), "{error}");
+            assert!(!directory.join("new.jar").exists());
+        }
+        let (id, ()) = update(None).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+        resource_transactions::rollback(&directory, &id).unwrap();
+        assert!(!stage.exists() && !directory.join("new.jar").exists());
     }
 
     #[test]
@@ -5579,6 +5727,34 @@ mod tests {
     }
 
     #[test]
+    fn modrinth_identification_and_get_share_server_deadlines_in_both_directions() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("local.jar"), b"local").unwrap();
+        let cdn = RangeServer::new(Vec::new());
+        let runtime = c8_runtime();
+        for (get_first, status) in [(true, 429), (false, 503)] {
+            let api = RangeServer::new(vec![
+                Scripted::status(status).with_headers(vec![("Retry-After", "60".into())]),
+                json(serde_json::json!({})),
+            ]);
+            let _endpoints = Endpoints::set(&state, &api, &cdn);
+            let client = client(&state, false).unwrap();
+            let get = || runtime.block_on(api_json::<serde_json::Value>(&client, "search", &[])).err();
+            let identify = || runtime.block_on(resource_transactions::updates(
+                &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod,
+            )).unwrap().2;
+            let (first, second) = if get_first { (get(), identify()) } else { (identify(), get()) };
+            assert_eq!(api.count(), 1, "GET first = {get_first}");
+            assert_eq!(first.as_deref(), Some(MODRINTH_RATE_LIMITED));
+            assert_eq!(second.as_deref(), Some(MODRINTH_RATE_LIMITED));
+        }
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
     fn a_later_modrinth_batch_failure_preserves_earlier_matches() {
         let (root, state) = resource_fixture();
         let directory = mods(&state);
@@ -5839,6 +6015,43 @@ mod tests {
         assert!(!mods(&state).exists(), "no resource file");
         assert!(journals(&state).is_empty(), "no transaction");
         assert_eq!(task_row(&state, &task).status, "failed");
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
+    fn cancelling_modrinth_identification_stops_later_batches() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        for index in 0..201 {
+            fs::write(directory.join(format!("{index}.jar")), index.to_string()).unwrap();
+        }
+        let cdn = RangeServer::new(Vec::new());
+        let empty = json(serde_json::json!({}));
+        let api = RangeServer::new(vec![
+            modrinth_project(), json(modrinth_version("new", 2, &cdn, b"new")),
+            empty.clone().delayed(Duration::from_secs(1)), empty.clone(), empty,
+        ]);
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let request = modrinth_request(Some("new"));
+        let task = state.control.reserve_resource(request.clone()).unwrap();
+        let (result, ()) = c8_runtime().block_on(async {
+            let install = run_resource_request(&state, None, &task, request);
+            let cancel = async {
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    while api.count() < 3 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }).await.unwrap();
+                state.control.cancel(&task);
+            };
+            futures_util::future::join(install, cancel).await
+        });
+        assert_eq!(result.err().unwrap().code, "download.cancelled");
+        assert_eq!(api.header(2, ":path").as_deref(), Some("/version_files"));
+        assert_eq!(api.count(), 3, "no later identification requests after cancellation");
+        assert_eq!(cdn.count(), 0);
         drop(state);
         cleanup_fixture(root);
     }
@@ -9808,6 +10021,37 @@ mod tests {
 
     fn c9_bytes() -> Vec<u8> {
         (0..2 * C9_MIB + 7).map(|index| (index * 7 % 251) as u8).collect()
+    }
+
+    #[test]
+    fn modrinth_proxy_authentication_ends_small_and_resumable_downloads_immediately() {
+        let (root, state) = resource_fixture();
+        let parts = crate::parts::Reuse::new(crate::parts::PartStore::new(root.join("parts")));
+        let runtime = c8_runtime();
+        let mut outcomes = Vec::new();
+        for tunnel in [true, false] {
+            for size in [3, crate::parts::RESUME_MIN] {
+                let proxy = RangeServer::repeating(vec![Scripted::status(407)]);
+                let builder = reqwest::Client::builder();
+                let (client, url) = if tunnel {
+                    let tunnel = reqwest::Proxy::all(format!("http://{}", proxy.address)).unwrap();
+                    (builder.proxy(tunnel), "https://cdn.modrinth.com/data/test.jar".to_owned())
+                } else {
+                    (builder.no_proxy().resolve("cdn.modrinth.com", proxy.address.parse().unwrap()), c9_url(&proxy))
+                };
+                let file = ResourceFile {
+                    filename: "test.jar".into(), primary: true, url, size,
+                    hashes: FileHashes { sha512: "a".repeat(128) },
+                };
+                let result = runtime.block_on(download_verified_progress(
+                    &state, &file, &root.join("next"), Some(&parts), ResourceKind::Mod, client.build().unwrap(), None,
+                ));
+                outcomes.push((proxy.count(), result.unwrap_err()));
+            }
+        }
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(outcomes, vec![(1, "proxy.authentication".to_owned()); 4]);
     }
 
     #[test]

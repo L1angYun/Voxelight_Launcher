@@ -57,6 +57,7 @@ pub(crate) trait DependencySource {
 }
 
 struct ModrinthSource<'a> {
+    state: &'a LauncherState,
     api: &'a reqwest::Client,
     minecraft: &'a str,
     loader: Option<&'a str>,
@@ -65,14 +66,14 @@ struct ModrinthSource<'a> {
 
 impl DependencySource for ModrinthSource<'_> {
     async fn resolve_required(&self, project: &str) -> Result<RequiredResolution, String> {
-        super::project_versions(self.api, project, self.minecraft, self.loader)
+        task_metadata(self.state, project_versions(self.api, project, self.minecraft, self.loader))
             .await
             .map(RequiredResolution::Versions)
     }
 
     async fn pinned_version(&self, project: Option<&str>, version: &str) -> Result<Version, String> {
         identifier(version)?;
-        let value: Version = api_json(self.api, &format!("version/{version}"), &[]).await?;
+        let value: Version = task_metadata(self.state, api_json(self.api, &format!("version/{version}"), &[])).await?;
         if project.is_some_and(|project| project != value.project_id) {
             return Err("固定前置版本与项目标识不一致".into());
         }
@@ -168,21 +169,16 @@ pub struct RollbackResult {
 }
 
 async fn identify(
+    state: &LauncherState,
     api: &reqwest::Client,
     hashes: &[String],
     output: &mut HashMap<String, Version>,
 ) -> Result<(), String> {
     for batch in hashes.chunks(100) {
-        let response = api
+        let request = api
             .post(format!("{}/version_files", modrinth_api()))
-            .json(&serde_json::json!({"hashes": batch, "algorithm":"sha512"}))
-            .send()
-            .await
-            .map_err(|error| crate::network::proxy_auth_code(&error)
-                .unwrap_or_else(|| "无法通过 Modrinth 校验本地资源身份".into()))?;
-        if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-            return Err(crate::network::Error::Authentication.code().into());
-        }
+            .json(&serde_json::json!({"hashes": batch, "algorithm":"sha512"}));
+        let response = send_modrinth(request, "无法通过 Modrinth 校验本地资源身份").await?;
         if !response.status().is_success() {
             return Err(format!(
                 "Modrinth 资源识别失败（HTTP {}）",
@@ -201,6 +197,7 @@ async fn identify(
         let versions: HashMap<String, Version> =
             serde_json::from_slice(&bytes).map_err(|_| "Modrinth 资源身份数据格式无效")?;
         output.extend(versions);
+        state.control.checkpoint().await?;
     }
     Ok(())
 }
@@ -212,7 +209,7 @@ async fn scan(
     kind: ResourceKind,
 ) -> Result<Vec<LocalEntry>, String> {
     let mut entries = local_entries(state, directory, kind).await?;
-    identify_entries(api, &mut entries).await?;
+    identify_entries(state, api, &mut entries).await?;
     Ok(entries)
 }
 
@@ -248,12 +245,12 @@ async fn local_entries(
     Ok(entries)
 }
 
-async fn identify_entries(api: &reqwest::Client, entries: &mut [LocalEntry]) -> Result<(), String> {
+async fn identify_entries(state: &LauncherState, api: &reqwest::Client, entries: &mut [LocalEntry]) -> Result<(), String> {
     // Even if a later batch fails, all copies of an already identified
     // hash must stay out of the CurseForge scan.
     let mut values = HashMap::new();
     let hashes = entries.iter().map(|entry| entry.hash.clone()).collect::<Vec<_>>();
-    let result = identify(api, &hashes, &mut values).await;
+    let result = task_metadata(state, identify(state, api, &hashes, &mut values)).await;
     for entry in entries {
         entry.version = values.get(&entry.hash).cloned();
     }
@@ -655,11 +652,9 @@ where
                         crate::mod_metadata::refuse_duplicate_mod(&target, &next, &target)?;
                     }
                     for (name, _) in &entry.remove {
-                        if super::resource_file_name(name).1 {
-                            crate::mod_metadata::check_parked_bundle(
-                                &safe_join(&removed, name)?, name, &target,
-                            )?;
-                        }
+                        crate::mod_metadata::check_parked_bundle(
+                            &safe_join(&removed, name)?, name, &target,
+                        )?;
                     }
                 }
             }
@@ -764,10 +759,10 @@ fn history_root(directory: &Path) -> Result<PathBuf, String> {
     safe_join(parent, &format!(".launcher-resource-history/{name}"))
 }
 /// Earlier versions could leave a transaction folder behind when an install
-/// failed before its journal was written. Nothing can recover such a folder.
-/// Remove only exact UUID names without a journal that are older than
-/// `min_age`, never through a link; another launcher sharing this game root
-/// may be staging a younger one right now.
+/// failed before its journal was written. A missing journal alone does not
+/// distinguish those copies from a parked original. Inspect only ordinary
+/// UUID directories older than `min_age`, since another launcher sharing
+/// this game root may be staging a younger one right now.
 fn sweep_unjournaled(root: &Path, min_age: std::time::Duration) {
     let Ok(entries) = fs::read_dir(root) else { return };
     for entry in entries.flatten() {
@@ -783,9 +778,32 @@ fn sweep_unjournaled(root: &Path, min_age: std::time::Duration) {
             .ok()
             .and_then(|time| time.elapsed().ok())
             .is_some_and(|age| age >= min_age);
-        if stat.is_dir() && !linked(&stat) && old && !path.join("journal.json").exists() {
-            let _ = fs::remove_dir_all(&path);
+        if !stat.is_dir() || linked(&stat) || !old {
+            continue;
         }
+        match fs::symlink_metadata(path.join("journal.json")) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("[voxelight/resources] kept {}: {error}", path.display());
+                continue;
+            }
+        }
+        let staging_only = fs::read_dir(&path).is_ok_and(|mut children| children.all(|child| {
+            child.is_ok_and(|child| {
+                matches!(child.file_name().to_str(), Some("next" | "staged-replaced"))
+                    && fs::symlink_metadata(child.path()).is_ok_and(|m| m.is_dir() && !linked(&m))
+            })
+        }));
+        if !staging_only {
+            eprintln!("[voxelight/resources] kept unrecognized transaction {}", path.display());
+            continue;
+        }
+        // Never recursively remove the transaction root. A late park must survive.
+        for name in ["next", "staged-replaced"] {
+            let _ = fs::remove_dir_all(path.join(name));
+        }
+        let _ = fs::remove_dir(&path);
     }
 }
 
@@ -1269,19 +1287,25 @@ fn has_copy(transaction: &Path, name: &str) -> bool {
 }
 
 fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
-    let forward = has_copy(transaction, "rolled-forward");
-    let before = has_copy(transaction, "before");
+    let inspect = |name: &str| match retry_transient_io(|| fs::symlink_metadata(transaction.join(name))) {
+        Ok(meta) if meta.is_dir() && !linked(&meta) => Some(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(false),
+        _ => None,
+    };
+    let (Some(forward), Some(before)) = (inspect("rolled-forward"), inspect("before")) else {
+        return true;
+    };
     if !forward && !before {
         return false;
     }
     let path = transaction.join("journal.json");
     if checked_absolute(&path).is_err() {
-        return false;
+        return true;
     }
     retry_transient_io(|| {
         let meta = fs::symlink_metadata(&path)?;
         if !meta.is_file() || linked(&meta) {
-            return Ok(false);
+            return Ok(true);
         }
         // Finished rows have the status before both inventories.
         let mut reader = BufReader::new(fs::File::open(&path)?);
@@ -1307,14 +1331,21 @@ pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
     super::require_no_deletions(game)?;
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
-        let Ok(root) = history_root(&directory) else { continue };
-        let Ok(entries) = retry_transient_io(|| fs::read_dir(&root)) else { continue };
-        for entry in entries.flatten() {
-            if uuid::Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok()
-                && retry_transient_io(|| entry.metadata()).is_ok_and(|meta| meta.is_dir() && !linked(&meta))
-                && parked_transaction(&directory, &entry.path())
-            {
-                return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
+        let pending = crate::errors::RESOURCE_RECOVERY_REQUIRED;
+        let root = history_root(&directory).map_err(|_| pending)?;
+        let entries = match retry_transient_io(|| fs::read_dir(&root)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(_) => return Err(pending.into()),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|_| pending)?;
+            if uuid::Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err() {
+                continue;
+            }
+            let meta = retry_transient_io(|| entry.metadata()).map_err(|_| pending)?;
+            if linked(&meta) || meta.is_dir() && parked_transaction(&directory, &entry.path()) {
+                return Err(pending.into());
             }
         }
     }
@@ -1349,6 +1380,7 @@ pub(super) async fn preflight(
     kind: ResourceKind,
 ) -> Result<(), String> {
     let source = ModrinthSource {
+        state,
         api,
         minecraft,
         loader,
@@ -1377,6 +1409,7 @@ pub(super) async fn install(
     let api = client(state, false)?;
     let locals = scan(state, &api, directory, kind).await?;
     let source = ModrinthSource {
+        state,
         api: &api,
         minecraft,
         loader,
@@ -1610,7 +1643,7 @@ pub(super) async fn updates(
     let mut locals = local_entries(state, directory, kind).await?;
     let mut results = Vec::new();
     // Every file Modrinth identified, updatable or not: CurseForge skips them.
-    let identification = identify_entries(&api, &mut locals).await;
+    let identification = identify_entries(state, &api, &mut locals).await;
     let identified = locals.iter().filter(|entry| entry.version.is_some()).map(|entry| entry.file_name.clone()).collect();
     if let Err(error) = identification {
         return modrinth_failed(error, results, identified);
@@ -1622,7 +1655,7 @@ pub(super) async fn updates(
             continue;
         };
         if !cache.contains_key(&current.project_id) {
-            let versions = match project_versions(&api, &current.project_id, minecraft, loader).await {
+            let versions = match task_metadata(state, project_versions(&api, &current.project_id, minecraft, loader)).await {
                 Ok(versions) => versions,
                 Err(error) => return modrinth_failed(error, results, identified),
             };
@@ -1712,7 +1745,7 @@ pub(super) async fn update_one(
         .version
         .as_ref()
         .ok_or("无法识别此文件的 Modrinth 身份，未知资源不会被自动替换")?;
-    let new: Version = api_json(&api, &format!("version/{new_id}"), &[]).await?;
+    let new: Version = task_metadata(state, api_json(&api, &format!("version/{new_id}"), &[])).await?;
     if new.id != new_id || new.project_id != current_version.project_id || !compatible(&new, minecraft, loader) {
         return Err("更新版本与当前项目、Minecraft 或加载器不一致".into());
     }
@@ -1729,7 +1762,7 @@ pub(super) async fn update_one(
     install_from_scan(
         state,
         directory,
-        ModrinthSource { api: &api, minecraft, loader, locals: &locals },
+        ModrinthSource { state, api: &api, minecraft, loader, locals: &locals },
         &name,
         new,
         kind,
@@ -1759,9 +1792,10 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
         let journal = read_journal(&path, directory)?;
         let can_recover = match recovery_kind(&journal, folder)? {
             None => false,
-            Some(Recovery::Commit) if matches!(journal.status.as_str(), "staged" | "parking") => has_copy(folder, "next"),
             Some(Recovery::Rollback) if has_copy(folder, "rolled-forward") => true,
+            // Parked originals can reappear even if next cannot be inspected right now.
             Some(_) if has_copy(folder, "before") => true,
+            Some(Recovery::Commit) if matches!(journal.status.as_str(), "staged" | "parking") => has_copy(folder, "next"),
             // A first install can publish next without ever creating a backup.
             Some(_) if !journal.before_exists && directory.is_dir() => {
                 snapshot(directory)?.as_ref() == Some(&journal.after)
@@ -2059,6 +2093,14 @@ mod tests {
         let orphan = history.join(uuid::Uuid::new_v4().to_string());
         fs::create_dir_all(orphan.join("next")).unwrap();
         fs::write(orphan.join("next/copy.jar"), b"leaked copy").unwrap();
+        let retained = ["before", "rolled-forward", "interrupted", "unknown"].map(|name| {
+            let dir = history.join(uuid::Uuid::new_v4().to_string());
+            fs::create_dir_all(dir.join("next")).unwrap();
+            fs::create_dir(dir.join(name)).unwrap();
+            let file = dir.join(name).join("original.jar");
+            fs::write(&file, b"original").unwrap();
+            file
+        });
         let other = history.join("not-a-transaction");
         fs::create_dir_all(&other).unwrap();
         let simple = history.join(uuid::Uuid::new_v4().simple().to_string());
@@ -2067,9 +2109,22 @@ mod tests {
         sweep_unjournaled(&history, std::time::Duration::from_secs(24 * 60 * 60));
         assert!(orphan.is_dir(), "a young folder may belong to another launcher");
         sweep_unjournaled(&history, std::time::Duration::ZERO);
+        for file in retained {
+            assert_eq!(fs::read(file).unwrap(), b"original");
+        }
         let kept = [transaction.is_dir(), other.is_dir(), simple.is_dir(), orphan.exists()];
         cleanup(&root);
         assert_eq!(kept, [true, true, true, false]);
+    }
+
+    #[test]
+    fn unlistable_history_blocks_launch() {
+        let root = root();
+        fs::create_dir_all(root.join(".launcher-resource-history")).unwrap();
+        fs::write(root.join(".launcher-resource-history/mods"), b"unlistable").unwrap();
+        let result = require_launch_ready(&root);
+        cleanup(&root);
+        assert_eq!(result.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED);
     }
 
     #[test]
@@ -2193,7 +2248,7 @@ mod tests {
             version: Some(version),
         });
         let api = crate::storage::test_client();
-        let source = ModrinthSource { api: &api, minecraft: "1.21.1", loader: Some("fabric"), locals: &locals };
+        let source = ModrinthSource { state: &state, api: &api, minecraft: "1.21.1", loader: Some("fabric"), locals: &locals };
         let plan = tauri::async_runtime::block_on(resolve_dependency_plan(
             &state, &source, chain_version("root", Some("dep")), false,
             "1.21.1", Some("fabric"), ResourceKind::Mod,
@@ -2249,13 +2304,18 @@ mod tests {
 
     #[test]
     fn c34_modrinth_reuse_cannot_drop_an_id_from_the_parked_jar() {
+        check_modrinth_bundle("bundle.jar", "single.jar");
+        check_modrinth_bundle("bundle.jar.disabled", "single.jar.disabled");
+    }
+
+    fn check_modrinth_bundle(bundle: &str, single: &str) {
         use std::io::Write;
         let holder = crate::instances::StagingDirectory::create(root()).unwrap();
         let directory = holder.path().join("mods");
         fs::create_dir(&directory).unwrap();
         for (name, declarations) in [
-            ("bundle.jar", "[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n"),
-            ("single.jar", "[[mods]]\nmodId='shared'\n"),
+            (bundle, "[[mods]]\nmodId='first'\n[[mods]]\nmodId='shared'\n"),
+            (single, "[[mods]]\nmodId='shared'\n"),
         ] {
             let mut zip = zip::ZipWriter::new(fs::File::create(directory.join(name)).unwrap());
             zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
@@ -2266,16 +2326,19 @@ mod tests {
             holder.path().join("data"), Persisted::default(), crate::storage::test_client(),
         ));
         let entries = vec![InstallEntry {
-            source: (), destination: "single.jar".into(), verify: |_, path| Ok(path.is_file()),
-            keep: Some("single.jar".into()), remove: vec![("bundle.jar".into(), file_sha512(&directory.join("bundle.jar")).unwrap())],
+            source: (), destination: single.into(), verify: |_, path| Ok(path.is_file()),
+            keep: Some(single.into()), remove: vec![(bundle.into(), file_sha512(&directory.join(bundle)).unwrap())],
         }];
         let result = tauri::async_runtime::block_on(install_entries(
-            &state, &directory, "Fixture", InstallSource::Modrinth, "single.jar".into(),
+            &state, &directory, "Fixture", InstallSource::Modrinth, single.into(),
             vec![], entries, ResourceKind::Mod, None, None,
             |_, _, _| async { panic!("already installed") },
         ));
-        assert!(result.err().is_some_and(|error| error.contains("first")));
-        assert!(directory.join("bundle.jar").is_file());
+        let error = crate::errors::expected(result.err().unwrap());
+        assert_eq!(error.code, "resource.bundleReplacementMissing");
+        assert_eq!(error.params["file"], bundle);
+        assert_eq!(error.params["ids"], "first");
+        assert!(directory.join(bundle).is_file());
     }
 
     #[test]
@@ -2466,6 +2529,24 @@ mod tests {
         let reopened = reopened.unwrap();
         assert_eq!(reopened.before, journal.before);
         assert_eq!(reopened.after, journal.after);
+    }
+
+    #[test]
+    fn parked_originals_block_planning_while_next_is_unavailable() {
+        let (root, live, transaction, path, mut journal) = setup();
+        journal.status = "parking".into();
+        save_journal(&path, &journal).unwrap();
+        fs::rename(&live, transaction.join("before")).unwrap();
+        // Make the next lookup fail while the original is still parked.
+        let next = transaction.join("next");
+        let unavailable = transaction.join("unavailable");
+        fs::rename(&next, &unavailable).unwrap();
+        let check = require_no_pending(&live);
+        fs::rename(unavailable, next).unwrap();
+        recover_one(&live, &journal.id).unwrap();
+        assert!(live.join("old.jar").is_file());
+        cleanup(&root);
+        assert_eq!(check.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED);
     }
 
     #[test]

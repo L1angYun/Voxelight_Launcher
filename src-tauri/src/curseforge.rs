@@ -1632,11 +1632,15 @@ async fn check_dependencies(
     {
         return Ok(());
     }
+    crate::modpacks::pack_update::require_no_resource_transaction(game_dir)?;
     let directory = game_dir.to_owned();
     let checkpoint = state.control.blocking_checkpoint();
     let installed = tokio::task::spawn_blocking(move || local_enabled_hashes(&directory, &checkpoint))
         .await
         .map_err(|_| "读取依赖时出现异常")??;
+    let mut enabled_projects = HashMap::new();
+    let mut conflict_hashes = HashSet::new();
+    let mut scanned_projects = false;
     let mut pending: VecDeque<Dependency> = selected.dependencies.clone().into();
     let mut visited = HashSet::new();
     let mut missing = Vec::new();
@@ -1659,22 +1663,56 @@ async fn check_dependencies(
         if project.data.id != dependency.mod_id || project.data.game_id != 432 {
             return Err(dependency_unavailable_error(&dependency.mod_id.to_string(), "项目身份或游戏不一致"));
         }
+        let incompatible = dependency.relation_type == 5;
+        if incompatible {
+            // Class and game tags describe compatible candidates, not what is
+            // enabled on disk. Identify all three folders once per update.
+            if !scanned_projects {
+                for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
+                    let directory = safe_join(game_dir, kind.folder())?;
+                    enabled_projects.extend(installed_dependencies(state, client, key, &directory, kind, None).await?);
+                }
+                // Only search file lists if some enabled bytes remain unidentified.
+                let identified: HashSet<_> = enabled_projects.values().flatten()
+                    .filter_map(|(_, file)| file.hashes.iter().find(|hash| hash.algo == 1))
+                    .map(|hash| format!("1:{}", hash.value.to_ascii_lowercase()))
+                    .collect();
+                if installed.values().flatten().any(|hash| hash.starts_with("1:") && !identified.contains(hash)) {
+                    conflict_hashes.extend(installed.values().flatten().cloned());
+                }
+                scanned_projects = true;
+            }
+            if let Some((name, _)) = enabled_projects.get(&dependency.mod_id).and_then(|files| files.first()) {
+                return Err(format!("{}{name}", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+            }
+        }
         let class = project.data.class_id.unwrap_or(0);
-        let known = installed.get(&class).filter(|hashes| !hashes.is_empty());
-        let dependency_loader = (class == 6).then_some(loader).flatten();
+        // Long local names and MD5-only files can miss fingerprint identification.
+        // Apply class, game version and loader filters only to required dependencies.
+        let (hashes, game_version, dependency_loader) = if incompatible {
+            (Some(&conflict_hashes), "", None)
+        } else {
+            (installed.get(&class), minecraft, (class == 6).then_some(loader).flatten())
+        };
+        let known = hashes.filter(|hashes| !hashes.is_empty());
         let mut found = None;
         let mut candidate = None;
         if known.is_some() || dependency.relation_type == 3 {
             for offset in (0..500).step_by(50) {
                 state.control.checkpoint().await?;
-                let (files, _) = in_task(
+                let (files, total) = in_task(
                     state,
-                    files_page(client, key, dependency.mod_id, minecraft, dependency_loader, offset),
+                    files_page(client, key, dependency.mod_id, game_version, dependency_loader, offset),
                 )
                 .await.map_err(request_error)?;
-                let short = files.len() < 50;
+                let last = files.len() < 50 || (incompatible && total == Some((offset + files.len()) as u64));
                 for file in files {
-                    if !compatible(&file, minecraft, dependency_loader) {
+                    let eligible = if incompatible {
+                        matches!(file.game_id, 0 | 432)
+                    } else {
+                        compatible(&file, minecraft, dependency_loader)
+                    };
+                    if !eligible {
                         continue;
                     }
                     if let Some(hashes) = known {
@@ -1684,13 +1722,13 @@ async fn check_dependencies(
                                 found = Some(file);
                                 break;
                             }
-                        } else if !is_restricted_file(&project.data, &file) || dependency.relation_type == 5 {
+                        } else if !is_restricted_file(&project.data, &file) {
                             return Err(dependency_unavailable_error(&project.data.name, "依赖文件缺少校验"));
                         }
                     }
                     prefer_dependency(&mut candidate, file);
                 }
-                if found.is_some() || short || (known.is_none() && candidate.as_ref().is_some_and(|f| f.release_type == 1)) {
+                if found.is_some() || last || (known.is_none() && candidate.as_ref().is_some_and(|f| f.release_type == 1)) {
                     break;
                 }
                 if offset == 450 && known.is_some() {
@@ -1701,12 +1739,9 @@ async fn check_dependencies(
                 }
             }
         }
-        if dependency.relation_type == 5 {
+        if incompatible {
             if found.is_some() {
-                return Err(format!(
-                    "已启用不兼容的依赖「{}」，请先停用再安装",
-                    project.data.name
-                ));
+                return Err(format!("{}{}", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX, project.data.name));
             }
         } else if let Some(file) = found {
             pending.extend(file.dependencies);
@@ -2456,6 +2491,7 @@ async fn prepare_install(
     let installed = if needs_local_identity {
         match local_directory {
             Some(directory) => {
+                crate::modpacks::pack_update::require_no_resource_transaction(directory.parent().ok_or("资源目录无效")?)?;
                 installed_dependencies(
                     state,
                     client,
@@ -2823,7 +2859,7 @@ async fn replace_with_file(
             }
             let duplicates = if enabled { Duplicates::SetAside(&aside) } else { Duplicates::Keep };
             let downloaded = download(state, project, file, &next, kind, duplicates, reuse, None).await?;
-            if enabled && kind == ResourceKind::Mod {
+            if kind == ResourceKind::Mod {
                 crate::mod_metadata::check_parked_bundle(&safe_join(&aside, &current.name)?, &current.name, &downloaded.path)?;
             }
             if !enabled {
@@ -2902,25 +2938,33 @@ fn candidate_names(directory: &Path, kind: ResourceKind, skip: &HashSet<String>)
     names
 }
 
-/// Fingerprints and hashes the named files, one blocking task each, with a
-/// cancel and pause check between files. Names that are not plain names,
+/// Fingerprints and hashes the named files, one blocking task each, with
+/// cancel and pause checks on every read. Names that are not plain names,
 /// links, folders, unreadable files and files over 1 GiB are skipped.
 async fn local_files(state: &LauncherState, directory: &Path, names: Vec<(String, bool)>) -> Result<Vec<LocalFile>, String> {
     let mut files = Vec::new();
     for (name, enabled) in names {
         state.control.checkpoint().await?;
         let Ok(path) = safe_join(directory, &name) else { continue };
+        let checkpoint = state.control.blocking_checkpoint();
         let file = tokio::task::spawn_blocking(move || {
-            let stat = fs::symlink_metadata(&path).ok()?;
-            if !stat.is_file() || crate::resources::linked(&stat) || stat.len() > MAX_FILE {
-                return None;
-            }
-            let fingerprint = fingerprint::fingerprint_file(&path, MAX_FILE).ok()?;
-            let (sha1, _, size) = file_hashes(&path).ok()?;
-            Some(LocalFile { name, enabled, fingerprint, sha1, size })
+            let scan = || {
+                let stat = fs::symlink_metadata(&path).ok()?;
+                if !stat.is_file() || crate::resources::linked(&stat) || stat.len() > MAX_FILE {
+                    return None;
+                }
+                let fingerprint = fingerprint::fingerprint_file_checked(&path, MAX_FILE, || {
+                    checkpoint().map_err(std::io::Error::other)
+                }).ok()?;
+                let (sha1, _, size) = file_hashes_checked(&path, &checkpoint).ok()?;
+                Some(LocalFile { name, enabled, fingerprint, sha1, size })
+            };
+            let file = scan();
+            // Read failures skip a file. Cancellation must stop the entire scan.
+            checkpoint().map(|_| file)
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())??;
         files.extend(file);
     }
     Ok(files)
@@ -3479,6 +3523,40 @@ mod tests {
     }
 
     #[test]
+    fn shader_planning_waits_for_parked_mods_before_checking_conflicts() {
+        let (folder, state) = u27_state();
+        let game = folder.path();
+        let id = uuid::Uuid::new_v4().to_string();
+        let transaction = game.join(".launcher-resource-history/mods").join(&id);
+        let before = transaction.join("before");
+        fs::create_dir_all(&before).unwrap();
+        fs::write(before.join("conflict.jar"), b"abc").unwrap();
+        fs::create_dir(transaction.join("next")).unwrap();
+        fs::write(transaction.join("journal.json"), serde_json::json!({
+            "id": id, "name": "Fixture", "createdAt": "2026-01-01T00:00:00Z",
+            "status": "parking", "directory": game.join("mods"), "projects": [],
+            "beforeExists": true, "before": crate::instances::collect_files(&before).unwrap(), "after": []
+        }).to_string()).unwrap();
+        let client = api_client(&state).unwrap();
+        let api = RangeServer::new(Vec::new());
+        let mut project: Project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        project.class_id = Some(6552);
+        let mut shader = example();
+        shader.file_name = "shader.zip".into();
+        shader.dependencies = vec![Dependency { mod_id: 999, relation_type: 5 }];
+        let install = run_api(&api, prepare_install(
+            &state, &client, "fixture-key", &project, &shader, Some(&game.join("shaderpacks")),
+            "1.21.1", None, Some("fabric"), ResourceKind::Shader, "shader",
+        ));
+        assert_eq!(install.err().as_deref(), Some(crate::errors::RESOURCE_RECOVERY_REQUIRED));
+        let update = run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &shader, game, "1.21.1", Some("fabric"),
+        ));
+        assert_eq!(update.err().as_deref(), Some(crate::errors::RESOURCE_RECOVERY_REQUIRED));
+        assert_eq!(api.count(), 0);
+    }
+
+    #[test]
     fn many_incompatible_projects_need_no_lookups_in_an_empty_instance() {
         let (folder, state) = u27_state();
         let client = api_client(&state).unwrap();
@@ -3513,6 +3591,41 @@ mod tests {
         )).err().unwrap();
         assert_eq!(expected(error).code, "resource.dependencyConflict");
         assert_eq!(api.count(), 2);
+    }
+
+    #[test]
+    fn disabled_curseforge_update_must_keep_the_original_bundle_ids() {
+        use std::io::Write;
+        let (folder, state) = u27_state();
+        let directory = folder.path().join("mods");
+        fs::create_dir(&directory).unwrap();
+        let bundle = directory.join("bundle.jar.disabled");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+        zip.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"[[mods]]\nmodId='alpha'\n[[mods]]\nmodId='beta'\n").unwrap();
+        drop(zip.finish().unwrap());
+        let current = LocalFile {
+            name: "bundle.jar.disabled".into(), enabled: false, fingerprint: 0,
+            sha1: file_hashes(&bundle).unwrap().0, size: fs::metadata(&bundle).unwrap().len(),
+        };
+        let bytes = c9_jar("gamma", "2");
+        let cdn = RangeServer::new(vec![Scripted::ok(&bytes, "\"new\"")]);
+        let port = cdn.address.parse::<std::net::SocketAddr>().unwrap().port();
+        let mut file = example();
+        file.download_url = Some(format!("http://mediafilez.forgecdn.net:{port}/example.jar"));
+        file.file_length = bytes.len() as u64;
+        file.hashes[0].value = format!("{:x}", Sha1::digest(&bytes));
+        file.hashes[1].value = format!("{:x}", md5::compute(&bytes));
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let result = run_api(&cdn, replace_with_file(
+            &Arc::new(state), &directory, ResourceKind::Mod, &project, &file, &current, false,
+        ));
+        assert_eq!(cdn.count(), 1);
+        let error = expected(result.err().expect("disabled bundle lost both IDs"));
+        assert_eq!(error.code, "resource.bundleReplacementMissing", "{error:?}");
+        assert_eq!(error.params["file"], "bundle.jar.disabled");
+        assert_eq!(error.params["ids"], "alpha, beta");
+        assert_eq!(file_hashes(&bundle).unwrap().0, current.sha1);
     }
 
     #[test]
@@ -3587,8 +3700,10 @@ mod tests {
             let target = next.join("new.jar");
             let error = refuse_duplicate_mod(&part, &next, &target).unwrap_err();
             assert!(error.contains("shared") && error.contains("bundle.jar"));
-            let error = set_aside_duplicate_mods(&part, &next, "new.jar", &aside, None).unwrap_err();
-            assert!(error.contains("first") && error.contains("shared"));
+            let error = expected(set_aside_duplicate_mods(&part, &next, "new.jar", &aside, None).unwrap_err());
+            assert_eq!(error.code, "resource.bundleReplacementMissing");
+            assert_eq!(error.params["file"], "bundle.jar");
+            assert_eq!(error.params["ids"], "first");
             assert!(bundle.exists() && !aside.join("bundle.jar").exists());
             fs::rename(&part, next.join("single.jar")).unwrap();
             fs::rename(&bundle, &part).unwrap();
@@ -3671,6 +3786,113 @@ mod tests {
     }
 
     #[test]
+    fn shader_update_rejects_an_enabled_mod_even_without_class_or_matching_game_tags() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mods = folder.path().join("mods");
+        fs::create_dir(&mods).unwrap();
+        fs::write(mods.join("conflict.jar"), b"abc").unwrap();
+        let mut shader = example();
+        shader.file_name = "shader.zip".into();
+        shader.dependencies = vec![Dependency { mod_id: 999, relation_type: 5 }];
+        let mut project = u27_project(Some(true), None);
+        project["id"] = 999.into();
+        project["classId"] = serde_json::Value::Null;
+        let mut installed = u27_file(Some(U27_CDN));
+        installed["modId"] = 999.into();
+        installed["gameVersions"] = serde_json::json!(["1.19.4", "Forge"]);
+        installed["fileFingerprint"] = fingerprint::fingerprint_bytes(b"abc").into();
+        let api = RangeServer::new(vec![
+            api_answer(project),
+            api_answer(serde_json::json!({"exactMatches": [{"id": 999, "file": installed}]})),
+        ]);
+        let error = expected(run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
+        )).unwrap_err());
+        assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+        assert_eq!(api.header(1, ":path").as_deref(), Some("/fingerprints/432"));
+    }
+
+    fn assert_shader_hash_conflict(name: &str, md5_only: bool, class: Option<u64>, tags: [&str; 2]) {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mods = folder.path().join("mods");
+        fs::create_dir(&mods).unwrap();
+        fs::write(mods.join(name), b"abc").unwrap();
+        let mut shader = example();
+        shader.file_name = "shader.zip".into();
+        shader.dependencies = vec![Dependency { mod_id: 999, relation_type: 5 }];
+        let mut project = u27_project(Some(true), None);
+        project["id"] = 999.into();
+        project["classId"] = serde_json::json!(class);
+        let mut installed = u27_file(Some(U27_CDN));
+        installed["modId"] = 999.into();
+        installed["gameVersions"] = serde_json::json!(tags);
+        installed["fileFingerprint"] = fingerprint::fingerprint_bytes(b"abc").into();
+        let mut answers = vec![api_answer(project)];
+        if md5_only {
+            installed["hashes"].as_array_mut().unwrap().remove(0);
+            answers.push(api_answer(serde_json::json!({"exactMatches": [{"id": 999, "file": installed}]})));
+        }
+        answers.push(api_answer(serde_json::json!([installed])));
+        let api = RangeServer::new(answers);
+        let error = expected(run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
+        )).unwrap_err());
+        assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
+        assert_eq!(api.count(), if md5_only { 3 } else { 2 });
+        let query = api.header(api.count() - 1, ":path").unwrap();
+        assert!(query.starts_with("/mods/999/files?"), "{query}");
+        assert!(!query.contains("gameVersion=") && !query.contains("modLoaderType="), "{query}");
+    }
+
+    #[test]
+    fn shader_update_rejects_conflicting_mod_with_long_local_name() {
+        assert_shader_hash_conflict(&format!("{}.jar", "模".repeat(53)), false, Some(6), ["1.21.1", "Fabric"]);
+    }
+
+    #[test]
+    fn shader_update_rejects_conflicting_md5_only_mod() {
+        assert_shader_hash_conflict("conflict.jar", true, Some(6), ["1.21.1", "Fabric"]);
+    }
+
+    #[test]
+    fn shader_update_checks_unclassified_conflicts_after_a_fingerprint_miss() {
+        assert_shader_hash_conflict("conflict.jar", true, None, ["1.21.1", "Fabric"]);
+    }
+
+    #[test]
+    fn shader_update_checks_other_game_tags_after_a_fingerprint_miss() {
+        assert_shader_hash_conflict(&format!("{}.jar", "模".repeat(53)), false, Some(6), ["1.19.4", "Forge"]);
+    }
+
+    #[test]
+    fn shader_update_stops_after_a_complete_conflict_listing() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mods = folder.path().join("mods");
+        fs::create_dir(&mods).unwrap();
+        fs::write(mods.join("unidentified.jar"), b"unrelated").unwrap();
+        let mut shader = example();
+        shader.dependencies = vec![Dependency { mod_id: 456, relation_type: 5 }];
+        let mut project = u27_project(Some(true), None);
+        project["classId"] = serde_json::Value::Null;
+        let page = serde_json::json!({
+            "data": vec![u27_file(Some(U27_CDN)); 50],
+            "pagination": {"totalCount": 50}
+        });
+        let api = RangeServer::new(vec![
+            api_answer(project), api_answer(serde_json::json!({"exactMatches": []})),
+            Scripted::ok(page.to_string().as_bytes(), "\"j\""), Scripted::status(403),
+        ]);
+        let result = run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
+        ));
+        assert_eq!(api.count(), 3, "one complete page, without an extra lookup");
+        result.unwrap();
+    }
+
+    #[test]
     fn update_dependency_reports_the_manual_file_and_folder() {
         let (folder, state) = u27_state();
         let client = api_client(&state).unwrap();
@@ -3719,6 +3941,28 @@ mod tests {
         assert!(elapsed < Duration::from_secs(1), "the cancel waited {elapsed:?}");
         assert_eq!(api.count(), 0);
         state.control.finish(&task, Some(crate::downloads::CANCELLED));
+    }
+
+    #[test]
+    fn update_fingerprint_scan_stops_inside_a_file_when_cancelled() {
+        let (folder, state) = u27_state();
+        let name = "large.zip";
+        fs::File::create(folder.path().join(name)).unwrap().set_len(64 << 20).unwrap();
+        let task = state.control.begin("resource-update", name, "更新资源及必需前置").unwrap();
+        let api = RangeServer::new(Vec::new());
+        let (result, cancelled) = run_api(&api, async {
+            let scan = local_files(&state, folder.path(), vec![(name.into(), true)]);
+            let cancel = async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                state.control.cancel(&task);
+                Instant::now()
+            };
+            futures_util::future::join(scan, cancel).await
+        });
+        let elapsed = cancelled.elapsed();
+        state.control.finish(&task, Some(crate::downloads::CANCELLED));
+        assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+        assert!(elapsed < Duration::from_secs(1), "the cancel waited {elapsed:?}");
     }
 
     #[test]

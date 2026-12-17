@@ -253,6 +253,16 @@ fn toml_scalar<'a>(input: &'a str, lines: &mut std::str::Lines<'a>, read: bool) 
     else { Some(None) }
 }
 
+fn toml_key(key: &str) -> Option<String> {
+    let key = key.trim();
+    if key.starts_with(['"', '\'']) {
+        let (name, tail) = toml_string(key, &mut "".lines(), true)?;
+        tail.is_empty().then_some(name)
+    } else {
+        Some(key.to_owned())
+    }
+}
+
 fn parse_toml(loader: &'static str, input: &str, jar_version: Option<&str>) -> Option<ModMetadata> {
     let mut global = Map::new();
     let mut mods: Vec<Map<String, Value>> = vec![];
@@ -265,7 +275,8 @@ fn parse_toml(loader: &'static str, input: &str, jar_version: Option<&str>) -> O
         if line.is_empty() || line.starts_with('#') { continue; }
         if line.starts_with('[') {
             let heading = line.split('#').next()?.trim();
-            section = if heading == "[[mods]]" {
+            let table = heading.strip_prefix("[[").and_then(|v| v.strip_suffix("]]"));
+            section = if table.and_then(toml_key).as_deref() == Some("mods") {
                 mods.push(Map::new()); Section::Mod(mods.len() - 1)
             } else if let Some(id) = heading.strip_prefix("[[dependencies.").and_then(|v| v.strip_suffix("]]")) {
                 deps.push((id.to_owned(), Map::new())); Section::Dependency(deps.len() - 1)
@@ -273,7 +284,8 @@ fn parse_toml(loader: &'static str, input: &str, jar_version: Option<&str>) -> O
             continue;
         }
         let Some((key, raw)) = line.split_once('=') else { continue; };
-        let key = key.trim();
+        let key = toml_key(key).unwrap_or_default();
+        let key = key.as_str();
         let read = match section {
             Section::Global => key == "logoFile",
             Section::Mod(_) => matches!(key, "modId" | "displayName" | "version" | "description" | "authors" | "logoFile"),
@@ -395,6 +407,17 @@ mandatory = true
     }
 
     #[test]
+    fn quoted_toml_keys_keep_all_forge_bundle_ids() {
+        for (heading, key) in [("[[mods]]", r#""modId""#), ("[[ 'mods' ]]", "'modId'"), (r#"[["mods"]]"#, r#""mod\u0049d""#)] {
+            let toml = format!("[[mods]]\nmodId = 'alpha'\n{heading}\n{key} = 'beta'\n");
+            let existing = parse_toml("forge", &toml, None).unwrap().declared_ids;
+            let replacement = BTreeSet::from(["alpha".to_owned()]);
+            let error = check_bundle_replacement("bundle.jar", &existing, &replacement).unwrap_err();
+            assert!(error.contains("beta"));
+        }
+    }
+
+    #[test]
     fn c6_an_unterminated_array_is_malformed() {
         assert!(parse_toml("forge", "[[mods]]\nmodId = \"fixture\"\nauthors = [\"Ana\",\n", None).is_none());
         assert!(parse_toml("forge", "[[mods]]\nmodId = \"fixture\"\nauthors = [\"Ana\", 3]\n", None).is_some());
@@ -473,11 +496,10 @@ pub(crate) fn declared_mod_ids(path: &Path) -> BTreeSet<String> {
 pub(crate) fn check_bundle_replacement(
     name: &str, existing: &BTreeSet<String>, replacement: &BTreeSet<String>,
 ) -> Result<(), String> {
-    if let Some(missing) = existing.difference(replacement).next() {
-        let other = existing.intersection(replacement).next()
-            .or_else(|| existing.iter().find(|id| *id != missing));
-        if let Some(other) = other {
-            return Err(format!("{}{name} ({other}, {missing})", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+    if existing.len() > 1 {
+        let missing: Vec<_> = existing.difference(replacement).map(String::as_str).collect();
+        if !missing.is_empty() {
+            return Err(format!("{}{name}\n{}", crate::errors::RESOURCE_BUNDLE_MISSING_PREFIX, missing.join(", ")));
         }
     }
     Ok(())

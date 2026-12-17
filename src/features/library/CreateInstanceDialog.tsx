@@ -110,7 +110,7 @@ export function CreateInstanceDialog({
   const [instanceName, setInstanceName] = useState(projectName ?? "");
   const [nameEdited, setNameEdited] = useState(false);
   const [curseforgeKey, setCurseforgeKey] = useState("");
-  const [packChoice, setPackChoice] = useState<{ key: string; versions: ModpackVersion[]; selected: string }>({ key: "", versions: [], selected: "" });
+  const [packChoice, setPackChoice] = useState<{ key: string; versions: ModpackVersion[]; selected: string; errorCode?: string }>({ key: "", versions: [], selected: "" });
   const [includeOptional, setIncludeOptional] = useState(false);
   // Where the new instance goes. Only shown when more than one game folder is set up.
   const folders = useMemo(() => gameFolderChoices(data.config), [data.config]);
@@ -291,7 +291,11 @@ export function CreateInstanceDialog({
       if (!current()) return;
       setPackChoice({ key, versions, selected: versions[0]?.id ?? "" });
       setPackState("ready");
-    }).catch(() => { if (current()) setPackState("failed"); });
+    }).catch(cause => {
+      if (!current()) return;
+      setPackChoice({ key, versions: [], selected: "", errorCode: normalizeError(cause).code });
+      setPackState("failed");
+    });
     return () => { ++packGeneration.current; };
   }, [isOpen, mode, packAttempt, packSource, projectId]);
 
@@ -787,7 +791,9 @@ export function CreateInstanceDialog({
         <Notice tone={packState === "failed" ? "danger" : "info"}
           live={packState === "failed" ? "alert" : "off"}
           actions={retry(() => retryPack(value => value + 1))}>
-          {t(packState === "failed" ? "library:createMetadata.failedPack" : "library:createMetadata.emptyPack")}
+          {packChoice.key === projectKey && packChoice.errorCode === "proxy.authentication"
+            ? t("shell:errors.proxy.authentication")
+            : t(packState === "failed" ? "library:createMetadata.failedPack" : "library:createMetadata.emptyPack")}
         </Notice>
       ) : null}
       <label className="vx-check-row">

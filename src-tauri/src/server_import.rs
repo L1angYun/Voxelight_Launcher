@@ -1207,6 +1207,15 @@ fn import_with(
             let files = collect_files_controlled(&source, control).map_err(copy_problem)?;
             // A running server changes its world while it is copied.
             copy_snapshot_controlled(&source, &content, &files, control).map_err(copy_problem)?;
+            // Consent starts over in the new server. Keep the source's recovery
+            // files for manual use without replaying its pending save here.
+            for accepted in [true, false] {
+                for existed in [true, false] {
+                    for file in eula_files(&content, accepted, existed)? {
+                        set_aside_eula(&file).map_err(|_| IMPORT_CHANGED)?;
+                    }
+                }
+            }
         }
         ImportKind::Jar => {
             fs::create_dir(&content).map_err(|_| "无法创建服务端目录")?;

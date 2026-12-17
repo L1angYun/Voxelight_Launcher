@@ -1091,7 +1091,7 @@ pub(crate) fn replace_version_folder_profile<T>(
     let existing = std::fs::read(&path).map_err(|error| format!("无法读取实例版本配置：{error}"))?;
     let current: Value = serde_json::from_slice(&existing)
         .map_err(|error| format!("实例版本配置无效：{error}"))?;
-    if current["id"].as_str() != Some(folder) {
+    if !current["id"].as_str().is_some_and(|id| crate::instances::same_version_folder(root, id, folder)) {
         return Err("实例版本配置的 ID 与其文件夹不一致，已保留原文件".into());
     }
     let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
@@ -2161,7 +2161,8 @@ fn remove_instance_inner(
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成后移除实例")?;
     crate::instances::require_no_pending_restore(state, instance_id)?;
     state.games.require_instance_stopped(instance_id)?;
-    state.update(|data| {
+    let mut icon = None;
+    let instances = state.update(|data| {
         let target = data
             .instances
             .iter_mut()
@@ -2171,10 +2172,13 @@ fn remove_instance_inner(
             target.hidden = true;
             return Ok(data.instances.clone());
         }
+        icon = target.icon_path.take();
         data.instances.retain(|i| i.id != instance_id);
         // Removing a managed registration never deletes saves, mods or any directory.
         Ok(data.instances.clone())
-    })
+    })?;
+    crate::instances::release_unused_icon(state, icon.as_deref());
+    Ok(instances)
 }
 
 /// Whether an instance has its own game directory. Records written before the
@@ -2423,7 +2427,9 @@ pub(crate) fn delete_instance_with_owner(
         }
         Ok(data.instances.clone())
     });
-    save().or_else(|_| save())
+    let instances = save().or_else(|_| save())?;
+    crate::instances::release_unused_icon(state, instance.icon_path.as_deref());
+    Ok(instances)
 }
 
 /// A stored display path is absolute; validate it the same way before using it
@@ -3167,7 +3173,7 @@ pub(crate) async fn reset_launcher_state_inner(
     if !state.games.snapshot()?.is_empty() {
         return Err(crate::errors::RESET_GAME_RUNNING.into());
     }
-    if servers.any_running() {
+    if servers.any_running_with_records(state) {
         return Err(crate::errors::RESET_SERVER_RUNNING.into());
     }
     // Paused tasks count too. The history itself goes after the commit: a
@@ -5667,6 +5673,19 @@ mod scoped_settings_save_tests {
         assert!(snapshot.instances.iter().any(|record| record.id == child && record.folder_missing_since.is_some()));
     }
 
+    fn assign_custom_icon(state: &LauncherState, id: &str) -> PathBuf {
+        let icons = state.data_dir.join("instance-icons");
+        std::fs::create_dir_all(&icons).unwrap();
+        let path = icons.join(format!("{}.png", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"custom icon").unwrap();
+        state.update(|data| {
+            let record = data.instances.iter_mut().find(|item| item.id == id).unwrap();
+            record.icon_path = Some(path.display().to_string());
+            Ok(())
+        }).unwrap();
+        path
+    }
+
     #[test]
     fn managed_hide_survives_scan_and_show_keeps_the_registration() {
         let (_holder, root, state) = version_fixture();
@@ -5685,6 +5704,7 @@ mod scoped_settings_save_tests {
             });
             Ok(())
         }).unwrap();
+        let icon = assign_custom_icon(&state, "legacy");
         let hidden = remove_instance_inner(&state, "legacy", true).unwrap();
         assert!(hidden.iter().any(|item| item.id == "legacy" && item.hidden));
         crate::instances::sync_version_instances(&state).unwrap();
@@ -5700,8 +5720,10 @@ mod scoped_settings_save_tests {
         let snapshot = state.snapshot().unwrap();
         assert!(active_folder_instances(&snapshot).iter().any(|item| item.id == "legacy"));
         assert!(!hidden_instances(&snapshot).iter().any(|item| item.id == "legacy"));
+        assert!(icon.is_file(), "hiding keeps the icon");
         let removed = remove_instance_inner(&state, "legacy", false).unwrap();
         assert!(!removed.iter().any(|item| item.id == "legacy"));
+        assert!(!icon.exists(), "removing the registration releases the icon");
         assert!(directory.is_dir());
     }
 
@@ -5721,6 +5743,7 @@ mod scoped_settings_save_tests {
             .unwrap()
             .id
             .clone();
+        let icon = assign_custom_icon(&state, &target);
         remove_instance_inner(&state, &target, false).unwrap();
         assert!(
             !crate::instances::visible_instances(&state.snapshot().unwrap())
@@ -5750,6 +5773,7 @@ mod scoped_settings_save_tests {
             .cloned()
             .unwrap();
         assert!(missing.folder_missing_since.is_some());
+        assert!(icon.is_file(), "the icon survives the grace period");
         assert!(!crate::instances::visible_instances(&state.snapshot().unwrap())
             .iter()
             .any(|instance| instance.id == target));
@@ -5762,6 +5786,7 @@ mod scoped_settings_save_tests {
         }).unwrap();
         crate::instances::sync_version_instances(&state).unwrap();
         assert!(!state.snapshot().unwrap().instances.iter().any(|instance| instance.id == target));
+        assert!(!icon.exists(), "expiry releases the icon");
     }
 
     #[test]
@@ -5928,10 +5953,13 @@ mod scoped_settings_save_tests {
         std::fs::create_dir_all(root.join("saves/World")).unwrap();
         crate::instances::sync_version_instances(&state).unwrap();
         let id = state.snapshot().unwrap().instances[0].id.clone();
+        let icon = assign_custom_icon(&state, &id);
         let error = delete_instance_inner(&state, &id, false, true).unwrap_err();
         assert_eq!(crate::errors::expected(error).code, "instance.deleteConfirmRequired");
+        assert!(icon.is_file(), "a refused deletion keeps the icon");
         delete_instance_inner(&state, &id, true, true).unwrap();
         assert!(!root.join("versions/1.21.1").exists());
+        assert!(!icon.exists(), "deletion releases the icon");
         assert!(root.join("libraries/net/example/a.jar").is_file(), "libraries are shared");
         assert!(root.join("saves/World").is_dir(), "root saves are never deleted");
         assert!(state.snapshot().unwrap().instances.is_empty());
@@ -6693,6 +6721,9 @@ mod scoped_settings_save_tests {
             assert_eq!(snapshot.instances.len(), 2, "base and one pack");
             let item = snapshot.instances.iter().find(|i| i.id == before.id).unwrap();
             assert_eq!(item.version_id, "pack");
+            assert!(item.issue.is_none(), "{:?}", item.issue);
+            replace_version_folder_profile(&root, "pack", &json!({"id":"pack","inheritsFrom":"1.21.1"}),
+                |_, _, _| Ok(()), |_, _| Ok(())).unwrap();
             assert_eq!(item.name, before.name);
             assert_eq!(item.notes, before.notes);
             assert_eq!(item.isolated, isolated);

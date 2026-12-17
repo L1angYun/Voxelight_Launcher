@@ -47,6 +47,8 @@ pub(crate) const RESOURCE_PLAN_CHANGED: &str = "待更新资源已改变，请�
 pub(crate) const RESOURCE_NOT_NEWER: &str = "无法确认所选文件的发布时间晚于当前文件，更新不会降级";
 /// Followed by the human-readable name of the enabled incompatible project.
 pub(crate) const RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX: &str = "已启用不兼容的项目：";
+/// Followed by the replaced filename, a newline and the missing mod IDs.
+pub(crate) const RESOURCE_BUNDLE_MISSING_PREFIX: &str = "替换文件缺少模组：";
 /// Followed by the reason (too many projects or too deep).
 pub(crate) const RESOURCE_DEPENDENCY_LIMIT_PREFIX: &str = "必需前置依赖图超出安全上限：";
 /// Followed by the project name involved in the required-dependency cycle.
@@ -411,6 +413,11 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     if detail.starts_with(LOADER_ARTIFACT_MISSING_PREFIX) {
         return AppError::new("version.loaderArtifactMissing").with_detail(detail);
     }
+    if let Some(path) = detail.strip_prefix(crate::server_manager::EULA_NOT_RESTORED) {
+        return AppError::new("server.eulaNotRestored")
+            .with_param("path", path)
+            .with_detail(detail);
+    }
     if let Some(pid) = detail.strip_prefix(crate::server_manager::SERVER_STILL_RUNNING)
         .and_then(|pid| pid.parse::<u32>().ok())
     {
@@ -432,6 +439,12 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         let file_id = rest.split_once('\n').map_or(rest, |(id, _)| id);
         return AppError::new("resource.manualDownload")
             .with_param("fileId", file_id)
+            .with_detail(detail);
+    }
+    if let Some((file, ids)) = detail.strip_prefix(RESOURCE_BUNDLE_MISSING_PREFIX).and_then(|rest| rest.split_once('\n')) {
+        return AppError::new("resource.bundleReplacementMissing")
+            .with_param("file", file)
+            .with_param("ids", ids)
             .with_detail(detail);
     }
     if let Some(project) = detail.strip_prefix(RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX) {
@@ -595,6 +608,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             RESOURCE_RECOVERY_REQUIRED => "resource.recoveryRequired",
             RESOURCE_PLAN_CHANGED => "resource.planChanged",
             RESOURCE_NOT_NEWER => "resource.notNewer",
+            crate::resources::MODRINTH_RATE_LIMITED => "discover.modrinthRateLimited",
             RESTORE_PENDING => "instance.restorePending",
             CONVERSION_PENDING => "instance.conversionPending",
             INSTALL_GAME_RUNNING => "install.gameRunning",
@@ -612,6 +626,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             crate::server_manager::CONSOLE_TIMEOUT => "server.consoleTimeout",
             crate::server_manager::PROCESS_UNVERIFIED => "server.processUnverified",
             crate::server_manager::SETTINGS_NOT_RESTORED => "server.settingsNotRestored",
+            "server.properties 过大" => "server.propertiesTooLarge",
             // Codes another step already chose.
             "discover.projectNotFound" => "discover.projectNotFound",
             crate::server_manager::IMPORTED_JAR_MISSING => "server.importedJarMissing",
@@ -798,7 +813,6 @@ pub(crate) fn discover_error(source: DiscoverSource, error: AppError) -> AppErro
             crate::resources::MODRINTH_UNREACHABLE | crate::resources::MODRINTH_READ_FAILED => {
                 "discover.modrinthUnreachable"
             }
-            crate::resources::MODRINTH_RATE_LIMITED => "discover.modrinthRateLimited",
             crate::curseforge::CF_UNREACHABLE | crate::curseforge::CF_READ_FAILED => {
                 "discover.curseforgeUnreachable"
             }
