@@ -827,7 +827,7 @@ describe("launcher controller", () => {
     });
     await render();
     await act(async () => current.launch());
-    expect(current.notice).toMatchObject({ kind: "success", code: "game.launchedNamed", params: { name: "合成测试世界" } });
+    expect(current.notice).toMatchObject({ kind: "success", code: "game.launchedNamed", params: { name: "合成测试世界", gameId: "notice-game" } });
 
     act(() => listeners.get("launcher://game-exit")?.({ gameId: "notice-game", pid: 77, code: 0 }));
     expect(current.notice).toMatchObject({ kind: "info", code: "game.exitedNamed", params: { name: "合成测试世界", code: 0, requestedStop: false } });

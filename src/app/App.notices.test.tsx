@@ -141,7 +141,7 @@ describe("patched lwjgl.dll notices", () => {
     gameId: "lwjgl-game", pid: 7, versionId: "1.21.1", instanceId: "fixture-world",
     patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7" },
   };
-  const launched: LauncherNotice = { kind: "success", code: "game.launchedNamed", params: { name: "合成测试世界" } };
+  const launched: LauncherNotice = { kind: "success", code: "game.launchedNamed", params: { name: "合成测试世界", gameId: patchedGame.gameId } };
   const failed = (persisted: boolean, name?: string): LauncherNotice => ({
     kind: "error",
     code: name ? "game.crashed" : "game.exited",
@@ -183,6 +183,15 @@ describe("patched lwjgl.dll notices", () => {
     await showWithNote("library");
     expect(toast()?.textContent).toContain("这次启动使用了 Voxelight 修补的 lwjgl.dll");
     expect(launcher.dismissNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a different game's launch notification while the first-use toast is present", async () => {
+    launcher.running = [patchedGame];
+    await showWithNote("library");
+    launcher.notice = { ...launched, params: { name: "Other pack", gameId: "other" } };
+    await showWithNote("library");
+    expect(document.body.textContent).toContain("Other pack 已启动");
+    expect(launcher.dismissNotice).not.toHaveBeenCalled();
   });
 
   it("replaces a launch toast that came first with the note", async () => {
