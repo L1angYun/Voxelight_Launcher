@@ -1018,7 +1018,7 @@ describe("AssistantDialog", () => {
       let missing = "";
       const list = () => ({
         config: { schemaVersion: 2, defaultProfileId: current, profiles },
-        statuses: profiles.map((item) => ({ id: item.id, ready: item.id !== missing, notReadyReason: item.id === missing ? "keyMissing" : null, recoveryEffort: null,
+        statuses: profiles.map((item) => ({ id: item.id, ready: item.id !== missing, notReadyReason: item.id === missing ? (item.id === "p" ? "unsupportedEffort" : "keyMissing") : null, recoveryEffort: null,
           origin: null, allowed: ["auto"], defaultLabel: null, keyState: "saved", keyOrigin: null })),
         legacy: null,
       });
@@ -1125,6 +1125,57 @@ describe("AssistantDialog", () => {
         expect(document.querySelector(".vx-assistant-reasoning button")).toBeNull();
         await askTyped("Hello");
         expect(requests().at(-1)).toEqual({ sessionId: "session-q", prompt: "Hello" });
+      });
+
+      async function openProfileMenu() {
+        const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 600, y: 40, width: 200, height: 32 }));
+        onTestFinished(() => layout.mockRestore());
+        await act(async () => picker()!.click());
+        return (id: string) => [...document.querySelectorAll<HTMLElement>(`[role="option"][data-value="${id}"]`)]
+          .find((item) => !item.closest('[aria-hidden="true"]'))!;
+      }
+
+      it("refreshes refusal readiness without losing Use Auto or offering the refused profile again", async () => {
+        const original = commandMock.getMockImplementation()!;
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "assistant_chat") {
+            missing = "p";
+            throw new LauncherError("assistant.unsupportedEffort", {}, "");
+          }
+          return original(name, args);
+        });
+        await renderDialog({ profiles: [{ ...profiles[0], thinking: "high" }, profiles[1]] });
+        await askStarter();
+        expect(buttonByText("Use Auto in this chat").disabled).toBe(false);
+        const option = await openProfileMenu();
+        expect.soft(option("p").getAttribute("aria-disabled")).toBe("true");
+        await act(async () => option("q").click());
+        expect(current).toBe("q");
+        await act(async () => picker()!.click());
+        expect(option("p").getAttribute("aria-disabled")).toBe("true");
+      });
+
+      it("rechecks readiness before switching after a background probe", async () => {
+        await renderDialog({ profiles });
+        const option = await openProfileMenu();
+        missing = "q";
+        await act(async () => option("q").click());
+        expect(current).toBe("p");
+        expect(commandMock).not.toHaveBeenCalledWith("edit_assistant_profile", expect.anything());
+      });
+
+      it("uses the statuses returned by a default change even at the same revision", async () => {
+        const original = commandMock.getMockImplementation()!;
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "edit_assistant_profile") missing = "p";
+          return original(name, args);
+        });
+        await renderDialog({ profiles });
+        const option = await openProfileMenu();
+        await act(async () => option("q").click());
+        expect(current).toBe("q");
+        await act(async () => picker()!.click());
+        expect(option("p").getAttribute("aria-disabled")).toBe("true");
       });
 
       it("disables a duplicate that has a model but no key and explains why", async () => {

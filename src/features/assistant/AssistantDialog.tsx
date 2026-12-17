@@ -30,6 +30,7 @@ import type {
   ChatMessage,
   ModelProfile,
   ProfileStatus,
+  ProfileList,
   PendingToolCall,
   ToolTraceItem,
 } from "../../lib/assistantTypes";
@@ -231,6 +232,7 @@ export function AssistantDialog({
 }) {
   const { t, i18n } = useTranslation();
   const { managed, status: contextStatus, refreshStatus, profileSwitchGuard } = useLumen();
+  const [readinessTick, setReadinessTick] = useState(0);
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
   const [changingDefault, setSwitching] = useState(false);
   const [pendingService, setPendingService] = useState<string | null>(null);
@@ -627,6 +629,8 @@ export function AssistantDialog({
         "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply",
       ].includes(failure.code);
       if (failure.code === "assistant.unsupportedEffort" && action.kind === "prompt" && !action.useAuto) {
+        // Update the switcher without closing the chat that can still use Auto.
+        setReadinessTick((tick) => tick + 1);
         // Rust kept the pre-tool history, including any one-use diagnosis.
         lastRequestRef.current = { kind: "prompt", prompt: action.prompt, useAuto: true };
       } else if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
@@ -778,18 +782,22 @@ export function AssistantDialog({
   }
 
   const [readiness, setReadiness] = useState(new Map<string, ProfileStatus>());
+  const readinessGeneration = useRef(0);
+  const adoptReadiness = useCallback((list: ProfileList) => {
+    setReadiness(new Map(list.statuses.map((item) => [item.id, item])));
+  }, []);
   const profileKey = profiles.length > 1 ? profiles.map((item) => `${item.id}:${item.revision}`).join(",") : "";
   useEffect(() => {
     if (!open || !profileKey) return;
-    let active = true;
+    const gen = ++readinessGeneration.current;
     setReadiness(new Map());
     void listProfiles().then((list) => {
-      if (active) setReadiness(new Map(list.statuses.map((item) => [item.id, item])));
+      if (gen === readinessGeneration.current) adoptReadiness(list);
     }).catch((cause) => {
-      if (active) setError(normalizeError(cause));
+      if (gen === readinessGeneration.current) setError(normalizeError(cause));
     });
-    return () => { active = false; };
-  }, [open, profileKey]);
+    return () => { readinessGeneration.current += 1; };
+  }, [open, profileKey, readinessTick, adoptReadiness]);
 
   async function switchProfile(id: string) {
     const next = profiles.find((item) => item.id === id);
@@ -798,8 +806,17 @@ export function AssistantDialog({
     try {
       if (profileSwitchGuard?.current && !await profileSwitchGuard.current()) return;
       if (!mountedRef.current) return;
-      await setDefaultProfile(next);
+      // Effort probes can change readiness without bumping a profile revision.
+      const gen = ++readinessGeneration.current;
+      const latest = await listProfiles();
+      if (!mountedRef.current || gen !== readinessGeneration.current) return;
+      adoptReadiness(latest);
+      if (!latest.statuses.some((item) => item.id === id && item.ready)
+        || !latest.config.profiles.some((item) => item.id === id && item.revision === next.revision)) return;
+      const result = await setDefaultProfile(next);
       if (mountedRef.current) {
+        readinessGeneration.current += 1;
+        adoptReadiness(result);
         if (managed) setPendingService(`${next.id}:${next.revision}`);
         startSession(false, "service", id);
       }
