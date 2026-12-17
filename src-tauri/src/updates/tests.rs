@@ -1844,6 +1844,31 @@ fn a_failed_helper_copy_keeps_the_verified_installer_staged() {
 }
 
 #[test]
+fn a_leftover_helper_does_not_block_retry_or_get_overwritten() {
+    let (_dir, state) = preference_fixture("github");
+    let root = Root::new();
+    let service = UpdateService::default();
+    let url = file_on(Source::GitHub);
+    let fake = Fake::with(vec![(&url, body(BYTES)), (&url, body(BYTES))]);
+    service.check.lock().unwrap().offered = Some((package_of(BYTES, Source::GitHub), Preference::GitHub, Channel::Stable));
+    let executable = root.path().join("launcher.exe");
+    std::fs::write(&executable, b"launcher").unwrap();
+    let download = || run(download_with(&state, &service, &fake, root.path(), &|_, _| {})).unwrap();
+    download();
+    let mut slot = service.staged.try_lock().unwrap();
+    let helper = slot.as_ref().unwrap().update.directory.join(helper::HELPER_EXE);
+    std::fs::write(&helper, b"existing").unwrap();
+    assert!(prepare_hand_off(&state, &mut slot, &executable).is_err());
+    drop(slot);
+    download();
+    let mut slot = service.staged.try_lock().unwrap();
+    let (mut staged, copy) = prepare_hand_off(&state, &mut slot, &executable).unwrap();
+    staged.update.verify().unwrap();
+    assert_eq!(std::fs::read(&helper).unwrap(), b"existing");
+    std::fs::remove_file(copy).unwrap();
+}
+
+#[test]
 fn a_failed_replacement_download_keeps_the_verified_installer() {
     let (_dir, state) = preference_fixture("github");
     let service = UpdateService::default();
