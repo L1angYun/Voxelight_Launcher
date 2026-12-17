@@ -668,6 +668,8 @@ export function SettingsPage({
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     const target = event.target;
     if (!(target instanceof HTMLInputElement) || !isDeferredInput(target)) return;
+    // The picker handles Enter in the bubbling phase and commits its highlighted option.
+    if (target.matches('[role="combobox"][aria-expanded="true"][aria-activedescendant]')) return;
     event.preventDefault();
     const error = validateField(target);
     if (error) {

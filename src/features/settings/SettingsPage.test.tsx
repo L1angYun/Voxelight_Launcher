@@ -1215,6 +1215,25 @@ describe("credentials and section guards", () => {
     expect(inputValue("Model")).toBe("deepseek-v4-pro");
   });
 
+  it("saves only the highlighted model on Enter and never the search fragment", async () => {
+    withProfile("high");
+    savedKeyEndpoint = "https://api.deepseek.com";
+    await render();
+    await click("Lumen & MCP");
+    await wait(500);
+    await settle();
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Model"]')!;
+    for (const query of ["flash", "pro"]) {
+      await fill("Model", query);
+      expect(input.getAttribute("aria-activedescendant")).toBeTruthy();
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      await settleSave();
+    }
+    expect(saveConfigMock.mock.calls.map(([config]) => config.assistantModel)).toEqual(["deepseek-v4-pro"]);
+  });
+
   it("picks a model with the keyboard, narrows the list by what is typed, and closes it on Escape", async () => {
     savedKeyEndpoint = "https://api.deepseek.com";
     mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: "https://api.deepseek.com", assistantModel: "" };
