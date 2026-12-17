@@ -195,6 +195,15 @@ describe("patched lwjgl.dll notices", () => {
     expect(toast()?.textContent).toContain("这次启动使用了 Voxelight 修补的 lwjgl.dll");
   });
 
+  it("shows a separate first-use toast when a crash occupies the Home card", async () => {
+    launcher.notice = crash("fixture-world");
+    launcher.running = [patchedGame];
+    await showWithNote("home");
+    expect(toast()?.textContent).toContain("这次启动使用了 Voxelight 修补的 lwjgl.dll");
+    expect(launcher.markPatchedLwjglNoticeShown).toHaveBeenCalledTimes(1);
+    expect(launcher.dismissNotice).not.toHaveBeenCalled();
+  });
+
   it("leaves the note to Home's card for the instance in the dock, and records it there", async () => {
     launcher.running = [patchedGame];
     await showWithNote("home");
