@@ -41,6 +41,7 @@ vi.mock("../lib/launcher", async importOriginal => ({
 }));
 vi.mock("./AppearanceProvider", () => ({
   useAppearance: () => state.appearance,
+  useOptionalAppearance: () => state.appearance,
 }));
 vi.mock("../visual/glass/GlassSystem", () => ({
   GlassSurface: ({ children, className }: { children: ReactNode; className?: string }) => createElement("div", { className }, children),
@@ -715,6 +716,23 @@ describe("FirstRunTour", () => {
     expect(launcher.refresh).toHaveBeenCalledOnce();
     await act(async () => { await i18n.changeLanguage("zh-CN"); });
     expect(tour()?.textContent).toContain(i18n.t("shell:tour.oobe.account.added", { name: "Aurora" }));
+  });
+
+  it("points to the Minecraft store beside the offline name until a Microsoft account is added", async () => {
+    installLauncher();
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    const link = tour()!.querySelector<HTMLAnchorElement>('a[href^="https://www.minecraft.net/"]');
+    expect(link?.textContent).toBe("Buy on minecraft.net");
+    expect(link?.closest(".vx-oobe__field")?.textContent).toContain("Don't own Minecraft yet?");
+  });
+
+  it("stops pointing to the store once a Microsoft account is in the list", async () => {
+    const launcher = installLauncher();
+    launcher.data!.accounts = [{ id: "1", username: "Aurora", type: "microsoft", isSelected: true }] as never;
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    expect(tour()!.querySelector(".vx-purchase-note")).toBeNull();
   });
 
   it("distinguishes a duplicate offline player from a malformed name", async () => {

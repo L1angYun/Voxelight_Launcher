@@ -9,6 +9,7 @@ import { LumenStar } from "../components/ui/LumenStar";
 import { StatusMark, type StatusMarkState } from "../components/ui/StatusMark";
 import { PlayerAvatar } from "../components/PlayerAvatar";
 import { LoginDialog } from "../features/accounts/LoginDialog";
+import { PurchaseNote } from "../features/accounts/PurchaseNote";
 import { Notice } from "../components/ui/Notice";
 import { Collapse } from "../components/ui/Collapse";
 import { focusOrder } from "../components/ui/focusOrder";
@@ -175,6 +176,7 @@ export function FirstRunTour({
   const last = step === oobeSteps.length - 1;
   const isLumen = current.id === "lumen";
   const accounts = data?.accounts ?? [];
+  const hasMicrosoftAccount = accounts.some((account) => account.type === "microsoft");
 
   const revertPreview = useCallback(() => {
     if (Object.keys(appearancePatchRef.current).length > 0) {
@@ -738,6 +740,7 @@ export function FirstRunTour({
               </form>
               {addedPlayer ? <p className="vx-oobe__status" role="status">{t("shell:tour.oobe.account.added", { name: addedPlayer })}</p> : null}
               {accountError ? <p className="vx-oobe__error" role="alert">{t(accountError.key, accountError.params)}</p> : null}
+              <PurchaseNote hasMicrosoftAccount={hasMicrosoftAccount} />
             </div>
 
             <div className="vx-oobe__panel vx-oobe__offer">
@@ -978,7 +981,7 @@ export function FirstRunTour({
           onOpenChange={setLoginOpen}
           config={config}
           builtinClientId={data?.capabilities.microsoftBuiltinClientId === true}
-          hasMicrosoftAccount={accounts.some((account) => account.type === "microsoft")}
+          hasMicrosoftAccount={hasMicrosoftAccount}
           onChanged={async () => { await refresh(); }}
         />
       ) : null}

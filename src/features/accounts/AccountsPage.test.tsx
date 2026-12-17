@@ -861,7 +861,7 @@ describe("login dialog", () => {
   });
 
   it("points to the Minecraft store from the offline method until a Microsoft account is added", async () => {
-    const purchase = () => container.querySelector<HTMLElement>(".vx-account-login__purchase");
+    const purchase = () => container.querySelector<HTMLElement>(".vx-purchase-note");
     setAccounts([{ ...offline, isSelected: true }, authlib]);
     await openLogin();
     await click("Offline");
@@ -877,7 +877,7 @@ describe("login dialog", () => {
   it("does not suggest buying the game once a Microsoft account is in the list", async () => {
     await openLogin();
     await click("Offline");
-    expect(container.querySelector(".vx-account-login__purchase")).toBeNull();
+    expect(container.querySelector(".vx-purchase-note")).toBeNull();
   });
 
   it("explains how to select a duplicate offline player", async () => {
