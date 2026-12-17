@@ -3816,9 +3816,8 @@ async fn select_java(
     pick_intact_java(runtimes, config, data_dir, constraint).await
 }
 
-/// An automatic pick reuses a launcher-installed runtime only while its saved
-/// manifest still matches its files; a damaged one is passed over so the
-/// staged install repairs it. A Java the user chose by path is left to them.
+/// Verify launcher-managed runtimes even when pinned. A failed automatic
+/// choice can be repaired, but a pin must never be silently replaced.
 async fn pick_intact_java(
     mut runtimes: Vec<JavaRuntime>,
     config: &Config,
@@ -3828,12 +3827,12 @@ async fn pick_intact_java(
     loop {
         let picked = pick_configured_java(&runtimes, &config.java_path, constraint);
         let Ok(java) = &picked else { return picked };
-        if !config.java_path.trim().is_empty() {
-            return picked;
-        }
         let Some(root) = managed_runtime_root(data_dir, &java.path) else { return picked };
         if managed_runtime_intact(&root).await {
             return picked;
+        }
+        if !config.java_path.trim().is_empty() {
+            return Err(JavaMismatch(crate::errors::JAVA_MANAGED_DAMAGED.into()));
         }
         let damaged = java.path.clone();
         runtimes.retain(|runtime| runtime.path != damaged);
@@ -11332,15 +11331,18 @@ mod managed_runtime_path_tests {
                 async move { pick_intact_java(runtimes, &config, data, constraint).await }
             };
             assert_eq!(pick(auto.clone()).await.unwrap().path, managed.path);
+            assert_eq!(pick(Config { java_path: managed.path.clone(), ..auto.clone() }).await.unwrap().major, 17);
 
             fs::remove_file(root.join("lib/security/cacerts")).unwrap();
             let selected = pick(auto.clone()).await;
             assert_eq!(selected.as_ref().unwrap().major, 21);
             // The required runtime is installed again through the staged path.
             assert!(needs_official_install(&auto, &selected, &constraint));
-            // A runtime the user chose by path is left to them.
             let pinned = Config { java_path: managed.path.clone(), ..auto.clone() };
-            assert_eq!(pick(pinned).await.unwrap().path, managed.path);
+            let damaged = pick(pinned).await.unwrap_err();
+            assert_eq!(crate::errors::expected(damaged.to_string()).code, "java.managedDamaged");
+            let external = Config { java_path: runtimes[1].path.clone(), ..auto.clone() };
+            assert_eq!(pick(external).await.unwrap().major, 21);
             // A path can still exist and no longer be a readable file.
             fs::create_dir(root.join("lib/security/cacerts")).unwrap();
             assert_eq!(pick(auto.clone()).await.unwrap().major, 21);

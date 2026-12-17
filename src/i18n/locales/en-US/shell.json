@@ -358,6 +358,7 @@
     "java.missing": "This version needs Java {{java}}, and none was found. Turn on “Prepare Java automatically” in Settings → Java, or install a 64-bit Java {{java}}.",
     "java.wrongVersion": "This version needs Java {{java}}, but Java {{selected}} is set in Settings → Java. Clear the Java path there to choose one automatically.",
     "java.instanceWrongVersion": "This version needs Java {{java}}, but the instance is set to Java {{selected}}. Clear the Java path in the instance’s settings to choose one automatically.",
+    "java.managedDamaged": "The selected Java installation failed its integrity check. Choose another Java installation or clear the Java path to allow automatic repair.",
     "java.pathInvalid": "The Java path in Settings → Java is invalid. Select another Java executable or clear the path for automatic selection.",
     "java.instancePathInvalid": "The Java path in the instance settings is invalid. Select another Java executable or clear the path for automatic selection.",
     "server.stillRunning": "This server is still running from an earlier launcher session (process {{pid}}). To stop it, choose Force stop in Server settings.",

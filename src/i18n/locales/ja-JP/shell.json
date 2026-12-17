@@ -357,6 +357,7 @@
     "java.missing": "このバージョンには Java {{java}} が必要ですが、見つかりませんでした。「設定 → Java」で「Java を自動で準備」をオンにするか、64 ビット版の Java {{java}} をインストールしてください。",
     "java.wrongVersion": "このバージョンには Java {{java}} が必要ですが、「設定 → Java」では Java {{selected}} が選ばれています。そこの Java のパスを空にすると自動で選択されます。",
     "java.instanceWrongVersion": "このバージョンには Java {{java}} が必要ですが、このインスタンスでは Java {{selected}} が選ばれています。インスタンス設定の Java のパスを空にすると自動で選択されます。",
+    "java.managedDamaged": "選択した Java の整合性チェックに失敗しました。別の Java を選択するか、自動修復できるように Java のパスを空にしてください。",
     "java.pathInvalid": "「設定 → Java」の Java のパスは使用できません。別の Java を選ぶか、パスを空にして自動選択にしてください。",
     "java.instancePathInvalid": "インスタンス設定の Java のパスは使用できません。別の Java を選ぶか、パスを空にして自動選択にしてください。",
     "server.stillRunning": "以前のランチャーセッションで起動したサーバーがまだ動作しています（プロセス {{pid}}）。停止するには「サーバー設定」で「強制停止」を選んでください。",

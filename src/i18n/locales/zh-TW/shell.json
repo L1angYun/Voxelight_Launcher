@@ -357,6 +357,7 @@
     "java.missing": "這個版本需要 Java {{java}}，但沒有找到。請在「設定 → Java」中開啟「自動準備 Java」，或安裝 64 位元的 Java {{java}}。",
     "java.wrongVersion": "這個版本需要 Java {{java}}，但「設定 → Java」中選擇的是 Java {{selected}}。清空那裡的 Java 路徑，即可自動選擇。",
     "java.instanceWrongVersion": "這個版本需要 Java {{java}}，但這個實例選擇的是 Java {{selected}}。清空實例設定中的 Java 路徑，即可自動選擇。",
+    "java.managedDamaged": "所選的 Java 未通過完整性檢查。請選擇其他 Java，或清空 Java 路徑以允許自動修復。",
     "java.pathInvalid": "「設定 → Java」中的 Java 路徑無法使用。請選擇其他 Java，或清空路徑以自動選擇。",
     "java.instancePathInvalid": "實例設定中的 Java 路徑無法使用。請選擇其他 Java，或清空路徑以自動選擇。",
     "server.stillRunning": "這個伺服器從上次開啟啟動器時起就一直在執行（處理程序 {{pid}}）。如要停止，請在「伺服器設定」中選擇「強制停止」。",
