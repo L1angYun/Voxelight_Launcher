@@ -293,7 +293,7 @@ export function LumenProfiles({
           onClick={() => current && setNaming({ mode: "rename", profile: current, initial: current.name })}>
           {t("settings:assistant.profiles.rename")}
         </Button>
-        <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} disabled={locked || keyPending || !current || needsChoice || profiles.length < 2}
+        <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} disabled={locked || keyPending || !current || needsChoice || profiles.length < 2 || current.id === list?.retirementProfileId}
           onClick={() => void remove()}>
           {t("settings:assistant.profiles.delete")}
         </Button>

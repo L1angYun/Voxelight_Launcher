@@ -1025,6 +1025,24 @@ describe("credentials and section guards", () => {
     expect(searchResult("assistant-status").textContent).toContain(label);
   });
 
+  it("keeps an unrelated profile key editable during unresolved legacy recovery", async () => {
+    withTwoProfiles();
+    savedKeyEndpoint = "https://api.deepseek.com";
+    statusExtra = { retirementNeedsReview: true, retirementProfileId: "p", cleanupPending: true };
+    await render();
+    await click("Lumen & MCP");
+    expect.soft(container.querySelector<HTMLInputElement>('input[aria-label="Lumen API key"]')?.disabled).toBe(true);
+    expect.soft(container.querySelector<HTMLButtonElement>('[data-settings-target="assistant-clear-key"]')?.disabled).toBe(true);
+    statusExtra = { ...statusExtra, profileId: "b" };
+    await selectOtherProfile();
+    expect(button("Remove old key").disabled).toBe(false);
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Lumen API key"]')?.disabled).toBe(false);
+    commandMock.mockClear();
+    await click("Clear saved key");
+    expect(commandMock.mock.calls.filter(([name]) => name === "edit_assistant_profile"))
+      .toEqual([["edit_assistant_profile", { change: { kind: "clearKey", id: "b", revision: 7 } }]]);
+  });
+
   it("requires confirmation before removing only the legacy key from an unresolved migration", async () => {
     withProfile();
     statusExtra = { retirementNeedsReview: true, cleanupPending: true };

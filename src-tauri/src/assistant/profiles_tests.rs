@@ -986,6 +986,7 @@ fn old_verified_journal_keeps_ambiguous_evidence_until_explicit_clear() {
             let list = store.describe(config.clone()).unwrap();
             assert!(list.legacy.is_none());
             assert!(list.cleanup_pending && list.retirement_needs_review);
+            assert_eq!(serde_json::to_value(&list).unwrap()["retirementProfileId"], p.id);
         }
         store.edit(Change::ClearLegacy).unwrap();
         store.load().unwrap();

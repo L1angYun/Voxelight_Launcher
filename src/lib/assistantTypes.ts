@@ -42,6 +42,7 @@ export interface ProfileCleanup {
   cleanupPending?: boolean;
   /** A legacy key cannot be linked to its original slot. Only an explicit clear may remove it. */
   retirementNeedsReview?: boolean;
+  retirementProfileId?: string | null;
 }
 export interface DefaultChoice extends ProfileRef {
   name: string;

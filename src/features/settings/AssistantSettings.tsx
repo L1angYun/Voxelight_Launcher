@@ -239,6 +239,7 @@ export function AssistantSettings({
   };
   const destination = JSON.stringify([ref?.id, target?.route]);
   const apiKey = keyDraft?.destination === destination ? keyDraft.secret : "";
+  const keyProtected = Boolean(target && effectiveStatus?.retirementProfileId === target.id);
   const keyPending = Boolean(apiKey.trim()) || busyKey;
 
   const { profileSwitchGuard } = lumen;
@@ -667,7 +668,7 @@ export function AssistantSettings({
               aria-label={t("settings:assistant.apiKey")}
               type="password"
               autoComplete="off"
-              disabled={loopback || !target || busyKey}
+              disabled={loopback || !target || busyKey || keyProtected}
               value={apiKey}
               placeholder={
                 apiKeyConfigured
@@ -681,7 +682,7 @@ export function AssistantSettings({
               icon={<KeyRound size={14} />}
               data-settings-target="assistant-save-key"
               loading={busyKey}
-              disabled={!apiKey.trim() || loopback || !target}
+              disabled={!apiKey.trim() || loopback || !target || keyProtected}
               onClick={() => void saveApiKey(apiKey)}
             >
               {t("settings:service.saveKey")}
@@ -698,12 +699,12 @@ export function AssistantSettings({
                   variant="secondary"
                   size="sm"
                   data-settings-target="assistant-confirm-key"
-                  disabled={busyKey || currentOrigin !== unconfirmedEndpoint}
+                  disabled={busyKey || keyProtected || currentOrigin !== unconfirmedEndpoint}
                   onClick={() => void confirmApiKey(unconfirmedEndpoint)}
                 >
                   {t("settings:assistant.apiKeyConfirm")}
                 </Button>
-                <Button variant="ghost" size="sm" data-settings-target="assistant-clear-key" disabled={busyKey} onClick={() => void saveApiKey("")}>
+                <Button variant="ghost" size="sm" data-settings-target="assistant-clear-key" disabled={busyKey || keyProtected} onClick={() => void saveApiKey("")}>
                   {t("settings:service.clearKey")}
                 </Button>
               </>
@@ -719,14 +720,15 @@ export function AssistantSettings({
               {t("shell:assistant.oldKey.remove")}
             </Button>
           </p>
-        ) : apiKeyEndpoint !== null || apiKeyUnreadable ? (
+        ) : null}
+        {apiKeyEndpoint !== null || apiKeyUnreadable ? (
           <p role="status">
             {apiKeyUnreadable
               ? t("settings:service.keyUnreadable")
               : apiKeyConfigured
                 ? t("settings:service.configured")
                 : t("settings:assistant.apiKeyElsewhere", { endpoint: apiKeyEndpoint })}{" "}
-            <Button variant="ghost" data-settings-target="assistant-clear-key" disabled={busyKey} onClick={() => void saveApiKey("")}>
+            <Button variant="ghost" data-settings-target="assistant-clear-key" disabled={busyKey || keyProtected} onClick={() => void saveApiKey("")}>
               {t("settings:service.clearKey")}
             </Button>
           </p>

@@ -506,6 +506,7 @@ pub struct ProfileList {
     pub legacy: Option<KeyInfo>,
     pub cleanup_pending: bool,
     pub retirement_needs_review: bool,
+    pub retirement_profile_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1122,13 +1123,15 @@ impl Store<'_> {
                 }),
             }
         };
+        let retirement_profile_id = self.unresolved_source().ok().flatten();
         Ok(ProfileList {
             default_confirmation: config.default_confirmation()?,
             config,
             statuses,
             legacy,
             cleanup_pending,
-            retirement_needs_review: self.unresolved_source().is_ok_and(|id| id.is_some()),
+            retirement_needs_review: retirement_profile_id.is_some(),
+            retirement_profile_id,
         })
     }
 
