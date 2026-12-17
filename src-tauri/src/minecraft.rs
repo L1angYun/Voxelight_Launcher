@@ -731,12 +731,13 @@ fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
 }
 
 fn validate_manifest(value: &Value) -> Result<(), String> {
-    if value["latest"]["release"].as_str().is_none()
-        || value["latest"]["snapshot"].as_str().is_none()
-    {
-        return Err("官方版本清单缺少最新版本信息".into());
-    }
     let versions = value["versions"].as_array().ok_or("官方版本清单格式无效")?;
+    for kind in ["release", "snapshot"] {
+        let latest = value["latest"][kind].as_str().ok_or("官方版本清单缺少最新版本信息")?;
+        if !versions.iter().any(|version| version["id"] == latest) {
+            return Err("官方版本清单缺少最新版本信息".into());
+        }
+    }
     for version in versions {
         let id = version["id"].as_str().ok_or("版本 entry 缺少 ID")?;
         validate_id(id)?;
@@ -866,7 +867,8 @@ async fn manifest_with_resolver(
         let result = match fetch_manifest_candidate(state, &candidate, resolver, None).await {
             Ok(result) => result,
             // Without a usable client no origin can answer, but the cache still can.
-            Err(error) => return read_cached_manifests(state, source).await?.into_iter().next().ok_or(error),
+            Err(error) => return read_cached_manifests(state, source).await?.into_iter()
+                .find(|manifest| validate_manifest(manifest).is_ok()).ok_or(error),
         };
         let error = match result {
             Ok(bytes) => match parse_manifest(&bytes) {
@@ -883,7 +885,9 @@ async fn manifest_with_resolver(
         };
         errors.push(format!("{}：{error}", candidate.url));
     }
-    read_cached_manifests(state, source).await?.into_iter().next()
+    // Publisher digest filtering can remove an advertised entry from a mirror cache.
+    read_cached_manifests(state, source).await?.into_iter()
+        .find(|manifest| validate_manifest(manifest).is_ok())
         .ok_or_else(|| format!("元数据候选均失败：{}", errors.join("；")))
 }
 
@@ -6458,8 +6462,9 @@ mod tests {
     }
 
     fn manifest_fixture(versions: Vec<Value>) -> Vec<u8> {
+        let latest = versions.first().and_then(|v| v["id"].as_str()).unwrap_or("source-test");
         serde_json::to_vec(&json!({
-            "latest": {"release": "source-test", "snapshot": "source-test"},
+            "latest": {"release": latest, "snapshot": latest},
             "versions": versions,
         }))
         .unwrap()
@@ -9251,6 +9256,16 @@ mod tests {
     }
 
     #[test]
+    fn manifest_requires_both_advertised_versions() {
+        assert!(parse_manifest(&manifest_fixture(vec![])).is_err());
+        let value = json!({
+            "latest":{"release":"source-test","snapshot":"missing"},
+            "versions":[{"id":"source-test","url":"https://piston-meta.mojang.com/v.json","sha1":"a".repeat(40)}]
+        });
+        assert!(validate_manifest(&value).is_err());
+    }
+
+    #[test]
     fn manifest_schema_preserves_official_entry_urls() {
         let official = parse_json(&manifest_fixture(vec![json!({
             "id": "source-test",
@@ -9531,7 +9546,9 @@ mod tests {
                 "url": metadata_url,
                 "sha1": format!("{:x}", Sha1::digest(metadata)),
             })]);
-            let missing = manifest_fixture(vec![]);
+            let missing = manifest_fixture(vec![json!({
+                "id": "other", "url": "https://piston-meta.mojang.com/other.json", "sha1": "a".repeat(40)
+            })]);
             let server = TestServer::new(&[
                 (
                     "/piston-meta.mojang.com/mc/game/version_manifest_v2.json",
@@ -9764,6 +9781,9 @@ mod tests {
             fs::write(directory.join("versions/fixture/fixture.json"), bytes).unwrap();
             let manifests = read_cached_manifests_sync(&directory, "bmclapi");
             assert!(verify_bytes_against_manifests(bytes, "fixture", &manifests).is_none());
+            let offline = TestServer::new(&[]);
+            let cached = manifest_with_resolver(&state, "bmclapi", &offline.resolver()).await.unwrap();
+            assert_eq!(cached["versions"][0]["sha1"], "a".repeat(40));
             let server = TestServer::new(&[("/bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json", 200, &mirror)]);
             let error = official_metadata_with_resolver(&state, "fixture", &directory, "bmclapi", &server.resolver()).await.unwrap_err();
             assert!(error.contains("SHA-1"));
