@@ -101,8 +101,15 @@
   min-block-size: 0;
   max-block-size: 100%;
   overflow-y: auto;
-  margin: 0;
-  padding: 0;
+  /* The highlight reaches one row border past its row to cover that border.
+     At 150% scale the border snaps to two thirds of a pixel while the
+     highlight still reaches a whole one, so it poked out of the list and
+     Chromium added a sideways scroll bar for the sliver. Padding of one
+     border inside the scroll area keeps the highlight in; the negative
+     margin leaves the rows where they were. */
+  --vx-command-palette-row-border: 1px;
+  margin: 0 calc(-1 * var(--vx-command-palette-row-border));
+  padding: 0 var(--vx-command-palette-row-border);
   list-style: none;
   scroll-padding-block-start: var(--space-6);
 }
@@ -143,7 +150,7 @@
   flex: none;
   block-size: var(--row-sm);
   padding-inline: var(--space-3);
-  border: 1px solid transparent;
+  border: var(--vx-command-palette-row-border) solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-primary);
@@ -155,7 +162,7 @@
 /* One highlight for the whole list: it glides to the row the keyboard or the
    pointer selects, under the text of the rows it passes. */
 .vx-command-palette__item > .vx-selection__mark {
-  inset: -1px;
+  inset: calc(-1 * var(--vx-command-palette-row-border));
   border: 1px solid var(--border-subtle);
 }
 
