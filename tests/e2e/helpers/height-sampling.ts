@@ -3,11 +3,15 @@ import { expect, type Page } from "@playwright/test";
 /** Records each element's height on every animation frame, in real time, while `act` runs and `ms` pass. */
 export async function heightsThrough(page: Page, selectors: Record<string, string>, ms: number, act: () => Promise<void>) {
   await page.evaluate((selectors) => {
-    const host = window as unknown as { __heights: Record<string, number[]>; __sampling: boolean };
+    const host = window as unknown as { __heights: Record<string, number[]>; __sampling: boolean; __sampleGeneration?: number };
+    // A new measurement retires any frame callback an earlier one left queued, so a
+    // slow frame cannot revive it and push duplicate samples into this run.
+    const generation = (host.__sampleGeneration ?? 0) + 1;
+    host.__sampleGeneration = generation;
     host.__heights = Object.fromEntries(Object.keys(selectors).map(key => [key, []]));
     host.__sampling = true;
     const sample = () => {
-      if (!host.__sampling) return;
+      if (!host.__sampling || host.__sampleGeneration !== generation) return;
       for (const [key, selector] of Object.entries(selectors)) {
         host.__heights[key].push(document.querySelector(selector)?.getBoundingClientRect().height ?? -1);
       }
@@ -18,8 +22,9 @@ export async function heightsThrough(page: Page, selectors: Record<string, strin
   await act();
   await page.waitForTimeout(ms);
   return page.evaluate(() => {
-    const host = window as unknown as { __heights: Record<string, number[]>; __sampling: boolean };
+    const host = window as unknown as { __heights: Record<string, number[]>; __sampling: boolean; __sampleGeneration?: number };
     host.__sampling = false;
+    host.__sampleGeneration = (host.__sampleGeneration ?? 0) + 1;
     return host.__heights;
   });
 }
