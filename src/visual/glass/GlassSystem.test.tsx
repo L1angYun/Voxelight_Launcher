@@ -396,8 +396,9 @@ describe("glass provider surfaces", () => {
     expect(glintTargetAngle(null, rect)).toBe(0);
     expect(glintTargetAngle({ x: 560, y: 130 }, rect)).toBe(0);
     const rightAngle = glintTargetAngle({ x: 310, y: 130 }, rect);
-    expect(Math.abs(rightAngle)).toBeGreaterThan(0);
-    expect(Math.abs(rightAngle)).toBeLessThanOrEqual(60);
+    // The bright end turns from the top left to face the pointer on the right.
+    expect(rightAngle).toBeGreaterThan(100);
+    expect(rightAngle).toBeLessThanOrEqual(180);
 
     const rafQueue = new Map<number, (time: number) => void>();
     let rafId = 0;
@@ -445,5 +446,64 @@ describe("glass provider surfaces", () => {
     expect(typeof cancelPrewarm).toBe("function");
     expect(typeof requestCurvatureMap).toBe("function");
     cancelPrewarm();
+  });
+
+  it("turns the glint the short way when the pointer crosses the corner opposite the rest light", async () => {
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, value: 200 });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, value: 60 });
+    const rect = { x: 100, y: 100, left: 100, top: 100, right: 300, bottom: 160, width: 200, height: 60, toJSON() {} };
+    const rafQueue = new Map<number, (time: number) => void>();
+    let rafId = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: (time: number) => void) => {
+      const id = ++rafId;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      rafQueue.delete(id);
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,curvature");
+
+    await act(async () => {
+      root.render(
+        createElement(
+          GlassProvider,
+          null,
+          createElement(GlassSurface, { variant: "lens", id: "glint-wrap" }, createElement("button", { type: "button" }, "Focus")),
+        ),
+      );
+      await Promise.resolve();
+    });
+    const provider = container.querySelector<HTMLElement>(".vx-glass-provider")!;
+    const gradient = container.querySelector<SVGLinearGradientElement>("svg.vx-lens-reflection linearGradient[data-vx-reflection]")!;
+    let now = 0;
+    const turns: number[] = [];
+    const runFrames = async (frames: number) => {
+      for (let step = 0; step < frames && rafQueue.size > 0; step += 1) {
+        const [id, cb] = [...rafQueue][0];
+        rafQueue.delete(id);
+        now += 16;
+        await act(async () => cb(now));
+        turns.push(Number(/rotate\((-?[\d.]+)/.exec(gradient.getAttribute("gradientTransform") ?? "")?.[1] ?? Number.NaN));
+      }
+    };
+    const point = (x: number, y: number) => act(async () => {
+      provider.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: x, clientY: y }));
+    });
+
+    // Just either side of the line from the centre through the corner opposite
+    // the rest light: the light is turned almost half a circle both times.
+    await point(247, 150);
+    await runFrames(120);
+    turns.length = 0;
+    await point(244, 152);
+    await runFrames(120);
+
+    expect(turns.length).toBeGreaterThan(0);
+    for (const turn of turns) {
+      const facing = ((turn % 360) + 360) % 360;
+      expect(Math.abs(facing - 180), String(turn)).toBeLessThan(15);
+    }
   });
 });

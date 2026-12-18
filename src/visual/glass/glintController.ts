@@ -3,6 +3,7 @@ import {
   createSpring,
   glintTargetAngle,
   isMoving,
+  nearestTurn,
   snapSpring,
   type SpringState,
   type SpringTuning,
@@ -147,10 +148,17 @@ export function createGlassGlintController({
         entry = { angle: createSpring(0), boost: createSpring(1) };
         springs.set(id, entry);
       }
-      entry.angle.goal = surface.active ? glintTargetAngle(source, rect) : 0;
+      // The light turns the short way round, so a pointer crossing the corner
+      // opposite the rest light does not send it spinning back the long way.
+      entry.angle.goal = nearestTurn(surface.active ? glintTargetAngle(source, rect) : 0, entry.angle.position);
       entry.boost.goal = surface.active && pressedId === id ? GLINT_PRESS_BOOST : 1;
       advanceSpring(entry.angle, dt, GLINT_SPRING);
       advanceSpring(entry.boost, dt, GLINT_SPRING);
+      // Once settled, bring a light that has gone round a few times back into
+      // one turn; rotate() draws the same either way.
+      if (!isMoving(entry.angle) && Math.abs(entry.angle.position) > 180) {
+        snapSpring(entry.angle, nearestTurn(entry.angle.position, 0));
+      }
       pendingWrites.push({
         element: surface.element,
         angle: entry.angle.position,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceSpring, createSpring, decayDragVelocity, dragStrain, isMoving, keepInside, knobPose, smoothDragVelocity, strainPose, stretchMatrix } from "./jelly";
+import { advanceSpring, createSpring, decayDragVelocity, dragStrain, glintTargetAngle, isMoving, keepInside, knobPose, nearestTurn, smoothDragVelocity, strainPose, stretchMatrix } from "./jelly";
 
 function peakOf(framesPerSecond: number): number {
   const spring = createSpring(0);
@@ -123,5 +123,62 @@ describe("drag strain", () => {
   it("lets a held pointer's drag fade once it stops", () => {
     expect(Math.hypot(...Object.values(decayDragVelocity({ x: 900, y: 0 }, 0.4)) as [number, number])).toBeLessThan(10);
     expect(dragStrain({ x: 10, y: 0 }, 44)).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("pointer glint", () => {
+  // A wide card, like a launcher row: 600 by 120 at (100, 100).
+  const rect = { left: 100, top: 100, width: 600, height: 120 };
+  // The glint gradient's bright end at rest, in the card's own box units.
+  const REST = Math.atan2(-1.16, -0.76);
+
+  /** Where the bright end points after the glint turns, in box units, as an angle. */
+  function brightDirection(source: { x: number; y: number }): number {
+    return REST + (glintTargetAngle(source, rect) * Math.PI) / 180;
+  }
+
+  function pointerDirection(source: { x: number; y: number }): number {
+    return Math.atan2((source.y - 160) / rect.height, (source.x - 400) / rect.width);
+  }
+
+  function turnBetween(a: number, b: number): number {
+    return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * (180 / Math.PI);
+  }
+
+  it("rests on its top-left light when no pointer is near", () => {
+    expect(glintTargetAngle(null, rect)).toBe(0);
+    expect(glintTargetAngle({ x: 1200, y: 600 }, rect)).toBe(0);
+  });
+
+  it("lights every corner and side the pointer is over, the bottom right too", () => {
+    const corners = [
+      { x: 690, y: 210 }, // bottom right
+      { x: 110, y: 210 }, // bottom left
+      { x: 690, y: 110 }, // top right
+      { x: 110, y: 110 }, // top left
+      { x: 400, y: 215 }, // bottom edge
+      { x: 695, y: 160 }, // right edge
+    ];
+    for (const source of corners) {
+      expect(turnBetween(brightDirection(source), pointerDirection(source)), JSON.stringify(source)).toBeLessThan(1);
+    }
+  });
+
+  it("turns smoothly as the pointer circles the card just outside it", () => {
+    let previous: number | null = null;
+    for (let step = 0; step <= 720; step += 1) {
+      const angle = (step / 720) * Math.PI * 2;
+      const source = { x: 400 + Math.cos(angle) * 340, y: 160 + Math.sin(angle) * 100 };
+      const direction = brightDirection(source);
+      if (previous !== null) expect(turnBetween(direction, previous), `step ${step}`).toBeLessThan(6);
+      previous = direction;
+    }
+  });
+
+  it("takes the short way round when the pointer crosses behind the light", () => {
+    expect(nearestTurn(-170, 170)).toBeCloseTo(190);
+    expect(nearestTurn(170, -170)).toBeCloseTo(-190);
+    expect(nearestTurn(30, 400)).toBeCloseTo(390);
+    expect(nearestTurn(-20, 10)).toBeCloseTo(-20);
   });
 });

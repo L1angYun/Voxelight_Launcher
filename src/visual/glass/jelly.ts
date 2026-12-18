@@ -189,30 +189,45 @@ export function strainPose(x: number, y: number): { amount: number; heading: num
   return { amount: Math.hypot(x, y), heading: Math.atan2(y, x) / 2 };
 }
 
-const GLINT_BASE_ANGLE_RAD = Math.atan2(-1.16, -0.76);
+// The glint gradient's bright end at rest, in the surface's own box units
+// (the gradient runs from 12%,-8% to 88%,108%).
+const GLINT_REST_X = -0.76;
+const GLINT_REST_Y = -1.16;
+const GLINT_REST_ANGLE_RAD = Math.atan2(GLINT_REST_Y, GLINT_REST_X);
 
-/** Specular glint rotation toward an active pointer or focus point within radiusPx, clamped to ±maxDeg. */
+/**
+ * How far to turn the glint gradient, in degrees, so its bright end faces a
+ * pointer or focus point within radiusPx. Over the surface it faces the point
+ * exactly, any side or corner; outside, the rest light blends toward it with
+ * distance. Directions are taken in box units, where the gradient turns, so a
+ * corner of a wide card is its corner. The blend is a direction, not an angle,
+ * so circling the surface never flips the light from one side to the other.
+ */
 export function glintTargetAngle(
   source: { x: number; y: number } | null,
   rect: { left: number; top: number; width: number; height: number },
   radiusPx = 240,
-  maxDeg = 60,
 ): number {
-  if (!source || rect.width <= 0 || rect.height <= 0 || radiusPx <= 0 || maxDeg <= 0) return 0;
+  if (!source || rect.width <= 0 || rect.height <= 0 || radiusPx <= 0) return 0;
   const edgeX = Math.max(rect.left - source.x, 0, source.x - (rect.left + rect.width));
   const edgeY = Math.max(rect.top - source.y, 0, source.y - (rect.top + rect.height));
   const edgeDist = Math.hypot(edgeX, edgeY);
   if (edgeDist >= radiusPx) return 0;
-  const centerX = rect.left + rect.width / 2;
-  const centerY = rect.top + rect.height / 2;
-  const dx = source.x - centerX;
-  const dy = source.y - centerY;
-  if (Math.hypot(dx, dy) < 1e-3) return 0;
+  const towardX = (source.x - (rect.left + rect.width / 2)) / rect.width;
+  const towardY = (source.y - (rect.top + rect.height / 2)) / rect.height;
+  const toward = Math.hypot(towardX, towardY);
+  if (toward < 1e-6) return 0;
   const t = 1 - edgeDist / radiusPx;
   const falloff = t * t * (3 - 2 * t);
-  const deltaRad = Math.atan2(
-    Math.sin(Math.atan2(dy, dx) - GLINT_BASE_ANGLE_RAD),
-    Math.cos(Math.atan2(dy, dx) - GLINT_BASE_ANGLE_RAD),
-  );
-  return clamp(((deltaRad * 180) / Math.PI) * falloff, -maxDeg, maxDeg);
+  const rest = Math.hypot(GLINT_REST_X, GLINT_REST_Y);
+  const x = ((1 - falloff) * GLINT_REST_X) / rest + (falloff * towardX) / toward;
+  const y = ((1 - falloff) * GLINT_REST_Y) / rest + (falloff * towardY) / toward;
+  if (Math.hypot(x, y) < 1e-6) return 0;
+  const turn = Math.atan2(y, x) - GLINT_REST_ANGLE_RAD;
+  return (Math.atan2(Math.sin(turn), Math.cos(turn)) * 180) / Math.PI;
+}
+
+/** The angle equal to target, give or take whole turns, that lies nearest current. */
+export function nearestTurn(target: number, current: number): number {
+  return current + ((((target - current) % 360) + 540) % 360) - 180;
 }
