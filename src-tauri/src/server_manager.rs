@@ -3511,7 +3511,7 @@ mod tests {
             let mut command = Command::new("powershell.exe");
             command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
             let child = command.spawn().unwrap();
-            let (_kill, mut receiver) = mpsc::channel(1);
+            let (_kill, receiver) = mpsc::channel(1);
             let monitor = tokio::spawn({
                 let registry = registry.clone();
                 let old = old.clone();
