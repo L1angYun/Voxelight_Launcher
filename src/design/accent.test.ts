@@ -183,18 +183,36 @@ describe("DL-03 accent scale", () => {
     }
   });
 
-  it("builds 13 scales in under a millisecond", () => {
+  it("builds 13 scales in a small part of the time a fresh colour costs", () => {
     // Warm the palette and luminance caches the way a mount does.
     for (const color of COLOURS) buildAccentScale(color, "dark");
     // Best of five, so a busy machine (parallel suites, a GPU job) cannot fail a
     // budget the code meets; one slow run is noise, five are not.
-    let elapsed = Infinity;
-    for (let run = 0; run < 5; run += 1) {
-      const start = performance.now();
+    const best = (work: () => void) => {
+      let elapsed = Infinity;
+      for (let run = 0; run < 5; run += 1) {
+        const start = performance.now();
+        work();
+        elapsed = Math.min(elapsed, performance.now() - start);
+      }
+      return elapsed;
+    };
+    const scales = best(() => {
       for (const color of COLOURS) buildAccentScale(color, "dark");
-      elapsed = Math.min(elapsed, performance.now() - start);
-    }
-    expect(elapsed).toBeLessThan(1);
+    });
+    // The yardstick is this machine's own speed: 400 colours seen for the first
+    // time, which no cache holds. A shared CI runner is several times slower
+    // than a desktop, so a fixed number of milliseconds fails there while the
+    // code is fine. The scales take about 2 yardsticks with the luminance cache
+    // and 6.5 to 9 without it.
+    let seed = 0;
+    const yardstick = best(() => {
+      for (let index = 0; index < 400; index += 1) {
+        seed = (seed + 7919) % 0x1000000;
+        toOklch(`#${seed.toString(16).padStart(6, "0")}`);
+      }
+    });
+    expect(scales / yardstick).toBeLessThan(4.5);
   });
 
   it("resolves the accent from the shared colour module's fallback", () => {
