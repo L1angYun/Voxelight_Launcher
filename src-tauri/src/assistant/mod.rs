@@ -1102,7 +1102,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let (_root, ctx) = fixture_context();
-            assert_eq!(tools::catalog().len(), 39);
+            assert_eq!(tools::catalog().len(), 41);
             assert!(tools::catalog().iter().any(|t| t.name == "detect_local_proxies"));
 
             // get_launcher_config exposes safe config without leaking secrets
@@ -2224,6 +2224,7 @@ mod tests {
             (include_str!("../commands.rs"), "pub(crate) async fn copy_instance_inner("),
             (include_str!("../instances.rs"), "pub(crate) async fn backup_instance_for_state("),
             (include_str!("../resources.rs"), "pub(crate) async fn toggle_resource_for_state("),
+            (include_str!("../resources.rs"), "pub(crate) async fn update_resource_for_state("),
             (include_str!("../content.rs"), "pub(crate) async fn toggle_world_datapack_for_state("),
             (include_str!("../servers.rs"), "pub(crate) async fn save_server_for_state("),
         ];
@@ -2272,6 +2273,7 @@ mod tests {
             install_fixture_version(&ctx);
             let calls = [
                 ("toggle_instance_resource", json!({ "instanceId": "inst-1", "resourceType": "mod", "fileName": "sodium.jar" })),
+                ("update_instance_resource", json!({ "instanceId": "inst-1", "resourceType": "mod", "fileName": "sodium.jar", "newVersionId": "ver-2", "source": "modrinth" })),
                 ("toggle_world_datapack", json!({ "instanceId": "inst-1", "worldFolder": "world", "fileName": "pack.zip" })),
                 ("create_instance", json!({ "name": "Second", "versionId": "1.21.1" })),
                 ("update_instance_notes", json!({ "instanceId": "inst-1", "notes": "changed" })),

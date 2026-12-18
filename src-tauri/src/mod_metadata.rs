@@ -48,6 +48,12 @@ impl ModMetadata {
             declared_ids: BTreeSet::from([bounded(id, 128)]),
             dependencies: vec![], additional_mods: 0, icon: None })
     }
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn version(&self) -> &str {
+        &self.version
+    }
     fn author(&mut self, author: &str) {
         if self.authors.len() < 16 && !author.trim().is_empty() { self.authors.push(bounded(author.trim(), 128)); }
     }

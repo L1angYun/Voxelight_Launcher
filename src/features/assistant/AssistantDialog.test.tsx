@@ -1825,4 +1825,65 @@ describe("AssistantDialog", () => {
     expect(context.textContent).toContain("1 tool");
     expect(context.textContent).not.toContain("1 tools");
   });
+
+  it("labels resource update checks and approvals with both versions", async () => {
+    const pendingCall: PendingToolCall = {
+      id: "call-update-resource",
+      name: "update_instance_resource",
+      arguments: {
+        instanceId: "inst-1",
+        resourceType: "mod",
+        fileName: "sodium-1.0.0.jar",
+        newVersionId: "ver-2",
+        source: "modrinth",
+      },
+      description: "Apply an available update.",
+      details: [
+        { field: "instance", value: "Fabric Test / 1.21.1 / fabric 0.16.5", unresolved: false },
+        { field: "name", value: "Sodium", unresolved: false },
+        { field: "currentVersion", value: "1.0.0", unresolved: false },
+        { field: "newVersion", value: "2.0.0", unresolved: false },
+      ],
+      unresolved: false,
+      reason: "controlled",
+    };
+    commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
+      if (name === "get_assistant_status") return statusFixture();
+      if (name === "assistant_chat") {
+        return {
+          reply: "May I update Sodium?",
+          traces: [{
+            id: "t-check",
+            name: "check_instance_resource_updates",
+            arguments: { instanceId: "inst-1", resourceType: "mod" },
+            tier: "readOnly",
+            status: "executed",
+            summary: "{\"count\":1}",
+          }],
+          pendingApprovals: [pendingCall],
+          ...sessionMeta, handle: "approve",
+          model: "gpt-4o-mini",
+          provider: "openai",
+        } satisfies AssistantTurnResponse;
+      }
+      return null;
+    });
+    await renderDialog();
+    await askStarter();
+
+    expect(document.body.textContent).toContain("Check for updates");
+    const card = document.querySelector<HTMLElement>('[data-testid="lumen-approval"]')!;
+    expect(card.querySelector(".vx-assistant-approval__head")?.textContent).toBe("Update a resource");
+    const rows = [...card.querySelectorAll(".vx-assistant-approval__details > div")].map((row) => [
+      row.querySelector("dt")?.textContent,
+      row.querySelector("dd")?.textContent,
+    ]);
+    expect(rows).toEqual([
+      ["Instance", "Fabric Test / 1.21.1 / fabric 0.16.5"],
+      ["Name", "Sodium"],
+      ["Current version", "1.0.0"],
+      ["New version", "2.0.0"],
+    ]);
+  });
 });

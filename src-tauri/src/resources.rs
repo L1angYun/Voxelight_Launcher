@@ -2744,6 +2744,17 @@ fn curseforge_part(
     }
 }
 
+/// Counts the resource files the update check scans, including disabled ones.
+fn count_resource_files(directory: &Path, kind: ResourceKind) -> usize {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| matches!(local_resource_without_metadata(entry.path(), kind), Ok(Some(_))))
+        .count()
+}
+
 #[tauri::command]
 pub async fn check_resource_updates(
     state: tauri::State<'_, Arc<LauncherState>>,
@@ -2751,15 +2762,29 @@ pub async fn check_resource_updates(
     instance_id: Option<String>,
     resource_type: String,
 ) -> AppResult<ResourceUpdateCheck> {
+    check_resource_updates_for_state(&state, version_id, instance_id, resource_type)
+        .await
+        .map(|(check, _)| check)
+}
+
+/// The Library update check and Lumen's read-only tool share this path: the
+/// same task registration, cancellation, Modrinth and CurseForge checks.
+pub(crate) async fn check_resource_updates_for_state(
+    state: &Arc<LauncherState>,
+    version_id: String,
+    instance_id: Option<String>,
+    resource_type: String,
+) -> AppResult<(ResourceUpdateCheck, usize)> {
     let kind = ResourceKind::parse(&resource_type)?;
     let _operation = state.operation.lock().await;
     let task = state
         .control
         .begin("resource-check", &version_id, "检查资源更新")?;
-    let result: AppResult<ResourceUpdateCheck> = async {
-        let target = resource_target(&state, &version_id, instance_id.as_deref(), kind)?;
+    let result: AppResult<(ResourceUpdateCheck, usize)> = async {
+        let target = resource_target(state, &version_id, instance_id.as_deref(), kind)?;
+        let checked_files = count_resource_files(&target.directory, kind);
         let (mut updates, identified, modrinth_error) = resource_transactions::updates(
-            &state,
+            state,
             &target.directory,
             &target.minecraft,
             target.loader.as_deref(),
@@ -2769,7 +2794,7 @@ pub async fn check_resource_updates(
         .map_err(expected)?;
         // Modrinth wins: a file it identified never gets a CurseForge row.
         let curseforge = crate::curseforge::curseforge_updates(
-            &state,
+            state,
             &target.directory,
             &target.minecraft,
             target.loader.as_deref(),
@@ -2782,7 +2807,7 @@ pub async fn check_resource_updates(
         state.control.checkpoint().await.map_err(expected)?;
         let (curseforge, curseforge_skipped, curseforge_incomplete, curseforge_error) = curseforge_part(curseforge)?;
         updates.extend(curseforge);
-        Ok(ResourceUpdateCheck { updates, curseforge_skipped, curseforge_incomplete, curseforge_error, modrinth_error })
+        Ok((ResourceUpdateCheck { updates, curseforge_skipped, curseforge_incomplete, curseforge_error, modrinth_error }, checked_files))
     }
     .await;
     state.control.finish(
@@ -2810,56 +2835,81 @@ pub async fn update_resource(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
-            let kind = ResourceKind::parse(&resource_type)?;
-            let _operation = state.operation.lock().await;
-            require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
-            let task = state
-                .control
-                .begin("resource-update", &file_name, "更新资源及必需前置")?;
-            let result: AppResult<ResourceInstall> = async {
-                let target = resource_target(&state, &version_id, instance_id.as_deref(), kind)?;
-                match source.as_deref() {
-                    None | Some("modrinth") => {}
-                    Some("curseforge") => {
-                        let new_file_id = new_file_id.ok_or_else(|| expected("CurseForge 文件标识无效"))?;
-                        return crate::curseforge::update_one(
-                            state.inner(),
-                            &target.directory,
-                            &target.minecraft,
-                            target.loader.as_deref(),
-                            target.detected_loader.as_deref(),
-                            kind,
-                            &resource_type,
-                            &file_name,
-                            new_file_id,
-                        )
-                        .await;
-                    }
-                    Some(_) => return Err(expected("资源来源无效")),
-                }
-                resource_transactions::update_one(
-                    state.inner(),
+            update_resource_for_state(
+                state.inner(),
+                version_id,
+                instance_id,
+                resource_type,
+                file_name,
+                new_version_id,
+                source,
+                new_file_id,
+            )
+            .await
+        })
+        .await
+}
+
+/// The Library update command and Lumen's Controlled write tool share this
+/// path, including the stopped-instance check, task registration and history.
+pub(crate) async fn update_resource_for_state(
+    state: &Arc<LauncherState>,
+    version_id: String,
+    instance_id: Option<String>,
+    resource_type: String,
+    file_name: String,
+    new_version_id: String,
+    source: Option<String>,
+    new_file_id: Option<u64>,
+) -> AppResult<ResourceInstall> {
+    let kind = ResourceKind::parse(&resource_type)?;
+    let _operation = state.operation.lock().await;
+    require_resource_stopped(state, &version_id, instance_id.as_deref())?;
+    let task = state
+        .control
+        .begin("resource-update", &file_name, "更新资源及必需前置")?;
+    let result: AppResult<ResourceInstall> = async {
+        let target = resource_target(state, &version_id, instance_id.as_deref(), kind)?;
+        match source.as_deref() {
+            None | Some("modrinth") => {}
+            Some("curseforge") => {
+                let new_file_id = new_file_id.ok_or_else(|| expected("CurseForge 文件标识无效"))?;
+                return crate::curseforge::update_one(
+                    state,
                     &target.directory,
                     &target.minecraft,
                     target.loader.as_deref(),
+                    target.detected_loader.as_deref(),
                     kind,
+                    &resource_type,
                     &file_name,
-                    &new_version_id,
+                    new_file_id,
                 )
-                .await
-                .map_err(expected)
+                .await;
             }
-            .await;
-            state.control.finish(
-                &task,
-                result
-                    .as_ref()
-                    .err()
-                    .map(|error| error.detail.as_deref().unwrap_or(&error.code)),
-            );
-            result
-        })
+            Some(_) => return Err(expected("资源来源无效")),
+        }
+        resource_transactions::update_one(
+            state,
+            &target.directory,
+            &target.minecraft,
+            target.loader.as_deref(),
+            kind,
+            &file_name,
+            &new_version_id,
+        )
         .await
+        .map_err(expected)
+    }
+    .await;
+    state.control.finish(
+        &task,
+        result
+            .as_ref()
+            .err()
+            .map(|error| error.detail.as_deref().unwrap_or(&error.code)),
+    );
+    result
 }
 
 #[tauri::command]
@@ -3719,8 +3769,8 @@ mod tests {
         // request path dispatches to (run_resource_request).
         for (source, command, lock, writer) in [
             (modrinth, "async fn install_modrinth(", "with_reserved_resource_task(", "resource_transactions::install("),
-            (modrinth, "pub async fn update_resource(", LOCK, "resource_transactions::update_one("),
-            (modrinth, "pub async fn update_resource(", LOCK, "crate::curseforge::update_one("),
+            (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "resource_transactions::update_one("),
+            (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "crate::curseforge::update_one("),
             (modrinth, "pub async fn rollback_resource_update(", LOCK, "resource_transactions::rollback("),
             (modrinth, "pub async fn toggle_resource(", LOCK, "move_toggled_resource(&source, &target)"),
             (modrinth, "async fn delete_local_resources_inner(", LOCK, "delete_batch_using("),
@@ -10725,7 +10775,7 @@ mod c8_wiring {
 }").unwrap().0.to_owned()
         };
         // The update check runs CurseForge after Modrinth, skipping what Modrinth identified.
-        let check = body(&resources, "pub async fn check_resource_updates(");
+        let check = body(&resources, "pub(crate) async fn check_resource_updates_for_state(");
         let modrinth = check.find("resource_transactions::updates(").unwrap();
         let curse = check.find("crate::curseforge::curseforge_updates(").unwrap();
         assert!(modrinth < curse && check[curse..].contains("&identified,"));

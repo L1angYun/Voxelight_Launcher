@@ -507,6 +507,106 @@ async fn describe_modrinth(lookups: &Lookups<'_>, details: &mut Details, argumen
     }
 }
 
+/// The instance, the local resource's name and current version, and the
+/// requested new version. A Modrinth version id is looked up so the card shows
+/// the readable version number; local metadata supplies the current one.
+async fn describe_update_resource(lookups: &Lookups<'_>, details: &mut Details, arguments: &Value) {
+    let ctx = lookups.ctx;
+    let instance_id = arg_text(arguments, "instanceId");
+    let resource_type = arg_text(arguments, "resourceType");
+    let file_name = arg_text(arguments, "fileName");
+    let new_version_id = arg_text(arguments, "newVersionId");
+    let source = arg_text(arguments, "source");
+    if let Some(kind) = resource_type.as_deref() {
+        details.push("resourceType", kind, false);
+    }
+    if let Some(file) = file_name.as_deref() {
+        details.push("fileName", file, false);
+    }
+    let local = match (&instance_id, &resource_type, &file_name) {
+        (Some(instance_id), Some(resource_type), Some(file_name)) => {
+            let version_id = ctx.state.snapshot().ok().and_then(|data| {
+                data.instances
+                    .into_iter()
+                    .find(|item| item.id == *instance_id)
+                    .map(|item| item.version_id)
+            });
+            match version_id {
+                Some(version_id) => crate::resources::list_local_resources_for_state(
+                    &ctx.state,
+                    version_id,
+                    Some(instance_id.clone()),
+                    resource_type.clone(),
+                )
+                .await
+                .ok()
+                .and_then(|resources| {
+                    resources
+                        .into_iter()
+                        .find(|resource| resource.file_name == *file_name || resource.name == *file_name)
+                }),
+                None => None,
+            }
+        }
+        _ => None,
+    };
+    match local.as_ref() {
+        Some(resource) => {
+            let name = resource
+                .metadata
+                .as_ref()
+                .map(|metadata| metadata.name().trim())
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&resource.name);
+            details.push("name", name, false);
+            match resource
+                .metadata
+                .as_ref()
+                .map(|metadata| metadata.version().trim())
+                .filter(|version| !version.is_empty())
+            {
+                Some(version) => details.push("currentVersion", version, false),
+                None => details.push("currentVersion", "unknown", true),
+            }
+        }
+        None => {
+            details.push("name", file_name.as_deref().unwrap_or("unknown"), true);
+            details.push("currentVersion", "unknown", true);
+        }
+    }
+    let requested = new_version_id.unwrap_or_default();
+    let looked_up = if source.as_deref() == Some("modrinth") {
+        match new_version_id_filter(&requested) {
+            Some(id) => modrinth_lookup(lookups, format!("version/{id}")).await,
+            None => None,
+        }
+    } else {
+        None
+    };
+    let unresolved = looked_up.is_none() && source.as_deref() == Some("modrinth");
+    let new_version = looked_up
+        .as_ref()
+        .and_then(|found| {
+            let number = found.get("version_number").and_then(Value::as_str).unwrap_or_default().trim();
+            let name = found.get("name").and_then(Value::as_str).unwrap_or_default().trim();
+            if !number.is_empty() {
+                Some(number.to_owned())
+            } else if !name.is_empty() {
+                Some(name.to_owned())
+            } else {
+                None
+            }
+        })
+        .unwrap_or(requested);
+    if !new_version.is_empty() {
+        details.push("newVersion", new_version, unresolved);
+    }
+}
+
+fn new_version_id_filter(value: &str) -> Option<&str> {
+    modrinth_id(value).then_some(value)
+}
+
 async fn describe_managed_server(ctx: &ToolContext, details: &mut Details, server_id: &str) {
     let state = ctx.state.clone();
     let servers = ctx.servers.clone();
@@ -629,6 +729,7 @@ async fn describe(
     }
     match name {
         "install_modrinth_resource" => describe_modrinth(lookups, &mut details, arguments).await,
+        "update_instance_resource" => describe_update_resource(lookups, &mut details, arguments).await,
         "change_instance_loader" => {
             if let Some(loader) = arg_text(arguments, "loader") {
                 let value = match arg_text(arguments, "loaderVersion") {
@@ -712,6 +813,7 @@ mod tests {
         assert!(!always_asks("launch_instance", &json!({ "instanceId": "a", "serverAddress": "  " })));
         assert!(!always_asks("launch_instance", &json!({ "instanceId": "a", "serverAddress": null })));
         assert!(!always_asks("update_instance_notes", &json!({ "instanceId": "a" })));
+        assert!(!always_asks("update_instance_resource", &json!({ "instanceId": "a" })));
     }
 
     #[test]

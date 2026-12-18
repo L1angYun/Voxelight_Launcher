@@ -229,7 +229,7 @@ impl ToolExecError {
 
 pub fn catalog() -> Vec<ToolSpec> {
     vec![
-        // ---- Read-only tools (22) ----
+        // ---- Read-only tools (23) ----
         ToolSpec {
             name: "list_instances",
             description: "List all configured Minecraft instances in Voxelight Launcher (name, version, loader, category, play time, notes, runtime overrides).",
@@ -406,6 +406,20 @@ pub fn catalog() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "check_instance_resource_updates",
+            description: "Check which mods, resource packs, or shader packs in a registered instance have updates available. Use this tool to answer what can be updated: it identifies local files by Modrinth hashes and CurseForge fingerprints, lists each available update with its file name, display name, current version, new version, source, project id, new version id, and CurseForge file id when present, and says how many files were checked. It reports plainly when Modrinth failed, when CurseForge was skipped (no CurseForge API key), incomplete, or failed, so a failed or partial check must never be reported as no updates. Files marked manualOnly must be downloaded by hand from projectUrl and cannot be applied with update_instance_resource.",
+            tier: ToolTier::ReadOnly,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "instanceId": { "type": "string" },
+                    "resourceType": { "type": "string", "enum": ["mod", "resourcepack", "shader"] }
+                },
+                "required": ["instanceId", "resourceType"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
             name: "list_multiplayer_servers",
             description: "List saved multiplayer server bookmarks (servers.dat) for a registered instance.",
             tier: ToolTier::ReadOnly,
@@ -450,7 +464,7 @@ pub fn catalog() -> Vec<ToolSpec> {
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         },
 
-        // ---- Controlled write tools (17) ----
+        // ---- Controlled write tools (18) ----
         ToolSpec {
             name: "toggle_instance_resource",
             description: "Enable or disable a specific mod, resource pack, or shader pack file in a registered stopped instance.",
@@ -463,6 +477,24 @@ pub fn catalog() -> Vec<ToolSpec> {
                     "fileName": { "type": "string" }
                 },
                 "required": ["instanceId", "resourceType", "fileName"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
+            name: "update_instance_resource",
+            description: "Apply one available update to a mod, resource pack, or shader pack in a registered stopped instance. Pass the source, fileName, newVersionId, and optional newFileId exactly as returned by check_instance_resource_updates; update_instance_resource requires those ids from that check. The instance must be stopped: a running instance is refused, so tell the player to stop the game first. The update is recorded in resource history and can be rolled back. Call this tool once per resource to update several in one turn. Do not use it for manualOnly rows; those are downloaded by hand from their project page.",
+            tier: ToolTier::Controlled,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "instanceId": { "type": "string" },
+                    "resourceType": { "type": "string", "enum": ["mod", "resourcepack", "shader"] },
+                    "fileName": { "type": "string" },
+                    "newVersionId": { "type": "string" },
+                    "source": { "type": "string", "enum": ["modrinth", "curseforge"] },
+                    "newFileId": { "type": "integer", "minimum": 1, "maximum": 4294967295u64 }
+                },
+                "required": ["instanceId", "resourceType", "fileName", "newVersionId", "source"],
                 "additionalProperties": false
             }),
         },
@@ -741,6 +773,17 @@ fn optional_u32(args: &Value, key: &str) -> Result<Option<u32>, ToolExecError> {
         Some(Value::Number(n)) => n
             .as_u64()
             .and_then(|v| u32::try_from(v).ok())
+            .map(Some)
+            .ok_or_else(|| ToolExecError::Failed(format!("Parameter '{key}' must be a positive integer."))),
+        _ => Err(ToolExecError::Failed(format!("Parameter '{key}' must be an integer."))),
+    }
+}
+
+fn optional_u64(args: &Value, key: &str) -> Result<Option<u64>, ToolExecError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n
+            .as_u64()
             .map(Some)
             .ok_or_else(|| ToolExecError::Failed(format!("Parameter '{key}' must be a positive integer."))),
         _ => Err(ToolExecError::Failed(format!("Parameter '{key}' must be an integer."))),
@@ -1106,6 +1149,82 @@ fn multiplayer_servers(servers: &[crate::servers::ServerEntry]) -> Value {
     json!({ "count": rows.len(), "servers": rows })
 }
 
+/// The read-only update-check result, with plain notices for every part of
+/// the check that could not run, so an empty list is never mistaken for
+/// "no updates".
+fn update_check_result(
+    instance_id: &str,
+    resource_type: &str,
+    check: crate::resources::ResourceUpdateCheck,
+    checked_files: usize,
+) -> Value {
+    let updates: Vec<Value> = check
+        .updates
+        .iter()
+        .map(|update| {
+            let mut row = json!({
+                "fileName": update.file_name,
+                "name": update.name,
+                "currentVersion": update.current_version,
+                "newVersion": update.new_version,
+                "source": update.source,
+                "projectId": update.project_id,
+                "newVersionId": update.new_version_id,
+                "enabled": update.enabled,
+                "manualOnly": update.manual_only,
+                "canUpdate": !update.manual_only,
+            });
+            if let Some(file_id) = update.new_file_id {
+                row["newFileId"] = json!(file_id);
+            }
+            if let Some(url) = &update.project_url {
+                row["projectUrl"] = json!(url);
+            }
+            row
+        })
+        .collect();
+    let mut notices = Vec::new();
+    if check.curseforge_skipped {
+        notices.push(
+            "CurseForge was skipped: this build has no CurseForge API key, so CurseForge files were not checked."
+                .to_owned(),
+        );
+    }
+    if check.curseforge_incomplete {
+        notices.push(
+            "CurseForge check is incomplete: some projects exceeded the file page limit, so some updates may be missing."
+                .to_owned(),
+        );
+    }
+    if let Some(error) = &check.curseforge_error {
+        notices.push(format!(
+            "CurseForge check failed: {error}. CurseForge files were not fully checked."
+        ));
+    }
+    if let Some(error) = &check.modrinth_error {
+        notices.push(format!(
+            "Modrinth check failed: {error}. Modrinth files were not fully checked."
+        ));
+    }
+    let check_complete = !check.curseforge_skipped
+        && !check.curseforge_incomplete
+        && check.curseforge_error.is_none()
+        && check.modrinth_error.is_none();
+    json!({
+        "instanceId": instance_id,
+        "resourceType": resource_type,
+        "checkedFiles": checked_files,
+        "count": updates.len(),
+        "updates": updates,
+        "curseforgeSkipped": check.curseforge_skipped,
+        "curseforgeIncomplete": check.curseforge_incomplete,
+        "curseforgeError": check.curseforge_error,
+        "modrinthError": check.modrinth_error,
+        "checkComplete": check_complete,
+        "notices": notices,
+    })
+}
+
 /// A loader switch result: the instance as `instance_summary` tells it, and the backup taken.
 pub(super) fn loader_change_summary(change: &crate::instances::InstanceLoaderChange) -> Value {
     let mut value = instance_summary(&change.instance);
@@ -1143,6 +1262,51 @@ fn proxy_tool_returns_only_the_pac_origin_and_settings_keep_the_path() {
     assert_eq!(result["autoConfigUrl"], "https://proxy.invalid:8181/pac/subscription/profile.pac");
     redact_strings(&mut result);
     assert_eq!(result["autoConfigUrl"], "https://proxy.invalid:8181");
+}
+
+#[test]
+fn update_check_result_marks_manual_only_rows_and_reports_every_unfinished_part() {
+    let row = crate::resources::resource_transactions::ResourceUpdate {
+        file_name: "manual.jar".into(),
+        name: "Manual Mod".into(),
+        current_version: "1".into(),
+        new_version: "2".into(),
+        project_id: "456".into(),
+        new_version_id: "1001".into(),
+        enabled: true,
+        source: "curseforge".into(),
+        new_file_id: Some(1001),
+        manual_only: true,
+        project_url: Some("https://www.curseforge.com/minecraft/mc-mods/manual".into()),
+    };
+    let check = crate::resources::ResourceUpdateCheck {
+        updates: vec![row],
+        curseforge_skipped: false,
+        curseforge_incomplete: true,
+        curseforge_error: Some("CurseForge down".into()),
+        modrinth_error: Some("Modrinth down".into()),
+    };
+    let value = update_check_result("inst-1", "mod", check, 3);
+    assert_eq!(value["checkedFiles"], 3);
+    assert_eq!(value["count"], 1);
+    assert_eq!(value["checkComplete"], false);
+    assert_eq!(value["updates"][0]["manualOnly"], true);
+    assert_eq!(value["updates"][0]["canUpdate"], false);
+    assert_eq!(value["updates"][0]["newFileId"], 1001);
+    assert_eq!(
+        value["updates"][0]["projectUrl"],
+        "https://www.curseforge.com/minecraft/mc-mods/manual"
+    );
+    let notices = value["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(notices.contains("CurseForge check is incomplete"), "{notices}");
+    assert!(notices.contains("CurseForge check failed: CurseForge down"), "{notices}");
+    assert!(notices.contains("Modrinth check failed: Modrinth down"), "{notices}");
 }
 
 /// Runs a tool for Lumen or an MCP client. Its result and its error text go to the chat
@@ -1543,6 +1707,20 @@ async fn run_tool(
             .await
             .map_err(ToolExecError::Failed)
         }
+        "check_instance_resource_updates" => {
+            let instance_id = require_string(args, "instanceId")?;
+            let resource_type = require_string(args, "resourceType")?;
+            let instance = registered_instance(&ctx.state, &instance_id)?;
+            let (check, checked_files) = crate::resources::check_resource_updates_for_state(
+                &ctx.state,
+                instance.version_id,
+                Some(instance.id),
+                resource_type.clone(),
+            )
+            .await
+            .map_err(|error| ToolExecError::Failed(error.detail.unwrap_or(error.code)))?;
+            Ok(update_check_result(&instance_id, &resource_type, check, checked_files))
+        }
         "list_multiplayer_servers" => {
             let instance_id = require_string(args, "instanceId")?;
             let instance = registered_instance(&ctx.state, &instance_id)?;
@@ -1644,6 +1822,42 @@ async fn run_tool(
                 )
                 .await
                 .map_err(ToolExecError::Failed)
+            })
+            .await?;
+            serde_json::to_value(updated)
+                .map_err(|error| ToolExecError::Failed(error.to_string()))
+        }
+        "update_instance_resource" => {
+            let instance_id = require_string(args, "instanceId")?;
+            let resource_type = require_string(args, "resourceType")?;
+            let file_name = require_string(args, "fileName")?;
+            let new_version_id = require_string(args, "newVersionId")?;
+            let source = require_string(args, "source")?;
+            let new_file_id = optional_u64(args, "newFileId")?;
+            let instance = registered_instance(&ctx.state, &instance_id)?;
+            let instance_name = instance.name.clone();
+            let file_label = file_name.clone();
+            let updated = run_waiting_write(ctx, name, admitted, async {
+                crate::resources::update_resource_for_state(
+                    &ctx.state,
+                    instance.version_id,
+                    Some(instance.id),
+                    resource_type,
+                    file_name,
+                    new_version_id,
+                    Some(source),
+                    new_file_id,
+                )
+                .await
+                .map_err(|error| {
+                    if error.code == "instance.running" {
+                        ToolExecError::Failed(format!(
+                            "Cannot update '{file_label}' while instance '{instance_name}' is running; stop the game first, then try again."
+                        ))
+                    } else {
+                        ToolExecError::Failed(error.detail.unwrap_or(error.code))
+                    }
+                })
             })
             .await?;
             serde_json::to_value(updated)

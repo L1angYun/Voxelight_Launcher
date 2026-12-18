@@ -199,6 +199,8 @@ export type ApprovalDetailField =
   | "project"
   | "resourceType"
   | "resourceVersion"
+  | "currentVersion"
+  | "newVersion"
   | "loader"
   | "serverName"
   | "serverAddress"
