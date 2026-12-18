@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// The preview shows the version being built, so it never goes stale.
+import { version as packageVersion } from "../../package.json";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -101,7 +103,7 @@ function previewBootstrap(): SetupBootstrap {
     && window.matchMedia("(prefers-color-scheme: light)").matches;
   const fallbackDir = "C:\\Users\\User\\AppData\\Local\\Voxelight Launcher";
   return {
-    version: "0.7.0-beta.2",
+    version: packageVersion,
     appearance: {
       theme: prefersLight ? "light" : "dark",
       accentColor: "#0078d4",

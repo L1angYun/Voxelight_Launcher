@@ -73,6 +73,7 @@ export function DoneStep({
             <Button
               variant="primary"
               icon={<Play size={15} />}
+              disabled={launching}
               onClick={onLaunch}
             >
               {t("actions.launch")}

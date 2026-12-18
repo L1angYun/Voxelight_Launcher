@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - **Lumen's answers show their formatting.** Bold text, tables, numbered lists, code blocks and dividers in an answer showed their Markdown marks, such as `**` and rows of `|`. They are now laid out as text, a table and a list, a wide table scrolls inside its own frame, and a line break in an answer stays a line break. What you type is shown exactly as written.
 - **The update window shows the release notes on every route.** When GitHub's hourly limit or Gitee's refusal sent the update check to a release's `update.json`, the window offered the update without notes, because that file had none. From this release on, `update.json` carries the notes. When both sources answer with the same version, the notes come from whichever has them, and notes longer than the window takes end at a whole line instead of in the middle of a sentence, with room for 48,000 characters instead of 12,000.
+- **Voxelight Setup says when it cannot start, and lets you try again.** If Setup could not read its own state, it stayed on its loading screen. It now says so, with Retry and Close.
+- **Setup never installs to a folder it did not check.** When the check of a newly typed folder failed, Continue still used the folder checked before. A folder now counts as unchecked from the moment you type it, and a failed check says so and keeps Continue off.
+- **Setup's license window says when the license text cannot be read.** It showed a short stand-in text instead. It now says the text could not be loaded, links the license on gnu.org, and can read it again.
+- **Launch in Setup starts the launcher once.** Pressing it twice quickly could start two launchers.
 
 ## [0.7.0] - 2026-12-18
 

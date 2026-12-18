@@ -21,12 +21,17 @@ export interface LicenseDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   licenseText: string | null;
+  /** The text could not be read; say so instead of showing a part of it. */
+  failed?: boolean;
+  onRetry?: () => void;
 }
 
 export function LicenseDialog({
   open,
   onOpenChange,
   licenseText,
+  failed = false,
+  onRetry,
 }: LicenseDialogProps) {
   const { t } = useTranslation("setup");
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -131,11 +136,22 @@ export function LicenseDialog({
         />
       </div>
       <div className="vx-dialog__body vx-setup-license-dialog__body">
-        <pre className="vx-setup-license-dialog__pre" tabIndex={0}>
-          {licenseText ?? t("license.loading")}
-        </pre>
+        {failed && licenseText === null ? (
+          <p className="vx-setup-error-text" role="alert">
+            {t("license.loadFailed")}
+          </p>
+        ) : (
+          <pre className="vx-setup-license-dialog__pre" tabIndex={0}>
+            {licenseText ?? t("license.loading")}
+          </pre>
+        )}
       </div>
       <div className="vx-dialog__footer">
+        {failed && licenseText === null && onRetry ? (
+          <Button variant="secondary" size="sm" onClick={onRetry}>
+            {t("actions.retry")}
+          </Button>
+        ) : null}
         <Button
           variant="primary"
           size="sm"

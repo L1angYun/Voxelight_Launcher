@@ -4,7 +4,9 @@
     "setupName": "Voxelight Setup",
     "wordmark": "VOXELIGHT",
     "stepCount": "Step {{current}} of {{total}}",
-    "stepAnnouncement": "Step {{current}} of {{total}}: {{title}}"
+    "stepAnnouncement": "Step {{current}} of {{total}}: {{title}}",
+    "startFailedTitle": "Setup could not start",
+    "startFailedHint": "Select Retry. If it keeps failing, close Setup and run it again."
   },
   "chrome": {
     "windowControls": "Window controls",
@@ -67,7 +69,8 @@
     "isFile": "A file already exists at that path. Choose a folder instead.",
     "driveMissing": "The selected drive or parent folder does not exist.",
     "notWritable": "Your account does not have permission to write to this folder.",
-    "insufficientSpace": "Not enough free disk space on this drive. Needs {{required}}, only {{available}} available."
+    "insufficientSpace": "Not enough free disk space on this drive. Needs {{required}}, only {{available}} available.",
+    "checkFailed": "Setup could not check this folder. Type the path again, or choose a folder with Browse."
   },
   "options": {
     "title": "Installation options",
@@ -141,6 +144,7 @@
     "title": "GNU General Public License v3.0",
     "description": "Voxelight Launcher is free software distributed under GPL-3.0-only. Shown for your information.",
     "close": "Close dialog",
-    "loading": "Loading license text…"
+    "loading": "Loading license text…",
+    "loadFailed": "The license text could not be loaded. The full text is at https://www.gnu.org/licenses/gpl-3.0.html."
   }
 }

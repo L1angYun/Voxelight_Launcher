@@ -4,7 +4,9 @@
     "setupName": "Voxelight 安裝程式",
     "wordmark": "VOXELIGHT",
     "stepCount": "第 {{current}} 步，共 {{total}} 步",
-    "stepAnnouncement": "第 {{current}} 步，共 {{total}} 步：{{title}}"
+    "stepAnnouncement": "第 {{current}} 步，共 {{total}} 步：{{title}}",
+    "startFailedTitle": "安裝程式無法啟動",
+    "startFailedHint": "請選擇「重試」。如果一直失敗，請關閉安裝程式後重新執行。"
   },
   "chrome": {
     "windowControls": "視窗控制",
@@ -67,7 +69,8 @@
     "isFile": "該路徑已有同名檔案，請改選資料夾。",
     "driveMissing": "所選磁碟或上層資料夾不存在。",
     "notWritable": "目前帳號沒有寫入此資料夾的權限。",
-    "insufficientSpace": "此磁碟剩餘空間不足，需要 {{required}}，目前僅剩 {{available}}。"
+    "insufficientSpace": "此磁碟剩餘空間不足，需要 {{required}}，目前僅剩 {{available}}。",
+    "checkFailed": "安裝程式無法檢查這個資料夾。請重新輸入路徑，或用「瀏覽」選擇資料夾。"
   },
   "options": {
     "title": "安裝選項",
@@ -141,6 +144,7 @@
     "title": "GNU 通用公共授權條款第 3 版",
     "description": "Voxelight Launcher 是依據 GPL-3.0-only 釋出的自由軟體，以下條文僅供查閱。",
     "close": "關閉對話方塊",
-    "loading": "正在載入授權條文…"
+    "loading": "正在載入授權條文…",
+    "loadFailed": "無法讀取授權條文全文。全文請見 https://www.gnu.org/licenses/gpl-3.0.html。"
   }
 }

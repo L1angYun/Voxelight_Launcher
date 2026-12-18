@@ -4,7 +4,9 @@
     "setupName": "Установка Voxelight",
     "wordmark": "VOXELIGHT",
     "stepCount": "Шаг {{current}} из {{total}}",
-    "stepAnnouncement": "Шаг {{current}} из {{total}}: {{title}}"
+    "stepAnnouncement": "Шаг {{current}} из {{total}}: {{title}}",
+    "startFailedTitle": "Не удалось запустить установку",
+    "startFailedHint": "Нажмите «Повторить». Если ошибка повторяется, закройте установщик и запустите его снова."
   },
   "chrome": {
     "windowControls": "Управление окном",
@@ -67,7 +69,8 @@
     "isFile": "По этому пути уже существует файл. Выберите папку.",
     "driveMissing": "Указанный диск или родительская папка не существует.",
     "notWritable": "У текущей учётной записи нет прав на запись в эту папку.",
-    "insufficientSpace": "Недостаточно свободного места на диске: требуется {{required}}, доступно {{available}}."
+    "insufficientSpace": "Недостаточно свободного места на диске: требуется {{required}}, доступно {{available}}.",
+    "checkFailed": "Не удалось проверить эту папку. Введите путь ещё раз или выберите папку кнопкой «Обзор»."
   },
   "options": {
     "title": "Параметры установки",
@@ -141,6 +144,7 @@
     "title": "GNU General Public License v3.0",
     "description": "Voxelight Launcher — свободное ПО под лицензией GPL-3.0-only. Текст приведён для ознакомления.",
     "close": "Закрыть окно",
-    "loading": "Загрузка текста лицензии…"
+    "loading": "Загрузка текста лицензии…",
+    "loadFailed": "Не удалось загрузить текст лицензии. Полный текст: https://www.gnu.org/licenses/gpl-3.0.html."
   }
 }

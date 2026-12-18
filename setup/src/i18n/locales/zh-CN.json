@@ -4,7 +4,9 @@
     "setupName": "Voxelight 安装程序",
     "wordmark": "VOXELIGHT",
     "stepCount": "第 {{current}} 步，共 {{total}} 步",
-    "stepAnnouncement": "第 {{current}} 步，共 {{total}} 步：{{title}}"
+    "stepAnnouncement": "第 {{current}} 步，共 {{total}} 步：{{title}}",
+    "startFailedTitle": "安装程序无法启动",
+    "startFailedHint": "请选择“重试”。如果一直失败，请关闭安装程序后重新运行。"
   },
   "chrome": {
     "windowControls": "窗口控制",
@@ -67,7 +69,8 @@
     "isFile": "该路径已存在同名文件，请选择文件夹。",
     "driveMissing": "所选磁盘或上级目录不存在。",
     "notWritable": "当前账号没有写入此文件夹的权限。",
-    "insufficientSpace": "该磁盘剩余空间不足，需要 {{required}}，当前仅剩 {{available}}。"
+    "insufficientSpace": "该磁盘剩余空间不足，需要 {{required}}，当前仅剩 {{available}}。",
+    "checkFailed": "安装程序无法检查这个文件夹。请重新输入路径，或用“浏览”选择文件夹。"
   },
   "options": {
     "title": "安装选项",
@@ -141,6 +144,7 @@
     "title": "GNU 通用公共许可证第 3 版",
     "description": "Voxelight Launcher 为依据 GPL-3.0-only 发布的自由软件，以下内容仅供查阅。",
     "close": "关闭对话框",
-    "loading": "正在加载许可证文本…"
+    "loading": "正在加载许可证文本…",
+    "loadFailed": "无法读取许可证全文。全文见 https://www.gnu.org/licenses/gpl-3.0.html。"
   }
 }

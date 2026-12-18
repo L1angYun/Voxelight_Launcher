@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { I18nextProvider, useTranslation } from "react-i18next";
+import { RotateCcw } from "lucide-react";
+import { Button } from "../../src/components/ui/Button";
 import { buildAccentScale } from "../../src/design/accent";
 import { resolveMotionTier } from "../../src/design/motion";
 import { installFolderFromPicked } from "./browsePath";
@@ -67,6 +69,52 @@ const DEFAULT_APPEARANCE: SystemAppearance = {
   locale: "en-US",
 };
 
+const START_TIMEOUT_MS = 20_000;
+
+function uncheckedPath(requiredBytes: number, errorCode: string | null): PathValidation {
+  return { valid: false, normalizedPath: "", errorCode, availableBytes: null, requiredBytes };
+}
+
+function StartFailed({
+  onRetry,
+  onMinimize,
+  onClose,
+}: {
+  onRetry: () => void;
+  onMinimize: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation("setup");
+  return (
+    <div className="vx-setup-root" data-step="error">
+      <LatticeBackdrop />
+      <SetupChrome closeDisabled={false} onMinimize={onMinimize} onClose={onClose} />
+      <main className="vx-setup-main">
+        <section className="vx-setup-card" aria-label={t("app.setupName")}>
+          <div className="vx-setup-stage">
+            <div className="vx-setup-body" role="alert">
+              <div className="vx-setup-heading">
+                <h1>{t("app.startFailedTitle")}</h1>
+              </div>
+              <p className="vx-setup-lead">{t("app.startFailedHint")}</p>
+            </div>
+            <div className="vx-setup-actions">
+              <Button variant="secondary" onClick={onClose}>
+                {t("actions.close")}
+              </Button>
+              <div className="vx-setup-actions__group">
+                <Button variant="primary" icon={<RotateCcw size={15} />} onClick={onRetry}>
+                  {t("actions.retry")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
 const INITIAL_PROGRESS: InstallProgress = {
   phase: "extract",
   completed: 0,
@@ -105,6 +153,8 @@ function SetupShell({
   const [failure, setFailure] = useState<InstallFailure | null>(null);
   const [licenseOpen, setLicenseOpen] = useState(false);
   const [licenseText, setLicenseText] = useState<string | null>(null);
+  const [licenseFailed, setLicenseFailed] = useState(false);
+  const launchingRef = useRef(false);
   const [classicInstaller, setClassicInstaller] = useState<"idle" | "opening" | "failed">("idle");
 
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -172,10 +222,17 @@ function SetupShell({
     async (candidate: string) => {
       const seq = ++validationSeq.current;
       setCheckingPath(true);
+      // Until the check answers, the folder is unchecked: an earlier folder's
+      // result must never stand in for it.
+      setValidation((previous) => uncheckedPath(previous.requiredBytes, null));
       try {
         const result = await bridge.validateInstallPath(candidate);
         if (seq === validationSeq.current) {
           setValidation(result);
+        }
+      } catch {
+        if (seq === validationSeq.current) {
+          setValidation((previous) => uncheckedPath(previous.requiredBytes, "path.checkFailed"));
         }
       } finally {
         if (seq === validationSeq.current) {
@@ -195,7 +252,12 @@ function SetupShell({
   );
 
   const handleBrowse = useCallback(async () => {
-    const picked = await bridge.pickInstallDirectory(installDir);
+    let picked: string | null;
+    try {
+      picked = await bridge.pickInstallDirectory(installDir);
+    } catch {
+      return;
+    }
     const target = installFolderFromPicked(picked);
     if (!target) return;
     setInstallDir(target);
@@ -212,24 +274,30 @@ function SetupShell({
     }
   }, [bridge]);
 
+  const loadLicense = useCallback(async () => {
+    setLicenseFailed(false);
+    try {
+      setLicenseText(await bridge.getLicenseText());
+    } catch {
+      setLicenseFailed(true);
+    }
+  }, [bridge]);
+
   const handleOpenLicense = useCallback(async () => {
     setLicenseOpen(true);
-    if (licenseText === null) {
-      try {
-        const text = await bridge.getLicenseText();
-        setLicenseText(text);
-      } catch {
-        setLicenseText("GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007");
-      }
-    }
-  }, [bridge, licenseText]);
+    if (licenseText === null) await loadLicense();
+  }, [licenseText, loadLicense]);
 
   const handleLaunch = useCallback(async () => {
+    // A second press while the first start is under way would start it twice.
+    if (launchingRef.current) return;
+    launchingRef.current = true;
     setLaunching(true);
     setLaunchFailed(false);
     try {
       await bridge.launchInstalled();
     } catch {
+      launchingRef.current = false;
       setLaunching(false);
       setLaunchFailed(true);
     }
@@ -240,6 +308,7 @@ function SetupShell({
     setFailure(null);
     setLaunchFailed(false);
     setLaunching(false);
+    launchingRef.current = false;
     setProgress({
       phase: "extract",
       completed: 0,
@@ -257,15 +326,7 @@ function SetupShell({
       });
       setInstalledDir(outcome.installDir);
       setStep("done");
-      if (launchAfterInstall && launchAvailable) {
-        setLaunching(true);
-        try {
-          await bridge.launchInstalled();
-        } catch {
-          setLaunching(false);
-          setLaunchFailed(true);
-        }
-      }
+      if (launchAfterInstall && launchAvailable) await handleLaunch();
     } catch (error) {
       setFailure(normalizeInstallFailure(error));
       setStep("error");
@@ -274,6 +335,7 @@ function SetupShell({
     bootstrap.expectedInstallBytes,
     bridge,
     createShortcuts,
+    handleLaunch,
     installDir,
     launchAfterInstall,
     launchAvailable,
@@ -402,6 +464,8 @@ function SetupShell({
         open={licenseOpen}
         onOpenChange={setLicenseOpen}
         licenseText={licenseText}
+        failed={licenseFailed}
+        onRetry={() => void loadLicense()}
       />
     </div>
   );
@@ -410,7 +474,14 @@ function SetupShell({
 export function SetupApp({ bridge }: { bridge?: SetupBridge }) {
   const activeBridge = useMemo(() => bridge ?? createTauriSetupBridge(), [bridge]);
   const [bootstrap, setBootstrap] = useState<SetupBootstrap | null>(null);
-  const [appearance, setAppearance] = useState<SystemAppearance>(DEFAULT_APPEARANCE);
+  const [startFailed, setStartFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [appearance, setAppearance] = useState<SystemAppearance>(() => ({
+    ...DEFAULT_APPEARANCE,
+    // Before Setup's own state arrives, follow the browser's language, which
+    // WebView2 takes from Windows.
+    locale: typeof navigator !== "undefined" ? navigator.language : DEFAULT_APPEARANCE.locale,
+  }));
 
   const i18n = useMemo(
     () => createSetupI18n(appearance.locale),
@@ -424,11 +495,32 @@ export function SetupApp({ bridge }: { bridge?: SetupBridge }) {
 
   useEffect(() => {
     let active = true;
-    void activeBridge.getSetupState().then((data) => {
-      if (!active) return;
-      setAppearance(data.appearance);
-      setBootstrap(data);
-    });
+    setStartFailed(false);
+    // A state that never arrives would leave an empty window with no way on.
+    const slow = window.setTimeout(() => {
+      if (active) setStartFailed(true);
+    }, START_TIMEOUT_MS);
+    activeBridge.getSetupState().then(
+      (data) => {
+        window.clearTimeout(slow);
+        if (!active) return;
+        setAppearance(data.appearance);
+        setBootstrap(data);
+        setStartFailed(false);
+      },
+      () => {
+        window.clearTimeout(slow);
+        if (active) setStartFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+      window.clearTimeout(slow);
+    };
+  }, [activeBridge, loadAttempt]);
+
+  useEffect(() => {
+    let active = true;
     const unlistenPromise = activeBridge.onAppearanceChange((next) => {
       if (active) setAppearance(next);
     });
@@ -440,9 +532,19 @@ export function SetupApp({ bridge }: { bridge?: SetupBridge }) {
 
   if (!bootstrap) {
     return (
-      <div className="vx-setup-root" aria-busy="true">
-        <LatticeBackdrop />
-      </div>
+      <I18nextProvider i18n={i18n}>
+        {startFailed ? (
+          <StartFailed
+            onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+            onMinimize={() => void activeBridge.minimizeWindow()}
+            onClose={() => void activeBridge.closeWindow()}
+          />
+        ) : (
+          <div className="vx-setup-root" aria-busy="true">
+            <LatticeBackdrop />
+          </div>
+        )}
+      </I18nextProvider>
     );
   }
 

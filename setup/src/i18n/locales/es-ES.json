@@ -4,7 +4,9 @@
     "setupName": "Instalador de Voxelight",
     "wordmark": "VOXELIGHT",
     "stepCount": "Paso {{current}} de {{total}}",
-    "stepAnnouncement": "Paso {{current}} de {{total}}: {{title}}"
+    "stepAnnouncement": "Paso {{current}} de {{total}}: {{title}}",
+    "startFailedTitle": "No se pudo iniciar el instalador",
+    "startFailedHint": "Selecciona Reintentar. Si sigue fallando, cierra el instalador y vuelve a abrirlo."
   },
   "chrome": {
     "windowControls": "Controles de la ventana",
@@ -67,7 +69,8 @@
     "isFile": "Ya existe un archivo en esa ruta. Elige una carpeta.",
     "driveMissing": "La unidad o carpeta superior indicada no existe.",
     "notWritable": "Tu cuenta no tiene permiso de escritura en esta carpeta.",
-    "insufficientSpace": "No hay espacio suficiente en esta unidad. Se necesitan {{required}} y solo hay {{available}} disponibles."
+    "insufficientSpace": "No hay espacio suficiente en esta unidad. Se necesitan {{required}} y solo hay {{available}} disponibles.",
+    "checkFailed": "No se pudo comprobar esta carpeta. Vuelve a escribir la ruta o elige una carpeta con Examinar."
   },
   "options": {
     "title": "Opciones de instalación",
@@ -141,6 +144,7 @@
     "title": "Licencia Pública General de GNU v3.0",
     "description": "Voxelight Launcher es software libre distribuido bajo GPL-3.0-only. Se muestra solo con fines informativos.",
     "close": "Cerrar diálogo",
-    "loading": "Cargando el texto de la licencia…"
+    "loading": "Cargando el texto de la licencia…",
+    "loadFailed": "No se pudo cargar el texto de la licencia. El texto completo está en https://www.gnu.org/licenses/gpl-3.0.html."
   }
 }

@@ -33,6 +33,7 @@ const PATH_ERROR_KEYS = {
   "path.driveMissing": "pathErrors.driveMissing",
   "path.notWritable": "pathErrors.notWritable",
   "path.insufficientSpace": "pathErrors.insufficientSpace",
+  "path.checkFailed": "pathErrors.checkFailed",
 } as const;
 
 export function LocationStep({

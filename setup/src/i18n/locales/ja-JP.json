@@ -4,7 +4,9 @@
     "setupName": "Voxelight セットアップ",
     "wordmark": "VOXELIGHT",
     "stepCount": "ステップ {{current}} / {{total}}",
-    "stepAnnouncement": "ステップ {{current}} / {{total}}：{{title}}"
+    "stepAnnouncement": "ステップ {{current}} / {{total}}：{{title}}",
+    "startFailedTitle": "セットアップを開始できませんでした",
+    "startFailedHint": "［再試行］を選んでください。何度も失敗する場合は、セットアップを閉じてもう一度実行してください。"
   },
   "chrome": {
     "windowControls": "ウィンドウ操作",
@@ -67,7 +69,8 @@
     "isFile": "指定されたパスにはすでにファイルが存在します。フォルダーを選んでください。",
     "driveMissing": "指定されたドライブまたは親フォルダーが見つかりません。",
     "notWritable": "このフォルダーへの書き込み権限がありません。",
-    "insufficientSpace": "ドライブの空き容量が不足しています。必要容量は {{required}}、空き容量は {{available}} です。"
+    "insufficientSpace": "ドライブの空き容量が不足しています。必要容量は {{required}}、空き容量は {{available}} です。",
+    "checkFailed": "このフォルダーを確認できませんでした。パスを入力し直すか、［参照］でフォルダーを選んでください。"
   },
   "options": {
     "title": "インストール設定",
@@ -141,6 +144,7 @@
     "title": "GNU 一般公衆利用許諾書 バージョン 3",
     "description": "Voxelight Launcher は GPL-3.0-only のもとで提供される自由ソフトウェアです。参考のために表示しています。",
     "close": "ダイアログを閉じる",
-    "loading": "ライセンス本文を読み込んでいます…"
+    "loading": "ライセンス本文を読み込んでいます…",
+    "loadFailed": "ライセンス本文を読み込めませんでした。全文は https://www.gnu.org/licenses/gpl-3.0.html で読めます。"
   }
 }

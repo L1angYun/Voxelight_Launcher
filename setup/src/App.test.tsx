@@ -495,6 +495,104 @@ describe("Voxelight Setup UI", () => {
     expect(harness.startInstallMock).toHaveBeenCalledTimes(2);
   });
 
+  it("shows a way to try again when Setup cannot read its state", async () => {
+    const harness = createHarness();
+    const getState = vi.mocked(harness.bridge.getSetupState);
+    getState.mockRejectedValueOnce(new Error("ipc not ready"));
+    await mount(harness);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Setup could not start");
+    await click(buttonByText("Retry"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getState).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("h1")?.textContent).toBe("Install Voxelight Launcher");
+  });
+
+  it("never installs to an earlier folder after the check of a new one fails", async () => {
+    const harness = createHarness();
+    harness.validateMock.mockRejectedValueOnce(new Error("ipc dropped"));
+    await mount(harness);
+    await click(buttonByText("Continue"));
+    const input = container.querySelector<HTMLInputElement>("input[type='text']")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "D:\\Other\\Voxelight Launcher");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("could not check this folder");
+    expect(buttonByText("Continue").disabled).toBe(true);
+  });
+
+  it("treats a folder as unchecked from the moment it is typed", async () => {
+    const harness = createHarness();
+    let finish!: (value: PathValidation) => void;
+    harness.validateMock.mockImplementationOnce(
+      () => new Promise<PathValidation>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await mount(harness);
+    await click(buttonByText("Continue"));
+    const input = container.querySelector<HTMLInputElement>("input[type='text']")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "D:\\Other\\Voxelight Launcher");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(buttonByText("Continue").disabled).toBe(true);
+    await act(async () => {
+      finish({
+        valid: true,
+        normalizedPath: "D:\\Other\\Voxelight Launcher",
+        errorCode: null,
+        availableBytes: 80 * 1024 * 1024 * 1024,
+        requiredBytes: 68 * 1024 * 1024,
+      });
+    });
+    await click(buttonByText("Continue"));
+    await click(buttonByText("Install"));
+    expect(harness.startInstallMock).toHaveBeenCalledWith({
+      installDir: "D:\\Other\\Voxelight Launcher",
+      createShortcuts: true,
+    });
+  });
+
+  it("says when the license text cannot be read and reads it again", async () => {
+    const harness = createHarness();
+    const getLicense = vi.mocked(harness.bridge.getLicenseText);
+    getLicense.mockRejectedValueOnce(new Error("resource missing"));
+    getLicense.mockResolvedValueOnce("GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\nPreamble");
+    await mount(harness);
+    await click(buttonByText("View GPL-3.0 license"));
+    const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-setup-license-dialog")!;
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("could not be loaded");
+    expect(dialog.textContent).toContain("gnu.org/licenses/gpl-3.0");
+    const retry = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Retry"))!;
+    await click(retry);
+    expect(dialog.textContent).toContain("Preamble");
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("starts the launcher once when Launch is pressed twice", async () => {
+    const harness = createHarness();
+    harness.launchMock.mockImplementation(() => new Promise<void>(() => {}));
+    await mount(harness);
+    await click(buttonByText("Continue"));
+    await click(buttonByText("Continue"));
+    const checkboxes = container.querySelectorAll<HTMLInputElement>("input[type='checkbox']");
+    await click(checkboxes[1]);
+    await click(buttonByText("Install"));
+    const launch = buttonByText("Launch Voxelight");
+    await click(launch);
+    await click(launch);
+    expect(harness.launchMock).toHaveBeenCalledTimes(1);
+    expect(buttonByText("Launch Voxelight").disabled).toBe(true);
+  });
+
   it("blocks Continue when path validation fails", async () => {
     const harness = createHarness();
     harness.validateMock.mockResolvedValue({
