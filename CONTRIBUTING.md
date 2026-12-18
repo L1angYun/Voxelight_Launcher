@@ -20,7 +20,7 @@ Above all, we want to talk with people. A pull request is a conversation between
 
 Without writing code:
 
-- **Bug reports.** What you did, what happened, what you expected, and the launcher version (**Settings → About**). For a game crash, attach the crash report or the game log the launcher shows.
+- **Bug reports.** What you did, what happened, what you expected, and the launcher version (**Settings → About**). For a game crash, attach the crash report or the game log the launcher shows. For a security problem, do not open an issue: see [SECURITY.md](SECURITY.md).
 - **Translations.** The launcher has seven languages. Corrections from native speakers are very welcome (`src/i18n/locales/`). Most of the translations are currently done by AI. If the launcher does not cover your language yet, contributions are welcome.
 - **Ideas and designs.** Open an issue. A sketch on paper is fine.
 - **Testing.** Different graphics cards, display scales and Windows versions find problems we cannot see here.

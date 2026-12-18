@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Checks for every push to main or a *-dev branch and every pull request.
+# The end-to-end suite runs only by hand (Run workflow): 21 of its specs start
+# Chromium with --use-angle=d3d11 and need a GPU, which hosted runners lack,
+# so the hand-run job skips those and runs the rest with SwiftShader.
+name: CI
+
+on:
+  push:
+    branches: [main, "*-dev"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      e2e:
+        description: Also run the end-to-end specs that work without a GPU
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "true"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+# Actions runs pwsh with $ErrorActionPreference = 'stop' but checks only the last
+# exit code, so each multi-line block below also stops at a failing program.
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  web:
+    name: Frontend, Setup and scripts
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The oldest Node line package.json accepts; development uses the newest.
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: npm ci
+      - name: npm test (checks, Vitest, Node unit tests)
+        run: npm test
+      - run: npm run setup:check-i18n
+      - run: npm run setup:test
+      - run: npm run build
+      - run: npm run setup:build
+      - name: Python tests
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # test_installer_header.py compares the installer header images with Pillow.
+          python -m pip install --disable-pip-version-check pillow
+          python -m unittest tests/unit/test_source_package.py tests/unit/test_installer_header.py
+
+  rust:
+    name: Rust tests and licenses
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Rust stable
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock', 'setup/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: npm ci
+      # Both Tauri crates embed their built pages at compile time.
+      - run: npm run build
+      - run: npm run setup:build
+      - name: Launcher
+        working-directory: src-tauri
+        run: cargo test --locked
+      - name: Voxelight Setup
+        working-directory: setup/src-tauri
+        run: cargo test --locked
+      - run: npm run license:check
+
+  msrv:
+    name: Declared Rust version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Rust from src-tauri/Cargo.toml
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (Select-String -Path src-tauri/Cargo.toml -Pattern '^rust-version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          rustup toolchain install $version --profile minimal --no-self-update
+      - run: npm ci
+      - run: npm run build
+      - run: npm run setup:build
+      - run: npm run check:msrv -- --strict
+
+  audit:
+    name: npm advisories
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run audit:deps -- --only=npm
+
+  e2e:
+    name: End-to-end (no GPU)
+    if: github.event_name == 'workflow_dispatch' && inputs.e2e
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium
+      - name: Specs that do not need a GPU
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $specs = Get-ChildItem tests/e2e/*.spec.ts | Where-Object { -not (Select-String -LiteralPath $_.FullName -Pattern 'use-angle=d3d11' -SimpleMatch -Quiet) } | ForEach-Object { "tests/e2e/$($_.Name)" }
+          "Running $($specs.Count) specs"
+          npx playwright test @specs
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results
+          path: test-results
+          retention-days: 7

@@ -79,6 +79,7 @@ npm run license:check
 | `npm run check:msrv` | 用声明的 Rust 版本在 `src-tauri/target/msrv` 中运行 `cargo check --locked --all-targets`。没有 rustup 或该工具链时跳过；加 `-- --strict` 则改为报错。安装：`rustup toolchain install 1.90 --profile minimal`。 |
 | `npm run audit:deps` | 运行 `npm audit` 和 `cargo audit`（或 OSV-Scanner）；`-- --only=npm` 或 `-- --only=cargo` 只查其一。没有 Rust 扫描器时跳过 Cargo 部分，加 `-- --strict` 则改为失败（发版前用这个）。需要联网。只要有公告命中就失败，除非 `scripts/advisory-allowlist.json` 列出了完全相同的 `id` 和 `package`，并写明 `reason` 和 `expires`（`YYYY-MM-DD`，UTC，当天有效）。 |
 | `npm run license:check` | 把锁定的 npm 和 Cargo 依赖与 `licenses/` 对比。离线运行，但需要先 `npm ci`，并且 Cargo 缓存已有内容。 |
+| GitHub Actions（`.github/workflows/ci.yml`） | 推送到 `main` 和 `*-dev` 分支、以及每个 Pull Request 时运行：`npm test`、安装程序测试、两个构建、Python 测试、两个 crate 的 `cargo test --locked`、`license:check`、MSRV 检查和 `npm audit`。不需要显卡的端到端测试只在手动启动时运行（Run workflow 时勾选 e2e）。 |
 | `npm run license:update` | 依赖变更后重建 `licenses/npm`、`cargo` 和 `toolchain`。需要联网、Git，以及之前生成安装程序时留下的 NSIS 工具链。从不运行安装脚本，也不编造版权声明。 |
 
 **公开仓库检查**（`scripts/check-public-secrets.mjs`，属于 `npm test`）拦截不能公开的内容：`.cargo` 配置、本地工具配置目录与文件、`docs/` 下的内部过程文档、意外的点文件、`public/`、`src-tauri/icons/`、`src-tauri/installer/windows/assets/`、`tests/fixtures/`、`licenses/` 和 `docs/images/` 以外的图片、字体或压缩包、本机用户路径、Client ID 和 CurseForge Key，以及不符合规范的提交信息。它还会检查 Git 历史中的 `.cargo` 配置、受限本地目录、本机路径与提交信息。
