@@ -1092,10 +1092,20 @@ impl AuthService {
             if response.status != 200 {
                 return Err(oauth_error(&response.body));
             }
-            self.exchange_microsoft(
-                client_id,
-                parse_microsoft_token(&response.body, Some(old_refresh))?,
-            ).await?
+            let token = parse_microsoft_token(&response.body, Some(old_refresh))?;
+            if token.refresh_token != old_refresh {
+                // Microsoft may already have invalidated the old refresh token.
+                // Keep the rotated one before the exchange steps can fail.
+                let rotated_refresh = token.refresh_token.clone();
+                let rotated = CredentialRecord {
+                    refresh_token: Some(rotated_refresh),
+                    ..record.clone()
+                };
+                if let Ok(_guard) = self.current_account_guard(&rotated.account_id, generation) {
+                    self.save_record_unlocked(&rotated)?;
+                }
+            }
+            self.exchange_microsoft(client_id, token).await?
         } else if record.account_type == "authlib" {
             let server = record.authlib_server.as_deref().ok_or("认证服务缺失")?;
             let client_token = record
@@ -1296,7 +1306,14 @@ impl AuthService {
             .secret_mutation_lock
             .lock()
             .map_err(|_| "凭据更新锁异常")?;
-        let (value, queued) = commit_reset()?;
+        let folder_lock = self.secrets.mutation_lock();
+        let folder_guard = match &folder_lock {
+            Some(lock) => Some(lock.lock().map_err(|_| "凭据更新锁异常".to_owned())?),
+            None => None,
+        };
+        let committed = commit_reset();
+        drop(folder_guard);
+        let (value, queued) = committed?;
         guard.generations.clear();
         guard.epoch += 1;
         guard.pending_removals.extend(queued.iter().cloned());
@@ -2939,7 +2956,13 @@ mod tests {
             transport.done();
             assert_eq!(error, crate::errors::ACCOUNT_SESSION_CHANGED);
             assert!(state.snapshot().unwrap().accounts.is_empty());
-            assert_eq!(auth.load_record(&record.account_id).unwrap().expires_at, record.expires_at);
+            let restored = auth.load_record(&record.account_id).unwrap();
+            assert_eq!(restored.expires_at, record.expires_at);
+            assert_eq!(
+                restored.refresh_token.as_deref(),
+                Some("test-refresh-token"),
+                "a failed commit must keep the refresh token Microsoft already rotated"
+            );
             cleanup_account_transaction_state(state);
         });
     }
@@ -3022,6 +3045,81 @@ mod tests {
                 Some("rotated-refresh-token")
             );
             assert_eq!(saved.uuid, original.uuid);
+            transport.done();
+        });
+    }
+
+    #[test]
+    fn failed_exchange_keeps_the_rotated_refresh_token_for_retry() {
+        run(async {
+            let first_token: Step = Box::new(|request| {
+                assert_eq!(request.url, TOKEN_URL);
+                let RequestBody::Form(form) = request.body else {
+                    panic!("expected form")
+                };
+                assert!(form.contains(&("refresh_token".into(), "old-refresh-token".into())));
+                Ok(AuthResponse {
+                    status: 200,
+                    body: json!({
+                        "access_token": "test-msa-token",
+                        "refresh_token": "rotated-refresh-token",
+                        "expires_in": 3600
+                    }),
+                })
+            });
+            let xbox_failure: Step = Box::new(|request| {
+                assert_eq!(request.url, XBOX_URL);
+                Err("mock temporary network failure".into())
+            });
+            let second_token: Step = Box::new(|request| {
+                assert_eq!(request.url, TOKEN_URL);
+                let RequestBody::Form(form) = request.body else {
+                    panic!("expected form")
+                };
+                assert!(
+                    form.contains(&("refresh_token".into(), "rotated-refresh-token".into())),
+                    "the retry must send the rotated refresh token"
+                );
+                Ok(AuthResponse {
+                    status: 200,
+                    body: json!({
+                        "access_token": "test-msa-token",
+                        "refresh_token": "rotated-again-token",
+                        "expires_in": 3600
+                    }),
+                })
+            });
+            let mut steps = vec![first_token, xbox_failure, second_token];
+            steps.extend(exchange_steps());
+            let (auth, transport, _) = service(steps);
+            let original = ms_record();
+            auth.save_record(&original).unwrap();
+            let error = auth
+                .game_credentials(&original.account_id, |_: &AuthenticatedAccount| Ok(()))
+                .await
+                .err()
+                .expect("the failed exchange must be reported");
+            for token in [
+                "old-refresh-token",
+                "rotated-refresh-token",
+                "rotated-again-token",
+                "test-msa-token",
+            ] {
+                assert!(!error.contains(token), "the error returned a token");
+            }
+            let kept = auth.load_record(&original.account_id).unwrap();
+            assert_eq!(kept.refresh_token.as_deref(), Some("rotated-refresh-token"));
+            assert_eq!(
+                kept.access_token, original.access_token,
+                "only the rotated refresh token is committed before the exchange succeeds"
+            );
+            let game = auth
+                .game_credentials(&original.account_id, |_: &AuthenticatedAccount| Ok(()))
+                .await
+                .unwrap();
+            assert_eq!(game.access_token, "test-minecraft-token");
+            let saved = auth.load_record(&original.account_id).unwrap();
+            assert_eq!(saved.refresh_token.as_deref(), Some("rotated-again-token"));
             transport.done();
         });
     }

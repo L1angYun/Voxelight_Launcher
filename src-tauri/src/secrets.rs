@@ -1,10 +1,10 @@
 //! Per-user Windows DPAPI storage. No access/refresh token or service key belongs in state.json.
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 pub trait SecretBackend: Send + Sync {
@@ -15,18 +15,39 @@ pub trait SecretBackend: Send + Sync {
     fn stored(&self, key: &str) -> Result<Option<Vec<u8>>, String>;
     fn restore(&self, key: &str, stored: &[u8]) -> Result<(), String>;
     fn remove(&self, key: &str) -> Result<(), String>;
+    /// The process-wide lock shared by every change to this data folder.
+    fn mutation_lock(&self) -> Option<Arc<Mutex<()>>> {
+        None
+    }
+}
+
+/// One lock per data folder, shared by every `SecretStore` created for it.
+fn folder_lock(data_dir: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    let key = std::path::absolute(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let mut locks = LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, lock| lock.strong_count() != 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key, Arc::downgrade(&lock));
+    lock
 }
 
 pub struct SecretStore {
     directory: PathBuf,
-    lock: Mutex<()>,
+    lock: Arc<Mutex<()>>,
 }
 
 impl SecretStore {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
             directory: data_dir.join("secrets"),
-            lock: Mutex::new(()),
+            lock: folder_lock(&data_dir),
         }
     }
     fn path(&self, key: &str) -> Result<PathBuf, String> {
@@ -107,6 +128,9 @@ impl SecretBackend for SecretStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err("无法删除加密凭据".into()),
         }
+    }
+    fn mutation_lock(&self) -> Option<Arc<Mutex<()>>> {
+        Some(self.lock.clone())
     }
 }
 
@@ -397,6 +421,53 @@ mod tests {
         assert!(store.get("account:test").unwrap().is_none());
         remove_empty_dir(&root.join("secrets"));
         remove_empty_dir(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn secret_changes_for_one_data_folder_share_a_lock() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/auth-tests")
+            .join(format!("launcher-lock-{}", uuid::Uuid::new_v4()));
+        let store_a = SecretStore::new(root.clone());
+        let held = store_a.lock.lock().unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let second_root = root.clone();
+        let writer = std::thread::spawn(move || {
+            let store = SecretStore::new(second_root);
+            started_tx.send(()).unwrap();
+            store.set("service:curseforge-api-key", "from second store").unwrap();
+            done_tx.send(()).unwrap();
+        });
+        started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let second_store_waited =
+            done_rx.recv_timeout(std::time::Duration::from_millis(400)).is_err();
+        drop(held);
+        writer.join().unwrap();
+
+        let held = store_a.lock.lock().unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let service_root = root.clone();
+        let writer = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            save_service_secret(&service_root, "curseforge-api-key", "from service save").unwrap();
+            done_tx.send(()).unwrap();
+        });
+        started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let service_save_waited =
+            done_rx.recv_timeout(std::time::Duration::from_millis(400)).is_err();
+        drop(held);
+        writer.join().unwrap();
+
+        assert_eq!(
+            store_a.get("service:curseforge-api-key").unwrap().as_deref(),
+            Some("from service save")
+        );
+        fs::remove_dir_all(&root).unwrap();
+        assert!(second_store_waited, "a second store for the same data folder did not wait");
+        assert!(service_save_waited, "save_service_secret did not share the data folder lock");
     }
 
     /// A scanner that holds a file for a moment must not cost a key or leave the

@@ -3211,46 +3211,48 @@ pub(crate) async fn reset_launcher_state_inner(
     let data_dir = state.data_dir.clone();
     let mut committed = None;
     let mut discarded = Vec::new();
-    let result = auth.reset_all_credentials(|| {
+    let result = {
         let _keys = crate::assistant::KEY_WRITE.lock().map_err(|_| "assistant.profileRecovery")?;
-        let live = state.snapshot()?;
-        let mut account_ids: std::collections::BTreeSet<String> =
-            live.accounts.iter().map(|account| account.id.clone()).collect();
-        account_ids.extend(live.pending_credential_removals.iter().cloned());
-        // A locked key may still be waiting for an earlier reset to roll back.
-        let older = crate::secrets::SetAside::outstanding(&data_dir)
-            .map_err(|_| crate::errors::RESET_SECRETS_LOCKED.to_owned())?;
-        let aside = set_service_secrets_aside(&data_dir, &account_ids)?;
-        let pending = account_ids.clone();
-        let saved = state.update(|data| {
-            data.discarded_secret_folders.extend(older.iter().chain(&aside).map(crate::secrets::SetAside::name));
-            channel_changed = crate::updates::Channel::effective(&data.config.update_channel)
-                != crate::updates::Channel::effective(&fresh.update_channel);
-            data.config = fresh.clone();
-            data.accounts.clear();
-            data.instances.clear();
-            data.pending_credential_removals = pending;
-            data.update_highest_seen = None;
-            data.update_highest_seen_beta = None;
-            Ok(data.config.clone())
-        });
-        let saved = match saved {
-            Ok(saved) => saved,
-            Err(error) => {
-                if let Some(aside) = &aside {
-                    aside.restore();
+        auth.reset_all_credentials(|| {
+            let live = state.snapshot()?;
+            let mut account_ids: std::collections::BTreeSet<String> =
+                live.accounts.iter().map(|account| account.id.clone()).collect();
+            account_ids.extend(live.pending_credential_removals.iter().cloned());
+            // A locked key may still be waiting for an earlier reset to roll back.
+            let older = crate::secrets::SetAside::outstanding(&data_dir)
+                .map_err(|_| crate::errors::RESET_SECRETS_LOCKED.to_owned())?;
+            let aside = set_service_secrets_aside(&data_dir, &account_ids)?;
+            let pending = account_ids.clone();
+            let saved = state.update(|data| {
+                data.discarded_secret_folders.extend(older.iter().chain(&aside).map(crate::secrets::SetAside::name));
+                channel_changed = crate::updates::Channel::effective(&data.config.update_channel)
+                    != crate::updates::Channel::effective(&fresh.update_channel);
+                data.config = fresh.clone();
+                data.accounts.clear();
+                data.instances.clear();
+                data.pending_credential_removals = pending;
+                data.update_highest_seen = None;
+                data.update_highest_seen_beta = None;
+                Ok(data.config.clone())
+            });
+            let saved = match saved {
+                Ok(saved) => saved,
+                Err(error) => {
+                    if let Some(aside) = &aside {
+                        aside.restore();
+                    }
+                    return Err(error);
                 }
-                return Err(error);
+            };
+            for folder in older.into_iter().chain(aside) {
+                if folder.discard() {
+                    discarded.push(folder.name());
+                }
             }
-        };
-        for folder in older.into_iter().chain(aside) {
-            if folder.discard() {
-                discarded.push(folder.name());
-            }
-        }
-        committed = Some(saved.clone());
-        Ok((saved, account_ids))
-    });
+            committed = Some(saved.clone());
+            Ok((saved, account_ids))
+        })
+    };
     let Some(saved) = committed else {
         return result;
     };
@@ -4348,6 +4350,88 @@ mod tests {
             assert!(fixture.state.snapshot().unwrap().pending_credential_removals.is_empty());
             assert!(fixture.persisted().pending_credential_removals.is_empty());
         });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_secret_saved_during_reset_waits_for_the_reset_secret_transaction() {
+        let fixture = ResetFixture::new();
+        save_every_secret(&fixture);
+        let data_dir = fixture.state.data_dir.clone();
+        let curseforge = fixture.secret_path(&format!(
+            "service:{}",
+            crate::curseforge_key::CURSEFORGE_SECRET_KEY
+        ));
+        let locked = lock_file(&curseforge);
+        let (reset_tx, reset_rx) = std::sync::mpsc::channel();
+        let (save_tx, save_rx) = std::sync::mpsc::channel();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let mut finished_early = false;
+        let mut early_result: Option<Result<(), String>> = None;
+        let mut reset_result: Result<Config, String> = Err("the reset did not run".into());
+        let mut save_result: Result<(), String> = Err("the save did not run".into());
+        std::thread::scope(|scope| {
+            let reset_tx = reset_tx.clone();
+            let fixture_ref = &fixture;
+            let reset_handle = scope.spawn(move || {
+                let runtime = tokio::runtime::Runtime::new().unwrap();
+                let result = runtime.block_on(fixture_ref.reset());
+                let _ = reset_tx.send(result);
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !std::fs::read_dir(&data_dir)
+                .map(|entries| {
+                    entries.flatten().any(|entry| {
+                        entry.file_name().to_string_lossy().starts_with("secrets-reset-")
+                    })
+                })
+                .unwrap_or(false)
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the reset never reached its secret take"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            let save_data = data_dir.clone();
+            let save_handle = scope.spawn(move || {
+                started_tx.send(()).unwrap();
+                let result = crate::secrets::save_service_secret(
+                    &save_data,
+                    "saved-during-reset",
+                    "saved-during-reset",
+                );
+                let _ = save_tx.send(result);
+            });
+            started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            if let Ok(result) = save_rx.recv_timeout(std::time::Duration::from_millis(20)) {
+                finished_early = true;
+                early_result = Some(result);
+            }
+            reset_result = reset_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            drop(locked);
+            save_result = match early_result {
+                Some(result) => result,
+                None => save_rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap(),
+            };
+            save_handle.join().unwrap();
+            reset_handle.join().unwrap();
+        });
+        let reset_error = reset_result.unwrap_err();
+        assert_eq!(crate::errors::expected(reset_error).code, "reset.secretsLocked");
+        save_result.unwrap();
+        assert_eq!(
+            crate::secrets::load_service_secret(&data_dir, "saved-during-reset").unwrap().as_deref(),
+            Some("saved-during-reset")
+        );
+        assert!(
+            !finished_early,
+            "a secret saved during reset completed before the reset released its secret transaction"
+        );
     }
 }
 

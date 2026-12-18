@@ -24,7 +24,7 @@ use std::{
 use tauri::{AppHandle, Emitter, State};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::{Child, ChildStdin, Command},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::mpsc,
 };
 
@@ -257,6 +257,167 @@ enum ExitPhase {
     Ready,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChildExit {
+    code: Option<i32>,
+    success: bool,
+}
+
+enum ExitQuery {
+    Exited(ChildExit),
+    Running,
+    Error(std::io::Error),
+}
+
+enum ExitOutcome {
+    Exited(ChildExit),
+    QueryFailed(std::io::Error),
+}
+
+struct ExitReport {
+    status: &'static str,
+    exit_code: Option<i32>,
+    message: String,
+}
+
+/// Retires the process record only for a confirmed exit. A failed query keeps
+/// the record so the still-running or unknown process stays visible.
+fn finish_monitored_exit(outcome: &ExitOutcome, record: Option<&Path>) -> ExitReport {
+    match outcome {
+        ExitOutcome::Exited(exit) => {
+            if let Some(path) = record {
+                let _ = fs::remove_file(path);
+            }
+            ExitReport {
+                status: if exit.success { "stopped" } else { "error" },
+                exit_code: exit.code,
+                message: format!("服务端已退出，退出码 {:?}", exit.code),
+            }
+        }
+        ExitOutcome::QueryFailed(error) => ExitReport {
+            status: "error",
+            exit_code: None,
+            message: format!("无法读取服务端退出状态：{error}"),
+        },
+    }
+}
+
+fn query_child_exit(child: &mut Child) -> ExitQuery {
+    match child.try_wait() {
+        Ok(Some(status)) => ExitQuery::Exited(ChildExit {
+            code: status.code(),
+            success: status.success(),
+        }),
+        Ok(None) => ExitQuery::Running,
+        Err(error) => ExitQuery::Error(error),
+    }
+}
+
+struct FailedSpawn {
+    error: String,
+    child: Option<Child>,
+    record: Option<PathBuf>,
+}
+
+impl FailedSpawn {
+    fn error(error: impl Into<String>) -> Self {
+        Self { error: error.into(), child: None, record: None }
+    }
+}
+
+trait SpawnCleanupTarget {
+    fn start_kill(&mut self) -> std::io::Result<()>;
+    fn try_wait(&mut self) -> std::io::Result<Option<()>>;
+}
+
+impl SpawnCleanupTarget for Child {
+    fn start_kill(&mut self) -> std::io::Result<()> {
+        Child::start_kill(self)
+    }
+    fn try_wait(&mut self) -> std::io::Result<Option<()>> {
+        Child::try_wait(self).map(|status| status.map(|_| ()))
+    }
+}
+
+fn cleanup_spawned_child(
+    target: &mut impl SpawnCleanupTarget,
+    record: Option<&Path>,
+    timeout: Duration,
+) -> Result<(), String> {
+    if let Err(error) = target.start_kill() {
+        return Err(format!("无法终止未完成启动的服务端进程：{error}"));
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match target.try_wait() {
+            Ok(Some(())) => break,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                return Err("等待未完成启动的服务端进程退出超时".into());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(error) => {
+                return Err(format!("无法确认未完成启动的服务端进程退出状态：{error}"));
+            }
+        }
+    }
+    if let Some(path) = record {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("无法删除未完成启动的服务端进程记录：{error}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const EXIT_QUERY_RETRIES: u32 = 5;
+const SPAWN_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn cleanup_failed_spawn_after_start(
+    child: Option<Child>,
+    record: Option<PathBuf>,
+) -> Result<(), String> {
+    let Some(mut child) = child else {
+        return Ok(());
+    };
+    tokio::task::spawn_blocking(move || {
+        cleanup_spawned_child(&mut child, record.as_deref(), SPAWN_CLEANUP_TIMEOUT)
+    })
+    .await
+    .map_err(|_| "清理未完成启动的服务端进程的任务异常中断".to_owned())?
+}
+
+async fn wait_for_child_exit<T>(
+    state: &mut T,
+    receiver: &mut mpsc::Receiver<()>,
+    mut query: impl FnMut(&mut T) -> ExitQuery,
+    mut on_stop: impl FnMut(&mut T) -> Result<(), String>,
+    mut on_stop_error: impl FnMut(&mut T, String),
+) -> ExitOutcome {
+    let mut consecutive_errors = 0u32;
+    loop {
+        if receiver.try_recv().is_ok() {
+            if let Err(error) = on_stop(state) {
+                on_stop_error(state, error);
+            }
+        }
+        match query(state) {
+            ExitQuery::Exited(exit) => return ExitOutcome::Exited(exit),
+            ExitQuery::Running => consecutive_errors = 0,
+            ExitQuery::Error(error) => {
+                consecutive_errors += 1;
+                if consecutive_errors >= EXIT_QUERY_RETRIES {
+                    return ExitOutcome::QueryFailed(error);
+                }
+            }
+        }
+        tokio::time::sleep(EXIT_POLL_INTERVAL).await;
+    }
+}
+
 struct OwnedServer {
     pid: u32,
     binding: SocketAddr,
@@ -266,6 +427,25 @@ struct OwnedServer {
     kill: mpsc::Sender<()>,
     status: Mutex<String>,
     exit_code: Mutex<Option<i32>>,
+}
+impl OwnedServer {
+    /// Every status change goes through here so a late stop cannot replace a
+    /// final state the monitor already published.
+    fn transition_status(&self, next: &str) -> bool {
+        let Ok(mut status) = self.status.lock() else {
+            return false;
+        };
+        let allowed = match status.as_str() {
+            "starting" => matches!(next, "running" | "stopping" | "stopped" | "error"),
+            "running" => matches!(next, "stopping" | "stopped" | "error"),
+            "stopping" => matches!(next, "stopped" | "error"),
+            _ => false,
+        };
+        if allowed {
+            *status = next.to_owned();
+        }
+        allowed
+    }
 }
 #[derive(Default)]
 pub struct ServerRegistry {
@@ -475,7 +655,37 @@ impl ServerRegistry {
         *self.exit.lock().unwrap_or_else(|error| error.into_inner()) = ExitPhase::Ready;
     }
 
+    #[cfg(test)]
+    fn cleanup_failed_spawn(child: &mut Child, record: Option<&Path>) -> Result<(), String> {
+        cleanup_spawned_child(child, record, SPAWN_CLEANUP_TIMEOUT)
+    }
+
+    #[cfg(test)]
     fn spawn_owned(
+        self: &Arc<Self>,
+        id: String,
+        dir: PathBuf,
+        records: &Path,
+        binding: SocketAddr,
+        command: Command,
+        app: Option<AppHandle>,
+        before_spawn: impl FnOnce() -> Result<(), String>,
+    ) -> Result<ServerStateEvent, String> {
+        self.spawn_owned_pending(id, dir, records, binding, command, app, before_spawn)
+            .map_err(|failure| {
+                let mut error = failure.error;
+                if let Some(mut child) = failure.child {
+                    if let Err(cleanup) =
+                        Self::cleanup_failed_spawn(&mut child, failure.record.as_deref())
+                    {
+                        error = format!("{error}；{cleanup}");
+                    }
+                }
+                error
+            })
+    }
+
+    fn spawn_owned_pending(
         self: &Arc<Self>,
         id: String,
         dir: PathBuf,
@@ -484,19 +694,19 @@ impl ServerRegistry {
         mut command: Command,
         app: Option<AppHandle>,
         before_spawn: impl FnOnce() -> Result<(), String>,
-    ) -> Result<ServerStateEvent, String> {
+    ) -> Result<ServerStateEvent, FailedSpawn> {
         // An exit request must see the child or prevent this spawn, including after a long Java probe.
-        let phase = self.exit.lock().map_err(|_| "服务端进程锁异常")?;
+        let phase = self.exit.lock().map_err(|_| FailedSpawn::error("服务端进程锁异常"))?;
         if *phase != ExitPhase::Open {
-            return Err("已有服务端操作正在进行".into());
+            return Err(FailedSpawn::error("已有服务端操作正在进行"));
         }
         if self.running(&id) {
-            return Err("此服务端已经运行".into());
+            return Err(FailedSpawn::error("此服务端已经运行"));
         }
         #[cfg(windows)]
-        fs::create_dir_all(records).map_err(|_| "无法创建服务端配置文件")?;
+        fs::create_dir_all(records).map_err(|_| FailedSpawn::error("无法创建服务端配置文件"))?;
         #[cfg(windows)]
-        let directory = dir.canonicalize().map_err(|_| PROCESS_UNVERIFIED)?;
+        let directory = dir.canonicalize().map_err(|_| FailedSpawn::error(PROCESS_UNVERIFIED))?;
         command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -506,32 +716,44 @@ impl ServerRegistry {
         command.creation_flags(0x08000000);
         // The exit lock and process-record preparation may have delayed us
         // since start_game first admitted this task.
-        before_spawn()?;
+        before_spawn().map_err(|error| FailedSpawn::error(error))?;
         let mut child = command
             .spawn()
-            .map_err(|error| format!("无法启动服务端 Java：{error}"))?;
-        let pid = child.id().ok_or("无法获取服务端进程 ID")?;
-        let stdin = child.stdin.take().ok_or("无法打开服务端控制台输入")?;
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let (kill, receiver) = mpsc::channel(1);
-        #[cfg(windows)]
-        let record = {
-            let name = format!("{id}.json");
-            let path = safe_join(records, &name)?;
-            let data = ServerRecord {
-                server_id: id.clone(),
-                directory: Some(directory),
-                pid,
-                created: child_created(&child)?,
-                bind_address: binding.ip(),
-                port: binding.port(),
+            .map_err(|error| FailedSpawn::error(format!("无法启动服务端 Java：{error}")))?;
+        let mut record_path = None;
+        let setup = (|| -> Result<(u32, ChildStdin, Option<ChildStdout>, Option<ChildStderr>, Option<PathBuf>), String> {
+            let pid = child.id().ok_or_else(|| "无法获取服务端进程 ID".to_owned())?;
+            let stdin = child.stdin.take().ok_or_else(|| "无法打开服务端控制台输入".to_owned())?;
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+            #[cfg(windows)]
+            let record = {
+                let name = format!("{id}.json");
+                let path = safe_join(records, &name)?;
+                let data = ServerRecord {
+                    server_id: id.clone(),
+                    directory: Some(directory),
+                    pid,
+                    created: child_created(&child)?,
+                    bind_address: binding.ip(),
+                    port: binding.port(),
+                };
+                atomic_write(records, &name, &serde_json::to_vec(&data).map_err(|_| "服务端配置编码失败")?)?;
+                record_path = Some(path.clone());
+                Some(path)
             };
-            atomic_write(records, &name, &serde_json::to_vec(&data).map_err(|_| "服务端配置编码失败")?)?;
-            Some(path)
+            #[cfg(not(windows))]
+            let record = None;
+            Ok((pid, stdin, stdout, stderr, record))
+        })();
+        let (pid, stdin, stdout, stderr, record) = match setup {
+            Ok(parts) => parts,
+            Err(error) => {
+                drop(phase);
+                return Err(FailedSpawn { error, child: Some(child), record: record_path });
+            }
         };
-        #[cfg(not(windows))]
-        let record = None;
+        let (kill, receiver) = mpsc::channel(1);
         let entry = Arc::new(OwnedServer {
             pid,
             binding,
@@ -542,10 +764,17 @@ impl ServerRegistry {
             status: Mutex::new("starting".into()),
             exit_code: Mutex::new(None),
         });
-        self.processes
+        let inserted = self
+            .processes
             .lock()
-            .map_err(|_| "服务端进程锁异常")?
-            .insert(id.clone(), entry.clone());
+            .map_err(|_| "服务端进程锁异常".to_owned())
+            .map(|mut processes| {
+                processes.insert(id.clone(), entry.clone());
+            });
+        if let Err(error) = inserted {
+            drop(phase);
+            return Err(FailedSpawn { error, child: Some(child), record: record_path });
+        }
         drop(phase);
         self.log(
             &id,
@@ -619,7 +848,9 @@ impl ServerRegistry {
                     }
                 }
                 Err(_) => {
-                    self.log(&id, &dir, "launcher", "服务端控制台读取结束", &app);
+                    if self.current_session(&id, &entry) {
+                        self.log(&id, &dir, "launcher", "服务端控制台读取结束", &app);
+                    }
                     break;
                 }
             }
@@ -628,6 +859,12 @@ impl ServerRegistry {
             let text = String::from_utf8_lossy(&line);
             self.process_line(&entry, &id, &dir, stream, &text, truncated, &app);
         }
+    }
+    fn current_session(&self, id: &str, origin: &Arc<OwnedServer>) -> bool {
+        self.process(id)
+            .ok()
+            .flatten()
+            .is_some_and(|current| Arc::ptr_eq(&current, origin))
     }
     fn process_line(
         &self,
@@ -639,17 +876,14 @@ impl ServerRegistry {
         truncated: bool,
         app: &Option<AppHandle>,
     ) {
+        let Some(current) = self.process(id).ok().flatten().filter(|current| Arc::ptr_eq(current, origin)) else {
+            return;
+        };
         self.log_line(id, dir, stream, text, truncated, app);
         if text.contains("Done (") && text.contains("For help") {
-            if let Ok(Some(entry)) = self.process(id) {
-                if Arc::ptr_eq(origin, &entry) && entry.alive.load(Ordering::SeqCst) {
-                    if let Ok(mut status) = entry.status.lock() {
-                        if *status == "starting" {
-                            *status = "running".into();
-                        }
-                    }
-                    self.emit_state(id, app);
-                }
+            if current.alive.load(Ordering::SeqCst) {
+                current.transition_status("running");
+                self.emit_state(id, app);
             }
         }
     }
@@ -662,9 +896,13 @@ impl ServerRegistry {
         dir: PathBuf,
         app: Option<AppHandle>,
     ) {
-        let result = loop {
-            if receiver.try_recv().is_ok() {
-                if let Err(error) = child.start_kill() {
+        let outcome = wait_for_child_exit(
+            &mut child,
+            &mut receiver,
+            query_child_exit,
+            |child| child.start_kill().map_err(|error| error.to_string()),
+            |_, error| {
+                if self.current_session(&id, &entry) {
                     self.log(
                         &id,
                         &dir,
@@ -673,38 +911,21 @@ impl ServerRegistry {
                         &app,
                     );
                 }
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
-                Ok(None) => {}
-                Err(error) => break Err(error),
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        };
+            },
+        )
+        .await;
         // Retire the record before a restart can publish another one at this path.
-        if result.is_ok() {
-            if let Some(path) = &entry.record {
-                let _ = fs::remove_file(path);
-            }
-        }
+        let report = finish_monitored_exit(&outcome, entry.record.as_deref());
         entry.alive.store(false, Ordering::SeqCst);
         *entry.stdin.lock().await = None;
-        let (code, status, message) = match result {
-            Ok(exit) => (
-                exit.code(),
-                if exit.success() { "stopped" } else { "error" },
-                format!("服务端已退出，退出码 {:?}", exit.code()),
-            ),
-            Err(error) => (None, "error", format!("无法读取服务端退出状态：{error}")),
-        };
-        if let Ok(mut state) = entry.status.lock() {
-            *state = status.into();
+        if self.current_session(&id, &entry) {
+            entry.transition_status(report.status);
+            if let Ok(mut value) = entry.exit_code.lock() {
+                *value = report.exit_code;
+            }
+            self.log(&id, &dir, "launcher", &report.message, &app);
+            self.emit_state(&id, &app);
         }
-        if let Ok(mut value) = entry.exit_code.lock() {
-            *value = code;
-        }
-        self.log(&id, &dir, "launcher", &message, &app);
-        self.emit_state(&id, &app);
     }
     async fn write_command(&self, id: &str, command: &str, turn: Option<&crate::assistant::session::Signal>) -> Result<(), String> {
         let command = validate_console_command(command)?;
@@ -761,9 +982,7 @@ impl ServerRegistry {
         } else {
             self.write_command(id, "stop", turn).await?;
         }
-        if let Ok(mut status) = entry.status.lock() {
-            *status = "stopping".into();
-        }
+        entry.transition_status("stopping");
         self.emit_state(id, app);
         Ok(())
     }
@@ -1429,17 +1648,29 @@ pub async fn update_managed_server(
     server_id: String,
     settings: ServerSettings,
 ) -> AppResult<ManagedServerInfo> {
+    update_managed_server_inner(&state, &registry, server_id, settings)
+        .await
+        .map_err(expected)
+}
+
+pub(crate) async fn update_managed_server_inner(
+    state: &LauncherState,
+    registry: &ServerRegistry,
+    server_id: String,
+    settings: ServerSettings,
+) -> Result<ManagedServerInfo, String> {
     let _guard = registry
         .operation
         .try_lock()
         .map_err(|_| "已有服务端操作正在进行")?;
     registry.require_stopped(&server_id)?;
+    check_previous_server(state, &server_id)?;
     validate_settings(&settings)?;
-    let dir = server_directory(&state, &server_id)?;
+    let dir = server_directory(state, &server_id)?;
     let mut definition = load_definition(&dir)?;
     definition.settings = settings;
     save_settings(&dir, &definition)?;
-    server_info(&state, &registry, definition).map_err(expected)
+    server_info(state, registry, definition)
 }
 #[tauri::command]
 pub async fn set_managed_server_eula(
@@ -1448,17 +1679,29 @@ pub async fn set_managed_server_eula(
     server_id: String,
     accepted: bool,
 ) -> AppResult<ManagedServerInfo> {
+    set_managed_server_eula_inner(&state, &registry, server_id, accepted)
+        .await
+        .map_err(expected)
+}
+
+pub(crate) async fn set_managed_server_eula_inner(
+    state: &LauncherState,
+    registry: &ServerRegistry,
+    server_id: String,
+    accepted: bool,
+) -> Result<ManagedServerInfo, String> {
     let _guard = registry
         .operation
         .try_lock()
         .map_err(|_| "已有服务端操作正在进行")?;
     registry.require_stopped(&server_id)?;
-    let dir = server_directory(&state, &server_id)?;
+    check_previous_server(state, &server_id)?;
+    let dir = server_directory(state, &server_id)?;
     let mut definition = load_definition(&dir)?;
     definition.eula_accepted = accepted;
     definition.eula_accepted_at = accepted.then(|| chrono::Utc::now().to_rfc3339());
     save_eula(&dir, &definition)?;
-    server_info(&state, &registry, definition).map_err(expected)
+    server_info(state, registry, definition)
 }
 fn existing_eula(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match fs::File::open(path) {
@@ -1650,11 +1893,43 @@ async fn start_managed_server_inner(
         Ok(command)
     }
     .await;
-    finish_server_start(&state.control, &task, prepared, |command| {
-        registry.spawn_owned(server_id, dir, &records, binding, command, Some(app), || {
-            state.control.check_spawn(&task)
-        })
-    }).await
+    let cleanup_id = server_id.clone();
+    let cleanup_dir = dir.clone();
+    let cleanup_app = app.clone();
+    let mut failed_spawn = None;
+    let result = finish_server_start(&state.control, &task, prepared, |command| {
+        match registry.spawn_owned_pending(
+            server_id,
+            dir,
+            &records,
+            binding,
+            command,
+            Some(app),
+            || state.control.check_spawn(&task),
+        ) {
+            Ok(event) => Ok(event),
+            Err(failure) => {
+                let error = failure.error.clone();
+                failed_spawn = Some(failure);
+                Err(error)
+            }
+        }
+    }).await;
+    drop(_download);
+    drop(_guard);
+    if let Some(failure) = failed_spawn {
+        let FailedSpawn { child, record, .. } = failure;
+        if let Err(error) = cleanup_failed_spawn_after_start(child, record).await {
+            registry.log(
+                &cleanup_id,
+                &cleanup_dir,
+                "launcher",
+                &format!("清理未完成启动的服务端进程失败：{error}"),
+                &Some(cleanup_app),
+            );
+        }
+    }
+    result
 }
 
 async fn finish_server_start(
@@ -2859,7 +3134,7 @@ mod tests {
     }
 
     #[test]
-    fn old_output_is_logged_without_marking_a_replacement_ready() {
+    fn replaced_session_output_is_dropped_without_marking_a_replacement_ready() {
         run(async {
             let dir = fixture_directory();
             let registry = ServerRegistry::default();
@@ -2872,10 +3147,16 @@ mod tests {
             *current.status.lock().unwrap() = "starting".into();
             let line = "Done (fixture)! For help";
             registry.pump(line.as_bytes(), previous, id.into(), dir.clone(), "stderr", None).await;
-            assert_eq!(registry.logs.lock().unwrap()[id].back().unwrap().message, line);
+            assert!(
+                !registry.logs.lock().unwrap().get(id).is_some_and(|rows| rows.iter().any(|row| row.message == line)),
+                "output from an old session reached the replacement session"
+            );
+            let saved = fs::read_to_string(dir.join("launcher-console.jsonl")).unwrap_or_default();
+            assert!(!saved.contains(line), "old output reached the new console file");
             assert_eq!(*current.status.lock().unwrap(), "starting");
             registry.pump(line.as_bytes(), current.clone(), id.into(), dir.clone(), "stdout", None).await;
             assert_eq!(*current.status.lock().unwrap(), "running");
+            assert_eq!(registry.logs.lock().unwrap()[id].back().unwrap().message, line);
             cleanup(&dir);
         });
     }
@@ -2928,6 +3209,421 @@ mod tests {
             assert_eq!(registry.logs.lock().unwrap()[id].back().unwrap().message, "b".repeat(100));
             cleanup(&dir);
         });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn previous_session_blocks_update_and_eula_without_rewriting_files() {
+        run(async {
+            let root = fixture_directory();
+            let state = LauncherState::test_fixture(root.join("data"), Default::default(), crate::storage::test_client());
+            let registry = ServerRegistry::default();
+            let value = definition();
+            let id = value.id.clone();
+            let dir = server_directory(&state, &id).unwrap();
+            fs::create_dir_all(&dir).unwrap();
+            save_definition(&dir, &value).unwrap();
+            atomic_write(&dir, "server.properties", update_properties("", &value.settings).as_bytes()).unwrap();
+            atomic_write(&dir, "eula.txt", b"eula=false\n").unwrap();
+            let records = server_records(&state).unwrap();
+            fs::create_dir_all(&records).unwrap();
+            let identity = process::current().unwrap();
+            let record = ServerRecord {
+                server_id: id.clone(),
+                directory: Some(dir.canonicalize().unwrap()),
+                pid: identity.pid,
+                created: identity.created,
+                bind_address: "127.0.0.1".parse().unwrap(),
+                port: 25565,
+            };
+            fs::write(records.join(format!("{id}.json")), serde_json::to_vec(&record).unwrap()).unwrap();
+            let properties_before = fs::read(dir.join("server.properties")).unwrap();
+            let definition_before = fs::read(dir.join("server.json")).unwrap();
+            let eula_before = fs::read(dir.join("eula.txt")).unwrap();
+            let mut changed = value.settings.clone();
+            changed.port = 25570;
+            changed.motd = "rewritten under a running server".into();
+            let update_result = update_managed_server_inner(&state, &registry, id.clone(), changed).await;
+            let eula_result = set_managed_server_eula_inner(&state, &registry, id.clone(), true).await;
+            assert_eq!(
+                fs::read(dir.join("server.properties")).unwrap(),
+                properties_before,
+                "update rewrote server.properties under a server from the previous session"
+            );
+            assert_eq!(
+                fs::read(dir.join("server.json")).unwrap(),
+                definition_before,
+                "update changed server.json under a server from the previous session"
+            );
+            assert_eq!(
+                fs::read(dir.join("eula.txt")).unwrap(),
+                eula_before,
+                "eula acceptance was rewritten under a server from the previous session"
+            );
+            let expected_error = format!("{SERVER_STILL_RUNNING}{}", identity.pid);
+            assert_eq!(update_result.err().expect("update must refuse"), expected_error);
+            assert_eq!(eula_result.err().expect("eula change must refuse"), expected_error);
+            assert_eq!(expected(expected_error).code, "server.stillRunning");
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unverifiable_previous_server_blocks_update_and_eula_fail_closed() {
+        run(async {
+            let root = fixture_directory();
+            let state = LauncherState::test_fixture(root.join("data"), Default::default(), crate::storage::test_client());
+            let registry = ServerRegistry::default();
+            let value = definition();
+            let id = value.id.clone();
+            let records = server_records(&state).unwrap();
+            fs::create_dir_all(&records).unwrap();
+            let identity = process::current().unwrap();
+            let record = ServerRecord {
+                server_id: id.clone(),
+                directory: Some(root.join("missing-server-directory")),
+                pid: identity.pid,
+                created: identity.created,
+                bind_address: "127.0.0.1".parse().unwrap(),
+                port: 25565,
+            };
+            fs::write(records.join(format!("{id}.json")), serde_json::to_vec(&record).unwrap()).unwrap();
+            let start_error = check_previous_server(&state, &id).unwrap_err();
+            assert_eq!(start_error, PROCESS_UNVERIFIED);
+            let update_error = update_managed_server_inner(&state, &registry, id.clone(), ServerSettings::default())
+                .await
+                .err()
+                .expect("update must fail closed");
+            let eula_error = set_managed_server_eula_inner(&state, &registry, id.clone(), true)
+                .await
+                .err()
+                .expect("eula change must fail closed");
+            assert_eq!(update_error, start_error);
+            assert_eq!(eula_error, start_error);
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
+    fn final_status_is_not_replaced_by_stopping() {
+        run(async {
+            let registry = ServerRegistry::default();
+            for status in ["stopped", "error"] {
+                let id = format!("fixture-{status}");
+                let (kill, _requests) = mpsc::channel(1);
+                let entry = Arc::new(OwnedServer {
+                    pid: 1,
+                    binding: server_binding(&ServerSettings::default(), 25565),
+                    record: None,
+                    alive: AtomicBool::new(true),
+                    stdin: tokio::sync::Mutex::new(None),
+                    kill,
+                    status: Mutex::new(status.into()),
+                    exit_code: Mutex::new(None),
+                });
+                registry.processes.lock().unwrap().insert(id.clone(), entry.clone());
+                registry.stop(&id, true, &None, None).await.unwrap();
+                assert_eq!(*entry.status.lock().unwrap(), status);
+            }
+        });
+    }
+
+    #[test]
+    fn monitor_retries_transient_exit_query_errors_before_finishing() {
+        run(async {
+            let error = || std::io::Error::new(std::io::ErrorKind::Other, "fixture query error");
+            let mut script = std::collections::VecDeque::from([
+                ExitQuery::Error(error()),
+                ExitQuery::Error(error()),
+                ExitQuery::Running,
+                ExitQuery::Exited(ChildExit { code: Some(0), success: true }),
+            ]);
+            let mut calls = 0u32;
+            let (_tx, mut rx) = mpsc::channel(1);
+            let outcome = wait_for_child_exit(
+                &mut (),
+                &mut rx,
+                |_| {
+                    calls += 1;
+                    script.pop_front().unwrap_or(ExitQuery::Running)
+                },
+                |_| Ok(()),
+                |_, _| {},
+            )
+            .await;
+            assert!(matches!(outcome, ExitOutcome::Exited(exit) if exit == ChildExit { code: Some(0), success: true }));
+            assert_eq!(calls, 4, "a transient query error must be retried, not treated as an exit");
+        });
+    }
+
+    #[test]
+    fn monitor_gives_up_after_repeated_exit_query_errors() {
+        run(async {
+            let error = || std::io::Error::new(std::io::ErrorKind::Other, "fixture query error");
+            let mut script = std::collections::VecDeque::from(
+                (0..EXIT_QUERY_RETRIES + 2).map(|_| ExitQuery::Error(error())).collect::<Vec<_>>(),
+            );
+            let mut calls = 0u32;
+            let (_tx, mut rx) = mpsc::channel(1);
+            let outcome = wait_for_child_exit(
+                &mut (),
+                &mut rx,
+                |_| {
+                    calls += 1;
+                    script.pop_front().unwrap_or(ExitQuery::Running)
+                },
+                |_| Ok(()),
+                |_, _| {},
+            )
+            .await;
+            assert!(matches!(outcome, ExitOutcome::QueryFailed(_)));
+            assert_eq!(calls, EXIT_QUERY_RETRIES, "only repeated query errors end monitoring");
+        });
+    }
+
+    #[test]
+    fn query_failed_exit_reports_error_and_keeps_the_process_record() {
+        let dir = fixture_directory();
+        let record = dir.join("server.json");
+        fs::write(&record, b"{}").unwrap();
+        let report = finish_monitored_exit(
+            &ExitOutcome::QueryFailed(std::io::Error::other("fixture query failure")),
+            Some(&record),
+        );
+        assert_eq!(report.status, "error");
+        assert_eq!(report.exit_code, None);
+        assert!(report.message.contains("fixture query failure"));
+        assert!(record.exists(), "a failed exit query lost the process record");
+
+        let exited = finish_monitored_exit(
+            &ExitOutcome::Exited(ChildExit { code: Some(0), success: true }),
+            Some(&record),
+        );
+        assert_eq!(exited.status, "stopped");
+        assert_eq!(exited.exit_code, Some(0));
+        assert!(!record.exists(), "a confirmed exit kept the process record");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stop_signal_ends_a_child_through_wait_for_child_exit() {
+        run(async {
+            let mut command = Command::new("powershell.exe");
+            command.args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 60",
+            ]);
+            let mut child = command.spawn().unwrap();
+            let (stop_tx, mut receiver) = mpsc::channel(1);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let _ = stop_tx.send(()).await;
+            });
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(8),
+                wait_for_child_exit(
+                    &mut child,
+                    &mut receiver,
+                    query_child_exit,
+                    |child| child.start_kill().map_err(|error| error.to_string()),
+                    |_, _| {},
+                ),
+            )
+            .await
+            .expect("the stop signal did not end the child");
+            assert!(
+                matches!(outcome, ExitOutcome::Exited(_)),
+                "the stopped child did not confirm its exit"
+            );
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn old_monitor_finishing_after_replacement_writes_nothing_to_new_session() {
+        run(async {
+            let dir = fixture_directory();
+            let id = uuid::Uuid::new_v4().to_string();
+            let registry = Arc::new(ServerRegistry::default());
+            let (kill, _requests) = mpsc::channel(1);
+            let old = Arc::new(OwnedServer {
+                pid: 1,
+                binding: server_binding(&ServerSettings::default(), 25565),
+                record: None,
+                alive: AtomicBool::new(true),
+                stdin: tokio::sync::Mutex::new(None),
+                kill,
+                status: Mutex::new("running".into()),
+                exit_code: Mutex::new(None),
+            });
+            registry.processes.lock().unwrap().insert(id.clone(), old.clone());
+            let held_stdin = old.stdin.lock().await;
+            let mut command = Command::new("powershell.exe");
+            command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
+            let child = command.spawn().unwrap();
+            let (_kill, mut receiver) = mpsc::channel(1);
+            let monitor = tokio::spawn({
+                let registry = registry.clone();
+                let old = old.clone();
+                let id = id.clone();
+                let dir = dir.clone();
+                async move {
+                    registry.monitor(child, receiver, old, id, dir, None).await;
+                }
+            });
+            tokio::time::timeout(Duration::from_secs(8), async {
+                while old.alive.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the old monitor did not observe the child exit");
+            let (kill, _requests) = mpsc::channel(1);
+            let replacement = Arc::new(OwnedServer {
+                pid: 2,
+                binding: server_binding(&ServerSettings::default(), 25565),
+                record: None,
+                alive: AtomicBool::new(true),
+                stdin: tokio::sync::Mutex::new(None),
+                kill,
+                status: Mutex::new("starting".into()),
+                exit_code: Mutex::new(None),
+            });
+            registry.processes.lock().unwrap().insert(id.clone(), replacement.clone());
+            drop(held_stdin);
+            tokio::time::timeout(Duration::from_secs(8), monitor)
+                .await
+                .expect("the old monitor did not finish")
+                .unwrap();
+            let in_ring = registry.logs.lock().unwrap().get(&id).is_some_and(|rows| {
+                rows.iter().any(|row| row.message.contains("服务端已退出"))
+            });
+            assert!(!in_ring, "the old monitor wrote its exit line into the replacement session ring");
+            let saved = fs::read_to_string(dir.join("launcher-console.jsonl")).unwrap_or_default();
+            assert!(
+                !saved.contains("服务端已退出"),
+                "the old monitor wrote its exit line into the replacement session console log"
+            );
+            assert_eq!(*replacement.status.lock().unwrap(), "starting");
+            cleanup(&dir);
+        });
+    }
+
+    struct FakeSpawnCleanup {
+        kill: Option<std::io::Error>,
+        queries: std::collections::VecDeque<std::io::Result<Option<()>>>,
+    }
+
+    impl SpawnCleanupTarget for FakeSpawnCleanup {
+        fn start_kill(&mut self) -> std::io::Result<()> {
+            match self.kill.take() {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
+        }
+        fn try_wait(&mut self) -> std::io::Result<Option<()>> {
+            self.queries.pop_front().unwrap_or(Ok(None))
+        }
+    }
+
+    #[test]
+    fn unconfirmed_failed_spawn_child_keeps_its_record() {
+        let dir = fixture_directory();
+        let record = dir.join("server.json");
+        let timeout = Duration::from_millis(20);
+
+        fs::write(&record, b"{}").unwrap();
+        let mut kill_failed = FakeSpawnCleanup {
+            kill: Some(std::io::Error::other("fixture kill failure")),
+            queries: Default::default(),
+        };
+        let result = cleanup_spawned_child(&mut kill_failed, Some(&record), timeout);
+        assert!(record.exists(), "a child whose kill failed lost its process record");
+        assert!(
+            result.is_err(),
+            "a failed kill must report a cleanup failure"
+        );
+
+        fs::write(&record, b"{}").unwrap();
+        let mut query_failed = FakeSpawnCleanup {
+            kill: None,
+            queries: std::collections::VecDeque::from([Err(std::io::Error::other("fixture query failure"))]),
+        };
+        let result = cleanup_spawned_child(&mut query_failed, Some(&record), timeout);
+        assert!(record.exists(), "a child whose exit query failed lost its process record");
+        assert!(
+            result.is_err(),
+            "a failed exit query must report a cleanup failure"
+        );
+
+        fs::write(&record, b"{}").unwrap();
+        let mut never_exits = FakeSpawnCleanup { kill: None, queries: Default::default() };
+        let result = cleanup_spawned_child(&mut never_exits, Some(&record), timeout);
+        assert!(record.exists(), "a child that timed out on exit lost its process record");
+        assert!(
+            result.is_err(),
+            "a timed out exit wait must report a cleanup failure"
+        );
+
+        let mut exited = FakeSpawnCleanup {
+            kill: None,
+            queries: std::collections::VecDeque::from([Ok(None), Ok(Some(()))]),
+        };
+        cleanup_spawned_child(&mut exited, Some(&record), timeout).unwrap();
+        assert!(!record.exists(), "a confirmed exited child kept its process record");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_spawn_after_process_creation_removes_its_record_and_stops_the_child() {
+        let dir = fixture_directory();
+        let records = dir.join("records");
+        let registry = Arc::new(ServerRegistry::default());
+        let poison = registry.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poison.processes.lock().unwrap();
+            panic!("fixture process table lock poison");
+        })
+        .join();
+        let id = uuid::Uuid::new_v4().to_string();
+        let marker = format!("voxelight-spawn-cleanup-{}", uuid::Uuid::new_v4());
+        let mut command = Command::new("powershell.exe");
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("Start-Sleep -Seconds 30; # {marker}"),
+        ]);
+        let result = registry.spawn_owned(
+            id.clone(),
+            dir.clone(),
+            &records,
+            server_binding(&ServerSettings::default(), 25565),
+            command,
+            None,
+            || Ok(()),
+        );
+        assert_eq!(result.err().as_deref(), Some("服务端进程锁异常"));
+        let record = records.join(format!("{id}.json"));
+        assert!(!record.exists(), "a failed spawn left its process record behind");
+        let query = format!(
+            "@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object {{ $_.ProcessId -ne $PID -and $_.CommandLine -like '*{marker}*' }}).Count"
+        );
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &query])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "0", "the failed spawn left its child running");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

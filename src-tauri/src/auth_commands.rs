@@ -309,7 +309,17 @@ pub fn set_service_secret(
     service: String,
     secret: String,
 ) -> Result<bool, String> {
-    let key = match service.as_str() {
+    set_service_secret_for(&state, &service, &secret)
+}
+
+pub(crate) fn set_service_secret_for(
+    state: &LauncherState,
+    service: &str,
+    secret: &str,
+) -> Result<bool, String> {
+    // save_service_secret takes the shared per-folder secret lock, which also
+    // serializes this with credential resets and account commits.
+    let key = match service {
         "curseforge" => crate::curseforge_key::CURSEFORGE_SECRET_KEY,
         _ => return Err("不支持的服务配置".into()),
     };
@@ -437,5 +447,103 @@ mod tests {
         assert!(url.starts_with("data:image/png;base64,"));
         assert_eq!(encode_skin_preview_file(&invalid).unwrap_err().code, "preview.fileInvalid");
         assert_eq!(encode_skin_preview_file(&empty).unwrap_err().code, "preview.fileInvalid");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn curseforge_key_saves_replaces_and_clears_while_operation_is_held() {
+        let root = crate::instances::StagingDirectory::create(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/core-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let state = LauncherState::test_fixture(root.path().join("data"), Default::default(), crate::storage::test_client());
+        let _operation = state.operation.try_lock().unwrap();
+        let key = crate::curseforge_key::CURSEFORGE_SECRET_KEY;
+        assert!(set_service_secret_for(&state, "curseforge", " fixture-key-one ").unwrap());
+        assert_eq!(
+            crate::secrets::load_service_secret(&state.data_dir, key).unwrap().as_deref(),
+            Some("fixture-key-one")
+        );
+        assert!(set_service_secret_for(&state, "curseforge", "fixture-key-two").unwrap());
+        assert_eq!(
+            crate::secrets::load_service_secret(&state.data_dir, key).unwrap().as_deref(),
+            Some("fixture-key-two")
+        );
+        assert!(!set_service_secret_for(&state, "curseforge", "").unwrap());
+        assert_eq!(crate::secrets::load_service_secret(&state.data_dir, key).unwrap(), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn curseforge_key_save_does_not_wait_for_assistant_key_lock() {
+        let root = crate::instances::StagingDirectory::create(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/core-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let state = Arc::new(LauncherState::test_fixture(
+            root.path().join("data"),
+            Default::default(),
+            crate::storage::test_client(),
+        ));
+        let keys = crate::assistant::KEY_WRITE.lock().unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let writer_state = state.clone();
+        let writer = std::thread::spawn(move || {
+            done_tx
+                .send(set_service_secret_for(&writer_state, "curseforge", "fixture-key-one"))
+                .unwrap();
+        });
+        let outcome = done_rx.recv_timeout(std::time::Duration::from_secs(2));
+        drop(keys);
+        writer.join().unwrap();
+        assert!(
+            outcome.expect("saving the key waited for the assistant key lock").unwrap(),
+            "the CurseForge key was not saved"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn curseforge_key_save_waits_for_the_reset_secret_folder_lock() {
+        let root = crate::instances::StagingDirectory::create(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/core-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let state = Arc::new(LauncherState::test_fixture(
+            root.path().join("data"),
+            Default::default(),
+            crate::storage::test_client(),
+        ));
+        let store = crate::secrets::SecretStore::new(state.data_dir.clone());
+        let lock = crate::secrets::SecretBackend::mutation_lock(&store)
+            .expect("the secret store provides its data folder lock");
+        let held = lock.lock().unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let writer_state = state.clone();
+        let writer = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            done_tx
+                .send(set_service_secret_for(&writer_state, "curseforge", "fixture-key-one"))
+                .unwrap();
+        });
+        started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert!(
+            done_rx.recv_timeout(std::time::Duration::from_millis(400)).is_err(),
+            "the key save bypassed the folder lock that credential reset holds"
+        );
+        drop(held);
+        done_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the key save did not resume").unwrap();
+        writer.join().unwrap();
+        assert_eq!(
+            crate::secrets::load_service_secret(
+                &state.data_dir,
+                crate::curseforge_key::CURSEFORGE_SECRET_KEY,
+            ).unwrap().as_deref(),
+            Some("fixture-key-one")
+        );
     }
 }
