@@ -5476,6 +5476,10 @@ async fn launch_prepared(
         }
         return Err("Java 进程未提供 PID".into());
     };
+    // Let the game take the foreground while the launcher is in front, and
+    // raise its first visible window once if it still opened behind.
+    crate::game_window::allow_game_foreground(pid);
+    crate::game_window::watch_game_window(pid);
     let previous_log = files.latest.clone();
     let (game, mut child) = crate::processes::record_game(
         Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,

@@ -3,6 +3,7 @@ import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/Button";
 import { StatusMark } from "../../components/ui/StatusMark";
+import { motionDuration } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { CompletionFlight } from "../../visual/lattice/CompletionFlight";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
@@ -25,7 +26,7 @@ export function QueueIndicator({
 }: {
   activeCount: number;
   attentionCount: number;
-  progress?: Pick<DownloadTask, "bytesCompleted" | "bytesTotal" | "completed" | "total" | "status"> & { id?: string };
+  progress?: Pick<DownloadTask, "bytesCompleted" | "bytesTotal" | "completed" | "total" | "status"> & { id?: string; stage?: string };
   recentlyCompleted: boolean;
   selected: boolean;
   onOpen: () => void;
@@ -64,8 +65,27 @@ export function QueueIndicator({
   const completed = (bytes ? progress?.bytesCompleted : progress?.completed) ?? 0;
   const total = (bytes ? progress?.bytesTotal : progress?.total) ?? 0;
   const status = attentionCount ? "attention" : activeCount ? "active" : recentlyCompleted ? "done" : "idle";
+  const liveTasks = tasks.filter(task => ["queued", "running", "paused"].includes(task.status));
+  const downloading = activeCount > 0 && (
+    liveTasks.length > 0
+      ? liveTasks.some(task => task.stage !== "complete")
+      : progress?.stage !== "complete"
+  );
   const [lastWork, setLastWork] = useState({ count: activeCount, progress });
-  if (activeCount > 0 && (lastWork.count !== activeCount || lastWork.progress !== progress)) setLastWork({ count: activeCount, progress });
+  if (downloading && (lastWork.count !== activeCount || lastWork.progress !== progress)) {
+    setLastWork({ count: activeCount, progress });
+  }
+  const clearMs = motionDuration(tier, "slow") * 1000;
+  useEffect(() => {
+    if (downloading) return;
+    if (lastWork.count === 0 && lastWork.progress === undefined) return;
+    if (clearMs <= 0) {
+      setLastWork({ count: 0, progress: undefined });
+      return;
+    }
+    const timer = setTimeout(() => setLastWork({ count: 0, progress: undefined }), clearMs);
+    return () => clearTimeout(timer);
+  }, [clearMs, downloading, lastWork.count, lastWork.progress]);
   // New keys make a live region speak again when the same task fails twice.
   const [announcements, setAnnouncements] = useState<readonly { key: number; text: string }[]>([]);
   const announced = useRef(0);
@@ -79,9 +99,11 @@ export function QueueIndicator({
       text: t("shell:queuePopover.taskStatus", { name: taskTitle(task, t), status: t(`downloads:status.${task.status}`) }),
     })));
   }, [t, tasks]);
-  const displayProgress = activeCount > 0 ? progress : lastWork.progress;
-  const displayBytes = activeCount > 0 ? bytes : Boolean(displayProgress && displayProgress.bytesTotal > 0);
-  const displayedCount = activeCount || lastWork.count;
+  const displayProgress = downloading ? progress : lastWork.progress;
+  const displayBytes = downloading ? bytes : Boolean(displayProgress && displayProgress.bytesTotal > 0);
+  const displayedCount = downloading ? activeCount : lastWork.count;
+  const showCount = status === "active" && downloading && displayedCount > 0;
+  const showProgress = downloading && displayedCount > 0;
   const label = status === "attention" ? t("shell:topbar.downloadsAttention", { count: attentionCount })
     : status === "active" ? t("shell:topbar.downloadsActive", { count: activeCount })
     : status === "done" ? t("shell:topbar.downloadsDone") : t("shell:topbar.downloadsIdle");
@@ -97,16 +119,16 @@ export function QueueIndicator({
       <span className="vx-topbar__marker vx-topbar__marker-motion" data-visible={status === "done"} aria-hidden="true">
         <StatusMark state="ok" size="sm" />
       </span>
-      <span className="vx-topbar__count vx-topbar__marker-motion" data-visible={status === "active"} aria-hidden="true">
-        <span key={displayedCount}>{displayedCount > 99 ? "99+" : displayedCount}</span>
+      <span className="vx-topbar__count vx-topbar__marker-motion" data-visible={showCount} aria-hidden="true">
+        {displayedCount > 0 ? <span key={displayedCount}>{displayedCount > 99 ? "99+" : displayedCount}</span> : null}
       </span>
-      <span className="vx-topbar__progress" data-visible={activeCount > 0} aria-hidden="true">
-        {lastWork.count > 0 || activeCount > 0 ? <LatticeProgress variant="compact"
+      <span className="vx-topbar__progress" data-visible={showProgress} aria-hidden="true">
+        {showProgress ? <LatticeProgress variant="compact"
           taskId={displayProgress?.id}
-          completed={activeCount > 0 ? completed : (displayBytes ? displayProgress?.bytesCompleted : displayProgress?.completed) ?? 0}
-          total={activeCount > 0 ? total : (displayBytes ? displayProgress?.bytesTotal : displayProgress?.total) ?? 0}
+          completed={downloading ? completed : (displayBytes ? displayProgress?.bytesCompleted : displayProgress?.completed) ?? 0}
+          total={downloading ? total : (displayBytes ? displayProgress?.bytesTotal : displayProgress?.total) ?? 0}
           unit={displayBytes ? "bytes" : "items"} label={label} status={displayProgress?.status === "paused" ? "paused" : "active"} /> : null}
-        </span>
+      </span>
     </Button>
     {/* Always mounted: a screen reader hears the end of a download on every page. */}
     <div className="sr-only" role="status">{announcements.map(({ key, text }) => <p key={key}>{text}</p>)}</div>

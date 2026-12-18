@@ -119,6 +119,49 @@ export function readProgressSnapshot(progress: Progress | null): ProgressSnapsho
   return { percent, knownTotal, useBytes, completed, total };
 }
 
+export interface StagePresentation {
+  phase: ConsolePhase;
+  stageKey: string;
+  progress: Progress | null;
+}
+
+/** The identity of a stage: its phase and, while preparing, its progress stage. */
+export function stageKeyFor(phase: ConsolePhase, progress: Progress | null): string {
+  return phase === "preparing" ? progress?.stage ?? "queued" : phase;
+}
+
+/** A finished stage's own final snapshot: every known count and byte total complete. */
+export function finalizeProgress(progress: Progress): Progress {
+  if (!readProgressSnapshot(progress).knownTotal) return progress;
+  return {
+    ...progress,
+    completed: progress.total,
+    bytesCompleted: progress.bytesTotal,
+  };
+}
+
+/**
+ * A preparing stage that showed a percentage keeps its 100% beat before the
+ * next stage replaces it. Cancelling to idle is not a completed stage.
+ */
+export function shouldHoldFinishedStage(
+  previous: StagePresentation,
+  next: StagePresentation,
+): boolean {
+  if (previous.phase !== "preparing" || !previous.progress) return false;
+  if (!readProgressSnapshot(previous.progress).knownTotal) return false;
+  if (next.phase === "idle") return false;
+  return previous.phase !== next.phase || previous.stageKey !== next.stageKey;
+}
+
+/** How long the finished 100% stage stays before the next label enters. */
+export function stageFinishHoldMs(tier: MotionTier): number {
+  if (tier === "none") return 0;
+  // The fill glides to 100% over --duration-slow; the hold adds one exit beat.
+  if (tier === "fade") return MOTION.duration.slow * 1000;
+  return (MOTION.duration.slow + MOTION.duration.exit) * 1000;
+}
+
 export function deriveConsolePhase({
   preparing,
   running,

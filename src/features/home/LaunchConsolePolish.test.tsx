@@ -316,6 +316,7 @@ describe("launch console progress figure", () => {
     const cancel = container.querySelector<HTMLButtonElement>('[data-launch-action="preparing"]')!;
     await act(async () => cancel.focus());
     await renderConsole("en-US", { preparing: true, progress: { ...progress(10, 10), stage: "complete" } });
+    await act(async () => vi.advanceTimersByTime(400));
     await act(async () => vi.advanceTimersByTime(300));
     expect(container.querySelector('[data-launch-action="preparing"]')).toBe(cancel);
     expect(document.activeElement).toBe(cancel);
@@ -323,7 +324,7 @@ describe("launch console progress figure", () => {
     expect(container.querySelector(".vx-launch-console__stage")?.textContent).toBe("Starting the game");
   });
 
-  it("never shows a zero file count, and keeps the last figure while the game starts", async () => {
+  it("never shows a zero file count, and lets the last figure leave once the game starts", async () => {
     expect(formatLaunchStatusMetric(null, "en-US", ((key: string) => key) as never)).toBe("");
     vi.useFakeTimers();
     const status = () => container.querySelector(".vx-launch-console__status-text")?.textContent ?? "";
@@ -333,8 +334,10 @@ describe("launch console progress figure", () => {
     const figure = status();
     expect(figure).toMatch(/10/);
     await renderConsole("en-US", { preparing: true, progress: { ...progress(0, 0), stage: "complete" } });
-    await act(async () => vi.advanceTimersByTime(300));
     expect(status()).toBe(figure);
+    await act(async () => vi.advanceTimersByTime(400));
+    await act(async () => vi.advanceTimersByTime(300));
+    expect(status()).toBe("");
   });
 
   it("moves the elapsed time into the running capsule and keeps it while leaving", async () => {
@@ -476,4 +479,3 @@ describe("instance summary", () => {
       .toEqual(["neoforge-21.1.77"]);
   });
 });
-

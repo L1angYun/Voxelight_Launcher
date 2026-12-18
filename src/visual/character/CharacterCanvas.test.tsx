@@ -630,6 +630,44 @@ describe("CharacterCanvas", () => {
     expect(scheduledFrames.size).toBe(0);
   });
 
+  it("eases into rest without a snap across a stalled frame and pauses only once settled", async () => {
+    await render({ skinUrl: "skin.png", animation: "walk", label: "Preview" });
+    const viewer = viewers[0];
+    const player = viewer.playerObject;
+    let walkingStep = 0;
+    for (let frame = 0; frame < 90; frame += 1) {
+      const before = player.skin.leftLeg.rotation.x;
+      viewer.animation!.update(player, 1 / 60);
+      if (frame >= 60) walkingStep = Math.max(walkingStep, Math.abs(player.skin.leftLeg.rotation.x - before));
+    }
+    const walkingPose = player.skin.leftLeg.rotation.x;
+    expect(Math.abs(walkingPose)).toBeGreaterThan(.05);
+
+    await render({ skinUrl: "skin.png", animation: "idle", paused: true, label: "Preview" });
+    expect(viewer.renderPaused).toBe(false);
+    let previous = player.skin.leftLeg.rotation.x;
+    expect(previous).toBeCloseTo(walkingPose, 6);
+    // A frame stall right as rest begins must not skip the checkpoints of the
+    // wind-down and land on the neutral idle pose in one frame.
+    await act(async () => {
+      viewer.animation!.update(player, 1);
+    });
+    expect(Math.abs(player.skin.leftLeg.rotation.x - previous)).toBeLessThanOrEqual(walkingStep * 1.02);
+    expect(viewer.renderPaused).toBe(false);
+    previous = player.skin.leftLeg.rotation.x;
+    for (let frame = 0; frame < 180 && !viewer.renderPaused; frame += 1) {
+      await act(async () => {
+        viewer.animation!.update(player, 1 / 60);
+      });
+      expect(Math.abs(player.skin.leftLeg.rotation.x - previous)).toBeLessThanOrEqual(walkingStep * 1.02);
+      previous = player.skin.leftLeg.rotation.x;
+    }
+    expect(viewer.renderPaused).toBe(true);
+    expect(player.skin.leftLeg.rotation.x).toBeCloseTo(0, 6);
+    expect(player.skin.rightLeg.rotation.x).toBeCloseTo(0, 6);
+    expect(scheduledFrames.size).toBe(0);
+  });
+
   it("keeps the same grounded pose across different frame partitions at equal elapsed time", async () => {
     const samples: { progress: number; leftLeg: number; rightLeg: number; leftArm: number; rightArm: number }[] = [];
     for (const intervals of [[150], [25, 25, 50, 50]]) {

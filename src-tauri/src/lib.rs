@@ -13,6 +13,7 @@ mod curseforge_key;
 mod download_io;
 mod downloads;
 mod errors;
+mod game_window;
 mod game_process;
 mod instance_icon;
 mod instances;

@@ -492,6 +492,7 @@ describe("HomePage stage", () => {
   });
 
   it("keeps one glass capsule surface across idle, preparing, starting and running", async () => {
+    vi.useFakeTimers();
     await render();
     const surface = container.querySelector<HTMLElement>(".vx-launch-console__launch")!;
     expect(surface).not.toBeNull();
@@ -513,6 +514,9 @@ describe("HomePage stage", () => {
     mockLauncher.progress = { ...mockLauncher.progress, completed: 10, total: 10 };
     await render();
     expect(surface.dataset.surfaceState).toBe("track");
+    expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("100%");
+    await act(async () => vi.advanceTimersByTime(400));
+    await act(async () => vi.advanceTimersByTime(300));
     expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("正在启动游戏");
 
     mockLauncher.preparing = false;

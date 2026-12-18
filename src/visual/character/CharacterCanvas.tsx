@@ -19,6 +19,11 @@ const STILL_CAPTURE_RETRIES = 3;
 // animation, which keeps playing underneath; leaving a walk or a sprint winds
 // it down and eases into idle over GAIT_STOP_MS, and only then may rendering pause.
 const POSE_BLEND_MS = 260;
+// A stalled frame must not fast-forward a pose blend or a rest wind-down to its
+// end in one step: each rendered frame advances the blend by at most one 60 Hz
+// frame, so the limbs always move by at most one stride step and rendering
+// pauses only after the wind-down has actually been drawn.
+const MAX_POSE_STEP_SECONDS = 1 / 60;
 // Idle lets the cape breathe, just visibly (radians either way).
 const IDLE_CAPE_BREATH = .02;
 // The resting three-quarter turn every view starts from and returns to.
@@ -997,6 +1002,7 @@ export function CharacterCanvas({
       // the first step comes at the gait's own pace; going to idle, the walk or
       // sprint being left keeps playing and winds down like a player stopping.
       const carry = next instanceof GaitAnimation;
+      const restWindDown = leavingGait && !carry;
       const source = fromPose && !carry ? previousAnimation : null;
       if (source instanceof GaitAnimation) {
         source.retarget(0);
@@ -1015,7 +1021,10 @@ export function CharacterCanvas({
       }
 
       animation.update = (player, deltaTime) => {
-        const delta = Number.isFinite(deltaTime) ? Math.max(0, deltaTime) : 0;
+        const rawDelta = Number.isFinite(deltaTime) ? Math.max(0, deltaTime) : 0;
+        const delta = restWindDown && fromPose && !blendDone
+          ? Math.min(rawDelta, MAX_POSE_STEP_SECONDS)
+          : rawDelta;
         frameDelta = delta;
         lastProgressStep.set(animation, delta * animation.speed);
         // The switch frame shows exactly what was on screen; later frames move
@@ -1030,7 +1039,7 @@ export function CharacterCanvas({
         // a neutral base keeps untouched joints (e.g. idle legs) out of the
         // target pose instead of letting the previous blend leak in.
         resetPose(player);
-        baseUpdate(player, deltaTime);
+        baseUpdate(player, delta);
         // Once the cross-fade lands, the target pose is already the output;
         // only keep sampling while the blend is still moving.
         if (!fromPose || blendDone) return;
