@@ -275,6 +275,23 @@ describe("SizeGlide", () => {
     expect(box().hasAttribute("data-glide-clip")).toBe(false);
   });
 
+  it("starts a new glide after a width change asked to let go, instead of dropping it next frame", async () => {
+    await render("Content", { width: 300, height: 40 });
+    await frame();
+    await render("Content and more", { width: 300, height: 140 });
+    await frame();
+    expect(box().style.height).not.toBe("");
+    // The window narrows: the observer asks the box to let go on the next frame.
+    await resize({ width: 220, height: 180 });
+    // New content lands before that frame; the box must glide from where it is.
+    await render("Changed again", { width: 220, height: 80 });
+    await frame();
+    expect(box().style.height).not.toBe("");
+    expect(box().hasAttribute("data-glide-clip")).toBe(true);
+    for (let index = 0; index < 30; index++) await frame();
+    expect(box().style.height).toBe("");
+  });
+
   it("follows what no content change brought, such as a part inside that glides on its own", async () => {
     await render("Content", { width: 300, height: 40 });
     await frame();

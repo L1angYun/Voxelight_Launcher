@@ -113,8 +113,16 @@ export class Glide {
   /** The length on screen while held. */
   get length(): number | null { return this.shown; }
 
+  /** Cancels a release a resize observer asked for that a new change has overtaken. */
+  private cancelReleaseSoon(): void {
+    if (this.releasing === null) return;
+    this.clock.cancel(this.releasing);
+    this.releasing = null;
+  }
+
   /** Stops a held length where it is on screen and keeps it there until `to` or `release`. */
   hold(): void {
+    this.cancelReleaseSoon();
     if (this.shown === null) return;
     if (this.handle !== null) this.clock.cancel(this.handle);
     this.handle = null;
@@ -133,6 +141,7 @@ export class Glide {
   to(target: number): void {
     const from = this.shown;
     if (from === null) return;
+    this.cancelReleaseSoon();
     let speed = 0, start = this.shownAt;
     if (this.run) {
       const run = this.run;
@@ -160,7 +169,7 @@ export class Glide {
     this.write(null);
   }
 
-  /** Hands the length back next frame, for a caller that must not resize anything now. */
+  /** Hands the length back next frame, for a caller that must not resize anything now; a later hold or to cancels it. */
   releaseSoon(): void {
     if (this.releasing !== null || this.shown === null) return;
     this.releasing = this.clock.frame(() => {
