@@ -33,14 +33,14 @@ test(`the palette list never grows a sideways scroll bar under the selected row 
   expect(rows).toBeGreaterThan(6);
   // The list scrolls up and down, so a vertical bar is expected; this proves
   // bars are drawn at all in this browser.
-  expect(await list.evaluate((element) => element.offsetWidth - element.clientWidth)).toBeGreaterThan(0);
+  expect(await list.evaluate((element: HTMLElement) => element.offsetWidth - element.clientWidth)).toBeGreaterThan(0);
 
   // The highlight glides from row to row. At 150% the row's 1px border snaps
   // to a fraction and the highlight's -1px inset sticks out by a third of a
   // pixel; Chromium then draws a horizontal bar under the list, though
   // scrollWidth rounds the sliver away. No row may bring that bar.
   for (let step = 0; step < rows; step += 1) {
-    const sideways = await list.evaluate((element) => element.offsetHeight - element.clientHeight);
+    const sideways = await list.evaluate((element: HTMLElement) => element.offsetHeight - element.clientHeight);
     expect(sideways, `row ${step}`).toBe(0);
     await input.press("ArrowDown");
   }
