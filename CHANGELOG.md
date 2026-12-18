@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- **Vite 8.3.8.** Vite, which only builds the launcher and serves it while it is being developed, is updated from 8.3.5 for GHSA-p4f5-76q4-ffq7: a development server opened to the network could run code sent to it. The launcher you install does not contain Vite, and its own development server listens only on this PC.
+
 ### Fixed
 - **Lumen's answers show their formatting.** Bold text, tables, numbered lists, code blocks and dividers in an answer showed their Markdown marks, such as `**` and rows of `|`. They are now laid out as text, a table and a list, a wide table scrolls inside its own frame, and a line break in an answer stays a line break. What you type is shown exactly as written.
 - **The update window shows the release notes on every route.** When GitHub's hourly limit or Gitee's refusal sent the update check to a release's `update.json`, the window offered the update without notes, because that file had none. From this release on, `update.json` carries the notes. When both sources answer with the same version, the notes come from whichever has them, and notes longer than the window takes end at a whole line instead of in the middle of a sentence, with room for 48,000 characters instead of 12,000.

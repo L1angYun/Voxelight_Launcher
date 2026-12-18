@@ -133,6 +133,16 @@
       ]
     },
     {
+      "name": "@emnapi/core",
+      "version": "2.0.0-beta.2",
+      "license": "MIT",
+      "source": "https://github.com/toyobayashi/emnapi/tree/5afb65887f6463bbef7a13607bf86406c33218e5 (registry gitHead)",
+      "noticeType": "pinned-upstream-notice",
+      "notices": [
+        "licenses/npm/emnapi--core@2.0.0-beta.2/LICENSE"
+      ]
+    },
+    {
       "name": "@emnapi/runtime",
       "version": "1.11.1",
       "license": "MIT",
@@ -143,6 +153,16 @@
       ]
     },
     {
+      "name": "@emnapi/runtime",
+      "version": "2.0.0-beta.2",
+      "license": "MIT",
+      "source": "https://github.com/toyobayashi/emnapi/tree/5afb65887f6463bbef7a13607bf86406c33218e5 (registry gitHead)",
+      "noticeType": "pinned-upstream-notice",
+      "notices": [
+        "licenses/npm/emnapi--runtime@2.0.0-beta.2/LICENSE"
+      ]
+    },
+    {
       "name": "@emnapi/wasi-threads",
       "version": "1.2.2",
       "license": "MIT",
@@ -150,6 +170,16 @@
       "noticeType": "pinned-upstream-notice",
       "notices": [
         "licenses/npm/emnapi--wasi-threads@1.2.2/LICENSE"
+      ]
+    },
+    {
+      "name": "@emnapi/wasi-threads",
+      "version": "2.2.0",
+      "license": "MIT",
+      "source": "https://github.com/toyobayashi/emnapi/tree/64c78aee566f3a40abbd8e490f2d63609a067d3e (registry gitHead)",
+      "noticeType": "pinned-upstream-notice",
+      "notices": [
+        "licenses/npm/emnapi--wasi-threads@2.2.0/LICENSE"
       ]
     },
     {
@@ -223,13 +253,23 @@
       ]
     },
     {
-      "name": "@oxc-project/types",
-      "version": "0.155.0",
+      "name": "@napi-rs/wasm-runtime",
+      "version": "1.2.6",
       "license": "MIT",
-      "source": "npm:@oxc-project/types@0.155.0",
+      "source": "https://github.com/napi-rs/napi-rs/tree/4fff029f67693d08be0ff16818eb9ead2637a99e (registry gitHead)",
+      "noticeType": "pinned-upstream-notice",
+      "notices": [
+        "licenses/npm/napi-rs--wasm-runtime@1.2.6/LICENSE"
+      ]
+    },
+    {
+      "name": "@oxc-project/types",
+      "version": "0.156.0",
+      "license": "MIT",
+      "source": "npm:@oxc-project/types@0.156.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/oxc-project--types@0.155.0/LICENSE"
+        "licenses/npm/oxc-project--types@0.156.0/LICENSE"
       ]
     },
     {
@@ -245,152 +285,162 @@
     },
     {
       "name": "@rolldown/binding-android-arm-eabi",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-android-arm-eabi]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-android-arm-eabi]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-android-arm-eabi@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-android-arm-eabi@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-android-arm64",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-android-arm64]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-android-arm64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-android-arm64@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-android-arm64@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-darwin-arm64",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-darwin-arm64]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-darwin-arm64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-darwin-arm64@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-darwin-arm64@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-darwin-x64",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-darwin-x64]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-darwin-x64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-darwin-x64@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-darwin-x64@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-freebsd-x64",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-freebsd-x64]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-freebsd-x64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-freebsd-x64@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-freebsd-x64@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-arm-gnueabihf",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm-gnueabihf]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm-gnueabihf]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-arm-gnueabihf@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-linux-arm-gnueabihf@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-arm64-gnu",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm64-gnu]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm64-gnu]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-arm64-gnu@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-linux-arm64-gnu@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-arm64-musl",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm64-musl]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm64-musl]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-arm64-musl@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-linux-arm64-musl@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-ppc64-gnu",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-ppc64-gnu]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-ppc64-gnu]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-ppc64-gnu@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-linux-ppc64-gnu@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-s390x-gnu",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-s390x-gnu]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-s390x-gnu]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-s390x-gnu@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-linux-s390x-gnu@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-x64-gnu",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-x64-gnu]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-x64-gnu]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-x64-gnu@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-linux-x64-gnu@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-x64-musl",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-x64-musl]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-x64-musl]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-x64-musl@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-linux-x64-musl@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-openharmony-arm64",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-openharmony-arm64]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-openharmony-arm64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-openharmony-arm64@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-openharmony-arm64@1.2.19/LICENSE"
+      ]
+    },
+    {
+      "name": "@rolldown/binding-wasm32-wasi",
+      "version": "1.2.19",
+      "license": "MIT",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-wasm32-wasi]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "noticeType": "optional-parent-notice",
+      "notices": [
+        "licenses/npm/rolldown--binding-wasm32-wasi@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-win32-arm64-msvc",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-win32-arm64-msvc]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-win32-arm64-msvc]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-win32-arm64-msvc@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-win32-arm64-msvc@1.2.19/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-win32-x64-msvc",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-win32-x64-msvc]=1.2.15; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-win32-x64-msvc]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-win32-x64-msvc@1.2.15/LICENSE"
+        "licenses/npm/rolldown--binding-win32-x64-msvc@1.2.19/LICENSE"
       ]
     },
     {
@@ -736,6 +786,16 @@
       "notices": [
         "licenses/npm/tybys--wasm-util@0.10.2/SPDX-MIT.txt",
         "licenses/npm/tybys--wasm-util@0.10.2/package.json"
+      ]
+    },
+    {
+      "name": "@tybys/wasm-util",
+      "version": "0.10.5",
+      "license": "MIT",
+      "source": "https://github.com/toyobayashi/wasm-util/tree/01b49676e5f3827ea9334e58d73227c60430469e (registry gitHead)",
+      "noticeType": "pinned-upstream-notice",
+      "notices": [
+        "licenses/npm/tybys--wasm-util@0.10.5/LICENSE"
       ]
     },
     {
@@ -4402,12 +4462,12 @@
     },
     {
       "name": "postcss",
-      "version": "8.5.31",
+      "version": "8.5.35",
       "license": "MIT",
-      "source": "npm:postcss@8.5.31",
+      "source": "npm:postcss@8.5.35",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/postcss@8.5.31/LICENSE"
+        "licenses/npm/postcss@8.5.35/LICENSE"
       ]
     },
     {
@@ -4816,12 +4876,12 @@
     },
     {
       "name": "rolldown",
-      "version": "1.2.15",
+      "version": "1.2.19",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.15",
+      "source": "npm:rolldown@1.2.19",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/rolldown@1.2.15/LICENSE"
+        "licenses/npm/rolldown@1.2.19/LICENSE"
       ]
     },
     {
@@ -5366,12 +5426,12 @@
     },
     {
       "name": "source-map-js",
-      "version": "1.2.2",
+      "version": "1.3.0",
       "license": "BSD-3-Clause",
-      "source": "npm:source-map-js@1.2.2",
+      "source": "npm:source-map-js@1.3.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/source-map-js@1.2.2/LICENSE"
+        "licenses/npm/source-map-js@1.3.0/LICENSE"
       ]
     },
     {
@@ -6404,12 +6464,12 @@
     },
     {
       "name": "vite",
-      "version": "8.3.5",
+      "version": "8.3.8",
       "license": "MIT",
-      "source": "npm:vite@8.3.5",
+      "source": "npm:vite@8.3.8",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/vite@8.3.5/LICENSE.md"
+        "licenses/npm/vite@8.3.8/LICENSE.md"
       ]
     },
     {
