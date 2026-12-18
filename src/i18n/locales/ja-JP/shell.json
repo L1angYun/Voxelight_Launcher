@@ -291,6 +291,7 @@
     "loader.optifineInvalid": "選択したファイルは有効な OptiFine インストーラー JAR ではありません。",
     "loader.optifineVersionMismatch": "選択した OptiFine インストーラーは Minecraft {{installer}} 用ですが、対象バージョンは {{expected}} です。",
     "loader.buildUnsupported": "この Forge バージョンは Voxelight ではインストールできません。別のバージョンを選択してください。",
+    "loader.versionUnavailable": "Minecraft {{game}} 用の {{loader}} {{version}} は公式の配布元にありません。バージョン一覧を読み込んだ後に取り下げられた可能性があります。別の {{loader}} バージョンを選択してください。",
     "loader.optifineOnlineUnavailable": "OptiFine はオンラインでインストールできません。ダウンロードに Voxelight が検証できるチェックサムがないためです。optifine.net からインストーラーをダウンロードし、JAR をインポートしてください。",
     "loader.switchBackupFailed": "インスタンスをバックアップできなかったため、ローダーは変更していません。インスタンスは変更されていません。",
     "loader.switchBackupLinks": "インスタンスをバックアップできませんでした。シンボリックリンク、ディレクトリジャンクション、その他の特殊なファイル（リンクされた saves や mods フォルダーなど）が含まれています。ローダーは変更されていません。",

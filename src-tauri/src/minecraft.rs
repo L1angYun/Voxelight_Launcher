@@ -495,6 +495,9 @@ async fn fetch_bytes_once(
     fetch_bytes_once_with_origin(client, url, limit, resolver, false).await
 }
 
+/// Before the error of a metadata request the service answered with an error status.
+const SERVICE_REFUSED: &str = "下载服务返回错误：";
+
 async fn fetch_bytes_once_with_origin(
     client: &reqwest::Client,
     url: &str,
@@ -519,11 +522,22 @@ async fn fetch_bytes_once_with_origin(
             .record(&crate::parts::origin(response.url()), Duration::from_millis(500));
     }
     let response = response.error_for_status()
-        .map_err(|e| format!("下载服务返回错误：{e}"))?;
+        .map_err(|e| format!("{SERVICE_REFUSED}{e}"))?;
     if same_origin && (!response.status().is_success() || response.url().origin() != request_url.origin()) {
         return Err("官方安装器校验请求离开发布方源站".into());
     }
     read_metadata_bytes(response, limit).await
+}
+
+/// Whether a metadata request failed because the service has no such file. A
+/// version that was withdrawn, or never existed, is answered with 404 or 410,
+/// and Fabric's metadata answers 400 for a loader or game version it does not
+/// know. The status is read from the error the request returned.
+pub(crate) fn missing_on_service(error: &str) -> bool {
+    error.strip_prefix(SERVICE_REFUSED).is_some_and(|reason| {
+        reason.starts_with("HTTP status client error (")
+            && ["(400 ", "(404 ", "(410 "].iter().any(|status| reason.contains(status))
+    })
 }
 
 async fn read_metadata_bytes(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
@@ -579,7 +593,11 @@ async fn fetch_official_installer_sha1_resolved(
     // A successful redirect is allowed only if the final origin is the publisher.
     let bytes = fetch_bytes_once_with_origin(client, &format!("{installer}.sha1"), 1024, resolver, true)
         .await
-        .map_err(|_| "无法获取官方安装器 SHA-1；请切换到官方源并重试")?;
+        .map_err(|error| if missing_on_service(&error) {
+            error
+        } else {
+            "无法获取官方安装器 SHA-1；请切换到官方源并重试".to_string()
+        })?;
     let digest = std::str::from_utf8(&bytes).ok().and_then(|value| value.split_whitespace().next());
     digest.filter(|value| valid_sha1(value))
         .map(str::to_ascii_lowercase)
@@ -9706,7 +9724,7 @@ mod tests {
             }
             assert!(mapped_bmclapi_url(&sidecar).is_err());
             let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
-            for (status, body, expected) in [(404, b"not available".as_slice(), false), (200, b"invalid digest", false), (200, valid.as_bytes(), true)] {
+            for (status, body, expected) in [(500, b"not available".as_slice(), false), (200, b"invalid digest", false), (200, valid.as_bytes(), true)] {
                 let server = TestServer::new(&[(official_sha, status, body), (mirror_sha, 200, valid.as_bytes())]);
                 let actual = fetch_official_installer_sha1_resolved(&client, official, &server.resolver()).await;
                 if expected {
@@ -9716,6 +9734,11 @@ mod tests {
                 }
                 assert_eq!(server.requests(), vec![official_sha]);
             }
+            // The publisher has no installer of that version: that is said as it is, not as a mirror problem.
+            let server = TestServer::new(&[(official_sha, 404, b"not found".as_slice()), (mirror_sha, 200, valid.as_bytes())]);
+            let missing = fetch_official_installer_sha1_resolved(&client, official, &server.resolver()).await.unwrap_err();
+            assert!(missing_on_service(&missing), "{missing}");
+            assert_eq!(server.requests(), vec![official_sha]);
         });
     }
 
@@ -9743,6 +9766,24 @@ mod tests {
             assert_eq!(fs::read(&file.path).unwrap(), valid);
             assert_eq!(server.requests(), vec![sha_route, mirror_route, official_route]);
         });
+    }
+
+    #[test]
+    fn a_file_the_service_does_not_have_is_told_apart_from_other_failures() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let route = "/meta.fabricmc.net/v2/versions/loader/1.21.1/0.0.1/profile/json";
+            let url = "https://meta.fabricmc.net/v2/versions/loader/1.21.1/0.0.1/profile/json";
+            let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
+            // Fabric answers 400 for a loader version it does not know; Quilt and the Maven servers 404.
+            for (status, missing) in [(400, true), (404, true), (410, true), (403, false), (500, false), (502, false)] {
+                let server = TestServer::new(&[(route, status, b"no loader version found for 0.0.1".as_slice())]);
+                let error = fetch_bytes_once(&client, url, 1024, &server.resolver()).await.unwrap_err();
+                assert_eq!(missing_on_service(&error), missing, "{status}: {error}");
+            }
+        });
+        for other in ["元数据请求失败：error sending request", "下载失败（HTTP 404）", METADATA_TOO_LARGE, ""] {
+            assert!(!missing_on_service(other), "{other}");
+        }
     }
 
     #[test]

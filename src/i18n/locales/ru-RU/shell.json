@@ -303,6 +303,7 @@
     "loader.optifineInvalid": "Выбранный файл не является допустимым JAR-установщиком OptiFine.",
     "loader.optifineVersionMismatch": "Выбранный установщик OptiFine предназначен для Minecraft {{installer}}, а целевая версия — {{expected}}.",
     "loader.buildUnsupported": "Voxelight не может установить эту версию Forge. Выберите другую.",
+    "loader.versionUnavailable": "{{loader}} {{version}} для Minecraft {{game}} нет в официальном источнике. Возможно, эту версию отозвали после загрузки списка версий. Выберите другую версию {{loader}}.",
     "loader.optifineOnlineUnavailable": "OptiFine нельзя установить онлайн: у его загрузок нет контрольной суммы, которую Voxelight мог бы проверить. Скачайте установщик с optifine.net и импортируйте JAR.",
     "loader.switchBackupFailed": "Не удалось создать резервную копию экземпляра, поэтому загрузчик не изменён. Экземпляр не был изменён.",
     "loader.switchBackupLinks": "Не удалось создать резервную копию экземпляра: в нём есть символическая ссылка, соединение каталогов или другой особый файл (например, подключённая папка saves или mods). Загрузчик не изменён.",

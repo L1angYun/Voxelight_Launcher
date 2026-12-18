@@ -291,6 +291,7 @@
     "loader.optifineInvalid": "所选文件不是有效的 OptiFine 安装器 JAR。",
     "loader.optifineVersionMismatch": "所选 OptiFine 安装器适用于 Minecraft {{installer}}，与目标版本 {{expected}} 不匹配。",
     "loader.buildUnsupported": "Voxelight 无法安装此 Forge 版本，请选择其他版本。",
+    "loader.versionUnavailable": "官方源没有适用于 Minecraft {{game}} 的 {{loader}} {{version}}，它可能在版本列表载入后被撤下了。请选择其他 {{loader}} 版本。",
     "loader.optifineOnlineUnavailable": "无法在线安装 OptiFine，因为下载页面没有提供可供 Voxelight 核对的校验值。请从 optifine.net 下载安装器，再导入 JAR。",
     "loader.switchBackupFailed": "无法备份此实例，因此未更换加载器，实例未作修改。",
     "loader.switchBackupLinks": "无法备份此实例：其中包含符号链接、目录联接或其他特殊文件（例如链接过来的存档或模组文件夹）。加载器未更换。",

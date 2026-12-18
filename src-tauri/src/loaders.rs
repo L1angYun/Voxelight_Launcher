@@ -854,7 +854,9 @@ async fn lightweight_loader(
         "https://meta.quiltmc.org/v3"
     };
     let url = format!("{base}/versions/loader/{game_version}/{version}/profile/json");
-    let bytes = controlled_loader_fetch(&state.control, minecraft::fetch_bytes(state.client()?, &url, 8 * 1024 * 1024)).await?;
+    let bytes = controlled_loader_fetch(&state.control, minecraft::fetch_bytes(state.client()?, &url, 8 * 1024 * 1024))
+        .await
+        .map_err(|error| unavailable_version(loader, game_version, version, error))?;
     let mut profile = minecraft::parse_json(&bytes)?;
     validate_profile(&profile, game_version)?;
     let class = profile["mainClass"].as_str().unwrap_or_default();
@@ -935,7 +937,9 @@ async fn installer_jar(
     };
     let file = format!("{name}-{coordinate}-installer.jar");
     let url = format!("{base}/{coordinate}/{file}");
-    let checksum = controlled_loader_fetch(&state.control, minecraft::fetch_official_installer_sha1(state.client()?, &url)).await?;
+    let checksum = controlled_loader_fetch(&state.control, minecraft::fetch_official_installer_sha1(state.client()?, &url))
+        .await
+        .map_err(|error| unavailable_version(loader, game_version, version, error))?;
     let source = crate::source_select::effective_download_source(state, &state.snapshot()?.config.download_source).await?;
     let download = Download {
         path: installer_cache_path(&state.data_dir, &file, &checksum, &source)?,
@@ -1015,6 +1019,20 @@ fn installer_command(java: &Path, jar: &Path, stage: &Path, temp: &Path, proxy: 
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     Ok(command)
+}
+
+/// A loader version its publisher does not have for this game version, said as
+/// such: it was withdrawn after the list was read, or a modpack asks for one
+/// that never existed. Any other failure stays as it was.
+fn unavailable_version(loader: &str, game_version: &str, version: &str, error: String) -> String {
+    if !minecraft::missing_on_service(&error) {
+        return error;
+    }
+    format!(
+        "{}{}\t{version}\t{game_version}\t{error}",
+        crate::errors::LOADER_VERSION_UNAVAILABLE_PREFIX,
+        loader_display_name(loader),
+    )
 }
 
 fn loader_display_name(loader: &str) -> &str {
@@ -2453,6 +2471,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_a_file_the_publisher_does_not_have_reads_as_a_missing_version() {
+        let missing = "下载服务返回错误：HTTP status client error (400 Bad Request) for url (https://meta.fabricmc.net/v2/versions/loader/1.21.1/0.0.1/profile/json)".to_string();
+        assert_eq!(
+            unavailable_version("fabric", "1.21.1", "0.0.1", missing.clone()),
+            format!("{}Fabric\t0.0.1\t1.21.1\t{missing}", crate::errors::LOADER_VERSION_UNAVAILABLE_PREFIX),
+        );
+        for other in ["元数据请求失败：error sending request", "无法获取官方安装器 SHA-1；请切换到官方源并重试", "下载已取消"] {
+            assert_eq!(unavailable_version("neoforge", "1.21.1", "21.1.9", other.to_string()), other);
+        }
+    }
 
     fn optifine_installer_bytes() -> Vec<u8> {
         use std::io::Write;

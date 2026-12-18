@@ -85,6 +85,8 @@ pub(crate) const LOADER_INSTALLER_FAILED_PREFIX: &str = "loader.installerFailed:
 pub(crate) const LOADER_INSTALLER_FAILED_NO_CODE: &str = "loader.installerFailedNoCode";
 /// Followed by `<loader>\t<minutes>\t<technical text>`.
 pub(crate) const LOADER_INSTALLER_TIMEOUT_PREFIX: &str = "loader.installerTimeout:";
+/// Followed by `<loader>\t<loader version>\t<game version>\t<technical text>`.
+pub(crate) const LOADER_VERSION_UNAVAILABLE_PREFIX: &str = "loader.versionUnavailable:";
 /// `<prefix><reason>（<cause>）`, then the kept backup's path after the separator if there is one.
 pub(crate) const LOADER_ROLLBACK_FAILED_PREFIX: &str = "加载器更换失败，无法还原原版本配置：";
 pub(crate) const LOADER_ROLLBACK_BACKUP_SEPARATOR: &str = "；已保留更换前备份：";
@@ -436,6 +438,18 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             AppError::new(LOADER_INSTALLER_FAILED_NO_CODE).with_param("loader", loader)
         };
         return error.with_detail(technical);
+    }
+    if let Some(rest) = detail.strip_prefix(LOADER_VERSION_UNAVAILABLE_PREFIX) {
+        let mut fields = rest.splitn(4, '\t');
+        let loader = fields.next().unwrap_or_default();
+        let version = fields.next().unwrap_or_default();
+        let game = fields.next().unwrap_or_default();
+        let technical = fields.next().unwrap_or(rest);
+        return AppError::new("loader.versionUnavailable")
+            .with_param("loader", loader)
+            .with_param("version", version)
+            .with_param("game", game)
+            .with_detail(technical);
     }
     if let Some(rest) = detail.strip_prefix(LOADER_INSTALLER_TIMEOUT_PREFIX) {
         let mut fields = rest.splitn(3, '\t');
@@ -913,6 +927,17 @@ fn java_mismatch(detail: &str) -> Option<AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loader_version_the_publisher_no_longer_has_says_so() {
+        let detail = format!("{LOADER_VERSION_UNAVAILABLE_PREFIX}NeoForge\t21.1.9\t1.21.1\t下载服务返回错误：HTTP status client error (404 Not Found)");
+        let error = expected(detail);
+        assert_eq!(error.code, "loader.versionUnavailable");
+        assert_eq!(error.params["loader"], "NeoForge");
+        assert_eq!(error.params["version"], "21.1.9");
+        assert_eq!(error.params["game"], "1.21.1");
+        assert_eq!(error.detail.as_deref(), Some("下载服务返回错误：HTTP status client error (404 Not Found)"));
+    }
 
     #[test]
     fn a_backup_of_changing_files_says_so_instead_of_an_unexpected_error() {
