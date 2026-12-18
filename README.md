@@ -229,7 +229,7 @@ npm run desktop:dev      # run in development
 npm run desktop:build    # build the installer
 ```
 
-Versioning, testing, source packages and release steps: [docs/development.md](docs/development.md) and [CHANGELOG.md](CHANGELOG.md).
+Versioning, testing, source packages and release steps: [docs/development.md](docs/development.md) and [CHANGELOG.md](CHANGELOG.md). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

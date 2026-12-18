@@ -229,7 +229,7 @@ npm run desktop:dev      # 开发运行
 npm run desktop:build    # 构建安装包
 ```
 
-版本号规范、测试方法、源码包与发布流程详见 [docs/development.zh-CN.md](docs/development.zh-CN.md) 与 [CHANGELOG.md](CHANGELOG.md)（英文）。
+版本号规范、测试方法、源码包与发布流程详见 [docs/development.zh-CN.md](docs/development.zh-CN.md) 与 [CHANGELOG.md](CHANGELOG.md)（英文）。想参与开发？请看 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。
 
 ## 许可
 
