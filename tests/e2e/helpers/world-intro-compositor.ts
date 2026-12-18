@@ -22,6 +22,14 @@ interface ScreencastFrame {
     offsetTop: number; scrollOffsetX: number; scrollOffsetY: number };
   sessionId: number;
 }
+/**
+ * The entrance shows its console stage for a fixed time and the text reveal
+ * has to finish inside it. On a loaded machine the reveal can end one frame
+ * before the entrance does, leaving a single fully painted sample, and no
+ * compositor frame can be bracketed by two. That says nothing about contrast,
+ * so it gets its own error and one more cold load (see captureIntroOnLoad).
+ */
+export class IntroWindowMissed extends Error {}
 export interface IntroContrastCapture {
   capture(path: string): Promise<WorldContrastReport>;
   dispose(): Promise<void>;
@@ -158,7 +166,8 @@ export async function prepareIntroContrast(page: Page, targets: ContrastTarget[]
         const timedFrames = frames.filter(frame => Number.isFinite(frame.metadata.timestamp))
           .map(frame => ({ frame, timestampEpochMs: frame.metadata.timestamp! * 1000 }));
         const candidates = bracketIntroFrames(timedFrames, observed.observations, observed.final, observed.offAt!);
-        if (!candidates.length) throw new Error(`No real compositor frame is bracketed by a fully painted console-stage observation: ${JSON.stringify({
+        const Failure = observed.observations.length < 2 ? IntroWindowMissed : Error;
+        if (!candidates.length) throw new Failure(`No real compositor frame is bracketed by a fully painted console-stage observation: ${JSON.stringify({
           frames: frames.length, introObservations: observed.observations.length, offAt: observed.offAt,
           finalAt: observed.final?.epochMs, lastState: observed.lastState, metadataErrors: observed.metadataErrors })}`);
         const analyzed = candidates.map(candidate => {
@@ -185,4 +194,21 @@ export async function prepareIntroContrast(page: Page, targets: ContrastTarget[]
       } finally { await dispose(); }
     },
   };
+}
+
+/**
+ * Load the app cold and measure its entrance. Only a missed sampling window
+ * (IntroWindowMissed) is measured again, on one more cold load: any other
+ * failure, a contrast below the floor included, fails at once.
+ */
+export async function captureIntroOnLoad(page: Page, targets: ContrastTarget[], path: string, attempts = 2): Promise<WorldContrastReport> {
+  for (let attempt = 1; ; attempt += 1) {
+    const recorder = await prepareIntroContrast(page, targets);
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      return await recorder.capture(path);
+    } catch (error) {
+      if (!(error instanceof IntroWindowMissed) || attempt >= attempts) throw error;
+    } finally { await recorder.dispose(); }
+  }
 }

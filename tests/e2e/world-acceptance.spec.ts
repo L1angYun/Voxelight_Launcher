@@ -6,7 +6,7 @@ import { openLayerPage } from "./helpers/navigation";
 import { installLauncherFixture } from "./fixtures";
 import { selectValue } from "./select-helpers";
 import { captureTextContrast, type ContrastTarget, type WorldContrastReport } from "./helpers/world-contrast-probe";
-import { prepareIntroContrast } from "./helpers/world-intro-compositor";
+import { captureIntroOnLoad } from "./helpers/world-intro-compositor";
 import { expectAnimationSelectorShown } from "./helpers/home-selector";
 import { installWorldResourceProbe, snapshotWorldResources, type WorldResourceSnapshot } from "./helpers/world-resource-probe";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
@@ -513,12 +513,8 @@ appearanceTest.describe("review E1 mandatory preview source", () => {
       await installLauncherFixture(page, { noAccount: true, theme, effects: "full", worldScene: "horizon", worldMaterial: "lattice" });
       // The default character has no visible caption, only the panel's name.
       const noAccountTargets = [...targets];
-      const recorder = await prepareIntroContrast(page, noAccountTargets);
-      let intro: WorldContrastReport;
-      try {
-        await page.goto("/", { waitUntil: "commit" });
-        intro = await captureState(page, directory, "intro", await recorder.capture(resolve(directory, "intro-under-text.png")), noAccountTargets);
-      } finally { await recorder.dispose(); }
+      const intro = await captureState(page, directory, "intro",
+        await captureIntroOnLoad(page, noAccountTargets, resolve(directory, "intro-under-text.png")), noAccountTargets);
       expectIntroFrame(intro, theme);
       await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
       expect(intro.after.intro).toBe("off");
@@ -554,12 +550,8 @@ for (const theme of ["dark", "light"] as const) for (const [width, height] of [[
     await page.emulateMedia({ reducedMotion: "no-preference", contrast: "no-preference" });
     await installLauncherFixture(page, { theme, effects: "full", worldScene: "horizon", worldMaterial: "lattice", manualLaunchCompletion: true });
     await installControlledLaunch(page);
-    const recorder = await prepareIntroContrast(page, targets);
-    let intro: WorldContrastReport;
-    try {
-      await page.goto("/", { waitUntil: "commit" });
-      intro = await captureState(page, directory, "intro", await recorder.capture(resolve(directory, "intro-under-text.png")));
-    } finally { await recorder.dispose(); }
+    const intro = await captureState(page, directory, "intro",
+      await captureIntroOnLoad(page, targets, resolve(directory, "intro-under-text.png")));
     expectIntroFrame(intro, theme);
     await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 3500 });
     await expect(page.locator(".vx-home__identity")).toHaveCSS("opacity", "1");
