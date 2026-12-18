@@ -459,7 +459,7 @@ async fn check_launcher_update_inner(state: &LauncherState, service: &UpdateServ
     finish_check(state, service, run, &transport, chrono::Utc::now()).await.map_err(check_error)
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StagedView {
     version: String,
@@ -552,19 +552,25 @@ pub(crate) async fn download_launcher_update(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<LauncherState>>,
     service: tauri::State<'_, Arc<UpdateService>>,
+    request_id: Option<String>,
 ) -> AppResult<StagedView> {
-    use tauri::Emitter;
-    let transport = HttpTransport::new(&state).map_err(download_error)?;
-    let root = download::updates_root().map_err(download_error)?;
-    let last = std::sync::atomic::AtomicU64::new(u64::MAX);
-    let progress = |downloaded: u64, total: u64| {
-        // At most one event per percent.
-        let percent = downloaded.saturating_mul(100) / total.max(1);
-        if last.swap(percent, std::sync::atomic::Ordering::Relaxed) != percent {
-            let _ = app.emit("launcher://update-progress", ProgressEvent { downloaded, total });
-        }
-    };
-    download_with(&state, &service, &transport, &root, &progress).await.map_err(download_error)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            use tauri::Emitter;
+            let transport = HttpTransport::new(&state).map_err(download_error)?;
+            let root = download::updates_root().map_err(download_error)?;
+            let last = std::sync::atomic::AtomicU64::new(u64::MAX);
+            let progress = |downloaded: u64, total: u64| {
+                // At most one event per percent.
+                let percent = downloaded.saturating_mul(100) / total.max(1);
+                if last.swap(percent, std::sync::atomic::Ordering::Relaxed) != percent {
+                    let _ = app.emit("launcher://update-progress", ProgressEvent { downloaded, total });
+                }
+            };
+            download_with(&state, &service, &transport, &root, &progress).await.map_err(download_error)
+        })
+        .await
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -792,33 +798,39 @@ pub(crate) async fn install_launcher_update_and_exit(
     servers: tauri::State<'_, Arc<crate::server_manager::ServerRegistry>>,
     error_text: String,
     logs_text: String,
+    request_id: Option<String>,
 ) -> AppResult<()> {
-    use crate::errors::AppError;
-    let bounded = |text: String| -> AppResult<String> {
-        (!text.trim().is_empty() && text.chars().count() <= 4096)
-            .then_some(text)
-            .ok_or_else(|| AppError::new("update.invalidText"))
-    };
-    let (error_text, logs_text) = (bounded(error_text)?, bounded(logs_text)?);
-    let executable = std::env::current_exe().map_err(|_| AppError::new("update.handOffFailed"))?;
-    let parent = install::current_identity()?;
-    let gate = hold_idle(&state, &service, &servers, &executable, parent, process::other_users)?;
-    let mut slot = service.staged.lock().await;
-    let (staged, helper_exe) = prepare_hand_off(&state, &mut slot, &executable)?;
-    let command = install::helper_command(&helper_exe, &staged.update, parent, &executable, &error_text, &logs_text);
-    if let Err(error) = install::hand_off(command).await {
-        let removed = crate::storage::retry_transient_io(|| std::fs::remove_file(&helper_exe));
-        if removed.is_ok() || removed.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
-            *slot = Some(staged);
-        }
-        return Err(AppError::new("update.handOffFailed").with_detail(error));
-    }
-    staged.update.hand_off();
-    state.control.unbind_events();
-    // Keep the locks and the INSTALLING state for the rest of this process's life.
-    std::mem::forget(gate);
-    app.exit(0);
-    Ok(())
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            use crate::errors::AppError;
+            let bounded = |text: String| -> AppResult<String> {
+                (!text.trim().is_empty() && text.chars().count() <= 4096)
+                    .then_some(text)
+                    .ok_or_else(|| AppError::new("update.invalidText"))
+            };
+            let (error_text, logs_text) = (bounded(error_text)?, bounded(logs_text)?);
+            let executable = std::env::current_exe().map_err(|_| AppError::new("update.handOffFailed"))?;
+            let parent = install::current_identity()?;
+            let gate = hold_idle(&state, &service, &servers, &executable, parent, process::other_users)?;
+            let mut slot = service.staged.lock().await;
+            let (staged, helper_exe) = prepare_hand_off(&state, &mut slot, &executable)?;
+            let command = install::helper_command(&helper_exe, &staged.update, parent, &executable, &error_text, &logs_text);
+            if let Err(error) = install::hand_off(command).await {
+                let removed = crate::storage::retry_transient_io(|| std::fs::remove_file(&helper_exe));
+                if removed.is_ok() || removed.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+                    *slot = Some(staged);
+                }
+                return Err(AppError::new("update.handOffFailed").with_detail(error));
+            }
+            staged.update.hand_off();
+            state.control.unbind_events();
+            // Keep the locks and the INSTALLING state for the rest of this process's life.
+            std::mem::forget(gate);
+            app.exit(0);
+            Ok(())
+        })
+        .await
 }
 
 #[cfg(test)]

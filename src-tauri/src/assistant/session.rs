@@ -57,7 +57,7 @@ pub enum Input {
     Wake(Start),
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Reply {
     session_id: String,

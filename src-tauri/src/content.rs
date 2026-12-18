@@ -42,7 +42,7 @@ pub struct World {
     pub error: Option<String>,
     pub warning: Option<String>,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldBackup {
     pub path: String,
@@ -62,7 +62,7 @@ pub struct ScreenshotData {
     pub file_name: String,
     pub data_url: String,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedResource {
     pub file_name: String,
@@ -803,32 +803,38 @@ pub async fn backup_world(
     instance_id: Option<String>,
     world_folder: String,
     output_path: String,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<WorldBackup> {
-    let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldWrite, &output_path, &window)?);
-    let _guard = state.operation.lock().await;
-    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
-    let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    let task = state
-        .control
-        .begin("world-backup", &world_folder, "备份世界")?;
-    let shared = state.inner().clone();
-    let result = tokio::task::spawn_blocking(move || {
-        backup_world_inner(&shared, &root, &world_folder, Path::new(&output_path))
-    })
-    .await
-    .unwrap_or_else(|error| Err(error.to_string()));
     state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    if let Ok(backup) = &result {
-        minecraft::log(
-            &app,
-            &state,
-            "info",
-            format!("世界备份已保存：{}", backup.path),
-        );
-    }
-    result.map_err(crate::errors::expected)
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldWrite, &output_path, &window)?);
+            let _guard = state.operation.lock().await;
+            let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
+            let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
+            let task = state
+                .control
+                .begin("world-backup", &world_folder, "备份世界")?;
+            let shared = state.inner().clone();
+            let result = tokio::task::spawn_blocking(move || {
+                backup_world_inner(&shared, &root, &world_folder, Path::new(&output_path))
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()));
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(String::as_str));
+            if let Ok(backup) = &result {
+                minecraft::log(
+                    &app,
+                    &state,
+                    "info",
+                    format!("世界备份已保存：{}", backup.path),
+                );
+            }
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 #[cfg(test)]
@@ -1151,28 +1157,34 @@ pub async fn import_world(
     instance_id: Option<String>,
     path: String,
     name: Option<String>,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<World> {
-    let path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldRead, &path, &window)?);
-    let _guard = state.operation.lock().await;
-    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
-    let path = instances::checked_absolute(Path::new(&path))?;
-    if !path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
-    {
-        return Err("请选择 Java 世界 .zip 文件".into());
-    }
-    let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    let task = state.control.begin("world-import", &version_id, "导入世界")?;
-    let shared = state.inner().clone();
-    let result =
-        tokio::task::spawn_blocking(move || import_world_inner(&shared, &root, &path, name))
-            .await
-            .unwrap_or_else(|error| Err(error.to_string()));
     state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    result.map_err(crate::errors::expected)
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldRead, &path, &window)?);
+            let _guard = state.operation.lock().await;
+            let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
+            let path = instances::checked_absolute(Path::new(&path))?;
+            if !path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+            {
+                return Err("请选择 Java 世界 .zip 文件".into());
+            }
+            let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
+            let task = state.control.begin("world-import", &version_id, "导入世界")?;
+            let shared = state.inner().clone();
+            let result =
+                tokio::task::spawn_blocking(move || import_world_inner(&shared, &root, &path, name))
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()));
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(String::as_str));
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 #[tauri::command]
@@ -1399,41 +1411,47 @@ pub async fn import_local_resources(
     instance_id: Option<String>,
     paths: Vec<String>,
     resource_type: String,
+    request_id: Option<String>,
 ) -> AppResult<Vec<ImportedResource>> {
-    let paths = grants.consume_resources(&paths, &window)?
-        .into_iter()
-        .map(|path| crate::storage::display_profile_path(&path))
-        .collect::<Vec<_>>();
-    let folders = match resource_type.as_str() {
-        "shader" if mixed_local_import(&paths) => vec!["mods", "shaderpacks"],
-        "resourcepack" if mixed_local_import(&paths) => vec!["mods", "resourcepacks"],
-        "mod" if mixed_local_import(&paths) => vec!["mods", "resourcepacks", "shaderpacks"],
-        "auto" => vec!["mods", "resourcepacks", "shaderpacks"],
-        kind => vec![local_resource_target(kind).ok_or("不支持的本地资源类型")?.0],
-    };
-    if paths.is_empty() || paths.len() > 100 {
-        return Err("一次请选择 1–100 个资源文件".into());
-    }
-    let _guard = state.operation.lock().await;
-    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
-    let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    for folder in folders {
-        let directory = safe_join(&root, folder)?;
-        crate::resources::resource_transactions::require_no_pending(&directory)?;
-    }
-    let task = state
-        .control
-        .begin("local-resource-import", &version_id, "导入本地资源")?;
-    let shared = state.inner().clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let plan = plan_local_imports(&root, &paths, &resource_type)?;
-        copy_local_imports(&shared, plan)
-    })
-    .await
-    .unwrap_or_else(|error| Err(expected(error.to_string())));
-    let failure = result.as_ref().err().map(|error| error.detail.as_deref().unwrap_or(&error.code));
-    state.control.finish(&task, failure);
-    result
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let paths = grants.consume_resources(&paths, &window)?
+                .into_iter()
+                .map(|path| crate::storage::display_profile_path(&path))
+                .collect::<Vec<_>>();
+            let folders = match resource_type.as_str() {
+                "shader" if mixed_local_import(&paths) => vec!["mods", "shaderpacks"],
+                "resourcepack" if mixed_local_import(&paths) => vec!["mods", "resourcepacks"],
+                "mod" if mixed_local_import(&paths) => vec!["mods", "resourcepacks", "shaderpacks"],
+                "auto" => vec!["mods", "resourcepacks", "shaderpacks"],
+                kind => vec![local_resource_target(kind).ok_or("不支持的本地资源类型")?.0],
+            };
+            if paths.is_empty() || paths.len() > 100 {
+                return Err("一次请选择 1–100 个资源文件".into());
+            }
+            let _guard = state.operation.lock().await;
+            let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
+            let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
+            for folder in folders {
+                let directory = safe_join(&root, folder)?;
+                crate::resources::resource_transactions::require_no_pending(&directory)?;
+            }
+            let task = state
+                .control
+                .begin("local-resource-import", &version_id, "导入本地资源")?;
+            let shared = state.inner().clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let plan = plan_local_imports(&root, &paths, &resource_type)?;
+                copy_local_imports(&shared, plan)
+            })
+            .await
+            .unwrap_or_else(|error| Err(expected(error.to_string())));
+            let failure = result.as_ref().err().map(|error| error.detail.as_deref().unwrap_or(&error.code));
+            state.control.finish(&task, failure);
+            result
+        })
+        .await
 }
 
 fn copy_local_imports(state: &LauncherState, plan: Vec<LocalImport>) -> AppResult<Vec<ImportedResource>> {
@@ -2067,22 +2085,28 @@ pub async fn import_world_datapacks(
     instance_id: Option<String>,
     world_folder: String,
     paths: Vec<String>,
+    request_id: Option<String>,
 ) -> AppResult<Vec<WorldDatapack>> {
-    let paths = grants
-        .consume_datapacks(&paths, &window)?
-        .into_iter()
-        .map(|path| crate::storage::display_profile_path(&path))
-        .collect::<Vec<_>>();
-    let _guard = state.operation.lock().await;
-    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
-    let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    let shared = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        import_world_datapacks_in_root(&shared, &root, &world_folder, paths)
-    })
-    .await
-    .map_err(|e| expected(e.to_string()))?
-    .map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let paths = grants
+                .consume_datapacks(&paths, &window)?
+                .into_iter()
+                .map(|path| crate::storage::display_profile_path(&path))
+                .collect::<Vec<_>>();
+            let _guard = state.operation.lock().await;
+            let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
+            let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
+            let shared = state.inner().clone();
+            tokio::task::spawn_blocking(move || {
+                import_world_datapacks_in_root(&shared, &root, &world_folder, paths)
+            })
+            .await
+            .map_err(|e| expected(e.to_string()))?
+            .map_err(expected)
+        })
+        .await
 }
 
 #[tauri::command]

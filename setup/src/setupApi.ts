@@ -260,6 +260,21 @@ export function createPreviewSetupBridge(): SetupBridge {
   };
 }
 
+/**
+ * Commands whose backend wrapper takes a requestId and runs once per id.
+ * Keep this list in step with the commands that take `request_id` in Rust.
+ */
+export const requestGuardedSetupCommands: ReadonlySet<string> = new Set([
+  "start_install",
+]);
+
+function invokeCommand<T>(name: string, args?: Record<string, unknown>): Promise<T> {
+  const payload = requestGuardedSetupCommands.has(name)
+    ? { ...args, requestId: crypto.randomUUID() }
+    : args;
+  return invoke<T>(name, payload);
+}
+
 export function createTauriSetupBridge(): SetupBridge {
   if (!hasTauriRuntime()) {
     return createPreviewSetupBridge();
@@ -267,25 +282,25 @@ export function createTauriSetupBridge(): SetupBridge {
 
   return {
     getSetupState() {
-      return invoke<SetupBootstrap>("get_setup_state");
+      return invokeCommand<SetupBootstrap>("get_setup_state");
     },
     getLicenseText() {
-      return invoke<string>("get_license_text");
+      return invokeCommand<string>("get_license_text");
     },
     validateInstallPath(path: string) {
-      return invoke<PathValidation>("validate_install_path", { path });
+      return invokeCommand<PathValidation>("validate_install_path", { path });
     },
     pickInstallDirectory(currentDir?: string) {
-      return invoke<string | null>("pick_install_directory", { currentDir: currentDir ?? null });
+      return invokeCommand<string | null>("pick_install_directory", { currentDir: currentDir ?? null });
     },
     startInstall(request: InstallRequest) {
-      return invoke<InstallOutcome>("start_install", { request });
+      return invokeCommand<InstallOutcome>("start_install", { request });
     },
     openClassicInstaller() {
-      return invoke<void>("open_classic_installer");
+      return invokeCommand<void>("open_classic_installer");
     },
     launchInstalled() {
-      return invoke<void>("launch_installed");
+      return invokeCommand<void>("launch_installed");
     },
     async minimizeWindow() {
       try {

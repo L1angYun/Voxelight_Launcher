@@ -160,7 +160,7 @@ pub struct ResourceHistory {
     pub can_recover: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RollbackResult {
     pub update_id: String,

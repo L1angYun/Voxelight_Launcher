@@ -8,8 +8,10 @@ pub mod process_scan;
 pub mod registry;
 pub mod webview2;
 pub mod webview_profile;
+mod request_ledger;
 
 use install_runner::{InstallFailure, InstallOutcome, InstallRequest};
+use request_ledger::RequestLedger;
 use path_check::{validate_install_path as check_path, PathValidation, SystemPathProbe};
 use payload::{
     ordinary_file, run_payload_passthrough, should_show_startup_error, SystemPayloadRunner,
@@ -46,6 +48,8 @@ struct SetupState {
     classic_installer: AtomicBool,
     installed_exe: Mutex<Option<PathBuf>>,
     webview_temp_dir: Mutex<Option<PathBuf>>,
+    /// Replayed IPC commands share the first run by request id.
+    request_ledger: RequestLedger,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -130,44 +134,69 @@ async fn start_install(
     app: tauri::AppHandle,
     state: State<'_, Arc<SetupState>>,
     request: InstallRequest,
+    request_id: Option<String>,
 ) -> Result<InstallOutcome, InstallFailure> {
-    if state
-        .installing
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return Err(InstallFailure {
-            code: "alreadyInstalling".into(),
-            phase: "extract".into(),
-            exit_code: None,
-            detail: "An installation is already running.".into(),
-        });
-    }
-
-    let shared = state.inner().clone();
     let emit_handle = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        install_runner::run_interactive_install(&request, LAUNCHER_VERSION, |progress| {
-            let _ = emit_handle.emit("setup://install-progress", progress);
-        })
-    })
+    run_start_install(
+        state.inner().clone(),
+        request_id.as_deref(),
+        request,
+        move |request| {
+            install_runner::run_interactive_install(&request, LAUNCHER_VERSION, |progress| {
+                let _ = emit_handle.emit("setup://install-progress", progress);
+            })
+        },
+    )
     .await
-    .unwrap_or_else(|error| {
-        Err(InstallFailure {
-            code: "spawnFailed".into(),
-            phase: "install".into(),
-            exit_code: None,
-            detail: format!("Installer worker panicked: {error}"),
-        })
-    });
+}
 
-    shared.installing.store(false, Ordering::SeqCst);
-    if let Ok(ref outcome) = result {
-        if let Ok(mut guard) = shared.installed_exe.lock() {
-            *guard = Some(PathBuf::from(&outcome.executable_path));
-        }
-    }
-    result
+async fn run_start_install<F>(
+    state: Arc<SetupState>,
+    request_id: Option<&str>,
+    request: InstallRequest,
+    run: F,
+) -> Result<InstallOutcome, InstallFailure>
+where
+    F: FnOnce(InstallRequest) -> Result<InstallOutcome, InstallFailure> + Send + 'static,
+{
+    let state_for_run = state.clone();
+    state
+        .request_ledger
+        .once(request_id, async move {
+            if state_for_run
+                .installing
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return Err(InstallFailure {
+                    code: "alreadyInstalling".into(),
+                    phase: "extract".into(),
+                    exit_code: None,
+                    detail: "An installation is already running.".into(),
+                });
+            }
+
+            let shared = state_for_run.clone();
+            let result = tauri::async_runtime::spawn_blocking(move || run(request))
+                .await
+                .unwrap_or_else(|error| {
+                    Err(InstallFailure {
+                        code: "spawnFailed".into(),
+                        phase: "install".into(),
+                        exit_code: None,
+                        detail: format!("Installer worker panicked: {error}"),
+                    })
+                });
+
+            shared.installing.store(false, Ordering::SeqCst);
+            if let Ok(ref outcome) = result {
+                if let Ok(mut guard) = shared.installed_exe.lock() {
+                    *guard = Some(PathBuf::from(&outcome.executable_path));
+                }
+            }
+            result
+        })
+        .await
 }
 
 /// Closes Setup and runs the embedded NSIS installer with its own pages.
@@ -425,6 +454,75 @@ pub fn run_ui() -> Result<UiOutcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_duplicate_start_install_request_runs_once() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let state = Arc::new(SetupState::default());
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let started_tx = Mutex::new(Some(started_tx));
+        let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let request = InstallRequest {
+            install_dir: r"C:\Users\User\AppData\Local\Voxelight Launcher".into(),
+            create_shortcuts: true,
+        };
+        let make_run = |request: InstallRequest| {
+            let runs = runs.clone();
+            let release = release.clone();
+            let started_tx = started_tx.lock().unwrap().take();
+            move |_request: InstallRequest| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                if let Some(started_tx) = started_tx {
+                    let _ = started_tx.send(());
+                }
+                let (lock, condvar) = &*release;
+                let mut released = lock.lock().unwrap();
+                while !*released {
+                    released = condvar.wait(released).unwrap();
+                }
+                Ok(InstallOutcome {
+                    install_dir: request.install_dir.clone(),
+                    executable_path: format!(r"{}\voxelight-launcher.exe", request.install_dir),
+                })
+            }
+        };
+        let (first, second) = runtime.block_on(async {
+            let first = {
+                let state = state.clone();
+                let request = request.clone();
+                let run = make_run(request.clone());
+                tokio::spawn(async move {
+                    run_start_install(state, Some("install-1"), request, run).await
+                })
+            };
+            started_rx.await.unwrap();
+            let second = {
+                let state = state.clone();
+                let request = request.clone();
+                let run = make_run(request.clone());
+                tokio::spawn(async move {
+                    run_start_install(state, Some("install-1"), request, run).await
+                })
+            };
+            tokio::task::yield_now().await;
+            {
+                let (lock, condvar) = &*release;
+                *lock.lock().unwrap() = true;
+                condvar.notify_all();
+            }
+            (first.await.unwrap(), second.await.unwrap())
+        });
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "the duplicate request is not run again");
+        let first = first.expect("the first install succeeds");
+        let second = second.expect("the duplicate gets the stored outcome");
+        assert_eq!(first.install_dir, request.install_dir);
+        assert_eq!(first.executable_path, second.executable_path);
+        assert_eq!(
+            state.installed_exe.lock().unwrap().as_deref(),
+            Some(std::path::Path::new(&first.executable_path))
+        );
+    }
 
     #[test]
     fn a_window_failure_requests_the_nsis_fallback() {

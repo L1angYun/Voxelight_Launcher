@@ -1990,44 +1990,50 @@ pub async fn import_launcher_instance(
     game_version: Option<String>,
     loader: Option<String>,
     loader_version: Option<String>,
+    request_id: Option<String>,
 ) -> AppResult<LauncherImportResult> {
-    let (purpose, resolved) = authorize_import_path(
-        &grants,
-        &path,
-        window.label(),
-        grants.choose_or_confirm(PathUse::LauncherSource, &path, &window, true),
-    )
-    .await?;
-    let _operation = state.operation.lock().await;
-    let target = crate::storage::display_profile_path(&resolved);
-    let task = match state
-        .control
-        .begin("launcher-import", &target, "从其他启动器导入实例")
-    {
-        Ok(task) => task,
-        Err(error) => {
-            // The user can fix the cause and retry the same source.
-            restore_import_grant(&grants, purpose, resolved.clone(), window.label());
-            return Err(crate::errors::expected(error));
-        }
-    };
-    let result = import_launcher_source_inner(
-        Some(&app),
-        state.inner(),
-        &resolved,
-        name,
-        game_version,
-        loader,
-        loader_version,
-    )
-    .await;
-    state.control.finish_with_result(&task, result.as_ref().map(|import| &import.instance));
-    if result.is_err() {
-        // A failed import keeps the dialog open for a retry; the consumed
-        // source grant must still authorize that retry.
-        restore_import_grant(&grants, purpose, resolved, window.label());
-    }
-    result.map_err(crate::errors::expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let (purpose, resolved) = authorize_import_path(
+                &grants,
+                &path,
+                window.label(),
+                grants.choose_or_confirm(PathUse::LauncherSource, &path, &window, true),
+            )
+            .await?;
+            let _operation = state.operation.lock().await;
+            let target = crate::storage::display_profile_path(&resolved);
+            let task = match state
+                .control
+                .begin("launcher-import", &target, "从其他启动器导入实例")
+            {
+                Ok(task) => task,
+                Err(error) => {
+                    // The user can fix the cause and retry the same source.
+                    restore_import_grant(&grants, purpose, resolved.clone(), window.label());
+                    return Err(crate::errors::expected(error));
+                }
+            };
+            let result = import_launcher_source_inner(
+                Some(&app),
+                state.inner(),
+                &resolved,
+                name,
+                game_version,
+                loader,
+                loader_version,
+            )
+            .await;
+            state.control.finish_with_result(&task, result.as_ref().map(|import| &import.instance));
+            if result.is_err() {
+                // A failed import keeps the dialog open for a retry; the consumed
+                // source grant must still authorize that retry.
+                restore_import_grant(&grants, purpose, resolved, window.label());
+            }
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 /// Hide a suggestion. Only Voxelight's own data folder is written.

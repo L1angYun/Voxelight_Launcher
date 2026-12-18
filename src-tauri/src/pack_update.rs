@@ -407,7 +407,7 @@ struct Prepared {
     fingerprint: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanConflict {
     pub path: String,
@@ -416,14 +416,14 @@ pub struct PlanConflict {
     pub download_bytes: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DependencyChange {
     pub from: BTreeMap<String, String>,
     pub to: BTreeMap<String, String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PackUpdatePlan {
     pub from: PackVersionRef,
@@ -447,7 +447,7 @@ pub struct PackUpdatePlan {
     pub fingerprint: String,
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualDownload {
     /// The plan path (a conflict's choice key).
@@ -903,15 +903,21 @@ pub async fn plan_modpack_update(
     instance_id: String,
     new_version_id: String,
     include_optional: Option<bool>,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<PackUpdatePlan> {
-    // A plan downloads the new version: a task of its own, which the user can
-    // pause or cancel and no other task's cancel reaches.
-    let _operation = state.operation.lock().await;
-    let label = instances::instance(&state.snapshot()?, &instance_id)?.name;
-    let task = state.control.begin_with_display("modpack-update-plan", &instance_id, "查看整合包更新计划", &label)?;
-    let result = prepare(state.inner(), &instance_id, &new_version_id, include_optional).await.map(|prepared| prepared.summary());
-    state.control.finish(&task, result.as_ref().err().map(String::as_str));
-    Ok(result?)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            // A plan downloads the new version: a task of its own, which the user can
+            // pause or cancel and no other task's cancel reaches.
+            let _operation = state.operation.lock().await;
+            let label = instances::instance(&state.snapshot()?, &instance_id)?.name;
+            let task = state.control.begin_with_display("modpack-update-plan", &instance_id, "查看整合包更新计划", &label)?;
+            let result = prepare(state.inner(), &instance_id, &new_version_id, include_optional).await.map(|prepared| prepared.summary());
+            state.control.finish(&task, result.as_ref().err().map(String::as_str));
+            Ok(result?)
+        })
+        .await
 }
 
 /// No resource transaction of the instance waits for recovery: an
@@ -957,7 +963,7 @@ pub struct ConflictChoice {
     pub use_upstream: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PackUpdateResult {
     pub instance: Instance,
@@ -1096,13 +1102,19 @@ pub async fn apply_modpack_update(
     include_optional: bool,
     fingerprint: String,
     choices: Vec<ConflictChoice>,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<PackUpdateResult> {
-    let _operation = state.operation.lock().await;
-    let label = instances::instance(&state.snapshot()?, &instance_id)?.name;
-    let task = state.control.begin_with_display("modpack-update", &instance_id, "更新整合包", &label)?;
-    let result = apply_inner(Some(&app), state.inner(), &instance_id, &new_version_id, include_optional, &fingerprint, &choices).await;
-    state.control.finish(&task, result.as_ref().err().map(|error| error.detail.as_deref().unwrap_or(&error.code)));
-    result
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _operation = state.operation.lock().await;
+            let label = instances::instance(&state.snapshot()?, &instance_id)?.name;
+            let task = state.control.begin_with_display("modpack-update", &instance_id, "更新整合包", &label)?;
+            let result = apply_inner(Some(&app), state.inner(), &instance_id, &new_version_id, include_optional, &fingerprint, &choices).await;
+            state.control.finish(&task, result.as_ref().err().map(|error| error.detail.as_deref().unwrap_or(&error.code)));
+            result
+        })
+        .await
 }
 
 /// The whole update, in the order its guards need: the same-root check and

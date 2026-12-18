@@ -1386,15 +1386,21 @@ pub async fn convert_managed_instance(
     state: State<'_, Arc<LauncherState>>,
     instance_id: String,
     name: Option<String>,
+    request_id: Option<String>,
 ) -> AppResult<Instance> {
-    let arc = state.inner().clone();
-    let id = instance_id.clone();
-    let value = tokio::task::spawn_blocking(move || {
-        convert_managed_instance_inner(&arc, &id, name.as_deref())
-    })
-    .await
-    .unwrap_or_else(|error| Err(format!("实例转换任务异常：{error}")));
-    value.map_err(crate::errors::expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let arc = state.inner().clone();
+            let id = instance_id.clone();
+            let value = tokio::task::spawn_blocking(move || {
+                convert_managed_instance_inner(&arc, &id, name.as_deref())
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("实例转换任务异常：{error}")));
+            value.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 /// Stable ID for a version-folder instance. It is derived from the folder and
@@ -3453,16 +3459,22 @@ pub async fn change_instance_loader(
     loader: String,
     loader_version: Option<String>,
     skip_backup: Option<bool>,
+    request_id: Option<String>,
 ) -> AppResult<InstanceLoaderChange> {
-    let _operation = state
-        .operation
-        .try_lock()
-        .map_err(|_| crate::errors::expected("已有安装或启动准备任务运行"))?;
-    let plan = plan_loader_switch(&state, &instance_id, &loader, loader_version)?;
-    let backup = LoaderSwitchBackup::from_window(skip_backup);
-    switch_instance_loader(&app, state.inner(), plan, backup)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _operation = state
+                .operation
+                .try_lock()
+                .map_err(|_| crate::errors::expected("已有安装或启动准备任务运行"))?;
+            let plan = plan_loader_switch(&state, &instance_id, &loader, loader_version)?;
+            let backup = LoaderSwitchBackup::from_window(skip_backup);
+            switch_instance_loader(&app, state.inner(), plan, backup)
+                .await
+                .map_err(crate::errors::expected)
+        })
         .await
-        .map_err(crate::errors::expected)
 }
 
 fn stopped_instance_directory(state: &LauncherState, value: &Instance) -> Result<PathBuf, String> {
@@ -3868,8 +3880,14 @@ fn discard_backup(state: &LauncherState, backup: &InstanceBackup) -> Result<(), 
 pub async fn backup_instance(
     state: State<'_, Arc<LauncherState>>,
     instance_id: String,
+    request_id: Option<String>,
 ) -> AppResult<InstanceBackup> {
-    backup_instance_for_state(state.inner(), instance_id).await.map_err(crate::errors::expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            backup_instance_for_state(state.inner(), instance_id).await.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 // Planned replacement for instance backup listing / restoration in instances.rs.
@@ -4468,7 +4486,7 @@ fn build_checkout() -> Option<PathBuf> {
 
 const SHARED_ROOT_RESTORE: &str = "共享游戏根目录或启动器目录不能原地恢复。请将备份导入为新的独立实例。";
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreResult {
     pub instance: Instance,
@@ -4476,7 +4494,7 @@ pub struct RestoreResult {
     pub previous_directory: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoverRestoreResult {
     pub instance: Instance,
@@ -4489,18 +4507,24 @@ pub async fn restore_instance_backup(
     state: State<'_, Arc<LauncherState>>,
     instance_id: String,
     backup_id: String,
+    request_id: Option<String>,
 ) -> AppResult<RestoreResult> {
-    let _operation = state.operation.lock().await;
-    let label = instance(&state.snapshot()?, &instance_id)?.name;
-    let task = state.control.begin_with_display("restore", &instance_id, "恢复实例备份", &label)?;
-    let arc = state.inner().clone();
-    let result = tokio::task::spawn_blocking(move || restore_inner(&arc, &instance_id, &backup_id))
-        .await
-        .unwrap_or_else(|e| Err(AppError::internal(format!("恢复任务异常：{e}"))));
     state
-        .control
-        .finish(&task, result.as_ref().err().map(backup_task_error));
-    result
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _operation = state.operation.lock().await;
+            let label = instance(&state.snapshot()?, &instance_id)?.name;
+            let task = state.control.begin_with_display("restore", &instance_id, "恢复实例备份", &label)?;
+            let arc = state.inner().clone();
+            let result = tokio::task::spawn_blocking(move || restore_inner(&arc, &instance_id, &backup_id))
+                .await
+                .unwrap_or_else(|e| Err(AppError::internal(format!("恢复任务异常：{e}"))));
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(backup_task_error));
+            result
+        })
+        .await
 }
 
 fn backup_task_error(error: &AppError) -> &str {
@@ -4511,23 +4535,29 @@ fn backup_task_error(error: &AppError) -> &str {
 pub async fn recover_instance_restore(
     state: State<'_, Arc<LauncherState>>,
     instance_id: String,
+    request_id: Option<String>,
 ) -> AppResult<RecoverRestoreResult> {
-    let _operation = state.operation.lock().await;
-    validate_id(&instance_id)?;
-    let label = state.snapshot()?.instances.into_iter()
-        .find(|item| item.id == instance_id)
-        .map_or_else(|| instance_id.clone(), |item| item.name);
-    let task = state
-        .control
-        .begin_with_display("restore", &instance_id, "恢复中断的实例备份", &label)?;
-    let arc = state.inner().clone();
-    let result = tokio::task::spawn_blocking(move || recover_restore_inner(&arc, &instance_id))
-        .await
-        .unwrap_or_else(|e| Err(AppError::internal(format!("恢复任务异常：{e}"))));
     state
-        .control
-        .finish(&task, result.as_ref().err().map(backup_task_error));
-    result
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _operation = state.operation.lock().await;
+            validate_id(&instance_id)?;
+            let label = state.snapshot()?.instances.into_iter()
+                .find(|item| item.id == instance_id)
+                .map_or_else(|| instance_id.clone(), |item| item.name);
+            let task = state
+                .control
+                .begin_with_display("restore", &instance_id, "恢复中断的实例备份", &label)?;
+            let arc = state.inner().clone();
+            let result = tokio::task::spawn_blocking(move || recover_restore_inner(&arc, &instance_id))
+                .await
+                .unwrap_or_else(|e| Err(AppError::internal(format!("恢复任务异常：{e}"))));
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(backup_task_error));
+            result
+        })
+        .await
 }
 
 fn recover_restore_inner(state: &LauncherState, instance_id: &str) -> AppResult<RecoverRestoreResult> {
@@ -5145,22 +5175,28 @@ pub async fn export_instance_zip(
     state: State<'_, Arc<LauncherState>>,
     instance_id: String,
     output_path: String,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<String> {
-    let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::InstanceArchive, &output_path, &window)?);
-    let _operation = state.operation.lock().await;
-    let label = instance(&state.snapshot()?, &instance_id)?.name;
-    let task = state
-        .control
-        .begin_with_display("backup", &instance_id, "导出个人实例备份", &label)?;
-    let arc = state.inner().clone();
-    let result =
-        tokio::task::spawn_blocking(move || export_zip_inner(&arc, &instance_id, &output_path))
-            .await
-            .unwrap_or_else(|e| Err(format!("导出任务异常：{e}")));
     state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    result.map_err(crate::errors::expected)
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::InstanceArchive, &output_path, &window)?);
+            let _operation = state.operation.lock().await;
+            let label = instance(&state.snapshot()?, &instance_id)?.name;
+            let task = state
+                .control
+                .begin_with_display("backup", &instance_id, "导出个人实例备份", &label)?;
+            let arc = state.inner().clone();
+            let result =
+                tokio::task::spawn_blocking(move || export_zip_inner(&arc, &instance_id, &output_path))
+                    .await
+                    .unwrap_or_else(|e| Err(format!("导出任务异常：{e}")));
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(String::as_str));
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 pub(crate) fn export_zip_inner(

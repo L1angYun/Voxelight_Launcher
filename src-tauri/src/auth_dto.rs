@@ -14,7 +14,7 @@ pub struct AuthenticatedAccount {
     pub authlib_server: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLogin {
     pub session_id: String,
@@ -24,7 +24,7 @@ pub struct DeviceLogin {
     pub interval: u64,
     pub message: String,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevicePoll {
     pub status: String,
@@ -36,7 +36,7 @@ pub struct AuthlibProfile {
     pub id: String,
     pub name: String,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthlibLogin {
     pub status: String,

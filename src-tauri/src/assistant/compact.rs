@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 const RECAP_BYTES: usize = 2048;
 const MESSAGES: usize = llm::MAX_HISTORY_MESSAGES * 3;
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub(super) struct Condensed {
     steps: usize,
     recap: String,

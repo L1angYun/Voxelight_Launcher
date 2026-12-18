@@ -96,7 +96,7 @@ pub struct ModpackVersion {
     pub date_published: String,
     pub size: u64,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PackImportResult {
     pub instance: Instance,
@@ -104,7 +104,7 @@ pub struct PackImportResult {
     pub skipped_optional: usize,
     pub warnings: Vec<String>,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PackExportResult {
     pub path: String,
@@ -2952,31 +2952,37 @@ pub async fn import_modpack(
     name: Option<String>,
     curseforge_api_key: Option<String>,
     include_optional: Option<bool>,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<PackImportResult> {
-    let path = crate::storage::display_profile_path(&grants.consume(PathUse::PackRead, &path, &window)?);
-    let archive = checked_absolute(Path::new(&path))?;
-    if !archive.is_file()
-        || archive
-            .extension()
-            .and_then(|s| s.to_str())
-            .is_none_or(|s| !["zip", "mrpack"].contains(&s.to_ascii_lowercase().as_str()))
-    {
-        return Err("请选择 .mrpack 或 .zip 文件".into());
-    }
-    let _operation = state.operation.lock().await;
-    let task = state.control.begin("modpack", &path, "导入整合包")?;
-    let result = import_inner(
-        Some(&app),
-        state.inner(),
-        &archive,
-        name,
-        curseforge_api_key,
-        include_optional.unwrap_or(false),
-        None,
-    )
-    .await;
-    state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
-    result.map_err(crate::errors::expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let path = crate::storage::display_profile_path(&grants.consume(PathUse::PackRead, &path, &window)?);
+            let archive = checked_absolute(Path::new(&path))?;
+            if !archive.is_file()
+                || archive
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_none_or(|s| !["zip", "mrpack"].contains(&s.to_ascii_lowercase().as_str()))
+            {
+                return Err("请选择 .mrpack 或 .zip 文件".into());
+            }
+            let _operation = state.operation.lock().await;
+            let task = state.control.begin("modpack", &path, "导入整合包")?;
+            let result = import_inner(
+                Some(&app),
+                state.inner(),
+                &archive,
+                name,
+                curseforge_api_key,
+                include_optional.unwrap_or(false),
+                None,
+            )
+            .await;
+            state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 #[tauri::command]
 pub async fn install_modrinth_modpack(
@@ -2986,22 +2992,69 @@ pub async fn install_modrinth_modpack(
     modpack_version_id: String,
     name: Option<String>,
     include_optional: Option<bool>,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<PackImportResult> {
-    identifier(&project_id)?;
-    identifier(&modpack_version_id)?;
-    let _operation = state.operation.lock().await;
-    let display = name.as_deref().map(str::trim).filter(|name| !name.is_empty());
-    let retry = crate::downloads::RetryRequest::ModrinthModpack {
-        project_id: project_id.clone(),
-        modpack_version_id: modpack_version_id.clone(),
-        name: name.clone(),
-        include_optional: include_optional.unwrap_or(false),
+    let shared = state.inner().clone();
+    let install_state = shared.clone();
+    let install_project = project_id.clone();
+    let install_version = modpack_version_id.clone();
+    let install_name = name.clone();
+    let optional = include_optional.unwrap_or(false);
+    let install = async move {
+        install_modrinth_modpack_body(
+            &app,
+            &install_state,
+            &install_project,
+            &install_version,
+            install_name,
+            optional,
+        )
+        .await
     };
-    let task = state.control.begin_recorded("modpack", &project_id, "安装 Modrinth 整合包", display, retry)?;
-    let result = install_modrinth_modpack_body(&app, &state, &project_id, &modpack_version_id, name, include_optional.unwrap_or(false)).await;
-    forget_retry_when_kept(&state, &task, &result);
-    state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
-    result.map_err(crate::errors::expected)
+    run_modrinth_modpack_command(
+        &shared,
+        request_id.as_deref(),
+        project_id,
+        modpack_version_id,
+        name,
+        optional,
+        install,
+    )
+    .await
+}
+
+async fn run_modrinth_modpack_command<F>(
+    state: &Arc<LauncherState>,
+    request_id: Option<&str>,
+    project_id: String,
+    modpack_version_id: String,
+    name: Option<String>,
+    include_optional: bool,
+    install: F,
+) -> crate::errors::AppResult<PackImportResult>
+where
+    F: std::future::Future<Output = Result<PackImportResult, String>>,
+{
+    state
+        .request_ledger
+        .once(request_id, async {
+            identifier(&project_id)?;
+            identifier(&modpack_version_id)?;
+            let _operation = state.operation.lock().await;
+            let display = name.as_deref().map(str::trim).filter(|name| !name.is_empty());
+            let retry = crate::downloads::RetryRequest::ModrinthModpack {
+                project_id: project_id.clone(),
+                modpack_version_id: modpack_version_id.clone(),
+                name: name.clone(),
+                include_optional,
+            };
+            let task = state.control.begin_recorded("modpack", &project_id, "安装 Modrinth 整合包", display, retry)?;
+            let result = install.await;
+            forget_retry_when_kept(state, &task, &result);
+            state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 #[tauri::command]
@@ -3012,24 +3065,30 @@ pub async fn install_curseforge_modpack(
     file_id: u64,
     name: Option<String>,
     include_optional: Option<bool>,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<PackImportResult> {
-    crate::curseforge::project_id(&project_id)?;
-    if file_id == 0 || file_id > u32::MAX as u64 {
-        return Err("CurseForge 文件标识超出范围".into());
-    }
-    let _operation = state.operation.lock().await;
-    let display = name.as_deref().map(str::trim).filter(|name| !name.is_empty());
-    let retry = crate::downloads::RetryRequest::CurseforgeModpack {
-        project_id: project_id.clone(),
-        file_id,
-        name: name.clone(),
-        include_optional: include_optional.unwrap_or(false),
-    };
-    let task = state.control.begin_recorded("modpack", &project_id, "安装 CurseForge 整合包", display, retry)?;
-    let result = install_curseforge_modpack_body(&app, &state, &project_id, file_id, name, include_optional.unwrap_or(false)).await;
-    forget_retry_when_kept(&state, &task, &result);
-    state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
-    result.map_err(crate::errors::expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            crate::curseforge::project_id(&project_id)?;
+            if file_id == 0 || file_id > u32::MAX as u64 {
+                return Err("CurseForge 文件标识超出范围".into());
+            }
+            let _operation = state.operation.lock().await;
+            let display = name.as_deref().map(str::trim).filter(|name| !name.is_empty());
+            let retry = crate::downloads::RetryRequest::CurseforgeModpack {
+                project_id: project_id.clone(),
+                file_id,
+                name: name.clone(),
+                include_optional: include_optional.unwrap_or(false),
+            };
+            let task = state.control.begin_recorded("modpack", &project_id, "安装 CurseForge 整合包", display, retry)?;
+            let result = install_curseforge_modpack_body(&app, &state, &project_id, file_id, name, include_optional.unwrap_or(false)).await;
+            forget_retry_when_kept(&state, &task, &result);
+            state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 /// A CurseForge modpack install retried from the Downloads page: queued behind
@@ -3489,29 +3548,35 @@ pub async fn export_modrinth_modpack(
     name: Option<String>,
     options: SharedExportOptions,
     confirmed_fingerprint: String,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<PackExportResult> {
-    let output = grants.consume(PathUse::PackWrite, &output_path, &window)?;
-    let _operation = state.operation.lock().await;
-    let instance = instances::instance(&state.snapshot()?, &instance_id)?;
-    let task = state.control.begin_with_display(
-        "export",
-        &instance_id,
-        "导出 Modrinth 整合包",
-        &instance.name,
-    )?;
-    let result = export_confirmed_shared_pack(
-        &state,
-        &instance,
-        &output,
-        name,
-        options,
-        &confirmed_fingerprint,
-    )
-    .await;
     state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    result.map_err(crate::errors::expected)
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let output = grants.consume(PathUse::PackWrite, &output_path, &window)?;
+            let _operation = state.operation.lock().await;
+            let instance = instances::instance(&state.snapshot()?, &instance_id)?;
+            let task = state.control.begin_with_display(
+                "export",
+                &instance_id,
+                "导出 Modrinth 整合包",
+                &instance.name,
+            )?;
+            let result = export_confirmed_shared_pack(
+                &state,
+                &instance,
+                &output,
+                name,
+                options,
+                &confirmed_fingerprint,
+            )
+            .await;
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(String::as_str));
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 fn check_export_size(size: u64, limit: u64) -> Result<(), String> {
@@ -5484,18 +5549,23 @@ mod tests {
         // which import branch (and which budget) the archive belongs to.
         let inspect = body("fn inspect_import_archive(");
         assert!(inspect.contains("inspect_zip_limits_controlled("));
-        // The command takes the operation lock, then runs the shared body; a
-        // retried install reaches the same body behind the lock (run_queued).
-        let online = body("pub async fn install_modrinth_modpack(");
-        assert!(online.find("state.operation.lock().await").unwrap() < online.find("install_modrinth_modpack_body(").unwrap());
-        assert!(online.trim_end().ends_with("result.map_err(crate::errors::expected)"), "the code reaches the UI");
+        // The guarded command takes the operation lock, then runs the shared
+        // body; a retried install reaches the same body behind the lock.
+        let online = body("async fn run_modrinth_modpack_command<");
+        assert!(online.contains(".once(request_id, async {"), "the command is guarded by the request ledger");
+        assert!(online.find("state.operation.lock().await").unwrap() < online.find("install.await").unwrap());
+        assert!(online.contains("result.map_err(crate::errors::expected)"), "the code reaches the UI");
+        let command = body("pub async fn install_modrinth_modpack(");
+        assert!(command.contains("install_modrinth_modpack_body("));
+        assert!(command.contains("run_modrinth_modpack_command("));
         let queued = body("pub(crate) async fn run_queued_modpack(");
         assert!(queued.find(".run_queued(&state.operation, &task,").unwrap() < queued.find("install_modrinth_modpack_body(").unwrap());
         // Both paths clear the retry of a failure that kept files, and a failed
         // retry reaches the log as a failed loader retry does.
+        let forget_online = "forget_retry_when_kept(state, &task, &result);";
         let forget = "forget_retry_when_kept(&state, &task, &result);";
-        assert!(online.find("install_modrinth_modpack_body(").unwrap() < online.find(forget).unwrap());
-        assert!(online.find(forget).unwrap() < online.find(".finish_with_result(&task,").unwrap());
+        assert!(online.find("install.await").unwrap() < online.find(forget_online).unwrap());
+        assert!(online.find(forget_online).unwrap() < online.find(".finish_with_result(&task,").unwrap());
         assert!(queued.find("install_modrinth_modpack_body(").unwrap() < queued.find(forget).unwrap());
         let logged = queued.find("if let Some(Err(error)) = result {").unwrap();
         assert!(queued[logged..].contains("crate::minecraft::log(&app, &state, \"error\", error);"));
@@ -5508,7 +5578,8 @@ mod tests {
         let loaders = crate::storage::executable_source(include_str!("loaders.rs"));
         let (_, loader) = loaders.split_once("pub async fn install_loader(").unwrap();
         let (loader, _) = loader.split_once("\n}").unwrap();
-        assert!(loader.trim_end().ends_with("result.map_err(crate::errors::expected)"), "the code reaches the UI");
+        assert!(loader.contains("request_ledger"), "the loader command is guarded");
+        assert!(loader.contains("result.map_err(crate::errors::expected)"), "the code reaches the UI");
     }
 
     #[test]
@@ -6836,7 +6907,8 @@ mod tests {
         let forget = "forget_retry_when_kept(&state, &task, &result);";
         assert!(body_call < command.find(forget).unwrap());
         assert!(command.find(forget).unwrap() < command.find(".finish_with_result(&task,").unwrap());
-        assert!(command.trim_end().ends_with("result.map_err(crate::errors::expected)"));
+        assert!(command.contains("request_ledger"), "the CurseForge install is guarded");
+        assert!(command.contains("result.map_err(crate::errors::expected)"));
         let queued = body("pub(crate) async fn run_queued_curseforge_modpack(");
         let run = queued.find(".run_queued(&state.operation, &task,").unwrap();
         assert!(run < queued.find("install_curseforge_modpack_body(").unwrap());
@@ -6905,6 +6977,112 @@ mod tests {
         let source = crate::storage::executable_source(include_str!("modpacks.rs"));
         assert!(source.contains("format!(\"{PACK_STAGE_KEPT} {}：{error}\", kept.display())"));
         assert!(source.contains("format!(\"{PACK_FILES_KEPT} {}，登记失败：{e}\", final_dir.display())"));
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn install_modrinth_modpack_duplicate_request_creates_one_job() {
+        let root = test_root();
+        fs::create_dir_all(&root).unwrap();
+        let state = Arc::new(LauncherState::test_fixture(
+            root.join("profile"),
+            Default::default(),
+            crate::storage::test_client(),
+        ));
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let first = {
+                let state = state.clone();
+                let calls = calls.clone();
+                let gate = gate.clone();
+                async move {
+                    run_modrinth_modpack_command(
+                        &state,
+                        Some("request-1"),
+                        "project".into(),
+                        "version".into(),
+                        None,
+                        false,
+                        async move {
+                            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            let _ = started_tx.send(());
+                            gate.notified().await;
+                            Ok(PackImportResult {
+                                instance: Instance { id: "pack-instance".into(), ..Default::default() },
+                                downloaded: 1,
+                                skipped_optional: 0,
+                                warnings: Vec::new(),
+                            })
+                        },
+                    )
+                    .await
+                }
+            };
+            let second = {
+                let state = state.clone();
+                let calls = calls.clone();
+                async move {
+                    run_modrinth_modpack_command(
+                        &state,
+                        Some("request-1"),
+                        "project".into(),
+                        "version".into(),
+                        None,
+                        false,
+                        async move {
+                            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            Ok(PackImportResult {
+                                instance: Instance { id: "pack-instance".into(), ..Default::default() },
+                                downloaded: 2,
+                                skipped_optional: 0,
+                                warnings: Vec::new(),
+                            })
+                        },
+                    )
+                    .await
+                }
+            };
+            let release = async {
+                started_rx.await.unwrap();
+                gate.notify_one();
+            };
+            let (first, second, ()) = futures_util::future::join3(first, second, release).await;
+            let first = first.expect("the first install succeeds");
+            let second = second.expect("the duplicate returns the first result");
+            assert_eq!(second.downloaded, first.downloaded, "the duplicate gets the stored result");
+            let third = run_modrinth_modpack_command(
+                &state,
+                Some("request-1"),
+                "project".into(),
+                "version".into(),
+                None,
+                false,
+                async {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(PackImportResult {
+                        instance: Instance { id: "pack-instance".into(), ..Default::default() },
+                        downloaded: 3,
+                        skipped_optional: 0,
+                        warnings: Vec::new(),
+                    })
+                },
+            )
+            .await
+            .expect("the finished result is returned");
+            assert_eq!(third.downloaded, first.downloaded);
+            let jobs = state
+                .control
+                .list()
+                .into_iter()
+                .filter(|job| job.kind == "modpack")
+                .count();
+            assert_eq!(jobs, 1, "a duplicate request must not create a second job");
+            assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "the install body runs once");
+        });
         drop(state);
         cleanup(&root);
     }

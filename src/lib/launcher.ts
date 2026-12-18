@@ -287,6 +287,72 @@ export interface LogEntry {
 }
 
 export const desktop = isTauri();
+/**
+ * Commands whose backend wrapper takes a requestId and runs once per id.
+ * Keep this list in step with the commands that take `request_id` in Rust.
+ */
+export const requestGuardedCommands: ReadonlySet<string> = new Set([
+  "apply_modpack_update",
+  "assistant_chat",
+  "assistant_wake",
+  "backup_instance",
+  "backup_world",
+  "begin_microsoft_login",
+  "change_instance_loader",
+  "clear_download_history",
+  "clear_unfinished_downloads",
+  "convert_managed_instance",
+  "copy_instance",
+  "create_game_instance",
+  "create_instance_for_resource",
+  "create_managed_server",
+  "delete_instance",
+  "delete_local_resources",
+  "download_launcher_update",
+  "export_instance_zip",
+  "export_modrinth_modpack",
+  "import_launcher_instance",
+  "import_local_resources",
+  "import_managed_server",
+  "import_modpack",
+  "import_world",
+  "import_world_datapacks",
+  "install_curseforge_modpack",
+  "install_curseforge_resource",
+  "install_java",
+  "install_launcher_update_and_exit",
+  "install_loader",
+  "install_modrinth_modpack",
+  "install_optifine_installer",
+  "install_resource",
+  "install_version",
+  "launch_game",
+  "login_authlib",
+  "plan_modpack_update",
+  "poll_microsoft_login",
+  "queue_install",
+  "recover_instance_restore",
+  "recover_resource_update",
+  "refresh_account",
+  "reset_account_skin",
+  "reset_launcher_state",
+  "restore_instance_backup",
+  "resume_assistant_turn",
+  "retry_assistant_answer",
+  "retry_download_task",
+  "retry_failed_downloads",
+  "rollback_resource_update",
+  "select_account_cape",
+  "select_authlib_profile",
+  "set_instance_isolation",
+  "start_managed_server",
+  "start_microsoft_login",
+  "stop_game",
+  "stop_managed_server",
+  "update_managed_server",
+  "update_resource",
+  "upload_account_skin",
+]);
 export async function command<T>(
   name: string,
   args?: Record<string, unknown>,
@@ -298,7 +364,10 @@ export async function command<T>(
       "请使用桌面版执行此操作。浏览器预览无法访问本地游戏文件。",
     );
   try {
-    return await invoke<T>(name, args);
+    const payload = requestGuardedCommands.has(name)
+      ? { ...args, requestId: crypto.randomUUID() }
+      : args;
+    return await invoke<T>(name, payload);
   } catch (error) {
     throw normalizeError(error);
   }

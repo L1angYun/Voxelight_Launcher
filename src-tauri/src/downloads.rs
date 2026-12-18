@@ -1987,16 +1987,22 @@ pub async fn queue_install(
     app: AppHandle,
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
+    request_id: Option<String>,
 ) -> Result<String, String> {
-    crate::storage::validate_id(&version_id)?;
-    let id = state.control.enqueue_recorded(
-        "install",
-        &version_id,
-        &format!("Minecraft {version_id}"),
-        RetryRequest::Install { version_id: version_id.clone() },
-    )?;
-    spawn_install(app, state.inner().clone(), id.clone(), version_id);
-    Ok(id)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            crate::storage::validate_id(&version_id)?;
+            let id = state.control.enqueue_recorded(
+                "install",
+                &version_id,
+                &format!("Minecraft {version_id}"),
+                RetryRequest::Install { version_id: version_id.clone() },
+            )?;
+            spawn_install(app, state.inner().clone(), id.clone(), version_id);
+            Ok(id)
+        })
+        .await
 }
 fn spawn_install(app: AppHandle, state: Arc<LauncherState>, id: String, version: String) {
     tauri::async_runtime::spawn(async move {
@@ -2046,12 +2052,18 @@ pub async fn retry_download_task(
     app: AppHandle,
     state: State<'_, Arc<LauncherState>>,
     task_id: String,
+    request_id: Option<String>,
 ) -> AppResult<String> {
-    // Queued behind the operation lock like any other queued task; a request
-    // for "latest" reuses the version the first attempt resolved.
-    let (id, request) = state.control.queue_retry(&task_id).map_err(expected)?;
-    spawn_retry(app, state.inner().clone(), id.clone(), request);
-    Ok(id)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            // Queued behind the operation lock like any other queued task; a request
+            // for "latest" reuses the version the first attempt resolved.
+            let (id, request) = state.control.queue_retry(&task_id).map_err(expected)?;
+            spawn_retry(app, state.inner().clone(), id.clone(), request);
+            Ok(id)
+        })
+        .await
 }
 
 pub(crate) fn clear_unfinished_downloads_for_state(
@@ -2072,13 +2084,19 @@ pub(crate) fn clear_unfinished_downloads_for_state(
 pub async fn retry_failed_downloads(
     app: AppHandle,
     state: State<'_, Arc<LauncherState>>,
+    request_id: Option<String>,
 ) -> AppResult<RetryFailedResult> {
-    let plan = state.control.queue_failed_retries().map_err(expected)?;
-    let ids = plan.queued.iter().map(|(id, _)| id.clone()).collect();
-    for (id, request) in plan.queued {
-        spawn_retry(app.clone(), state.inner().clone(), id, request);
-    }
-    Ok(RetryFailedResult { ids, skipped: plan.skipped })
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let plan = state.control.queue_failed_retries().map_err(expected)?;
+            let ids = plan.queued.iter().map(|(id, _)| id.clone()).collect();
+            for (id, request) in plan.queued {
+                spawn_retry(app.clone(), state.inner().clone(), id, request);
+            }
+            Ok(RetryFailedResult { ids, skipped: plan.skipped })
+        })
+        .await
 }
 
 /// Clears every finished history row (completed, failed and cancelled) and
@@ -2087,19 +2105,25 @@ pub async fn retry_failed_downloads(
 #[tauri::command]
 pub async fn clear_download_history(
     state: State<'_, Arc<LauncherState>>,
+    request_id: Option<String>,
 ) -> AppResult<ClearUnfinishedResult> {
-    let shared = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        let game_root = shared
-            .snapshot()
-            .ok()
-            .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
-        let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
-        shared.control.clear_history(&stores, true)
-    })
-    .await
-    .map_err(|error| expected(error.to_string()))?
-    .map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let shared = state.inner().clone();
+            tokio::task::spawn_blocking(move || {
+                let game_root = shared
+                    .snapshot()
+                    .ok()
+                    .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
+                let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
+                shared.control.clear_history(&stores, true)
+            })
+            .await
+            .map_err(|error| expected(error.to_string()))?
+            .map_err(expected)
+        })
+        .await
 }
 
 /// Clears failed and cancelled history rows and the part files they kept.
@@ -2107,19 +2131,25 @@ pub async fn clear_download_history(
 #[tauri::command]
 pub async fn clear_unfinished_downloads(
     state: State<'_, Arc<LauncherState>>,
+    request_id: Option<String>,
 ) -> AppResult<ClearUnfinishedResult> {
-    let shared = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        let game_root = shared
-            .snapshot()
-            .ok()
-            .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
-        let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
-        shared.control.clear_unfinished(&stores)
-    })
-    .await
-    .map_err(|error| expected(error.to_string()))?
-    .map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let shared = state.inner().clone();
+            tokio::task::spawn_blocking(move || {
+                let game_root = shared
+                    .snapshot()
+                    .ok()
+                    .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
+                let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
+                shared.control.clear_unfinished(&stores)
+            })
+            .await
+            .map_err(|error| expected(error.to_string()))?
+            .map_err(expected)
+        })
+        .await
 }
 
 #[cfg(test)]

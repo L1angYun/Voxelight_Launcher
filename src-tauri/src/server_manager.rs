@@ -1563,66 +1563,72 @@ pub async fn create_managed_server(
     state: State<'_, Arc<LauncherState>>,
     registry: State<'_, Arc<ServerRegistry>>,
     request: CreateServerRequest,
+    request_id: Option<String>,
 ) -> Result<ManagedServerInfo, String> {
-    let _guard = registry
-        .operation
-        .try_lock()
-        .map_err(|_| "已有服务端管理操作正在进行")?;
-    let _download = state
-        .operation
-        .try_lock()
-        .map_err(|_| "已有下载或启动准备任务运行")?;
-    if request.name.trim().is_empty()
-        || request.name.chars().count() > 80
-        || request.name.chars().any(char::is_control)
-    {
-        return Err("服务端名称须为 1–80 个字符且不含控制字符".into());
-    }
-    validate_id(&request.version_id)?;
-    validate_settings(&request.settings)?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let pending = StagingDirectory::create(server_directory(&state, &id)?)
-        .map_err(|_| "无法创建独立服务端目录")?;
-    let dir = pending.path();
-    let mut definition = ServerDefinition {
-        id,
-        name: request.name.trim().into(),
-        version_id: request.version_id,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        settings: request.settings,
-        eula_accepted: false,
-        eula_accepted_at: None,
-        jar_sha1: None,
-        java_major: None,
-        install_error: None,
-        source: ServerSource::Vanilla,
-        jar: None,
-        args_file: None,
-        software: None,
-    };
-    // Closing the launcher during the installation leaves a server to retry.
-    save_definition(dir, &definition)?;
-    atomic_write(
-        dir,
-        "server.properties",
-        update_properties("", &definition.settings).as_bytes(),
-    )?;
-    atomic_write(
-        dir,
-        "eula.txt",
-        b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
-    )?;
-    let task = state.control.begin_with_display(
-        "server-install",
-        &definition.version_id,
-        &format!("安装服务端 {}", definition.name),
-        &definition.name,
-    )?;
-    let result = install_jar(&state, &app, &mut definition, dir).await;
     state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    finish_server_creation(&state, &registry, definition, pending, result)
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _guard = registry
+                .operation
+                .try_lock()
+                .map_err(|_| "已有服务端管理操作正在进行")?;
+            let _download = state
+                .operation
+                .try_lock()
+                .map_err(|_| "已有下载或启动准备任务运行")?;
+            if request.name.trim().is_empty()
+                || request.name.chars().count() > 80
+                || request.name.chars().any(char::is_control)
+            {
+                return Err("服务端名称须为 1–80 个字符且不含控制字符".into());
+            }
+            validate_id(&request.version_id)?;
+            validate_settings(&request.settings)?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let pending = StagingDirectory::create(server_directory(&state, &id)?)
+                .map_err(|_| "无法创建独立服务端目录")?;
+            let dir = pending.path();
+            let mut definition = ServerDefinition {
+                id,
+                name: request.name.trim().into(),
+                version_id: request.version_id,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                settings: request.settings,
+                eula_accepted: false,
+                eula_accepted_at: None,
+                jar_sha1: None,
+                java_major: None,
+                install_error: None,
+                source: ServerSource::Vanilla,
+                jar: None,
+                args_file: None,
+                software: None,
+            };
+            // Closing the launcher during the installation leaves a server to retry.
+            save_definition(dir, &definition)?;
+            atomic_write(
+                dir,
+                "server.properties",
+                update_properties("", &definition.settings).as_bytes(),
+            )?;
+            atomic_write(
+                dir,
+                "eula.txt",
+                b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
+            )?;
+            let task = state.control.begin_with_display(
+                "server-install",
+                &definition.version_id,
+                &format!("安装服务端 {}", definition.name),
+                &definition.name,
+            )?;
+            let result = install_jar(&state, &app, &mut definition, dir).await;
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(String::as_str));
+            finish_server_creation(&state, &registry, definition, pending, result)
+        })
+        .await
 }
 
 fn finish_server_creation(
@@ -1647,10 +1653,16 @@ pub async fn update_managed_server(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     settings: ServerSettings,
+    request_id: Option<String>,
 ) -> AppResult<ManagedServerInfo> {
-    update_managed_server_inner(&state, &registry, server_id, settings)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            update_managed_server_inner(&state, &registry, server_id, settings)
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 pub(crate) async fn update_managed_server_inner(
@@ -2092,10 +2104,16 @@ pub async fn start_managed_server(
     state: State<'_, Arc<LauncherState>>,
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
+    request_id: Option<String>,
 ) -> AppResult<ServerStateEvent> {
-    start_managed_server_inner(app, &state, &registry, server_id)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            start_managed_server_inner(app, &state, &registry, server_id)
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 #[tauri::command]
@@ -2105,8 +2123,14 @@ pub async fn stop_managed_server(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     force: bool,
+    request_id: Option<String>,
 ) -> AppResult<()> {
-    stop_managed_server_for_state(Some(app), &state, &registry, &server_id, force, None).await.map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            stop_managed_server_for_state(Some(app), &state, &registry, &server_id, force, None).await.map_err(expected)
+        })
+        .await
 }
 #[tauri::command]
 pub async fn send_managed_server_command(
@@ -3636,7 +3660,7 @@ mod tests {
         {
             serde_json::to_value(E::from(detail.to_owned())).unwrap()
         }
-        let settings = wire(|(s, r, id, v)| update_managed_server(s, r, id, v), SETTINGS_NOT_RESTORED);
+        let settings = wire(|(s, r, id, v)| update_managed_server(s, r, id, v, None), SETTINGS_NOT_RESTORED);
         let command = wire(|(a, s, r, id, c)| send_managed_server_command(a, s, r, id, c), CONSOLE_TIMEOUT);
         assert_eq!(settings["code"], "server.settingsNotRestored");
         assert_eq!(command["code"], "server.consoleTimeout");

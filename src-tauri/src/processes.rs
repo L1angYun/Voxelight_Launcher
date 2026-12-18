@@ -1040,20 +1040,26 @@ pub async fn stop_game(
     registry: State<'_, Arc<GameRegistry>>,
     game_id: String,
     force: Option<bool>,
+    request_id: Option<String>,
 ) -> AppResult<StopResult> {
-    let owner = registry.stop_handle(&game_id)?;
-    let _single_request = owner
-        .authorization
-        .try_lock()
-        .map_err(|_| "正在处理此游戏的结束请求")?;
-    let status = if force.unwrap_or(false) {
-        let settings = state.snapshot()?.config;
-        let zh = interface_is_zh(&settings);
-        confirm_and_force(&owner, || confirm_force_stop(&webview, zh)).await?
-    } else {
-        owner.request(false).await?
-    };
-    Ok(StopResult { status })
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let owner = registry.stop_handle(&game_id)?;
+            let _single_request = owner
+                .authorization
+                .try_lock()
+                .map_err(|_| "正在处理此游戏的结束请求")?;
+            let status = if force.unwrap_or(false) {
+                let settings = state.snapshot()?.config;
+                let zh = interface_is_zh(&settings);
+                confirm_and_force(&owner, || confirm_force_stop(&webview, zh)).await?
+            } else {
+                owner.request(false).await?
+            };
+            Ok(StopResult { status })
+        })
+        .await
 }
 
 async fn confirm_and_force<F: std::future::Future<Output = bool>>(

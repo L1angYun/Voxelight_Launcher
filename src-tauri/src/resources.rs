@@ -147,7 +147,7 @@ fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceInstall {
     pub name: String,
@@ -1791,7 +1791,7 @@ pub(crate) fn with_free_folder_name(
     plan
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceInstanceResult {
     pub instance: Instance,
@@ -2044,22 +2044,28 @@ pub async fn create_instance_for_resource(
     loader_version: Option<String>,
     name: String,
     task_id: String,
+    request_id: Option<String>,
 ) -> AppResult<ResourceInstanceResult> {
-    let request = if source == "curseforge" && resource_version_id.is_none() {
-        let file_id = file_id.ok_or_else(|| expected("请选择要安装的 CurseForge 文件"))?;
-        ResourceRequest {
-            source: ResourceSource::Curseforge, project_id, resource_type,
-            target: ReservedTarget::Create { game_version, loader, loader_version, name, file_id: Some(file_id), resource_version_id: None },
-        }
-    } else {
-        require_modrinth(&source)?;
-        if file_id.is_some() { return Err(expected("资源文件标识无效")); }
-        ResourceRequest {
-            source: ResourceSource::Modrinth, project_id, resource_type,
-            target: ReservedTarget::Create { game_version, loader, loader_version, name, file_id: None, resource_version_id },
-        }
-    };
-    run_resource_request(state.inner(), Some(&app), &task_id, request).await?.created()
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let request = if source == "curseforge" && resource_version_id.is_none() {
+                let file_id = file_id.ok_or_else(|| expected("请选择要安装的 CurseForge 文件"))?;
+                ResourceRequest {
+                    source: ResourceSource::Curseforge, project_id, resource_type,
+                    target: ReservedTarget::Create { game_version, loader, loader_version, name, file_id: Some(file_id), resource_version_id: None },
+                }
+            } else {
+                require_modrinth(&source)?;
+                if file_id.is_some() { return Err(expected("资源文件标识无效")); }
+                ResourceRequest {
+                    source: ResourceSource::Modrinth, project_id, resource_type,
+                    target: ReservedTarget::Create { game_version, loader, loader_version, name, file_id: None, resource_version_id },
+                }
+            };
+            run_resource_request(state.inner(), Some(&app), &task_id, request).await?.created()
+        })
+        .await
 }
 
 /// Only task-owned lookups follow pause and cancellation. Include the whole body read.
@@ -2647,12 +2653,18 @@ pub async fn install_resource(
     resource_type: String,
     resource_version_id: Option<String>,
     task_id: String,
+    request_id: Option<String>,
 ) -> AppResult<ResourceInstall> {
-    let request = ResourceRequest {
-        source: ResourceSource::Modrinth, project_id, resource_type,
-        target: ReservedTarget::Existing { version_id, instance_id, file_id: None, resource_version_id },
-    };
-    run_resource_request(state.inner(), Some(&app), &task_id, request).await?.installed()
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let request = ResourceRequest {
+                source: ResourceSource::Modrinth, project_id, resource_type,
+                target: ReservedTarget::Existing { version_id, instance_id, file_id: None, resource_version_id },
+            };
+            run_resource_request(state.inner(), Some(&app), &task_id, request).await?.installed()
+        })
+        .await
 }
 
 async fn install_modrinth(
@@ -2793,55 +2805,61 @@ pub async fn update_resource(
     new_version_id: String,
     source: Option<String>,
     new_file_id: Option<u64>,
+    request_id: Option<String>,
 ) -> AppResult<ResourceInstall> {
-    let kind = ResourceKind::parse(&resource_type)?;
-    let _operation = state.operation.lock().await;
-    require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
-    let task = state
-        .control
-        .begin("resource-update", &file_name, "更新资源及必需前置")?;
-    let result: AppResult<ResourceInstall> = async {
-        let target = resource_target(&state, &version_id, instance_id.as_deref(), kind)?;
-        match source.as_deref() {
-            None | Some("modrinth") => {}
-            Some("curseforge") => {
-                let new_file_id = new_file_id.ok_or_else(|| expected("CurseForge 文件标识无效"))?;
-                return crate::curseforge::update_one(
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let kind = ResourceKind::parse(&resource_type)?;
+            let _operation = state.operation.lock().await;
+            require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
+            let task = state
+                .control
+                .begin("resource-update", &file_name, "更新资源及必需前置")?;
+            let result: AppResult<ResourceInstall> = async {
+                let target = resource_target(&state, &version_id, instance_id.as_deref(), kind)?;
+                match source.as_deref() {
+                    None | Some("modrinth") => {}
+                    Some("curseforge") => {
+                        let new_file_id = new_file_id.ok_or_else(|| expected("CurseForge 文件标识无效"))?;
+                        return crate::curseforge::update_one(
+                            state.inner(),
+                            &target.directory,
+                            &target.minecraft,
+                            target.loader.as_deref(),
+                            target.detected_loader.as_deref(),
+                            kind,
+                            &resource_type,
+                            &file_name,
+                            new_file_id,
+                        )
+                        .await;
+                    }
+                    Some(_) => return Err(expected("资源来源无效")),
+                }
+                resource_transactions::update_one(
                     state.inner(),
                     &target.directory,
                     &target.minecraft,
                     target.loader.as_deref(),
-                    target.detected_loader.as_deref(),
                     kind,
-                    &resource_type,
                     &file_name,
-                    new_file_id,
+                    &new_version_id,
                 )
-                .await;
+                .await
+                .map_err(expected)
             }
-            Some(_) => return Err(expected("资源来源无效")),
-        }
-        resource_transactions::update_one(
-            state.inner(),
-            &target.directory,
-            &target.minecraft,
-            target.loader.as_deref(),
-            kind,
-            &file_name,
-            &new_version_id,
-        )
+            .await;
+            state.control.finish(
+                &task,
+                result
+                    .as_ref()
+                    .err()
+                    .map(|error| error.detail.as_deref().unwrap_or(&error.code)),
+            );
+            result
+        })
         .await
-        .map_err(expected)
-    }
-    .await;
-    state.control.finish(
-        &task,
-        result
-            .as_ref()
-            .err()
-            .map(|error| error.detail.as_deref().unwrap_or(&error.code)),
-    );
-    result
 }
 
 #[tauri::command]
@@ -2864,12 +2882,18 @@ pub async fn rollback_resource_update(
     instance_id: Option<String>,
     resource_type: String,
     update_id: String,
+    request_id: Option<String>,
 ) -> AppResult<resource_transactions::RollbackResult> {
-    let kind = ResourceKind::parse(&resource_type)?;
-    let _operation = state.operation.lock().await;
-    require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
-    let directory = history_target(&state, &version_id, instance_id.as_deref(), kind)?;
-    resource_transactions::rollback(&directory, &update_id).map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let kind = ResourceKind::parse(&resource_type)?;
+            let _operation = state.operation.lock().await;
+            require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
+            let directory = history_target(&state, &version_id, instance_id.as_deref(), kind)?;
+            resource_transactions::rollback(&directory, &update_id).map_err(expected)
+        })
+        .await
 }
 
 fn recover_resource_update_inner(
@@ -2901,18 +2925,24 @@ pub async fn recover_resource_update(
     instance_id: Option<String>,
     resource_type: String,
     update_id: String,
+    request_id: Option<String>,
 ) -> AppResult<resource_transactions::RollbackResult> {
-    let kind = ResourceKind::parse(&resource_type)?;
-    let _operation = state.operation.lock().await;
-    let running = state.games.snapshot()?;
-    recover_resource_update_inner(
-        &state,
-        &version_id,
-        instance_id.as_deref(),
-        kind,
-        &update_id,
-        &running,
-    )
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let kind = ResourceKind::parse(&resource_type)?;
+            let _operation = state.operation.lock().await;
+            let running = state.games.snapshot()?;
+            recover_resource_update_inner(
+                &state,
+                &version_id,
+                instance_id.as_deref(),
+                kind,
+                &update_id,
+                &running,
+            )
+        })
+        .await
 }
 
 fn local_resource(path: PathBuf, kind: ResourceKind) -> Result<Option<LocalResource>, String> {
@@ -3183,8 +3213,14 @@ pub async fn delete_local_resources(
     version_id: String,
     instance_id: Option<String>,
     groups: Vec<DeleteResourceGroup>,
+    request_id: Option<String>,
 ) -> AppResult<DeleteResourcesResult> {
-    delete_local_resources_inner(&state, version_id, instance_id, groups).await
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            delete_local_resources_inner(&state, version_id, instance_id, groups).await
+        })
+        .await
 }
 
 /// Validate every folder before staging the first file.

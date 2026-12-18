@@ -4314,27 +4314,33 @@ pub async fn install_java(
     app: AppHandle,
     state: tauri::State<'_, Arc<LauncherState>>,
     game_version: String,
+    request_id: Option<String>,
 ) -> Result<JavaRuntime, String> {
-    validate_id(&game_version)?;
-    let _guard = state
-        .operation
-        .try_lock()
-        .map_err(|_| "已有安装或启动准备任务运行")?;
-    let task = state
-        .control
-        .begin("java", &game_version, "安装Mojang官方Java")?;
-    let result = async {
-        let config = state.snapshot()?.config;
-        let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
-        let metadata = resolve_metadata(&state, &game_version, &root).await?;
-        let constraint = java_constraint(&metadata, crate::resources::detect_loader(&metadata));
-        install_official_java(&state, &app, &metadata, &config, &constraint).await
-    }
-    .await;
     state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    result
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            validate_id(&game_version)?;
+            let _guard = state
+                .operation
+                .try_lock()
+                .map_err(|_| "已有安装或启动准备任务运行")?;
+            let task = state
+                .control
+                .begin("java", &game_version, "安装Mojang官方Java")?;
+            let result = async {
+                let config = state.snapshot()?.config;
+                let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+                let metadata = resolve_metadata(&state, &game_version, &root).await?;
+                let constraint = java_constraint(&metadata, crate::resources::detect_loader(&metadata));
+                install_official_java(&state, &app, &metadata, &config, &constraint).await
+            }
+            .await;
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(String::as_str));
+            result
+        })
+        .await
 }
 
 /// Native libraries that no start used for this long are removed.

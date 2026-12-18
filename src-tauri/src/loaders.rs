@@ -1987,91 +1987,97 @@ pub async fn install_optifine_installer(
     expected_game_version: Option<String>,
     instance_id: Option<String>,
     skip_backup: Option<bool>,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<LoaderInstallResult> {
-    let source = grants.consume(PathUse::OptifineInstaller, &path, &window)?;
-    let _guard = state
-        .operation
-        .try_lock()
-        .map_err(|_| crate::errors::expected("已有安装或启动准备任务运行"))?;
-    let mut current_instance = None;
-    if let Some(ref id) = instance_id {
-        crate::instances::require_no_pending_restore(&state, id)?;
-        let current = crate::instances::instance(&state.snapshot()?, id)
-            .map_err(crate::errors::expected)?;
-        crate::resources::require_target_stopped(&state, &current.version_id, Some(id))?;
-        current_instance = Some(current);
-    }
-    let root = minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)
-        .map_err(crate::errors::expected)?;
-    let info = parse_optifine_installer_jar(&source).map_err(crate::errors::expected)?;
-    check_optifine_target(
-        &state,
-        current_instance.as_ref(),
-        &info,
-        expected_game_version.as_deref(),
-    )
-    .map_err(crate::errors::expected)?;
-    let task = state
-        .control
-        .begin_with_display(
-            "loader",
-            &info.mc_version,
-            &format!("安装 OptiFine {}", info.edition),
-            &format!("OptiFine {}", info.edition),
-        )
-        .map_err(crate::errors::expected)?;
-    let result = async {
-        let install = async {
-            let (_, base) = minecraft::install(&state, &app, &info.mc_version).await?;
-            install_optifine_from_jar(&state, &app, &source, &info, &root, &base).await
-        };
-        let Some(current) = current_instance.as_ref() else {
-            return install.await.map(|version_id| LoaderInstallResult {
-                version_id,
-                loader: "optifine".into(),
-                loader_version: info.edition.clone(),
-                backup_id: None,
-            });
-        };
-        // Switching an instance takes its backup before the install starts,
-        // so a refused backup costs nothing.
-        let change = crate::instances::run_loader_switch(
-            state.inner(),
-            current,
-            crate::instances::LoaderSwitchBackup::from_window(skip_backup),
-            "optifine",
-            &info.edition,
-            async { install.await.map(|id| (id, "optifine".to_owned(), info.edition.clone())) },
-        )
-        .await?;
-        if let Some(backup_id) = &change.backup_id {
-            minecraft::log(
-                &app,
-                &state,
-                "info",
-                format!("已为实例 {} 创建加载器切换前备份 {backup_id}", change.instance.id),
-            );
-        }
-        Ok::<_, String>(LoaderInstallResult {
-            version_id: change.instance.version_id,
-            loader: "optifine".into(),
-            loader_version: info.edition.clone(),
-            backup_id: change.backup_id,
-        })
-    }
-    .await;
     state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    if let Err(error) = &result {
-        // A refused backup gives the choice back, so the window can offer to
-        // switch without a backup without asking for the file again.
-        if error.starts_with(crate::instances::LOADER_BACKUP_FAILED_PREFIX) {
-            grants.restore(PathUse::OptifineInstaller, source.clone(), &window);
-        }
-        log_loader_error(&app, &state, error);
-    }
-    result.map_err(crate::errors::expected)
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let source = grants.consume(PathUse::OptifineInstaller, &path, &window)?;
+            let _guard = state
+                .operation
+                .try_lock()
+                .map_err(|_| crate::errors::expected("已有安装或启动准备任务运行"))?;
+            let mut current_instance = None;
+            if let Some(ref id) = instance_id {
+                crate::instances::require_no_pending_restore(&state, id)?;
+                let current = crate::instances::instance(&state.snapshot()?, id)
+                    .map_err(crate::errors::expected)?;
+                crate::resources::require_target_stopped(&state, &current.version_id, Some(id))?;
+                current_instance = Some(current);
+            }
+            let root = minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)
+                .map_err(crate::errors::expected)?;
+            let info = parse_optifine_installer_jar(&source).map_err(crate::errors::expected)?;
+            check_optifine_target(
+                &state,
+                current_instance.as_ref(),
+                &info,
+                expected_game_version.as_deref(),
+            )
+            .map_err(crate::errors::expected)?;
+            let task = state
+                .control
+                .begin_with_display(
+                    "loader",
+                    &info.mc_version,
+                    &format!("安装 OptiFine {}", info.edition),
+                    &format!("OptiFine {}", info.edition),
+                )
+                .map_err(crate::errors::expected)?;
+            let result = async {
+                let install = async {
+                    let (_, base) = minecraft::install(&state, &app, &info.mc_version).await?;
+                    install_optifine_from_jar(&state, &app, &source, &info, &root, &base).await
+                };
+                let Some(current) = current_instance.as_ref() else {
+                    return install.await.map(|version_id| LoaderInstallResult {
+                        version_id,
+                        loader: "optifine".into(),
+                        loader_version: info.edition.clone(),
+                        backup_id: None,
+                    });
+                };
+                // Switching an instance takes its backup before the install starts,
+                // so a refused backup costs nothing.
+                let change = crate::instances::run_loader_switch(
+                    state.inner(),
+                    current,
+                    crate::instances::LoaderSwitchBackup::from_window(skip_backup),
+                    "optifine",
+                    &info.edition,
+                    async { install.await.map(|id| (id, "optifine".to_owned(), info.edition.clone())) },
+                )
+                .await?;
+                if let Some(backup_id) = &change.backup_id {
+                    minecraft::log(
+                        &app,
+                        &state,
+                        "info",
+                        format!("已为实例 {} 创建加载器切换前备份 {backup_id}", change.instance.id),
+                    );
+                }
+                Ok::<_, String>(LoaderInstallResult {
+                    version_id: change.instance.version_id,
+                    loader: "optifine".into(),
+                    loader_version: info.edition.clone(),
+                    backup_id: change.backup_id,
+                })
+            }
+            .await;
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(String::as_str));
+            if let Err(error) = &result {
+                // A refused backup gives the choice back, so the window can offer to
+                // switch without a backup without asking for the file again.
+                if error.starts_with(crate::instances::LOADER_BACKUP_FAILED_PREFIX) {
+                    grants.restore(PathUse::OptifineInstaller, source.clone(), &window);
+                }
+                log_loader_error(&app, &state, error);
+            }
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 /// Callers already holding state.operation (e.g. modpack installation) use this.
@@ -2170,28 +2176,34 @@ pub async fn install_loader(
     loader: String,
     game_version: String,
     loader_version: String,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<LoaderInstallResult> {
-    refuse_online_optifine(&loader).map_err(crate::errors::expected)?;
-    refuse_unsupported_build(&loader, &game_version, &loader_version).map_err(crate::errors::expected)?;
-    let _guard = state
-        .operation
-        .try_lock()
-        .map_err(|_| "已有安装或启动准备任务运行")?;
-    let task = state.control.begin_recorded(
-        "loader",
-        &game_version,
-        &format!("安装 {loader}"),
-        None,
-        loader_retry(&loader, &game_version, &loader_version),
-    )?;
-    let result = install_loader_recorded(&state, &app, &task, &loader, &game_version, &loader_version).await;
     state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    if let Err(error) = &result {
-        log_loader_error(&app, &state, error);
-    }
-    result.map_err(crate::errors::expected)
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            refuse_online_optifine(&loader).map_err(crate::errors::expected)?;
+            refuse_unsupported_build(&loader, &game_version, &loader_version).map_err(crate::errors::expected)?;
+            let _guard = state
+                .operation
+                .try_lock()
+                .map_err(|_| "已有安装或启动准备任务运行")?;
+            let task = state.control.begin_recorded(
+                "loader",
+                &game_version,
+                &format!("安装 {loader}"),
+                None,
+                loader_retry(&loader, &game_version, &loader_version),
+            )?;
+            let result = install_loader_recorded(&state, &app, &task, &loader, &game_version, &loader_version).await;
+            state
+                .control
+                .finish(&task, result.as_ref().err().map(String::as_str));
+            if let Err(error) = &result {
+                log_loader_error(&app, &state, error);
+            }
+            result.map_err(crate::errors::expected)
+        })
+        .await
 }
 
 fn loader_retry(loader: &str, game_version: &str, loader_version: &str) -> crate::downloads::RetryRequest {

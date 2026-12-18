@@ -2662,15 +2662,21 @@ pub async fn install_curseforge_resource(
     resource_type: String,
     file_id: Option<u64>,
     task_id: String,
+    request_id: Option<String>,
 ) -> AppResult<ResourceInstall> {
-    use crate::downloads::{ResourceRequest, ResourceSource, ResourceTarget};
-    let request = ResourceRequest {
-        source: ResourceSource::Curseforge, project_id, resource_type,
-        target: ResourceTarget::Existing { version_id, instance_id, file_id, resource_version_id: None },
-    };
-    crate::resources::run_resource_request(state.inner(), Some(&app), &task_id, request)
-        .await?
-        .installed()
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            use crate::downloads::{ResourceRequest, ResourceSource, ResourceTarget};
+            let request = ResourceRequest {
+                source: ResourceSource::Curseforge, project_id, resource_type,
+                target: ResourceTarget::Existing { version_id, instance_id, file_id, resource_version_id: None },
+            };
+            crate::resources::run_resource_request(state.inner(), Some(&app), &task_id, request)
+                .await?
+                .installed()
+        })
+        .await
 }
 
 pub(crate) async fn install_curseforge(

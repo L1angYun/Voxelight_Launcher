@@ -1272,34 +1272,40 @@ pub async fn import_managed_server(
     state: State<'_, Arc<LauncherState>>,
     registry: State<'_, Arc<ServerRegistry>>,
     request: ImportServerRequest,
+    request_id: Option<String>,
 ) -> AppResult<ManagedServerInfo> {
-    let _guard = registry.operation.try_lock().map_err(|_| expected("已有服务端管理操作正在进行"))?;
-    let _download = state.operation.try_lock().map_err(|_| expected("已有下载或启动准备任务运行"))?;
-    validate_request(&request).map_err(expected)?;
-    let purpose = request.kind.purpose();
-    let source = grants.consume(request.kind.purpose(), &request.path, &window)?;
-    let retry = source.clone();
-    let name = request.name.trim().to_owned();
-    let result = match state.control.begin_with_display("server-import", &request.version_id, &format!("导入服务端 {name}"), &name) {
-        Ok(task) => {
-            let shared = state.inner().clone();
-            let result = tokio::task::spawn_blocking(move || import_with(&shared, &request, &source, Some(&shared)))
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
-            state.control.finish(&task, result.as_ref().err().map(String::as_str));
-            result
-        }
-        Err(error) => Err(error),
-    };
-    match result {
-        Ok(definition) => server_info(&state, &registry, definition).map_err(expected),
-        Err(error) => {
-            // Nothing was imported: the same choice can be tried again, for
-            // example after fixing server.properties or stopping the server.
-            grants.restore(purpose, retry, &window);
-            Err(expected(error))
-        }
-    }
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _guard = registry.operation.try_lock().map_err(|_| expected("已有服务端管理操作正在进行"))?;
+            let _download = state.operation.try_lock().map_err(|_| expected("已有下载或启动准备任务运行"))?;
+            validate_request(&request).map_err(expected)?;
+            let purpose = request.kind.purpose();
+            let source = grants.consume(request.kind.purpose(), &request.path, &window)?;
+            let retry = source.clone();
+            let name = request.name.trim().to_owned();
+            let result = match state.control.begin_with_display("server-import", &request.version_id, &format!("导入服务端 {name}"), &name) {
+                Ok(task) => {
+                    let shared = state.inner().clone();
+                    let result = tokio::task::spawn_blocking(move || import_with(&shared, &request, &source, Some(&shared)))
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()));
+                    state.control.finish(&task, result.as_ref().err().map(String::as_str));
+                    result
+                }
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(definition) => server_info(&state, &registry, definition).map_err(expected),
+                Err(error) => {
+                    // Nothing was imported: the same choice can be tried again, for
+                    // example after fixing server.properties or stopping the server.
+                    grants.restore(purpose, retry, &window);
+                    Err(expected(error))
+                }
+            }
+        })
+        .await
 }
 
 #[cfg(test)]

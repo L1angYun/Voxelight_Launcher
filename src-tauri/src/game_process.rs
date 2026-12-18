@@ -78,7 +78,7 @@ pub(crate) enum StopStatus {
     Declined,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub(crate) struct StopResult {
     pub status: StopStatus,
 }

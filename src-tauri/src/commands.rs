@@ -1453,10 +1453,16 @@ pub async fn create_game_instance(
     game_version: String,
     loader: String,
     loader_version: String,
+    request_id: Option<String>,
 ) -> AppResult<Instance> {
-    create_game_instance_inner(&app, &state, name, game_version, loader, loader_version)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            create_game_instance_inner(&app, &state, name, game_version, loader, loader_version)
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 pub(crate) async fn create_game_instance_inner(
@@ -1788,10 +1794,16 @@ pub async fn copy_instance(
     state: Shared<'_>,
     instance_id: String,
     name: Option<String>,
+    request_id: Option<String>,
 ) -> AppResult<Instance> {
-    copy_instance_inner(&state, &instance_id, name.as_deref())
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            copy_instance_inner(&state, &instance_id, name.as_deref())
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 pub(crate) async fn copy_instance_inner(
@@ -2286,17 +2298,23 @@ pub async fn delete_instance(
     instance_id: String,
     confirmed: bool,
     permanent: Option<bool>,
+    request_id: Option<String>,
 ) -> AppResult<Vec<Instance>> {
-    let state = state.inner().clone();
-    let id = instance_id.clone();
-    let permanent = permanent.unwrap_or(false);
-    let owner = recycle_owner(&window);
-    tokio::task::spawn_blocking(move || {
-        delete_instance_with_owner(&state, &id, confirmed, permanent, owner)
-    })
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let state = state.inner().clone();
+            let id = instance_id.clone();
+            let permanent = permanent.unwrap_or(false);
+            let owner = recycle_owner(&window);
+            tokio::task::spawn_blocking(move || {
+                delete_instance_with_owner(&state, &id, confirmed, permanent, owner)
+            })
+                .await
+                .map_err(|error| expected(format!("实例删除任务异常：{error}")))?
+                .map_err(expected)
+        })
         .await
-        .map_err(|error| expected(format!("实例删除任务异常：{error}")))?
-        .map_err(expected)
 }
 
 /// Every instance that would stop launching if `folder_name` were deleted.
@@ -2808,15 +2826,21 @@ pub async fn set_instance_isolation(
     instance_id: String,
     isolated: bool,
     copy_worlds: Option<bool>,
+    request_id: Option<String>,
 ) -> AppResult<Instance> {
-    let state = state.inner().clone();
-    let copy_worlds = copy_worlds.unwrap_or(false);
-    tokio::task::spawn_blocking(move || {
-        set_instance_isolation_inner(&state, &instance_id, isolated, copy_worlds)
-    })
-    .await
-    .map_err(|error| expected(format!("修改实例隔离任务异常：{error}")))?
-    .map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let state = state.inner().clone();
+            let copy_worlds = copy_worlds.unwrap_or(false);
+            tokio::task::spawn_blocking(move || {
+                set_instance_isolation_inner(&state, &instance_id, isolated, copy_worlds)
+            })
+            .await
+            .map_err(|error| expected(format!("修改实例隔离任务异常：{error}")))?
+            .map_err(expected)
+        })
+        .await
 }
 
 pub(crate) fn set_instance_isolation_inner(
@@ -3395,10 +3419,16 @@ pub async fn reset_launcher_state(
     servers: State<'_, Arc<crate::server_manager::ServerRegistry>>,
     mcp: State<'_, Arc<crate::assistant::McpService>>,
     updates: State<'_, Arc<crate::updates::UpdateService>>,
+    request_id: Option<String>,
 ) -> AppResult<Config> {
-    reset_launcher_state_inner(&state, &auth, &servers, &mcp, &updates).await.map_err(expected)?;
-    crate::assistant::profiles::list(&state).map_err(expected)?;
-    Ok(state.snapshot()?.config.with_folder_availability())
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            reset_launcher_state_inner(&state, &auth, &servers, &mcp, &updates).await.map_err(expected)?;
+            crate::assistant::profiles::list(&state).map_err(expected)?;
+            Ok(state.snapshot()?.config.with_folder_availability())
+        })
+        .await
 }
 
 #[tauri::command]
@@ -3406,10 +3436,16 @@ pub async fn install_version(
     app: AppHandle,
     state: Shared<'_>,
     version_id: String,
+    request_id: Option<String>,
 ) -> AppResult<InstallResult> {
-    install_version_for_state(&app, &state, version_id)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            install_version_for_state(&app, &state, version_id)
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 #[tauri::command]
@@ -3422,26 +3458,32 @@ pub async fn launch_game(
     account_id: Option<String>,
     server_address: Option<String>,
     graphics_retry: Option<bool>,
+    request_id: Option<String>,
 ) -> AppResult<LaunchResult> {
-    let state = state.inner().clone();
-    match minecraft::launch(
-        state.clone(),
-        app.clone(),
-        task_id,
-        version_id,
-        instance_id,
-        account_id,
-        server_address,
-        graphics_retry.unwrap_or(false),
-    )
-    .await
-    {
-        Ok(result) => Ok(result),
-        Err(error) => {
-            minecraft::log(&app, &state, "error", &error);
-                Err(expected(error))
-        }
-    }
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let state = state.inner().clone();
+            match minecraft::launch(
+                state.clone(),
+                app.clone(),
+                task_id,
+                version_id,
+                instance_id,
+                account_id,
+                server_address,
+                graphics_retry.unwrap_or(false),
+            )
+            .await
+            {
+                Ok(result) => Ok(result),
+                Err(error) => {
+                    minecraft::log(&app, &state, "error", &error);
+                    Err(expected(error))
+                }
+            }
+        })
+        .await
 }
 
 fn registered_folder(
@@ -3501,10 +3543,16 @@ pub fn open_folder(
 pub async fn start_microsoft_login(
     state: Shared<'_>,
     auth: State<'_, Arc<crate::auth::AuthService>>,
+    request_id: Option<String>,
 ) -> Result<crate::auth::DeviceLogin, String> {
-    let client_id =
-        crate::auth_commands::effective_client_id(&state.snapshot()?.config, builtin_client_id());
-    auth.begin_microsoft(&client_id).await
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let client_id =
+                crate::auth_commands::effective_client_id(&state.snapshot()?.config, builtin_client_id());
+            auth.begin_microsoft(&client_id).await
+        })
+        .await
 }
 
 #[cfg(test)]

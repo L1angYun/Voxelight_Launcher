@@ -589,6 +589,8 @@ pub struct LauncherState {
     pub operation: tokio::sync::Mutex<()>,
     pub(crate) lumen: crate::assistant::session::Sessions,
     pub control: crate::downloads::DownloadControl,
+    /// Replayed IPC commands share the first run by request id.
+    pub(crate) request_ledger: crate::request_ledger::RequestLedger,
     pub games: Arc<crate::processes::GameRegistry>,
     /// Per-session reachability verdict for the "auto" download source. A leaf
     /// lock: never taken while holding `active`, never persisted.
@@ -799,6 +801,7 @@ impl LauncherState {
             operation: tokio::sync::Mutex::new(()),
             lumen: Default::default(),
             control,
+            request_ledger: Default::default(),
             games: Default::default(),
             source_verdict: tokio::sync::Mutex::new(None),
             source_settings_changed: std::sync::atomic::AtomicBool::new(false),

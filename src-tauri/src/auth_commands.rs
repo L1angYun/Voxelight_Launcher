@@ -107,8 +107,14 @@ fn remember_existing(state: &LauncherState, value: &AuthenticatedAccount) -> Res
 pub async fn begin_microsoft_login(
     state: State<'_, Arc<LauncherState>>,
     auth: State<'_, Arc<AuthService>>,
+    request_id: Option<String>,
 ) -> AppResult<DeviceLogin> {
-    begin_microsoft_login_inner(state.inner(), auth.inner(), builtin_client_id()).await
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            begin_microsoft_login_inner(state.inner(), auth.inner(), builtin_client_id()).await
+        })
+        .await
 }
 
 pub(crate) async fn begin_microsoft_login_inner(
@@ -131,10 +137,16 @@ pub async fn poll_microsoft_login(
     state: State<'_, Arc<LauncherState>>,
     auth: State<'_, Arc<AuthService>>,
     session_id: String,
+    request_id: Option<String>,
 ) -> AppResult<DevicePoll> {
-    poll_microsoft_login_inner(&state, &auth, &session_id)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            poll_microsoft_login_inner(&state, &auth, &session_id)
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 pub(crate) async fn poll_microsoft_login_inner(
@@ -157,17 +169,23 @@ pub async fn login_authlib(
     password: String,
     profile_id: Option<String>,
     attempt_id: Option<String>,
+    request_id: Option<String>,
 ) -> AppResult<AuthlibLogin> {
-    auth.login_authlib_with_commit(
-        &server,
-        &username,
-        &password,
-        profile_id.as_deref(),
-        attempt_id.as_deref(),
-        SaveLogin(&state),
-    )
-    .await
-    .map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            auth.login_authlib_with_commit(
+                &server,
+                &username,
+                &password,
+                profile_id.as_deref(),
+                attempt_id.as_deref(),
+                SaveLogin(&state),
+            )
+            .await
+            .map_err(expected)
+        })
+        .await
 }
 #[tauri::command]
 pub async fn select_authlib_profile(
@@ -175,20 +193,32 @@ pub async fn select_authlib_profile(
     auth: State<'_, Arc<AuthService>>,
     session_id: String,
     profile_id: String,
+    request_id: Option<String>,
 ) -> AppResult<AuthenticatedAccount> {
-    auth.select_authlib_profile_with_commit(&session_id, &profile_id, SaveLogin(&state))
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            auth.select_authlib_profile_with_commit(&session_id, &profile_id, SaveLogin(&state))
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 #[tauri::command]
 pub async fn refresh_account(
     state: State<'_, Arc<LauncherState>>,
     auth: State<'_, Arc<AuthService>>,
     account_id: String,
+    request_id: Option<String>,
 ) -> AppResult<AuthenticatedAccount> {
-    refresh_account_inner(&state, &auth, &account_id)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            refresh_account_inner(&state, &auth, &account_id)
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 pub(crate) async fn refresh_account_inner(
@@ -246,33 +276,39 @@ pub async fn upload_account_skin(
     account_id: String,
     path: String,
     model: String,
+    request_id: Option<String>,
 ) -> AppResult<PlayerProfile> {
-    let path = grants.consume(PathUse::Skin, &path, &window)?;
-    let path = path.as_path();
-    if !path.is_absolute()
-        || path
-            .extension()
-            .is_none_or(|e| !e.eq_ignore_ascii_case("png"))
-    {
-        return Err(expected("请选择本地绝对路径的 PNG 皮肤文件"));
-    }
-    let metadata = std::fs::metadata(path).map_err(|e| expected(e.to_string()))?;
-    if !metadata.is_file() || metadata.len() > 1024 * 1024 {
-        return Err(expected("皮肤文件须为不超过 1 MB 的 PNG"));
-    }
-    let bytes = std::fs::read(path).map_err(|e| expected(e.to_string()))?;
-    let generation = auth.account_generation(&account_id).map_err(expected)?;
-    let save = SaveRefresh(&state, Some(&app));
-    let result = auth
-        .upload_skin(&account_id, &bytes, &model, save)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let path = grants.consume(PathUse::Skin, &path, &window)?;
+            let path = path.as_path();
+            if !path.is_absolute()
+                || path
+                    .extension()
+                    .is_none_or(|e| !e.eq_ignore_ascii_case("png"))
+            {
+                return Err(expected("请选择本地绝对路径的 PNG 皮肤文件"));
+            }
+            let metadata = std::fs::metadata(path).map_err(|e| expected(e.to_string()))?;
+            if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+                return Err(expected("皮肤文件须为不超过 1 MB 的 PNG"));
+            }
+            let bytes = std::fs::read(path).map_err(|e| expected(e.to_string()))?;
+            let generation = auth.account_generation(&account_id).map_err(expected)?;
+            let save = SaveRefresh(&state, Some(&app));
+            let result = auth
+                .upload_skin(&account_id, &bytes, &model, save)
+                .await
+                .map_err(expected)?;
+            let account = auth.account_info(&account_id, save).await.map_err(expected)?;
+            auth.update_current_account(&account_id, &generation, || {
+                remember_existing(&state, &account)
+            })
+            .map_err(expected)?;
+            Ok(result)
+        })
         .await
-        .map_err(expected)?;
-    let account = auth.account_info(&account_id, save).await.map_err(expected)?;
-    auth.update_current_account(&account_id, &generation, || {
-        remember_existing(&state, &account)
-    })
-    .map_err(expected)?;
-    Ok(result)
 }
 #[tauri::command]
 pub async fn reset_account_skin(
@@ -280,16 +316,22 @@ pub async fn reset_account_skin(
     state: State<'_, Arc<LauncherState>>,
     auth: State<'_, Arc<AuthService>>,
     account_id: String,
+    request_id: Option<String>,
 ) -> AppResult<PlayerProfile> {
-    let generation = auth.account_generation(&account_id).map_err(expected)?;
-    let save = SaveRefresh(&state, Some(&app));
-    let result = auth.reset_skin(&account_id, save).await.map_err(expected)?;
-    let account = auth.account_info(&account_id, save).await.map_err(expected)?;
-    auth.update_current_account(&account_id, &generation, || {
-        remember_existing(&state, &account)
-    })
-    .map_err(expected)?;
-    Ok(result)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let generation = auth.account_generation(&account_id).map_err(expected)?;
+            let save = SaveRefresh(&state, Some(&app));
+            let result = auth.reset_skin(&account_id, save).await.map_err(expected)?;
+            let account = auth.account_info(&account_id, save).await.map_err(expected)?;
+            auth.update_current_account(&account_id, &generation, || {
+                remember_existing(&state, &account)
+            })
+            .map_err(expected)?;
+            Ok(result)
+        })
+        .await
 }
 #[tauri::command]
 pub async fn select_account_cape(
@@ -298,10 +340,16 @@ pub async fn select_account_cape(
     auth: State<'_, Arc<AuthService>>,
     account_id: String,
     cape_id: Option<String>,
+    request_id: Option<String>,
 ) -> AppResult<PlayerProfile> {
-    auth.select_cape(&account_id, cape_id.as_deref(), SaveRefresh(&state, Some(&app)))
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            auth.select_cape(&account_id, cape_id.as_deref(), SaveRefresh(&state, Some(&app)))
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 #[tauri::command]
 pub fn set_service_secret(
