@@ -3,11 +3,14 @@
 // signing, because signing changes the installer's bytes. The manifest uses
 // the GitHub release shape that the launcher reads:
 //   {"tag_name":"v<x.y.z>","draft":false,"prerelease":false,
-//    "assets":[{"name":"VoxelightLauncher-<x.y.z>-x64-setup.exe","size":<bytes>,"digest":"sha256:<hex>"}]}
+//    "assets":[{"name":"VoxelightLauncher-<x.y.z>-x64-setup.exe","size":<bytes>,"digest":"sha256:<hex>"}],
+//    "body":"<release notes>"}
+// The body is the release page's own text: an update check that falls back to
+// update.json (GitHub's rate limit, Gitee's 403) still shows the notes.
 // The installer is copied, never overwriting anything, under that fixed name
 // without spaces, next to update.json. Nothing is uploaded, signed or run.
 //
-// Usage: node scripts/release-metadata.mjs --installer "<final VoxelightLauncher-<x.y.z>-x64-setup.exe>" --out <new or empty directory>
+// Usage: node scripts/release-metadata.mjs --installer "<final VoxelightLauncher-<x.y.z>-x64-setup.exe>" --notes <release body .md> --out <new or empty directory>
 import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
@@ -22,6 +25,21 @@ export const installerName = (version) => `VoxelightLauncher-${version}-x64-setu
 export const tauriOutputName = (version) => `Voxelight Launcher_${version}_x64-setup.exe`;
 /** Preserved raw NSIS payload artifact name (never published as the release installer). */
 export const rawNsisName = (version) => `Voxelight Launcher_${version}_x64-nsis.exe`;
+/** Leaves room for the rest of update.json in its 128 KiB limit (prepare-release-assets.mjs). */
+export const MAX_NOTES_BYTES = 112 * 1024;
+/**
+ * The release notes exactly as the release page gets them when publishing:
+ * no BOM, LF line ends, trimmed, one final newline.
+ */
+export function releaseNotes(file) {
+  const text = readFileSync(file, "utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n").trim();
+  if (!text) throw new Error("The release notes are empty.");
+  const notes = `${text}\n`;
+  if (Buffer.byteLength(notes) > MAX_NOTES_BYTES) {
+    throw new Error(`The release notes are larger than update.json can carry (${MAX_NOTES_BYTES / 1024} KiB).`);
+  }
+  return notes;
+}
 /**
  * Literal compiled into Voxelight Setup by `setup/src-tauri/src/lib.rs`.
  * Its presence proves the selected executable is Setup, not the raw NSIS
@@ -153,7 +171,7 @@ export function stageOutput(out, build) {
 }
 
 /** Copies the installer under its fixed name and writes update.json from the copied bytes. */
-export function writeMetadata({ root, installer, out, prerelease = false }) {
+export function writeMetadata({ root, installer, out, notes, prerelease = false }) {
   const version = projectVersion(root, { allowPrerelease: prerelease });
   const isPrerelease = PRERELEASE.test(version);
   if (prerelease && !isPrerelease) {
@@ -177,12 +195,14 @@ export function writeMetadata({ root, installer, out, prerelease = false }) {
   if (bytes.length !== stat.size) throw new Error("The installer changed while it was read.");
   assertSetupExecutable(bytes, version);
   const digest = sha256(bytes);
+  const body = notes === undefined ? undefined : releaseNotes(notes);
 
   const manifest = {
     tag_name: `v${version}`,
     draft: false,
     prerelease: isPrerelease,
     assets: [{ name: installerName(version), size: bytes.length, digest: `sha256:${digest}` }],
+    ...(body === undefined ? {} : { body }),
   };
   return stageOutput(output, (write) => {
     const target = path.join(output, installerName(version));
@@ -205,10 +225,13 @@ function argument(name) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const notes = argument("--notes");
+    if (!notes) throw new Error("--notes <release body .md> is required: update.json carries the release notes.");
     const result = writeMetadata({
       root,
       installer: argument("--installer"),
       out: argument("--out"),
+      notes,
       prerelease: process.argv.includes("--prerelease"),
     });
     console.log(`installer: ${result.installer}`);

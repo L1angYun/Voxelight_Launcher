@@ -1,7 +1,8 @@
 use super::checker::{check, check_channel, classify, classify_semver, select, Answer, Offer, RateLimit};
 use super::manifest::{
     display_version, parse_release, parse_release_for_channel, parse_running_version, parse_semver, parse_version,
-    pick_gitee_release, pick_gitee_release_for_channel, pick_github_release, strict_json, Package, PreReleaseStage,
+    pick_gitee_release, pick_gitee_release_for_channel, pick_github_release, strict_json, truncate_notes, Package,
+    PreReleaseStage,
     Release, SemVer,
 };
 use super::sources::{get_file, manifest_location_tag, validate_location, FetchError, Location, Request, Response, Transport};
@@ -791,6 +792,36 @@ fn selection_prefers_higher_versions_and_refuses_disagreeing_installers() {
     assert_eq!(select(Err("down".into()), Some(Ok(b.clone()))).unwrap(), b);
     assert_eq!(select(Ok(a.clone()), Some(Err("down".into()))).unwrap(), a);
     assert_eq!(select(Err("first".into()), Some(Err("second".into()))).err().unwrap(), "first");
+}
+
+#[test]
+fn the_same_version_keeps_the_notes_either_source_carried() {
+    // A fallback reads update.json only, so one of the two answers may come without notes.
+    let plain = release((0, 7, 0), SHA, 5, Source::GitHub);
+    let mut noted = release((0, 7, 0), SHA, 5, Source::Gitee);
+    noted.notes = Some("## Changes".into());
+    let picked = |first: &Release, second: &Release| match select(Ok(Answer::Release(first.clone())), Some(Ok(Answer::Release(second.clone())))) {
+        Ok(Answer::Release(release)) => release,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(picked(&plain, &noted).notes.as_deref(), Some("## Changes"));
+    assert_eq!(picked(&plain, &noted).source, Source::GitHub, "the first answer still wins");
+    assert_eq!(picked(&noted, &plain).notes.as_deref(), Some("## Changes"));
+    let mut bare = plain.clone();
+    bare.package = None;
+    assert_eq!(picked(&noted, &bare).notes.as_deref(), Some("## Changes"));
+    assert_eq!(picked(&bare, &noted).notes.as_deref(), Some("## Changes"));
+}
+
+#[test]
+fn release_notes_of_a_full_release_are_kept_whole_and_longer_ones_end_on_a_whole_line() {
+    let line = "- **A change.** One sentence that says what changed for the player.\n";
+    let full = line.repeat(25_000 / line.chars().count());
+    assert_eq!(truncate_notes(&full), full, "a body the size of 0.7.0's");
+    let long = line.repeat(MAX_NOTES_CHARS / line.chars().count() + 20);
+    let kept = truncate_notes(&long);
+    assert!(kept.chars().count() <= MAX_NOTES_CHARS);
+    assert!(kept.lines().all(|kept_line| format!("{kept_line}\n") == line), "no line is cut in half");
 }
 
 #[test]

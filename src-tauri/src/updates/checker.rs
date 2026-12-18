@@ -172,7 +172,7 @@ async fn read_gitee(transport: &dyn Transport, channel: Channel, limited: &mut b
         return Ok(Answer::NoStableRelease(Source::Gitee));
     };
     let mut release = read_gitee_manifest(transport, &tag, channel).await?;
-    // The mirror's update.json has no body; its release list carries the notes.
+    // update.json carries the notes from 0.7.1 on; before that only the release list did.
     release.notes = release.notes.or(notes);
     Ok(Answer::Release(release))
 }
@@ -242,13 +242,16 @@ pub(crate) fn select(first: Result<Answer, String>, second: Option<Result<Answer
         let installable = higher.package.is_none() && lower.package.is_some() && lower.version > super::current_semver();
         return Ok(Found(if installable { lower } else { higher }));
     }
-    match (&a.package, &b.package) {
+    let (mut kept, other) = match (&a.package, &b.package) {
         (Some(x), Some(y)) if x.size != y.size || x.sha256 != y.sha256 => {
-            Err("GitHub 和 Gitee 上同一版本的安装包不一致，已停止更新".into())
+            return Err("GitHub 和 Gitee 上同一版本的安装包不一致，已停止更新".into());
         }
-        (None, Some(_)) => Ok(Found(b)),
-        _ => Ok(Found(a)),
-    }
+        (None, Some(_)) => (b, a),
+        _ => (a, b),
+    };
+    // A fallback reads update.json only, so the other answer may be the one with notes.
+    kept.notes = kept.notes.or(other.notes);
+    Ok(Found(kept))
 }
 
 /// Runs the check on the Stable channel.

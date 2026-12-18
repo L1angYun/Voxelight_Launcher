@@ -387,7 +387,7 @@ const manifestCases = [
   ["a string draft flag", (m) => (m.draft = "false")],
   ["a null prerelease flag", (m) => (m.prerelease = null)],
   ["a missing stable flag", (m) => delete m.draft],
-  ["an unknown root field", (m) => (m.body = "notes")],
+  ["an unknown root field", (m) => (m.html_url = "https://example.invalid/release")],
   ["no installer entry", (m) => (m.assets = [])],
   ["two installer entries", (m) => (m.assets = [m.assets[0], m.assets[0]])],
   ["an asset object instead of a list", (m) => (m.assets = m.assets[0])],
@@ -401,6 +401,8 @@ const manifestCases = [
   ["a digest without its prefix", (m) => (m.assets[0].digest = m.assets[0].digest.slice(7))],
   ["a missing digest", (m) => delete m.assets[0].digest],
   ["an unknown installer field", (m) => (m.assets[0].url = "https://example.invalid/ignored")],
+  ["release notes that are not text", (m) => (m.body = 7)],
+  ["empty release notes", (m) => (m.body = " \n")],
 ];
 for (const [what, change] of manifestCases) {
   test(`rejects update.json with ${what}`, () => {
@@ -452,7 +454,7 @@ test("rejects update.json bytes with a BOM, in UTF-16 or with invalid UTF-8", ()
 
 test("rejects an oversized update.json before creating output", () => {
   const f = fixture();
-  writeFileSync(f.manifest, MANIFEST_TEXT + " ".repeat(64 * 1024));
+  writeFileSync(f.manifest, MANIFEST_TEXT + " ".repeat(128 * 1024));
   rejected(f, /larger than/);
 });
 
@@ -564,6 +566,43 @@ test("release-metadata copies the final installer under the fixed name and write
   writeFileSync(join(m.base, "source", "source.zip"), SOURCE);
   prepare({ version: VERSION, installer: result.installer, source: join(m.base, "source", "source.zip"), out });
   assert.equal(readdirSync(out).length, 4);
+});
+
+// A fallback update check reads update.json only, so the notes travel in it too.
+test("release-metadata writes the release notes into update.json as publishing sends them, and prepare accepts them", () => {
+  const m = metadataRoot();
+  const notes = join(m.base, "release-body.md");
+  writeFileSync(notes, "\uFEFF\r\n### 中文摘要\r\n\r\n- One **change**\r\n\r\n");
+  const result = writeMetadata({ root: m.base, installer: m.installer, out: m.out, notes });
+  const manifest = JSON.parse(readFileSync(result.manifest, "utf8"));
+  assert.equal(manifest.body, "### 中文摘要\n\n- One **change**\n");
+  assert.deepEqual({ ...manifest, body: undefined }, { ...manifestFor(), body: undefined });
+  const out = join(m.base, "assets");
+  mkdirSync(join(m.base, "source"));
+  writeFileSync(join(m.base, "source", "source.zip"), SOURCE);
+  prepare({ version: VERSION, installer: result.installer, source: join(m.base, "source", "source.zip"), out });
+  assert.equal(JSON.parse(readFileSync(join(out, "update.json"), "utf8")).body, manifest.body);
+});
+
+test("release-metadata refuses empty notes and notes too long for update.json, before writing output", () => {
+  const m = metadataRoot();
+  const empty = join(m.base, "empty.md");
+  writeFileSync(empty, "\r\n  \r\n");
+  assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out, notes: empty }), /notes/);
+  const long = join(m.base, "long.md");
+  writeFileSync(long, "- 一行更新说明\n".repeat(7000));
+  assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out, notes: long }), /notes/);
+  assert.equal(existsSync(m.out), false);
+});
+
+test("the release-metadata command needs the release notes", () => {
+  const m = metadataRoot();
+  const result = spawnSync(process.execPath, [
+    join(root, "scripts", "release-metadata.mjs"), "--installer", m.installer, "--out", m.out,
+  ], { encoding: "utf8", windowsHide: true });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /--notes/);
+  assert.equal(existsSync(m.out), false);
 });
 
 test("release-metadata checks the full embedded Setup version before writing output", () => {

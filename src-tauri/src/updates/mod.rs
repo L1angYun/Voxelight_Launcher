@@ -37,7 +37,7 @@ pub(crate) const GITEE_LATEST: &str = "https://gitee.com/L1angyun/Voxelight_Laun
 pub(crate) const MAX_METADATA_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_RELEASE_LIST_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
-pub(crate) const MAX_NOTES_CHARS: usize = 12_000;
+pub(crate) const MAX_NOTES_CHARS: usize = 48_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

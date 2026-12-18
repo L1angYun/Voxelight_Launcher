@@ -30,7 +30,8 @@ import { createHash } from "node:crypto";
 import { buildRoots, findBuildPaths } from "./check-binary-paths.mjs";
 import { assertEmptyOutput, assertNoLinks, assertSetupExecutable, installerName, MAX_INSTALLER_BYTES, PRERELEASE, STABLE, stageOutput } from "./release-metadata.mjs";
 
-export const MAX_MANIFEST_BYTES = 64 * 1024;
+/** update.json with full Chinese and English notes; the launcher reads up to 256 KiB. */
+export const MAX_MANIFEST_BYTES = 128 * 1024;
 export const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
 export const sourceName = (version) => `VoxelightLauncher-${version}-source.zip`;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -119,7 +120,12 @@ function exactKeys(value, keys, what) {
 
 /** The manifest must describe `installer` exactly (name, size and SHA-256). */
 export function checkManifest(manifest, version, installer, { prerelease = false } = {}) {
-  exactKeys(manifest, ["tag_name", "draft", "prerelease", "assets"], "update.json");
+  // The release notes ride along from 0.7.1 on; older manifests have none.
+  const notes = Object.hasOwn(manifest ?? {}, "body");
+  exactKeys(manifest, ["tag_name", "draft", "prerelease", "assets", ...(notes ? ["body"] : [])], "update.json");
+  if (notes && (typeof manifest.body !== "string" || !manifest.body.trim())) {
+    throw new Error("update.json release notes must be nonempty text.");
+  }
   const expectedPrerelease = prerelease && PRERELEASE.test(version);
   if (manifest.tag_name !== `v${version}` || manifest.draft !== false || manifest.prerelease !== expectedPrerelease) {
     throw new Error(

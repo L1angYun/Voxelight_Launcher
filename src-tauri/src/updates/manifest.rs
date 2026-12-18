@@ -296,8 +296,16 @@ pub(crate) fn parse_release_for_channel(
     Ok(Release { version, tag: tag.to_owned(), source, notes, package })
 }
 
+/// Release notes without control characters. A body longer than the limit
+/// ends at the last whole line that fits, never in the middle of a sentence.
 pub(crate) fn truncate_notes(text: &str) -> String {
-    text.chars().filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t')).take(MAX_NOTES_CHARS).collect()
+    let clean: Vec<char> = text.chars().filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t')).collect();
+    if clean.len() <= MAX_NOTES_CHARS {
+        return clean.into_iter().collect();
+    }
+    let fits = &clean[..MAX_NOTES_CHARS];
+    let end = fits.iter().rposition(|ch| *ch == '\n').unwrap_or(MAX_NOTES_CHARS);
+    fits[..end].iter().collect()
 }
 
 fn read_package(root: &Map<String, Value>, version: SemVer, tag: &str, source: Source) -> Result<Option<Package>, String> {
