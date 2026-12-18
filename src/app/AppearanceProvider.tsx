@@ -294,6 +294,9 @@ export function AppearanceProvider({
         styleRef.current.textContent = css;
       }
     }
+    // The sheet changes no attribute, so canvas painters that read the accent
+    // once (the lattice cursor) watch this mark for a new one.
+    if (typeof document !== "undefined") document.documentElement.dataset.accent = accentScale.base;
   }, [accentScale]);
 
   useEffect(() => () => {

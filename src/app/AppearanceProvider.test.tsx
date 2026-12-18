@@ -145,6 +145,16 @@ describe("appearance and accessibility preferences", () => {
     expect(accentToken("--accent")).toBe(buildAccentScale(DEFAULT_ACCENT, "light").base);
   });
 
+  // Canvas painters read the accent once and watch the root for changes; the
+  // tokens sheet itself changes no attribute, so the root names each accent.
+  it("marks the root with each accent it writes, including a system accent that arrives late", () => {
+    render({ ...defaults, accentSource: "system", accentColor: "#0078d4" }, { ...systemAppearance, accentColor: "" });
+    expect(document.documentElement.dataset.accent).toBe(accentToken("--accent"));
+    render({ ...defaults, accentSource: "system", accentColor: "#0078d4" }, { ...systemAppearance, accentColor: "#f091a0" });
+    expect(accentToken("--accent")).not.toBe(buildAccentScale(DEFAULT_ACCENT, "light").base);
+    expect(document.documentElement.dataset.accent).toBe(accentToken("--accent"));
+  });
+
   it("resolves the retired voxelight source through the system accent instead of the old green", () => {
     render({ ...defaults, accentSource: "voxelight", accentColor: "#123457" }, { ...systemAppearance, accentColor: "#123456" });
     expect(current.accentColor).toBe("#123456");

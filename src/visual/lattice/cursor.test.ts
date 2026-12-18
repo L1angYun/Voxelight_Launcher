@@ -230,11 +230,13 @@ afterEach(() => {
 });
 
 describe("Lattice cursor halo", () => {
-  it("keeps dots that trail a fast pointer inside the bitmap instead of cutting them at an invisible box", () => {
+  it("keeps dots on their way back from a control inside the bitmap instead of cutting them at an invisible box", () => {
+    const { button } = card();
     halo = mountCursorHalo(document.body);
-    pointer(document.body, 300, 300);
+    pointer(button, 530, 300);
     settle();
-    // A fast move: the dots spring after the pointer and are still far behind it.
+    // A fast move off the card: the dots spring from its corners to the pointer
+    // and are still far from it.
     pointer(document.body, 760, 520);
     frame(2100);
     frame(2117);
@@ -353,6 +355,45 @@ describe("Lattice cursor halo", () => {
     expect(outline.style.visibility).toBe("visible");
     settle(2000); expect(callbacks.size).toBe(0);
     expect(circles).toHaveLength(31);
+  });
+
+  // The accent tokens live in an adopted stylesheet, so a system accent that
+  // arrives after the halo mounted touches no attribute the halo watched: the
+  // ring stayed the default blue on a pink theme.
+  it("takes the accent again when the launcher marks a new accent on the root", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = ":root { --accent-indicator: #527b2f; }";
+    document.head.append(sheet);
+    halo = mountCursorHalo(document.body);
+    pointer(document.body, 400, 300); settle();
+    expect(context.fillStyle).toBe("#527b2f");
+    sheet.textContent = ":root { --accent-indicator: #b3546a; }";
+    document.documentElement.dataset.accent = "#b3546a";
+    await Promise.resolve(); frame(2000);
+    expect(context.fillStyle).toBe("#b3546a");
+    sheet.remove();
+    delete document.documentElement.dataset.accent;
+  });
+
+  // The ring is the pointer's own: a spring that chased it trailed 85 px
+  // behind a pointer crossing the window at 800 px a second.
+  it("keeps the free orbit on a moving pointer instead of trailing it", () => {
+    halo = mountCursorHalo(document.body);
+    pointer(document.body, 200, 300);
+    settle();
+    let time = 2000;
+    for (let step = 1; step <= 40; step += 1) {
+      const x = 200 + step * 20, y = 300 + step * 6;
+      pointer(document.body, x, y);
+      time += 1000 / 60;
+      frame(time);
+      const ring = circles.slice(0, 30);
+      expect(ring).toHaveLength(30);
+      const cx = ring.reduce((sum, point) => sum + point.x, 0) / ring.length;
+      const cy = ring.reduce((sum, point) => sum + point.y, 0) / ring.length;
+      expect(Math.hypot(cx - x, cy - y)).toBeLessThan(1);
+      for (const point of ring) expect(Math.abs(Math.hypot(point.x - x, point.y - y) - 18)).toBeLessThan(3);
+    }
   });
 
   it("uses readable primary ink for the control contour", () => {

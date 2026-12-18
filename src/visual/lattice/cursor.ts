@@ -176,6 +176,9 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   let inside = false;
   let px = 0;
   let py = 0;
+  // Where the pointer was when the dots last moved with it.
+  let carriedX = 0;
+  let carriedY = 0;
   let previousTime: number | null = null;
   let frame: number | null = null;
   let target: HTMLElement | null = null;
@@ -466,6 +469,8 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   function initialize(x: number, y: number) {
     if (initialized) return;
     initialized = true;
+    carriedX = x;
+    carriedY = y;
     for (let index = 0; index < dots.activeCount; index += 1) {
       dots.place(index, x + orbit[index].x, y + orbit[index].y);
       dots.alpha[index] = 0.9;
@@ -509,9 +514,17 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
         dots.setHome(i, bounds.left - pad + contour[i].x, bounds.top - pad + contour[i].y, 0.95);
       }
     } else {
+      // Off a control the ring goes where the pointer goes, at once; the
+      // springs only shape it, as it gathers from a control's corners.
+      const carryX = px - carriedX, carryY = py - carriedY;
+      if (carryX !== 0 || carryY !== 0) {
+        for (let i = 0; i < dots.activeCount; i += 1) { dots.x[i] += carryX; dots.y[i] += carryY; }
+      }
       fitDotsCanvas(px - free, py - free, px + free, py + free);
       for (let i = 0; i < dots.activeCount; i += 1) dots.setHome(i, px + orbit[i].x, py + orbit[i].y, 0.9);
     }
+    carriedX = px;
+    carriedY = py;
     // Advance low-FPS input by elapsed time without changing the field's stall cap.
     let remaining = elapsed;
     while (remaining > 1e-9) {
@@ -759,6 +772,8 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       "data-reduced-motion",
       "data-high-contrast",
       "data-theme", "data-motion-tier", "style",
+      // The accent tokens are an adopted stylesheet; the launcher marks each new accent here.
+      "data-accent",
     ],
   });
   targetObserver = new MutationObserver(() => { policyChanged(); observeTargetAncestry(); schedule(); });
