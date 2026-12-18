@@ -388,17 +388,38 @@ describe("AssistantDialog", () => {
     expect(document.body.textContent).toContain("Crash caused by missing Fabric API dependency.");
   });
 
-  it("cancels a running wake on close and never renders its late reply", async () => {
+  it("keeps a running wake going when closed and shows its reply on reopening", async () => {
     let finish!: (value: AssistantTurnResponse) => void;
     commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("wake")
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve as typeof finish; }));
     await renderDialog({ wakeRequest: { id: 3, reason: "Crash", prompt: "Diagnose it", autoSend: true } });
     await renderDialog({ open: false });
-    expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "wake" });
     await act(async () => finish({
       reply: "Late diagnostic", traces: [], pendingApprovals: [], ...sessionMeta, handle: null, model: "m", provider: "openai",
     }));
-    expect(document.body.textContent).not.toContain("Late diagnostic");
+    commandMock.mockResolvedValue(statusFixture());
+    await renderDialog({});
+    expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", expect.anything());
+    expect(document.body.textContent).toContain("Late diagnostic");
+  });
+
+  it("grows to the window and back with the maximize button", async () => {
+    commandMock.mockResolvedValue(statusFixture());
+    await renderDialog();
+    const dialog = document.querySelector<HTMLElement>(".vx-assistant-dialog")!;
+    const toggle = () => document.querySelector<HTMLButtonElement>(".vx-assistant-dialog .vx-dialog__header-actions button[aria-pressed]")!;
+    expect(dialog.classList.contains("vx-assistant-dialog--maximized")).toBe(false);
+    expect(toggle().getAttribute("aria-label")).toBe("Maximize");
+    await act(async () => toggle().click());
+    expect(dialog.classList.contains("vx-assistant-dialog--maximized")).toBe(true);
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(toggle().getAttribute("aria-label")).toBe("Restore");
+    // It stays large when closed and opened again.
+    await renderDialog({ open: false });
+    await renderDialog();
+    expect(dialog.classList.contains("vx-assistant-dialog--maximized")).toBe(true);
+    await act(async () => toggle().click());
+    expect(dialog.classList.contains("vx-assistant-dialog--maximized")).toBe(false);
   });
 
   it("keeps a message the user had not sent when a crash wakes Lumen", async () => {
@@ -645,10 +666,11 @@ describe("AssistantDialog", () => {
       await renderDialog();
       await askStarter();
       await renderDialog({ open: false });
-      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
+      expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", expect.anything());
 
       commandMock.mockResolvedValueOnce(nextStatus);
       await renderDialog();
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
       expect(transcript()).toContain("First service answer");
       expect(document.querySelectorAll(".vx-assistant-transcript [role=status]")).toHaveLength(1);
       commandMock.mockResolvedValueOnce("next").mockResolvedValueOnce({ ...answer("Second answer"), sessionId: "next" });
@@ -661,16 +683,76 @@ describe("AssistantDialog", () => {
       expect(transcript()).toContain("Second answer");
     });
 
-    it("cancels a session that finishes opening after close before sending its prompt", async () => {
+    it("still sends a question asked just before closing and keeps its answer", async () => {
       let finish!: (id: string) => void;
       commandMock.mockResolvedValueOnce(statusFixture())
-        .mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+        .mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }))
+        .mockResolvedValueOnce({ ...answer("Answered while closed"), sessionId: "kept" });
       await renderDialog();
       await askStarter();
       await renderDialog({ open: false });
-      await act(async () => finish("stale"));
-      expect(requests()).toEqual([]);
-      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "stale" });
+      await act(async () => finish("kept"));
+      expect(requests()).toHaveLength(1);
+      expect(requests()[0]).toMatchObject({ sessionId: "kept" });
+      expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", expect.anything());
+      commandMock.mockResolvedValue(statusFixture());
+      await renderDialog();
+      expect(transcript()).toContain("Answered while closed");
+    });
+
+    it("keeps the conversation when closed and continues it after reopening", async () => {
+      commandMock.mockImplementation(async (name) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "session";
+        if (name === "assistant_chat") return answer("Kept answer");
+        return null;
+      });
+      await renderDialog();
+      await askStarter();
+      await renderDialog({ open: false });
+      await renderDialog();
+      expect(transcript()).toContain("Kept answer");
+      expect(document.querySelectorAll(".vx-assistant-transcript [role=status]")).toHaveLength(0);
+      await askTyped("And the next step?");
+      expect(commandMock.mock.calls.filter(([name]) => name === "open_assistant_session")).toHaveLength(1);
+      expect(requests()[1]).toEqual({ sessionId: "session", prompt: "And the next step?" });
+      expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", expect.anything());
+    });
+
+    it("starts a new conversation quietly when the old one went idle past Lumen's limit", async () => {
+      let now = Date.parse("2026-12-18T10:00:00Z");
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      let opened = 0;
+      commandMock.mockImplementation(async (name) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return `session-${++opened}`;
+        if (name === "assistant_chat") return { ...answer("An answer"), sessionId: `session-${opened}` };
+        return null;
+      });
+      await renderDialog();
+      await askStarter();
+      await renderDialog({ open: false });
+      now += 31 * 60 * 1000;
+      await renderDialog();
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session-1" });
+      expect(transcript()).toContain("An answer");
+      expect(transcript()).toContain("New conversation");
+      await askTyped("Still there?");
+      expect(requests()[1]).toEqual({ sessionId: "session-2", prompt: "Still there?" });
+      expect(document.querySelector(".vx-assistant-dialog [role=alert]")).toBeNull();
+    });
+
+    it("lets Clear stop a reply that is still being written", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session")
+        .mockImplementationOnce(() => new Promise(() => {}));
+      await renderDialog();
+      await askStarter();
+      expect(sendButton().getAttribute("aria-busy")).toBe("true");
+      const clear = buttonByText("Clear");
+      expect(clear.disabled).toBe(false);
+      await act(async () => clear.click());
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
+      expect(sendButton().getAttribute("aria-busy")).not.toBe("true");
     });
 
     it("drops a late answer from the old service but still reloads what its tools changed", async () => {
@@ -1068,6 +1150,9 @@ describe("AssistantDialog", () => {
         await askStarter();
         expect(tauriEvents.count("lumen://child")).toBe(1);
         await renderDialog({ open: false });
+        expect(tauriEvents.count("lumen://child")).toBe(1);
+        await renderDialog();
+        await act(async () => buttonByText("Clear").click());
         expect(tauriEvents.count("lumen://child")).toBe(0);
       });
 

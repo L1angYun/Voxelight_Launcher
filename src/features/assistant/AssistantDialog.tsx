@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, ChevronRight, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
   assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
@@ -9,7 +9,7 @@ import {
 import { composing } from "../../lib/composition";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
+import { Button, IconButton } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { LumenMark, LumenStar } from "../../components/ui/LumenStar";
 import { MarkdownText } from "../../components/ui/MarkdownText";
@@ -66,6 +66,10 @@ type Retryable =
   | { kind: "wake"; prompt: string; useAuto?: boolean }
   | { kind: "retry"; request: AssistantAnswerRetry };
 type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
+
+/** Rust lets a conversation go 30 minutes after its last turn. A minute less
+    here, so a message is never sent into one that is just expiring. */
+const CONVERSATION_IDLE_MS = 29 * 60 * 1000;
 
 const CONTEXT_PAGES = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"] as const;
 type ContextPage = (typeof CONTEXT_PAGES)[number];
@@ -284,6 +288,9 @@ export function AssistantDialog({
   const serviceRef = useRef(service);
   const generationRef = useRef(0);
   const sessionIdRef = useRef<string | null>(null);
+  // When the conversation last finished a turn; Rust times it out from there.
+  const lastTurnAtRef = useRef(0);
+  const [maximized, setMaximized] = useState(false);
   const wakeIdRef = useRef<string | null>(null);
   const afterWakeRef = useRef<{ id: string; useAuto?: boolean } | undefined>(undefined);
   const childWatchRef = useRef<{ sessionId: string; watch: Promise<ChildWatch | null> } | null>(null);
@@ -361,10 +368,23 @@ export function AssistantDialog({
   useEffect(() => {
     const previous = serviceRef.current;
     serviceRef.current = service;
-    if (!open) startSession(false, "fresh", status?.profileId);
-    else if (previous && previous !== service) startSession(false, "service", status?.profileId);
-    // Only a change of service or visibility starts a new conversation.
-  }, [open, service, startSession]);
+    if (previous && previous !== service) startSession(false, "service", status?.profileId);
+    // Only a change of service starts a new conversation. Closing the dialog
+    // keeps it, and a reply still being written goes on; Clear ends it.
+  }, [service, startSession]);
+
+  // A conversation left longer than Rust keeps it starts over quietly, with
+  // the earlier messages still shown above a "new conversation" line.
+  const expireIdleConversation = useCallback(() => {
+    const held = sessionIdRef.current !== null || afterWakeRef.current !== undefined;
+    if (held && !inFlightRef.current && Date.now() - lastTurnAtRef.current > CONVERSATION_IDLE_MS) {
+      startSession(false, "fresh", status?.profileId);
+    }
+  }, [startSession, status?.profileId]);
+
+  useEffect(() => {
+    if (open) expireIdleConversation();
+  }, [open, expireIdleConversation]);
 
   // Standalone usage (e.g. unit tests outside LumenProvider) fetches status directly.
   const loadLocalStatus = useCallback(async () => {
@@ -654,6 +674,7 @@ export function AssistantDialog({
     } finally {
       if (generation === generationRef.current) {
         inFlightRef.current = false;
+        lastTurnAtRef.current = Date.now();
         if (mountedRef.current) {
           setBusy(false);
           setChildLive(null);
@@ -666,6 +687,7 @@ export function AssistantDialog({
     const content = rawPrompt.trim();
     if (!content || switching || inFlightRef.current) return;
     if (lastRequestRef.current?.kind === "retry") startSession(false, "fresh");
+    else expireIdleConversation();
     const currentEntries = entriesRef.current;
     const nextUser: TranscriptEntry = {
       id: `user-${Date.now()}-${currentEntries.length}`,
@@ -683,7 +705,7 @@ export function AssistantDialog({
     atLatestRef.current = true;
     setAtLatest(true);
     await runTurn({ kind: options.wake ? "wake" : "prompt", prompt: content });
-  }, [runTurn, startSession, switching]);
+  }, [runTurn, startSession, switching, expireIdleConversation]);
 
   useEffect(() => {
     if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
@@ -911,23 +933,31 @@ export function AssistantDialog({
       title={t("shell:assistant.title")}
       description={headerMeta}
       closeLabel={t("common:a11y.closeDialog")}
-      className="vx-assistant-dialog"
+      className={maximized ? "vx-assistant-dialog vx-assistant-dialog--maximized" : "vx-assistant-dialog"}
       titleIcon={<LumenMark width={20} height={20} />}
-      headerActions={switcher && status ? (
-        <Select
-          aria-label={t("shell:assistant.profile")}
-          className="vx-assistant-profile"
-          value={status.profileId}
-          disabled={switching || busy || locked}
-          onChange={(value) => void switchProfile(value)}
-          options={profiles.map((item) => {
-            const state = readiness.get(item.id);
-            const metadata = state?.notReadyReason ? t(`settings:assistant.profiles.state.${state.notReadyReason}`)
-              : item.model || t("shell:assistant.profileNoModel");
-            return { value: item.id, label: item.name, metadata, disabled: !item.model || !state?.ready };
-          })}
+      headerActions={<>
+        {switcher && status ? (
+          <Select
+            aria-label={t("shell:assistant.profile")}
+            className="vx-assistant-profile"
+            value={status.profileId}
+            disabled={switching || busy || locked}
+            onChange={(value) => void switchProfile(value)}
+            options={profiles.map((item) => {
+              const state = readiness.get(item.id);
+              const metadata = state?.notReadyReason ? t(`settings:assistant.profiles.state.${state.notReadyReason}`)
+                : item.model || t("shell:assistant.profileNoModel");
+              return { value: item.id, label: item.name, metadata, disabled: !item.model || !state?.ready };
+            })}
+          />
+        ) : null}
+        <IconButton
+          label={maximized ? t("common:actions.restore") : t("common:actions.maximize")}
+          icon={maximized ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+          aria-pressed={maximized}
+          onClick={() => setMaximized((value) => !value)}
         />
-      ) : undefined}
+      </>}
     >
       <div className="vx-assistant-shell" data-testid="assistant-dialog-body">
         <div className="vx-assistant-bar">
@@ -1277,7 +1307,8 @@ export function AssistantDialog({
               variant="ghost"
               size="sm"
               icon={<Trash2 size={ICON.sm} />}
-              disabled={busy || locked || (entries.length === 0 && pendingApprovals.length === 0)}
+              // While a reply is being written, Clear is how to stop it.
+              disabled={locked || (!busy && entries.length === 0 && pendingApprovals.length === 0)}
               onClick={() => startSession(true)}
             >
               {t("shell:assistant.clear")}

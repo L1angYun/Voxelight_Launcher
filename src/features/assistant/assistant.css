@@ -17,6 +17,30 @@
   display: flex;
 }
 
+/* Maximize grows Lumen to the window and back on the same ease, so the edges
+   travel instead of jumping. The open and close motion stays as it was. */
+.vx-assistant-dialog {
+  transition:
+    opacity var(--duration-overlay) var(--ease-overlay),
+    transform var(--duration-overlay) var(--ease-overlay),
+    display var(--duration-overlay) var(--ease-overlay) allow-discrete,
+    overlay var(--duration-overlay) var(--ease-overlay) allow-discrete,
+    width var(--duration-slow) var(--ease-out),
+    height var(--duration-slow) var(--ease-out);
+}
+
+.vx-assistant-dialog--maximized {
+  --assistant-height: calc(100dvh - var(--space-6));
+  width: calc(100vw - var(--space-6));
+}
+
+/* The conversation keeps the normal dialog's reading width, centred, so lines
+   do not stretch across a wide screen; the room goes to height. The side space
+   follows the width as it grows, so the column never jumps. */
+.vx-assistant-dialog--maximized .vx-assistant-shell {
+  padding-inline: max(var(--space-5), calc((100% - var(--dialog-width-xl)) / 2 + var(--space-5)));
+}
+
 /* The title and the provider/model meta share one 64 px row with the close
    control, so the dialog's first action never sits below a paragraph. */
 .vx-assistant-dialog .vx-dialog__header {
