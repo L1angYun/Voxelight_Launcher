@@ -597,6 +597,16 @@ test("installer guard keeps the icon refresh after an update", () => {
   }, /must refresh the icons/);
 });
 
+test("installer guard keeps the classic installer from asking for a language", () => {
+  expectGuardFailure((fixture) => {
+    mutate(fixture, "src-tauri/tauri.conf.json", (source) => {
+      const config = JSON.parse(source);
+      config.bundle.windows.nsis.displayLanguageSelector = true;
+      return JSON.stringify(config, null, 2);
+    });
+  }, /must not ask for a language/);
+});
+
 test("installer guard keeps the uninstaller from asking for a language", () => {
   expectGuardFailure((fixture) => {
     mutate(fixture, installer, (source) =>

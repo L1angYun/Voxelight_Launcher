@@ -35,7 +35,8 @@ assert.equal(nsis.installMode, "currentUser", "NSIS must remain current-user");
 assert.equal(nsis.template, "installer/windows/installer.nsi");
 assert.equal(nsis.installerHooks, "installer/windows/VoxelightPages.nsh");
 assert.deepEqual(nsis.languages, ["English", "SimpChinese"]);
-assert.equal(nsis.displayLanguageSelector, true);
+// NSIS then takes the display language of Windows: Chinese on a Chinese system, English on any other.
+assert.equal(nsis.displayLanguageSelector, false, "The classic installer must not ask for a language");
 assert.deepEqual(nsis.customLanguageFiles, {
   English: "installer/windows/languages/English.nsh",
   SimpChinese: "installer/windows/languages/SimpChinese.nsh",
@@ -129,7 +130,6 @@ assert(
   !template.includes('!include "VoxelightPages.nsh"'),
   "The custom page include must use Tauri's absolute installerHooks path, not a target-relative sibling",
 );
-assert(template.includes("MUI_LANGDLL_DISPLAY"), "Language selector must remain enabled");
 assert(template.includes("MUI_PAGE_INSTFILES"), "Real file-copy progress must use the native install page");
 assert(template.includes("MUI_DIRECTORYPAGE_TEXT_TOP"), "Location copy must use the MUI2 directory-page macro");
 assert(template.includes("DetailPrint \"$(installPreparing)\""), "Install phase must have a real start message");

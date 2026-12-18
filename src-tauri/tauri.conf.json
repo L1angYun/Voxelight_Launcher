@@ -60,7 +60,7 @@
           "English",
           "SimpChinese"
         ],
-        "displayLanguageSelector": true,
+        "displayLanguageSelector": false,
         "customLanguageFiles": {
           "English": "installer/windows/languages/English.nsh",
           "SimpChinese": "installer/windows/languages/SimpChinese.nsh"
