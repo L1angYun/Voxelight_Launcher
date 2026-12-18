@@ -808,14 +808,17 @@ fn sweep_unjournaled(root: &Path, min_age: std::time::Duration) {
 }
 
 fn stage_kept_every_file(before: &[FileRecord], next: &[FileRecord], parked: &[FileRecord]) -> bool {
-    let kept: HashSet<(u64, &str)> = next
-        .iter()
-        .chain(parked)
-        .map(|record| (record.size, record.sha256.as_str()))
-        .collect();
-    before
-        .iter()
-        .all(|record| kept.contains(&(record.size, record.sha256.as_str())))
+    let mut kept: HashMap<(u64, &str), usize> = HashMap::new();
+    for record in next.iter().chain(parked) {
+        *kept.entry((record.size, record.sha256.as_str())).or_default() += 1;
+    }
+    for record in before {
+        match kept.get_mut(&(record.size, record.sha256.as_str())) {
+            Some(count) if *count > 0 => *count -= 1,
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn journal_path(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -2203,6 +2206,23 @@ mod tests {
         assert!(!stage_kept_every_file(&before, &next, &[]), "b.jar vanished");
         assert!(!stage_kept_every_file(&before, &[], &[]), "the whole copy vanished");
         assert!(stage_kept_every_file(&[], &[], &[]), "an empty directory has nothing to keep");
+    }
+
+    #[test]
+    fn audit_b_stage_keeps_duplicate_content_at_different_paths_as_two_files() {
+        let record = |name: &str, bytes: &[u8]| FileRecord {
+            relative: name.into(),
+            size: bytes.len() as u64,
+            sha256: format!("{:x}", sha2::Sha256::digest(bytes)),
+        };
+        let before = [record("a.jar", b"same"), record("b.jar", b"same")];
+        let one_kept = [record("a.jar", b"same")];
+        assert!(
+            !stage_kept_every_file(&before, &one_kept, &[]),
+            "two paths with identical content are two files"
+        );
+        let both_kept = [record("a.jar", b"same"), record("b.jar", b"same")];
+        assert!(stage_kept_every_file(&before, &both_kept, &[]));
     }
 
     #[test]

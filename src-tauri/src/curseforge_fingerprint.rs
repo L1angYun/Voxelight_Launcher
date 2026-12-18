@@ -96,6 +96,7 @@ impl NormalizedMurmur2 {
 }
 
 /// The fingerprint of bytes already in memory.
+#[cfg(test)]
 pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> u32 {
     let normalized_len = bytes
         .iter()

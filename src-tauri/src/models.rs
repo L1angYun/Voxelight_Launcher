@@ -316,6 +316,7 @@ impl Config {
 
     /// A display label for a configured folder: the user's label, otherwise the
     /// folder's own name, never an empty string.
+    #[cfg(test)]
     pub fn game_folder_label(&self, path: &str) -> String {
         if let Some(folder) = self
             .game_folders
@@ -334,21 +335,39 @@ impl Config {
     }
 }
 
-/// One spelling for a game-folder path: separators, case and a trailing slash
-/// never make two records describe different folders. This is the only path
-/// spelling identity; the scan, conversion and launch resolver all use it.
+/// One stable spelling for generated IDs and legacy list de-duplication:
+/// separators and a trailing slash are normalized and ASCII case is folded.
 pub(crate) fn normalized_game_folder_path(folder: &str) -> String {
-    crate::storage::display_profile_path(std::path::Path::new(folder))
+    folder_spelling(folder).to_ascii_lowercase()
+}
+
+fn folder_spelling(folder: &str) -> String {
+    crate::storage::display_profile_path(std::path::Path::new(folder.trim()))
         .trim()
         .replace('\\', "/")
         .trim_end_matches('/')
-        .to_ascii_lowercase()
+        .to_owned()
 }
 
-/// Windows paths are case-insensitive; the rest of the codebase compares ASCII
-/// case for alternate spellings of the same directory.
+/// Two spellings name the same folder only when they are the same spelling or
+/// resolve to the same on-disk canonical path. A case-only difference is not
+/// proof: NTFS folders can be case-sensitive, and a missing path has no
+/// on-disk spelling to compare.
 pub(crate) fn same_game_folder_path(left: &str, right: &str) -> bool {
-    normalized_game_folder_path(left) == normalized_game_folder_path(right)
+    let left_spelling = folder_spelling(left);
+    let right_spelling = folder_spelling(right);
+    if left_spelling == right_spelling {
+        return true;
+    }
+    let canonical = |path: &str| {
+        crate::processes::canonical_existing_ancestor(std::path::Path::new(path.trim()))
+            .ok()
+            .map(|path| folder_spelling(&path.to_string_lossy()))
+    };
+    matches!(
+        (canonical(left), canonical(right)),
+        (Some(left), Some(right)) if left == right
+    )
 }
 
 fn clean_profile_path(value: &mut String) -> bool {
@@ -987,5 +1006,42 @@ mod tests {
         assert!(same_game_folder_path(verbatim, plain));
         assert!(same_game_folder_path(plain, verbatim));
         assert!(!same_game_folder_path(r"\\?\C:\Java\bin\javaw.exe", r"C:\Java\bin\java.exe"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_leaf_uses_the_canonical_existing_parent() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/core-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        let existing = base.join("Existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        let left = existing.join("New").to_string_lossy().into_owned();
+        let other_parent_case = base.join("eXiStInG").join("New").to_string_lossy().into_owned();
+        let other_leaf = existing.join("Other").to_string_lossy().into_owned();
+        let other_leaf_case = existing.join("new").to_string_lossy().into_owned();
+        assert!(
+            same_game_folder_path(&left, &other_parent_case),
+            "an existing parent's case difference must not create a second folder"
+        );
+        assert!(same_game_folder_path(&other_parent_case, &left));
+        assert!(!same_game_folder_path(&left, &other_leaf));
+        assert!(!same_game_folder_path(&left, &other_leaf_case));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn case_different_missing_folders_are_distinct() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/core-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        let left = base.join("FutureGame");
+        let right = base.join("futuregame");
+        let left = left.to_string_lossy().into_owned();
+        let right = right.to_string_lossy().into_owned();
+        assert!(!same_game_folder_path(&left, &right), "a case-only spelling does not prove one folder");
+        assert!(!same_game_folder_path(&right, &left));
+        assert!(same_game_folder_path(&left, &left));
+        assert!(same_game_folder_path(&left, &left.replace('\\', "/")));
     }
 }

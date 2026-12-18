@@ -74,6 +74,7 @@ mod win32 {
     }
 
     /// Waits for `who` to exit. True once it has exited (or was already gone).
+    #[cfg(test)]
     pub(super) fn wait_exit(who: Identity, timeout: Duration) -> bool {
         match open(who) {
             Ok(handle) => {
@@ -264,6 +265,7 @@ pub(crate) fn liveness(who: Identity) -> Liveness {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn wait_exit(who: Identity, timeout: Duration) -> bool {
     #[cfg(windows)]
     {

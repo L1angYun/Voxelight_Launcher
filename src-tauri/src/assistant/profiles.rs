@@ -89,6 +89,7 @@ pub enum Effort {
 }
 
 impl Effort {
+    #[cfg(test)]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -1460,6 +1461,7 @@ pub fn snapshot(state: &LauncherState, id: &str, revision: u64) -> Result<Snapsh
     capture(state, Some((id, revision)), None)
 }
 
+#[cfg(test)]
 pub fn default_snapshot(state: &LauncherState) -> Result<Snapshot, String> {
     capture(state, None, None)
 }

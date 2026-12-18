@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::Path,
     sync::Arc,
     time::Duration,
@@ -792,9 +792,204 @@ pub(crate) fn inspect_zip_limits_controlled(
     if fs::metadata(archive).map_err(|e| e.to_string())?.len() > archive_limit {
         return Err("压缩包大小超过此导入类型的限制".into());
     }
-    let mut zip = ZipArchive::new(fs::File::open(archive).map_err(|e| e.to_string())?)
-        .map_err(|_| "文件不是有效 ZIP 压缩包")?;
+    let mut zip = open_zip_checked(archive)?;
     inspect_zip_reader(&mut zip, total_limit, file_limit, state)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZipPreflightError {
+    TooManyEntries,
+    DirectoryTooLarge,
+    Invalid,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ZipDeclaration {
+    entries: u64,
+    directory_offset: u64,
+    directory_size: u64,
+}
+
+/// Reads the ZIP end records before the parser builds its index, so a forged
+/// header cannot request a large allocation or point outside the real file.
+pub(crate) fn preflight_zip_file(
+    file: &mut fs::File,
+    max_entries: u64,
+    max_directory_size: u64,
+) -> Result<(), ZipPreflightError> {
+    let declaration = declared_zip_directory(file)?;
+    if declaration.entries > max_entries {
+        return Err(ZipPreflightError::TooManyEntries);
+    }
+    if declaration.directory_size > max_directory_size {
+        return Err(ZipPreflightError::DirectoryTooLarge);
+    }
+    let length = file.metadata().map_err(|_| ZipPreflightError::Invalid)?.len();
+    if declaration.directory_offset > length
+        || declaration.directory_size > length - declaration.directory_offset
+    {
+        return Err(ZipPreflightError::Invalid);
+    }
+    Ok(())
+}
+
+fn declared_zip_directory(file: &mut fs::File) -> Result<ZipDeclaration, ZipPreflightError> {
+    const END: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+    const LOCATOR: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
+    let length = file.metadata().map_err(|_| ZipPreflightError::Invalid)?.len();
+    // The reader searches the last 22 bytes plus the 64 KiB comment window and
+    // tolerates a little trailing garbage. Include the locator and enough of
+    // that window that a maximum-length comment still resolves its locator.
+    let tail = length.min(22 + 65_535 + 20 + 1024) as usize;
+    if tail < 22 {
+        return Err(ZipPreflightError::Invalid);
+    }
+    let mut bytes = vec![0u8; tail];
+    file.seek(SeekFrom::End(-(tail as i64))).map_err(|_| ZipPreflightError::Invalid)?;
+    file.read_exact(&mut bytes).map_err(|_| ZipPreflightError::Invalid)?;
+    let base = length - tail as u64;
+    let at = (0..=tail - 22)
+        .rev()
+        .find(|&index| {
+            bytes[index..index + 4] == END
+                && index
+                    + 22
+                    + usize::from(u16::from_le_bytes([bytes[index + 20], bytes[index + 21]]))
+                    <= tail
+        })
+        .ok_or(ZipPreflightError::Invalid)?;
+    let entries_on_disk = u16::from_le_bytes([bytes[at + 8], bytes[at + 9]]);
+    let mut entries = u64::from(u16::from_le_bytes([bytes[at + 10], bytes[at + 11]]));
+    let mut directory_size =
+        u64::from(u32::from_le_bytes(bytes[at + 12..at + 16].try_into().expect("four bytes")));
+    let mut directory_offset =
+        u64::from(u32::from_le_bytes(bytes[at + 16..at + 20].try_into().expect("four bytes")));
+    let uses_zip64 = entries_on_disk == 0xFFFF
+        || entries == 0xFFFF
+        || directory_size == 0xFFFF_FFFF
+        || directory_offset == 0xFFFF_FFFF;
+    if uses_zip64 {
+        if let Some(locator) = at
+            .checked_sub(20)
+            .filter(|&index| bytes[index..index + 4] == LOCATOR)
+        {
+            let locator_disk =
+                u32::from_le_bytes(bytes[locator + 4..locator + 8].try_into().expect("four bytes"));
+            let record_offset = u64::from_le_bytes(
+                bytes[locator + 8..locator + 16].try_into().expect("eight bytes"),
+            );
+            let number_of_disks =
+                u32::from_le_bytes(bytes[locator + 16..locator + 20].try_into().expect("four bytes"));
+            let absolute_locator = base + locator as u64;
+            if number_of_disks > 1
+                || record_offset >= absolute_locator
+                || record_offset > length
+                || length - record_offset < 56
+            {
+                return Err(ZipPreflightError::Invalid);
+            }
+            let record =
+                find_zip64_end_record(file, record_offset, absolute_locator, locator_disk)?;
+            entries = record.entries;
+            directory_size = record.directory_size;
+            directory_offset = record.directory_offset;
+        }
+    }
+    file.seek(SeekFrom::Start(0)).map_err(|_| ZipPreflightError::Invalid)?;
+    Ok(ZipDeclaration { entries, directory_offset, directory_size })
+}
+
+/// The locator stores the ZIP64 end record offset relative to the start of the
+/// ZIP image, which a self-extracting prefix shifts. Scan the range between
+/// that relative offset and the locator for the record the reader accepts.
+fn find_zip64_end_record(
+    file: &mut fs::File,
+    start: u64,
+    end: u64,
+    locator_disk: u32,
+) -> Result<ZipDeclaration, ZipPreflightError> {
+    const END64: [u8; 4] = [0x50, 0x4b, 0x06, 0x06];
+    const CHUNK: usize = 64 * 1024;
+    let mut position = start;
+    let mut carry: Vec<u8> = Vec::new();
+    let mut fallback: Option<ZipDeclaration> = None;
+    while position < end {
+        let window_base = position - carry.len() as u64;
+        let to_read = (end - position).min(CHUNK as u64) as usize;
+        let mut chunk = vec![0u8; to_read];
+        file.seek(SeekFrom::Start(position)).map_err(|_| ZipPreflightError::Invalid)?;
+        file.read_exact(&mut chunk).map_err(|_| ZipPreflightError::Invalid)?;
+        let mut window = Vec::with_capacity(carry.len() + chunk.len());
+        window.extend_from_slice(&carry);
+        window.extend_from_slice(&chunk);
+        let mut offset = 0;
+        while let Some(found) = window[offset..].windows(4).position(|bytes| bytes == END64) {
+            let candidate = window_base + (offset + found) as u64;
+            if candidate < end && candidate.checked_add(56).is_some_and(|take| take <= end) {
+                let mut record = [0u8; 56];
+                file.seek(SeekFrom::Start(candidate)).map_err(|_| ZipPreflightError::Invalid)?;
+                file.read_exact(&mut record).map_err(|_| ZipPreflightError::Invalid)?;
+                let record_size =
+                    u64::from_le_bytes(record[4..12].try_into().expect("eight bytes"));
+                let expected = end - candidate;
+                if record[..4] == END64
+                    && record_size >= 44
+                    && record_size.saturating_add(12) == expected
+                    && u32::from_le_bytes(record[16..20].try_into().expect("four bytes")) == 0
+                    && u32::from_le_bytes(record[20..24].try_into().expect("four bytes"))
+                        == locator_disk
+                {
+                    let entries_on_disk =
+                        u64::from_le_bytes(record[24..32].try_into().expect("eight bytes"));
+                    let entries =
+                        u64::from_le_bytes(record[32..40].try_into().expect("eight bytes"));
+                    if entries_on_disk == entries {
+                        let declaration = ZipDeclaration {
+                            entries,
+                            directory_offset: u64::from_le_bytes(
+                                record[48..56].try_into().expect("eight bytes"),
+                            ),
+                            directory_size: u64::from_le_bytes(
+                                record[40..48].try_into().expect("eight bytes"),
+                            ),
+                        };
+                        // Match the reader: a ZIP64 end record must be able to
+                        // contain its declared central directory before itself.
+                        // A decoy record in a self-extracting prefix is skipped.
+                        let fits = entries
+                            .checked_mul(46)
+                            .and_then(|bytes| bytes.checked_add(declaration.directory_offset))
+                            .is_some_and(|minimum| candidate >= minimum);
+                        if fits {
+                            return Ok(declaration);
+                        }
+                        fallback.get_or_insert(declaration);
+                    }
+                }
+            }
+            offset += found + 1;
+        }
+        let keep = window.len().min(3);
+        carry = window[window.len() - keep..].to_vec();
+        position += to_read as u64;
+    }
+    fallback.ok_or(ZipPreflightError::Invalid)
+}
+
+fn zip_preflight_message(error: ZipPreflightError) -> String {
+    match error {
+        ZipPreflightError::TooManyEntries => "ZIP 文件数量超过限制".into(),
+        ZipPreflightError::DirectoryTooLarge | ZipPreflightError::Invalid => {
+            "文件不是有效 ZIP 压缩包".into()
+        }
+    }
+}
+
+fn open_zip_checked(path: &Path) -> Result<ZipArchive<fs::File>, String> {
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    preflight_zip_file(&mut file, MAX_ZIP_ENTRIES as u64, u64::MAX)
+        .map_err(zip_preflight_message)?;
+    ZipArchive::new(file).map_err(|_| "文件不是有效 ZIP 压缩包".into())
 }
 
 pub(crate) fn inspect_zip_reader<R: std::io::Read + std::io::Seek>(
@@ -804,6 +999,8 @@ pub(crate) fn inspect_zip_reader<R: std::io::Read + std::io::Seek>(
         return Err("ZIP 文件数量超过限制".into());
     }
     let mut total = 0u64;
+    let mut compressed_total = 0u64;
+    let mut ratio_total = 0u64;
     let mut seen = HashSet::new();
     for n in 0..zip.len() {
         if let Some(state) = state { instances::sync_checkpoint(state)?; }
@@ -828,9 +1025,18 @@ pub(crate) fn inspect_zip_reader<R: std::io::Read + std::io::Seek>(
         if total > total_limit || file.size() > file_limit {
             return Err("ZIP 解压大小超过限制".into());
         }
+        if file.compressed_size() > 0 {
+            ratio_total = ratio_total.checked_add(file.size()).ok_or("ZIP 大小溢出")?;
+            compressed_total = compressed_total
+                .checked_add(file.compressed_size())
+                .ok_or("ZIP 大小溢出")?;
+        }
         if suspicious_ratio(file.size(), file.compressed_size()) {
             return Err("ZIP 压缩比例异常，拒绝解压".into());
         }
+    }
+    if suspicious_ratio(ratio_total, compressed_total) {
+        return Err("ZIP 压缩比例异常，拒绝解压".into());
     }
     Ok(())
 }
@@ -838,7 +1044,7 @@ pub(crate) fn inspect_zip_reader<R: std::io::Read + std::io::Seek>(
 pub(crate) const MAX_ZIP_ENTRIES: usize = 100_000;
 
 /// Entries above 1 MiB that expand more than 1000:1 (integer ratio) are refused.
-fn suspicious_ratio(size: u64, compressed: u64) -> bool {
+pub(crate) fn suspicious_ratio(size: u64, compressed: u64) -> bool {
     size > 1024 * 1024 && compressed > 0 && size / compressed > 1000
 }
 pub(crate) fn archive_relative(value: &str) -> Result<(), String> {
@@ -884,8 +1090,7 @@ fn extract_zip_tracking(
 ) -> Result<(), String> {
     inspect_zip_limits_controlled(archive, MAX_ZIP_BYTES, MAX_ZIP_BYTES, MAX_ZIP_BYTES, state)?;
     checked_absolute(destination)?;
-    let mut zip = ZipArchive::new(fs::File::open(archive).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let mut zip = open_zip_checked(archive)?;
     for n in 0..zip.len() {
         if let Some(state) = state {
             tokio::runtime::Handle::current().block_on(state.control.checkpoint())?;
@@ -926,8 +1131,7 @@ fn extract_zip_tracking(
     Ok(())
 }
 fn zip_json<T: DeserializeOwned>(archive: &Path, name: &str) -> Result<T, String> {
-    let mut zip = ZipArchive::new(fs::File::open(archive).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let mut zip = open_zip_checked(archive)?;
     let mut file = zip
         .by_name(name)
         .map_err(|_| format!("压缩包缺少 {name}"))?;
@@ -945,8 +1149,7 @@ fn zip_json<T: DeserializeOwned>(archive: &Path, name: &str) -> Result<T, String
     serde_json::from_slice(&bytes).map_err(|e| format!("整合包清单格式错误：{e}"))
 }
 fn has_entry(path: &Path, name: &str) -> Result<bool, String> {
-    let mut zip = ZipArchive::new(fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let mut zip = open_zip_checked(path)?;
     let found = zip.by_name(name).is_ok();
     Ok(found)
 }
@@ -1668,8 +1871,7 @@ struct McbbsFile {
 
 /// Locate `mmc-pack.json` at the ZIP root or inside a single top-level wrapper folder.
 fn find_multimc_prefix(path: &Path) -> Result<Option<String>, String> {
-    let mut zip = ZipArchive::new(fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let mut zip = open_zip_checked(path)?;
     if zip.by_name("mmc-pack.json").is_ok() {
         return Ok(Some(String::new()));
     }
@@ -1726,7 +1928,7 @@ fn has_mcbbs_manifest(path: &Path) -> Result<Option<&'static str>, String> {
 }
 
 fn multimc_instance_cfg_name(archive: &Path, prefix: &str) -> Option<String> {
-    let mut zip = ZipArchive::new(fs::File::open(archive).ok()?).ok()?;
+    let mut zip = open_zip_checked(archive).ok()?;
     let mut file = zip.by_name(&format!("{prefix}instance.cfg")).ok()?;
     if file.size() > 64 * 1024 {
         return None;
@@ -2014,8 +2216,7 @@ fn inspect_import_archive(
         if manifest["instance"]["versionId"].as_str().is_some_and(|id| !id.is_empty()) {
             let files: Vec<FileRecord> = serde_json::from_value(manifest["files"].clone())
                 .map_err(|_| "个人备份缺少文件校验清单")?;
-            let mut zip = ZipArchive::new(fs::File::open(source).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
+            let mut zip = open_zip_checked(source)?;
             if manifest["formatVersion"] != 1 || zip.len() != files.len() + 1
                 || files.iter().any(|file| !zip.by_name(&file.relative).is_ok_and(|entry| entry.size() == file.size))
             {
@@ -2416,7 +2617,15 @@ async fn import_inner(
     // Publish only after every inventoried file and both generated manifest
     // files are still present. A concurrent cleanup or failed write must never
     // turn into a successful registration with silently missing mods.
-    instances::verify_staged_files(stage, &inventory)?;
+    let profile_relative = format!("{folder}.json");
+    let profile = fs::read(safe_join(stage, &profile_relative)?).map_err(|e| e.to_string())?;
+    let mut expected_inventory = inventory.clone();
+    expected_inventory.push(instances::FileRecord {
+        relative: profile_relative,
+        size: profile.len() as u64,
+        sha256: instances::sha256_bytes(&profile),
+    });
+    instances::verify_staged_files(stage, &expected_inventory)?;
     instances::require_staged_file(stage, &format!("{folder}.json"))?;
     instances::require_staged_file(stage, ".launcher-pack.json")?;
     crate::commands::prepare_isolated_folders(stage)?;
@@ -2523,7 +2732,16 @@ async fn import_personal_backup(
         &version_id,
         &loader,
     )?;
-    instances::verify_staged_files(owned_stage.path(), &backed_up_files)?;
+    let profile_relative = format!("{folder}.json");
+    let profile = fs::read(safe_join(owned_stage.path(), &profile_relative)?)
+        .map_err(|e| e.to_string())?;
+    let mut expected_backup = backed_up_files.clone();
+    expected_backup.push(instances::FileRecord {
+        relative: profile_relative,
+        size: profile.len() as u64,
+        sha256: instances::sha256_bytes(&profile),
+    });
+    instances::verify_staged_files(owned_stage.path(), &expected_backup)?;
     instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
     crate::commands::prepare_isolated_folders(owned_stage.path())?;
     let mut instance = instances::build_version_instance(
@@ -3484,6 +3702,282 @@ mod tests {
             inspect_zip_reader(&mut over, u64::MAX, u64::MAX, None),
             Err("ZIP 文件数量超过限制".into())
         );
+    }
+
+    fn forged_zip64(entries: u64, directory_size: u64, directory_offset: u64) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"PK\x06\x06");
+        bytes.extend_from_slice(&44u64.to_le_bytes());
+        bytes.extend_from_slice(&45u16.to_le_bytes());
+        bytes.extend_from_slice(&45u16.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&entries.to_le_bytes());
+        bytes.extend_from_slice(&entries.to_le_bytes());
+        bytes.extend_from_slice(&directory_size.to_le_bytes());
+        bytes.extend_from_slice(&directory_offset.to_le_bytes());
+        bytes.extend_from_slice(b"PK\x06\x07");
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(b"PK\x05\x06");
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&0xFFFFu16.to_le_bytes());
+        bytes.extend_from_slice(&0xFFFFu16.to_le_bytes());
+        bytes.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        bytes.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn forged_zip_end_records_are_refused_before_opening() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/pack-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let huge_entries = root.join("huge-entries.zip");
+        fs::write(&huge_entries, forged_zip64(1_000_000, 0, 0)).unwrap();
+        assert_eq!(
+            inspect_zip_limits_controlled(
+                &huge_entries,
+                MAX_ZIP_BYTES,
+                MAX_ZIP_BYTES,
+                MAX_ZIP_BYTES,
+                None,
+            )
+            .unwrap_err(),
+            "ZIP 文件数量超过限制"
+        );
+        let directory_past_end = root.join("directory-past-end.zip");
+        fs::write(&directory_past_end, forged_zip64(0, 1_000_000, 0)).unwrap();
+        assert_eq!(
+            inspect_zip_limits_controlled(
+                &directory_past_end,
+                MAX_ZIP_BYTES,
+                MAX_ZIP_BYTES,
+                MAX_ZIP_BYTES,
+                None,
+            )
+            .unwrap_err(),
+            "文件不是有效 ZIP 压缩包"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn classic_zip_with_exact_entry_count(count: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut central = Vec::new();
+        for index in 0..count {
+            let name = format!("f{index:05}");
+            let offset = bytes.len() as u32;
+            bytes.extend_from_slice(b"PK\x03\x04");
+            bytes.extend_from_slice(&20u16.to_le_bytes());
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes.extend_from_slice(name.as_bytes());
+
+            central.extend_from_slice(b"PK\x01\x02");
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let directory_offset = bytes.len() as u32;
+        let directory_size = central.len() as u32;
+        bytes.extend_from_slice(&central);
+        bytes.extend_from_slice(b"PK\x05\x06");
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&(count as u16).to_le_bytes());
+        bytes.extend_from_slice(&(count as u16).to_le_bytes());
+        bytes.extend_from_slice(&directory_size.to_le_bytes());
+        bytes.extend_from_slice(&directory_offset.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes
+    }
+
+    fn stored_zip64_archive(prefix: &[u8], comment: &[u8], trailing: &[u8]) -> Vec<u8> {
+        let name = b"entry.txt";
+        let data = b"hello";
+        let mut image = Vec::new();
+        image.extend_from_slice(b"PK\x03\x04");
+        image.extend_from_slice(&20u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u32.to_le_bytes());
+        image.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        image.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        image.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(name);
+        image.extend_from_slice(data);
+
+        let directory_offset = image.len() as u64;
+        image.extend_from_slice(b"PK\x01\x02");
+        image.extend_from_slice(&20u16.to_le_bytes());
+        image.extend_from_slice(&20u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u32.to_le_bytes());
+        image.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        image.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        image.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u32.to_le_bytes());
+        image.extend_from_slice(&0u32.to_le_bytes());
+        image.extend_from_slice(name);
+        let directory_size = image.len() as u64 - directory_offset;
+        let record_offset = image.len() as u64;
+
+        image.extend_from_slice(b"PK\x06\x06");
+        image.extend_from_slice(&44u64.to_le_bytes());
+        image.extend_from_slice(&45u16.to_le_bytes());
+        image.extend_from_slice(&45u16.to_le_bytes());
+        image.extend_from_slice(&0u32.to_le_bytes());
+        image.extend_from_slice(&0u32.to_le_bytes());
+        image.extend_from_slice(&1u64.to_le_bytes());
+        image.extend_from_slice(&1u64.to_le_bytes());
+        image.extend_from_slice(&directory_size.to_le_bytes());
+        image.extend_from_slice(&directory_offset.to_le_bytes());
+        image.extend_from_slice(b"PK\x06\x07");
+        image.extend_from_slice(&0u32.to_le_bytes());
+        image.extend_from_slice(&record_offset.to_le_bytes());
+        image.extend_from_slice(&1u32.to_le_bytes());
+
+        image.extend_from_slice(b"PK\x05\x06");
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&0u16.to_le_bytes());
+        image.extend_from_slice(&1u16.to_le_bytes());
+        image.extend_from_slice(&1u16.to_le_bytes());
+        image.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        image.extend_from_slice(&(directory_offset as u32).to_le_bytes());
+        image.extend_from_slice(&(comment.len() as u16).to_le_bytes());
+        image.extend(comment);
+
+        let mut bytes = prefix.to_vec();
+        bytes.extend(image);
+        bytes.extend(trailing);
+        bytes
+    }
+
+    #[test]
+    fn classic_zip_with_65535_entries_passes_preflight() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/pack-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("classic-65535.zip");
+        fs::write(&path, classic_zip_with_exact_entry_count(65_535)).unwrap();
+        let reader = ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(reader.len(), 65_535);
+        assert!(
+            open_zip_checked(&path).is_ok(),
+            "preflight refused a classic 65,535-entry archive accepted by ZipArchive::new"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prefixed_zip64_archive_passes_preflight() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/pack-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("prefixed-zip64.zip");
+        let mut prefix = vec![0x90u8; 4096];
+        prefix[..2].copy_from_slice(b"MZ");
+        fs::write(&path, stored_zip64_archive(&prefix, b"", b"")).unwrap();
+        let reader = ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(reader.len(), 1);
+        assert!(
+            open_zip_checked(&path).is_ok(),
+            "preflight refused a prefixed ZIP64 archive accepted by ZipArchive::new"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prefixed_zip64_archive_ignores_an_earlier_decoy_end_record() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/pack-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("prefixed-zip64-decoy.zip");
+        let mut prefix = vec![0x90u8; 4096];
+        prefix[..2].copy_from_slice(b"MZ");
+        let mut bytes = stored_zip64_archive(&prefix, b"", b"");
+        // The locator's record offset is relative to the ZIP image. Put a decoy
+        // ZIP64 end record earlier in the self-extracting prefix; the reader
+        // rejects it as inconsistent and keeps searching for the real record.
+        let locator = bytes.len() - 22 - 20;
+        let decoy = 512usize;
+        let record_size = (locator - decoy - 12) as u64;
+        bytes[decoy..decoy + 4].copy_from_slice(b"PK\x06\x06");
+        bytes[decoy + 4..decoy + 12].copy_from_slice(&record_size.to_le_bytes());
+        bytes[decoy + 12..decoy + 14].copy_from_slice(&45u16.to_le_bytes());
+        bytes[decoy + 14..decoy + 16].copy_from_slice(&45u16.to_le_bytes());
+        bytes[decoy + 16..decoy + 20].copy_from_slice(&0u32.to_le_bytes());
+        bytes[decoy + 20..decoy + 24].copy_from_slice(&0u32.to_le_bytes());
+        bytes[decoy + 24..decoy + 32].copy_from_slice(&1_000_000u64.to_le_bytes());
+        bytes[decoy + 32..decoy + 40].copy_from_slice(&1_000_000u64.to_le_bytes());
+        bytes[decoy + 40..decoy + 48].copy_from_slice(&0u64.to_le_bytes());
+        bytes[decoy + 48..decoy + 56].copy_from_slice(&0u64.to_le_bytes());
+        fs::write(&path, &bytes).unwrap();
+        let reader = ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(reader.len(), 1);
+        assert!(
+            open_zip_checked(&path).is_ok(),
+            "preflight refused a prefixed ZIP64 archive accepted by ZipArchive::new"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip64_archive_with_long_comment_passes_preflight() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/pack-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("long-comment-zip64.zip");
+        let comment = vec![b'c'; 65_535];
+        fs::write(&path, stored_zip64_archive(&[], &comment, &[0u8; 8])).unwrap();
+        let reader = ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(reader.len(), 1);
+        assert_eq!(reader.comment().len(), comment.len());
+        assert!(
+            open_zip_checked(&path).is_ok(),
+            "preflight refused a ZIP64 archive with a maximum-length comment accepted by ZipArchive::new"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

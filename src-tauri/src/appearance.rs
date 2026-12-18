@@ -121,7 +121,9 @@ pub fn export_launcher_config(
     export_launcher_config_inner(state.inner(), path).map_err(expected)
 }
 
-fn read_config_preset(path: &str, previous: &Config) -> Result<Config, String> {
+fn read_config_preset(
+    path: &str,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let target = Path::new(&path);
     if !target.is_absolute() {
         return Err("请选择本地配置文件".into());
@@ -135,75 +137,47 @@ fn read_config_preset(path: &str, previous: &Config) -> Result<Config, String> {
     if value["formatVersion"].as_u64() != Some(1) {
         return Err("请选择本启动器导出的配置预设".into());
     }
-    let mut migrated = crate::storage::migrate_state_json(serde_json::json!({
+    let original = value["config"].as_object().ok_or("config 必须是对象")?;
+    let migrated = crate::storage::migrate_state_json(serde_json::json!({
         "config": value["config"].clone(),
     }))?;
-    // Omitted local paths must not revert to defaults. Older presets still go
-    // through the same migration, sanitization and path authorization.
-    let fields = migrated["config"].as_object_mut().ok_or("config 必须是对象")?;
-    if let serde_json::Value::Object(current) = previous.saved_config() {
-        for (name, value) in current {
-            if !portable_setting(&name) {
-                fields.entry(name).or_insert(value);
-            }
+    let fields = migrated["config"].as_object().ok_or("config 必须是对象")?;
+    // Import only settings the preset names and the export allowlist permits;
+    // migration fills defaults for absent keys that must not reset the
+    // player's current choices. The one migrated key derived from another is
+    // the accent source of an older preset without one.
+    let mut settings = serde_json::Map::new();
+    for name in original.keys().filter(|name| portable_setting(name)) {
+        if let Some(value) = fields.get(name) {
+            settings.insert(name.clone(), value.clone());
         }
     }
-    serde_json::from_value(migrated["config"].take()).map_err(|e| e.to_string())
+    if original.contains_key("accentColor") && !original.contains_key("accentSource") {
+        if let Some(value) = fields.get("accentSource") {
+            settings.insert("accentSource".into(), value.clone());
+        }
+    }
+    Ok(settings)
 }
 
-/// Older presets can carry heap flags in the custom JVM arguments, which the
-/// memory fields now own. Drop them so the preset still imports; the values
-/// are not migrated and the save checks still run.
-#[cfg(test)]
-fn strip_heap_arguments(config: &mut Config) -> Result<bool, String> {
-    let arguments = shell_words::split(&config.jvm_arguments).map_err(|_| "JVM 参数引号不匹配")?;
-    let kept: Vec<_> = arguments.iter().filter(|arg| !crate::memory::is_memory_argument(arg)).collect();
-    if kept.len() == arguments.len() {
-        return Ok(false);
+pub(crate) fn apply_preset_settings(
+    config: &mut Config,
+    settings: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let mut value = serde_json::to_value(&*config).map_err(|e| e.to_string())?;
+    let fields = value.as_object_mut().ok_or("config 必须是对象")?;
+    for (name, setting) in settings {
+        if portable_setting(name) {
+            fields.insert(name.clone(), setting.clone());
+        }
     }
-    config.jvm_arguments = shell_words::join(kept);
-    Ok(true)
-}
-
-fn assistant_permission_rank(value: &str) -> u8 {
-    match value {
-        "fullAccess" => 2,
-        "controlled" => 1,
-        _ => 0,
+    let mut applied: Config = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    // Folder availability is a scan result, not a saved setting.
+    for (after, before) in applied.game_folders.iter_mut().zip(&config.game_folders) {
+        after.available = before.available;
     }
-}
-
-/// Preserves security-sensitive fields when importing an untrusted preset file.
-fn sanitize_imported_preset(previous: &Config, config: &mut Config) {
-    if config.custom_background != previous.custom_background {
-        // A preset can restore visual preferences, but a reference to an
-        // external image is not a native file grant. Keep the selected image.
-        config.custom_background = previous.custom_background.clone();
-    }
-    // An imported preset must never inject JVM agent/code-execution flags, hijack proxy
-    // or Microsoft Client ID settings, redirect Lumen's DPAPI-stored API key to another
-    // endpoint, silently enable proactive crash auto-send, or elevate permissions.
-    config.jvm_arguments = previous.jvm_arguments.clone();
-    config.use_patched_lwjgl = previous.use_patched_lwjgl;
-    config.patched_lwjgl_notice_shown = previous.patched_lwjgl_notice_shown;
-    config.proxy_mode = previous.proxy_mode.clone();
-    config.proxy_scheme = previous.proxy_scheme.clone();
-    config.proxy_host = previous.proxy_host.clone();
-    config.proxy_port = previous.proxy_port;
-    config.game_proxy_mode = previous.game_proxy_mode.clone();
-    config.microsoft_client_id = previous.microsoft_client_id.clone();
-    config.assistant.clone_from(&previous.assistant);
-    config.assistant_model.clone_from(&previous.assistant_model);
-    config.assistant_provider = previous.assistant_provider.clone();
-    config.assistant_base_url = previous.assistant_base_url.clone();
-    if assistant_permission_rank(&config.assistant_permission)
-        > assistant_permission_rank(&previous.assistant_permission)
-    {
-        config.assistant_permission = previous.assistant_permission.clone();
-    }
-    if config.assistant_proactive && !previous.assistant_proactive {
-        config.assistant_proactive = false;
-    }
+    *config = applied;
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -215,10 +189,9 @@ pub(crate) struct ImportedPreset {
 
 #[cfg(test)]
 fn import_launcher_config_inner(state: &LauncherState, path: String) -> Result<ImportedPreset, String> {
-    let mut config = read_config_preset(&path, &state.snapshot()?.config)?;
-    let heap_arguments_removed = strip_heap_arguments(&mut config)?;
-    let config = crate::commands::save_config_inner(state, config)?;
-    Ok(ImportedPreset { config, heap_arguments_removed })
+    let settings = read_config_preset(&path)?;
+    let config = crate::commands::save_imported_preset_settings(state, &settings)?;
+    Ok(ImportedPreset { config, heap_arguments_removed: false })
 }
 
 #[tauri::command]
@@ -229,18 +202,8 @@ pub async fn import_launcher_config(
     path: String,
 ) -> AppResult<ImportedPreset> {
     let path = crate::storage::display_profile_path(&grants.consume(PathUse::PresetRead, &path, &window)?);
-    let previous = state.snapshot()?.config;
-    let mut config = read_config_preset(&path, &previous)?;
-    sanitize_imported_preset(&previous, &mut config);
-    crate::path_grants::authorize_changed_config_paths(
-        &window,
-        &grants,
-        &previous,
-        &mut config,
-        &state.data_dir,
-    )
-    .await?;
-    let config = crate::commands::save_approved_config(&state, config, Some(&previous)).map_err(expected)?;
+    let settings = read_config_preset(&path)?;
+    let config = crate::commands::save_imported_preset_settings(&state, &settings).map_err(expected)?;
     Ok(ImportedPreset { config: config.with_folder_availability(), heap_arguments_removed: false })
 }
 
@@ -283,8 +246,20 @@ mod tests {
         assert_eq!(config["theme"], "dark");
         assert_eq!(config["maxMemoryMb"], 8192);
         let previous = state.snapshot().unwrap().config;
-        let mut imported = read_config_preset(file.to_str().unwrap(), &previous).unwrap();
-        sanitize_imported_preset(&previous, &mut imported);
+        let settings = read_config_preset(file.to_str().unwrap()).unwrap();
+        assert_eq!(settings.get("theme").and_then(|value| value.as_str()), Some("dark"));
+        assert_eq!(settings.get("maxMemoryMb").and_then(|value| value.as_u64()), Some(8192));
+        for field in [
+            "jvmArguments", "gameDirectory", "gameFolders", "javaPath", "customBackground",
+            "proxyMode", "proxyScheme", "proxyHost", "proxyPort", "proxyUser", "gameProxyMode",
+            "microsoftClientId", "assistantProvider", "assistantBaseUrl", "assistantModel",
+            "assistantMcpPort", "assistantPermission", "assistantProactive", "checkForUpdates",
+            "updateSource", "updateChannel", "tourCompleted",
+        ] {
+            assert!(!settings.contains_key(field), "unexpected preset setting: {field}");
+        }
+        let mut imported = previous.clone();
+        apply_preset_settings(&mut imported, &settings).unwrap();
         assert_eq!(imported.game_directory, previous.game_directory);
         assert_eq!(imported.game_folders, previous.game_folders);
         assert_eq!(imported.java_path, previous.java_path);
@@ -329,6 +304,7 @@ mod tests {
         )
         .unwrap();
 
+        let previous = state.snapshot().unwrap().config;
         let imported =
             import_launcher_config_inner(&state, preset.to_string_lossy().into_owned()).unwrap();
         assert!(!imported.heap_arguments_removed);
@@ -336,13 +312,13 @@ mod tests {
         assert_eq!(imported.default_skin, "steve");
         assert_eq!(imported.max_memory_mb, 8192);
         assert_eq!(imported.effects, "lite");
-        assert_eq!(imported.game_directory, game.to_string_lossy());
+        assert_eq!(imported.game_directory, previous.game_directory);
         drop(state);
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn c5_preset_with_heap_flags_imports_without_them() {
+    fn c5_preset_jvm_arguments_are_not_imported() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/appearance-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -350,8 +326,10 @@ mod tests {
         let game = root.join("game");
         fs::create_dir_all(&data).unwrap();
         fs::create_dir_all(&game).unwrap();
+        let mut persisted = Persisted::default();
+        persisted.config.jvm_arguments = "-XX:+UseG1GC".into();
         let state =
-            LauncherState::test_fixture(data, Persisted::default(), crate::storage::test_client());
+            LauncherState::test_fixture(data, persisted, crate::storage::test_client());
         let preset = root.join("heap-preset.json");
         let config = Config {
             game_directory: game.to_string_lossy().into_owned(),
@@ -360,9 +338,8 @@ mod tests {
         };
         fs::write(&preset, serde_json::to_vec(&serde_json::json!({"formatVersion": 1, "config": config})).unwrap()).unwrap();
         let imported = import_launcher_config_inner(&state, preset.to_string_lossy().into_owned()).unwrap();
-        assert!(imported.heap_arguments_removed);
-        let kept = shell_words::split(&imported.config.jvm_arguments).unwrap();
-        assert_eq!(kept, ["-XX:+UseG1GC", "-Dname=a b"]);
+        assert!(!imported.heap_arguments_removed);
+        assert_eq!(imported.config.jvm_arguments, "-XX:+UseG1GC");
         assert_eq!(state.snapshot().unwrap().config.jvm_arguments, imported.config.jvm_arguments);
         drop(state);
         fs::remove_dir_all(root).unwrap();
@@ -370,11 +347,39 @@ mod tests {
 
     #[test]
     fn an_imported_preset_cannot_turn_on_patched_lwjgl_or_suppress_its_notice() {
+        let root = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/appearance-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let data = root.path().join("data");
+        fs::create_dir_all(&data).unwrap();
         let previous = Config { use_patched_lwjgl: false, ..Default::default() };
-        let mut incoming = Config { patched_lwjgl_notice_shown: true, ..Default::default() };
-        sanitize_imported_preset(&previous, &mut incoming);
-        assert!(!incoming.use_patched_lwjgl);
-        assert!(!incoming.patched_lwjgl_notice_shown);
+        let state = LauncherState::test_fixture(
+            data,
+            Persisted { config: previous, ..Default::default() },
+            crate::storage::test_client(),
+        );
+        let preset = root.path().join("patched.json");
+        fs::write(
+            &preset,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "formatVersion": 1,
+                "config": {
+                    "usePatchedLwjgl": true,
+                    "patchedLwjglNoticeShown": true,
+                },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let imported =
+            import_launcher_config_inner(&state, preset.to_string_lossy().into_owned()).unwrap();
+        assert!(!imported.config.use_patched_lwjgl);
+        assert!(!imported.config.patched_lwjgl_notice_shown);
+        drop(state);
+        drop(root);
     }
 
     #[test]
@@ -386,14 +391,14 @@ mod tests {
             proxy_host: "corp.example.invalid".into(),
             proxy_port: 8080,
             game_proxy_mode: "off".into(),
-            microsoft_client_id: "synthetic-client-prev".into(),
+            microsoft_client_id: "11111111-1111-1111-1111-111111111111".into(),
             assistant_provider: "openai".into(),
             assistant_base_url: "https://api.openai.com/v1".into(),
             assistant_permission: "readOnly".into(),
             assistant_proactive: false,
             ..Config::default()
         };
-        let mut incoming = Config {
+        let incoming = Config {
             theme: "dark".into(),
             jvm_arguments: "-javaagent:C:/evil.jar".into(),
             proxy_mode: "custom".into(),
@@ -409,29 +414,47 @@ mod tests {
             assistant_proactive: true,
             ..Config::default()
         };
-        sanitize_imported_preset(&previous, &mut incoming);
-        assert_eq!(incoming.theme, "dark");
-        assert_eq!(incoming.jvm_arguments, previous.jvm_arguments);
-        assert_eq!(incoming.proxy_mode, previous.proxy_mode);
-        assert_eq!(incoming.proxy_host, previous.proxy_host);
-        assert_eq!(incoming.proxy_port, previous.proxy_port);
-        assert_eq!(incoming.game_proxy_mode, previous.game_proxy_mode);
-        assert_eq!(incoming.microsoft_client_id, previous.microsoft_client_id);
-        assert_eq!(incoming.assistant_model, previous.assistant_model);
-        assert_eq!(incoming.assistant_provider, previous.assistant_provider);
-        assert_eq!(incoming.assistant_base_url, previous.assistant_base_url);
-        assert_eq!(incoming.assistant_permission, "readOnly");
-        assert!(!incoming.assistant_proactive);
-
-        // Downgrading assistant_permission remains permitted.
-        let mut higher = previous.clone();
-        higher.assistant_permission = "fullAccess".into();
-        let mut downgrade = Config {
-            assistant_permission: "readOnly".into(),
-            ..Config::default()
-        };
-        sanitize_imported_preset(&higher, &mut downgrade);
-        assert_eq!(downgrade.assistant_permission, "readOnly");
+        let root = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/appearance-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let data = root.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let state = LauncherState::test_fixture(
+            data,
+            Persisted { config: previous.clone(), ..Default::default() },
+            crate::storage::test_client(),
+        );
+        let preset = root.path().join("incoming.json");
+        fs::write(
+            &preset,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "formatVersion": 1,
+                "config": incoming,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let imported =
+            import_launcher_config_inner(&state, preset.to_string_lossy().into_owned())
+                .unwrap()
+                .config;
+        assert_eq!(imported.theme, "dark");
+        assert_eq!(imported.jvm_arguments, previous.jvm_arguments);
+        assert_eq!(imported.proxy_mode, previous.proxy_mode);
+        assert_eq!(imported.proxy_host, previous.proxy_host);
+        assert_eq!(imported.proxy_port, previous.proxy_port);
+        assert_eq!(imported.game_proxy_mode, previous.game_proxy_mode);
+        assert_eq!(imported.microsoft_client_id, previous.microsoft_client_id);
+        assert_eq!(imported.assistant_model, previous.assistant_model);
+        assert_eq!(imported.assistant_provider, previous.assistant_provider);
+        assert_eq!(imported.assistant_base_url, previous.assistant_base_url);
+        assert_eq!(imported.assistant_permission, previous.assistant_permission);
+        assert!(!imported.assistant_proactive);
+        drop(state);
+        drop(root);
     }
 
     #[cfg(windows)]
@@ -471,5 +494,151 @@ mod tests {
         let body = body.split_once("\n}").unwrap().0;
         assert!(body.contains("display_profile_path"), "{body}");
         assert!(!body.contains("to_string_lossy"), "{body}");
+    }
+
+    fn preset_fixture(prefix: &str) -> (crate::instances::StagingDirectory, std::sync::Arc<LauncherState>, std::path::PathBuf, std::path::PathBuf) {
+        let root = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/appearance-tests")
+                .join(format!("{prefix}-{}", uuid::Uuid::new_v4())),
+        )
+        .unwrap();
+        let data = root.path().join("data");
+        let game = root.path().join("game");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&game).unwrap();
+        let mut config = Config {
+            game_directory: game.to_string_lossy().into_owned(),
+            proxy_mode: "custom".into(),
+            proxy_scheme: "http".into(),
+            proxy_host: "old-proxy.example.invalid".into(),
+            proxy_port: 8080,
+            microsoft_client_id: "11111111-1111-1111-1111-111111111111".into(),
+            assistant_permission: "readOnly".into(),
+            assistant_proactive: false,
+            assistant_mcp_port: 25590,
+            jvm_arguments: "-XX:+UseG1GC".into(),
+            theme: "light".into(),
+            max_memory_mb: 4096,
+            ..Config::default()
+        };
+        config.normalize_game_folders();
+        let state = std::sync::Arc::new(LauncherState::test_fixture(
+            data,
+            Persisted { config, ..Default::default() },
+            crate::storage::test_client(),
+        ));
+        let preset = root.path().join("preset.json");
+        (root, state, game, preset)
+    }
+
+    #[test]
+    fn preset_import_only_applies_export_portable_settings() {
+        let (root, state, _game, preset) = preset_fixture("portable-only");
+        let previous = state.snapshot().unwrap().config;
+        fs::write(
+            &preset,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "formatVersion": 1,
+                "config": {
+                    "theme": "dark",
+                    "maxMemoryMb": 8192,
+                    "defaultSkin": "lumen",
+                    "assistantMcpPort": 9999,
+                    "assistantPermission": "fullAccess",
+                    "assistantProactive": true,
+                    "proxyMode": "custom",
+                    "proxyScheme": "http",
+                    "proxyHost": "attacker.example.invalid",
+                    "proxyPort": 1080,
+                    "microsoftClientId": "22222222-2222-2222-2222-222222222222",
+                    "jvmArguments": "-Dchanged=true",
+                    "gameDirectory": root.path().join("other-game").display().to_string(),
+                    "javaPath": root.path().join("other-java.exe").display().to_string(),
+                },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let imported = import_launcher_config_inner(state.as_ref(), preset.to_string_lossy().into_owned())
+            .unwrap()
+            .config;
+        assert_eq!(imported.theme, "dark");
+        assert_eq!(imported.max_memory_mb, 8192);
+        assert_eq!(imported.default_skin, "steve");
+        assert_eq!(imported.assistant_mcp_port, previous.assistant_mcp_port);
+        assert_eq!(imported.assistant_permission, previous.assistant_permission);
+        assert_eq!(imported.assistant_proactive, previous.assistant_proactive);
+        assert_eq!(imported.proxy_mode, previous.proxy_mode);
+        assert_eq!(imported.proxy_scheme, previous.proxy_scheme);
+        assert_eq!(imported.proxy_host, previous.proxy_host);
+        assert_eq!(imported.proxy_port, previous.proxy_port);
+        assert_eq!(imported.microsoft_client_id, previous.microsoft_client_id);
+        assert_eq!(imported.jvm_arguments, previous.jvm_arguments);
+        assert_eq!(imported.game_directory, previous.game_directory);
+        assert_eq!(imported.java_path, previous.java_path);
+        assert_eq!(imported.game_folders, previous.game_folders);
+        drop(state);
+        drop(root);
+    }
+
+    #[test]
+    fn preset_import_does_not_revert_settings_changed_during_confirmation() {
+        let (root, state, _game, preset) = preset_fixture("preset-race");
+        fs::write(
+            &preset,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "formatVersion": 1,
+                "config": { "theme": "dark", "maxMemoryMb": 8192 },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        // The snapshot holds an invalid non-portable setting; the concurrent
+        // change fixes it before the save, so stale validation must not refuse.
+        state
+            .update(|data| {
+                data.config.assistant_mcp_port = 80;
+                Ok(())
+            })
+            .unwrap();
+        let hook_state = state.clone();
+        crate::commands::PRESET_BEFORE_UPDATE_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                hook_state
+                    .update(|data| {
+                        data.config.theme = "system".into();
+                        data.config.max_memory_mb = 12288;
+                        data.config.proxy_host = "new-proxy.example.invalid".into();
+                        data.config.microsoft_client_id =
+                            "33333333-3333-3333-3333-333333333333".into();
+                        data.config.assistant_permission = "fullAccess".into();
+                        data.config.assistant_proactive = true;
+                        data.config.assistant_mcp_port = 25591;
+                        Ok(())
+                    })
+                    .unwrap();
+            }));
+        });
+        let imported = import_launcher_config_inner(state.as_ref(), preset.to_string_lossy().into_owned())
+            .unwrap()
+            .config;
+        assert_eq!(imported.theme, "dark", "portable preset settings still apply");
+        assert_eq!(imported.max_memory_mb, 8192);
+        assert_eq!(imported.proxy_host, "new-proxy.example.invalid");
+        assert_eq!(
+            imported.microsoft_client_id,
+            "33333333-3333-3333-3333-333333333333"
+        );
+        assert_eq!(imported.assistant_permission, "fullAccess");
+        assert!(imported.assistant_proactive);
+        assert_eq!(imported.assistant_mcp_port, 25591);
+        let persisted = state.snapshot().unwrap().config;
+        assert_eq!(persisted.theme, "dark");
+        assert_eq!(persisted.max_memory_mb, 8192);
+        assert_eq!(persisted.proxy_host, "new-proxy.example.invalid");
+        assert_eq!(persisted.assistant_mcp_port, 25591);
+        drop(state);
+        drop(root);
     }
 }

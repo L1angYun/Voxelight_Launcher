@@ -303,7 +303,9 @@ const ALEX_SKIN_PATHS: &[&str] = &[
     "assets/minecraft/textures/entity/alex.png",
 ];
 
-fn read_client_skin(file: fs::File, entry_paths: &[&str], name: &str) -> Result<Vec<u8>, String> {
+fn read_client_skin(mut file: fs::File, entry_paths: &[&str], name: &str) -> Result<Vec<u8>, String> {
+    crate::modpacks::preflight_zip_file(&mut file, crate::modpacks::MAX_ZIP_ENTRIES as u64, u64::MAX)
+        .map_err(|_| "官方客户端 JAR 无法读取：不是有效的 ZIP 压缩包".to_owned())?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("官方客户端 JAR 无法读取：{e}"))?;
     for candidate in entry_paths {
         let mut entry = match archive.by_name(candidate) {
@@ -661,7 +663,16 @@ async fn list_worlds_inner(
     list_worlds_for_state(&state, version_id, instance_id).await
 }
 
-pub(crate) fn copy_content(state: &LauncherState, mut input: impl Read, mut output: impl Write) -> Result<u64, String> {
+pub(crate) fn copy_content(state: &LauncherState, input: impl Read, output: impl Write) -> Result<u64, String> {
+    copy_content_checked(state, input, output, |_| Ok(()))
+}
+
+fn copy_content_checked(
+    state: &LauncherState,
+    mut input: impl Read,
+    mut output: impl Write,
+    mut after_write: impl FnMut(u64) -> Result<(), String>,
+) -> Result<u64, String> {
     let mut buffer = [0; 128 * 1024];
     let mut copied = 0;
     loop {
@@ -672,6 +683,7 @@ pub(crate) fn copy_content(state: &LauncherState, mut input: impl Read, mut outp
         }
         output.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
         copied += n as u64;
+        after_write(copied)?;
     }
 }
 
@@ -757,7 +769,7 @@ fn backup_world_inner(
             .map_err(|e| e.to_string())?
             .sync_all()
             .map_err(|e| e.to_string())?;
-        inspect_world_archive(&temporary)?;
+        inspect_world_archive_structure(&temporary)?;
         if instances::collect_files_controlled(&world, Some(state))? != files {
             return Err("备份期间世界发生变化，请退出游戏后重试；原世界未改变".into());
         }
@@ -766,15 +778,18 @@ fn backup_world_inner(
         }
         instances::sync_checkpoint(state)?;
         instances::publish_archive_file(&temporary, &output)
-            .map_err(|error| format!("无法提交备份：{error}；已保留暂存文件 {}", temporary.display()))?;
+            .map_err(|error| format!("无法提交备份：{error}"))?;
         Ok(WorldBackup {
             path: output.to_string_lossy().into_owned(),
             files: files.len(),
             size_bytes: total,
         })
     })();
-    // Never remove a selected output or source world on any error; even partial
-    // temporary backups remain available for diagnosis/recovery.
+    if result.is_err() {
+        // A refused backup does not leave its staging `.part` file behind.
+        let _ = fs::remove_file(&temporary);
+    }
+    // Never remove a selected output or source world on any error.
     result
 }
 
@@ -816,18 +831,45 @@ pub async fn backup_world(
     result.map_err(crate::errors::expected)
 }
 
+#[cfg(test)]
 fn inspect_world_archive(path: &Path) -> Result<String, String> {
     inspect_world_archive_limits(path, MAX_WORLD_FILES, MAX_WORLD_BYTES)
 }
 
+fn inspect_world_archive_structure(path: &Path) -> Result<String, String> {
+    inspect_world_archive_limits_plan(path, MAX_WORLD_FILES, MAX_WORLD_BYTES, false)
+        .map(|(prefix, _)| prefix)
+}
+
+#[cfg(test)]
 fn inspect_world_archive_limits(path: &Path, max_files: usize, max_bytes: u64) -> Result<String, String> {
+    inspect_world_archive_limits_plan(path, max_files, max_bytes, true)
+        .map(|(prefix, _)| prefix)
+}
+
+fn inspect_world_archive_limits_plan(
+    path: &Path,
+    max_files: usize,
+    max_bytes: u64,
+    check_ratio: bool,
+) -> Result<(String, u64), String> {
     instances::checked_absolute(path)?;
     let zip_size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     if zip_size > MAX_WORLD_BYTES + MAX_WORLD_MANIFEST_BYTES {
         return Err("世界 ZIP 超过 32 GiB".into());
     }
-    let mut archive = ZipArchive::new(fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    crate::modpacks::preflight_zip_file(
+        &mut file,
+        u64::try_from(max_files).unwrap_or(u64::MAX).saturating_add(1),
+        u64::MAX,
+    )
+    .map_err(|error| match error {
+        crate::modpacks::ZipPreflightError::TooManyEntries => "ZIP 条目超过 100000 个".to_owned(),
+        crate::modpacks::ZipPreflightError::DirectoryTooLarge
+        | crate::modpacks::ZipPreflightError::Invalid => "文件不是有效 ZIP 压缩包".to_owned(),
+    })?;
+    let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
     if archive.len() > max_files + 1 {
         return Err("ZIP 条目超过 100000 个".into());
     }
@@ -858,6 +900,12 @@ fn inspect_world_archive_limits(path: &Path, max_files: usize, max_bytes: u64) -
         {
             manifest = Some((entry.size(), entry.compressed_size()));
         }
+        if check_ratio
+            && !entry.is_dir()
+            && crate::modpacks::suspicious_ratio(entry.size(), entry.compressed_size())
+        {
+            return Err("ZIP 压缩比例异常，拒绝解压".into());
+        }
         if !entry.is_dir() && (name == "level.dat" || name.ends_with("/level.dat")) {
             candidates.push(name.trim_end_matches("level.dat").to_owned());
         }
@@ -886,7 +934,11 @@ fn inspect_world_archive_limits(path: &Path, max_files: usize, max_bytes: u64) -
     if zip_size > MAX_WORLD_BYTES + compressed {
         return Err("世界 ZIP 超过 32 GiB".into());
     }
-    Ok(prefix)
+    let expanded = total - size;
+    if check_ratio && crate::modpacks::suspicious_ratio(expanded, zip_size) {
+        return Err("ZIP 压缩比例异常，拒绝解压".into());
+    }
+    Ok((prefix, expanded))
 }
 
 fn copy_world_files(
@@ -953,7 +1005,12 @@ fn import_world_inner(
     path: &Path,
     name: Option<String>,
 ) -> Result<World, String> {
-    let prefix = inspect_world_archive(path)?;
+    let (prefix, expanded_bytes) = inspect_world_archive_limits_plan(
+        path,
+        MAX_WORLD_FILES,
+        MAX_WORLD_BYTES,
+        true,
+    )?;
     let saves = safe_join(root, "saves")?;
     let mut folder = name
         .as_deref()
@@ -984,11 +1041,24 @@ fn import_world_inner(
         );
     }
     let destination = safe_join(&saves, &folder)?;
+    crate::adopt::require_import_space(expanded_bytes, instances::available_space(&root))?;
     // Keep unfinished worlds outside saves, on the same volume.
     let stage = safe_join(root, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
     let mut staged = instances::StagingDirectory::create(stage)?;
-    let mut archive = ZipArchive::new(fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    crate::modpacks::preflight_zip_file(
+        &mut file,
+        u64::try_from(MAX_WORLD_FILES).unwrap_or(u64::MAX).saturating_add(1),
+        u64::MAX,
+    )
+    .map_err(|error| match error {
+        crate::modpacks::ZipPreflightError::TooManyEntries => "ZIP 条目超过 100000 个".to_owned(),
+        crate::modpacks::ZipPreflightError::DirectoryTooLarge
+        | crate::modpacks::ZipPreflightError::Invalid => "文件不是有效 ZIP 压缩包".to_owned(),
+    })?;
+    let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut written = 0u64;
+    let mut next_space_check = 0u64;
     for index in 0..archive.len() {
         instances::sync_checkpoint(state)?;
         let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
@@ -1007,9 +1077,34 @@ fn import_world_inner(
             .write(true)
             .open(target)
             .map_err(|e| e.to_string())?;
-        let copied = copy_content(state, entry.by_ref().take(expected + 1), &mut output)?;
+        let before = written;
+        let copied = copy_content_checked(
+            state,
+            entry.by_ref().take(expected + 1),
+            &mut output,
+            |chunk_copied| {
+                written = before
+                    .checked_add(chunk_copied)
+                    .ok_or("世界 ZIP 大小溢出")?;
+                if written >= next_space_check {
+                    next_space_check = written.saturating_add(4 * 1024 * 1024);
+                    let remaining = expanded_bytes.saturating_sub(written);
+                    crate::adopt::require_import_space(
+                        remaining,
+                        instances::available_space(&root),
+                    )?;
+                }
+                Ok(())
+            },
+        )?;
         if copied != expected {
             return Err("世界 ZIP 解压长度与清单不符，原世界未改变".into());
+        }
+        written = before
+            .checked_add(copied)
+            .ok_or("世界 ZIP 大小溢出")?;
+        if written > expanded_bytes {
+            return Err("世界 ZIP 解压超过 32 GiB".into());
         }
         output.sync_all().map_err(|e| e.to_string())?;
     }
@@ -1251,8 +1346,20 @@ fn plan_local_imports(root: &Path, paths: &[String], resource_type: &str) -> Res
         let name = source.file_name().ok_or("文件名无效")?.to_string_lossy().into_owned();
         validate_id(&name)?;
         let archive = || {
-            ZipArchive::new(fs::File::open(&source).map_err(|e| e.to_string())?)
-                .map_err(|_| format!("{name}{RESOURCE_NOT_ZIP_SUFFIX}"))
+            let mut file = fs::File::open(&source).map_err(|e| e.to_string())?;
+            crate::modpacks::preflight_zip_file(
+                &mut file,
+                crate::modpacks::MAX_ZIP_ENTRIES as u64,
+                u64::MAX,
+            )
+            .map_err(|error| match error {
+                crate::modpacks::ZipPreflightError::TooManyEntries => "ZIP 文件数量超过限制".to_owned(),
+                crate::modpacks::ZipPreflightError::DirectoryTooLarge
+                | crate::modpacks::ZipPreflightError::Invalid => {
+                    format!("{name}{RESOURCE_NOT_ZIP_SUFFIX}")
+                }
+            })?;
+            ZipArchive::new(file).map_err(|_| format!("{name}{RESOURCE_NOT_ZIP_SUFFIX}"))
         };
         let selected = local_resource_target(resource_type);
         let detect = resource_type == "auto" || (mixed && selected.is_some_and(|(_, extension)| {
@@ -1333,7 +1440,19 @@ fn copy_local_imports(state: &LauncherState, plan: Vec<LocalImport>) -> AppResul
     import_verified_files(
         state, &plan, "resource", |name| format!("{name}{RESOURCE_EXISTS_SUFFIX}"),
         |item, temporary| {
-            let file = fs::File::open(temporary).map_err(|e| e.to_string())?;
+            let mut file = fs::File::open(temporary).map_err(|e| e.to_string())?;
+            crate::modpacks::preflight_zip_file(
+                &mut file,
+                crate::modpacks::MAX_ZIP_ENTRIES as u64,
+                u64::MAX,
+            )
+            .map_err(|error| match error {
+                crate::modpacks::ZipPreflightError::TooManyEntries => "ZIP 文件数量超过限制".to_owned(),
+                crate::modpacks::ZipPreflightError::DirectoryTooLarge
+                | crate::modpacks::ZipPreflightError::Invalid => {
+                    format!("{}{RESOURCE_NOT_ZIP_SUFFIX}", item.name)
+                }
+            })?;
             ZipArchive::new(file).map_err(|_| format!("{}{RESOURCE_NOT_ZIP_SUFFIX}", item.name))?;
             Ok(ImportedResource {
                 file_name: item.name.clone(),
@@ -1440,7 +1559,16 @@ fn parse_pack_mcmeta(bytes: &[u8]) -> Option<(Option<String>, Option<i64>)> {
 }
 
 fn read_zip_pack_mcmeta(path: &Path) -> Result<Option<(Option<String>, Option<i64>)>, String> {
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    if crate::modpacks::preflight_zip_file(
+        &mut file,
+        crate::modpacks::MAX_ZIP_ENTRIES as u64,
+        u64::MAX,
+    )
+    .is_err()
+    {
+        return Ok(None);
+    }
     let mut archive = match ZipArchive::new(file) {
         Ok(archive) => archive,
         Err(_) => return Ok(None),
@@ -2193,6 +2321,56 @@ mod tests {
     }
 
     #[test]
+    fn world_zip_end_records_are_refused_before_opening() {
+        let forged = |entries: u64, directory_size: u64| {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(b"PK\x06\x06");
+            bytes.extend_from_slice(&44u64.to_le_bytes());
+            bytes.extend_from_slice(&45u16.to_le_bytes());
+            bytes.extend_from_slice(&45u16.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&entries.to_le_bytes());
+            bytes.extend_from_slice(&entries.to_le_bytes());
+            bytes.extend_from_slice(&directory_size.to_le_bytes());
+            bytes.extend_from_slice(&0u64.to_le_bytes());
+            bytes.extend_from_slice(b"PK\x06\x07");
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&0u64.to_le_bytes());
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            bytes.extend_from_slice(b"PK\x05\x06");
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes.extend_from_slice(&0xFFFFu16.to_le_bytes());
+            bytes.extend_from_slice(&0xFFFFu16.to_le_bytes());
+            bytes.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            bytes.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes
+        };
+        let fixture = root();
+        let huge_entries = fixture.join("huge-entries.zip");
+        fs::write(&huge_entries, forged(1_000_000, 0)).unwrap();
+        assert_eq!(
+            inspect_world_archive_limits(&huge_entries, MAX_WORLD_FILES, MAX_WORLD_BYTES)
+                .unwrap_err(),
+            "ZIP 条目超过 100000 个"
+        );
+        let directory_past_end = fixture.join("directory-past-end.zip");
+        fs::write(&directory_past_end, forged(0, 1_000_000)).unwrap();
+        assert_eq!(
+            inspect_world_archive_limits(
+                &directory_past_end,
+                MAX_WORLD_FILES,
+                MAX_WORLD_BYTES,
+            )
+            .unwrap_err(),
+            "文件不是有效 ZIP 压缩包"
+        );
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
+    #[test]
     fn world_zip_traversal_is_rejected_before_any_extraction() {
         let root = root();
         for name in [
@@ -2208,6 +2386,35 @@ mod tests {
             zip.finish().unwrap();
             assert!(inspect_world_archive(&path).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn world_zip_with_a_suspicious_compression_ratio_is_refused() {
+        let fixture = root();
+        let path = fixture.join("bomb.zip");
+        let zeros = vec![0u8; 16 * 1024 * 1024];
+        let file = fs::File::create(&path).unwrap();
+        let mut zip = ZipWriter::new(file);
+        let options =
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for name in ["World/level.dat", "World/region/r.0.0.mca"] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(&zeros).unwrap();
+        }
+        zip.finish().unwrap();
+        let mut archive = ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        {
+            let entry = archive.by_index(0).unwrap();
+            assert!(
+                entry.size() / entry.compressed_size() > 1000,
+                "fixture precondition: deflated zeros exceed 1000:1"
+            );
+        }
+        assert_eq!(
+            inspect_world_archive(&path).unwrap_err(),
+            "ZIP 压缩比例异常，拒绝解压"
+        );
+        fs::remove_dir_all(fixture).unwrap();
     }
     #[test]
     fn png_previews_reject_non_png_and_excessive_dimensions() {
@@ -2400,6 +2607,103 @@ mod tests {
                 b"world bytes"
             );
         });
+    }
+
+    #[test]
+    fn world_backup_accepts_highly_compressible_files_but_import_still_refuses_ratio() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let root = root();
+            let game = root.join("game");
+            let data = root.join("data");
+            fs::create_dir_all(&data).unwrap();
+            let world = game.join("saves/Zeros");
+            fs::create_dir_all(&world).unwrap();
+            fs::write(world.join("level.dat"), b"nbt").unwrap();
+            fs::write(world.join("region.bin"), vec![0u8; 4 * 1024 * 1024]).unwrap();
+            let state = Arc::new(LauncherState::test_fixture(
+                data,
+                crate::models::Persisted::default(),
+                crate::storage::test_client(),
+            ));
+            let copy = state.clone();
+            let game_copy = game.clone();
+            let output = root.join("zeros.zip");
+            let output_copy = output.clone();
+            let backup = tokio::task::spawn_blocking(move || {
+                backup_world_inner(&copy, &game_copy, "Zeros", &output_copy)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(backup.files, 2);
+            let mut archive = ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
+            let entry = archive.by_name("Zeros/region.bin").unwrap();
+            assert!(
+                entry.size() / entry.compressed_size() > 1000,
+                "fixture precondition: the backed-up file exceeds the import ratio limit"
+            );
+            drop(entry);
+            drop(archive);
+            let error = import_world_inner(&state, &game, &output, Some("Imported".into()))
+                .err()
+                .expect("importing a high-ratio archive must be refused");
+            assert_eq!(error, "ZIP 压缩比例异常，拒绝解压");
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
+    fn failed_world_backup_removes_its_part_file() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let world = fixture.game.join("saves/Existing");
+        fs::create_dir_all(&world).unwrap();
+        fs::write(world.join("level.dat"), b"owned world bytes").unwrap();
+        fs::write(world.join("region.bin"), vec![0u8; 32 * 1024 * 1024]).unwrap();
+        let task = fixture
+            .state
+            .control
+            .begin("world-backup", "Existing", "Backup")
+            .unwrap();
+        let output = fixture.root().join("backup.zip");
+        let parent = fixture.root().to_owned();
+        let result = std::thread::scope(|scope| {
+            let state = &fixture.state;
+            let task = task.as_str();
+            let cancel = scope.spawn(move || {
+                let deadline =
+                    std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while std::time::Instant::now() < deadline {
+                    let part = fs::read_dir(&parent).ok().is_some_and(|entries| {
+                        entries.flatten().any(|entry| {
+                            let name = entry.file_name();
+                            let name = name.to_string_lossy();
+                            name.starts_with(".world-backup-") && name.ends_with(".part")
+                        })
+                    });
+                    if part {
+                        state.control.cancel(task);
+                        return true;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                false
+            });
+            let result = backup_world_inner(&fixture.state, &fixture.game, "Existing", &output);
+            assert!(cancel.join().unwrap(), "backup created no temporary part file to cancel");
+            result
+        });
+        assert!(result.is_err(), "the cancelled backup must fail");
+        let parts = fs::read_dir(fixture.root())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".world-backup-") && name.ends_with(".part"))
+            .collect::<Vec<_>>();
+        assert!(parts.is_empty(), "refused backup left {parts:?}");
+        assert!(!output.exists());
     }
 
     const FIXTURE_PNG: &[u8] = include_bytes!("../../tests/fixtures/skin64.png");

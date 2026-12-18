@@ -276,6 +276,7 @@ impl ApprovalRegistry {
 }
 
 /// The process-wide record of approvals Lumen has asked for.
+#[cfg(test)]
 pub(crate) fn issued() -> &'static ApprovalRegistry {
     static REGISTRY: OnceLock<ApprovalRegistry> = OnceLock::new();
     REGISTRY.get_or_init(ApprovalRegistry::default)

@@ -598,10 +598,12 @@ impl Connections {
         self.notify.notify_waiters();
     }
 
+    #[cfg(test)]
     pub(crate) fn limit(&self) -> usize {
         self.lock().limit
     }
 
+    #[cfg(test)]
     pub(crate) fn in_use(&self) -> usize {
         self.lock().in_use
     }
@@ -1060,6 +1062,7 @@ impl DownloadControl {
         Ok(id)
     }
 
+    #[cfg(test)]
     pub fn enqueue(&self, kind: &str, target: &str, label: &str) -> Result<String, String> {
         self.create_job(kind, target, label, None, None, false)
     }

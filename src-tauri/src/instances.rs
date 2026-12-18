@@ -3,7 +3,9 @@ use crate::path_grants::{PathGrants, PathUse};
 use crate::{
     errors::{AppError, AppResult, PROFILE_CONFLICT_PREFIX},
     models::{Instance, Persisted},
-    modpacks::{MAX_METADATA, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES},
+    modpacks::{
+        preflight_zip_file, ZipPreflightError, MAX_METADATA, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES,
+    },
     storage::{retry_transient_io, safe_join, validate_id, LauncherState},
 };
 use serde::{Deserialize, Serialize};
@@ -252,11 +254,20 @@ pub(crate) fn verify_staged_files(stage: &Path, expected: &[FileRecord]) -> Resu
         .iter()
         .map(|record| (record.relative.to_lowercase(), record))
         .collect();
+    let expected_names: std::collections::HashSet<String> = expected
+        .iter()
+        .map(|record| record.relative.to_lowercase())
+        .collect();
     for wanted in expected {
         match actual.get(&wanted.relative.to_lowercase()) {
             Some(found) if found.size == wanted.size && found.sha256.eq_ignore_ascii_case(&wanted.sha256) => {}
             Some(_) => return Err("暂存目录中的文件已改变，未发布".into()),
             None => return Err(format!("暂存目录缺少文件 {}，未发布", wanted.relative)),
+        }
+    }
+    for (name, record) in &actual {
+        if !expected_names.contains(name) {
+            return Err(format!("暂存目录包含意外文件 {}，未发布", record.relative));
         }
     }
     Ok(())
@@ -491,7 +502,9 @@ fn finish_restore_cleanup(
             return None;
         }
         // Check the backup bytes for anything absent from the new live copy.
-        let mut zip = ZipArchive::new(fs::File::open(archive).ok()?).ok()?;
+        let mut file = fs::File::open(archive).ok()?;
+        preflight_zip_file(&mut file, MAX_ZIP_ENTRIES as u64, u64::MAX).ok()?;
+        let mut zip = ZipArchive::new(file).ok()?;
         for file in original.files {
             if files.binary_search_by(|item| item.relative.cmp(&file.relative)).is_ok_and(|i| files[i] == file) {
                 continue;
@@ -1719,6 +1732,7 @@ pub(crate) struct InstanceScanReport {
 /// that disappeared hides its instance immediately and its settings are kept
 /// for 30 days in case it comes back. A folder that exists but cannot launch
 /// stays listed: only a missing `<name>.json` counts as missing.
+#[cfg(test)]
 pub(crate) fn sync_version_instances(state: &LauncherState) -> Result<(), String> {
     sync_version_instances_reporting(state).map(|_| ())
 }
@@ -2285,6 +2299,7 @@ fn copy_into_snapshot(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn build_instance(
     name: &str,
     version_id: &str,
@@ -3605,8 +3620,14 @@ fn write_archive_controlled(
 
 fn read_backup(path: &Path) -> Result<BackupManifest, String> {
     checked_absolute(path)?;
-    let mut zip = ZipArchive::new(fs::File::open(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    preflight_zip_file(&mut file, MAX_ZIP_ENTRIES as u64, u64::MAX).map_err(|error| match error {
+        ZipPreflightError::TooManyEntries => "ZIP 文件数量超过限制".to_owned(),
+        ZipPreflightError::DirectoryTooLarge | ZipPreflightError::Invalid => {
+            "不是本启动器创建的实例备份".to_owned()
+        }
+    })?;
+    let mut zip = ZipArchive::new(file).map_err(|e| e.to_string())?;
     let mut entry = zip
         .by_name("launcher-backup.json")
         .map_err(|_| "不是本启动器创建的实例备份")?;
@@ -5703,6 +5724,19 @@ mod backup_recovery_tests {
         fs::write(stage.join("mods/b.jar"), b"b").unwrap();
         require_staged_file(&stage, "mods/a.jar").unwrap();
         assert!(require_staged_file(&stage, "mods/missing.jar").is_err());
+    }
+
+    #[test]
+    fn audit_b_staged_publish_refuses_unexpected_extra_files() {
+        let root = fixture_folder("verify-extra");
+        let stage = root.path().join("stage");
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        fs::write(stage.join("mods/a.jar"), b"a").unwrap();
+        let expected = collect_files(&stage).unwrap();
+        verify_staged_files(&stage, &expected).unwrap();
+        fs::write(stage.join("unexpected.txt"), b"extra").unwrap();
+        let error = verify_staged_files(&stage, &expected).unwrap_err();
+        assert!(error.contains("unexpected.txt"), "{error}");
     }
 
     #[test]

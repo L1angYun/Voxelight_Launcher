@@ -150,6 +150,7 @@ pub struct AssistantTurnResponse {
     pub provider: String,
     #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
     pub error: Option<crate::errors::AppError>,
+    #[cfg(test)]
     #[cfg_attr(test, serde(skip_serializing_if = "Vec::is_empty"))]
     pub consumed_approval_ids: Vec<String>,
 }
@@ -1141,6 +1142,8 @@ fn session_limit(
     traces: Vec<ToolTraceItem>,
     consumed_approval_ids: Vec<String>,
 ) -> Result<AssistantTurnResponse, String> {
+    #[cfg(not(test))]
+    let _ = consumed_approval_ids;
     let code = "assistant.sessionLimit";
     Ok(AssistantTurnResponse {
         history_committed: false,
@@ -1151,6 +1154,7 @@ fn session_limit(
         model,
         provider: provider.to_owned(),
         error: Some(crate::errors::expected(code)),
+        #[cfg(test)]
         consumed_approval_ids,
     })
 }
@@ -1428,6 +1432,7 @@ pub(super) async fn run_in_session(
                     model,
                     provider: provider.to_owned(),
                     error: Some(error),
+                    #[cfg(test)]
                     consumed_approval_ids,
                 });
             }
@@ -1451,6 +1456,7 @@ pub(super) async fn run_in_session(
                 model,
                 provider: provider.to_owned(),
                 error: turn.truncated.then(|| crate::errors::expected(ASSISTANT_REPLY_TRUNCATED)),
+                #[cfg(test)]
                 consumed_approval_ids: Vec::new(),
             });
         }
@@ -1653,6 +1659,7 @@ pub(super) async fn run_in_session(
                 model,
                 provider: provider.to_owned(),
                 error: None,
+                #[cfg(test)]
                 consumed_approval_ids: Vec::new(),
             });
         }

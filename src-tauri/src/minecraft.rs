@@ -1212,6 +1212,7 @@ fn merge_chain(mut chain: Vec<Value>, minecraft: Option<String>) -> Result<Value
     Ok(metadata)
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_local_metadata(root: &Path, id: &str) -> Result<Value, String> {
     resolve_local_chain(root, id, None, &[]).map_err(LocalResolveError::into_message)
 }
@@ -1227,6 +1228,7 @@ enum LocalResolveError {
 }
 
 impl LocalResolveError {
+    #[cfg(test)]
     fn into_message(self) -> String {
         match self {
             Self::BaseMissing(base) => format!("缺少继承版本 {base}，请先安装原版"),
@@ -2149,6 +2151,7 @@ pub(crate) async fn ensure_loader_download(
     ).await
 }
 
+#[cfg(test)]
 async fn ensure_download_with_source_and_control_resolved(
     client: &reqwest::Client,
     mirror: Result<Option<&reqwest::Client>, String>,

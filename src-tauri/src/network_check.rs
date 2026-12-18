@@ -518,12 +518,18 @@ fn classify_ipv4_nat(
     }
 }
 
-fn classify_ipv6(local_ip: Option<Ipv6Addr>, observations: &[ProbeObservation]) -> Ipv6Status {
+fn classify_ipv6(
+    local_ip: Option<Ipv6Addr>,
+    local_port: Option<u16>,
+    observations: &[ProbeObservation],
+) -> Ipv6Status {
     if let Some(first) = observations.first() {
         if let SocketAddr::V6(mapped) = first.mapped {
-            if let Some(local) = local_ip {
-                if is_global_unicast_v6(local) && *mapped.ip() == local
-                    && observations.iter().all(|probe| probe.mapped.ip() == first.mapped.ip())
+            if let (Some(local), Some(port)) = (local_ip, local_port) {
+                if is_global_unicast_v6(local)
+                    && *mapped.ip() == local
+                    && mapped.port() == port
+                    && observations.iter().all(|probe| probe.mapped == first.mapped)
                 {
                     return Ipv6Status::GlobalPublic;
                 }
@@ -640,6 +646,7 @@ fn assemble_report(
     local_port_v4: Option<u16>,
     v4_obs: Vec<ProbeObservation>,
     local_v6: Option<Ipv6Addr>,
+    local_port_v6: Option<u16>,
     v6_obs: Vec<ProbeObservation>,
     mut stun_hosts_queried: Vec<String>,
     tunnel_resolved: bool,
@@ -657,7 +664,7 @@ fn assemble_report(
     // (address-dependent, so no direct-connect address is offered) and only
     // add a note about what can cause them.
     let mixed_egress = !tunnel_detected && has_mixed_mapped_ipv4_ips(&v4_obs);
-    let ipv6_status = classify_ipv6(local_v6, &v6_obs);
+    let ipv6_status = classify_ipv6(local_v6, local_port_v6, &v6_obs);
 
     let v4_first = v4_obs.first();
     let v4_public_ip = v4_first.map(|o| o.mapped.ip().to_string());
@@ -768,6 +775,7 @@ fn run_network_check_with(
         v4.local_port,
         v4.observations,
         local_v6,
+        v6.local_port,
         v6.observations,
         hosts,
         v4.tunnel_resolved,
@@ -999,6 +1007,7 @@ mod tests {
                 },
             ],
             Some(global_v6),
+            Some(54321),
             v6_obs,
             vec!["stun.cloudflare.com:3478".into(), "stun.miwifi.com:3478".into()],
             false,
@@ -1059,6 +1068,7 @@ mod tests {
                 v4_observation("stun.miwifi.com:3478", [203, 0, 113, 9], 40000, 30),
             ],
             None,
+            None,
             Vec::new(),
             Vec::new(),
             false,
@@ -1087,7 +1097,7 @@ mod tests {
         let local = [1, 1, 1, 1];
         let probe = |ip, port| v4_observation("fixture", ip, port, 10);
         let report = |obs| assemble_report(
-            Some(Ipv4Addr::from(local)), Some(50000), obs, None, vec![], vec![], false, false,
+            Some(Ipv4Addr::from(local)), Some(50000), obs, None, None, vec![], vec![], false, false,
         );
         for last in [probe([8, 8, 8, 8], 50000), probe(local, 50001)] {
             let result = report(vec![probe(local, 50000), probe(local, 50000), last]);
@@ -1108,7 +1118,7 @@ mod tests {
             let report = assemble_report(
                 Some(Ipv4Addr::new(192, 168, 1, 10)), Some(50000),
                 vec![v4_observation("a", ip, 50000, 10), v4_observation("b", ip, 50000, 20)],
-                None, vec![], vec![], false, false,
+                None, None, vec![], vec![], false, false,
             );
             assert_eq!(report.direct_connect_ipv4, None, "{ip:?}");
             assert_eq!(report.cgnat_suspected, ip[0] == 100);
@@ -1119,7 +1129,7 @@ mod tests {
             let observation = ProbeObservation {
                 host: "a".into(), mapped: SocketAddr::new(IpAddr::V6(ip), 50000), rtt_ms: 10,
             };
-            let report = assemble_report(None, None, vec![], Some(ip), vec![observation], vec![], false, false);
+            let report = assemble_report(None, None, vec![], Some(ip), None, vec![observation], vec![], false, false);
             assert_eq!(report.direct_connect_ipv6, None, "{ip}");
         }
     }
@@ -1130,9 +1140,40 @@ mod tests {
         let observations = [local, "2409:8a00:1234::43".parse().unwrap()].map(|ip| ProbeObservation {
             host: "fixture".into(), mapped: SocketAddr::new(IpAddr::V6(ip), 50000), rtt_ms: 10,
         });
-        let result = assemble_report(None, None, vec![], Some(local), observations.into(), vec![], false, false);
+        let result = assemble_report(None, None, vec![], Some(local), None, observations.into(), vec![], false, false);
         assert_eq!(result.direct_connect_ipv6, None);
         assert!(!advice_codes(&result).contains(&"ipv6DirectReady"));
+    }
+
+    #[test]
+    fn audit_b_ipv6_nat66_changed_port_is_not_global_public() {
+        let local: Ipv6Addr = "2409:8a00:1234::42".parse().unwrap();
+        let run = |mapped_port: u16| {
+            run_network_check_with(None, Some(local), move |want_v6: bool| {
+                if !want_v6 {
+                    return FamilyProbes::default();
+                }
+                let observation = ProbeObservation {
+                    host: "stun.fixture:3478".into(),
+                    mapped: SocketAddr::new(IpAddr::V6(local), mapped_port),
+                    rtt_ms: 10,
+                };
+                FamilyProbes {
+                    local_port: Some(40000),
+                    observations: vec![observation.clone(), observation],
+                    ..FamilyProbes::default()
+                }
+            }, false)
+        };
+        let changed_port = run(40001);
+        assert_eq!(changed_port.ipv6.status, Ipv6Status::BehindNat6);
+        assert_eq!(changed_port.direct_connect_ipv6, None);
+        let same_port = run(40000);
+        assert_eq!(same_port.ipv6.status, Ipv6Status::GlobalPublic);
+        assert_eq!(
+            same_port.direct_connect_ipv6.as_deref(),
+            Some("[2409:8a00:1234::42]:25565")
+        );
     }
 
     #[test]
@@ -1146,6 +1187,7 @@ mod tests {
                 v4_observation("stun.cloudflare.com:3478", [8, 8, 8, 8], 40000, 20),
                 v4_observation("stun.miwifi.com:3478", [1, 1, 1, 1], 40001, 25),
             ],
+            None,
             None,
             Vec::new(),
             Vec::new(),
@@ -1177,6 +1219,7 @@ mod tests {
                 v4_observation("stun.miwifi.com:3478", [1, 1, 1, 1], 40001, 25),
             ],
             None,
+            None,
             Vec::new(),
             Vec::new(),
             false,
@@ -1206,6 +1249,7 @@ mod tests {
                 Some(Ipv4Addr::new(192, 168, 1, 20)),
                 Some(50000),
                 observations(),
+                None,
                 None,
                 Vec::new(),
                 Vec::new(),
@@ -1296,7 +1340,7 @@ mod tests {
     #[test]
     fn address_consistency_is_reported_on_its_own_even_through_a_tunnel() {
         let consistency = |local: [u8; 4], obs: Vec<ProbeObservation>| {
-            let report = assemble_report(Some(Ipv4Addr::from(local)), Some(50000), obs, None, vec![], vec![], false, false);
+            let report = assemble_report(Some(Ipv4Addr::from(local)), Some(50000), obs, None, None, vec![], vec![], false, false);
             serde_json::to_value(report).unwrap()["ipv4"]["publicIpConsistent"].clone()
         };
         let mixed = || vec![
@@ -1325,6 +1369,7 @@ mod tests {
                 v4_observation("stun.cloudflare.com:3478", [1, 1, 1, 1], 40000, 20),
                 v4_observation("stun.miwifi.com:3478", [1, 1, 1, 1], 40001, 25),
             ],
+            None,
             None,
             Vec::new(),
             Vec::new(),

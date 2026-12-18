@@ -3061,6 +3061,7 @@ impl CfSession {
 
 /// What a modpack lock and its update pipeline need from a CurseForge project.
 pub(crate) struct PackProject {
+    #[cfg(test)]
     pub(crate) id: u64,
     pub(crate) class_id: Option<u64>,
     pub(crate) name: String,
@@ -3074,6 +3075,7 @@ pub(crate) struct PackProject {
 impl PackProject {
     fn from_project(project: Project) -> Self {
         Self {
+            #[cfg(test)]
             id: project.id,
             class_id: project.class_id,
             page: project_page(&project),

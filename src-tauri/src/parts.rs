@@ -383,6 +383,7 @@ impl PartStore {
 
     /// Removes this folder's parts nobody holds that are older than `keep`,
     /// then the oldest unlocked ones while the total is above `cap`.
+    #[cfg(test)]
     pub(crate) fn sweep(&self, now: SystemTime, keep: Duration, cap: u64) {
         sweep(std::slice::from_ref(self), now, keep, cap);
     }
@@ -464,6 +465,7 @@ impl PartStore {
     /// bytes of part data that were freed. The lock is the ownership rule: a
     /// part another task (in this or another launcher) holds is kept. Only
     /// exact part names are touched, and nothing is done through a link.
+    #[cfg(test)]
     pub(crate) fn remove_unreferenced(&self) -> u64 {
         self.remove_unowned(&std::collections::HashSet::new())
     }
@@ -787,6 +789,7 @@ pub(crate) struct ResumablePart {
 impl ResumablePart {
     /// How often kept bytes were thrown away for a whole-file response: an
     /// attempt that restarted did not continue the part, whatever it reached.
+    #[cfg(test)]
     pub(crate) fn restarts(&self) -> u32 {
         self.restarts
     }
@@ -807,6 +810,7 @@ impl ResumablePart {
     }
 
     /// Bytes in place from the start of the file without a gap.
+    #[cfg(test)]
     fn prefix(&self) -> u64 {
         match self.received.first() {
             Some(&(0, end)) => end,
@@ -856,6 +860,7 @@ impl ResumablePart {
     /// many it read (0 once every byte kept from the start was read).
     /// Callers await between pieces, so a long prefix never holds up cancel
     /// or the task's other downloads.
+    #[cfg(test)]
     pub(crate) fn hash_prefix_chunk(&mut self, from: u64, max: u64, hash: &mut dyn FnMut(&[u8])) -> io::Result<u64> {
         let to = self.prefix();
         self.hash_chunk(from, to, max, hash)
@@ -896,6 +901,7 @@ impl ResumablePart {
     }
 
     /// Appends received bytes after those kept from the start.
+    #[cfg(test)]
     pub(crate) fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         let at = self.prefix();
         self.write(at, bytes)

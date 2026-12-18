@@ -442,16 +442,24 @@ fn path_within(child: &Path, parent: &Path) -> bool {
 /// Whether the configured folder list changed, so unrelated settings saves of
 /// an older profile are not refused by a rule added later.
 pub(crate) fn game_folder_roots_changed(previous: &[String], next: &[String]) -> bool {
-    let normalize = |roots: &[String]| {
-        let mut values: Vec<String> = roots
-            .iter()
-            .map(|root| crate::models::normalized_game_folder_path(root))
-            .filter(|root| !root.is_empty())
-            .collect();
-        values.sort();
+    let roots = |values: &[String]| {
         values
+            .iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>()
     };
-    normalize(previous) != normalize(next)
+    let previous = roots(previous);
+    let next = roots(next);
+    previous.iter().any(|root| {
+        !next
+            .iter()
+            .any(|other| crate::models::same_game_folder_path(root, other))
+    }) || next.iter().any(|root| {
+        !previous
+            .iter()
+            .any(|other| crate::models::same_game_folder_path(root, other))
+    })
 }
 
 /// Refuse nested game folders and any overlap with the launcher's own data
@@ -532,6 +540,19 @@ fn stored_background_changed(previous: Option<&str>, requested: Option<&str>) ->
     !crate::storage::same_optional_profile_path(requested, previous)
 }
 
+fn game_folder_already_granted(
+    known: &[String],
+    authorized: &[(String, String)],
+    path: &str,
+) -> bool {
+    known
+        .iter()
+        .any(|root| crate::models::same_game_folder_path(root, path))
+        || authorized
+            .iter()
+            .any(|(candidate, _)| crate::models::same_game_folder_path(candidate, path))
+}
+
 pub(crate) async fn authorize_changed_config_paths(
     window: &WebviewWindow, grants: &PathGrants, previous: &crate::models::Config, next: &mut crate::models::Config,
     data_dir: &Path,
@@ -549,13 +570,7 @@ pub(crate) async fn authorize_changed_config_paths(
         .collect::<Vec<_>>();
     let mut authorized: Vec<(String, String)> = Vec::new();
     for path in &candidates {
-        if known
-            .iter()
-            .any(|root| crate::models::same_game_folder_path(root, path))
-            || authorized
-                .iter()
-                .any(|(candidate, _)| crate::models::same_game_folder_path(candidate, path))
-        {
+        if game_folder_already_granted(&known, &authorized, path) {
             continue;
         }
         let result = grants.choose_or_confirm(PathUse::GameDirectory, path, window, true).await?;
@@ -999,6 +1014,20 @@ mod tests {
             &[r"\\?\C:\Games".into()],
             &[r"C:\Other".into()]
         ));
+    }
+
+    #[test]
+    fn case_different_missing_folders_still_require_a_grant() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/core-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        let known = base.join("FutureGame").to_string_lossy().into_owned();
+        let requested = base.join("futuregame").to_string_lossy().into_owned();
+        assert!(
+            !game_folder_already_granted(std::slice::from_ref(&known), &[], &requested),
+            "a case-only spelling is not authorization for a missing folder"
+        );
+        assert!(game_folder_already_granted(std::slice::from_ref(&known), &[], &known));
     }
 
     #[cfg(windows)]

@@ -99,7 +99,26 @@ pub(crate) fn restrict_java_environment(command: &mut tokio::process::Command) {
 fn private_java_variable(name: &str, value: &str) -> bool {
     let name = name.to_ascii_uppercase();
     if name.starts_with("VOXELIGHT_")
-        || ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "ACCESS_KEY"].iter().any(|suffix| name.ends_with(suffix))
+        || [
+            "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "API_KEY", "APIKEY",
+            "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
+        || [
+            "AWS_", "AZURE_", "GH_", "GITHUB_", "GITLAB_", "DOCKER_", "OPENAI_", "ANTHROPIC_",
+            "DEEPSEEK_",
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        || matches!(
+            name.as_str(),
+            "GOOGLE_APPLICATION_CREDENTIALS"
+                | "NPM_TOKEN"
+                | "CARGO_REGISTRY_TOKEN"
+                | "SSH_AUTH_SOCK"
+        )
+        || url_has_credentials(value)
     {
         return true;
     }
@@ -109,6 +128,24 @@ fn private_java_variable(name: &str, value: &str) -> bool {
     // Proxy environment values may omit the URL scheme.
     let authority = value.split_once("://").map_or(value, |(_, rest)| rest).trim_start_matches("//");
     authority.split(['/', '?', '#']).next().is_some_and(|host| host.contains('@'))
+}
+
+fn url_has_credentials(value: &str) -> bool {
+    let value = value.trim();
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    if scheme.is_empty()
+        || !scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-'))
+    {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority
+        .rsplit_once('@')
+        .is_some_and(|(userinfo, host)| !userinfo.is_empty() && !host.is_empty())
 }
 
 /// Normalize a validated game root even if the final version/instance directory
@@ -1900,16 +1937,47 @@ mod tests {
 
     #[test]
     fn java_environment_removes_launcher_and_private_values_only() {
-        for name in ["Voxelight_test", "MyToken", "SECRET", "db_password", "App_Api_Key", "access_key"] {
-            assert!(private_java_variable(name, ""), "{name}");
+        for name in [
+            "Voxelight_test", "MyToken", "SECRET", "db_password", "App_Api_Key", "access_key",
+            "STRIPE_SECRET_KEY", "GITHUB_TOKEN_X", "AWS_SESSION_TOKEN", "AWS_REGION",
+            "AZURE_CLIENT_ID", "GOOGLE_APPLICATION_CREDENTIALS", "GH_HOST", "GITHUB_TOKEN",
+            "GITLAB_TOKEN", "NPM_TOKEN", "CARGO_REGISTRY_TOKEN", "DOCKER_CONFIG",
+            "SSH_AUTH_SOCK", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY",
+            "MY_PASSWD", "DB_PASSPHRASE", "APP_APIKEY", "PRIVATE_KEY_PATH", "AUTH_HEADER",
+            "CREDENTIAL_STORE", "TOKENIZER",
+        ] {
+            assert!(private_java_variable(name, "synthetic-value"), "{name}");
         }
+        assert!(private_java_variable(
+            "DATABASE_URL",
+            "postgres://app:secret@db.example.invalid/app"
+        ));
+        assert!(!private_java_variable(
+            "SLACK_WEBHOOK_URL",
+            "https://hooks.example.invalid/services/T/B/X?token=fixture"
+        ));
+        assert!(private_java_variable(
+            "SLACK_WEBHOOK_URL",
+            "https://user:secret@hooks.example.invalid/services/T/B/X"
+        ));
+        assert!(private_java_variable("SOME_ENDPOINT", "https://token@example.invalid/api"));
+        assert!(private_java_variable("SOME_ENDPOINT", "https://:secret@example.invalid/api"));
         for name in ["https_proxy", "HTTP_PROXY", "All_Proxy", "proxy"] {
             assert!(private_java_variable(name, "http://name@example.org:3128"));
             assert!(private_java_variable(name, "name:pass@example.org:3128"));
             assert!(!private_java_variable(name, "http://example.org/path@host"));
         }
-        for name in ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "PATH", "OTHER", "TOKENIZER"] {
-            assert!(!private_java_variable(name, "http://name@example.org:3128"));
+        for name in ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "PATH", "OTHER"] {
+            assert!(!private_java_variable(name, "http://example.org/path@host"));
+        }
+        for (name, value) in [
+            ("PATH", r"C:\Windows\System32;C:\Program Files\Java\bin"),
+            ("JAVA_HOME", r"C:\Program Files\Java\jdk-21"),
+            ("APPDATA", r"C:\Users\Test\AppData\Roaming"),
+            ("TEMP", r"C:\Users\Test\AppData\Local\Temp"),
+            ("SystemRoot", r"C:\Windows"),
+        ] {
+            assert!(!private_java_variable(name, value), "{name}");
         }
         let source = crate::storage::executable_source(include_str!("minecraft.rs"));
         for entry in ["fn java_probe_command(", "async fn launch_prepared("] {

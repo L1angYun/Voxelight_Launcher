@@ -139,42 +139,6 @@ fn manifest_main(archive: &mut zip::ZipArchive<fs::File>) -> Option<String> {
     main_class(text.split("\n\n").next().unwrap_or_default())
 }
 
-/// The entry count and central-directory size a zip declares at its end, read
-/// before it is parsed: the parser indexes every entry, so a JAR declaring
-/// millions of them is refused first.
-fn declared_size(file: &mut fs::File) -> Result<(u64, u64), String> {
-    use std::io::SeekFrom;
-    const END: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
-    const LOCATOR: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
-    const END64: [u8; 4] = [0x50, 0x4b, 0x06, 0x06];
-    let length = file.metadata().map_err(|_| IMPORT_NOT_JAR)?.len();
-    let tail = length.min(22 + 65_535) as usize;
-    if tail < 22 {
-        return Err(IMPORT_NOT_JAR.into());
-    }
-    let mut bytes = vec![0; tail];
-    file.seek(SeekFrom::End(-(tail as i64))).map_err(|_| IMPORT_NOT_JAR)?;
-    file.read_exact(&mut bytes).map_err(|_| IMPORT_NOT_JAR)?;
-    let at = (0..=tail - 22).rev().find(|&index| bytes[index..index + 4] == END).ok_or(IMPORT_NOT_JAR)?;
-    let mut entries = u16::from_le_bytes([bytes[at + 10], bytes[at + 11]]) as u64;
-    let mut size = u32::from_le_bytes([bytes[at + 12], bytes[at + 13], bytes[at + 14], bytes[at + 15]]) as u64;
-    if entries == 0xFFFF || size == 0xFFFF_FFFF {
-        // Zip64: the locator just before the end record points at the zip64 record.
-        let locator = at.checked_sub(20).filter(|&index| bytes[index..index + 4] == LOCATOR).ok_or(IMPORT_NOT_JAR)?;
-        let offset = u64::from_le_bytes(bytes[locator + 8..locator + 16].try_into().expect("eight bytes"));
-        let mut record = [0u8; 56];
-        file.seek(SeekFrom::Start(offset)).map_err(|_| IMPORT_NOT_JAR)?;
-        file.read_exact(&mut record).map_err(|_| IMPORT_NOT_JAR)?;
-        if record[..4] != END64 {
-            return Err(IMPORT_NOT_JAR.into());
-        }
-        entries = u64::from_le_bytes(record[32..40].try_into().expect("eight bytes"));
-        size = u64::from_le_bytes(record[40..48].try_into().expect("eight bytes"));
-    }
-    file.seek(SeekFrom::Start(0)).map_err(|_| IMPORT_NOT_JAR)?;
-    Ok((entries, size))
-}
-
 fn main_class(manifest: &str) -> Option<String> {
     let mut lines: Vec<String> = Vec::new();
     for line in manifest.lines() {
@@ -258,10 +222,12 @@ fn jar_facts(path: &Path) -> Result<JarFacts, String> {
     if file.metadata().map_err(|_| "无法读取所选服务端 JAR")?.len() > MAX_JAR_BYTES {
         return Err(IMPORT_TOO_LARGE.into());
     }
-    let (entries, directory) = declared_size(&mut file)?;
-    if entries > MAX_JAR_ENTRIES || directory > MAX_CENTRAL_DIRECTORY {
-        return Err(IMPORT_TOO_LARGE.into());
-    }
+    crate::modpacks::preflight_zip_file(&mut file, MAX_JAR_ENTRIES, MAX_CENTRAL_DIRECTORY)
+        .map_err(|error| match error {
+            crate::modpacks::ZipPreflightError::TooManyEntries
+            | crate::modpacks::ZipPreflightError::DirectoryTooLarge => IMPORT_TOO_LARGE,
+            crate::modpacks::ZipPreflightError::Invalid => IMPORT_NOT_JAR,
+        })?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| IMPORT_NOT_JAR)?;
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     let main = manifest_main(&mut archive);

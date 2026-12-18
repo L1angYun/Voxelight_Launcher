@@ -19,6 +19,13 @@ use tauri::State;
 use tokio::net::TcpStream;
 
 const MAX_SERVERS_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const SERVER_BACKUP_PREFIX: &str = "servers.dat.backup-voxelight-";
+
+fn is_launcher_server_backup(name: &str) -> bool {
+    name.strip_prefix(SERVER_BACKUP_PREFIX).is_some_and(|id| {
+        uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id)
+    })
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -292,17 +299,55 @@ fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> Result<[u8; 32
     }
     let directory = path.parent().ok_or("目录无效")?;
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
-    if path.exists() {
-        fs::copy(
-            path,
-            directory.join(format!("servers.dat.backup-{}", uuid::Uuid::new_v4())),
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    let backup = if path.exists() {
+        let backup = directory.join(format!("{SERVER_BACKUP_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::copy(path, &backup).map_err(|e| e.to_string())?;
+        if let Ok(handle) = fs::OpenOptions::new().write(true).open(&backup) {
+            let _ = handle.set_modified(std::time::SystemTime::now());
+        }
+        Some(backup)
+    } else {
+        None
+    };
     let temp = directory.join(format!("servers-{}.tmp", uuid::Uuid::new_v4()));
     fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
     fs::rename(temp, path).map_err(|e| e.to_string())?;
+    if let Some(backup) = &backup {
+        prune_server_backups(directory, backup);
+    }
     Ok(target.snapshot(Some(&bytes)))
+}
+
+/// Keeps the newest three backups the launcher created, identified by its own
+/// marker prefix, and removes older ones. Files using other names (including
+/// the old unmarked `servers.dat.backup-<uuid>` pattern) are left alone.
+fn prune_server_backups(directory: &std::path::Path, keep: &std::path::Path) {
+    const KEPT: usize = 3;
+    let Ok(entries) = fs::read_dir(directory) else { return };
+    let mut others = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !is_launcher_server_backup(name) {
+            continue;
+        }
+        let path = entry.path();
+        if path == keep {
+            continue;
+        }
+        let Ok(metadata) = fs::symlink_metadata(&path) else { continue };
+        if !metadata.is_file() {
+            continue;
+        }
+        let modified = metadata
+            .modified()
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        others.push((modified, path));
+    }
+    others.sort_by(|left, right| right.0.cmp(&left.0));
+    for (_, path) in others.into_iter().skip(KEPT.saturating_sub(1)) {
+        let _ = fs::remove_file(path);
+    }
 }
 pub(crate) fn list_servers_for_state(
     state: &LauncherState,
@@ -1086,6 +1131,142 @@ mod tests {
         );
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 4);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn audit_b_saving_servers_keeps_only_the_newest_three_launcher_backups() {
+        let directory = crate::instances::StagingDirectory::create(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target/server-bookmark-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let target = ServerTarget {
+            path: directory.path().join("servers.dat"),
+            version_id: "A",
+            instance_id: None,
+        };
+        fs::write(&target.path, fixture_bytes(1)).unwrap();
+        let now = std::time::SystemTime::now();
+        let mut backups = Vec::new();
+        for age in [500u64, 400, 300, 200, 100] {
+            let before = fs::read_dir(directory.path())
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            save_server_inner(
+                &target,
+                ServerInput {
+                    name: "New bookmark".into(),
+                    address: "new.example.invalid".into(),
+                    hide_address: false,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+            let name = fs::read_dir(directory.path())
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .find(|name| {
+                    !before.contains(name) && is_launcher_server_backup(name)
+                })
+                .expect("a save creates a new launcher backup");
+            let path = directory.path().join(&name);
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(age))
+                .unwrap();
+            backups.push(name);
+        }
+        let unrelated = [
+            directory
+                .path()
+                .join(format!("servers.dat.backup-{}", uuid::Uuid::new_v4())),
+            directory.path().join("servers.dat.backup-not-a-uuid"),
+            directory
+                .path()
+                .join(format!("servers2.dat.backup-{}", uuid::Uuid::new_v4())),
+        ];
+        for path in &unrelated {
+            fs::write(path, b"user file").unwrap();
+        }
+        let mut kept = fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| is_launcher_server_backup(name))
+            .collect::<Vec<_>>();
+        kept.sort();
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        for expected in &backups[2..] {
+            assert!(kept.contains(expected), "{kept:?}");
+        }
+        for old in &backups[..2] {
+            assert!(!kept.contains(old), "{old} should have been removed");
+        }
+        for path in &unrelated {
+            assert!(path.is_file(), "{} must not be removed", path.display());
+        }
+        drop(directory);
+    }
+
+    #[test]
+    fn audit_b_pruning_never_deletes_an_unrecorded_uuid_backup() {
+        let directory = crate::instances::StagingDirectory::create(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target/server-bookmark-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let target = ServerTarget {
+            path: directory.path().join("servers.dat"),
+            version_id: "A",
+            instance_id: None,
+        };
+        fs::write(&target.path, fixture_bytes(1)).unwrap();
+        let hand_made_name = format!("servers.dat.backup-{}", uuid::Uuid::new_v4());
+        let hand_made = directory.path().join(&hand_made_name);
+        fs::write(&hand_made, b"player copy").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&hand_made)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(5000))
+            .unwrap();
+        for _ in 0..4 {
+            save_server_inner(
+                &target,
+                ServerInput {
+                    name: "New bookmark".into(),
+                    address: "new.example.invalid".into(),
+                    hide_address: false,
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        }
+        assert!(
+            hand_made.is_file(),
+            "an unrecorded old-pattern backup must never be deleted"
+        );
+        assert_eq!(fs::read(&hand_made).unwrap(), b"player copy");
+        let old_pattern = fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| {
+                name.strip_prefix("servers.dat.backup-")
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(old_pattern, vec![hand_made_name]);
+        drop(directory);
     }
 
     #[test]

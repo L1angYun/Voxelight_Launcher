@@ -314,6 +314,7 @@ pub(crate) fn save_config_inner(state: &LauncherState, config: Config) -> Result
     save_approved_config(state, config, None)
 }
 
+#[cfg(test)]
 pub(crate) fn save_approved_config(state: &LauncherState, config: Config, approved_against: Option<&Config>) -> Result<Config, String> {
     save_approved_config_with_scope(state, config, approved_against, false)
 }
@@ -337,43 +338,26 @@ fn keep_saved_appearance(config: &mut Config, saved: &Config) {
     config.background_world = saved.background_world;
 }
 
-fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, approved_against: Option<&Config>, preserve_appearance: bool) -> Result<Config, String> {
-    let _guard = state
-        .operation
-        .try_lock()
-        .map_err(|_| "已有安装或启动准备任务运行，请等待完成后修改配置")?;
-    config.game_directory = config.game_directory.trim().to_owned();
-    for folder in &mut config.game_folders {
-        folder.path = folder.path.trim().to_owned();
-        folder.label = folder.label.trim().to_owned();
-    }
-    config.normalize_game_folders();
-    // Nested folders and the launcher data directory can never be game roots.
-    // A profile that already had one can still save unrelated settings; the
-    // rule is enforced whenever the folder list changes.
-    let folder_list_changed = {
-        let previous = match approved_against {
-            Some(previous) => previous.clone(),
-            None => state.snapshot()?.config,
-        };
-        crate::path_grants::game_folder_roots_changed(
-            &previous.game_folder_roots(),
-            &config.game_folder_roots(),
-        )
-    };
-    if folder_list_changed {
-        crate::path_grants::validate_game_folder_layout(
-            &config.game_folder_roots(),
-            &state.data_dir,
-        )
-        .map_err(|error| error.detail.unwrap_or(error.code))?;
-    }
+fn save_approved_config_with_scope(state: &LauncherState, config: Config, approved_against: Option<&Config>, preserve_appearance: bool) -> Result<Config, String> {
+    save_config_candidate(state, config, approved_against, preserve_appearance, None)
+}
+
+pub(crate) fn save_imported_preset_settings(
+    state: &LauncherState,
+    settings: &serde_json::Map<String, Value>,
+) -> Result<Config, String> {
+    let mut config = state.snapshot()?.config;
+    crate::appearance::apply_preset_settings(&mut config, settings)?;
+    save_config_candidate(state, config, None, false, Some(settings))
+}
+
+fn prepare_config_for_save(config: &mut Config, preserve_appearance: bool) -> Result<(), String> {
     config.java_path = config.java_path.trim().to_owned();
     config.proxy_host = config.proxy_host.trim().to_owned();
-    crate::network::Settings::validate_save(&config)
+    crate::network::Settings::validate_save(config)
         .map_err(|error| error.code().to_owned())?;
     if !preserve_appearance {
-        validate_visual_preferences(&config)?;
+        validate_visual_preferences(config)?;
     }
     if !Path::new(&config.game_directory).is_absolute() {
         return Err("游戏目录必须是绝对路径".into());
@@ -422,13 +406,105 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
     }
     config.assistant_base_url = config.assistant_base_url.trim().to_owned();
     config.assistant_model = config.assistant_model.trim().to_owned();
-    crate::assistant::profiles::merge_settings(&state.data_dir, &state.snapshot()?.config, &mut config)?;
-    crate::assistant::validate_config(&config)?;
-    // The operation lock keeps the saved proxy address as read here.
-    crate::network::forget_stale_credentials(&state.data_dir, &state.snapshot()?.config, &config)
+    Ok(())
+}
+
+fn validate_rebased_config(
+    state: &LauncherState,
+    config: &mut Config,
+    previous: &Config,
+) -> Result<(), String> {
+    config.game_directory = config.game_directory.trim().to_owned();
+    for folder in &mut config.game_folders {
+        folder.path = folder.path.trim().to_owned();
+        folder.label = folder.label.trim().to_owned();
+    }
+    config.normalize_game_folders();
+    if crate::path_grants::game_folder_roots_changed(
+        &previous.game_folder_roots(),
+        &config.game_folder_roots(),
+    ) {
+        crate::path_grants::validate_game_folder_layout(
+            &config.game_folder_roots(),
+            &state.data_dir,
+        )
+        .map_err(|error| error.detail.unwrap_or(error.code))?;
+    }
+    prepare_config_for_save(config, false)?;
+    crate::assistant::profiles::merge_settings(&state.data_dir, previous, config)?;
+    crate::assistant::validate_config(config)?;
+    crate::network::forget_stale_credentials(&state.data_dir, previous, config)
         .map_err(|error| error.code().to_owned())?;
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PRESET_BEFORE_UPDATE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+fn save_config_candidate(
+    state: &LauncherState,
+    mut config: Config,
+    approved_against: Option<&Config>,
+    preserve_appearance: bool,
+    preset_settings: Option<&serde_json::Map<String, Value>>,
+) -> Result<Config, String> {
+    let _guard = state
+        .operation
+        .try_lock()
+        .map_err(|_| "已有安装或启动准备任务运行，请等待完成后修改配置")?;
+    if preset_settings.is_none() {
+        config.game_directory = config.game_directory.trim().to_owned();
+        for folder in &mut config.game_folders {
+            folder.path = folder.path.trim().to_owned();
+            folder.label = folder.label.trim().to_owned();
+        }
+        config.normalize_game_folders();
+        // Nested folders and the launcher data directory can never be game roots.
+        // A profile that already had one can still save unrelated settings; the
+        // rule is enforced whenever the folder list changes.
+        let folder_list_changed = {
+            let previous = match approved_against {
+                Some(previous) => previous.clone(),
+                None => state.snapshot()?.config,
+            };
+            crate::path_grants::game_folder_roots_changed(
+                &previous.game_folder_roots(),
+                &config.game_folder_roots(),
+            )
+        };
+        if folder_list_changed {
+            crate::path_grants::validate_game_folder_layout(
+                &config.game_folder_roots(),
+                &state.data_dir,
+            )
+            .map_err(|error| error.detail.unwrap_or(error.code))?;
+        }
+        prepare_config_for_save(&mut config, preserve_appearance)?;
+        crate::assistant::profiles::merge_settings(&state.data_dir, &state.snapshot()?.config, &mut config)?;
+        crate::assistant::validate_config(&config)?;
+        // The operation lock keeps the saved proxy address as read here.
+        crate::network::forget_stale_credentials(&state.data_dir, &state.snapshot()?.config, &config)
+            .map_err(|error| error.code().to_owned())?;
+    }
+    #[cfg(test)]
+    if preset_settings.is_some() {
+        if let Some(hook) = PRESET_BEFORE_UPDATE_HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
     let mut replaced = None;
     let saved = state.update(|data| {
+        if let Some(settings) = preset_settings {
+            // Apply under the final state lock on top of the latest saved
+            // config so changes made while an import ran are not reverted.
+            let mut latest = data.config.clone();
+            crate::appearance::apply_preset_settings(&mut latest, settings)?;
+            validate_rebased_config(state, &mut latest, &data.config)?;
+            config = latest;
+        }
         if let Some(approved) = approved_against {
             let approval_current = if preserve_appearance {
                 approved.game_directory == data.config.game_directory

@@ -1815,7 +1815,16 @@ pub(crate) async fn import_launcher_source_inner(
         &installed_id,
         &detected_loader,
     )?;
-    instances::verify_staged_files(owned_stage.path(), &inventory.files)?;
+    let profile_relative = format!("{folder}.json");
+    let profile = fs::read(safe_join(owned_stage.path(), &profile_relative)?)
+        .map_err(|error| unavailable(error.to_string()))?;
+    let mut expected = inventory.files.clone();
+    expected.push(instances::FileRecord {
+        relative: profile_relative,
+        size: profile.len() as u64,
+        sha256: instances::sha256_bytes(&profile),
+    });
+    instances::verify_staged_files(owned_stage.path(), &expected)?;
     instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
     crate::commands::prepare_isolated_folders(owned_stage.path())?;
     state.control.checkpoint().await?;
