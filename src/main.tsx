@@ -11,6 +11,9 @@ import './design/arrive.css';
 import './design/overlays.css';
 import './design/panel-material.css';
 import { App } from './app/App';
+import { installContextMenuGuard } from './lib/nativeContextMenu';
+
+installContextMenuGuard(document);
 
 const PrimitiveGallery = import.meta.env.DEV
   ? lazy(() => import('./test/PrimitiveGallery'))
