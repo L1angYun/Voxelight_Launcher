@@ -260,6 +260,13 @@
   font: var(--type-body);
 }
 
+/* A reply keeps the transcript's width and ink; its blocks set their own spacing. */
+.vx-assistant-message__body--markdown {
+  max-inline-size: none;
+  white-space: normal;
+  color: var(--text-primary);
+}
+
 /* Shared tool-name styling (used inside StepTrajectory and approval cards) */
 .vx-assistant-traces {
   padding-inline-start: var(--space-1);

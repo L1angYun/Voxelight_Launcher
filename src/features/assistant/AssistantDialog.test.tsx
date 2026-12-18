@@ -558,6 +558,28 @@ describe("AssistantDialog", () => {
     const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
     const transcript = () => document.querySelector(".vx-assistant-transcript")?.textContent;
 
+    it("reads the reply's Markdown and shows the player's own words as typed", async () => {
+      commandMock.mockImplementation(async (name) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "session";
+        if (name === "assistant_chat") {
+          return answer("已安装 **17 个版本**：\n\n| 版本 | 加载器 |\n|---|---|\n| 元素觉醒1.4.6 | Forge 47.4.22 |\n\n第一行\n第二行");
+        }
+        return null;
+      });
+      await renderDialog();
+      await askTyped("**mine** stays");
+      const reply = document.querySelector(".vx-assistant-message--assistant .vx-assistant-message__body")!;
+      expect(reply.querySelector("strong")?.textContent).toBe("17 个版本");
+      expect([...reply.querySelectorAll("th")].map((cell) => cell.textContent)).toEqual(["版本", "加载器"]);
+      expect(reply.querySelector("td")?.textContent).toBe("元素觉醒1.4.6");
+      expect(reply.textContent).not.toContain("|");
+      expect(reply.querySelectorAll("br")).toHaveLength(1);
+      const mine = document.querySelector(".vx-assistant-message--user .vx-assistant-message__body")!;
+      expect(mine.textContent).toBe("**mine** stays");
+      expect(mine.querySelector("strong")).toBeNull();
+    });
+
     it("refreshes after a cancelled in-flight request rejects without traces", async () => {
       let fail!: (cause: unknown) => void;
       const onMutated = vi.fn(async () => {});

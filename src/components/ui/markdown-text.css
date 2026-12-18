@@ -1,5 +1,5 @@
 @layer primitives {
-/* A small reading surface for release notes. Its measure stays readable even
+/* A small reading surface for release notes and Lumen's replies. Its measure stays readable even
    inside a wide dialog, and every block step comes from the spacing scale. */
 .vx-markdown {
   display: block;
@@ -38,15 +38,79 @@
   text-wrap: pretty;
 }
 
-.vx-markdown ul {
+.vx-markdown ul,
+.vx-markdown ol {
   margin: 0 0 var(--space-3);
   padding-inline-start: var(--space-5);
 }
 
 .vx-markdown li { margin-block: 0; }
 .vx-markdown li + li { margin-block-start: var(--space-1); }
-.vx-markdown li > ul { margin-block: var(--space-1) 0; padding-inline-start: var(--space-4); }
-.vx-markdown li::marker { color: var(--text-tertiary); }
+.vx-markdown li > ul,
+.vx-markdown li > ol { margin-block: var(--space-1) 0; padding-inline-start: var(--space-4); }
+.vx-markdown li::marker { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+
+.vx-markdown hr {
+  margin: var(--space-4) 0;
+  border: 0;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+/* A table reads through hairlines only: no filled header, no striped rows.
+   Its frame scrolls sideways when the columns are wider than the text. */
+.vx-markdown__table {
+  max-inline-size: 100%;
+  margin: 0 0 var(--space-3);
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.vx-markdown__table:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.vx-markdown table {
+  min-inline-size: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+
+.vx-markdown th,
+.vx-markdown td {
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+  vertical-align: top;
+}
+
+.vx-markdown th {
+  border-block-end: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font: var(--type-caption-strong);
+  white-space: nowrap;
+}
+
+.vx-markdown tbody tr + tr > td { border-block-start: 1px solid var(--border-subtle); }
+
+.vx-markdown__code {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--well-fill);
+  box-shadow: var(--edge-well);
+  color: var(--text-primary);
+  font: var(--type-code);
+  white-space: pre;
+}
+
+.vx-markdown__code:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
 
 .vx-markdown blockquote {
   margin: 0 0 var(--space-3);
@@ -76,6 +140,14 @@
   overflow-wrap: anywhere;
 }
 
+.vx-markdown pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  overflow-wrap: normal;
+}
+
 .vx-markdown a {
   border-radius: var(--radius-sm);
   color: var(--accent-ink);
@@ -101,9 +173,15 @@
 
 @layer overrides {
 [data-high-contrast="true"] .vx-markdown blockquote,
+[data-high-contrast="true"] .vx-markdown__code,
+[data-high-contrast="true"] .vx-markdown__table,
 [data-high-contrast="true"] .vx-markdown code {
   border: 1px solid var(--text-primary);
   box-shadow: none;
 }
 [data-high-contrast="true"] .vx-markdown a { color: var(--text-primary); }
+[data-high-contrast="true"] .vx-markdown pre code { border: 0; }
+[data-high-contrast="true"] .vx-markdown th,
+[data-high-contrast="true"] .vx-markdown td,
+[data-high-contrast="true"] .vx-markdown hr { border-color: var(--text-primary); }
 }

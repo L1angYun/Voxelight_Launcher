@@ -12,6 +12,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { LumenMark, LumenStar } from "../../components/ui/LumenStar";
+import { MarkdownText } from "../../components/ui/MarkdownText";
 import { Notice } from "../../components/ui/Notice";
 import { Select } from "../../components/ui/Select";
 import { StatusMark } from "../../components/ui/StatusMark";
@@ -1054,7 +1055,11 @@ export function AssistantDialog({
                       summaryClassName="vx-assistant-trace__summary"
                     />
                   ) : null}
-                  {entry.content ? (
+                  {/* Models answer in Markdown; the player's own words stay exactly as typed. */}
+                  {entry.content && entry.role === "assistant" ? (
+                    <MarkdownText text={entry.content} headingLevel={2} lineBreaks
+                      className="vx-assistant-message__body vx-assistant-message__body--markdown" />
+                  ) : entry.content ? (
                     <p className="vx-assistant-message__body">{entry.content}</p>
                   ) : null}
                   {entry.cutOff ? (

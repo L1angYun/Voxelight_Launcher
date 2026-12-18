@@ -23,8 +23,8 @@ afterEach(async () => {
   container.remove();
 });
 
-async function render(text: string, headingLevel?: 1 | 2 | 3 | 4 | 5 | 6) {
-  await act(async () => root.render(createElement(MarkdownText, { text, headingLevel })));
+async function render(text: string, headingLevel?: 1 | 2 | 3 | 4 | 5 | 6, lineBreaks?: boolean) {
+  await act(async () => root.render(createElement(MarkdownText, { text, headingLevel, lineBreaks })));
 }
 
 describe("MarkdownText", () => {
@@ -123,5 +123,62 @@ describe("MarkdownText", () => {
     expect(container.textContent).toContain('<script>alert("x")</script>');
     expect(container.textContent).toContain('<img src=x onerror="alert(1)">');
     expect(container.querySelector("strong")?.textContent).toBe("safe");
+  });
+
+  // Chat replies from a language model use more of Markdown than release notes do.
+  it("renders a pipe table with its header, column alignment and inline spans", async () => {
+    await render([
+      "已安装 **17 个版本**：",
+      "",
+      "| 版本 / 实例 | 加载器 | Java 要求 |",
+      "|---|:---:|--:|",
+      "| 元素觉醒1.4.6 | **Forge** 47.4.22 | 17 |",
+      "| a \\| b | Fabric 0.13.3 |",
+    ].join("\n"));
+    expect(container.querySelector("p strong")?.textContent).toBe("17 个版本");
+    const table = container.querySelector("table")!;
+    expect([...table.querySelectorAll("thead th")].map((cell) => cell.textContent)).toEqual(["版本 / 实例", "加载器", "Java 要求"]);
+    const rows = [...table.querySelectorAll("tbody tr")].map((row) => [...row.children].map((cell) => cell.textContent));
+    expect(rows).toEqual([["元素觉醒1.4.6", "Forge 47.4.22", "17"], ["a | b", "Fabric 0.13.3", ""]]);
+    expect(table.querySelector("tbody strong")?.textContent).toBe("Forge");
+    const aligns = [...table.querySelectorAll("thead th")].map((cell) => (cell as HTMLElement).style.textAlign);
+    expect(aligns).toEqual(["", "center", "right"]);
+    expect(container.textContent).not.toContain("---");
+    // A wide table scrolls inside its own frame, which the keyboard can reach.
+    expect(table.parentElement?.getAttribute("tabindex")).toBe("0");
+  });
+
+  it("renders numbered lists with their start number, nested items and continued lines", async () => {
+    await render("1. **Step one**\n   says why.\n2) Two\n   - Nested\n\n3. Three");
+    const lists = [...container.querySelectorAll(".vx-markdown > ol")];
+    expect(lists).toHaveLength(2);
+    expect([...lists[0].children].map((item) => item.firstChild?.textContent)).toEqual(["Step one", "Two"]);
+    expect(lists[0].children[0].textContent).toContain("says why.");
+    expect(lists[0].children[1].querySelector("ul li")?.textContent).toBe("Nested");
+    expect(lists[1].getAttribute("start")).toBe("3");
+    expect(container.textContent).not.toMatch(/\d[.)] /);
+  });
+
+  it("keeps a fenced code block verbatim, closed or still arriving", async () => {
+    await render("```log\nat net.minecraft **x**\n  indented | pipe\n```\nAfter\n\n```\nstill streaming");
+    const blocks = [...container.querySelectorAll("pre > code")];
+    expect(blocks.map((block) => block.textContent)).toEqual(["at net.minecraft **x**\n  indented | pipe", "still streaming"]);
+    expect(container.querySelector("pre strong")).toBeNull();
+    expect(container.querySelector("p")?.textContent).toBe("After");
+  });
+
+  it("renders a divider and single-star emphasis without touching sums or snake_case", async () => {
+    await render("Before\n\n---\n\n*soft* stays, 2 * 3 * 4 and snake_case_name too");
+    expect(container.querySelector("hr")).not.toBeNull();
+    expect(container.querySelector("em")?.textContent).toBe("soft");
+    expect(container.textContent).toContain("2 * 3 * 4");
+    expect(container.textContent).toContain("snake_case_name");
+  });
+
+  it("keeps single line breaks when the host asks, as a chat reply needs", async () => {
+    await render("第一行\n第二行", undefined, true);
+    const paragraph = container.querySelector("p")!;
+    expect(paragraph.querySelectorAll("br")).toHaveLength(1);
+    expect(paragraph.textContent).toBe("第一行第二行");
   });
 });
