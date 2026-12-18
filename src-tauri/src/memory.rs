@@ -66,15 +66,17 @@ pub(crate) fn system_memory() -> Option<MemorySnapshot> {
     None
 }
 
+/// The least a game gets when the PC has it: today's versions, modded or not,
+/// want about 4 GB.
+const MIN_AUTO_HEAP_MB: u32 = 4096;
+
 fn request(loader: Option<&str>, enabled_mods: usize) -> u32 {
     match loader {
-        None | Some("" | "vanilla") => 2048,
+        None | Some("" | "vanilla") => MIN_AUTO_HEAP_MB,
         Some(_) => match enabled_mods {
-            0 => 3072,
-            1..=30 => 3072 + 512,
-            31..=80 => 3072 + 1024,
-            81..=150 => 3072 + 2048,
-            151..=250 => 3072 + 3072,
+            0..=80 => MIN_AUTO_HEAP_MB,
+            81..=150 => 5120,
+            151..=250 => 6144,
             // c247b6c: a separate tier for very large packs.
             _ => 8192,
         },
@@ -96,11 +98,20 @@ pub(crate) fn auto_heap_mb(
     let (mut max_mb, mut reason) = match snapshot {
         Some(memory) => {
             let floor = if memory.total_mb <= 3072 { 768 } else { 1024 };
-            let ceiling = (memory.total_mb.saturating_mul(3) / 4)
-                .min(memory.total_mb.saturating_sub(2048))
-                .min(memory.available_mb.saturating_sub(1024));
-            let recommended = u64::from(request(loader, enabled_mods)).clamp(floor, ceiling.max(floor));
-            let reason = if ceiling < floor { HeapReason::LowAvailable } else { HeapReason::Recommended };
+            // What the PC can give at all, with room left for Windows.
+            let physical = (memory.total_mb.saturating_mul(3) / 4)
+                .min(memory.total_mb.saturating_sub(2048));
+            // Little free memory holds a big pack back, but never below 4 GB:
+            // -Xmx is only a limit, and Windows pages other programs out first.
+            let minimum = u64::from(MIN_AUTO_HEAP_MB).min(physical).max(floor);
+            let free = memory.available_mb.saturating_sub(1024);
+            let ceiling = physical.min(free).max(minimum);
+            let recommended = u64::from(request(loader, enabled_mods)).clamp(floor, ceiling);
+            let reason = if physical < u64::from(MIN_AUTO_HEAP_MB) || free < recommended {
+                HeapReason::LowAvailable
+            } else {
+                HeapReason::Recommended
+            };
             ((recommended / 256 * 256) as u32, reason)
         }
         None => (fallback_mb.clamp(512, 65_536), HeapReason::ManualFallback),
@@ -159,7 +170,7 @@ pub(crate) fn heap_log(
 ) -> (&'static str, String) {
     let reason = match plan.reason {
         HeapReason::Recommended => "按当前物理内存和启用模组数推荐",
-        HeapReason::LowAvailable => "当前可用内存不足，使用最低档",
+        HeapReason::LowAvailable => "电脑内存或当前空闲内存不足，按能给出的最低档分配",
         HeapReason::ManualFallback => "无法读取自动分配所需数据，使用设置的备用值",
         HeapReason::BitnessCap => "受 32 位 Java 上限约束",
     };
@@ -242,6 +253,36 @@ pub(crate) fn memory_overview_from_snapshot(
         (None, Ok(0))
     };
     Ok(memory_overview(&data.config, instance, loader.as_deref(), mods, system_memory()))
+}
+
+/// What Lumen reads. Besides the settings hint's numbers it says which game the
+/// recommendation is for and the manual amount, so an answer about a modded
+/// instance is not built on the recommendation for an unmodded game.
+pub(crate) fn assistant_memory_overview(
+    data: &crate::models::Persisted,
+    instance_id: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let overview = memory_overview_from_snapshot(data, instance_id)?;
+    let instance = instance_id.and_then(|id| data.instances.iter().find(|row| row.id == id));
+    let mut value = serde_json::to_value(overview).map_err(|error| error.to_string())?;
+    let object = value.as_object_mut().ok_or("内存信息格式错误")?;
+    object.insert("manualMaxMb".into(), manual_max(&data.config, instance).into());
+    object.insert("minMb".into(), effective_min(&data.config, instance).into());
+    match instance {
+        Some(row) => {
+            object.insert("scope".into(), "instance".into());
+            object.insert("instanceId".into(), row.id.clone().into());
+            object.insert("instanceName".into(), row.name.clone().into());
+        }
+        None => {
+            object.insert("scope".into(), "global".into());
+            object.insert("note".into(), "recommendedMb here is for an unmodded game. In automatic mode every \
+                instance gets its own amount at launch from its loader and mod count; call again with \
+                that instance's instanceId (from list_instances) for its recommendation. manualMaxMb is \
+                used only when effectiveMode is manual.".into());
+        }
+    }
+    Ok(value)
 }
 
 #[tauri::command]
@@ -345,7 +386,8 @@ mod tests {
             Some(MemorySnapshot { total_mb: 4096, available_mb: 1800 }),
             None, 0, true, 4096,
         );
-        assert_eq!(plan, MemoryPlan { max_mb: 1024, reason: HeapReason::LowAvailable });
+        // A 4 GB PC keeps 2 GB for Windows, so the game gets the other 2 GB.
+        assert_eq!(plan, MemoryPlan { max_mb: 2048, reason: HeapReason::LowAvailable });
         let plan = auto_heap_mb(
             Some(MemorySnapshot { total_mb: 3000, available_mb: 1000 }),
             Some("fabric"), 400, true, 4096,
@@ -355,9 +397,11 @@ mod tests {
 
     #[test]
     fn u1054_mod_count_boundaries_follow_the_adjudicated_tiers() {
-        assert_eq!(auto_heap_mb(Some(LARGE), Some("vanilla"), 400, true, 4096).max_mb, 2048);
+        // Every game gets at least 4 GB where the PC has it (owner, 2026-12-18).
+        assert_eq!(auto_heap_mb(Some(LARGE), Some("vanilla"), 400, true, 4096).max_mb, 4096);
+        assert_eq!(auto_heap_mb(Some(LARGE), None, 0, true, 4096).max_mb, 4096);
         for (mods, mb) in [
-            (0, 3072), (1, 3584), (30, 3584), (31, 4096), (80, 4096),
+            (0, 4096), (1, 4096), (30, 4096), (31, 4096), (80, 4096),
             (81, 5120), (120, 5120), (150, 5120), (151, 6144), (250, 6144),
             (251, 8192), (400, 8192),
         ] {
@@ -370,7 +414,12 @@ mod tests {
         let physical_limit = MemorySnapshot { total_mb: 8192, available_mb: 8100 };
         assert_eq!(auto_heap_mb(Some(physical_limit), Some("fabric"), 400, true, 4096).max_mb, 6144);
         let available_limit = MemorySnapshot { total_mb: 32768, available_mb: 5001 };
-        assert_eq!(auto_heap_mb(Some(available_limit), Some("fabric"), 400, true, 4096).max_mb, 3840);
+        // Little free memory holds a big pack back, but never below 4 GB:
+        // -Xmx is only a limit, and Windows pages other programs out first.
+        assert_eq!(auto_heap_mb(Some(available_limit), Some("fabric"), 400, true, 4096),
+            MemoryPlan { max_mb: 4096, reason: HeapReason::LowAvailable });
+        let roomy = MemorySnapshot { total_mb: 32768, available_mb: 7000 };
+        assert_eq!(auto_heap_mb(Some(roomy), Some("fabric"), 400, true, 4096).max_mb, 5888);
         let limited = auto_heap_mb(Some(LARGE), Some("fabric"), 400, false, 4096);
         assert_eq!(limited, MemoryPlan { max_mb: 1024, reason: HeapReason::BitnessCap });
     }
@@ -461,7 +510,9 @@ mod tests {
             assert!(text.contains(part), "{part} in {text}");
         }
         let low = MemorySnapshot { total_mb: 16_384, available_mb: 500 };
-        let (level, text) = heap_log(auto_heap_mb(Some(low), Some("forge"), 10, true, 4096), Some(low), Some(10), true);
+        let plan = auto_heap_mb(Some(low), Some("forge"), 10, true, 4096);
+        assert_eq!(plan.max_mb, 4096);
+        let (level, text) = heap_log(plan, Some(low), Some(10), true);
         assert_eq!(level, "warn");
         assert!(text.contains("可用 500 MiB"));
         let (level, text) = heap_log(
@@ -512,5 +563,34 @@ mod tests {
         assert!(validate_min("auto", Some(65_536), 70_000).is_ok());
         assert!(validate_min("auto", Some(65_537), 70_000).is_err());
         assert!(validate_min("auto", Some(256), 4096).is_ok());
+    }
+
+    #[test]
+    fn lumen_is_told_which_game_a_memory_recommendation_is_for() {
+        let mut data = crate::models::Persisted::default();
+        data.config.memory_mode = "manual".into();
+        data.config.max_memory_mb = 4096;
+        data.instances.push(Instance {
+            id: "aurora-pack".into(),
+            name: "Aurora's pack".into(),
+            loader: "forge".into(),
+            version_id: "Aurora's pack".into(),
+            ..Default::default()
+        });
+
+        let global = assistant_memory_overview(&data, None).unwrap();
+        assert_eq!(global["scope"], "global");
+        assert_eq!(global["effectiveMode"], "manual");
+        assert_eq!(global["manualMaxMb"], 4096);
+        let note = global["note"].as_str().expect("the global answer explains its recommendation");
+        assert!(note.contains("unmodded") && note.contains("instanceId"), "{note}");
+        assert!(!note.contains(['\r', '\n']) && !note.contains("  "), "{note:?}");
+
+        let instance = assistant_memory_overview(&data, Some("aurora-pack")).unwrap();
+        assert_eq!(instance["scope"], "instance");
+        assert_eq!(instance["instanceId"], "aurora-pack");
+        assert_eq!(instance["instanceName"], "Aurora's pack");
+        assert_eq!(instance["manualMaxMb"], 4096);
+        assert!(instance.get("note").is_none());
     }
 }

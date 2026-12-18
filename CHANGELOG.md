@@ -12,8 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Security
 - **Vite 8.3.8.** Vite, which only builds the launcher and serves it while it is being developed, is updated from 8.3.5 for GHSA-p4f5-76q4-ffq7: a development server opened to the network could run code sent to it. The launcher you install does not contain Vite, and its own development server listens only on this PC.
 
+### Changed
+- **Automatic memory gives every game at least 4 GB.** An unmodded game got 2 GB and a modded one 3 to 4 GB, which is too little for today's versions. Every game now gets at least 4 GB, and packs with more than 80 mods still get 5, 6 or 8 GB as before. Little free memory at launch can still hold a big pack back, but no longer below 4 GB. Only a PC with less than 6 GB in total gets less, so that Windows keeps 2 GB.
+
 ### Fixed
 - **Automatic memory for settings that never chose otherwise.** Settings from before automatic memory were read as manual 4096 MB, a default nobody picked, so every game got 4096 MB whatever its version or mods. Those untouched settings now switch to automatic once. A manual amount or a minimum you set yourself stays as it is.
+- **Lumen's memory advice fits the game you ask about.** Asked about memory without a particular instance, Lumen got the recommendation for an unmodded game and could offer it for a modded pack. It is now told what that number is for and what the manual amount is, and looks up the instance's own figures when the question is about one.
 - **Right-click no longer opens the browser's menu.** Right-clicking anywhere in the launcher or in Setup showed the web view's own menu, with Back, Refresh, Save as and Print. It no longer appears. Text fields and selected text keep the menu with Copy, Cut and Paste.
 - **The edge light that follows the pointer reaches every side.** The light on a glass edge only turned part of the way toward the pointer, so the bottom right of a card or panel never lit. It now follows the pointer all the way around, and when the pointer passes the far corner it turns the short way instead of swinging back across.
 - **No sideways scroll bar in the command palette.** At 150% display scale the highlight of the selected row reached a third of a pixel past the list, and a nearly useless horizontal scroll bar appeared under it. The list now has room for the highlight.

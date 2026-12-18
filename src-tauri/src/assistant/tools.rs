@@ -256,7 +256,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "get_memory_overview",
-            description: "Read system physical RAM, available RAM, effective allocation mode, and recommended memory (MB) globally or for a specific instance.",
+            description: "Read system physical RAM, available RAM, the effective allocation mode, the manual amount and the recommended memory (MB). Without instanceId the recommendation is for an unmodded game; for a question about an instance, pass its instanceId.",
             tier: ToolTier::ReadOnly,
             input_schema: json!({
                 "type": "object",
@@ -1294,11 +1294,9 @@ async fn run_tool(
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty());
             let data = ctx.state.snapshot().map_err(ToolExecError::Failed)?;
-            let overview = run_blocking_scan(ctx, move || {
-                crate::memory::memory_overview_from_snapshot(&data, instance_id.as_deref())
-            }).await?.map_err(ToolExecError::Failed)?;
-            serde_json::to_value(overview)
-                .map_err(|error| ToolExecError::Failed(error.to_string()))
+            run_blocking_scan(ctx, move || {
+                crate::memory::assistant_memory_overview(&data, instance_id.as_deref())
+            }).await?.map_err(ToolExecError::Failed)
         }
         "detect_java_runtimes" => {
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
