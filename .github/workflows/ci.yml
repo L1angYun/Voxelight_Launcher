@@ -112,6 +112,11 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: cargo test --locked
+      # The license check reads every package offline, including the ones only
+      # other platforms build, which cargo test on Windows never downloads.
+      - name: Fetch every Rust package
+        working-directory: src-tauri
+        run: cargo fetch --locked
       - run: npm run license:check
 
   msrv:
