@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Lumen can fill the window.** A button beside Close grows Lumen to the whole window and back, gliding between the two sizes. The conversation keeps its reading width in the middle, so lines do not run across a wide screen, and Lumen keeps that size when you close it and open it again.
 
 ### Changed
+- **Home keeps its composition in a large window.** Maximized or full screen on a large display, the title, the panel and the hotbar kept their default size while the world behind them grew, so they looked small and far apart. Home now shows the default window's composition, larger, scaled to the room under the window bar. Windows no larger than the default keep their own sizes.
 - **Automatic memory gives every game at least 4 GB.** An unmodded game got 2 GB and a modded one 3 to 4 GB, which is too little for today's versions. Every game now gets at least 4 GB, and packs with more than 80 mods still get 5, 6 or 8 GB as before. Little free memory at launch can still hold a big pack back, but no longer below 4 GB. Only a PC with less than 6 GB in total gets less, so that Windows keeps 2 GB.
 
 ### Fixed
@@ -31,6 +32,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Setup never installs to a folder it did not check.** When the check of a newly typed folder failed, Continue still used the folder checked before. A folder now counts as unchecked from the moment you type it, and a failed check says so and keeps Continue off.
 - **Setup's license window says when the license text cannot be read.** It showed a short stand-in text instead. It now says the text could not be loaded, links the license on gnu.org, and can read it again.
 - **Launch in Setup starts the launcher once.** Pressing it twice quickly could start two launchers.
+- **Lumen's button in the top bar has its mark in the middle.** An empty label beside the mark pushed it 4 pixels to the left. Buttons that show only an icon no longer keep that label.
+- **The hotbar's name tip moves with the pointer.** Moving from one game to the next, the tip glides over to the new game instead of closing and opening again, and it fades out when the pointer leaves the hotbar.
+- **The game picker on Home dims while a launch prepares.** It could not be opened then, but it looked as if it could.
 
 ## [0.7.0] - 2026-12-18
 

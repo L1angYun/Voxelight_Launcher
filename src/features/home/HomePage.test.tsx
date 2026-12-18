@@ -582,6 +582,66 @@ describe("HomePage stage", () => {
     expect(second.getAttribute("aria-describedby")).toBe("home-hotbar-tip");
   });
 
+  it("points the hotbar tip at the hovered slot, keeps it between slots and lets it fade when the pointer leaves", async () => {
+    mockLauncher.data.instances = [instance("pine", "Pine"), instance("cedar", "Cedar")];
+    mockLauncher.selectedInstance = mockLauncher.data.instances[0];
+    await render();
+    const hotbar = container.querySelector<HTMLElement>("[data-home-hotbar]")!;
+    const first = hotbar.querySelector<HTMLButtonElement>('[data-instance-id="pine"]')!;
+    const second = hotbar.querySelector<HTMLButtonElement>('[data-instance-id="cedar"]')!;
+    const create = hotbar.querySelector<HTMLButtonElement>(".vx-home-hotbar__slot--create")!;
+    const bar = hotbar.querySelector<HTMLElement>(".vx-home-hotbar__slots")!;
+    hotbar.getBoundingClientRect = () => new DOMRect(500, 700, 200, 70);
+    first.getBoundingClientRect = () => new DOMRect(507, 707, 56, 56);
+    second.getBoundingClientRect = () => new DOMRect(569, 707, 56, 56);
+    const tip = () => hotbar.querySelector<HTMLElement>(".vx-home-hotbar__tip");
+    const over = (element: Element, from: Element | null) => act(async () => {
+      if (from) from.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: element }));
+      element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: from }));
+    });
+    // Where the tip is placed and whether it may glide there, in the order React writes them.
+    const writes: string[] = [];
+    const setAttribute = Element.prototype.setAttribute;
+    const setProperty = CSSStyleDeclaration.prototype.setProperty;
+    const attributes = vi.spyOn(Element.prototype, "setAttribute").mockImplementation(function (this: Element, name: string, value: string) {
+      if (name === "data-glide" && this.classList.contains("vx-home-hotbar__tip")) writes.push(`glide:${value}`);
+      setAttribute.call(this, name, value);
+    });
+    const properties = vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (this: CSSStyleDeclaration, name: string, value: string | null, priority?: string) {
+      if (name === "--home-hotbar-tip-x") writes.push(`x:${value}`);
+      setProperty.call(this, name, value, priority);
+    });
+    const glideWhenPlaced = (x: string) => writes.slice(0, writes.indexOf(`x:${x}`)).reverse().find((write) => write.startsWith("glide:"));
+    try {
+      await over(first, null);
+      expect(tip()?.dataset.open).toBe("true");
+      expect(tip()?.style.getPropertyValue("--home-hotbar-tip-x")).toBe("35px");
+      expect(glideWhenPlaced("35px"), "the first tip appears in place").toBe("glide:false");
+      // Through the gap between two slots the tip stays with the slot it named.
+      await over(bar, first);
+      expect(tip()?.dataset.open).toBe("true");
+      expect(hotbar.querySelector(".vx-home-hotbar__tip-name")?.textContent).toBe("Pine");
+      await over(second, bar);
+      expect(hotbar.querySelector(".vx-home-hotbar__tip-name")?.textContent).toBe("Cedar");
+      expect(tip()?.style.getPropertyValue("--home-hotbar-tip-x")).toBe("97px");
+      expect(glideWhenPlaced("97px"), "an open tip glides to the next slot").toBe("glide:true");
+    } finally {
+      attributes.mockRestore();
+      properties.mockRestore();
+    }
+    // The create button has no tip of its own: the tip fades and keeps its words while it goes.
+    await over(create, second);
+    expect(tip()?.dataset.open).toBe("false");
+    expect(hotbar.querySelector(".vx-home-hotbar__tip-name")?.textContent).toBe("Cedar");
+    await over(second, create);
+    expect(tip()?.dataset.open).toBe("true");
+    await act(async () => {
+      second.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(tip()?.dataset.open).toBe("false");
+    expect(second.hasAttribute("aria-describedby")).toBe(false);
+  });
+
   it("hides the hotbar while preparing and refuses keys there", async () => {
     mockLauncher.data.instances = [
       instance("fixture-world", "合成测试世界"),

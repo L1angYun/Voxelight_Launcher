@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { motion } from "motion/react";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -40,6 +40,12 @@ export function HomeHotbar({
   const [focusId, setFocusId] = useState<string | null>();
   const [slotFocused, setSlotFocused] = useState(false);
   const slotRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // The tip stands over the slot it names. It keeps its words while it fades
+  // out, and it glides from slot to slot only once it is already showing.
+  const [tipX, setTipX] = useState<number | null>(null);
+  const [lastTipId, setLastTipId] = useState<string | null>(null);
+  const [tipWasOpen, setTipWasOpen] = useState(false);
 
   const slots = useMemo(() => {
     const current = instances.find(instance => instance.id === selectedId) ?? instances[0];
@@ -99,10 +105,33 @@ export function HomeHotbar({
     // owner recreates onSelect each render, so keep the listener on that commit.
   }, [disabled, onSelect, slots, visible]);
 
-  if (slots.length === 0) return null;
   const tipId = hovered ?? (slotFocused ? focusId : null);
   const tipIndex = slots.findIndex(instance => instance.id === tipId);
   const tip = slots[tipIndex];
+  const tipOpen = Boolean(tip) && visible;
+  const shownIndex = tip ? tipIndex : slots.findIndex(instance => instance.id === lastTipId);
+  const shown = slots[shownIndex];
+
+  // The pointer or focus that opens the tip places it in the same update, so a
+  // tip that was hidden appears over its slot instead of sliding there. A slot
+  // that moves under an open tip (another instance chosen) takes the tip along.
+  function aimTip(node: HTMLElement | null) {
+    const root = rootRef.current;
+    if (!node || !root) return;
+    const slot = node.getBoundingClientRect();
+    const box = root.getBoundingClientRect();
+    // The rects are on screen; the tip is placed in the hotbar's own pixels,
+    // which a larger window zooms (see --home-scale).
+    const zoom = root.offsetWidth > 0 && box.width > 0 ? box.width / root.offsetWidth : 1;
+    setTipX(Math.round((slot.left + slot.width / 2 - box.left) / zoom));
+  }
+  useLayoutEffect(() => {
+    if (tipIndex >= 0) aimTip(slotRefs.current[tipIndex] ?? null);
+  }, [tipIndex, slots]);
+  useEffect(() => { if (tip) setLastTipId(tip.id); }, [tip]);
+  useEffect(() => { setTipWasOpen(tipOpen); }, [tipOpen]);
+
+  if (slots.length === 0) return null;
 
   return (
     <div
@@ -111,14 +140,22 @@ export function HomeHotbar({
       data-home-hotbar
       // The slots show their own richer tip (name, version, key).
       data-no-tip
+      ref={rootRef}
       inert={!visible ? true : undefined}
       onPointerLeave={() => setHovered(null)}
     >
-      {tip ? (
-        <div className="vx-home-hotbar__tip" role="tooltip" id="home-hotbar-tip">
-          <span className="vx-home-hotbar__tip-name">{tip.name}</span>
-          <span className="vx-home-hotbar__tip-meta">{instanceVersionLine(tip, t)}</span>
-          <Kbd>{tipIndex + 1}</Kbd>
+      {shown ? (
+        <div
+          className="vx-home-hotbar__tip"
+          role="tooltip"
+          id="home-hotbar-tip"
+          data-open={tipOpen ? "true" : "false"}
+          data-glide={tipOpen && tipWasOpen ? "true" : "false"}
+          style={tipX === null ? undefined : { "--home-hotbar-tip-x": `${tipX}px` } as CSSProperties}
+        >
+          <span className="vx-home-hotbar__tip-name">{shown.name}</span>
+          <span className="vx-home-hotbar__tip-meta">{instanceVersionLine(shown, t)}</span>
+          <Kbd>{shownIndex + 1}</Kbd>
         </div>
       ) : null}
       <GlassSurface variant="bar" className="vx-home-hotbar__bar">
@@ -145,9 +182,8 @@ export function HomeHotbar({
                 aria-label={t("home:hotbarSlot", { name: instance.name, key: index + 1 })}
                 aria-describedby={tipIndex === index ? "home-hotbar-tip" : undefined}
                 tabIndex={index === activeStop ? 0 : -1}
-                onMouseEnter={() => setHovered(instance.id)}
-                onMouseLeave={() => setHovered(current => current === instance.id ? null : current)}
-                onFocus={() => { setFocusId(instance.id); setSlotFocused(true); }}
+                onMouseEnter={event => { setHovered(instance.id); aimTip(event.currentTarget); }}
+                onFocus={event => { setFocusId(instance.id); setSlotFocused(true); aimTip(event.currentTarget); }}
                 onBlur={() => { setSlotFocused(false); setHovered(null); }}
                 onClick={() => selectAt(index)}
               >
@@ -164,6 +200,7 @@ export function HomeHotbar({
               className="vx-home-hotbar__slot vx-home-hotbar__slot--create"
               aria-label={t("home:createInstance")}
               tabIndex={activeStop === slots.length ? 0 : -1}
+              onMouseEnter={() => setHovered(null)}
               onFocus={() => setFocusId(null)}
               onBlur={() => setHovered(null)}
               onClick={() => { if (!disabled) onCreate(); }}

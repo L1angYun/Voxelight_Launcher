@@ -11,21 +11,36 @@
    open world, and the hotbar is the bottom twin of the window bar. Every
    measurement below is feature-local; the shared scales stay untouched. */
 .vx-home {
-  --home-dock-w: 376px;
-  --home-col-gap: var(--space-6);
-  --home-page-block: var(--space-6);
+  /* The stage is composed for the default 1440 x 930 window. A larger window
+     shows the same composition larger, as the world already does (its camera
+     keeps its vertical field of view): the title, dock and hotbar are zoomed
+     by --home-scale and every measurement around them grows with it. The scale
+     is the room under the window bar (which keeps its size) against the default
+     window's. Windows no larger than the default keep scale 1 and their own
+     breakpoints. */
+  --home-scale: 1;
+  --home-dock-w: calc(376px * var(--home-scale));
+  --home-col-gap: calc(var(--space-6) * var(--home-scale));
+  --home-page-block-base: var(--space-6);
+  --home-page-block: calc(var(--home-page-block-base) * var(--home-scale));
   --home-dock-pad: 16px;
   --home-dock-h: 264px;
   --home-capsule-h: 52px;
-  --home-hotbar-bottom: var(--space-5);
+  /* The hotbar and the dock stand on one line. The hotbar is zoomed itself,
+     so its offset is the unscaled one. */
+  --home-hotbar-bottom: var(--home-page-block-base);
   --home-hotbar-shift: 0px;
   --home-hotbar-pad: 6px;
   --home-hotbar-gap: 6px;
   --home-hotbar-slot: 56px;
-  --home-character-height: clamp(280px, 46dvh, 460px);
+  /* 46% of the window's height at scale 1. A larger window's composition counts
+     the window bar as grown with it, so the character keeps its share. */
+  --home-character-height: clamp(280px,
+    calc(0.46 * (100dvh + var(--shell-height, 82px) * (var(--home-scale) - 1))),
+    calc(460px * var(--home-scale)));
   /* Pre-L-03 horizontal place: the open stage's centre moved right when the dock
      grew from the old rail, so the character keeps its old x by this offset. */
-  --home-character-shift: -37px;
+  --home-character-shift: calc(-37px * var(--home-scale));
   /* The island's top centre, as a share of the open stage. The world projects
      this seat for the character; the percentage is only the no-canvas fallback. */
   --home-island-top: 66%;
@@ -44,6 +59,12 @@
   min-height: 0;
   color: var(--text-primary);
 }
+@supports (zoom: max(1, min(100vw / 1440px, (100dvh - 82px) / 848px))) {
+  .vx-home {
+    --home-scale: max(1, min(100vw / 1440px,
+      (100dvh - var(--shell-height, 82px)) / (930px - var(--shell-height, 82px))));
+  }
+}
 /* The launch capsule bends the dock's bright frost through its tint, so the
    light theme takes the deepest accent step to keep the white label at 4.5:1. */
 [data-theme="light"] .vx-home { --home-capsule-tint: var(--accent-active); }
@@ -57,13 +78,14 @@
   grid-template-columns: var(--home-dock-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   column-gap: var(--home-col-gap);
-  width: min(100%, var(--content-max));
+  width: min(100%, calc(var(--content-max) * var(--home-scale)));
   height: 100%;
   margin-inline: auto;
-  padding: var(--home-page-block) var(--page-gutter);
+  padding: var(--home-page-block) calc(var(--page-gutter) * var(--home-scale));
 }
 .vx-home__stage {
   position: relative;
+  zoom: var(--home-scale);
   grid-column: 1;
   grid-row: 1;
   display: flex;
@@ -243,14 +265,20 @@
   color: var(--text-primary);
   font: var(--type-body-strong);
   text-align: start;
+  transition: color var(--duration-fast) var(--ease-out);
 }
-.vx-home__picker[aria-disabled="true"] { cursor: default; }
+/* While a launch prepares the picker cannot open: what it shows dims, so the
+   glass stays whole and only the content says it is resting. */
+.vx-home__picker[aria-disabled="true"] { cursor: default; color: var(--text-disabled); }
+.vx-home__picker[aria-disabled="true"] :is(.vx-home__picker-icon, .vx-disclosure-chevron) { opacity: var(--opacity-disabled); }
+.vx-home__picker .vx-disclosure-chevron { transition: transform var(--duration-normal) var(--ease-out), opacity var(--duration-fast) var(--ease-out); }
 .vx-home__picker-icon {
   display: grid;
   place-items: center;
   width: var(--icon-xl);
   height: var(--icon-xl);
   flex: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 .vx-home__picker-icon .vx-instance-icon { width: var(--icon-xl); height: var(--icon-xl); }
 .vx-home__picker-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -648,7 +676,7 @@
   position: absolute;
   left: var(--home-feet-x, calc(50% + var(--home-character-shift)));
   top: var(--home-feet-y, var(--home-island-top));
-  width: min(100%, 480px);
+  width: min(100%, calc(480px * var(--home-scale)));
   height: var(--home-character-height);
   min-width: 0;
   overflow: visible;
@@ -714,6 +742,7 @@
   left: calc(50% + var(--home-hotbar-shift));
   bottom: var(--home-hotbar-bottom);
   z-index: 4;
+  zoom: var(--home-scale);
   /* Centring uses `translate`, not `transform`, so the intro's translateY
      transition can run without dropping the horizontal centring. */
   translate: -50% 0;
@@ -764,14 +793,15 @@
 .vx-home-hotbar__slot--create:hover { background: var(--fill-hover); color: var(--text-primary); }
 .vx-home-hotbar__glyph { display: grid; place-items: center; width: var(--glyph-md); height: var(--glyph-md); }
 .vx-home-hotbar__glyph .vx-instance-icon { width: var(--glyph-md); height: var(--glyph-md); }
+/* The tip stands over the slot it names and glides with the pointer from slot
+   to slot; it rises a little as it appears and fades in place as it goes. */
 .vx-home-hotbar__tip {
   position: absolute;
-  left: 50%;
+  left: var(--home-hotbar-tip-x, 50%);
   bottom: calc(100% + var(--space-2));
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  max-width: 100%;
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-pill);
   background: var(--surface-overlay);
@@ -780,8 +810,20 @@
   font: var(--type-meta);
   white-space: nowrap;
   transform: translateX(-50%);
+  translate: 0 var(--space-1);
+  opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  animation: vx-home-notice-in var(--duration-fast) var(--ease-out) both;
+  transition: opacity var(--duration-exit) var(--ease-out), visibility var(--duration-exit) step-end;
+}
+.vx-home-hotbar__tip[data-open="true"] {
+  translate: 0 0;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out), visibility var(--duration-fast) step-start;
+}
+.vx-home-hotbar__tip[data-open="true"][data-glide="true"] {
+  transition: opacity var(--duration-fast) var(--ease-out), translate var(--duration-fast) var(--ease-out), visibility var(--duration-fast) step-start, left var(--duration-normal) var(--ease-out);
 }
 .vx-home-hotbar__tip-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .vx-home-hotbar__tip-meta { color: var(--text-secondary); }
@@ -904,10 +946,9 @@
   .vx-home {
     --home-dock-w: 336px;
     --home-col-gap: var(--space-5);
-    --home-page-block: var(--space-5);
+    --home-page-block-base: var(--space-5);
     --home-character-shift: -20px;
     --home-island-top: 65%;
-    --home-hotbar-bottom: var(--space-4);
     --home-hotbar-shift: 180px;
   }
   .vx-home__console-name { font: var(--type-heading); }
@@ -921,7 +962,7 @@
 }
 @media (max-height: 760px) and (min-width: 901px) {
   .vx-home {
-    --home-page-block: var(--space-5);
+    --home-page-block-base: var(--space-5);
     /* Pre-L-03 compact stage: the same 480 x 310 character box as the R10 build. */
     --home-character-height: 310px;
   }

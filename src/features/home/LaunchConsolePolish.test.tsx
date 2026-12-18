@@ -380,6 +380,18 @@ describe("launch console progress figure", () => {
   });
 });
 
+describe("instance picker while a launch prepares", () => {
+  it("dims what the picker shows when it cannot open, and eases in and out of it", () => {
+    expect(declarations('.vx-home__picker[aria-disabled="true"]').color).toBe("var(--text-disabled)");
+    expect(declarations('.vx-home__picker[aria-disabled="true"] :is(.vx-home__picker-icon, .vx-disclosure-chevron)').opacity)
+      .toBe("var(--opacity-disabled)");
+    expect(declarations(".vx-home__picker").transition).toBe("color var(--duration-fast) var(--ease-out)");
+    expect(declarations(".vx-home__picker-icon").transition).toBe("opacity var(--duration-fast) var(--ease-out)");
+    expect(declarations(".vx-home__picker .vx-disclosure-chevron").transition)
+      .toBe("transform var(--duration-normal) var(--ease-out), opacity var(--duration-fast) var(--ease-out)");
+  });
+});
+
 describe("capsule and dock contrast", () => {
   it("keeps the light capsule on a deeper accent token and the dark metadata on primary ink", () => {
     const base = declarations(".vx-home");
