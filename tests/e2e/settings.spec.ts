@@ -279,6 +279,7 @@ test("the startup update dialog shows release notes and installs in place", asyn
   expect(recorded.find(({ name }) => name === "install_launcher_update_and_exit")?.args).toEqual({
     errorText: "更新未完成。请重新打开 Voxelight 后重试，或从发布页手动下载安装包。",
     logsText: "故障诊断日志：",
+    requestId: expect.any(String),
   });
 });
 

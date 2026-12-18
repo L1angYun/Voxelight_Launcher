@@ -214,8 +214,9 @@ test("resource and world writes keep every command scoped to its selected instan
     { versionId: "1.20.1", instanceId: "fixture-second", resourceType: "resourcepack", fileName: "fixture.zip" },
   ]);
   expect(recorded.filter((call) => call.name === "import_world").map((call) => call.args)).toEqual([
-    { versionId: "1.21.1", instanceId: "fixture-world", path: "C:\\SyntheticFixture\\world.zip", name: undefined },
-    { versionId: "1.20.1", instanceId: "fixture-second", path: "C:\\SyntheticFixture\\world.zip", name: undefined },
+    // Each import carries its own request id, so a replayed call runs once.
+    { versionId: "1.21.1", instanceId: "fixture-world", path: "C:\\SyntheticFixture\\world.zip", name: undefined, requestId: expect.any(String) },
+    { versionId: "1.20.1", instanceId: "fixture-second", path: "C:\\SyntheticFixture\\world.zip", name: undefined, requestId: expect.any(String) },
   ]);
   await expect(page.getByRole("heading", { name: "第二实例", exact: true })).toBeVisible();
   await expect(page.locator(".vx-detail-header__meta")).toContainText("1.20.1");
