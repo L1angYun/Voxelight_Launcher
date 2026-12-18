@@ -249,6 +249,32 @@ describe("glass provider surfaces", () => {
     expect(surface.querySelectorAll("feDisplacementMap")).toHaveLength(3);
   });
 
+  // A jelly control clips its reflection to the lens, so only the inner half
+  // of a boundary drawn on the edge showed. A still control is not clipped:
+  // the same line showed whole, twice as heavy, which made a small round
+  // control (Home's folder button) a dark ring. The line is drawn inside.
+  it("draws a control's boundary as one pixel inside its edge, clipped or not", async () => {
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, value: 48 });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, value: 48 });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 0, y: 0, top: 0, left: 0, right: 48, bottom: 48, width: 48, height: 48, toJSON() {},
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,curvature");
+
+    await act(async () => {
+      root.render(createElement(GlassProvider, null, createElement(GlassSurface, { variant: "control", id: "folder" }, "Open")));
+      await Promise.resolve();
+    });
+    const surface = container.querySelector<HTMLElement>(".vx-glass-surface")!;
+    expect(surface.getAttribute("data-glass-refraction")).toBe("curvature");
+    expect(surface.querySelector(".vx-glass-surface__optic")).toBeNull();
+    const boundary = surface.querySelector<SVGPathElement>("[data-vx-boundary]")!;
+    const edge = surface.querySelector<SVGPathElement>("[data-vx-glint='crisp']")!;
+    expect(boundary.getAttribute("stroke-width")).toBe("1");
+    expect(boundary.dataset.vxNormalOffset).toBe("-0.5");
+    expect(boundary.getAttribute("d")).not.toBe(edge.getAttribute("d"));
+  });
+
   it("does not allocate curvature maps when lite/fallback rendering is active", async () => {
     const encode = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL");
     for (const preferences of [{ effects: "lite" as const }, { reducedTransparency: true }, { highContrast: true }]) {

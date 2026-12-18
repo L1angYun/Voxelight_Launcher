@@ -218,8 +218,9 @@ function LensReflection({
 }) {
   const path = lensBoundaryPath(shape);
   const outerPath = lensBoundaryPath(shape, 0.5);
+  const innerPath = showPrismLines || level.isControl ? lensBoundaryPath(shape, -0.5) : null;
   const coolPrismPath = showPrismLines ? outerPath : null;
-  const warmPrismPath = showPrismLines ? lensBoundaryPath(shape, -0.5) : null;
+  const warmPrismPath = showPrismLines ? innerPath : null;
   const topHighlightColor =
     theme === "light"
       ? "var(--vx-lens-light-highlight, var(--vx-lens-rim-tint, white))"
@@ -296,14 +297,18 @@ function LensReflection({
           />
         </>
       ) : null}
-      {level.isControl ? (
+      {/* One pixel just inside the edge. A jelly control's optic clips to the
+          lens; a still control is not clipped, so a line on the edge itself
+          showed twice as heavy there. */}
+      {level.isControl && innerPath ? (
         <path
           data-vx-contour
+          data-vx-normal-offset="-0.5"
           data-vx-boundary
-          d={path}
+          d={innerPath}
           fill="none"
           stroke="var(--vx-lens-boundary, transparent)"
-          strokeWidth="2"
+          strokeWidth="1"
         />
       ) : null}
     </svg>
