@@ -19,7 +19,7 @@ test.afterEach(async ({ page }, info) => {
 });
 
 type HomeSample = { at: number; identityY: number | null; selectorY: number | null; stageOpacity: number | null;
-  titleOpacity: number | null; statusOpacity: number | null; cancelOpacity: number | null; cancelDisabled: boolean | null };
+  titleOpacity: number | null; statusOpacity: number | null; statusText: string | null; cancelOpacity: number | null; cancelDisabled: boolean | null };
 
 async function prepareHome(page: Page, effects: "full" | "lite" = "full", reduced = false) {
   if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
@@ -47,6 +47,7 @@ async function sampleHomeClick(page: Page, trigger: string, duration = 750): Pro
         rows.push({ at: performance.now() - start, identityY: identity?.getBoundingClientRect().y ?? null,
           selectorY: selector?.getBoundingClientRect().y ?? null, stageOpacity: stage ? Number(getComputedStyle(stage).opacity) : null,
           titleOpacity: title ? Number(getComputedStyle(title).opacity) : null, statusOpacity: status ? Number(getComputedStyle(status).opacity) : null,
+          statusText: status?.textContent ?? null,
           cancelOpacity: cancel ? Number(getComputedStyle(cancel).opacity) : null,
           cancelDisabled: cancel ? cancel.getAttribute("aria-disabled") === "true" : null });
       };
@@ -78,6 +79,11 @@ test("review B: launch title and selector stay anchored while status and cancel 
   // leave only one sample before the swap lands, so accept any value strictly
   // between hidden and fully opaque as the observed intermediate.
   expect.soft(rows.some(row => row.statusOpacity !== null && row.statusOpacity > .01 && row.statusOpacity < 1), "status has an opacity intermediate").toBe(true);
+  // The line keeps the words it had until the launch's figures replace them,
+  // and changes its words only while it cannot be seen.
+  const swaps = rows.slice(1).filter((row, index) => row.statusText !== rows[index].statusText);
+  expect.soft(swaps.every(row => (row.statusOpacity ?? 0) < .05), `the line changes its words only while hidden: ${JSON.stringify(swaps)}`).toBe(true);
+  expect.soft(swaps.length, "the words change once, from what the line said to the figures").toBe(1);
   expect(rows.some(row => row.cancelDisabled === true)).toBe(true);
   expect(rows.some(row => row.cancelDisabled === false)).toBe(true);
   // R9 spec §3.1: a disabled primary keeps opacity 1 (the home.css launch guard

@@ -505,4 +505,67 @@ describe("status line as a launch starts to prepare", () => {
     await settle();
     expect(line().textContent).not.toBe(idle);
   });
+
+  // A press sets the busy operation and the preparing phase together, while the
+  // line still belongs to idle until the controls have swapped.
+  it("keeps the words it had, not the busy text, while the press swaps the controls", async () => {
+    const line = () => container.querySelector<HTMLElement>(".vx-launch-console__status-line")!;
+    vi.useFakeTimers();
+    await renderConsole("zh-CN", {});
+    const idle = line().textContent;
+    await renderConsole("zh-CN", { busy: "game.prepare", preparing: true, progress: null });
+    for (let step = 0; step < 30; step += 1) {
+      expect(line().textContent, `after ${step * 50} ms`).toBe(idle);
+      expect(line().dataset.visibility, `after ${step * 50} ms`).toBe("visible");
+      await act(async () => { vi.advanceTimersByTime(50); });
+    }
+  });
+
+  // Figures that come with the press are new words: the line fades out the old
+  // ones and fades the figures in, instead of swapping them in place.
+  it("fades to the figures that arrive with the press instead of swapping the words", async () => {
+    const line = () => container.querySelector<HTMLElement>(".vx-launch-console__status-line")!;
+    vi.useFakeTimers();
+    await renderConsole("zh-CN", {});
+    const idle = line().textContent;
+    await renderConsole("zh-CN", { busy: "game.prepare", preparing: true, progress: progress(37, 100) });
+    const seen: { text: string | null; visibility: string | undefined }[] = [];
+    for (let step = 0; step < 30; step += 1) {
+      seen.push({ text: line().textContent, visibility: line().dataset.visibility });
+      await act(async () => { vi.advanceTimersByTime(50); });
+    }
+    seen.push({ text: line().textContent, visibility: line().dataset.visibility });
+    expect(seen.at(-1)).toEqual({ text: expect.stringMatching(/37\s*\/\s*100/), visibility: "visible" });
+    const firstFigures = seen.findIndex(({ text }) => /37/.test(text ?? ""));
+    expect(seen.slice(0, firstFigures).some(({ visibility }) => visibility === "hidden"), JSON.stringify(seen)).toBe(true);
+    // What fades out is the line it had, never the busy text of the press.
+    expect(seen.every(({ text }) => text === idle || /37/.test(text ?? "")), JSON.stringify(seen)).toBe(true);
+  });
+
+  // The first figures can arrive while the controls are still swapping, or once
+  // they have, and in the stage the launch was queued in: each is a fade.
+  it.each([
+    ["during the swap", 50, "assets"],
+    ["after the swap", 1500, "assets"],
+    ["after the swap in the queued stage", 1500, "queued"],
+  ] as const)("fades to the first figures that arrive %s", async (_, after, stage) => {
+    const line = () => container.querySelector<HTMLElement>(".vx-launch-console__status-line")!;
+    vi.useFakeTimers();
+    await renderConsole("zh-CN", {});
+    const idle = line().textContent;
+    await renderConsole("zh-CN", { busy: "game.prepare", preparing: true, progress: null });
+    await act(async () => { vi.advanceTimersByTime(after); });
+    expect(line().textContent).toBe(idle);
+    await renderConsole("zh-CN", { busy: "game.prepare", preparing: true, progress: { ...progress(37, 100), stage } });
+    const seen: { text: string | null; visibility: string | undefined }[] = [];
+    for (let step = 0; step < 30; step += 1) {
+      seen.push({ text: line().textContent, visibility: line().dataset.visibility });
+      await act(async () => { vi.advanceTimersByTime(50); });
+    }
+    seen.push({ text: line().textContent, visibility: line().dataset.visibility });
+    expect(seen.at(-1)).toEqual({ text: expect.stringMatching(/37\s*\/\s*100/), visibility: "visible" });
+    const firstFigures = seen.findIndex(({ text }) => /37/.test(text ?? ""));
+    expect(seen.slice(0, firstFigures).some(({ visibility }) => visibility === "hidden"), JSON.stringify(seen)).toBe(true);
+    expect(seen.every(({ text }) => text === idle || /37/.test(text ?? "")), JSON.stringify(seen)).toBe(true);
+  });
 });

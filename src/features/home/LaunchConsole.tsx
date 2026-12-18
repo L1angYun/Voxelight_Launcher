@@ -212,6 +212,12 @@ function legacyCapsule(): boolean {
     && new URLSearchParams(window.location.search).get("capsule") === "legacy";
 }
 
+/**
+ * The status line's owner while it still says what it said before the press:
+ * no stage of the launch owns it until the launch's first figures replace it.
+ */
+const KEPT_LINE = "kept-line";
+
 export function LaunchConsole({
   instance,
   runningGame,
@@ -516,14 +522,16 @@ export function LaunchConsole({
     setExitingLayer({ id: previousId, phase: activeLayer.phase, node: previousNode });
     setActiveLayer(nextLayer);
     setActiveVisibility("hidden");
-    if (!(previous === "idle" && keepsLineRef.current)) setStatusVisible(false);
+    const keptLine = previous === "idle" && keepsLineRef.current;
+    if (!keptLine) setStatusVisible(false);
     setRetainedFill(preparingKinds.includes(previous) ? previousFill : null);
 
     const finishEnter = () => {
       if (!live()) return;
       setActiveVisibility("visible");
       setStatusPhase(visualPhase);
-      setStatusStageKey(visualStageKeyRef.current);
+      // A kept line keeps its words until the launch's first figures fade in.
+      setStatusStageKey(keptLine ? KEPT_LINE : visualStageKeyRef.current);
       setStatusVisible(true);
       setSlowStarting(false);
       if (visualPhase === "idle") setRetainedFill(null);
@@ -760,21 +768,33 @@ export function LaunchConsole({
   if ((visualPhase === "preparing" || visualPhase === "starting") && visualProgress) {
     lastProgressRef.current = visualProgress;
   }
+  // The line still says what it said before the press.
+  const lineKept = statusPhase === "preparing" && statusStageKey === KEPT_LINE;
   if (visualPhase === "idle") launchFiguresRef.current = false;
-  else if (preparingMetric) launchFiguresRef.current = true;
+  else if (preparingMetric && !lineKept) launchFiguresRef.current = true;
   // A press that starts preparing with no figures yet keeps the line's text,
   // so the line stays instead of fading out and back with the same words.
+  // Whether the launch has figures is read from its own progress: the line's
+  // progress still belongs to idle until the controls have swapped, and
+  // figures that come with the press are new words to fade to.
+  const launchHasFigures = Boolean(formatLaunchStatusMetric(visualProgress, locale, t));
   const keepsLineRef = useRef(false);
-  keepsLineRef.current = visualPhase === "preparing" && !preparingMetric && !launchFiguresRef.current;
+  keepsLineRef.current = visualPhase === "preparing" && !launchHasFigures && !launchFiguresRef.current;
   const relativeLastPlayed = formatLastPlayed(instance?.lastPlayed, locale, nowMs);
   const idleText = relativeLastPlayed ? t("home:lastPlayed", { time: relativeLastPlayed }) : t("home:ready");
+  // The words the line had before the press. The press sets the busy operation
+  // together with the preparing phase, and the line, still idle while the
+  // controls swap, would otherwise show the busy text for that moment.
+  const lineBeforePressRef = useRef("");
 
   const statusForPhase = (phase: ConsolePhase): { text: string; role: "alert" | "status" | null; wrap: boolean } => {
     if (phase === "preparing") {
       return {
         // Until the launch's first figures arrive the line keeps what it said,
         // instead of leaving its room empty for the first second or more.
-        text: slowStarting ? t("home:startingSlow") : preparingMetric || (launchFiguresRef.current ? "" : idleText),
+        text: slowStarting ? t("home:startingSlow")
+          : lineKept ? lineBeforePressRef.current || idleText
+            : preparingMetric || (launchFiguresRef.current ? "" : lineBeforePressRef.current || idleText),
         role: null,
         wrap: slowStarting,
       };
@@ -800,7 +820,10 @@ export function LaunchConsole({
   };
   const liveStatus = startingAgain
     ? { text: t("home:startingAgain"), role: "status", wrap: false } as const
-    : statusForPhase(statusPhase);
+    : statusPhase === "idle" && visualPhase !== "idle" && lineBeforePressRef.current
+      ? { text: lineBeforePressRef.current, role: null, wrap: false } as const
+      : statusForPhase(statusPhase);
+  if (statusPhase === "idle" && visualPhase === "idle" && !startingAgain) lineBeforePressRef.current = liveStatus.text;
   const runningElapsed = running
     ? formatElapsed(nowMs - (runningOriginRef.current ?? nowMs))
     : "";
@@ -811,6 +834,8 @@ export function LaunchConsole({
   useLayoutEffect(() => {
     if (visualPhase !== "preparing" || statusPhase !== "preparing") return;
     if (statusStageKey === visualStageKey) return;
+    // A kept line changes only for figures of the launch's own.
+    if (statusStageKey === KEPT_LINE && !launchHasFigures) return;
     const hadLine = Boolean(liveStatus.text);
     if (tier === "none" || !hadLine) {
       setStatusStageKey(visualStageKey);
@@ -828,7 +853,7 @@ export function LaunchConsole({
     return () => clearTimeout(timer);
     // liveStatus is derived from the render that detected the stage change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visualPhase, visualStageKey, statusPhase, statusStageKey, tier]);
+  }, [visualPhase, visualStageKey, statusPhase, statusStageKey, tier, launchHasFigures]);
 
   const renderLayer = (phase: ConsolePhase): ReactNode => {
     if (phase === "preparing" || phase === "starting") {
