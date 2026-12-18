@@ -353,6 +353,7 @@
     "instance.required": "需要先选择实例。",
     "game.notRunning": "当前选择没有正在运行的游戏。",
     "game.stopBusy": "此游戏正在处理结束请求。",
+    "operation.busy": "请等待当前安装或启动准备完成后再试。",
     "game.stopFailed": "无法确认游戏是否已退出。请先检查游戏窗口，再重新启动游戏。",
     "launch.gameRecordFailed": "Voxelight 无法保存游戏进程信息，已停止游戏。请检查磁盘剩余空间和写入权限，然后重新启动游戏。",
     "launch.classpathSeparator": "路径里有分号（;）时，Java 无法启动游戏。请重命名或移动这个文件夹后再启动：{{path}}",

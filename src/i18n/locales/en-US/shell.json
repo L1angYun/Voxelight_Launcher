@@ -354,6 +354,7 @@
     "instance.required": "Choose an instance first.",
     "game.notRunning": "No running game matches the current selection.",
     "game.stopBusy": "A stop request for this game is already in progress.",
+    "operation.busy": "Wait for the current installation or launch preparation to finish, then try again.",
     "game.stopFailed": "Voxelight could not confirm that the game stopped. Check the game window before starting another session.",
     "launch.gameRecordFailed": "Voxelight stopped the game because it couldn’t save the game process details. Check your free disk space and write permissions, then launch the game again.",
     "launch.classpathSeparator": "Java cannot start the game from a folder whose path contains a semicolon (;). Rename or move this folder, then start again: {{path}}",

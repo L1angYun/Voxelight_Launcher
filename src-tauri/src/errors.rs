@@ -78,6 +78,8 @@ pub(crate) const SERVER_PROCESS_UNAVAILABLE: &str = "server.processUnavailable";
 pub(crate) const LOADER_INSTALLER_INCOMPLETE: &str = "loader.installerIncomplete";
 /// Followed by `<loader>\t<exit code>\t<technical text>`. An empty exit code
 /// field means the process reported no exit code.
+/// How every refusal starts while an install or launch preparation holds the operation lock.
+pub(crate) const OPERATION_BUSY_PREFIX: &str = "已有安装或启动准备任务运行";
 pub(crate) const LOADER_INSTALLER_FAILED_PREFIX: &str = "loader.installerFailed:";
 /// Used when the installer exited without reporting an exit code.
 pub(crate) const LOADER_INSTALLER_FAILED_NO_CODE: &str = "loader.installerFailedNoCode";
@@ -811,6 +813,8 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | "MCP 端口需要在 1024–65535 之间"
             | "模型名称无效"
             | "API Key 格式无效" => "config.invalid",
+            // Settings have their own wording above; any other refusal while one runs says to wait.
+            busy if busy.starts_with(OPERATION_BUSY_PREFIX) => "operation.busy",
             _ => "internal.unexpected",
         }
     };
@@ -1118,6 +1122,21 @@ mod tests {
             expected("已有安装或启动准备任务运行，请等待完成后修改配置".to_string()).code,
             "config.busy"
         );
+        // Every other refusal while an install or launch preparation runs says to wait,
+        // not "something went wrong": switching folders, removing an instance and the rest.
+        for busy in [
+            "已有安装或启动准备任务运行",
+            "已有安装或启动准备任务运行，请等待完成",
+            "已有安装或启动准备任务运行，请等待完成后切换游戏目录",
+            "已有安装或启动准备任务运行，请等待完成后清理游戏文件夹设置",
+            "已有安装或启动准备任务运行，请等待完成后移除实例",
+            "已有安装或启动准备任务运行，请等待完成后删除实例",
+            "已有安装或启动准备任务运行，请等待完成后修改实例隔离",
+        ] {
+            let error = expected(busy);
+            assert_eq!(error.code, "operation.busy", "{busy}");
+            assert_eq!(error.detail.as_deref(), Some(busy), "the log keeps the text");
+        }
         assert_eq!(
             expected("请选择不超过 12 MB 的背景图片".to_string()).code,
             "config.backgroundInvalid"

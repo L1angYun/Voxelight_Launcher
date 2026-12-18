@@ -355,6 +355,7 @@
     "instance.required": "Elige una instancia primero.",
     "game.notRunning": "Ningún juego en ejecución coincide con la selección actual.",
     "game.stopBusy": "Ya hay una solicitud de detención en curso para este juego.",
+    "operation.busy": "Espera a que finalice la instalación o preparación actual y vuelve a intentarlo.",
     "game.stopFailed": "Voxelight no pudo confirmar que el juego se detuviera. Revisa la ventana del juego antes de iniciar otra sesión.",
     "launch.gameRecordFailed": "Voxelight ha detenido el juego porque no ha podido guardar los datos del proceso. Comprueba el espacio libre en el disco y los permisos de escritura antes de volver a iniciar el juego.",
     "launch.classpathSeparator": "Java no puede iniciar el juego si la ruta contiene un punto y coma (;). Cambia el nombre o la ubicación de la carpeta y vuelve a iniciar: {{path}}",
