@@ -4,10 +4,46 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Condvar,
     },
     time::Duration,
 };
+
+/// Counts requests across one or more test servers, so a scripted body can
+/// wait until the test's connections have sent what the planner expects.
+#[derive(Clone, Default)]
+pub(crate) struct RequestGate {
+    state: Arc<(std::sync::Mutex<usize>, Condvar)>,
+}
+
+impl RequestGate {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    fn arrived(&self) {
+        let (count, ready) = &*self.state;
+        let mut count = count.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *count += 1;
+        ready.notify_all();
+    }
+
+    fn wait_for(&self, target: usize, released: &AtomicBool) {
+        let (count, ready) = &*self.state;
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let mut count = count.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *count < target && !released.load(Ordering::SeqCst) {
+            let now = std::time::Instant::now();
+            if now >= until {
+                break;
+            }
+            let (next, _) = ready
+                .wait_timeout(count, (until - now).min(Duration::from_millis(50)))
+                .unwrap_or_else(|error| error.into_inner());
+            count = next;
+        }
+    }
+}
 
 /// One scripted answer of the Range test server.
 #[derive(Clone, Default)]
@@ -31,6 +67,10 @@ pub(crate) struct Scripted {
     accept_ranges: bool,
     /// Wait this long before sending the headers.
     delay: Option<Duration>,
+    /// Write the headers, then wait for a later request before the body.
+    hold_next_request: bool,
+    /// Write the headers, then wait for this many requests on `gate` before the body.
+    body_gate: Option<(RequestGate, usize)>,
 }
 
 impl Scripted {
@@ -103,6 +143,16 @@ impl Scripted {
         self.no_length = true;
         self
     }
+    /// Write the headers, then hold the body until a later request arrives.
+    pub(crate) fn hold_body_until_next_request(mut self) -> Self {
+        self.hold_next_request = true;
+        self
+    }
+    /// Write the headers, then hold the body until `gate` has seen `requests`.
+    pub(crate) fn hold_body_until_requests(mut self, gate: &RequestGate, requests: usize) -> Self {
+        self.body_gate = Some((gate.clone(), requests));
+        self
+    }
     pub(crate) fn status(code: u16) -> Self {
         Self { status: code, ..Self::default() }
     }
@@ -143,6 +193,29 @@ fn wait_until_released(released: &AtomicBool, timeout: Duration) -> bool {
     released.load(Ordering::SeqCst)
 }
 
+/// Wait until at least `target` requests were recorded, or the server was
+/// released.
+fn wait_for_requests(
+    requests: &std::sync::Mutex<Vec<HashMap<String, String>>>,
+    changed: &Condvar,
+    target: usize,
+    released: &AtomicBool,
+    timeout: Duration,
+) {
+    let until = std::time::Instant::now() + timeout;
+    let mut recorded = requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    while recorded.len() < target && !released.load(Ordering::SeqCst) {
+        let now = std::time::Instant::now();
+        if now >= until {
+            break;
+        }
+        let (next, _) = changed
+            .wait_timeout(recorded, (until - now).min(Duration::from_millis(50)))
+            .unwrap_or_else(|error| error.into_inner());
+        recorded = next;
+    }
+}
+
 /// Answers each connection with the next scripted reply and records the
 /// request headers (lower-cased names) and how many body bytes it sent.
 /// Each reply is written on its own thread, so a stalled reply does not
@@ -158,28 +231,35 @@ pub(crate) struct RangeServer {
 
 impl RangeServer {
     pub(crate) fn new(script: Vec<Scripted>) -> Self {
-        Self::start(script, false)
+        Self::start(script, false, None)
     }
 
     /// Like `new`, but once the script is used up the last reply answers
     /// every further connection.
     pub(crate) fn repeating(script: Vec<Scripted>) -> Self {
-        Self::start(script, true)
+        Self::start(script, true, None)
     }
 
-    fn start(script: Vec<Scripted>, repeat: bool) -> Self {
+    /// Like `repeating`, counting its requests on `gate` for held bodies.
+    pub(crate) fn repeating_with_gate(script: Vec<Scripted>, gate: RequestGate) -> Self {
+        Self::start(script, true, Some(gate))
+    }
+
+    fn start(script: Vec<Scripted>, repeat: bool, gate: Option<RequestGate>) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let sent_by_request = Arc::new(std::sync::Mutex::new(Vec::new()));
         let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let changed = Arc::new(Condvar::new());
         let thread = {
-            let (requests, sent, sent_by_request, released) = (
+            let (requests, sent, sent_by_request, released, changed) = (
                 requests.clone(),
                 sent.clone(),
                 sent_by_request.clone(),
                 released.clone(),
+                changed.clone(),
             );
             std::thread::spawn(move || {
                 let mut writers = Vec::new();
@@ -245,10 +325,16 @@ impl RangeServer {
                         sent_by_request.lock().unwrap().push(0);
                         recorded.len() - 1
                     };
-                    let (sent, sent_by_request, released) = (
+                    changed.notify_all();
+                    if let Some(gate) = &gate {
+                        gate.arrived();
+                    }
+                    let (sent, sent_by_request, released, requests, changed) = (
                         sent.clone(),
                         sent_by_request.clone(),
                         released.clone(),
+                        requests.clone(),
+                        changed.clone(),
                     );
                     writers.push(std::thread::spawn(move || {
                         if reply.silent {
@@ -274,6 +360,12 @@ impl RangeServer {
                         }
                         head.push_str("\r\n");
                         let _ = std::io::Write::write_all(&mut stream, head.as_bytes());
+                        if let Some((gate, target)) = &reply.body_gate {
+                            gate.wait_for(*target, &released);
+                        }
+                        if reply.hold_next_request {
+                            wait_for_requests(&requests, &changed, index + 2, &released, Duration::from_secs(10));
+                        }
                         let limit = reply.cut_after.or(reply.stall_after).unwrap_or(reply.body.len()).min(reply.body.len());
                         let body = &reply.body[..limit];
                         let (chunk_size, pause) = match reply.paced {

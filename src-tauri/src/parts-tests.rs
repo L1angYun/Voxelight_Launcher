@@ -967,6 +967,12 @@ fn big_key(whole: &[u8]) -> PartKey {
     PartKey::new(Algo::Sha1, &sha1_hex(whole), whole.len() as u64).unwrap()
 }
 
+/// A repeating server whose first answer holds its body until a segment
+/// request has arrived, so the helpers claim their pieces before it is read.
+fn gated_repeating(reply: range_server::Scripted) -> range_server::RangeServer {
+    range_server::RangeServer::repeating(vec![reply.clone().hold_body_until_next_request(), reply])
+}
+
 /// The closed `bytes=a-b` ranges the server was asked for, sorted.
 fn closed_ranges(server: &range_server::RangeServer) -> Vec<(u64, u64)> {
     let mut ranges: Vec<(u64, u64)> = (0..server.count())
@@ -1091,14 +1097,14 @@ fn a_record_of_ranges_that_do_not_add_up_starts_the_part_again() {
 
 #[test]
 fn a_large_file_is_fetched_in_parallel_ranges_within_the_connection_limit() {
-    use range_server::{RangeServer, Scripted};
+    use range_server::Scripted;
     let whole = big(32 * MIB);
     for (limit, expected) in [
         (4usize, vec![(8 * MIB as u64, 16 * MIB as u64), (16 * MIB as u64, 24 * MIB as u64), (24 * MIB as u64, 32 * MIB as u64)]),
         (2, vec![(16 * MIB as u64, 32 * MIB as u64)]),
     ] {
         let root = Root::new();
-        let server = RangeServer::repeating(vec![Scripted::ranged(&whole, "\"v\"").accepting_ranges()]);
+        let server = gated_repeating(Scripted::ranged(&whole, "\"v\"").accepting_ranges());
         let hooks = Limited::new(limit);
         let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
         let (result, seen) = segmented_once(&server, &mut slot, whole.len() as u64, &hooks);
@@ -1158,7 +1164,7 @@ fn a_server_that_refuses_a_segment_gets_the_rest_in_one_stream() {
     // whole file instead of their ranges; later answers follow the Range.
     let refused = Scripted::ok(&whole, "\"v\"");
     let server = RangeServer::repeating(vec![
-        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB),
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB).hold_body_until_next_request(),
         refused.clone(),
         refused.clone(),
         refused,
@@ -1183,7 +1189,7 @@ fn a_refusal_after_the_first_response_stopped_is_finished_in_one_more_stream() {
     // only after it has stopped; the rest then follows the Range.
     let late = Scripted::ok(&whole, "\"v\"").delayed(Duration::from_millis(400));
     let server = RangeServer::repeating(vec![
-        Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().hold_body_until_next_request(),
         late.clone(),
         late.clone(),
         late,
@@ -1210,7 +1216,7 @@ fn a_segment_that_breaks_off_is_finished_after_the_segments() {
     // taken), so what is missing comes in one more stream.
     let broken = Scripted::ranged(&whole, "\"v\"").accepting_ranges().delayed(Duration::from_millis(300)).cut(MIB);
     let server = RangeServer::repeating(vec![
-        Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().hold_body_until_next_request(),
         broken.clone(),
         broken.clone(),
         broken,
@@ -1236,7 +1242,7 @@ fn a_segment_that_fails_with_a_server_error_is_not_a_refusal() {
     // leave exactly what the segments missed for the following Range request.
     let failing = Scripted::status(503).delayed(Duration::from_millis(300));
     let server = RangeServer::repeating(vec![
-        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB),
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB).hold_body_until_next_request(),
         failing.clone(),
         failing.clone(),
         failing,
@@ -1260,7 +1266,7 @@ fn a_segment_told_to_wait_long_ends_the_transfer_without_asking_for_the_rest() {
     // file itself if the helpers release their pieces first.
     let limited = Scripted::status(429).with_headers(vec![("Retry-After", "60".into())]).delayed(Duration::from_millis(300));
     let server = RangeServer::repeating(vec![
-        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB),
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB).hold_body_until_next_request(),
         limited.clone(),
         limited.clone(),
         limited,
@@ -1282,7 +1288,7 @@ fn a_proxy_refusal_stops_other_helpers_from_retrying_the_range() {
     let whole = big(24 * MIB);
     let root = Root::new();
     let server = RangeServer::repeating(vec![
-        Scripted::ranged(&whole, "\"v\"").accepting_ranges().paced(512 * 1024, Duration::from_millis(20)),
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().paced(512 * 1024, Duration::from_millis(20)).hold_body_until_next_request(),
         Scripted::status(407),
         Scripted::ranged(&whole, "\"v\"").delayed(Duration::from_millis(50)),
     ]);
@@ -1296,10 +1302,10 @@ fn a_proxy_refusal_stops_other_helpers_from_retrying_the_range() {
 
 #[test]
 fn a_segment_from_an_untrusted_answer_fails_the_transfer() {
-    use range_server::{RangeServer, Scripted};
+    use range_server::Scripted;
     let whole = big(32 * MIB);
     let root = Root::new();
-    let server = RangeServer::repeating(vec![Scripted::ranged(&whole, "\"v\"").accepting_ranges()]);
+    let server = gated_repeating(Scripted::ranged(&whole, "\"v\"").accepting_ranges());
     let hooks = Limited::new(4);
     let url = reqwest::Url::parse(&format!("http://{}/file", server.address)).unwrap();
     let client = crate::storage::test_client();
@@ -1346,10 +1352,10 @@ fn a_resumed_answer_that_ends_where_kept_bytes_begin_is_still_hashed_in_full() {
 
 #[test]
 fn a_small_gap_is_left_to_the_first_response_not_a_segment() {
-    use range_server::{RangeServer, Scripted};
+    use range_server::Scripted;
     let whole = big(32 * MIB);
     let root = Root::new();
-    let server = RangeServer::repeating(vec![Scripted::ranged(&whole, "\"v\"").accepting_ranges()]);
+    let server = gated_repeating(Scripted::ranged(&whole, "\"v\"").accepting_ranges());
     let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
     // Missing: [8, 16), [20, 21) and [24, 32) MiB.
     {
@@ -1397,7 +1403,7 @@ fn a_file_without_a_validator_is_not_split_and_the_threshold_itself_is() {
     assert_eq!(server.count(), 1, "no validator: one stream");
     // Exactly SEGMENT_MIN is split.
     let whole = big(SEGMENT_MIN as usize);
-    let server = RangeServer::repeating(vec![Scripted::ranged(&whole, "\"v\"").accepting_ranges()]);
+    let server = gated_repeating(Scripted::ranged(&whole, "\"v\"").accepting_ranges());
     let hooks = Limited::new(4);
     let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
     let (result, seen) = segmented_once(&server, &mut slot, whole.len() as u64, &hooks);
@@ -1408,14 +1414,14 @@ fn a_file_without_a_validator_is_not_split_and_the_threshold_itself_is() {
 
 #[test]
 fn a_long_segmented_download_records_its_ranges_while_it_runs() {
-    use range_server::{RangeServer, Scripted};
+    use range_server::Scripted;
     let whole = big(32 * MIB);
     let root = Root::new();
     let store = root.store();
     let key = big_key(&whole);
     // About 2.5 s per 8 MiB piece: long enough for records to fall due.
     let slow = Scripted::ranged(&whole, "\"v\"").accepting_ranges().paced(64 * 1024, Duration::from_millis(20));
-    let server = RangeServer::repeating(vec![slow]);
+    let server = gated_repeating(slow);
     let hooks = Limited::new(4);
     let sidecar = key.file(store.root(), "json");
     let watching = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -1447,21 +1453,43 @@ fn a_dropped_segmented_download_keeps_its_ranges() {
     let root = Root::new();
     let store = root.store();
     let key = big_key(&whole);
-    let slow = Scripted::ranged(&whole, "\"v\"").accepting_ranges().paced(64 * 1024, Duration::from_millis(5));
-    let server = RangeServer::repeating(vec![slow]);
+    // Each reply writes 1 MiB and then waits, so no single connection can
+    // cover more than one range before the test drops the transfer.
+    let stalled = Scripted::ranged(&whole, "\"v\"").accepting_ranges().stall(MIB);
+    let server = RangeServer::repeating(vec![stalled]);
     let hooks = Limited::new(4);
     let url = reqwest::Url::parse(&format!("http://{}/file", server.address)).unwrap();
     let client = crate::storage::test_client();
     let mut slot = store.open(&key, whole.len() as u64).unwrap();
+    let crossed = std::sync::atomic::AtomicBool::new(false);
+    let reached = tokio::sync::Notify::new();
+    let report = |done: u64| {
+        if done > MIB as u64 && !crossed.swap(true, Ordering::SeqCst) {
+            reached.notify_one();
+        }
+    };
+    let reporting = Reporting { hooks: &hooks, report: &report };
+    let check = |_: &reqwest::Response| Ok(());
+    let mut hash = |_: &[u8]| {};
     // A sibling failure drops the whole transfer future, segments included.
     let outcome = tokio::runtime::Runtime::new().unwrap().block_on(async {
-        tokio::time::timeout(
-            Duration::from_millis(600),
-            transfer(client.get(url.clone()), &url, &mut slot, whole.len() as u64, &hooks, &|_| Ok(()), &mut |_| {}),
-        )
-        .await
+        let dropped = async {
+            loop {
+                let notified = reached.notified();
+                if crossed.load(Ordering::SeqCst) {
+                    break;
+                }
+                notified.await;
+            }
+        };
+        let transfer = transfer(client.get(url.clone()), &url, &mut slot, whole.len() as u64, &reporting, &check, &mut hash);
+        futures_util::pin_mut!(transfer, dropped);
+        match futures_util::future::select(transfer, dropped).await {
+            futures_util::future::Either::Left((result, _)) => Some(result),
+            futures_util::future::Either::Right(_) => None,
+        }
     });
-    assert!(outcome.is_err(), "the transfer was dropped before it finished");
+    assert!(outcome.is_none(), "the transfer was dropped before it finished");
     assert_eq!(hooks.connections.in_use(), 0, "every permit was given back");
     drop(slot);
     let reopened = store.open(&key, whole.len() as u64).unwrap().unwrap();
@@ -1476,8 +1504,19 @@ fn a_cancelled_segmented_download_keeps_its_ranges_and_fetches_only_what_is_miss
     let store = root.store();
     let key = big_key(&whole);
     // One server for both runs: a resume goes back to the same origin.
-    let slow = Scripted::ranged(&whole, "\"v\"").accepting_ranges().paced(64 * 1024, Duration::from_millis(2));
-    let server = RangeServer::repeating(vec![slow]);
+    // Each piece's first answer stops at 3 MiB: all four connections must
+    // deliver those bytes before the 12 MiB cancel, and the second run's
+    // first answer waits for its segment requests before sending its body.
+    let cut = Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(3 * MIB);
+    let full = Scripted::ranged(&whole, "\"v\"").accepting_ranges();
+    let server = RangeServer::repeating(vec![
+        cut.clone(),
+        cut.clone(),
+        cut.clone(),
+        cut,
+        full.clone().hold_body_until_next_request(),
+        full,
+    ]);
     let mut hooks = Limited::new(4);
     hooks.cancel_after = Some(12 * MIB as u64);
     let mut slot = store.open(&key, whole.len() as u64).unwrap();
@@ -1518,13 +1557,24 @@ fn a_cancelled_segmented_download_keeps_its_ranges_and_fetches_only_what_is_miss
 
 #[test]
 fn transfers_together_never_hold_more_connections_than_the_limit() {
-    use range_server::{RangeServer, Scripted};
+    use range_server::{RangeServer, RequestGate, Scripted};
     let first = big(32 * MIB);
     let mut second = big(32 * MIB);
     second.reverse();
     let root = Root::new();
     let hooks = Limited::new(3);
-    let servers = [&first, &second].map(|whole| RangeServer::repeating(vec![Scripted::ranged(whole, "\"v\"").accepting_ranges().paced(256 * 1024, Duration::from_millis(1))]));
+    // Hold both first bodies until the two first requests and the one spare
+    // segment request are in, so neither first answer can take the segment.
+    let gate = RequestGate::new();
+    let servers = [&first, &second].map(|whole| {
+        RangeServer::repeating_with_gate(
+            vec![Scripted::ranged(whole, "\"v\"")
+                .accepting_ranges()
+                .paced(256 * 1024, Duration::from_millis(1))
+                .hold_body_until_requests(&gate, 3)],
+            gate.clone(),
+        )
+    });
     let mut slots = [&first, &second].map(|whole| root.store().open(&big_key(whole), whole.len() as u64).unwrap());
     let client = crate::storage::test_client();
     let urls = servers.each_ref().map(|server| reqwest::Url::parse(&format!("http://{}/file", server.address)).unwrap());
@@ -1541,11 +1591,11 @@ fn transfers_together_never_hold_more_connections_than_the_limit() {
 
 #[test]
 fn progress_follows_the_bytes_in_place_not_the_in_order_hash() {
-    use range_server::{RangeServer, Scripted};
+    use range_server::Scripted;
     use std::sync::atomic::{AtomicBool, AtomicU64};
     let whole = big(32 * MIB);
     let root = Root::new();
-    let server = RangeServer::repeating(vec![Scripted::ranged(&whole, "\"v\"").accepting_ranges()]);
+    let server = gated_repeating(Scripted::ranged(&whole, "\"v\"").accepting_ranges());
     let limited = Limited::new(4);
     let hashed = AtomicU64::new(0);
     let ahead = AtomicBool::new(false);
@@ -1603,11 +1653,11 @@ fn a_pause_during_a_range_cooldown_rechecks_the_deadline_on_resume() {
 
 #[test]
 fn a_task_download_is_split_on_the_task_connections() {
-    use range_server::{RangeServer, Scripted};
+    use range_server::Scripted;
     // The hooks the modpack, Modrinth and CurseForge downloads pass.
     let whole = big(32 * MIB);
     let root = Root::new();
-    let server = RangeServer::repeating(vec![Scripted::ranged(&whole, "\"v\"").accepting_ranges()]);
+    let server = gated_repeating(Scripted::ranged(&whole, "\"v\"").accepting_ranges());
     let control = crate::downloads::DownloadControl::default();
     control.set_concurrency(3);
     let url = reqwest::Url::parse(&format!("http://{}/file", server.address)).unwrap();
