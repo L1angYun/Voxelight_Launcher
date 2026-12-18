@@ -209,18 +209,23 @@ function LensReflection({
   level,
   showPrismLines,
   theme,
+  clipped,
 }: {
   id: string;
   shape: CurvatureGeometry;
   level: GlassLevelSpec;
   showPrismLines: boolean;
   theme: "dark" | "light";
+  /** Inside an optic that clips it to the lens already. */
+  clipped: boolean;
 }) {
+  // A control's boundary shows the inner half of a line on its edge. Clipped a
+  // second time, the edge pixels it shares with the clip would be trimmed twice.
+  const clipsItself = level.isControl && !clipped;
   const path = lensBoundaryPath(shape);
   const outerPath = lensBoundaryPath(shape, 0.5);
-  const innerPath = showPrismLines || level.isControl ? lensBoundaryPath(shape, -0.5) : null;
   const coolPrismPath = showPrismLines ? outerPath : null;
-  const warmPrismPath = showPrismLines ? innerPath : null;
+  const warmPrismPath = showPrismLines ? lensBoundaryPath(shape, -0.5) : null;
   const topHighlightColor =
     theme === "light"
       ? "var(--vx-lens-light-highlight, var(--vx-lens-rim-tint, white))"
@@ -248,6 +253,11 @@ function LensReflection({
         <filter id={`${id}-soft`} x="-15%" y="-15%" width="130%" height="130%">
           <feGaussianBlur stdDeviation="2.2" />
         </filter>
+        {clipsItself ? (
+          <clipPath id={`${id}-lens`}>
+            <path data-vx-contour d={path} />
+          </clipPath>
+        ) : null}
       </defs>
       <path
         data-vx-contour
@@ -297,18 +307,18 @@ function LensReflection({
           />
         </>
       ) : null}
-      {/* One pixel just inside the edge. A jelly control's optic clips to the
-          lens; a still control is not clipped, so a line on the edge itself
-          showed twice as heavy there. */}
-      {level.isControl && innerPath ? (
+      {/* The inner half of a line on the edge. A jelly control's optic clips
+          to the lens already; a still control is not clipped, and the whole
+          line showed twice as heavy there, so the line clips itself. */}
+      {level.isControl ? (
         <path
           data-vx-contour
-          data-vx-normal-offset="-0.5"
           data-vx-boundary
-          d={innerPath}
+          d={path}
           fill="none"
           stroke="var(--vx-lens-boundary, transparent)"
-          strokeWidth="1"
+          strokeWidth="2"
+          clipPath={clipsItself ? `url(#${id}-lens)` : undefined}
         />
       ) : null}
     </svg>
@@ -1207,6 +1217,7 @@ export function GlassSurface({
               level={level}
               showPrismLines={showPrismLines}
               theme={theme}
+              clipped
             />
           ) : null}
         </div>
@@ -1217,6 +1228,7 @@ export function GlassSurface({
           level={level}
           showPrismLines={showPrismLines}
           theme={theme}
+          clipped={false}
         />
       ) : null}
       {children}

@@ -252,8 +252,11 @@ describe("glass provider surfaces", () => {
   // A jelly control clips its reflection to the lens, so only the inner half
   // of a boundary drawn on the edge showed. A still control is not clipped:
   // the same line showed whole, twice as heavy, which made a small round
-  // control (Home's folder button) a dark ring. The line is drawn inside.
-  it("draws a control's boundary as one pixel inside its edge, clipped or not", async () => {
+  // control (Home's folder button) a dark ring. A thinner line drawn inside
+  // instead read lighter than the jelly's clipped one, below the 2.5:1 the
+  // light selector's edge keeps. The boundary clips itself to the lens, so a
+  // still control shows exactly what a jelly control does.
+  it("clips a control's boundary to its lens, whether or not its optic is clipped", async () => {
     Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, value: 48 });
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, value: 48 });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
@@ -270,9 +273,42 @@ describe("glass provider surfaces", () => {
     expect(surface.querySelector(".vx-glass-surface__optic")).toBeNull();
     const boundary = surface.querySelector<SVGPathElement>("[data-vx-boundary]")!;
     const edge = surface.querySelector<SVGPathElement>("[data-vx-glint='crisp']")!;
-    expect(boundary.getAttribute("stroke-width")).toBe("1");
-    expect(boundary.dataset.vxNormalOffset).toBe("-0.5");
-    expect(boundary.getAttribute("d")).not.toBe(edge.getAttribute("d"));
+    expect(boundary.getAttribute("stroke-width")).toBe("2");
+    expect(boundary.dataset.vxNormalOffset).toBeUndefined();
+    expect(boundary.getAttribute("d")).toBe(edge.getAttribute("d"));
+    const clip = boundary.getAttribute("clip-path")?.match(/^url\(#(.+)\)$/)?.[1];
+    const lens = clip ? surface.querySelector<SVGClipPathElement>(`clipPath[id="${clip}"]`) : null;
+    expect(lens, boundary.outerHTML).not.toBeNull();
+    // The clip follows the live contour with the line it clips.
+    const outline = lens!.querySelector<SVGPathElement>("path[data-vx-contour]")!;
+    expect(outline.getAttribute("d")).toBe(edge.getAttribute("d"));
+    expect(outline.dataset.vxNormalOffset).toBeUndefined();
+  });
+
+  // Clipping a jelly control's line a second time trims its edge pixels twice
+  // over, and the light selector's edge fell below 2.5:1.
+  it("leaves a jelly control's boundary to the clip of its optic", async () => {
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, value: 100 });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, value: 44 });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 44, width: 100, height: 44, toJSON() {},
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,curvature");
+
+    await act(async () => {
+      root.render(createElement(GlassProvider, null, createElement("div", { className: "vx-jelly-control" },
+        createElement(GlassSurface, { variant: "control", id: "picker" }, "Pick"))));
+      await Promise.resolve();
+    });
+    const surface = container.querySelector<HTMLElement>(".vx-glass-surface")!;
+    const optic = surface.querySelector<HTMLElement>(".vx-glass-surface__optic")!;
+    expect(optic.style.clipPath).not.toBe("");
+    const boundary = optic.querySelector<SVGPathElement>("[data-vx-boundary]")!;
+    const edge = optic.querySelector<SVGPathElement>("[data-vx-glint='crisp']")!;
+    expect(boundary.getAttribute("stroke-width")).toBe("2");
+    expect(boundary.getAttribute("d")).toBe(edge.getAttribute("d"));
+    expect(boundary.getAttribute("clip-path")).toBeNull();
+    expect(surface.querySelector("clipPath")).toBeNull();
   });
 
   it("does not allocate curvature maps when lite/fallback rendering is active", async () => {
