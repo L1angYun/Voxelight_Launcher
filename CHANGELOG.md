@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Lumen can fill the window.** A button beside Close grows Lumen to the whole window and back, gliding between the two sizes. The conversation keeps its reading width in the middle, so lines do not run across a wide screen, and Lumen keeps that size when you close it and open it again.
+- **Lumen checks for mod updates and applies them.** Asked which mods could be updated, Lumen had no way to look and said it could not tell. It can now check an instance's mods, resource packs or shader packs against Modrinth and CurseForge, says plainly when a source could not be checked instead of reporting no updates, and updates one after you approve it, while the game is stopped. Each update goes into the resource history and can be rolled back.
 
 ### Changed
 - **Home keeps its composition in a large window.** Maximized or full screen on a large display, the title, the panel and the hotbar kept their default size while the world behind them grew, so they looked small and far apart. Home now shows the default window's composition, larger, scaled to the room under the window bar. Windows no larger than the default keep their own sizes.
