@@ -4,7 +4,7 @@
 
 # Voxelight Launcher
 
-**A Minecraft: Java Edition launcher for Windows that uses the .minecraft folders you already have.**
+**An open-source Minecraft: Java Edition launcher for Windows.**
 
 [![Latest release](https://img.shields.io/github/v/release/L1angYun/Voxelight_Launcher?include_prereleases&sort=semver&label=release&color=5fa86f)](https://github.com/L1angYun/Voxelight_Launcher/releases)
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-2f6fb3)](#download)
@@ -22,7 +22,7 @@
 
 <br>
 
-Voxelight is an open-source launcher for Minecraft: Java Edition on 64-bit Windows. It uses the same game folder layout as PCL and HMCL, so the versions you already have show up as instances without moving a single file. You can install mods, resource packs, shaders and modpacks from Modrinth and CurseForge, and in mainland China, game and loader files can come through the BMCLAPI mirror. It backs up an instance before switching its loader or updating its modpack, and rolls back a mod install that fails.
+Voxelight is an open-source launcher for Minecraft: Java Edition on 64-bit Windows. Before it switches a loader or updates a modpack, it backs up the instance; a mod install that fails is rolled back, and a change that was cut short is recovered when you open the launcher again. Lumen, an optional AI assistant that uses your own API key or a model on your PC, reads your instances, logs and crash reports to find what went wrong, and only reads unless you allow more. The launcher also runs local servers, and a patched lwjgl.dll stops the start crash that Minecraft 1.14 to 1.21.x has on some PCs. It installs mods, resource packs, shaders and modpacks from Modrinth and CurseForge, can download through the BMCLAPI mirror in the Chinese mainland, and uses the game folders of PCL and HMCL as they are.
 
 <sub>Unofficial: not affiliated with or endorsed by Mojang or Microsoft.</sub>
 
@@ -31,7 +31,7 @@ Voxelight is an open-source launcher for Minecraft: Java Edition on 64-bit Windo
 <table>
   <tr>
     <td><b><a href="https://github.com/L1angYun/Voxelight_Launcher/releases">GitHub Releases</a></b></td>
-    <td><b><a href="https://gitee.com/L1angyun/Voxelight_Launcher/releases">Gitee mirror</a></b> (faster in mainland China)</td>
+    <td><b><a href="https://gitee.com/L1angyun/Voxelight_Launcher/releases">Gitee mirror</a></b> (faster in the Chinese mainland)</td>
   </tr>
 </table>
 
@@ -44,7 +44,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry the same 
 ### First run
 
 - **A five-step welcome setup.** It walks you through the look (language, theme and the voxel world), your player (an offline, Microsoft or Authlib account), the runtime (pick a download source; Java, memory and proxy are checked for you) and the Lumen AI assistant (skippable). If nothing is installed yet, the last step offers to create your first instance. To see it again, press F1 and choose **Open welcome setup**.
-- **Slow downloads in mainland China?** The download source starts as **Official**. Choose **BMCLAPI** or **Auto** in the setup's Runtime step, or later **BMCLAPI first** or **Automatic** in **Settings → Downloads**.
+- **Slow downloads in the Chinese mainland?** The download source starts as **Official**. Choose **BMCLAPI** or **Auto** in the setup's Runtime step, or later **BMCLAPI first** or **Automatic** in **Settings → Downloads**.
 - **Coming from PCL or HMCL?** The official launcher's `%APPDATA%\.minecraft` is already in the Library's list of game folders. Add other game folders under **Library → Add or import → Import existing games**: common locations are listed for you, and for a portable launcher such as PCL, pick the folder it sits in. The files are used where they are, not copied.
 
 ## Screenshots

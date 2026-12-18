@@ -4,7 +4,7 @@
 
 # Voxelight Launcher
 
-**一款 Windows 上的 Minecraft: Java 版启动器，可以直接使用你已有的 .minecraft 文件夹。**
+**一款面向 Windows 的开源 Minecraft: Java 版启动器。**
 
 [![最新版本](https://img.shields.io/github/v/release/L1angYun/Voxelight_Launcher?include_prereleases&sort=semver&label=release&color=5fa86f)](https://github.com/L1angYun/Voxelight_Launcher/releases)
 [![平台：Windows x64](https://img.shields.io/badge/platform-Windows%20x64-2f6fb3)](#下载)
@@ -22,7 +22,7 @@
 
 <br>
 
-Voxelight 是一款开源的 Minecraft: Java 版启动器，面向 64 位 Windows。游戏文件夹的结构和 PCL、HMCL 一样，你已经装好的版本会直接显示为实例，不用搬动任何文件。模组、资源包、光影和整合包可以从 Modrinth 与 CurseForge 安装，游戏和加载器文件在国内可以改用 BMCLAPI 镜像下载。更换加载器、更新整合包之前会先备份，装模组失败会整体回滚。
+Voxelight 是一款开源的 Minecraft: Java 版启动器，面向 64 位 Windows。更换加载器、更新整合包之前会先备份实例，装模组失败会整体回滚，被打断的操作会在下次打开启动器时恢复。可选的 AI 助手 Lumen 使用你自己的 API Key 或本机上的模型，能查看实例、日志和崩溃报告，帮你找出问题所在；它默认只读，你允许后才能改动。启动器还能运行本地服务端，并用修补版的 lwjgl.dll 解决部分电脑上 Minecraft 1.14 到 1.21.x 一启动就崩的问题。模组、资源包、光影和整合包可以从 Modrinth 与 CurseForge 安装，在中国大陆可以改用 BMCLAPI 镜像下载，PCL 和 HMCL 的游戏文件夹可以直接使用。
 
 <sub>非官方项目，与 Mojang 及 Microsoft 无关，也未获其认可。</sub>
 
@@ -30,7 +30,7 @@ Voxelight 是一款开源的 Minecraft: Java 版启动器，面向 64 位 Window
 
 <table>
   <tr>
-    <td><b><a href="https://gitee.com/L1angyun/Voxelight_Launcher/releases">Gitee 镜像</a></b>（国内下载更快）</td>
+    <td><b><a href="https://gitee.com/L1angyun/Voxelight_Launcher/releases">Gitee 镜像</a></b>（在中国大陆下载更快）</td>
     <td><b><a href="https://github.com/L1angYun/Voxelight_Launcher/releases">GitHub Releases</a></b></td>
   </tr>
 </table>
@@ -44,7 +44,7 @@ Voxelight 是一款开源的 Minecraft: Java 版启动器，面向 64 位 Window
 ### 第一次打开
 
 - **五步引导。** 依次设置外观（语言、主题与体素世界）、角色（离线账号、Microsoft 账号或外置登录）、环境（选下载源，Java、内存和代理会自动检测）和 Lumen AI 助手（可跳过）。还没有任何版本时，最后一步可以直接创建第一个实例。想重看引导，按 F1 选“重新打开首次引导”。
-- **国内下载慢？** 下载源默认是“仅官方源”。可以在引导的“环境”这一步改成“BMCLAPI”或“自动测速”，以后也能在 **设置 → 下载** 里改为“BMCLAPI 优先”或“自动”。
+- **在中国大陆下载慢？** 下载源默认是“仅官方源”。可以在引导的“环境”这一步改成“BMCLAPI”或“自动测速”，以后也能在 **设置 → 下载** 里改为“BMCLAPI 优先”或“自动”。
 - **从 PCL、HMCL 换过来？** 官方启动器的 `%APPDATA%\.minecraft` 默认就在游戏库的文件夹列表里。其他游戏文件夹在 **游戏库 → 添加或导入 → 导入已有游戏** 中添加：常见位置会自动列出，PCL 这类免安装的启动器，选它所在的文件夹就行。直接使用原来的文件，不会复制。
 
 ## 截图
