@@ -377,6 +377,18 @@ describe("HomePage stage", () => {
     expect(accountButton().textContent).toContain("Microsoft");
   });
 
+  // The dock's top line already names Java; the running line said it again.
+  it("says only the memory under a running game, leaving Java to the line above", async () => {
+    const game = { gameId: "aurora", pid: 7, versionId: "1.21.1", instanceId: "fixture-world" };
+    mockLauncher.running = [game];
+    mockLauncher.selectedRunningGame = game;
+    await render();
+    const status = dock().querySelector(".vx-launch-console__status-text[data-kind='running']");
+    expect(status?.textContent).toContain("内存");
+    expect(status?.textContent).not.toContain("Java");
+    expect(container.querySelector(".vx-home__meta")?.textContent).toContain("Java 21");
+  });
+
   it("opens the shared InstanceSwitcher upward and keeps a compact one-line picker", async () => {
     mockLauncher.data.instances.push(instance("fixture-second", "第二个测试世界", { loader: "fabric" }));
     await render();
@@ -646,7 +658,9 @@ describe("HomePage stage", () => {
     expect(second.hasAttribute("aria-describedby")).toBe(false);
   });
 
-  it("hides the hotbar while preparing and refuses keys there", async () => {
+  // It used to leave for the whole preparation and come back once the game
+  // ran, while the picker beside it only dimmed: now both stay and dim.
+  it("keeps the hotbar in place while preparing, dimmed, and refuses presses and keys there", async () => {
     mockLauncher.data.instances = [
       instance("fixture-world", "合成测试世界"),
       instance("fixture-b", "最近 B", { lastPlayed: "2026-12-02T12:00:00Z" }),
@@ -658,10 +672,21 @@ describe("HomePage stage", () => {
     const select = mockLauncher.selectInstance;
     mockLauncher.preparing = true;
     await render();
-    expect(hotbar.dataset.visible).toBe("false");
-    expect(hotbar.hasAttribute("inert")).toBe(true);
+    expect(hotbar.dataset.visible).toBe("true");
+    expect(hotbar.dataset.disabled).toBe("true");
+    expect(hotbar.hasAttribute("inert")).toBe(false);
+    const slots = [...hotbar.querySelectorAll<HTMLButtonElement>(".vx-home-hotbar__slot")];
+    expect(slots.length).toBe(3);
+    for (const slot of slots) expect(slot.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => slots[1].click());
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "2", bubbles: true })));
     expect(select).not.toHaveBeenCalled();
+    await act(async () => { slots[1].dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    expect(hotbar.querySelector(".vx-home-hotbar__tip[data-open='true']")).toBeNull();
+    mockLauncher.preparing = false;
+    await render();
+    expect(hotbar.dataset.disabled).toBeUndefined();
+    for (const slot of slots) expect(slot.hasAttribute("aria-disabled")).toBe(false);
   });
 
   it("crossfades the title when the instance changes", async () => {

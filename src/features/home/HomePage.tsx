@@ -500,12 +500,9 @@ export function HomePage({
   const memoryStatus = effectiveMemoryMode === "auto" || !effectiveMaxMemory
     ? t("library:preflight.memoryAuto")
     : t("library:workspace.gbValue", { value: Math.round((effectiveMaxMemory / 1024) * 10) / 10 });
-  const runningStatus = (
-    <>
-      <span>{javaLabel}</span>
-      <span>{t("library:preflight.memory")} {memoryStatus}</span>
-    </>
-  );
+  // The dock's top line already names Java, so a running game's line says
+  // only the memory it was given.
+  const runningStatus = <span>{t("library:preflight.memory")} {memoryStatus}</span>;
 
   const otherRunning = useMemo(() => {
     if (running || preparing) return undefined;
@@ -843,8 +840,8 @@ export function HomePage({
           selectedId={currentInstance?.id}
           onSelect={chooseInstanceFromPicker}
           onCreate={() => setCreateOpen(true)}
-          disabled={preparing}
-          hidden={introHidden || preparing || launchRequested || !currentInstance}
+          disabled={preparing || launchRequested}
+          hidden={introHidden || !currentInstance}
         />
 
         <div

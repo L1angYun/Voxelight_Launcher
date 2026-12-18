@@ -58,7 +58,8 @@ export function HomeHotbar({
     return [current, ...others];
   }, [instances, selectedId]);
 
-  const visible = !hidden && slots.length > 0 && !disabled;
+  // Disabled (a launch preparing) keeps the bar where it is, dimmed.
+  const visible = !hidden && slots.length > 0;
   const totalStops = slots.length + 1;
   const focusIndex = slots.findIndex(instance => instance.id === focusId);
   const activeStop = focusId === null ? slots.length : Math.max(0, focusIndex);
@@ -108,7 +109,7 @@ export function HomeHotbar({
   const tipId = hovered ?? (slotFocused ? focusId : null);
   const tipIndex = slots.findIndex(instance => instance.id === tipId);
   const tip = slots[tipIndex];
-  const tipOpen = Boolean(tip) && visible;
+  const tipOpen = Boolean(tip) && visible && !disabled;
   const shownIndex = tip ? tipIndex : slots.findIndex(instance => instance.id === lastTipId);
   const shown = slots[shownIndex];
 
@@ -138,6 +139,7 @@ export function HomeHotbar({
       className="vx-home-hotbar"
       data-visible={visible ? "true" : "false"}
       data-home-hotbar
+      data-disabled={disabled ? "true" : undefined}
       // The slots show their own richer tip (name, version, key).
       data-no-tip
       ref={rootRef}
@@ -179,6 +181,7 @@ export function HomeHotbar({
                 data-instance-id={instance.id}
                 data-current={instance.id === (selectedId ?? slots[0]?.id) ? "true" : undefined}
                 aria-current={instance.id === (selectedId ?? slots[0]?.id) ? "true" : undefined}
+                aria-disabled={disabled || undefined}
                 aria-label={t("home:hotbarSlot", { name: instance.name, key: index + 1 })}
                 aria-describedby={tipIndex === index ? "home-hotbar-tip" : undefined}
                 tabIndex={index === activeStop ? 0 : -1}
@@ -199,6 +202,7 @@ export function HomeHotbar({
               transition={{ duration: tier === "full" ? MOTION.duration.slow : 0, ease: [0.23, 1, 0.32, 1] }}
               className="vx-home-hotbar__slot vx-home-hotbar__slot--create"
               aria-label={t("home:createInstance")}
+              aria-disabled={disabled || undefined}
               tabIndex={activeStop === slots.length ? 0 : -1}
               onMouseEnter={() => setHovered(null)}
               onFocus={() => setFocusId(null)}

@@ -792,6 +792,13 @@
 .vx-home-hotbar__slot--create { background: transparent; box-shadow: none; color: var(--text-tertiary); }
 .vx-home-hotbar__slot--create:hover { background: var(--fill-hover); color: var(--text-primary); }
 .vx-home-hotbar__glyph { display: grid; place-items: center; width: var(--glyph-md); height: var(--glyph-md); }
+/* While a launch prepares the hotbar stays where it is and rests like the
+   picker beside the launch button: its games dim and a press does nothing. */
+.vx-home-hotbar__slot > :is(.vx-home-hotbar__glyph, svg) { transition: opacity var(--duration-fast) var(--ease-out); }
+.vx-home-hotbar[data-disabled="true"] .vx-home-hotbar__slot { cursor: default; }
+.vx-home-hotbar[data-disabled="true"] .vx-home-hotbar__slot > :is(.vx-home-hotbar__glyph, svg) { opacity: var(--opacity-disabled); }
+.vx-home-hotbar[data-disabled="true"] .vx-home-hotbar__slot:not([data-current="true"]):hover { background: var(--fill-hover); color: var(--text-secondary); }
+.vx-home-hotbar[data-disabled="true"] .vx-home-hotbar__slot--create:hover { background: transparent; color: var(--text-tertiary); }
 .vx-home-hotbar__glyph .vx-instance-icon { width: var(--glyph-md); height: var(--glyph-md); }
 /* The tip stands over the slot it names and glides with the pointer from slot
    to slot; it rises a little as it appears and fades in place as it goes. */

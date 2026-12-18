@@ -335,6 +335,8 @@ export function LaunchConsole({
   const previousNodeRef = useRef<ReactNode>(null);
   const previousFillRef = useRef(0);
   const lastProgressRef = useRef<Progress | null>(null);
+  // Whether this launch has shown figures of its own under the button yet.
+  const launchFiguresRef = useRef(false);
   const visualStageKeyRef = useRef(visualStageKey);
   visualStageKeyRef.current = visualStageKey;
   const lastStatusOwnerRef = useRef({
@@ -514,7 +516,7 @@ export function LaunchConsole({
     setExitingLayer({ id: previousId, phase: activeLayer.phase, node: previousNode });
     setActiveLayer(nextLayer);
     setActiveVisibility("hidden");
-    setStatusVisible(false);
+    if (!(previous === "idle" && keepsLineRef.current)) setStatusVisible(false);
     setRetainedFill(preparingKinds.includes(previous) ? previousFill : null);
 
     const finishEnter = () => {
@@ -758,11 +760,21 @@ export function LaunchConsole({
   if ((visualPhase === "preparing" || visualPhase === "starting") && visualProgress) {
     lastProgressRef.current = visualProgress;
   }
+  if (visualPhase === "idle") launchFiguresRef.current = false;
+  else if (preparingMetric) launchFiguresRef.current = true;
+  // A press that starts preparing with no figures yet keeps the line's text,
+  // so the line stays instead of fading out and back with the same words.
+  const keepsLineRef = useRef(false);
+  keepsLineRef.current = visualPhase === "preparing" && !preparingMetric && !launchFiguresRef.current;
+  const relativeLastPlayed = formatLastPlayed(instance?.lastPlayed, locale, nowMs);
+  const idleText = relativeLastPlayed ? t("home:lastPlayed", { time: relativeLastPlayed }) : t("home:ready");
 
   const statusForPhase = (phase: ConsolePhase): { text: string; role: "alert" | "status" | null; wrap: boolean } => {
     if (phase === "preparing") {
       return {
-        text: slowStarting ? t("home:startingSlow") : preparingMetric,
+        // Until the launch's first figures arrive the line keeps what it said,
+        // instead of leaving its room empty for the first second or more.
+        text: slowStarting ? t("home:startingSlow") : preparingMetric || (launchFiguresRef.current ? "" : idleText),
         role: null,
         wrap: slowStarting,
       };
@@ -784,8 +796,7 @@ export function LaunchConsole({
     }
     if (blockedReason) return { text: blockedText, role: "alert", wrap: true };
     if (busy) return { text: t(`shell:operations.${busy}`, { defaultValue: t("common:status.loading") }), role: "status", wrap: true };
-    const relative = formatLastPlayed(instance?.lastPlayed, locale, nowMs);
-    return { text: relative ? t("home:lastPlayed", { time: relative }) : t("home:ready"), role: null, wrap: false };
+    return { text: idleText, role: null, wrap: false };
   };
   const liveStatus = startingAgain
     ? { text: t("home:startingAgain"), role: "status", wrap: false } as const

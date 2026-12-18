@@ -479,3 +479,30 @@ describe("instance summary", () => {
       .toEqual(["neoforge-21.1.77"]);
   });
 });
+
+// The line under the launch button went blank from the press until the first
+// figures of the launch arrived, a second or more with its room kept empty.
+describe("status line as a launch starts to prepare", () => {
+  it("keeps the line it had until the launch's first figures, and does not bring it back between stages", async () => {
+    const line = () => container.querySelector<HTMLElement>(".vx-launch-console__status-line")!;
+    const bytes = (done: number): Progress => ({ ...progress(done, 100), stage: "libraries", bytesCompleted: done * 1024 * 1024, bytesTotal: 100 * 1024 * 1024 });
+    vi.useFakeTimers();
+    const settle = () => act(async () => { vi.advanceTimersByTime(1500); });
+    await renderConsole("zh-CN", {});
+    const idle = line().textContent;
+    expect(idle).toBeTruthy();
+    // The press: the line neither empties nor dips while the launch has no figures.
+    await renderConsole("zh-CN", { preparing: true, progress: null });
+    expect(line().dataset.visibility).toBe("visible");
+    expect(line().textContent).toBe(idle);
+    await settle();
+    expect(line().dataset.visibility).toBe("visible");
+    expect(line().textContent).toBe(idle);
+    await renderConsole("zh-CN", { preparing: true, progress: bytes(20) });
+    await settle();
+    expect(line().textContent).not.toBe(idle);
+    await renderConsole("zh-CN", { preparing: true, progress: null });
+    await settle();
+    expect(line().textContent).not.toBe(idle);
+  });
+});
