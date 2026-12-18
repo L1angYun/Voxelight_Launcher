@@ -6,11 +6,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "../../scripts/windows-powershell.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const buildScript = join(repositoryRoot, "scripts", "build.ps1");
 const windowsOnly = { skip: process.platform !== "win32" };
-const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+const powershell = windowsPowerShellPath();
 const quote = value => `'${String(value).replaceAll("'", "''")}'`;
 
 test("build.ps1 writes no command wrappers that carry build paths as ASCII text", () => {
@@ -52,7 +53,7 @@ ${cleanup}
 @{ target = $targetDir; profiles = $artifactDirectories; installer = ($freshArtifactJson | ConvertFrom-Json).path; codePage = [Console]::OutputEncoding.CodePage } |
   ConvertTo-Json -Compress | Set-Content -LiteralPath ${quote(result)} -Encoding UTF8
 `);
-    const run = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe], { encoding: "utf8", windowsHide: true });
+    const run = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe], { encoding: "utf8", env: windowsPowerShellEnvironment(), windowsHide: true });
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.deepEqual(JSON.parse(readFileSync(result, "utf8").replace(/^\uFEFF/, "")), {
       target, profiles: [profile], installer, codePage: 437,
@@ -81,7 +82,7 @@ Invoke-Expression $definition.Extent.Text
 $code = Invoke-LoggedTool -Tool ${quote(tool)} -Arguments @(${args.map(quote).join(", ")}) -LogPath ${quote(logPath)}
 @{ code = $code; preference = "$ErrorActionPreference" } | ConvertTo-Json -Compress | Set-Content -LiteralPath ${quote(resultPath)} -Encoding UTF8
 `, "utf8");
-  const run = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe], { encoding: "utf8", windowsHide: true });
+  const run = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe], { encoding: "utf8", env: windowsPowerShellEnvironment(), windowsHide: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   const result = JSON.parse(readFileSync(resultPath, "utf8").replace(/^\uFEFF/, ""));
   const rawLog = readFileSync(logPath);

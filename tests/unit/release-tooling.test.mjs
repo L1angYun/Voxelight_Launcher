@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "../../scripts/windows-powershell.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const source = name => readFileSync(join(root, name), "utf8");
@@ -66,8 +67,8 @@ test("Windows desktop Cargo check and test load the nested Cargo configuration",
     writeFileSync(join(work, "src-tauri", "Cargo.lock"), 'version = 4\n\n[[package]]\nname = "cargo-cwd-fixture"\nversion = "0.1.0"\n');
     writeFileSync(join(work, "src-tauri", ".cargo", "config.toml"), '[build]\nrustflags = ["--cfg", "voxelight_config_fixture"]\n');
     writeFileSync(join(work, "src-tauri", "src", "lib.rs"), '#![allow(unexpected_cfgs)]\n#[cfg(not(voxelight_config_fixture))]\ncompile_error!("nested Cargo configuration is missing");\n#[test] fn fixture() {}\n');
-    const powershell = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const env = { ...process.env, CARGO_NET_OFFLINE: "true" };
+    const env = { ...windowsPowerShellEnvironment(), CARGO_NET_OFFLINE: "true" };
+    const powershell = windowsPowerShellPath(env);
     for (const key of Object.keys(env)) {
       if (/^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_BUILD_TARGET|CARGO_TARGET_DIR)$/i.test(key)) delete env[key];
     }

@@ -1231,9 +1231,12 @@ fn a_segment_that_fails_with_a_server_error_is_not_a_refusal() {
     use range_server::{RangeServer, Scripted};
     let whole = big(32 * MIB);
     let root = Root::new();
+    // Stop the first answer at its piece boundary, so a slow stream cannot
+    // run into pieces that the failing segments release; the 503 replies then
+    // leave exactly what the segments missed for the following Range request.
     let failing = Scripted::status(503).delayed(Duration::from_millis(300));
     let server = RangeServer::repeating(vec![
-        Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
+        Scripted::ranged(&whole, "\"v\"").accepting_ranges().cut(8 * MIB),
         failing.clone(),
         failing.clone(),
         failing,

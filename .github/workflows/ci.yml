@@ -51,12 +51,21 @@ jobs:
           python-version: "3.13"
       - run: npm ci
       - name: npm test (checks, Vitest, Node unit tests)
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: npm test
       - run: npm run setup:check-i18n
       - run: npm run setup:test
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
       - run: npm run build
       - run: npm run setup:build
       - name: Python tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           # test_installer_header.py compares the installer header images with Pillow.
@@ -93,9 +102,15 @@ jobs:
       - run: npm run setup:build
       - name: Launcher
         working-directory: src-tauri
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: cargo test --locked
       - name: Voxelight Setup
         working-directory: setup/src-tauri
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: cargo test --locked
       - run: npm run license:check
 
@@ -146,6 +161,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium
       - name: Specs that do not need a GPU
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $specs = Get-ChildItem tests/e2e/*.spec.ts | Where-Object { -not (Select-String -LiteralPath $_.FullName -Pattern 'use-angle=d3d11' -SimpleMatch -Quiet) } | ForEach-Object { "tests/e2e/$($_.Name)" }

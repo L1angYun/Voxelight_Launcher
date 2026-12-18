@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join, posix, resolve, win32 } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "./windows-powershell.mjs";
 
 const require = createRequire(import.meta.url);
 const checkoutRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -169,12 +170,13 @@ export async function repairExecutables(paths, {
   execute: run = execute,
 } = {}) {
   if (platform !== "win32") return 0;
-  const powershell = win32.join(environment.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const powershell = windowsPowerShellPath(environment);
+  const powershellEnvironment = windowsPowerShellEnvironment(environment);
   for (const artifact of paths) {
     const code = await run(powershell, [
       "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
       win32.join(repositoryRoot, "scripts", "repair-build-integrity.ps1"), "-Path", artifact,
-    ], { environment, currentDirectory });
+    ], { environment: powershellEnvironment, currentDirectory });
     if (code !== 0) return code;
   }
   return 0;

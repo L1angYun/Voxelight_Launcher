@@ -10707,7 +10707,11 @@ mod tests {
 
     #[test]
     fn explicit_instances_and_version_isolation_use_different_game_directories() {
-        let base = std::env::temp_dir().join("launcher-isolation-test");
+        let temp = crate::storage::to_process_path(
+            &std::fs::canonicalize(std::env::temp_dir()).unwrap(),
+        )
+        .unwrap();
+        let base = temp.join("launcher-isolation-test");
         let mut config = Config {
             game_directory: base.to_string_lossy().into_owned(),
             ..Config::default()
@@ -10734,7 +10738,11 @@ mod tests {
 
     #[test]
     fn version_folder_instances_launch_from_their_stored_isolation_layout() {
-        let base = std::env::temp_dir().join("launcher-version-folder-instance-test");
+        let temp = crate::storage::to_process_path(
+            &std::fs::canonicalize(std::env::temp_dir()).unwrap(),
+        )
+        .unwrap();
+        let base = temp.join("launcher-version-folder-instance-test");
         let mut config = Config {
             game_directory: base.to_string_lossy().into_owned(),
             game_proxy_mode: "system".into(),

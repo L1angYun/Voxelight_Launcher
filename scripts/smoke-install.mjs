@@ -6,6 +6,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveSmokeArtifact } from "./build-runtime.mjs";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "./windows-powershell.mjs";
 
 const project = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -96,42 +97,13 @@ async function eventually(predicate, timeout = 60000) {
   throw new Error("Timed out waiting for the uninstall worker");
 }
 
-function environmentValue(env, name) {
-  const entry = Object.entries(env).find(([key]) => key.toLowerCase() === name);
-  return entry?.[1];
-}
-
 function powershell(command, env = environment) {
-  const systemRoot = environmentValue(env, "systemroot") || environmentValue(env, "windir");
-  assert(systemRoot, "SystemRoot is required for Windows PowerShell");
-  const systemModules = path.join(
-    systemRoot,
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "Modules",
-  );
-  const normalizedSystemModules = path.resolve(systemModules).toLowerCase();
-  const inheritedModules = (environmentValue(env, "psmodulepath") || "")
-    .split(path.delimiter)
-    .filter(
-      (entry) =>
-        entry &&
-        path.resolve(entry).toLowerCase() !== normalizedSystemModules,
-    );
   const result = spawnSync(
-    "powershell.exe",
+    windowsPowerShellPath(env),
     ["-NoProfile", "-Command", command],
     {
       encoding: "utf8",
-      // Node can inherit PowerShell 7 modules ahead of the Windows PowerShell
-      // 5.1 Security module. Prefer the compatible built-in module directory.
-      env: {
-        ...env,
-        PSModulePath: [systemModules, ...inheritedModules].join(
-          path.delimiter,
-        ),
-      },
+      env: windowsPowerShellEnvironment(env),
       windowsHide: true,
     },
   );

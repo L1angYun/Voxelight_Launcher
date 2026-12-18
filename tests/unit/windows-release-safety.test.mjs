@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "../../scripts/windows-powershell.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const windowsOnly = { skip: process.platform !== "win32" };
@@ -32,10 +33,10 @@ function Add-FunctionText($Ast, [string]$Name) {
 }
 ${script}
 `);
-    const powershell = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const powershell = windowsPowerShellPath();
     const result = spawnSync(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", probe], {
       encoding: "utf8", windowsHide: true,
-      env: { ...process.env, VOXELIGHT_FIXTURE_ROOT: root, VOXELIGHT_FIXTURE_WORK: work },
+      env: { ...windowsPowerShellEnvironment(), VOXELIGHT_FIXTURE_ROOT: root, VOXELIGHT_FIXTURE_WORK: work },
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     return JSON.parse(result.stdout.trim());

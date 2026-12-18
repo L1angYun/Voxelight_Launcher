@@ -12,6 +12,7 @@ import { deflateRawSync } from "node:zlib";
 import test from "node:test";
 import { SETUP_BINARY_MARKER, installerName, projectVersion, rawNsisName, stageOutput, tauriOutputName, writeMetadata, writeNew } from "../../scripts/release-metadata.mjs";
 import { checkManifest, prepare, sourceName, strictJson } from "../../scripts/prepare-release-assets.mjs";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "../../scripts/windows-powershell.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -134,6 +135,20 @@ function rejected(f, pattern) {
   assert.equal(existsSync(f.out), false, "a rejected release left staged output");
 }
 const junction = (target, link) => symlinkSync(target, link, "junction");
+/** The spelling with Windows 8.3 short components, or null when the volume has none. */
+function shortPathOf(folder) {
+  const result = spawnSync(windowsPowerShellPath(), [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:VOXELIGHT_SHORT_PATH_TARGET).ShortPath",
+  ], {
+    encoding: "utf8",
+    env: { ...windowsPowerShellEnvironment(), VOXELIGHT_SHORT_PATH_TARGET: folder },
+    windowsHide: true,
+  });
+  if (result.status !== 0) throw new Error(`Could not query the 8.3 short name: ${result.stderr || result.stdout}`);
+  const value = result.stdout.trim();
+  return value && value.toLowerCase() !== resolve(folder).toLowerCase() ? value : null;
+}
 
 test("stages exactly four files with the reviewed bytes and leaves the inputs unchanged", () => {
   const f = fixture();
@@ -536,6 +551,33 @@ test("rejects output under a junction without writing to its target", () => {
   junction(target, link);
   f.out = join(link, "staged");
   assert.throws(() => run(f), /links or junctions/);
+  assert.deepEqual(readdirSync(target), []);
+});
+
+test("accepts a plain folder spelled with a Windows 8.3 short name and still rejects a junction", { skip: process.platform !== "win32" }, (context) => {
+  const f = fixture();
+  const shortBase = shortPathOf(f.base);
+  if (!shortBase) {
+    context.skip("this volume did not create an 8.3 short name for the release fixture folder");
+    return;
+  }
+  const shortInputs = join(shortBase, "inputs");
+  const shortValues = {
+    ...f,
+    inputs: shortInputs,
+    installer: join(shortInputs, installerName(VERSION)),
+    source: join(shortInputs, "reviewed-source.zip"),
+    manifest: join(shortInputs, "update.json"),
+    out: join(shortBase, "release-assets"),
+  };
+  const result = run(shortValues);
+  assert.equal(result.files.length, 4);
+  assert.equal(readdirSync(shortValues.out).length, 4);
+  const target = join(f.base, "external-short-name-output");
+  mkdirSync(target);
+  const link = join(shortBase, "output-link");
+  junction(target, link);
+  assert.throws(() => run({ ...shortValues, out: join(link, "staged") }), /links or junctions/);
   assert.deepEqual(readdirSync(target), []);
 });
 

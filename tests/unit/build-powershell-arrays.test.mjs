@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "../../scripts/windows-powershell.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 let cachedProbe;
@@ -59,8 +60,8 @@ foreach ($case in $cases) {
 }
 @{version=$PSVersionTable.PSVersion.ToString(); profiles=$profiles; records=$records} | ConvertTo-Json -Depth 10 -Compress
 `);
-    const powershell = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const result = spawnSync(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { encoding: "utf8", windowsHide: true });
+    const powershell = windowsPowerShellPath();
+    const result = spawnSync(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { encoding: "utf8", env: windowsPowerShellEnvironment(), windowsHide: true });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     cachedProbe = JSON.parse(result.stdout.trim());
     assert.match(cachedProbe.version, /^5\./, "exercise Windows PowerShell 5 array semantics");

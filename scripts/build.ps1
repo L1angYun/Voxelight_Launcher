@@ -316,8 +316,19 @@ function Get-ExpectedInstallBytes([string]$LauncherExe) {
 # with "A positional parameter cannot be found" (exit 1).
 function Repair-SetupArtifactIntegrity([string]$RepairScript, [string[]]$Targets, [string]$LogPath) {
     foreach ($repairTarget in $Targets) {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $RepairScript -Path $repairTarget | Tee-Object -FilePath $LogPath -Append | Out-Host
-        $repairCode = $LASTEXITCODE
+        # PowerShell 7 in PSModulePath stops Windows PowerShell 5.1 from
+        # loading its own modules; it rebuilds its default when the variable
+        # is absent.
+        $hadModulePath = Test-Path Env:PSModulePath
+        $previousModulePath = $env:PSModulePath
+        $repairCode = -1
+        try {
+            Remove-Item Env:PSModulePath -ErrorAction SilentlyContinue
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $RepairScript -Path $repairTarget | Tee-Object -FilePath $LogPath -Append | Out-Host
+            $repairCode = $LASTEXITCODE
+        } finally {
+            if ($hadModulePath) { $env:PSModulePath = $previousModulePath }
+        }
         if ($repairCode -ne 0) {
             Write-Fail "Could not restore Medium integrity on $repairTarget (exit $repairCode)"
             return $repairCode
@@ -475,18 +486,25 @@ if ($NoBundle) {
 # The launcher and this version's Setup must not name this machine's folders.
 # The artifact listing also includes cached outputs from other target triples.
 $pathCheckFiles = @()
+# Tauri can print a path with an 8.3 short component while Get-Item expands
+# it to the long name; compare both in the canonical form Get-Item returns.
+function Get-BuildPathIdentity([string]$Path) {
+    try { return (Get-Item -LiteralPath $Path -ErrorAction Stop).FullName } catch { return $Path }
+}
 if ($NoBundle) {
     # Cargo can reuse an old executable while a concurrent build writes a new
     # one. Modification times cannot identify this run's launcher.
     $reported = @(Get-Content -LiteralPath $logPath | ForEach-Object {
-        if (($_ -replace '\x1b\[[0-9;]*m', '') -match '^\s*Built application at:\s*(.+?\.exe)\s*$') { $Matches[1].Replace('/', '\') }
+        if (($_ -replace '\x1b\[[0-9;]*m', '') -match '^\s*Built application at:\s*(.+?\.exe)\s*$') {
+            Get-BuildPathIdentity ($Matches[1].Replace('/', '\'))
+        }
     })
     $launchers = @($artifacts | Where-Object Name -eq 'voxelight-launcher.exe')
     if ($reported.Count -gt 0) {
         $launchers = @($launchers | Where-Object { $reported -contains $_.FullName })
     } elseif ($env:CARGO_BUILD_TARGET) {
         $triple = [IO.Path]::GetFileName($env:CARGO_BUILD_TARGET) -replace '\.json$', ''
-        $expected = Join-Path $targetDir "$triple\release\voxelight-launcher.exe"
+        $expected = Get-BuildPathIdentity (Join-Path $targetDir "$triple\release\voxelight-launcher.exe")
         $launchers = @($launchers | Where-Object FullName -eq $expected)
     }
     if ($launchers.Count -ne 1) {

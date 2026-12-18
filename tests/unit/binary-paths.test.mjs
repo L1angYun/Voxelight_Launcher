@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { buildRoots, findBuildPaths } from "../../scripts/check-binary-paths.mjs";
 import { releasePathRemaps } from "../../scripts/build-runtime.mjs";
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from "../../scripts/windows-powershell.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const script = join(repositoryRoot, "scripts", "check-binary-paths.mjs");
@@ -159,8 +160,8 @@ $artifacts = @(${files.map(file => `(Get-Item -LiteralPath ${quote(file)})`).joi
 ${postBuild}
 exit 0
 `, "utf8");
-      const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-      const run = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe], { encoding: "utf8", windowsHide: true });
+      const powershell = windowsPowerShellPath();
+      const run = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe], { encoding: "utf8", env: windowsPowerShellEnvironment(), windowsHide: true });
       // Windows PowerShell wraps long paths in Write-Warning at the console width.
       return { code: run.status, output: (run.stdout + run.stderr).replace(/\r?\n/g, "") };
     };

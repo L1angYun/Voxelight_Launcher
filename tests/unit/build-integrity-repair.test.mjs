@@ -4,14 +4,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { windowsPowerShellEnvironment, windowsPowerShellPath } from '../../scripts/windows-powershell.mjs';
 
 const script = resolve('scripts/repair-build-integrity.ps1');
-const powershell = join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+const powershell = windowsPowerShellPath();
+const powershellEnvironment = windowsPowerShellEnvironment();
 const icacls = join(process.env.SystemRoot || 'C:/Windows', 'System32/icacls.exe');
 const windowsOnly = { skip: process.platform !== 'win32' };
 
 function invoke(args) {
-  return spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { encoding: 'utf8' });
+  return spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { encoding: 'utf8', env: powershellEnvironment });
 }
 
 function acl(file) {
@@ -22,7 +24,7 @@ function acl(file) {
 
 function dacl(file) {
   const quoted = file.replaceAll("'", "''");
-  const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${quoted}').GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)`], { encoding: 'utf8' });
+  const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${quoted}').GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)`], { encoding: 'utf8', env: powershellEnvironment });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 }
@@ -98,7 +100,7 @@ Invoke-Expression $definition.Extent.Text
 $code = Repair-SetupArtifactIntegrity -RepairScript ${quote(script)} -Targets @(${quote(setupExe)}, ${quote(nsisExe)}) -LogPath ${quote(logPath)}
 @{ code = $code; failures = @($script:failures); outside = $outside; callSites = $callSites } | ConvertTo-Json -Compress | Set-Content -LiteralPath ${quote(resultPath)} -Encoding UTF8
 `);
-    const run = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', probe], { encoding: 'utf8', windowsHide: true });
+    const run = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', probe], { encoding: 'utf8', env: powershellEnvironment, windowsHide: true });
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const result = JSON.parse(readFileSync(resultPath, 'utf8').replace(/^﻿/, ''));
     assert.deepEqual(result.failures, [], run.stdout + run.stderr);

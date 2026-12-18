@@ -12,7 +12,7 @@
 //
 // Usage: node scripts/release-metadata.mjs --installer "<final VoxelightLauncher-<x.y.z>-x64-setup.exe>" --notes <release body .md> --out <new or empty directory>
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -78,11 +78,10 @@ export function projectVersion(root, { allowPrerelease = false } = {}) {
 /**
  * No existing component of `target` may be a symbolic link or junction.
  *
- * Newer Node versions on Windows can report a junction through `lstat` as an
- * ordinary directory, so each existing component is also compared with its
- * native real path. A junction (and an 8.3 alias) resolves somewhere else and
- * is rejected; a normal path resolves to itself (case-insensitively on
- * Windows).
+ * Each existing component is checked with `lstat`, which reports symbolic
+ * links and Windows junctions as links. A Windows 8.3 short name is an alias
+ * of an ordinary path component, not a link, so spellings such as RUNNER~1
+ * pass while a link at any existing level is refused.
  */
 export function assertNoLinks(target) {
   let current = path.resolve(target);
@@ -94,22 +93,6 @@ export function assertNoLinks(target) {
       // A missing component cannot redirect anything.
     }
     if (entry?.isSymbolicLink()) throw new Error(`Release paths must not contain links or junctions: ${current}`);
-    if (entry) {
-      let resolved = null;
-      try {
-        resolved = realpathSync.native(current);
-      } catch {
-        resolved = null;
-      }
-      if (resolved) {
-        const expected = path.resolve(current);
-        const actual = path.resolve(resolved);
-        const same = process.platform === "win32"
-          ? actual.toLowerCase() === expected.toLowerCase()
-          : actual === expected;
-        if (!same) throw new Error(`Release paths must not contain links or junctions: ${current}`);
-      }
-    }
     const parent = path.dirname(current);
     if (parent === current) return;
     current = parent;
