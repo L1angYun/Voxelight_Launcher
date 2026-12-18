@@ -147,6 +147,16 @@
   /* A leaving group or card keeps its place by its offsets, so each level is the
      one its children are measured from, whether or not it is moving itself. */
   .vx-library-content, .vx-library-group { position: relative; }
+  /* A leaving card or group keeps the transform it was seen with: the pop
+     offsets do not include a glide or an entry rise, and fading there would
+     jump it to the layout place. */
+  .vx-instance-card[data-motion-pop-id], .vx-library-group[data-motion-pop-id] {
+    transform: var(--vx-exit-transform, none) !important;
+  }
+  /* A card that came back before its fade ended does not replay its entry. */
+  .vx-instance-card[data-vx-exit-arrived], .vx-library-group[data-vx-exit-arrived] {
+    animation: none !important;
+  }
   /* Gaps, not margins: a group taken out of the flow would keep its margin on top of its place. */
   .vx-library-content[data-view="list"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
   /* The groups share the cards' columns, so a group that holds one or two

@@ -9,7 +9,7 @@ import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { PlayWeeks } from "../../components/ui/PlayWeeks";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import { listGlide } from "./LibraryGroup";
+import { ExitTransformProbe, listGlide, useExitTransform } from "./LibraryGroup";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { cn } from "../../lib/utils";
@@ -78,6 +78,7 @@ export const InstanceCard = memo(function InstanceCard({
   // A card that a search dropped, or that was removed, only fades: it takes no
   // input and nobody finds it by its id any more.
   const present = useIsPresent();
+  const exit = useExitTransform(ref);
   const blocked = instanceIssueBlocksLaunch(instance.issue);
   const issueText = instance.issue ? t(`library:instanceIssue.${instance.issue}`) : "";
   const playedDate = instance.lastPlayed ?? instance.createdAt;
@@ -276,39 +277,41 @@ export const InstanceCard = memo(function InstanceCard({
     </button>
   );
 
-  const article = (
-    <motion.article
-      ref={ref}
-      {...common}
-      {...listGlide(layoutOrder)}
-    >
-      {frame}
-      <CardGlow />
-      {check}
-      {body}
-      {view === "list" ? (
-        <span
-          className="vx-instance-card__status-cell"
-          aria-label={running ? t("library:running")
-            : preparing ? t("library:preparing")
-              : blocked ? issueText : undefined}
-        >
-          {status}
-        </span>
-      ) : null}
-      {menu}
-      {view === "grid" ? (
-        <div className="vx-instance-card__footer">
-          <span className="vx-instance-card__status-cell">{status}</span>
-          <span className="vx-instance-card__actions">{actions}</span>
-        </div>
-      ) : (
-        <div className="vx-instance-card__actions vx-instance-card__actions--list">{actions}</div>
-      )}
-    </motion.article>
+  return (
+    <>
+      <ExitTransformProbe present={present} target={exit.target} snapshot={exit.snapshot} opacity={exit.opacity} />
+      <motion.article
+        ref={exit.mergedRef}
+        style={{ opacity: exit.opacity }}
+        {...common}
+        {...listGlide(layoutOrder)}
+      >
+        {frame}
+        <CardGlow />
+        {check}
+        {body}
+        {view === "list" ? (
+          <span
+            className="vx-instance-card__status-cell"
+            aria-label={running ? t("library:running")
+              : preparing ? t("library:preparing")
+                : blocked ? issueText : undefined}
+          >
+            {status}
+          </span>
+        ) : null}
+        {menu}
+        {view === "grid" ? (
+          <div className="vx-instance-card__footer">
+            <span className="vx-instance-card__status-cell">{status}</span>
+            <span className="vx-instance-card__actions">{actions}</span>
+          </div>
+        ) : (
+          <div className="vx-instance-card__actions vx-instance-card__actions--list">{actions}</div>
+        )}
+      </motion.article>
+    </>
   );
-
-  return article;
 });
 
 /** The whole PCL version line, then the raw version directory id when it adds anything. */
