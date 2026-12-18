@@ -10,6 +10,7 @@ import { buildAccentScale } from "../design/accent";
 import { deriveAmbientPalette } from "../design/ambient";
 import { publishColourState, resetColourStoreForTests } from "../design/colourStore";
 import { getWorldCapability, resetWorldCapabilityForTests } from "./world/worldCapability";
+import { MOTION } from "../design/motion";
 
 const bridge = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock("./world/renderer", () => ({ createWorldRenderer: bridge.create }));
@@ -750,6 +751,59 @@ it("disables pointer picking and hover highlight on non-home pages and restores 
   await render({ page: "home", paused: false });
   await pointer("pointermove", blank, { clientX: 520, clientY: 360 });
   expect(fake.setPointer).toHaveBeenLastCalledWith(expect.any(Array));
+});
+
+it("clears the floor hover target when a game starts so the highlight fades out", async () => {
+  await render({ page: "home" });
+  const blank = target();
+  await pointer("pointermove", blank, { clientX: 900, clientY: 250 });
+  expect(fake.setPointer).toHaveBeenLastCalledWith(expect.any(Array));
+  fake.setPointer.mockClear();
+  await render({ page: "home", phase: "preparing", fraction: .2 });
+  expect(fake.setPointer).toHaveBeenCalledWith(null);
+  fake.setPointer.mockClear();
+  await render({ page: "home", phase: "running" });
+  expect(fake.setPointer).toHaveBeenCalledWith(null);
+});
+
+it("cross-fades reduced-motion launch updates instead of cutting between static frames", async () => {
+  const context = { drawImage: vi.fn(), clearRect: vi.fn(), globalAlpha: 1, globalCompositeOperation: "copy" };
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, kind: string) {
+    return kind === "2d" ? context as unknown as CanvasRenderingContext2D : null;
+  } as typeof HTMLCanvasElement.prototype.getContext);
+  const animations: Array<{ onfinish: (() => void) | null; cancel: ReturnType<typeof vi.fn> }> = [];
+  const animate = vi.fn((_keyframes: Keyframe[] | PropertyIndexedKeyframes | null, _options?: number | KeyframeAnimationOptions) => {
+    const animation = { onfinish: null as (() => void) | null, cancel: vi.fn() };
+    animations.push(animation);
+    return animation as unknown as Animation;
+  });
+  const proto = HTMLCanvasElement.prototype as unknown as { animate?: typeof animate };
+  const hadAnimate = typeof proto.animate === "function";
+  const previousAnimate = proto.animate;
+  proto.animate = animate;
+  try {
+    await render({ reducedMotion: true, phase: "preparing", fraction: 0 });
+    const canvas = scene().querySelector("canvas.world-scene__canvas") as HTMLCanvasElement;
+    canvas.width = 64;
+    canvas.height = 36;
+    await render({ reducedMotion: true, phase: "preparing", fraction: .5 });
+    await render({ reducedMotion: true, phase: "preparing", fraction: 1, starting: true });
+    expect(animate).toHaveBeenCalled();
+    const overlay = scene().querySelector(".world-scene__crossfade");
+    expect(overlay).not.toBeNull();
+    const options = animate.mock.calls.at(-1)![1] as KeyframeAnimationOptions;
+    expect(options.duration).toBe(MOTION.duration.slow * 1000);
+    await act(async () => { animations.at(-1)!.onfinish?.(); });
+    expect(scene().querySelector(".world-scene__crossfade")).toBeNull();
+    const calls = animate.mock.calls.length;
+    await render({ reducedMotion: true, scene: "massif" });
+    expect(animate.mock.calls.length).toBe(calls + 1);
+    expect(scene().querySelector(".world-scene__crossfade")).not.toBeNull();
+  } finally {
+    if (hadAnimate) proto.animate = previousAnimate;
+    else delete proto.animate;
+    getContext.mockRestore();
+  }
 });
 
 it("keeps the Home canvas data-world-reveal='hidden' until an anchored frame is submitted", async () => {

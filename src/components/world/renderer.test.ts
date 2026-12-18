@@ -856,7 +856,7 @@ describe("WebGL renderer boundary", () => {
     expect(t.live.size).toBe(0);
   });
 
-  it("ramps pointer hover strength up over 120 ms and decays over 200 ms on clear", () => {
+  it("ramps pointer hover strength up and fades it out over the same 120 ms", () => {
     const t = mount({ float: true }); const r = t.renderer!;
     try {
       r.setPointer([.2, -.4]);
@@ -865,10 +865,87 @@ describe("WebGL renderer boundary", () => {
       r.draw(frame(), .03); r.draw(frame(), .03);
       expect(t.uniforms.get("uPtrOn")).toBeCloseTo(1, 5);
       r.setPointer(null);
-      r.draw(frame(), .05); r.draw(frame(), .05);
+      r.draw(frame(), .03); r.draw(frame(), .03);
       expect(t.uniforms.get("uPtrOn")).toBeCloseTo(.5, 5);
-      r.draw(frame(), .05); r.draw(frame(), .05);
+      r.draw(frame(), .03); r.draw(frame(), .03);
       expect(t.uniforms.get("uPtrOn")).toBe(0);
+    } finally { r.dispose(); }
+    expect(t.live.size).toBe(0);
+  });
+
+  it("keeps the hover target until the strength has faded over the same 120 ms ramp", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    try {
+      r.setPointer([.2, -.4]);
+      for (let index = 0; index < 4; index++) r.draw(frame(), .03);
+      expect(t.uniforms.get("uPtrOn")).toBeCloseTo(1, 5);
+      const target = t.vectors.get("uPtr");
+      expect(target![0]).toBeLessThan(9999);
+      r.setPointer(null);
+      r.draw(frame(), .03);
+      expect(t.uniforms.get("uPtrOn")).toBeCloseTo(.75, 5);
+      expect(t.vectors.get("uPtr")).toEqual(target);
+      r.draw(frame(), .03);
+      expect(t.uniforms.get("uPtrOn")).toBeCloseTo(.5, 5);
+      expect(t.vectors.get("uPtr")).toEqual(target);
+      r.draw(frame(), .03);
+      expect(t.uniforms.get("uPtrOn")).toBeCloseTo(.25, 5);
+      expect(t.vectors.get("uPtr")).toEqual(target);
+      r.draw(frame(), .03);
+      expect(t.uniforms.get("uPtrOn")).toBe(0);
+      expect(t.vectors.get("uPtr")).toEqual([99999, 99999]);
+    } finally { r.dispose(); }
+    expect(t.live.size).toBe(0);
+  });
+
+  it("widens the crystal growth edge through uEdge while keeping the ring band narrow", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    try {
+      r.draw(frame(), .016);
+      expect(t.uniforms.get("uEdge")).toBeCloseTo(1.5, 6);
+      const growing = { ...frame(), front: 40, cry: 40, frontMax: 130, ringAmp: 1 };
+      for (let index = 0; index < 120; index++) r.draw(growing, .016);
+      expect(t.uniforms.get("uEdge")).toBeGreaterThan(4);
+      expect(t.uniforms.get("uBand")).toBeCloseTo(1.5, 6);
+      const settled = { ...frame(), front: 130, cry: 130, frontMax: 130, ringAmp: 0, thaw: 0 };
+      for (let index = 0; index < 240; index++) r.draw(settled, .016);
+      expect(t.uniforms.get("uEdge")).toBeCloseTo(1.5, 2);
+    } finally { r.dispose(); }
+    expect(t.live.size).toBe(0);
+  });
+
+  it("keeps the launch ring on the rising crystal surface while the growth edge is wide", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    try {
+      r.draw(frame(), .016);
+      const growing = { ...frame(), front: 40, cry: 40, frontMax: 130, ring: 40, ringAmp: 1, charge: 1 };
+      for (let index = 0; index < 120; index++) r.draw(growing, .016);
+      const edge = t.uniforms.get("uEdge")!;
+      const ring = t.uniforms.get("uFront")!;
+      expect(edge).toBeGreaterThan(4);
+      expect(ring).toBeLessThan(40 - 2);
+      expect(ring).toBeGreaterThan(40 - 8);
+      const thawing = { ...growing, front: 0, cry: 40, thaw: 20, ring: 20, ringAmp: 1 };
+      r.draw(thawing, .016);
+      expect(t.uniforms.get("uFront")).toBeCloseTo(20, 6);
+    } finally { r.dispose(); }
+    expect(t.live.size).toBe(0);
+  });
+
+  it("keeps the instance and point counts during launch growth and scene blends", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    try {
+      const launch = { ...frame(), front: 30, cry: 30, frontMax: 128, ringAmp: 1 };
+      for (let index = 0; index < 60; index++) {
+        r.draw({ ...launch, front: 30 + index, cry: 30 + index, ringAmp: Math.max(0, 1 - index / 30) }, .016);
+      }
+      const afterLaunch = t.instances.at(-1);
+      expect(new Set(t.instances)).toEqual(new Set([afterLaunch]));
+      expect(new Set(t.pointCounts)).toEqual(new Set([65536]));
+      const content = createWorldDirector({ phase: "idle", fraction: null, page: "content", scene: "massif", material: "lattice" }).snap();
+      for (let index = 0; index <= 20; index++) r.draw({ ...content, profile: index / 20 }, .016);
+      expect(new Set(t.instances)).toEqual(new Set([afterLaunch]));
+      expect(new Set(t.pointCounts)).toEqual(new Set([65536]));
     } finally { r.dispose(); }
     expect(t.live.size).toBe(0);
   });

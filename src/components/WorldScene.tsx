@@ -242,6 +242,10 @@ export function WorldScene(props: WorldSceneProps) {
     let startupSkinPreloaded = false;
     let revealWarmed = false;
     let canvasAnim: Animation | null = null;
+    let staticSnapshot: HTMLCanvasElement | null = null;
+    let staticOverlay: { element: HTMLCanvasElement; animation: Animation | null } | null = null;
+    let paintedStaticState = "";
+    let qualityFade: HTMLCanvasElement | null = null;
     let revealState: "hidden" | "reveal" | "shown" = "hidden";
     let hoverSuppressUntil = 0;
     let held: { id: number; start: number; x: number; y: number; moved: number } | null = null;
@@ -309,6 +313,76 @@ export function WorldScene(props: WorldSceneProps) {
         canvasAnim = null;
         onDone?.();
       }
+    }
+
+    function copyVisibleCanvas(): HTMLCanvasElement | null {
+      if (activeCanvas.width <= 0 || activeCanvas.height <= 0) return null;
+      const copy = document.createElement("canvas");
+      copy.width = activeCanvas.width; copy.height = activeCanvas.height;
+      let context: CanvasRenderingContext2D | null = null;
+      try { context = copy.getContext("2d"); } catch { return null; }
+      if (!context) return null;
+      try { context.drawImage(activeCanvas, 0, 0); } catch { return null; }
+      return copy;
+    }
+
+    function visibleStaticSnapshot(): HTMLCanvasElement | null {
+      if (!staticSnapshot) return null;
+      const copy = document.createElement("canvas");
+      copy.width = staticSnapshot.width; copy.height = staticSnapshot.height;
+      let context: CanvasRenderingContext2D | null = null;
+      try { context = copy.getContext("2d"); } catch { return null; }
+      if (!context) return null;
+      try {
+        context.drawImage(staticSnapshot, 0, 0);
+        if (staticOverlay) {
+          const opacity = Number(getComputedStyle(staticOverlay.element).opacity);
+          if (Number.isFinite(opacity) && opacity > 0) {
+            context.globalAlpha = Math.min(1, opacity);
+            context.drawImage(staticOverlay.element, 0, 0, copy.width, copy.height);
+          }
+        }
+      } catch { return null; }
+      return copy;
+    }
+
+    function cancelStaticCrossfade() {
+      if (!staticOverlay) return;
+      const current = staticOverlay;
+      staticOverlay = null;
+      try { current.animation?.cancel(); } catch { /* ignore */ }
+      current.element.remove();
+    }
+
+    function startStaticCrossfade(previous: HTMLCanvasElement) {
+      if (!host) return;
+      cancelStaticCrossfade();
+      const overlay = document.createElement("canvas");
+      overlay.className = "world-scene__crossfade";
+      overlay.width = previous.width; overlay.height = previous.height;
+      overlay.style.opacity = "1";
+      let context: CanvasRenderingContext2D | null = null;
+      try { context = overlay.getContext("2d"); } catch { return; }
+      if (!context) return;
+      try { context.drawImage(previous, 0, 0); } catch { return; }
+      host.insertBefore(overlay, activeCanvas.nextSibling);
+      if (typeof overlay.animate !== "function") { overlay.remove(); return; }
+      let animation: Animation;
+      try {
+        animation = overlay.animate(
+          [{ opacity: 1 }, { opacity: 0 }],
+          { duration: MOTION.duration.slow * 1000, easing: cubicCss(MOTION.ease), fill: "forwards" },
+        );
+      } catch { overlay.remove(); return; }
+      const entry = { element: overlay, animation };
+      staticOverlay = entry;
+      const finish = () => {
+        if (staticOverlay === entry) staticOverlay = null;
+        try { animation.cancel(); } catch { /* ignore */ }
+        overlay.remove();
+      };
+      animation.onfinish = finish;
+      animation.oncancel = () => { if (staticOverlay === entry) staticOverlay = null; overlay.remove(); };
     }
 
     function clearIntroTimers() {
@@ -1108,6 +1182,8 @@ export function WorldScene(props: WorldSceneProps) {
 
     function unloadRenderer() {
       stopPrewarm();
+      cancelStaticCrossfade();
+      staticSnapshot = null; paintedStaticState = ""; qualityFade = null;
       prewarmScheduled = false;
       pendingFit = false;
       glyphBudgetPaused = false;
@@ -1181,6 +1257,8 @@ export function WorldScene(props: WorldSceneProps) {
 
     function fallback() {
       stopPrewarm();
+      cancelStaticCrossfade();
+      staticSnapshot = null; paintedStaticState = ""; qualityFade = null;
       prewarmScheduled = false;
       lost = true; gpuComplete = false; introConsumed = true; glyphBudgetPaused = false; submittedScene = "unavailable";
       director.interruptGlyph();
@@ -1203,6 +1281,7 @@ export function WorldScene(props: WorldSceneProps) {
       if (budget.sample(costMs, elapsedMs) !== "downgrade") return;
       const next = nextTier(tier);
       if (next) {
+        qualityFade = copyVisibleCanvas() ?? qualityFade;
         downgrades++; tier = next; renderer?.setTier(tier); fit(); needsSubmission = true; gpuComplete = false;
         // The lowest animated tier is the budget floor. Pause the decorative
         // constellation on the step that reaches it rather than waiting for a
@@ -1256,6 +1335,13 @@ export function WorldScene(props: WorldSceneProps) {
     function paint(now: number, dt: number, scheduled = false) {
       if (!renderer || !permitted()) return;
       const drawAt = performance.now();
+      const staticState = tier.kind === "static"
+        ? JSON.stringify([
+          current.current.phase, current.current.fraction, Boolean(current.current.starting),
+          current.current.page, current.current.station, current.current.scene, current.current.material,
+        ]) : "";
+      const staticStateChanged = tier.kind === "static" && paintedStaticState !== "" && paintedStaticState !== staticState;
+      const previousStaticVisible = staticStateChanged ? visibleStaticSnapshot() : null;
       if (scheduled && introPending) {
         // `introCanContinue` deliberately ignores pause: a modal that opened
         // after the cold start was committed may not hold the shot in pending.
@@ -1308,6 +1394,15 @@ export function WorldScene(props: WorldSceneProps) {
         const submissionGap = result.submitted && lastSubmissionAt !== null ? Math.max(0, drawAt - lastSubmissionAt) : 0;
         if (result.submitted) {
           drawn++; lastSubmissionAt = drawAt;
+          if (tier.kind === "static") {
+            staticSnapshot = copyVisibleCanvas();
+            if (previousStaticVisible) startStaticCrossfade(previousStaticVisible);
+            paintedStaticState = staticState;
+          }
+          if (qualityFade) {
+            startStaticCrossfade(qualityFade);
+            qualityFade = null;
+          }
           submittedScene = frame.profile === 0 ? "horizon" : frame.profile === 1 ? "massif" : "transition";
           host!.dataset.worldSubmissionGapMs = submissionGap.toFixed(3);
           host!.dataset.worldSkippedFrames = String(skippedSubmissions);
@@ -1543,8 +1638,8 @@ export function WorldScene(props: WorldSceneProps) {
         stop(); needsSubmission = true; gpuComplete = false;
         if (phaseReturnedIdle) {
           hoverSuppressUntil = Math.max(hoverSuppressUntil, now + 1000);
-          renderer?.setPointer(null);
         }
+        if (phaseStarted) renderer?.setPointer(null);
         // Keep this pre-step: the transition timestamps must be seeded on the first frame
         // after the commit, not against a gap that ended before it.
         if (tier.kind === "animated") director.step(0, now);
@@ -1578,8 +1673,8 @@ export function WorldScene(props: WorldSceneProps) {
       lastKey = key; stop(); needsSubmission = true; gpuComplete = false;
       if (phaseReturnedIdle) {
         hoverSuppressUntil = Math.max(hoverSuppressUntil, now + 1000);
-        renderer?.setPointer(null);
       }
+      if (phaseStarted) renderer?.setPointer(null);
       if (input.page === "home") ensureHomeAnchorTimer();
       // Leaving Home disables picking immediately, before the deferred page
       // frame: a pointer move in the same task must not query the world.
@@ -1806,6 +1901,9 @@ export function WorldScene(props: WorldSceneProps) {
       if (quietBandFrame !== null) { cancelAnimationFrame(quietBandFrame); quietBandFrame = null; }
       disposeCalmWordmark(true);
       endIntro(true);
+      cancelStaticCrossfade();
+      staticSnapshot = null;
+      qualityFade = null;
       stop(); runtime.current = null;
       syncPointerBindings(); publishWorldAvailability("unknown");
       mutations.disconnect(); unsubscribeColour(); resize?.disconnect(); stageObserver?.disconnect(); intersection?.disconnect();

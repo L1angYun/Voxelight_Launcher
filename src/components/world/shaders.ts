@@ -74,7 +74,7 @@ void main() {
 
 // Shared by the voxel and point passes so both materials use the same boundary.
 export const CRYSTAL_GLSL = `
-uniform float uLat, uCry, uThaw, uBand, uIsland, uMelt, uMask;
+uniform float uLat, uCry, uThaw, uBand, uEdge, uIsland, uMelt, uMask;
 uniform float uRingAmp;
 uniform vec2 uOrigin, uMeltAt;
 float maskM(vec2 c) {
@@ -84,7 +84,7 @@ float maskM(vec2 c) {
 float crystal(vec2 c, float heat, float m) {
   float d = length(c - uOrigin);
   float island = 1. - smoothstep(uIsland, uIsland + 10., d);
-  float b = max(uBand, .1);
+  float b = max(uEdge, .1);
   float front = uCry > 0. ? (1. - smoothstep(uCry - b, uCry, d)) * smoothstep(uThaw - b, uThaw, d) : 0.;
   float trail = smoothstep(.56, .7, heat) * .8;
   float core = uMask * m * m;

@@ -19,6 +19,20 @@ const FRONT_START = MOTION.world.frontStart;
 const progressRadius = (fraction: number, frontMax: number) =>
   FRONT_START + Math.max(0, Math.min(1, fraction)) * Math.max(0, frontMax - FRONT_START);
 
+/**
+ * Advance the crystal frontier on the visual clock without ever taking a step larger
+ * than the full visible span over one settle window. Progress snapshots arrive in
+ * bursts; capping the travel keeps the outer blocks rising instead of popping in.
+ */
+function advanceFront(current: number, target: number, visualDt: number, frontMax: number): number {
+  if (!(visualDt > 0) || target === current) return current;
+  const wanted = current + (target - current) * (1 - Math.exp(-visualDt * MOTION.world.settleRate));
+  const span = Math.max(1, frontMax - FRONT_START);
+  const maxStep = (span / Math.max(.001, MOTION.world.settleMs / 1000)) * visualDt;
+  const next = current + Math.max(-maxStep, Math.min(maxStep, wanted - current));
+  return Math.abs(target - next) < .05 ? target : next;
+}
+
 function cubicBezierY(t: number, x1: number, y1: number, x2: number, y2: number): number {
   const clamped = Math.max(0, Math.min(1, t));
   if (clamped === 0 || clamped === 1) return clamped;
@@ -105,7 +119,6 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 // stall therefore freezes the transition instead of fast-forwarding every approach,
 // thaw and phase envelope in a single frame (C8b / real exit).
 const VISUAL_STEP_SECONDS = 1 / 30;
-const RUNNING_FILL_MS = 600;
 
 /** Every destination the shell can frame. Home keeps its settled camera. */
 export type WorldStation =
@@ -306,6 +319,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
   let startingAt: number | null = null;
   let flashAt: number | null = null, flashPending = false, ringPending = false;
   let runningFrom = 0;
+  let ringAmpFrom = 0;
   let retreatAt: number | null = null, retreatFrom = 0, retreatStart = 0, retreatCharge = 0;
   let push = 0;
   let lastInteraction = -Infinity;
@@ -552,15 +566,15 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       }
       if (next.phase === "preparing" && inputs.phase !== "preparing") {
         // The frontier grows from where the world stands (0 from idle) over frontGrowMs;
-        // nothing is seeded at FRONT_START, so no crystallised disk pops on the commit.
+        // the minimum is the home island, so the ring never contracts into the feet
+        // while the total is still unknown.
         prepAt = null;
         prepSim = null;
-        preparationTarget = Math.max(frame.front, 0);
+        preparationTarget = Math.max(frame.front, FRONT_START);
         startingAt = null;
         frame.thaw = 0;
         if (inputs.phase === "idle") frame.charge = 0;
         frame.ring = frame.front;
-        frame.ringAmp = 1;
       } else if (next.phase !== "preparing") {
         preparationTarget = 0;
         prepAt = null;
@@ -575,8 +589,8 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         frame.thaw = 0;
         frame.ring = frame.front;
         ringPending = inputs.phase === "preparing" && next.page === "home";
+        ringAmpFrom = ringPending ? frame.ringAmp : 0;
         if (ringPending) {
-          frame.ringAmp = 1;
           flashPending = true;
         } else {
           frame.ringAmp = 0;
@@ -667,10 +681,10 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       const goalEye = orbiting ? applyScenicOrbit(baseEye, target.at, frame.simTime + dt) : baseEye;
       for (let index = 0; index < 3; index++) {
         eyeSprings[index].goal = goalEye[index]; atSprings[index].goal = target.at[index];
-        advanceSpring(eyeSprings[index], dt, MOTION.camera); advanceSpring(atSprings[index], dt, MOTION.camera);
+        advanceSpring(eyeSprings[index], visualDt, MOTION.camera); advanceSpring(atSprings[index], visualDt, MOTION.camera);
         cameraEye[index] = eyeSprings[index].position; cameraAt[index] = atSprings[index].position;
       }
-      push = approach(push, inputs.phase === "preparing" ? 1 : 0, 1 - Math.exp(-dt * 1.3));
+      push = approach(push, inputs.phase === "preparing" ? 1 : 0, 1 - Math.exp(-visualDt * 1.3));
       frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
       frame.at = [...cameraAt];
       frame.timeScale = approach(frame.timeScale, inputs.phase === "running" ? .12 : 1, amount);
@@ -692,10 +706,8 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         // down in the first frames and read as a pop.
         const envelope = FRONT_START * easeInOut(Math.min(1, growElapsed / MOTION.world.frontGrowMs));
         const approachTarget = growing ? Math.max(frame.front, Math.min(preparationTarget, envelope)) : preparationTarget;
-        frame.front = approach(frame.front, approachTarget, amount);
+        frame.front = advanceFront(frame.front, approachTarget, visualDt, frontMax);
         if (growing) frame.front = Math.max(frame.front, envelope);
-        // The envelope lands exactly on the island once it has run its course.
-        else frame.front = Math.max(frame.front, Math.min(preparationTarget, FRONT_START));
         frame.cry = Math.max(frame.cry, frame.front);
         frame.thaw = 0;
         frame.ring = frame.front;
@@ -714,14 +726,13 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       } else if (inputs.phase === "running") {
         runningAt ??= clock;
         const elapsed = Math.max(0, clock - runningAt);
-        const fraction = elapsed >= RUNNING_FILL_MS - 1e-6 ? 1 : elapsed / RUNNING_FILL_MS;
-        frame.front = runningFrom + (frontMax - runningFrom) * fraction;
+        frame.front = advanceFront(frame.front, frontMax, visualDt, frontMax);
         frame.cry = Math.max(frame.cry, frame.front);
         frame.thaw = 0;
         // A launched world holds the lit band at the frontier it reached and lets it dissolve
         // with the flash; a direct or already-running world has no ring at all.
         frame.ring = ringPending ? runningFrom : 0;
-        frame.ringAmp = ringPending ? 1 - smoothstep(0, MOTION.overture.decayMs, elapsed) : 0;
+        frame.ringAmp = ringPending ? ringAmpFrom * (1 - smoothstep(0, MOTION.overture.decayMs, elapsed)) : 0;
         frame.charge = Math.max(0, frame.charge - visualDt * .5);
       } else {
         if (retreatFrom > 0) {

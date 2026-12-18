@@ -48,11 +48,12 @@
 /* The new scene owns its exposure; the old wall's global opacity is obsolete. */
 .vx-app-body > .world-scene.vx-global-scene[data-world-tier] { opacity: 1; filter: none; }
 .world-scene__canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+.world-scene__crossfade { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
 /* The masked full-screen canvas keeps its compositor layer while it is hidden
    and through the reveal, so the fall only animates opacity; the layer is
    released once the world is shown. */
-.world-scene:not([data-world-tier="css"]):is([data-world-reveal="hidden"], [data-world-reveal="reveal"]) > .world-scene__canvas { will-change: opacity; }
-.vx-app-body[data-current-page="home"] > .world-scene:not([data-world-tier="css"]) > .world-scene__canvas {
+.world-scene:not([data-world-tier="css"]):is([data-world-reveal="hidden"], [data-world-reveal="reveal"]) > :is(.world-scene__canvas, .world-scene__crossfade) { will-change: opacity; }
+.vx-app-body[data-current-page="home"] > .world-scene:not([data-world-tier="css"]) > :is(.world-scene__canvas, .world-scene__crossfade) {
   mask-image: radial-gradient(
     ellipse 760px 560px at 0% 100%,
     rgb(0 0 0 / .06) 0%,
@@ -67,14 +68,14 @@
     #000 100%
   );
 }
-[data-effects="lite"] .vx-app-body[data-current-page="home"] > .world-scene > .world-scene__canvas,
-[data-reduced-transparency="true"] .vx-app-body[data-current-page="home"] > .world-scene > .world-scene__canvas,
-[data-high-contrast="true"] .vx-app-body[data-current-page="home"] > .world-scene > .world-scene__canvas {
+[data-effects="lite"] .vx-app-body[data-current-page="home"] > .world-scene > :is(.world-scene__canvas, .world-scene__crossfade),
+[data-reduced-transparency="true"] .vx-app-body[data-current-page="home"] > .world-scene > :is(.world-scene__canvas, .world-scene__crossfade),
+[data-high-contrast="true"] .vx-app-body[data-current-page="home"] > .world-scene > :is(.world-scene__canvas, .world-scene__crossfade) {
   mask-image: none;
 }
-.world-scene[data-world-reveal="hidden"] > .world-scene__canvas { opacity: 0; }
+.world-scene[data-world-reveal="hidden"] > :is(.world-scene__canvas, .world-scene__crossfade) { opacity: 0; }
 .world-scene__wordmark { position: absolute; pointer-events: none; z-index: 2; }
-.world-scene[data-world-tier="css"] .world-scene__canvas { visibility: hidden; }
+.world-scene[data-world-tier="css"] :is(.world-scene__canvas, .world-scene__crossfade) { visibility: hidden; }
 }
 @layer overrides {
 @media (forced-colors: active) {

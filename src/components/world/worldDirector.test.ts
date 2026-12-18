@@ -244,14 +244,22 @@ describe("crystal world director", () => {
     expect(time.advance(2).front).toBeGreaterThanOrEqual(known);
   });
 
-  it("fills the remaining front linearly within six hundred running milliseconds", () => {
+  it("grows the running front continuously to the visible edge before settling", () => {
     const time = timeline();
     time.director.setInputs({ ...initial, phase: "preparing", fraction: .1 });
     const from = time.advance(1).front;
     time.director.setInputs({ ...initial, phase: "running" });
     time.director.step(0, time.now);
-    expect(time.advance(.3).front).toBeCloseTo((from + 165) / 2, 5);
-    const full = time.advance(.31);
+    let previous = time.advance(1 / 60);
+    expect(previous.front).toBeGreaterThan(from);
+    expect(previous.front).toBeLessThan(FRONT_MAX);
+    for (let index = 0; index < 120; index++) {
+      const frame = time.advance(1 / 60);
+      expect(frame.front).toBeGreaterThanOrEqual(previous.front - 1e-9);
+      expect(frame.front - previous.front).toBeLessThanOrEqual(1.8 + 1e-6);
+      previous = frame;
+    }
+    const full = time.advance(3);
     expect(full.front).toBe(FRONT_MAX);
     // The ring holds at the phase-edge frontier and fades instead of cutting off.
     expect(full.ring).toBeCloseTo(from, 6);
@@ -294,7 +302,10 @@ describe("crystal world director", () => {
     expect(time.advance(3).front).toBeCloseTo(130, 0);
     time.director.setInputs({ ...initial, phase: "running" });
     time.director.step(0, time.now);
-    expect(time.advance(.61)).toMatchObject({ front: 230, frontMax: 230 });
+    const growing = time.advance(.61);
+    expect(growing.front).toBeGreaterThan(130);
+    expect(growing.front).toBeLessThan(230);
+    expect(time.advance(3)).toMatchObject({ front: 230, frontMax: 230 });
   });
 
   it("keeps the interrupted crystal rather than shrinking it when a new launch begins before retreat finishes", () => {
@@ -889,5 +900,95 @@ describe("crystal world director", () => {
 
     time.director.setInputs({ ...initial, scenic: true });
     expect(time.director.triggerGlyph("vanilla", time.now + 12000)).toBe(false);
+  });
+
+  it("ramps the preparation ring from its current strength instead of setting it full on commit", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: null });
+    const first = time.director.step(0, time.now);
+    expect(first.ringAmp).toBe(0);
+    const afterFrame = time.advance(1 / 60);
+    expect(afterFrame.ringAmp).toBeGreaterThan(0);
+    expect(afterFrame.ringAmp).toBeLessThan(.2);
+  });
+
+  it("keeps the unknown-total frontier monotonic and hands the ring over to progress without a snap", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: null });
+    let previous = time.director.step(0, time.now).front;
+    for (let index = 0; index < 120; index++) {
+      const frame = time.advance(1 / 60);
+      expect(frame.front).toBeGreaterThanOrEqual(previous - 1e-9);
+      previous = frame.front;
+    }
+    expect(previous).toBeGreaterThanOrEqual(MOTION.world.frontStart - .01);
+    const beforeProgress = previous;
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: .1 });
+    const handedOver = time.advance(1 / 60);
+    expect(handedOver.front).toBeGreaterThanOrEqual(beforeProgress - 1e-9);
+    expect(handedOver.front - beforeProgress).toBeLessThanOrEqual(2.1);
+  });
+
+  it("glides every launch scalar through progress jumps, starting and the running edge", () => {
+    const time = timeline();
+    const steps = (frame: ReturnType<typeof timeline>["frame"]) => ({
+      front: frame.front, cry: frame.cry, ringAmp: frame.ringAmp, timeScale: frame.timeScale,
+      exposure: frame.exposure, bloom: frame.bloom, runDim: frame.runDim,
+    });
+    let previous = steps(time.director.step(0, time.now));
+    const changes: Array<{ name: string; step: number }> = [];
+    const track = (next: ReturnType<typeof timeline>["frame"]) => {
+      const current = steps(next);
+      for (const key of Object.keys(current) as Array<keyof typeof current>) {
+        changes.push({ name: key, step: Math.abs(current[key] - previous[key]) });
+      }
+      expect(next.front).toBeGreaterThanOrEqual(previous.front - 1e-9);
+      previous = current;
+    };
+    const event = (inputs: WorldInputs, frames = 1) => {
+      time.director.setInputs(inputs);
+      track(time.director.step(0, time.now));
+      for (let index = 0; index < frames; index++) track(time.advance(1 / 60));
+    };
+    event({ ...initial, phase: "preparing", fraction: null }, 18);
+    event({ ...initial, phase: "preparing", fraction: .4 }, 6);
+    event({ ...initial, phase: "preparing", fraction: .9 }, 6);
+    event({ ...initial, phase: "preparing", fraction: 1, starting: true }, 12);
+    event({ ...initial, phase: "running" }, 300);
+    const bounds: Record<string, number> = {
+      front: 2.2, cry: 2.2, ringAmp: .2, timeScale: .08, exposure: .08, bloom: .08, runDim: .08,
+    };
+    for (const { name, step } of changes) {
+      expect(step, `${name} jumped by ${step}`).toBeLessThanOrEqual(bounds[name]);
+    }
+    expect(previous.front).toBe(FRONT_MAX);
+    expect(previous.ringAmp).toBe(0);
+    expect(previous.timeScale).toBeLessThanOrEqual(.121);
+  });
+
+  it("starts the running ring fade from the strength the preparation actually reached", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: .5 });
+    time.director.step(0, time.now);
+    time.advance(.05);
+    const before = timeline();
+    before.director.setInputs({ ...initial, phase: "preparing", fraction: .5 });
+    before.director.step(0, before.now);
+    const reached = before.advance(.05).ringAmp;
+    expect(reached).toBeGreaterThan(0);
+    expect(reached).toBeLessThan(1);
+    time.director.setInputs({ ...initial, phase: "running" });
+    const running = time.director.step(0, time.now);
+    expect(Math.abs(running.ringAmp - reached)).toBeLessThanOrEqual(.05);
+  });
+
+  it("caps the camera push to the visual clock on stall-sized frames", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: .5 });
+    const held = time.advance(3);
+    const before = [...held.eye];
+    time.director.setInputs({ ...initial, phase: "running" });
+    const stalled = time.wake(.05, time.now + 1000);
+    expect(Math.abs(stalled.eye[2] - before[2])).toBeLessThan(.35);
   });
 });

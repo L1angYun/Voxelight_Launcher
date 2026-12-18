@@ -9,8 +9,9 @@ import { CRYSTAL_GLSL, POINT_FRAGMENT, POINT_VERTEX, SIMULATION_FRAGMENT, SKY_FR
 // the dark path changes this hash; light-branch edits do not.
 // C8b: the ring band now rides uRingAmp so the running/idle phase edges fade instead of
 // cutting. That is the only intentional dark-path change; the rest is byte-identical.
-// Updated for the intro's landing-ring glow (uRingGlow), which is 0 outside that wave.
-const DARK_ONLY_POINT_SHA256 = "60767350e20216c319a436d431b957d9e6816d4f6d2d60c09dd196b69acfb552";
+// Updated for the intro's landing-ring glow (uRingGlow), which is 0 outside that wave,
+// and for the crystal growth edge (uEdge), which equals uBand at rest.
+const DARK_ONLY_POINT_SHA256 = "1131806a40e7ad9cd88af620f8904aa4f622c774354f0da0c432244528c8c785";
 
 function darkOnly(vertex: string) {
   const start = vertex.indexOf("  if (uLight > .5) {");
@@ -64,7 +65,7 @@ describe("light horizon ridge and light terrain isolation", () => {
   });
 
   it("reduces CRYSTAL_GLSL front to the outward smoothstep when uThaw is 0", () => {
-    expect(CRYSTAL_GLSL).toContain("uniform float uLat, uCry, uThaw, uBand, uIsland, uMelt, uMask;");
+    expect(CRYSTAL_GLSL).toContain("uniform float uLat, uCry, uThaw, uBand, uEdge, uIsland, uMelt, uMask;");
     expect(CRYSTAL_GLSL).toContain("(1. - smoothstep(uCry - b, uCry, d)) * smoothstep(uThaw - b, uThaw, d)");
     const smoothstep = (edge0: number, edge1: number, x: number) => {
       const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -76,6 +77,11 @@ describe("light horizon ridge and light terrain isolation", () => {
       const outwardOnly = 1 - smoothstep(90 - band, 90, d);
       expect(symmetricWithThawZero).toBeCloseTo(outwardOnly, 10);
     }
+  });
+
+  it("uses the growth edge for the crystal boundary while the ring keeps uBand", () => {
+    expect(CRYSTAL_GLSL).toContain("float b = max(uEdge, .1);");
+    expect(CRYSTAL_GLSL).not.toContain("float b = max(uBand, .1);");
   });
 });
 

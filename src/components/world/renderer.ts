@@ -184,6 +184,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   let islandOrigin: [number, number] | null = null;
   let lastFrontMax = computeVisibleRadius([16, 6]);
   let pointerStrength = 0, pointerMovedAt = -Infinity, terrainTime = 0;
+  let pointerTarget: [number, number] | null = null;
+  let growthEdge = 0;
   let lastHit: [number, number] | null = null, holding = false, holdTime = 0, meltAmount = 0;
   let meltAt: [number, number] = [99999, 99999], shockAt: [number, number] = [99999, 99999];
   let pendingShock: [number, number] | null = null, shockTime = -9;
@@ -326,7 +328,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   }
   function clearPointerInteraction(clearPointer = true) {
     holding = false; holdTime = 0; meltAmount = 0;
-    if (clearPointer) pointerStrength = 0;
+    if (clearPointer) { pointerStrength = 0; pointerTarget = null; }
     lastHit = null;
     meltAt = [99999, 99999];
   }
@@ -457,7 +459,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   }
   function onContextRestored() {
     if (disposed || terminal || !lost) return;
-    try { rebuild(); lost = false; pointerStrength = 0; callbacks.onRestored(); }
+    try { rebuild(); lost = false; pointerStrength = 0; pointerTarget = null; lastHit = null; callbacks.onRestored(); }
     catch { fail(); }
   }
   try { rebuild(); }
@@ -494,8 +496,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     }
     return value;
   }
-  function crystalUniforms(p: Program, frame: WorldFrame, lat: number, origin: [number, number], band: number) {
-    scalar(p, "uLat", lat); scalar(p, "uCry", frame.cry); scalar(p, "uThaw", frame.thaw); scalar(p, "uBand", band);
+  function crystalUniforms(p: Program, frame: WorldFrame, lat: number, origin: [number, number], band: number, edge: number) {
+    scalar(p, "uLat", lat); scalar(p, "uCry", frame.cry); scalar(p, "uThaw", frame.thaw); scalar(p, "uBand", band); scalar(p, "uEdge", edge);
     scalar(p, "uIsland", frame.island); scalar(p, "uMelt", meltAmount); scalar(p, "uMask", frame.mask);
     scalar(p, "uRingAmp", frame.ringAmp);
     vector2(p, "uOrigin", origin); vector2(p, "uMeltAt", meltAt);
@@ -517,7 +519,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     return p.glyph;
   }
   function simulate(frame: WorldFrame, dt: number, terrain: WebGLTexture,
-    hit: [number, number] | null, velocity: [number, number], origin: [number, number],
+    hit: [number, number] | null, velocity: [number, number], origin: [number, number], ring: number,
     camera: Camera, aspect: number) {
     const p = particles!, sim = p.programs.simulation;
     const glyphTex = syncGlyphTexture(p, frame, camera, aspect);
@@ -531,7 +533,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       scalar(sim, "uInitialize", Number(initialize)); scalar(sim, "uTime", frame.simTime); scalar(sim, "uDt", initialize ? 0 : Math.min(dt, 1 / 30));
       scalar(sim, "uMorphStart", frame.morph.start); scalar(sim, "uMorphDur", frame.morph.dur);
       scalar(sim, "uTransit", frame.morph.transit); scalar(sim, "uMeltP", meltAmount); scalar(sim, "uPtrOn", pointerStrength);
-      scalar(sim, "uShockT", shockTime); scalar(sim, "uRing", frame.ring);
+      scalar(sim, "uShockT", shockTime); scalar(sim, "uRing", ring);
       scalar(sim, "uGlyphActive", !initialize && glyphTex ? 1 : 0);
       scalar(sim, "uGlyphPull", frame.glyph.pull);
       scalar(sim, "uGlyphGlow", frame.glyph.glow);
@@ -573,11 +575,29 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     const hit = pointerInteractive && pointer ? groundHit(camera, aspect, pointer[0], pointer[1]) : null;
     if (!pointerInteractive) {
       pointerStrength = 0;
-    } else if (hit) {
-      pointerStrength = Math.min(1, pointerStrength + dt / .12);
+      pointerTarget = null;
     } else {
-      pointerStrength = Math.max(0, pointerStrength - dt / .20);
+      const step = dt / .12;
+      if (hit) {
+        pointerTarget = hit;
+        pointerStrength = Math.min(1, pointerStrength + step);
+      } else {
+        pointerStrength = Math.max(0, pointerStrength - step);
+        if (pointerStrength <= 0) pointerTarget = null;
+      }
     }
+    const growthActive = frame.cry > 0 && (frame.front < frame.frontMax - .25 || frame.ringAmp > .01 || frame.thaw > .01);
+    let edge = band;
+    if (animated) {
+      const growthTarget = growthActive ? Math.max(band, (SPAN / f.grid) * MOTION.world.bandCells * 8) : band;
+      if (!(growthEdge > 0)) growthEdge = band;
+      growthEdge += (growthTarget - growthEdge) * (1 - Math.exp(-dt * MOTION.world.settleRate));
+      edge = Math.max(.1, growthEdge);
+    } else growthEdge = band;
+    // A wide growing edge puts the visible crystal surface inside the outer
+    // radius; keep the ring on that rising surface so it hands over instead of
+    // disappearing past the front. The thaw ring already rides its full surface.
+    const ring = frame.thaw > 0 ? frame.ring : Math.max(0, frame.ring - Math.max(0, edge - band) * .5);
     if (!animated) clearInteraction(true);
     else if (!pointerInteractive) clearPointerInteraction(true);
     let lat = particleMaterialAllowed() && frame.lat > LATTICE_EPSILON ? Math.min(1, frame.lat) : 0;
@@ -602,6 +622,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     const speed = Math.hypot(...velocity);
     if (speed > 60) { velocity[0] *= 60 / speed; velocity[1] *= 60 / speed; }
     lastHit = hit;
+    const renderedHit = hit ?? (pointerStrength > 0 ? pointerTarget : null);
     const active = paletteBlender.current();
     const hazeMix = frame.profile * .8 + (1 - frame.profile * .8) * lat;
     const haze: RGB = active.light ? active.haze : active.haze.map((value, index) => value + (active.ink[index] - value) * hazeMix) as unknown as RGB;
@@ -610,14 +631,14 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     fullscreen(c.terrain, to.framebuffer, f.grid, f.grid);
     bind(c.terrain, "uPrev", from.texture);
     scalar(c.terrain, "uT", terrainTime); scalar(c.terrain, "uProfile", frame.profile);
-    scalar(c.terrain, "uFront", animated ? frame.ring : 0); scalar(c.terrain, "uRingAmp", animated ? frame.ringAmp : 0);
+    scalar(c.terrain, "uFront", animated ? ring : 0); scalar(c.terrain, "uRingAmp", animated ? frame.ringAmp : 0);
     scalar(c.terrain, "uBand", band); scalar(c.terrain, "uPtrOn", pointerStrength);
     scalar(c.terrain, "uDecay", pointerInteractive ? Math.pow(.16, dt) : 0); scalar(c.terrain, "uN", f.grid); scalar(c.terrain, "uSpan", SPAN);
-    vector2(c.terrain, "uPtr", hit ?? [99999, 99999]); vector2(c.terrain, "uOrigin", origin as [number, number]);
+    vector2(c.terrain, "uPtr", renderedHit ?? [99999, 99999]); vector2(c.terrain, "uOrigin", origin as [number, number]);
     vector2(c.terrain, "uOffset", OFFSET); vector2(c.terrain, "uSunXZ", [SUN[0] / SUN_XZ_LENGTH, SUN[2] / SUN_XZ_LENGTH]);
     gl.drawArrays(gl.TRIANGLES, 0, 3); f.read = 1 - f.read;
 
-    if (lat > 0) simulate(frame, dt, to.texture, hit, velocity, origin, camera, aspect);
+    if (lat > 0) simulate(frame, dt, to.texture, renderedHit, velocity, origin, ring, camera, aspect);
 
     fullscreen(c.sky, s.drawFramebuffer, s.width, s.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -643,8 +664,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
     gl.bindVertexArray(c.cubes); gl.useProgram(c.voxel.program);
     bind(c.voxel, "uField", to.texture); gl.uniformMatrix4fv(uniform(c.voxel, "uVP"), false, camera.viewProj);
-    scalar(c.voxel, "uN", f.grid); scalar(c.voxel, "uSpan", SPAN); crystalUniforms(c.voxel, frame, lat, origin, band);
-    scalar(c.voxel, "uFront", frame.ring); scalar(c.voxel, "uCharge", frame.charge);
+    scalar(c.voxel, "uN", f.grid); scalar(c.voxel, "uSpan", SPAN); crystalUniforms(c.voxel, frame, lat, origin, band, edge);
+    scalar(c.voxel, "uFront", ring); scalar(c.voxel, "uCharge", frame.charge);
     vector2(c.voxel, "uOffset", OFFSET);
     vector3(c.voxel, "uEye", frame.eye); vector3(c.voxel, "uAccent", active.accent); vector3(c.voxel, "uSun", SUN);
     vector3(c.voxel, "uHaze", haze); vector3(c.voxel, "uInk", active.ink); vector3(c.voxel, "uPoint", active.point);
@@ -675,9 +696,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       vector3(points, "uPoint", active.point); vector3(points, "uAccent", active.accent);
       vector3(points, "uAmbient", active.ambient ?? active.haze);
       scalar(points, "uLight", Number(active.light));
-      scalar(points, "uPaperInk", frame.paperInk); scalar(points, "uFront", frame.ring);
+      scalar(points, "uPaperInk", frame.paperInk); scalar(points, "uFront", ring);
       scalar(points, "uRingGlow", Number.isFinite(frame.ringGlow) ? frame.ringGlow : 0);
-      crystalUniforms(points, frame, lat, origin, band); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
+      crystalUniforms(points, frame, lat, origin, band, edge); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
       pointsSubmitted = true;
       gl.disable(gl.BLEND); gl.depthMask(true);
     }
