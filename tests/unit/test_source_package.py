@@ -77,7 +77,8 @@ class SourcePackageTest(unittest.TestCase):
             prefix = archive.namelist()[0].split("/", 1)[0]
             cls.members = {name.removeprefix(f"{prefix}/") for name in archive.namelist()}
             with archive.open(f"{prefix}/SOURCE_MANIFEST.json") as manifest:
-                cls.manifest_paths = {entry["path"] for entry in json.load(manifest)["files"]}
+                cls.manifest = json.load(manifest)
+                cls.manifest_paths = {entry["path"] for entry in cls.manifest["files"]}
             archive.extractall(root)
         cls.extracted = root / prefix
         spec = importlib.util.spec_from_file_location(
@@ -85,6 +86,12 @@ class SourcePackageTest(unittest.TestCase):
         )
         cls.package = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.package)
+
+    def test_manifest_names_the_commit_and_whether_the_checkout_was_clean(self):
+        git = lambda *args: subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+        self.assertEqual(self.manifest["commit"], git("rev-parse", "HEAD").strip())
+        self.assertEqual(self.manifest["tree"], git("rev-parse", "HEAD^{tree}").strip())
+        self.assertEqual(self.manifest["dirty"], bool(git("status", "--porcelain").strip()))
 
     def test_source_zip_contains_windows_manifest_and_build_config_test(self):
         self.assertEqual(NATIVE_INPUTS - self.members, set())

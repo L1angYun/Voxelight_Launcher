@@ -73,11 +73,11 @@ npm run license:check
 | 命令 | 作用 |
 | --- | --- |
 | `npm test` | i18n 检查、设计令牌检查、公开仓库检查、Vitest、Node 单元测试（`tests/unit/*.test.mjs`）。必须在 Git 仓库根目录运行。 |
-| `npm run test:e2e` | 用 Playwright 测试 Vite 页面，Tauri IPC 由 `tests/e2e/fixtures.ts` 模拟；一个 worker，软件 WebGL。使用 1420 端口；未设置 `CI` 时复用已在运行的服务。`npm run test:design` 只运行设计测试。 |
+| `npm run test:e2e` | 用 Playwright 测试 Vite 页面，Tauri IPC 由 `tests/e2e/fixtures.ts` 模拟；一个 worker，软件 WebGL（SwiftShader）。其中 21 个测量真实渲染器的 spec（包括 `design-consistency.spec.ts`）会自己用 `--use-angle=d3d11` 启动 Chromium，需要显卡，在没有显卡的机器上会失败。使用 1420 端口；未设置 `CI` 时复用已在运行的服务。`npm run test:design` 只运行设计测试。 |
 | `npx playwright test -c tests/mem/mem.config.ts` | 内存测量工具，独立于其他测试。 |
 | `python -m unittest tests/unit/test_source_package.py` | 源码打包脚本的测试，没有 npm 脚本运行它。 |
 | `npm run check:msrv` | 用声明的 Rust 版本在 `src-tauri/target/msrv` 中运行 `cargo check --locked --all-targets`。没有 rustup 或该工具链时跳过；加 `-- --strict` 则改为报错。安装：`rustup toolchain install 1.90 --profile minimal`。 |
-| `npm run audit:deps` | 运行 `npm audit` 和 `cargo audit`（或 OSV-Scanner）；`-- --only=npm` 或 `-- --only=cargo` 只查其一。需要联网。只要有公告命中就失败，除非 `scripts/advisory-allowlist.json` 列出了完全相同的 `id` 和 `package`，并写明 `reason` 和 `expires`（`YYYY-MM-DD`，UTC，当天有效）。 |
+| `npm run audit:deps` | 运行 `npm audit` 和 `cargo audit`（或 OSV-Scanner）；`-- --only=npm` 或 `-- --only=cargo` 只查其一。没有 Rust 扫描器时跳过 Cargo 部分，加 `-- --strict` 则改为失败（发版前用这个）。需要联网。只要有公告命中就失败，除非 `scripts/advisory-allowlist.json` 列出了完全相同的 `id` 和 `package`，并写明 `reason` 和 `expires`（`YYYY-MM-DD`，UTC，当天有效）。 |
 | `npm run license:check` | 把锁定的 npm 和 Cargo 依赖与 `licenses/` 对比。离线运行，但需要先 `npm ci`，并且 Cargo 缓存已有内容。 |
 | `npm run license:update` | 依赖变更后重建 `licenses/npm`、`cargo` 和 `toolchain`。需要联网、Git，以及之前生成安装程序时留下的 NSIS 工具链。从不运行安装脚本，也不编造版权声明。 |
 
@@ -85,7 +85,7 @@ npm run license:check
 
 ## 源码包
 
-`npm run source:package` 生成 `releases\<版本>\VoxelightLauncher-<版本>-source.zip`（`python scripts/package-source.py --output <文件.zip>` 可指定其他路径）。它要求启动器的版本号（`setup/` 以外的六个清单）和许可证声明一致，打包磁盘上的文件（所以请在干净的代码目录运行，被包含的文件夹里未跟踪的文件也会被打包），附上列出每个文件 SHA-256 的 `SOURCE_MANIFEST.json`，并校验生成的 ZIP。包里有 MiSans 字体及其许可协议，不含依赖、构建产物、用户数据、密钥、证书，以及 Steve 和 Alex 的贴图。
+`npm run source:package` 生成 `releases\<版本>\VoxelightLauncher-<版本>-source.zip`（`python scripts/package-source.py --output <文件.zip>` 可指定其他路径）。它要求启动器的版本号（`setup/` 以外的六个清单）和许可证声明一致，打包磁盘上的文件（所以请在干净的代码目录运行，被包含的文件夹里未跟踪的文件也会被打包），附上 `SOURCE_MANIFEST.json`，其中列出每个文件的 SHA-256、打包时的提交和 tree，以及当时代码目录有没有改动（`dirty`），并校验生成的 ZIP。发布暂存会拒收清单里没有提交或写着 `dirty: true` 的源码包。包里有 MiSans 字体及其许可协议，不含依赖、构建产物、用户数据、密钥、证书，以及 Steve 和 Alex 的贴图。
 
 检查已发布的源码包：解压到任何 Git 仓库之外的空文件夹，在解压出的 `VoxelightLauncher-<版本>` 文件夹里运行：
 

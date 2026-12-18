@@ -162,6 +162,10 @@ function checkSourceManifest(files, version) {
   if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
     throw new Error("The source archive manifest must list at least one file.");
   }
+  // A published source must be the commit the tag names, not a working tree with edits.
+  if (!/^[0-9a-f]{40}$/.test(manifest.commit ?? "") || !/^[0-9a-f]{40}$/.test(manifest.tree ?? "") || manifest.dirty !== false) {
+    throw new Error("The source archive must come from a clean Git checkout: its manifest names no commit or lists changes.");
+  }
   const listed = new Set([name]);
   for (const entry of manifest.files) {
     const file = files.get(`${prefix}${entry?.path}`);

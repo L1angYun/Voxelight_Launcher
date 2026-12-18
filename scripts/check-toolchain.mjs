@@ -7,7 +7,7 @@ const repository = fileURLToPath(new URL("../", import.meta.url));
 const npmArgs = ["audit", "--audit-level=moderate", "--json"];
 const idPattern = /^[a-z0-9][a-z0-9:_.-]{0,127}$/i;
 const packagePattern = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]{1,214}$/i;
-const usage = "Usage: node scripts/check-toolchain.mjs --msrv [--strict] | --audit [--only=cargo|npm]";
+const usage = "Usage: node scripts/check-toolchain.mjs --msrv [--strict] | --audit [--only=cargo|npm] [--strict]";
 
 function validFile(file) {
   try {
@@ -38,9 +38,9 @@ function flagSet(args) {
   if (has("--msrv") && args.every((arg) => ["--msrv", "--strict"].includes(arg))) {
     return { mode: "msrv", strict: has("--strict") };
   }
-  if (has("--audit") && args.every((arg) => ["--audit", "--only=cargo", "--only=npm"].includes(arg)) &&
+  if (has("--audit") && args.every((arg) => ["--audit", "--only=cargo", "--only=npm", "--strict"].includes(arg)) &&
       !(has("--only=cargo") && has("--only=npm"))) {
-    return { mode: "audit", only: args.find((arg) => arg.startsWith("--only="))?.slice(7) };
+    return { mode: "audit", only: args.find((arg) => arg.startsWith("--only="))?.slice(7), strict: has("--strict") };
   }
 }
 
@@ -289,7 +289,7 @@ function jsAudit(ctx) {
   return auditOutput(ctx.command(invocation.command, invocation.args, ctx.root), npmFindings, "npm audit");
 }
 
-function runAudit(ctx, only) {
+function runAudit(ctx, only, strict) {
   let allowed;
   try {
     allowed = readAllowlist(ctx);
@@ -306,6 +306,12 @@ function runAudit(ctx, only) {
     try {
       const findings = tools[name](ctx);
       if (findings === null) {
+        // A release gate must not pass because the scanner is missing.
+        if (strict) {
+          ctx.stderr(label + "failed (no Rust advisory scanner: install cargo-audit or osv-scanner)");
+          code = 1;
+          continue;
+        }
         ctx.stdout("SKIPPED: no Rust advisory scanner (install cargo-audit or osv-scanner)\n" + label + "skipped");
         continue;
       }
@@ -359,7 +365,7 @@ export function runToolchain(args, {
       cwd, env: childEnv, encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024,
     }),
   };
-  return flags.mode === "msrv" ? runMsrv(ctx, flags.strict) : runAudit(ctx, flags.only);
+  return flags.mode === "msrv" ? runMsrv(ctx, flags.strict) : runAudit(ctx, flags.only, flags.strict);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

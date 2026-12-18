@@ -93,6 +93,13 @@ test("cargo-only audit CLI explicitly skips without optional scanners", (t) => {
   assert.doesNotMatch(result.stdout, /audit npm:/);
 });
 
+test("a strict audit fails when no Rust advisory scanner is installed", (t) => {
+  const result = runWithFixturePath(fixture(t), ["--audit", "--only=cargo", "--strict"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /audit cargo: failed.*no Rust advisory scanner/);
+  assert.doesNotMatch(result.stdout, /SKIPPED/);
+});
+
 test("MSRV selects an installed toolchain that matches patch-omitted rust-version", async (t) => {
   const { runToolchain } = await checker();
   const root = fixture(t);

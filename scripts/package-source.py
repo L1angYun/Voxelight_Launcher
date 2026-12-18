@@ -237,6 +237,19 @@ def source_files():
     return sorted(selected, key=lambda path: path.as_posix())
 
 
+def git_origin():
+    """The commit and tree this archive comes from, and whether the checkout had changes.
+
+    An extracted archive is not a Git checkout, so all three are None there.
+    """
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    try:
+        return {"commit": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"), "dirty": bool(git("status", "--porcelain"))}
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "tree": None, "dirty": None}
+
+
 def main():
     files = source_files()
     config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
@@ -263,6 +276,7 @@ def main():
         "project": "Voxelight Launcher",
         "version": version,
         "license": "GPL-3.0-only",
+        **git_origin(),
         "files": [
             {
                 "path": path.as_posix(),

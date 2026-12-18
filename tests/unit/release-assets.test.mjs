@@ -83,10 +83,11 @@ const sourceFiles = (version) => [
   ["scripts/check-public-secrets.mjs", "// The archive's own guard cannot be trusted.\n"],
 ];
 const SOURCE_FILES = sourceFiles(VERSION);
-const sourceManifest = (files = SOURCE_FILES, version = VERSION) => JSON.stringify({
+const sourceManifest = (files = SOURCE_FILES, version = VERSION, origin = { commit: "a".repeat(40), tree: "b".repeat(40), dirty: false }) => JSON.stringify({
   project: "Voxelight Launcher",
   version,
   license: "GPL-3.0-only",
+  ...origin,
   files: files.map(([path, text]) => ({ path, bytes: Buffer.byteLength(text), sha256: sha256(Buffer.from(text)) })),
 });
 const FOLDER = [`${PREFIX}src/`, ""];
@@ -370,6 +371,8 @@ test("rejects a source archive that cannot prove its version or its contents", (
     ["a listed file that is missing", [prefixed[0], manifest], /does not hold src\/main\.rs/],
     ["a listed file with other bytes", [at("README.md", "synthetic Source"), prefixed[1], manifest], /does not hold README\.md/],
     ["a file the manifest does not list", [...prefixed, at("notes.txt", "extra"), manifest], /does not list VoxelightLauncher-0\.7\.0\/notes\.txt/],
+    ["a checkout with changes", [...prefixed, at("SOURCE_MANIFEST.json", sourceManifest(SOURCE_FILES, VERSION, { commit: "a".repeat(40), tree: "b".repeat(40), dirty: true }))], /clean Git checkout/],
+    ["no commit", [...prefixed, at("SOURCE_MANIFEST.json", sourceManifest(SOURCE_FILES, VERSION, {}))], /clean Git checkout/],
   ];
   for (const [what, entries, pattern] of cases) {
     const f = fixture();

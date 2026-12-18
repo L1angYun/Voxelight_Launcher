@@ -73,11 +73,11 @@ npm run license:check
 | Command | What it does |
 | --- | --- |
 | `npm test` | i18n check, design-token check, public guard, Vitest, Node unit tests (`tests/unit/*.test.mjs`). Needs the root of a Git checkout. |
-| `npm run test:e2e` | Playwright against the Vite page with a faked Tauri IPC (`tests/e2e/fixtures.ts`), one worker, software WebGL. Uses port 1420; reuses a running server unless `CI` is set. `npm run test:design` runs only the design spec. |
+| `npm run test:e2e` | Playwright against the Vite page with a faked Tauri IPC (`tests/e2e/fixtures.ts`), one worker, software WebGL (SwiftShader). The 21 specs that measure the real renderer, `design-consistency.spec.ts` among them, start their own Chromium with `--use-angle=d3d11` and need a GPU, so they fail on a machine without one. Uses port 1420; reuses a running server unless `CI` is set. `npm run test:design` runs only the design spec. |
 | `npx playwright test -c tests/mem/mem.config.ts` | Memory-measurement harness, separate from the suites. |
 | `python -m unittest tests/unit/test_source_package.py` | Source packager test; no npm script runs it. |
 | `npm run check:msrv` | `cargo check --locked --all-targets` with the declared Rust version, in `src-tauri/target/msrv`. Skips if rustup or that toolchain is missing; `-- --strict` fails instead. Install with `rustup toolchain install 1.90 --profile minimal`. |
-| `npm run audit:deps` | `npm audit` and `cargo audit` (or OSV-Scanner); `-- --only=npm` or `-- --only=cargo`. Needs the network. Any finding fails unless `scripts/advisory-allowlist.json` lists its exact `id` and `package` with a `reason` and an `expires` date (`YYYY-MM-DD`, UTC, inclusive). |
+| `npm run audit:deps` | `npm audit` and `cargo audit` (or OSV-Scanner); `-- --only=npm` or `-- --only=cargo`; without a Rust scanner the Cargo half is skipped, and `-- --strict` fails instead (use it before a release). Needs the network. Any finding fails unless `scripts/advisory-allowlist.json` lists its exact `id` and `package` with a `reason` and an `expires` date (`YYYY-MM-DD`, UTC, inclusive). |
 | `npm run license:check` | Compares the locked npm and Cargo graph with `licenses/`. Offline, but needs `npm ci` and a filled Cargo cache. |
 | `npm run license:update` | Rebuilds `licenses/npm`, `cargo` and `toolchain` after a dependency change. Needs the network, Git and the NSIS toolchain from an earlier installer build. Never runs install scripts or invents copyright lines. |
 
@@ -85,7 +85,7 @@ npm run license:check
 
 ## Source archive
 
-`npm run source:package` writes `releases\<version>\VoxelightLauncher-<version>-source.zip` (`python scripts/package-source.py --output <file.zip>` for another path). It requires the launcher's version numbers (the six manifests outside `setup/`) and license declarations to agree, packs the files on disk (so run it from a clean checkout; untracked files in included folders are packed too), adds a `SOURCE_MANIFEST.json` with every file's SHA-256, and verifies the result. It includes the MiSans fonts with their license and leaves out dependencies, build outputs, user data, keys, certificates and the Steve and Alex textures.
+`npm run source:package` writes `releases\<version>\VoxelightLauncher-<version>-source.zip` (`python scripts/package-source.py --output <file.zip>` for another path). It requires the launcher's version numbers (the six manifests outside `setup/`) and license declarations to agree, packs the files on disk (so run it from a clean checkout; untracked files in included folders are packed too), adds a `SOURCE_MANIFEST.json` with every file's SHA-256, the commit and tree it was packed from and whether the checkout had changes (`dirty`), and verifies the result. Release staging refuses an archive whose manifest names no commit or says `dirty: true`. It includes the MiSans fonts with their license and leaves out dependencies, build outputs, user data, keys, certificates and the Steve and Alex textures.
 
 To check a released source ZIP, extract it into an empty folder outside any Git checkout and run these in the `VoxelightLauncher-<version>` folder it creates:
 

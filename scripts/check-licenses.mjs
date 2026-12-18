@@ -1053,7 +1053,8 @@ if (!failures.length && !write) {
     for (const filename of item.notices)
       if (!existsSync(path.join(root, filename)))
         failures.push(`Missing collected notice: ${filename}`);
-  if (readFileSync(inventoryPath, "utf8") !== serialized)
+  // A checkout with core.autocrlf has CRLF here while Git stores LF, so line endings do not count.
+  if (readFileSync(inventoryPath, "utf8").replaceAll("\r\n", "\n") !== serialized)
     failures.push("dependency-inventory.json is stale; rerun with --write");
 }
 console.log(
