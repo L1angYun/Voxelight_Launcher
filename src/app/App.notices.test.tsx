@@ -9,6 +9,7 @@ import { ToastProvider } from "../components/ui/ToastProvider";
 import type { LauncherNotice } from "./controller/types";
 import type { NavigationPage } from "./FloatingNav";
 import { command, type RunningGame } from "../lib/launcher";
+import { LauncherError } from "../lib/errors";
 import { LeaveGuardProvider } from "./leaveGuard";
 import { LauncherUpdateProvider } from "../features/updates/LauncherUpdates";
 
@@ -174,6 +175,19 @@ describe("crash notices beside Home's crash card", () => {
     await show("library");
     await act(async () => toast()!.querySelector<HTMLButtonElement>("button:last-of-type")!.click());
     expect(launcher.dismissNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed loader installer notice with the translated exit code message", async () => {
+    launcher.notice = {
+      kind: "error",
+      code: "loader.installerFailed",
+      params: { loader: "Forge", code: 1 },
+      error: new LauncherError("loader.installerFailed", { loader: "Forge", code: 1 }),
+    };
+    await show("library");
+    expect(toast()?.textContent).toContain(
+      "Forge 官方安装程序没有完成，退出码 1。最常见的原因是下载中途断开。请在下载页重试这个任务；如果一直失败，请检查网络连接和代理设置。",
+    );
   });
 });
 

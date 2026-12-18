@@ -1017,6 +1017,65 @@ fn installer_command(java: &Path, jar: &Path, stage: &Path, temp: &Path, proxy: 
     Ok(command)
 }
 
+fn loader_display_name(loader: &str) -> &str {
+    match loader {
+        "forge" => "Forge",
+        "neoforge" => "NeoForge",
+        "optifine" => "OptiFine",
+        "fabric" => "Fabric",
+        "quilt" => "Quilt",
+        _ => loader,
+    }
+}
+
+fn loader_installer_failure(loader: &str, code: Option<i32>) -> String {
+    let technical = format!("{loader} 安装器失败，退出码 {code:?}；详见启动器日志");
+    format!(
+        "{}{}\t{}\t{technical}",
+        crate::errors::LOADER_INSTALLER_FAILED_PREFIX,
+        loader_display_name(loader),
+        code.map(|value| value.to_string()).unwrap_or_default(),
+    )
+}
+
+fn loader_installer_timeout(loader: &str, minutes: u32) -> String {
+    let technical = format!("加载器安装器运行超过 {minutes} 分钟，已终止；详见启动器日志");
+    format!(
+        "{}{}\t{minutes}\t{technical}",
+        crate::errors::LOADER_INSTALLER_TIMEOUT_PREFIX,
+        loader_display_name(loader),
+    )
+}
+
+fn optifine_patcher_failure(code: Option<i32>) -> String {
+    let technical = format!("OptiFine Patcher 失败，退出码 {code:?}");
+    format!(
+        "{}OptiFine\t{}\t{technical}",
+        crate::errors::LOADER_INSTALLER_FAILED_PREFIX,
+        code.map(|value| value.to_string()).unwrap_or_default(),
+    )
+}
+
+fn optifine_patcher_timeout(minutes: u32) -> String {
+    format!(
+        "{}OptiFine\t{minutes}\tOptiFine Patcher 运行超时，已终止",
+        crate::errors::LOADER_INSTALLER_TIMEOUT_PREFIX,
+    )
+}
+
+/// The journal and task list keep the encoded error; the log keeps the
+/// technical text it always had.
+fn log_loader_error(app: &AppHandle, state: &LauncherState, error: &str) {
+    let encoded = error.starts_with(crate::errors::LOADER_INSTALLER_FAILED_PREFIX)
+        || error.starts_with(crate::errors::LOADER_INSTALLER_TIMEOUT_PREFIX);
+    let message = if encoded {
+        crate::errors::expected(error).detail.unwrap_or_else(|| error.to_owned())
+    } else {
+        error.to_owned()
+    };
+    minecraft::log(app, state, "error", message);
+}
+
 async fn run_installer(
     state: &LauncherState,
     app: &AppHandle,
@@ -1033,6 +1092,7 @@ async fn run_installer(
         .map_err(|e| format!("启动 {loader} 官方安装器失败：{e}"))?;
     let stdout = child.stdout.take().ok_or("无法读取安装器输出")?;
     let stderr = child.stderr.take().ok_or("无法读取安装器错误输出")?;
+    let timeout = loader_installer_timeout(loader, 15);
     wait_for_installer(
         &state.control,
         async {
@@ -1040,13 +1100,13 @@ async fn run_installer(
             if status.success() {
                 Ok(())
             } else {
-                Err(format!("{loader} 安装器失败，退出码 {:?}；详见启动器日志", status.code()))
+                Err(loader_installer_failure(loader, status.code()))
             }
         },
         read_process_output(stdout, state, app, loader, "info"),
         read_process_output(stderr, state, app, loader, "warn"),
         Duration::from_secs(15 * 60),
-        "加载器安装器运行超过 15 分钟，已终止；详见启动器日志",
+        &timeout,
     ).await
 }
 
@@ -1794,6 +1854,7 @@ async fn install_optifine_from_jar(
         .map_err(|e| format!("无法启动 OptiFine Patcher：{e}"))?;
     let stdout = child.stdout.take().ok_or("无法读取 OptiFine Patcher 输出")?;
     let stderr = child.stderr.take().ok_or("无法读取 OptiFine Patcher 错误输出")?;
+    let timeout = optifine_patcher_timeout(5);
     wait_for_installer(
         &state.control,
         async {
@@ -1801,13 +1862,13 @@ async fn install_optifine_from_jar(
             if status.success() {
                 Ok(())
             } else {
-                Err(format!("OptiFine Patcher 失败，退出码 {:?}", status.code()))
+                Err(optifine_patcher_failure(status.code()))
             }
         },
         read_process_output(stdout, state, app, "optifine", "info"),
         read_process_output(stderr, state, app, "optifine", "warn"),
         Duration::from_secs(5 * 60),
-        "OptiFine Patcher 运行超时，已终止",
+        &timeout,
     ).await?;
 
     finish_optifine_install(state, stage_path, root, base, info, &library_progress(app, state)).await
@@ -2008,7 +2069,7 @@ pub async fn install_optifine_installer(
         if error.starts_with(crate::instances::LOADER_BACKUP_FAILED_PREFIX) {
             grants.restore(PathUse::OptifineInstaller, source.clone(), &window);
         }
-        minecraft::log(&app, &state, "error", error);
+        log_loader_error(&app, &state, error);
     }
     result.map_err(crate::errors::expected)
 }
@@ -2128,7 +2189,7 @@ pub async fn install_loader(
         .control
         .finish(&task, result.as_ref().err().map(String::as_str));
     if let Err(error) = &result {
-        minecraft::log(&app, &state, "error", error);
+        log_loader_error(&app, &state, error);
     }
     result.map_err(crate::errors::expected)
 }
@@ -2171,7 +2232,7 @@ pub(crate) async fn run_queued_loader(
         })
         .await;
     if let Some(Err(error)) = result {
-        minecraft::log(&app, &state, "error", error);
+        log_loader_error(&app, &state, &error);
     }
 }
 
@@ -2605,6 +2666,61 @@ mod tests {
             assert_eq!(result.unwrap(), control.checkpoint().await);
             assert!(control.checkpoint().await.is_err());
         });
+    }
+
+    #[test]
+    fn loader_installer_exit_failure_maps_to_stable_code_and_params() {
+        let detail = loader_installer_failure("forge", Some(1));
+        let error = crate::errors::expected(detail);
+        assert_eq!(error.code, "loader.installerFailed");
+        assert_eq!(error.params["loader"], "Forge");
+        assert_eq!(error.params["code"], 1);
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("forge 安装器失败，退出码 Some(1)；详见启动器日志")
+        );
+
+        let no_code = loader_installer_failure("neoforge", None);
+        let error = crate::errors::expected(no_code);
+        assert_eq!(error.code, "loader.installerFailedNoCode");
+        assert_eq!(error.params["loader"], "NeoForge");
+        assert!(!error.params.contains_key("code"));
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("neoforge 安装器失败，退出码 None；详见启动器日志")
+        );
+    }
+
+    #[test]
+    fn loader_installer_timeout_maps_to_stable_code_and_params() {
+        let detail = loader_installer_timeout("forge", 15);
+        let error = crate::errors::expected(detail);
+        assert_eq!(error.code, "loader.installerTimeout");
+        assert_eq!(error.params["loader"], "Forge");
+        assert_eq!(error.params["minutes"], 15);
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("加载器安装器运行超过 15 分钟，已终止；详见启动器日志")
+        );
+    }
+
+    #[test]
+    fn optifine_patcher_failure_and_timeout_use_the_optifine_loader_code() {
+        let detail = optifine_patcher_failure(Some(1));
+        let error = crate::errors::expected(detail);
+        assert_eq!(error.code, "loader.installerFailed");
+        assert_eq!(error.params["loader"], "OptiFine");
+        assert_eq!(error.params["code"], 1);
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("OptiFine Patcher 失败，退出码 Some(1)")
+        );
+
+        let error = crate::errors::expected(optifine_patcher_timeout(5));
+        assert_eq!(error.code, "loader.installerTimeout");
+        assert_eq!(error.params["loader"], "OptiFine");
+        assert_eq!(error.params["minutes"], 5);
+        assert_eq!(error.detail.as_deref(), Some("OptiFine Patcher 运行超时，已终止"));
     }
 
     #[test]

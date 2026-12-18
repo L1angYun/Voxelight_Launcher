@@ -76,6 +76,13 @@ pub(crate) const SERVER_FORCE_STOP_ONLY: &str = "server.forceStopOnly";
 pub(crate) const SERVER_FORCE_STOP_FAILED: &str = "server.forceStopFailed";
 pub(crate) const SERVER_PROCESS_UNAVAILABLE: &str = "server.processUnavailable";
 pub(crate) const LOADER_INSTALLER_INCOMPLETE: &str = "loader.installerIncomplete";
+/// Followed by `<loader>\t<exit code>\t<technical text>`. An empty exit code
+/// field means the process reported no exit code.
+pub(crate) const LOADER_INSTALLER_FAILED_PREFIX: &str = "loader.installerFailed:";
+/// Used when the installer exited without reporting an exit code.
+pub(crate) const LOADER_INSTALLER_FAILED_NO_CODE: &str = "loader.installerFailedNoCode";
+/// Followed by `<loader>\t<minutes>\t<technical text>`.
+pub(crate) const LOADER_INSTALLER_TIMEOUT_PREFIX: &str = "loader.installerTimeout:";
 /// `<prefix><reason>（<cause>）`, then the kept backup's path after the separator if there is one.
 pub(crate) const LOADER_ROLLBACK_FAILED_PREFIX: &str = "加载器更换失败，无法还原原版本配置：";
 pub(crate) const LOADER_ROLLBACK_BACKUP_SEPARATOR: &str = "；已保留更换前备份：";
@@ -237,6 +244,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | INSTANCE_LOADER_SWITCH_SHARED
             | INSTANCE_LOADER_SWITCH_INSTALLER_FOLDER
             | LOADER_INSTALLER_INCOMPLETE
+            | LOADER_INSTALLER_FAILED_NO_CODE
             | SERVER_FORCE_STOP_ONLY
             | SERVER_FORCE_STOP_FAILED
             | SERVER_PROCESS_UNAVAILABLE
@@ -412,6 +420,30 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     }
     if detail.starts_with(LOADER_ARTIFACT_MISSING_PREFIX) {
         return AppError::new("version.loaderArtifactMissing").with_detail(detail);
+    }
+    if let Some(rest) = detail.strip_prefix(LOADER_INSTALLER_FAILED_PREFIX) {
+        let mut fields = rest.splitn(3, '\t');
+        let loader = fields.next().unwrap_or_default();
+        let raw_code = fields.next().unwrap_or_default();
+        let technical = fields.next().unwrap_or(rest);
+        let error = if let Ok(code) = raw_code.parse::<i32>() {
+            AppError::new("loader.installerFailed")
+                .with_param("loader", loader)
+                .with_param("code", code)
+        } else {
+            AppError::new(LOADER_INSTALLER_FAILED_NO_CODE).with_param("loader", loader)
+        };
+        return error.with_detail(technical);
+    }
+    if let Some(rest) = detail.strip_prefix(LOADER_INSTALLER_TIMEOUT_PREFIX) {
+        let mut fields = rest.splitn(3, '\t');
+        let loader = fields.next().unwrap_or_default();
+        let minutes = fields.next().and_then(|value| value.parse::<u32>().ok()).unwrap_or_default();
+        let technical = fields.next().unwrap_or(rest);
+        return AppError::new("loader.installerTimeout")
+            .with_param("loader", loader)
+            .with_param("minutes", minutes)
+            .with_detail(technical);
     }
     if let Some(path) = detail.strip_prefix(crate::server_manager::EULA_NOT_RESTORED) {
         return AppError::new("server.eulaNotRestored")

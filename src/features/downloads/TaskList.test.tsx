@@ -168,4 +168,32 @@ describe("active task list in full motion", () => {
     expect(row.querySelector("button")?.getAttribute("aria-label")).toBe("Retry: Game installation: done");
     expect(row.getAttribute("tabindex")).toBe("-1");
   });
+
+  it("shows a failed loader installer with the translated exit code message", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(
+      createElement(I18nextProvider, { i18n }, createElement(TaskList, {
+        tasks: [{
+          ...task("loader"),
+          kind: "loader",
+          target: "1.20.1",
+          status: "failed",
+          stage: "failed",
+          retryable: true,
+          error: "forge 安装器失败，退出码 Some(1)；详见启动器日志",
+          cause: { code: "loader.installerFailed", params: { loader: "Forge", code: 1 } },
+        }],
+        rates: {},
+        busyTaskId: null,
+        onAction: vi.fn(),
+        compact: true,
+      })),
+    ));
+    const row = container.querySelector<HTMLElement>(".vx-task-row--history")!;
+    expect(row.querySelector(".vx-task-row__failure")?.textContent).toBe(
+      "The official Forge installer stopped with exit code 1 before it finished. This is most often a download that broke off. Retry the task in Downloads; if it keeps failing, check your network connection and proxy settings.",
+    );
+    expect(row.querySelector("button")?.getAttribute("aria-label")).toBe("Retry: Loader installation: 1.20.1");
+  });
 });
