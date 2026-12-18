@@ -342,6 +342,22 @@ fn hashes(path: &Path) -> Result<(String, String, u64), String> {
     ))
 }
 
+/// Marks a cache hit as used so the startup sweep keeps it for another 30 days.
+fn touch_cache_file(path: &Path) {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.access_mode(0x100); // FILE_WRITE_ATTRIBUTES
+    }
+    #[cfg(not(windows))]
+    options.write(true);
+    if let Ok(file) = options.open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
 /// A path segment shaped like a Windows 8.3 short name (`~` then a digit).
 /// Such a path may later resolve to another file through the alias, so the
 /// lock never treats it as a managed download; matching too much only makes
@@ -475,6 +491,7 @@ async fn fetch_verified(
     let cache = safe_join(&cache_root, &format!("{cache_key}.bin"))?;
     let cached = if cache.is_file() { Some(hashes(&cache)?) } else { None };
     if cached.filter(&matches).is_some() {
+        touch_cache_file(&cache);
         return stage_copy(&cache, target, false, &matches).await;
     }
     let network = client(&state, true)?;
@@ -2107,8 +2124,112 @@ fn sweep_one_shot_downloads(state: &LauncherState) {
     }
 }
 
+/// Cached modpack files unused for this long are removed at startup.
+const PACK_CACHE_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The cache is trimmed to this total size, least recently used first.
+const PACK_CACHE_CAP: u64 = 1024 * 1024 * 1024;
+
+fn cache_file_name(name: &str) -> bool {
+    name.strip_suffix(".bin").is_some_and(|stem| {
+        !stem.is_empty() && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+fn ordinary_cache_file(metadata: &fs::Metadata) -> bool {
+    metadata.is_file() && !crate::resources::linked(metadata)
+}
+
+/// Removes one cache entry only while no other handle has it open. A file a
+/// download is copying or writing is skipped; removal failures are ignored.
+fn remove_unused_cache_file(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        // DELETE access with only FILE_SHARE_DELETE: an open reader or writer
+        // makes this fail, and holding the handle covers the removal itself.
+        options.access_mode(0x0001_0000).share_mode(0x0000_0004);
+        options.custom_flags(0x0020_0000);
+        let Ok(handle) = options.open(path) else { return false };
+        let removed = fs::remove_file(path).map_or_else(
+            |error| error.kind() == std::io::ErrorKind::NotFound,
+            |()| true,
+        );
+        drop(handle);
+        removed
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_file(path).map_or_else(
+            |error| error.kind() == std::io::ErrorKind::NotFound,
+            |()| true,
+        )
+    }
+}
+
+fn sweep_pack_cache_directory(
+    cache: &Path,
+    now: std::time::SystemTime,
+    keep: Duration,
+    cap: u64,
+) {
+    let Ok(entries) = fs::read_dir(cache) else { return };
+    let mut kept = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !cache_file_name(name) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else { continue };
+        if !ordinary_cache_file(&metadata) {
+            continue;
+        }
+        let Ok(modified) = metadata.modified() else { continue };
+        let expired = now
+            .duration_since(modified)
+            .is_ok_and(|age| age >= keep);
+        if expired && remove_unused_cache_file(&path) {
+            continue;
+        }
+        kept.push((path, modified, metadata.len()));
+    }
+    let mut total = kept
+        .iter()
+        .fold(0u64, |total, (_, _, size)| total.saturating_add(*size));
+    if total <= cap {
+        return;
+    }
+    kept.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    for (path, _, size) in kept {
+        if total <= cap {
+            break;
+        }
+        if remove_unused_cache_file(&path) {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+/// Drops cached modpack downloads unused for 30 days, then the least recently
+/// used ones while the cache is still above 1 GiB. Only plain `<hex>.bin`
+/// files are candidates; metadata only, and open files or failed removals are
+/// left alone.
+fn sweep_pack_cache(state: &LauncherState) {
+    let Ok(cache) = checked_absolute(&state.data_dir.join("pack-cache")) else { return };
+    sweep_pack_cache_directory(
+        &cache,
+        std::time::SystemTime::now(),
+        PACK_CACHE_KEEP,
+        PACK_CACHE_CAP,
+    );
+}
+
 fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
     sweep_one_shot_downloads(state);
+    sweep_pack_cache(state);
     crate::server_manager::import::sweep_import_stages(state);
     let Ok(data) = state.snapshot() else { return };
     let mut swept = std::collections::HashSet::new();
@@ -6623,5 +6744,204 @@ mod tests {
         assert!(marked_path.is_dir(), "a marked stage is kept too");
         assert!(!abandoned_path.exists(), "an abandoned stage is still swept");
         assert!(root.join("versions/Pack/mods").is_dir(), "the taken target is untouched");
+    }
+
+    fn cache_bin(cache: &Path, key: &str) -> PathBuf {
+        cache.join(format!("{:x}.bin", Sha1::digest(key.as_bytes())))
+    }
+
+    fn set_cache_used(path: &Path, when: std::time::SystemTime) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(when).unwrap();
+    }
+
+    #[test]
+    fn a_cache_hit_refreshes_last_use_and_survives_the_sweep() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let cache_dir = state.data_dir.join("pack-cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        let bytes = b"cached modpack file";
+        let sha512 = format!("{:x}", Sha512::digest(bytes));
+        let cache = cache_dir.join(format!("{sha512}.bin"));
+        fs::write(&cache, bytes).unwrap();
+        set_cache_used(&cache, std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60));
+        let expected = BTreeMap::from([("sha512".to_owned(), sha512.clone())]);
+        let target = root.join("game/versions/Pack/mods/a.jar");
+        let receipt = block_on(fetch_verified(&state, &[], &target, bytes.len() as u64, &expected)).unwrap();
+        assert_eq!(receipt.size, bytes.len() as u64);
+        assert_eq!(fs::read(&target).unwrap(), bytes);
+        let modified = fs::metadata(&cache).unwrap().modified().unwrap();
+        let refreshed = std::time::SystemTime::now()
+            .duration_since(modified)
+            .is_ok_and(|age| age < Duration::from_secs(60));
+        assert!(refreshed, "a cache hit refreshes the modified time");
+        cleanup_stale_pack_staging(&state);
+        assert!(cache.is_file(), "the sweep keeps the file the cache hit just used");
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn pack_cache_sweep_removes_old_files_and_keeps_recent_ones() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let cache_dir = state.data_dir.join("pack-cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        let old = cache_bin(&cache_dir, "old");
+        let recent = cache_bin(&cache_dir, "recent");
+        fs::write(&old, b"old").unwrap();
+        fs::write(&recent, b"recent").unwrap();
+        let now = std::time::SystemTime::now();
+        set_cache_used(&old, now - Duration::from_secs(31 * 24 * 60 * 60));
+        set_cache_used(&recent, now - Duration::from_secs(29 * 24 * 60 * 60));
+        cleanup_stale_pack_staging(&state);
+        assert!(!old.exists(), "a cached file unused for over 30 days is removed");
+        assert!(recent.is_file(), "a cached file used within 30 days stays");
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn pack_cache_sweep_skips_other_names_parts_folders_and_links() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let cache_dir = state.data_dir.join("pack-cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        let removed = cache_bin(&cache_dir, "removed");
+        let plain = cache_dir.join("notes.bin");
+        let other_extension = cache_dir.join(format!("{:x}.txt", Sha1::digest(b"other")));
+        let folder = cache_bin(&cache_dir, "folder");
+        let parts = cache_dir.join(".parts");
+        let part = parts.join("keep.part");
+        fs::write(&removed, b"removed").unwrap();
+        fs::write(&plain, b"user").unwrap();
+        fs::write(&other_extension, b"user").unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(&parts).unwrap();
+        fs::write(&part, b"part").unwrap();
+        let outside_dir = root.join("outside");
+        fs::create_dir_all(&outside_dir).unwrap();
+        let outside = outside_dir.join("keep.bin");
+        fs::write(&outside, b"keep").unwrap();
+        let link = cache_bin(&cache_dir, "link");
+        #[cfg(windows)]
+        let mut junction = None;
+        #[cfg(windows)]
+        match std::os::windows::fs::symlink_file(&outside, &link) {
+            Ok(()) => {}
+            Err(error) if error.raw_os_error() == Some(1314) => {
+                let target = root.join("linked-target");
+                fs::create_dir(&target).unwrap();
+                fs::write(target.join("keep.bin"), b"behind link").unwrap();
+                let status = std::process::Command::new("cmd")
+                    .args(["/D", "/C", "mklink", "/J"])
+                    .arg(link.to_string_lossy().replace('/', r"\"))
+                    .arg(target.to_string_lossy().replace('/', r"\"))
+                    .status()
+                    .unwrap();
+                assert!(status.success(), "creating the junction failed");
+                junction = Some(link.clone());
+            }
+            Err(error) => panic!("creating the file symlink failed: {error}"),
+        }
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
+        for path in [&removed, &plain, &other_extension, &part, &outside] {
+            set_cache_used(path, old);
+        }
+        instances::make_directory_old(&folder);
+        instances::make_directory_old(&parts);
+        cleanup_stale_pack_staging(&state);
+        assert!(!removed.exists(), "the sweep still removes a matching unused entry");
+        assert!(plain.is_file(), "a non-hash name is left alone");
+        assert!(other_extension.is_file(), "a non-.bin name is left alone");
+        assert!(folder.is_dir(), "a folder named like a cache entry is left alone");
+        assert!(part.is_file() && parts.is_dir(), ".parts and its files are left alone");
+        assert_eq!(fs::read(&outside).unwrap(), b"keep");
+        assert!(fs::symlink_metadata(&link).is_ok(), "a link named like a cache entry is left alone");
+        #[cfg(windows)]
+        if let Some(link) = junction {
+            let _ = fs::remove_dir(&link);
+        }
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pack_cache_sweep_keeps_a_file_held_open() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let cache_dir = state.data_dir.join("pack-cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        let held_path = cache_bin(&cache_dir, "held");
+        let writing_path = cache_bin(&cache_dir, "writing");
+        let free_path = cache_bin(&cache_dir, "free");
+        let old = std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
+        for path in [&held_path, &writing_path, &free_path] {
+            fs::write(path, b"cached").unwrap();
+            set_cache_used(path, old);
+        }
+        let reader = fs::OpenOptions::new().read(true).open(&held_path).unwrap();
+        let writer = fs::OpenOptions::new().write(true).open(&writing_path).unwrap();
+        cleanup_stale_pack_staging(&state);
+        assert!(held_path.is_file(), "a file another process has open stays");
+        assert!(writing_path.is_file(), "a file being written stays");
+        assert!(!free_path.exists(), "an unused unlocked old entry is removed");
+        drop(reader);
+        drop(writer);
+        cleanup_stale_pack_staging(&state);
+        assert!(!held_path.exists() && !writing_path.exists(), "released files are swept next time");
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn pack_cache_sweep_does_not_run_under_the_pack_lock() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let cache_dir = state.data_dir.join("pack-cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        let old = cache_bin(&cache_dir, "locked-out");
+        fs::write(&old, b"old").unwrap();
+        set_cache_used(&old, std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60));
+        let held = state.operation.try_lock().unwrap();
+        cleanup_stale_pack_staging(&state);
+        assert!(old.is_file(), "the cache sweep must not run while an install holds the lock");
+        drop(held);
+        cleanup_stale_pack_staging(&state);
+        assert!(!old.exists(), "the sweep runs once the lock is free");
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn pack_cache_sweep_removes_the_oldest_above_the_size_cap() {
+        let root = test_root();
+        fs::create_dir_all(&root).unwrap();
+        let cache_dir = root.join("pack-cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        let now = std::time::SystemTime::now();
+        let paths: Vec<PathBuf> = ["oldest", "older", "newer", "newest"]
+            .iter()
+            .map(|label| cache_bin(&cache_dir, label))
+            .collect();
+        for (index, path) in paths.iter().enumerate() {
+            fs::write(path, vec![0u8; 100]).unwrap();
+            let used = now - Duration::from_secs(60 * (4 - index as u64));
+            set_cache_used(path, used);
+        }
+        sweep_pack_cache_directory(
+            &cache_dir,
+            now,
+            Duration::from_secs(30 * 24 * 60 * 60),
+            250,
+        );
+        assert!(!paths[0].exists(), "the least recently used entry goes first");
+        assert!(!paths[1].exists(), "the next oldest goes until the total fits");
+        assert!(paths[2].is_file() && paths[3].is_file(), "the newer entries stay under the cap");
+        cleanup(&root);
     }
 }
