@@ -225,6 +225,20 @@ impl Config {
         saved
     }
 
+    /// Older profiles can still carry the verbatim prefix canonicalize added to
+    /// picked paths; keep the display spelling whenever it can be shown safely.
+    pub(crate) fn normalize_profile_paths(&mut self) -> bool {
+        let mut changed = clean_profile_path(&mut self.java_path);
+        changed |= clean_profile_path(&mut self.game_directory);
+        if let Some(path) = &mut self.custom_background {
+            changed |= clean_profile_path(path);
+        }
+        for folder in &mut self.game_folders {
+            changed |= clean_profile_path(&mut folder.path);
+        }
+        changed
+    }
+
     /// Bring a loaded, hand-edited or renderer-supplied configuration to the
     /// one-entry-per-folder model. The legacy single `gameDirectory` becomes
     /// the first entry, and the active entry always mirrors `gameDirectory`.
@@ -324,7 +338,7 @@ impl Config {
 /// never make two records describe different folders. This is the only path
 /// spelling identity; the scan, conversion and launch resolver all use it.
 pub(crate) fn normalized_game_folder_path(folder: &str) -> String {
-    folder
+    crate::storage::display_profile_path(std::path::Path::new(folder))
         .trim()
         .replace('\\', "/")
         .trim_end_matches('/')
@@ -335,6 +349,41 @@ pub(crate) fn normalized_game_folder_path(folder: &str) -> String {
 /// case for alternate spellings of the same directory.
 pub(crate) fn same_game_folder_path(left: &str, right: &str) -> bool {
     normalized_game_folder_path(left) == normalized_game_folder_path(right)
+}
+
+fn clean_profile_path(value: &mut String) -> bool {
+    let next = crate::storage::display_profile_path(std::path::Path::new(value));
+    if next == *value {
+        false
+    } else {
+        *value = next;
+        true
+    }
+}
+
+fn clean_optional_profile_path(value: &mut Option<String>) -> bool {
+    match value {
+        Some(path) => clean_profile_path(path),
+        None => false,
+    }
+}
+
+fn deserialize_profile_path<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut value = String::deserialize(deserializer)?;
+    clean_profile_path(&mut value);
+    Ok(value)
+}
+
+fn deserialize_optional_profile_path<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut value = Option::<String>::deserialize(deserializer)?;
+    clean_optional_profile_path(&mut value);
+    Ok(value)
 }
 
 impl PartialEq for Config {
@@ -355,6 +404,7 @@ where
 {
     let mut config = Config::deserialize(deserializer)?;
     config.migrate_legacy_accent();
+    config.normalize_profile_paths();
     config.normalize_game_folders();
     Ok(config)
 }
@@ -380,6 +430,7 @@ pub struct Instance {
     pub id: String,
     pub name: String,
     pub version_id: String,
+    #[serde(default, deserialize_with = "deserialize_profile_path")]
     pub game_directory: String,
     pub created_at: String,
     pub last_played: Option<String>,
@@ -390,11 +441,13 @@ pub struct Instance {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_patched_lwjgl_sha256: Option<String>,
     pub category: String,
+    #[serde(default, deserialize_with = "deserialize_optional_profile_path")]
     pub icon_path: Option<String>,
     pub notes: String,
     pub max_memory_mb: Option<u32>,
     pub memory_mode: Option<String>,
     pub min_memory_mb: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_optional_profile_path")]
     pub java_path: Option<String>,
     pub jvm_arguments: Option<String>,
     pub game_proxy_mode: Option<String>,
@@ -414,6 +467,7 @@ pub struct Instance {
     /// version-folder model; treated as a managed instance.
     pub kind: String,
     /// The configured game folder a version-folder instance belongs to.
+    #[serde(default, deserialize_with = "deserialize_profile_path")]
     pub game_folder: String,
     /// The instance has its own game directory instead of sharing the game
     /// folder root. Decided once when the record is created.
@@ -878,5 +932,57 @@ mod tests {
         assert_eq!(config.game_folders.len(), 3);
         assert_eq!(config.game_folders[2].path, "E:/HMCL");
         assert!(config.game_folders[2].active);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn old_verbatim_profile_paths_are_cleaned_when_deserialized() {
+        let persisted: Persisted = serde_json::from_value(serde_json::json!({
+            "config": {
+                "gameDirectory": r"\\?\C:\Games",
+                "gameFolders": [{ "path": r"\\?\C:\Games", "label": "", "active": true }],
+                "javaPath": r"\\?\C:\Program Files\Java\bin\javaw.exe",
+                "customBackground": r"\\?\C:\Users\Test\background.png"
+            },
+            "instances": [{
+                "id": "old", "name": "Old", "versionId": "1.21.1",
+                "gameDirectory": r"\\?\C:\Games\versions\old",
+                "gameFolder": r"\\?\C:\Games",
+                "javaPath": r"\\?\C:\Program Files\Java\bin\javaw.exe",
+                "iconPath": r"\\?\C:\Games\versions\old\icon.png"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(persisted.config.game_directory, r"C:\Games");
+        assert_eq!(persisted.config.game_folders[0].path, r"C:\Games");
+        assert_eq!(persisted.config.java_path, r"C:\Program Files\Java\bin\javaw.exe");
+        assert_eq!(
+            persisted.config.custom_background.as_deref(),
+            Some(r"C:\Users\Test\background.png")
+        );
+        let instance = &persisted.instances[0];
+        assert_eq!(instance.game_directory, r"C:\Games\versions\old");
+        assert_eq!(instance.game_folder, r"C:\Games");
+        assert_eq!(instance.java_path.as_deref(), Some(r"C:\Program Files\Java\bin\javaw.exe"));
+        assert_eq!(instance.icon_path.as_deref(), Some(r"C:\Games\versions\old\icon.png"));
+
+        let kept = r"\\?\C:\Games\versions\Pack.";
+        let decoded: Persisted = serde_json::from_value(serde_json::json!({
+            "config": { "javaPath": kept },
+            "instances": [{ "javaPath": kept }]
+        }))
+        .unwrap();
+        assert_eq!(decoded.config.java_path, kept);
+        assert_eq!(decoded.instances[0].java_path.as_deref(), Some(kept));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_and_plain_spellings_describe_the_same_path() {
+        let plain = r"C:\Program Files\Java\bin\javaw.exe";
+        let verbatim = r"\\?\C:\Program Files\Java\bin\javaw.exe";
+        assert!(same_game_folder_path(verbatim, plain));
+        assert!(same_game_folder_path(plain, verbatim));
+        assert!(!same_game_folder_path(r"\\?\C:\Java\bin\javaw.exe", r"C:\Java\bin\java.exe"));
     }
 }

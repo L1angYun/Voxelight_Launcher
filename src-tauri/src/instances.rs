@@ -1440,9 +1440,9 @@ pub(crate) fn set_version_directory(record: &mut Instance, directory: &str) {
     if let Some(relative) = record.icon_path.as_deref().and_then(|path| {
         crate::instance_icon::pack_icon_relative(Path::new(&record.game_directory), Path::new(path))
     }) {
-        record.icon_path = Some(Path::new(directory).join(relative).to_string_lossy().into_owned());
+        record.icon_path = Some(crate::storage::display_profile_path(&Path::new(directory).join(relative)));
     }
-    record.game_directory = directory.to_owned();
+    record.game_directory = crate::storage::display_profile_path(Path::new(directory));
 }
 
 /// Profile ownership hash lookup key: the path spelling is normalized, the
@@ -2519,6 +2519,10 @@ fn window_size_changes(
     Ok(())
 }
 
+fn path_choice_changed(previous: Option<&str>, requested: &str) -> bool {
+    !crate::storage::same_optional_profile_path(Some(requested), previous)
+}
+
 #[tauri::command]
 pub async fn update_instance(
     window: tauri::WebviewWindow,
@@ -2545,15 +2549,19 @@ pub async fn update_instance(
     let previous = instance(&state.snapshot()?, &instance_id)?;
     // Checked again under the lock; this one only spares a native dialog.
     require_no_pending_restore(&state, &instance_id)?;
-    let java_path = if let Some(path) = java_path.filter(|path| Some(path.as_str()) != previous.java_path.as_deref()) {
+    let java_path = if let Some(path) = java_path.filter(|path| path_choice_changed(previous.java_path.as_deref(), path)) {
         if path.trim().is_empty() { Some(path) }
-        else { Some(grants.choose_or_confirm(PathUse::Java, path.trim(), &window, true).await?
-            .to_string_lossy().into_owned()) }
+        else {
+            let chosen = grants.choose_or_confirm(PathUse::Java, path.trim(), &window, true).await?;
+            Some(crate::storage::display_profile_path(&chosen))
+        }
     } else { None };
     let _operation = state.operation.lock().await;
     require_no_pending_restore(&state, &instance_id)?;
     let current = instance(&state.snapshot()?, &instance_id)?;
-    if current.java_path != previous.java_path || current.icon_path != previous.icon_path {
+    if !crate::storage::same_optional_profile_path(current.java_path.as_deref(), previous.java_path.as_deref())
+        || !crate::storage::same_optional_profile_path(current.icon_path.as_deref(), previous.icon_path.as_deref())
+    {
         return Err(crate::errors::STORAGE_STATE_CHANGED.into());
     }
     let mut changes = runtime_memory_changes(
@@ -2624,7 +2632,7 @@ pub async fn update_instance(
         changes.push(("notes".into(), json!(notes)));
     }
     // The icon picker grants a single save. Validate the other fields first.
-    if let Some(icon) = icon_path.filter(|path| Some(path.as_str()) != current.icon_path.as_deref()) {
+    if let Some(icon) = icon_path.filter(|path| path_choice_changed(current.icon_path.as_deref(), path)) {
         if icon.trim().is_empty() {
             changes.push(("iconPath".into(), Value::Null));
         } else {
@@ -2730,7 +2738,7 @@ fn save_instance_changes(
         let mut output = fs::File::create_new(&target).map_err(copy_error)?;
         pending.0 = Some(target.clone());
         std::io::copy(&mut input, &mut output).map_err(copy_error)?;
-        changes.push(("iconPath".into(), json!(target.to_string_lossy())));
+        changes.push(("iconPath".into(), json!(crate::storage::display_profile_path(&target))));
     }
     let (saved, previous) = state.update(|data| {
         let value = data.instances.iter_mut().find(|i| i.id == current.id).ok_or("实例不存在")?;
@@ -5117,7 +5125,7 @@ pub async fn export_instance_zip(
     instance_id: String,
     output_path: String,
 ) -> crate::errors::AppResult<String> {
-    let output_path = grants.consume(PathUse::InstanceArchive, &output_path, &window)?.to_string_lossy().into_owned();
+    let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::InstanceArchive, &output_path, &window)?);
     let _operation = state.operation.lock().await;
     let label = instance(&state.snapshot()?, &instance_id)?.name;
     let task = state
@@ -10105,5 +10113,66 @@ mod backup_recovery_tests {
         recover_loader_switches(&mut edited);
         assert_eq!(edited.instances[0].loader, "quilt");
         assert!(!profile_is_owned(&edited, &folder.join("Survival.json")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn path_choice_change_treats_old_verbatim_spelling_as_unchanged() {
+        let plain = r"C:\Program Files\Java\bin\javaw.exe";
+        let verbatim = r"\\?\C:\Program Files\Java\bin\javaw.exe";
+        assert!(!path_choice_changed(Some(plain), verbatim));
+        assert!(!path_choice_changed(Some(verbatim), plain));
+        assert!(path_choice_changed(Some(plain), r"C:\Program Files\Java\bin\java.exe"));
+        assert!(path_choice_changed(None, plain));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn chosen_java_path_is_stored_without_verbatim_prefix() {
+        let root = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/instance-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let state = LauncherState::test_fixture(
+            root.path().join("data"),
+            Persisted::default(),
+            crate::storage::test_client(),
+        );
+        let current = Instance {
+            id: "prefixed-java".into(),
+            name: "Prefixed".into(),
+            kind: "managed".into(),
+            ..Default::default()
+        };
+        register(&state, current.clone()).unwrap();
+        let plain = r"C:\Program Files\Java\bin\javaw.exe";
+        let verbatim = r"\\?\C:\Program Files\Java\bin\javaw.exe";
+        let saved = save_instance_changes(
+            &state,
+            &current,
+            vec![("javaPath".into(), json!(verbatim))],
+            None,
+        )
+        .unwrap();
+        assert_eq!(saved.java_path.as_deref(), Some(plain));
+        assert_eq!(
+            state.snapshot().unwrap().instances[0].java_path.as_deref(),
+            Some(plain)
+        );
+    }
+
+    #[test]
+    fn update_instance_saves_java_response_in_display_form() {
+        let (_, body) = include_str!("instances.rs")
+            .split_once("pub async fn update_instance(")
+            .unwrap();
+        let body = crate::storage::executable_source(body.split_once("\n}").unwrap().0);
+        let java = body.find("grants.choose_or_confirm(PathUse::Java").expect("java choice");
+        let locked = body.find("let _operation = state.operation.lock().await;").unwrap();
+        let segment = &body[java..locked];
+        assert!(segment.contains("display_profile_path"), "{segment}");
+        assert!(!segment.contains("to_string_lossy"), "{segment}");
     }
 }

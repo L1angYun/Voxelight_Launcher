@@ -242,6 +242,32 @@ pub(crate) fn migrate_state_json(mut value: Value) -> Result<Value, String> {
             }
         }
     }
+    if let Some(config) = root.get_mut("config").and_then(Value::as_object_mut) {
+        for key in ["javaPath", "customBackground", "gameDirectory"] {
+            if let Some(value) = config.get_mut(key) {
+                clean_json_path(value);
+            }
+        }
+        if let Some(folders) = config.get_mut("gameFolders").and_then(Value::as_array_mut) {
+            for folder in folders {
+                if let Some(path) = folder.get_mut("path") {
+                    clean_json_path(path);
+                }
+            }
+        }
+    }
+    if let Some(instances) = root.get_mut("instances").and_then(Value::as_array_mut) {
+        for instance in instances {
+            let Some(instance) = instance.as_object_mut() else {
+                continue;
+            };
+            for key in ["javaPath", "iconPath", "gameDirectory", "gameFolder"] {
+                if let Some(value) = instance.get_mut(key) {
+                    clean_json_path(value);
+                }
+            }
+        }
+    }
     root.insert(
         "schemaVersion".into(),
         Value::from(CURRENT_SCHEMA_VERSION as u64),
@@ -393,6 +419,35 @@ pub(crate) fn process_path_text(path: &Path) -> Result<String, String> {
 
 pub(crate) fn display_profile_path(directory: &Path) -> String {
     to_process_path(directory).as_deref().unwrap_or(directory).display().to_string()
+}
+
+fn clean_json_path(value: &mut Value) -> bool {
+    let Some(text) = value.as_str() else {
+        return false;
+    };
+    let cleaned = display_profile_path(Path::new(text));
+    if cleaned == text {
+        return false;
+    }
+    *value = Value::String(cleaned);
+    true
+}
+
+/// Compare a stored path with a newly chosen one. Profiles written before the
+/// verbatim prefix was stripped may still carry `\\?\C:\...`; that is the same
+/// choice as `C:\...` and must not trigger a new permission prompt. Nothing
+/// else is ignored: a folder can be case-sensitive, so another spelling is
+/// another file and goes through the grant again.
+pub(crate) fn same_profile_path(left: &str, right: &str) -> bool {
+    display_profile_path(Path::new(left.trim())) == display_profile_path(Path::new(right.trim()))
+}
+
+pub(crate) fn same_optional_profile_path(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => same_profile_path(left, right),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn unavailable(error: impl ToString) -> ProfileLoadError {
@@ -662,6 +717,7 @@ impl LauncherState {
             needs_write |= data.config.normalize_game_folders();
         }
         needs_write |= data.config.normalize_game_folders();
+        needs_write |= data.config.normalize_profile_paths();
         needs_write |= crate::instances::recover_loader_switches(&mut data);
         needs_write |= adopt_migrated_managed_folders(&mut data, &migrated_managed);
         // A hand-edited or copied profile can carry user:password@ in the proxy
@@ -2230,5 +2286,136 @@ mod tests {
         let after: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         assert_eq!(after["config"]["theme"], "dark");
         assert!(after["writeGeneration"].as_u64().unwrap() > 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn old_prefixed_profile_paths_load_plain() {
+        let holder = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/core-tests")
+                .join(format!("prefixed-paths-{}", uuid::Uuid::new_v4())),
+        )
+        .unwrap();
+        let game = holder.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        let java = holder.path().join("java").join("bin").join("javaw.exe");
+        let background = holder.path().join("wall.png");
+        let icon = holder.path().join("icon.png");
+        let plain = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        let verbatim = |path: &Path| format!(r"\\?\{}", plain(path));
+        let mut persisted = Persisted::default();
+        persisted.config.game_directory = plain(&game);
+        persisted.config.game_folders = vec![GameFolder {
+            path: plain(&game),
+            label: String::new(),
+            active: true,
+            ..Default::default()
+        }];
+        persisted.config.java_path = plain(&java);
+        persisted.config.custom_background = Some(plain(&background));
+        persisted.instances.push(Instance {
+            id: "old".into(),
+            name: "Old".into(),
+            version_id: "1.21.1".into(),
+            game_directory: plain(&game.join("instances/old")),
+            game_folder: plain(&game),
+            kind: "version".into(),
+            java_path: Some(plain(&java)),
+            icon_path: Some(plain(&icon)),
+            ..Default::default()
+        });
+        let mut raw = serde_json::to_value(&persisted).unwrap();
+        raw["config"]["gameDirectory"] = serde_json::json!(verbatim(&game));
+        raw["config"]["javaPath"] = serde_json::json!(verbatim(&java));
+        raw["config"]["customBackground"] = serde_json::json!(verbatim(&background));
+        raw["config"]["gameFolders"][0]["path"] = serde_json::json!(verbatim(&game));
+        raw["instances"][0]["javaPath"] = serde_json::json!(verbatim(&java));
+        raw["instances"][0]["iconPath"] = serde_json::json!(verbatim(&icon));
+        raw["instances"][0]["gameDirectory"] = serde_json::json!(verbatim(&game.join("instances/old")));
+        raw["instances"][0]["gameFolder"] = serde_json::json!(verbatim(&game));
+        let data_dir = holder.path().join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::write(data_dir.join(STATE_FILE), serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+
+        let state = LauncherState::load_from(data_dir.clone()).unwrap();
+        let loaded = state.snapshot().unwrap();
+        assert_eq!(loaded.config.game_directory, plain(&game));
+        assert_eq!(loaded.config.game_folders[0].path, plain(&game));
+        assert_eq!(loaded.config.java_path, plain(&java));
+        assert_eq!(loaded.config.custom_background.as_deref(), Some(plain(&background).as_str()));
+        assert_eq!(loaded.instances[0].game_directory, plain(&game.join("instances/old")));
+        assert_eq!(loaded.instances[0].game_folder, plain(&game));
+        assert_eq!(loaded.instances[0].java_path.as_deref(), Some(plain(&java).as_str()));
+        assert_eq!(loaded.instances[0].icon_path.as_deref(), Some(plain(&icon).as_str()));
+        drop(state);
+        let stored: Value =
+            serde_json::from_slice(&fs::read(data_dir.join(STATE_FILE)).unwrap()).unwrap();
+        assert_eq!(stored["config"]["javaPath"], plain(&java));
+        assert_eq!(stored["config"]["customBackground"], plain(&background));
+        assert_eq!(stored["instances"][0]["javaPath"], plain(&java));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migration_cleans_only_paths_safe_to_show_plain() {
+        let kept = r"\\?\C:\Games\versions\Pack.";
+        let long = format!(r"\\?\C:\{}", "a".repeat(300));
+        let unc = r"\\?\UNC\server\share\wall.png";
+        let raw = serde_json::json!({
+            "config": {
+                "javaPath": kept,
+                "customBackground": unc,
+                "gameDirectory": long,
+            },
+            "instances": [{
+                "id": "kept",
+                "javaPath": kept,
+                "iconPath": r"\\?\C:\Games\versions\Pack \icon.png",
+            }]
+        });
+        let migrated = migrate_state_json(raw).unwrap();
+        assert_eq!(migrated["config"]["javaPath"], kept);
+        assert_eq!(
+            migrated["config"]["customBackground"],
+            display_profile_path(Path::new(unc))
+        );
+        assert_eq!(migrated["config"]["customBackground"], r"\\server\share\wall.png");
+        assert_eq!(
+            migrated["config"]["gameDirectory"],
+            display_profile_path(Path::new(&long))
+        );
+        assert_eq!(migrated["instances"][0]["javaPath"], kept);
+        assert_eq!(
+            migrated["instances"][0]["iconPath"],
+            r"\\?\C:\Games\versions\Pack \icon.png"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_plain_process_paths_stay_usable() {
+        let holder = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/core-tests")
+                .join(format!("long-process-path-{}", uuid::Uuid::new_v4())),
+        )
+        .unwrap();
+        let mut folder = holder.path().join("game");
+        while folder.to_string_lossy().len() < 300 {
+            folder = folder.join("abcdefghijklmnopqrstuvwxyz012345");
+        }
+        fs::create_dir_all(&folder).unwrap();
+        let java = folder.join("javaw.exe");
+        fs::write(&java, b"fixture").unwrap();
+        let verbatim = java.canonicalize().unwrap();
+        assert!(verbatim.to_string_lossy().starts_with(r"\\?\"), "{}", verbatim.display());
+        let process = to_process_path(&verbatim).unwrap();
+        assert!(!process.to_string_lossy().starts_with(r"\\?\"));
+        assert!(process.to_string_lossy().len() > 260, "{}", process.display());
+        assert!(fs::metadata(&process).is_ok_and(|metadata| metadata.is_file()));
+        let stored = display_profile_path(&verbatim);
+        assert_eq!(to_process_path(Path::new(&stored)).unwrap(), process);
+        assert_eq!(process_path_text(Path::new(&stored)).unwrap(), process.to_string_lossy());
     }
 }

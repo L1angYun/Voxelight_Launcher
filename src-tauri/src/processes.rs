@@ -1752,7 +1752,7 @@ pub fn export_diagnostics(
     review_hash: String,
     output_path: String,
 ) -> crate::errors::AppResult<String> {
-    let output_path = grants.consume(PathUse::Diagnostics, &output_path, &window)?.to_string_lossy().into_owned();
+    let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::Diagnostics, &output_path, &window)?);
     let report = diagnostic_export_text(&state, &version_id, instance_id.as_deref(), &review_hash,
         &chrono::Utc::now().to_rfc3339())?;
     write_diagnostics_file(Path::new(&output_path), report.as_bytes())?;

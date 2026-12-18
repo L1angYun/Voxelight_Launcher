@@ -55,9 +55,10 @@ pub async fn get_launcher_background(state: State<'_, Arc<LauncherState>>) -> Ap
 }
 
 fn set_launcher_background_inner(
-    state: State<'_, Arc<LauncherState>>,
+    state: &LauncherState,
     path: Option<String>,
 ) -> Result<Config, String> {
+    let path = path.map(|value| crate::storage::display_profile_path(Path::new(&value)));
     if let Some(path) = &path {
         image(Path::new(path))?;
     }
@@ -74,8 +75,8 @@ pub fn set_launcher_background(
     path: Option<String>,
 ) -> AppResult<Config> {
     let path = path.map(|value| grants.consume(PathUse::Background, &value, &window)).transpose()?
-        .map(|value| value.to_string_lossy().into_owned());
-    set_launcher_background_inner(state, path).map(Config::with_folder_availability).map_err(expected)
+        .map(|value| crate::storage::display_profile_path(&value));
+    set_launcher_background_inner(state.inner().as_ref(), path).map(Config::with_folder_availability).map_err(expected)
 }
 
 // New settings stay local until they are known to be portable.
@@ -116,7 +117,7 @@ pub fn export_launcher_config(
     state: State<'_, Arc<LauncherState>>,
     path: String,
 ) -> AppResult<String> {
-    let path = grants.consume(PathUse::PresetWrite, &path, &window)?.to_string_lossy().into_owned();
+    let path = crate::storage::display_profile_path(&grants.consume(PathUse::PresetWrite, &path, &window)?);
     export_launcher_config_inner(state.inner(), path).map_err(expected)
 }
 
@@ -227,7 +228,7 @@ pub async fn import_launcher_config(
     state: State<'_, Arc<LauncherState>>,
     path: String,
 ) -> AppResult<ImportedPreset> {
-    let path = grants.consume(PathUse::PresetRead, &path, &window)?.to_string_lossy().into_owned();
+    let path = crate::storage::display_profile_path(&grants.consume(PathUse::PresetRead, &path, &window)?);
     let previous = state.snapshot()?.config;
     let mut config = read_config_preset(&path, &previous)?;
     sanitize_imported_preset(&previous, &mut config);
@@ -431,5 +432,44 @@ mod tests {
         };
         sanitize_imported_preset(&higher, &mut downgrade);
         assert_eq!(downgrade.assistant_permission, "readOnly");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn chosen_background_is_stored_without_verbatim_prefix() {
+        let root = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/appearance-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let wall = root.path().join("wall.png");
+        fs::write(&wall, include_bytes!("../icons/32x32.png")).unwrap();
+        let canonical = wall.canonicalize().unwrap();
+        let verbatim = canonical.to_string_lossy().into_owned();
+        assert!(verbatim.starts_with(r"\\?\"), "{verbatim}");
+        let state = LauncherState::test_fixture(
+            root.path().join("data"),
+            Persisted::default(),
+            crate::storage::test_client(),
+        );
+        let config = set_launcher_background_inner(&state, Some(verbatim)).unwrap();
+        let expected = crate::storage::display_profile_path(&canonical);
+        assert!(!expected.starts_with(r"\\?\"));
+        assert_eq!(config.custom_background.as_deref(), Some(expected.as_str()));
+        assert_eq!(
+            state.snapshot().unwrap().config.custom_background.as_deref(),
+            Some(expected.as_str())
+        );
+    }
+
+    #[test]
+    fn background_command_stores_display_profile_path() {
+        let (_, body) = include_str!("appearance.rs")
+            .split_once("pub fn set_launcher_background(")
+            .unwrap();
+        let body = body.split_once("\n}").unwrap().0;
+        assert!(body.contains("display_profile_path"), "{body}");
+        assert!(!body.contains("to_string_lossy"), "{body}");
     }
 }

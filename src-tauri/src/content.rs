@@ -789,7 +789,7 @@ pub async fn backup_world(
     world_folder: String,
     output_path: String,
 ) -> crate::errors::AppResult<WorldBackup> {
-    let output_path = grants.consume(PathUse::WorldWrite, &output_path, &window)?.to_string_lossy().into_owned();
+    let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldWrite, &output_path, &window)?);
     let _guard = state.operation.lock().await;
     let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
     let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
@@ -1057,7 +1057,7 @@ pub async fn import_world(
     path: String,
     name: Option<String>,
 ) -> crate::errors::AppResult<World> {
-    let path = grants.consume(PathUse::WorldRead, &path, &window)?.to_string_lossy().into_owned();
+    let path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldRead, &path, &window)?);
     let _guard = state.operation.lock().await;
     let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
     let path = instances::checked_absolute(Path::new(&path))?;
@@ -1293,7 +1293,10 @@ pub async fn import_local_resources(
     paths: Vec<String>,
     resource_type: String,
 ) -> AppResult<Vec<ImportedResource>> {
-    let paths = grants.consume_resources(&paths, &window)?.into_iter().map(|path| path.to_string_lossy().into_owned()).collect::<Vec<_>>();
+    let paths = grants.consume_resources(&paths, &window)?
+        .into_iter()
+        .map(|path| crate::storage::display_profile_path(&path))
+        .collect::<Vec<_>>();
     let folders = match resource_type.as_str() {
         "shader" if mixed_local_import(&paths) => vec!["mods", "shaderpacks"],
         "resourcepack" if mixed_local_import(&paths) => vec!["mods", "resourcepacks"],
@@ -1334,7 +1337,7 @@ fn copy_local_imports(state: &LauncherState, plan: Vec<LocalImport>) -> AppResul
             ZipArchive::new(file).map_err(|_| format!("{}{RESOURCE_NOT_ZIP_SUFFIX}", item.name))?;
             Ok(ImportedResource {
                 file_name: item.name.clone(),
-                path: item.destination.to_string_lossy().into_owned(),
+                path: crate::storage::display_profile_path(&item.destination),
                 size_bytes: item.size,
             })
         },
@@ -1940,7 +1943,7 @@ pub async fn import_world_datapacks(
     let paths = grants
         .consume_datapacks(&paths, &window)?
         .into_iter()
-        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| crate::storage::display_profile_path(&path))
         .collect::<Vec<_>>();
     let _guard = state.operation.lock().await;
     let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;

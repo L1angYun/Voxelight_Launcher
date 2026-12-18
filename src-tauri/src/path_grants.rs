@@ -409,17 +409,28 @@ impl PathGrants {
 }
 
 pub(crate) fn approved_config_is_current(approved: &crate::models::Config, current: &crate::models::Config) -> bool {
-    approved.game_directory == current.game_directory
-        && approved.game_folders == current.game_folders
-        && approved.java_path == current.java_path
-        && approved.custom_background == current.custom_background
+    crate::storage::same_profile_path(&approved.game_directory, &current.game_directory)
+        && approved.game_folders.len() == current.game_folders.len()
+        && approved.game_folders.iter().zip(&current.game_folders).all(|(left, right)| {
+            left.label == right.label
+                && left.active == right.active
+                && left.available == right.available
+                && crate::storage::same_profile_path(&left.path, &right.path)
+        })
+        && crate::storage::same_profile_path(&approved.java_path, &current.java_path)
+        && crate::storage::same_optional_profile_path(
+            approved.custom_background.as_deref(),
+            current.custom_background.as_deref(),
+        )
 }
 
 /// Lexical containment that matches how Windows compares two configured
 /// spellings: separators and case do not matter.
 fn path_within(child: &Path, parent: &Path) -> bool {
     let parts = |path: &Path| {
-        path.components()
+        let display = crate::storage::display_profile_path(path);
+        Path::new(&display)
+            .components()
             .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase())
             .collect::<Vec<_>>()
     };
@@ -434,12 +445,7 @@ pub(crate) fn game_folder_roots_changed(previous: &[String], next: &[String]) ->
     let normalize = |roots: &[String]| {
         let mut values: Vec<String> = roots
             .iter()
-            .map(|root| {
-                root.trim()
-                    .replace('\\', "/")
-                    .trim_end_matches('/')
-                    .to_ascii_lowercase()
-            })
+            .map(|root| crate::models::normalized_game_folder_path(root))
             .filter(|root| !root.is_empty())
             .collect();
         values.sort();
@@ -517,6 +523,15 @@ pub(crate) fn validate_game_folder_candidate(root: &Path) -> AppResult<()> {
     Ok(())
 }
 
+fn stored_java_path_changed(previous: &str, requested: &str) -> bool {
+    !requested.trim().is_empty()
+        && !crate::storage::same_profile_path(requested.trim(), previous)
+}
+
+fn stored_background_changed(previous: Option<&str>, requested: Option<&str>) -> bool {
+    !crate::storage::same_optional_profile_path(requested, previous)
+}
+
 pub(crate) async fn authorize_changed_config_paths(
     window: &WebviewWindow, grants: &PathGrants, previous: &crate::models::Config, next: &mut crate::models::Config,
     data_dir: &Path,
@@ -562,7 +577,7 @@ pub(crate) async fn authorize_changed_config_paths(
         {
             folder.path.clone_from(resolved);
         } else {
-            folder.path = trimmed;
+            folder.path = crate::storage::display_profile_path(Path::new(&trimmed));
         }
     }
     let directory = next.game_directory.trim().to_owned();
@@ -572,7 +587,7 @@ pub(crate) async fn authorize_changed_config_paths(
     {
         next.game_directory.clone_from(resolved);
     } else {
-        next.game_directory = directory;
+        next.game_directory = crate::storage::display_profile_path(Path::new(&directory));
     }
     // Nested folders and the launcher data directory are never valid targets.
     // An older profile that already had such a folder can still save other
@@ -581,15 +596,19 @@ pub(crate) async fn authorize_changed_config_paths(
     if game_folder_roots_changed(&previous.game_folder_roots(), &roots) {
         validate_game_folder_layout(&roots, data_dir)?;
     }
-    if !next.java_path.trim().is_empty() && next.java_path.trim() != previous.java_path {
+    if stored_java_path_changed(&previous.java_path, &next.java_path) {
         let result = grants.choose_or_confirm(PathUse::Java, next.java_path.trim(), window, true).await?;
         next.java_path = crate::storage::display_profile_path(&result);
+    } else if !next.java_path.trim().is_empty() {
+        next.java_path = crate::storage::display_profile_path(Path::new(next.java_path.trim()));
     }
-    if next.custom_background != previous.custom_background {
+    if stored_background_changed(previous.custom_background.as_deref(), next.custom_background.as_deref()) {
         if let Some(path) = &next.custom_background {
             let result = grants.choose_or_confirm(PathUse::Background, path, window, false).await?;
             next.custom_background = Some(crate::storage::display_profile_path(&result));
         }
+    } else if let Some(path) = &next.custom_background {
+        next.custom_background = Some(crate::storage::display_profile_path(Path::new(path)));
     }
     Ok(())
 }
@@ -945,6 +964,64 @@ mod tests {
         let chosen = crate::storage::display_profile_path(&native[0]);
         assert_eq!(table.consume_all(PathUse::Background, &[&chosen], "main", now).unwrap(), vec![native[0].clone()]);
         table.insert_all(PathUse::Background, &native[..1], "main", now).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stored_path_comparisons_ignore_only_the_verbatim_prefix() {
+        let plain = r"C:\Program Files\Java\bin\javaw.exe";
+        let verbatim = r"\\?\C:\Program Files\Java\bin\javaw.exe";
+        assert!(!stored_java_path_changed(plain, verbatim));
+        assert!(!stored_java_path_changed(verbatim, plain));
+        assert!(stored_java_path_changed(plain, r"C:\Program Files\Java\bin\java.exe"));
+        // A folder can be case-sensitive on Windows, so another spelling is another choice.
+        assert!(stored_java_path_changed(plain, r"C:\Program Files\Java\bin\JAVAW.exe"));
+        assert!(stored_background_changed(Some(r"C:\Users\Test\background.png"), Some(r"C:\Users\Test\Background.png")));
+        assert!(stored_java_path_changed("", plain));
+        let plain_background = r"C:\Users\Test\background.png";
+        let verbatim_background = r"\\?\C:\Users\Test\background.png";
+        assert!(!stored_background_changed(Some(plain_background), Some(verbatim_background)));
+        assert!(!stored_background_changed(Some(verbatim_background), Some(plain_background)));
+        assert!(stored_background_changed(Some(plain_background), Some(r"C:\Users\Test\other.png")));
+        assert!(stored_background_changed(None, Some(plain_background)));
+        assert!(stored_background_changed(Some(plain_background), None));
+        assert!(!stored_background_changed(None, None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn folder_list_change_ignores_only_the_verbatim_prefix() {
+        assert!(!game_folder_roots_changed(
+            &[r"\\?\C:\Games".into()],
+            &[r"C:\Games".into()]
+        ));
+        assert!(game_folder_roots_changed(
+            &[r"\\?\C:\Games".into()],
+            &[r"C:\Other".into()]
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn approved_config_matches_the_same_path_without_the_prefix() {
+        use crate::models::{Config, GameFolder};
+        let approved = Config {
+            game_directory: r"C:\Games".into(),
+            game_folders: vec![GameFolder {
+                path: r"C:\Games".into(),
+                active: true,
+                ..Default::default()
+            }],
+            java_path: r"C:\Program Files\Java\bin\javaw.exe".into(),
+            custom_background: Some(r"C:\Users\Test\background.png".into()),
+            ..Default::default()
+        };
+        let mut current = approved.clone();
+        current.game_directory = r"\\?\C:\Games".into();
+        current.game_folders[0].path = r"\\?\C:\Games".into();
+        current.java_path = r"\\?\C:\Program Files\Java\bin\javaw.exe".into();
+        current.custom_background = Some(r"\\?\C:\Users\Test\background.png".into());
+        assert!(approved_config_is_current(&approved, &current));
     }
 }
 

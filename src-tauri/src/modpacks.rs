@@ -242,12 +242,18 @@ async fn keep_project_icon(
         let instance = data.instances.iter_mut()
             .find(|instance| instance.id == result.instance.id)
             .ok_or("实例不存在")?;
-        if instance.icon_path != result.instance.icon_path
-            || instance.game_directory != result.instance.game_directory
+        if !crate::storage::same_optional_profile_path(
+            instance.icon_path.as_deref(),
+            result.instance.icon_path.as_deref(),
+        )
+            || !crate::storage::same_profile_path(
+                &instance.game_directory,
+                &result.instance.game_directory,
+            )
         {
             return Err(crate::errors::STORAGE_STATE_CHANGED.into());
         }
-        instance.icon_path = Some(path.to_string_lossy().into_owned());
+        instance.icon_path = Some(crate::storage::display_profile_path(&path));
         Ok(instance.clone())
     });
     match saved {
@@ -2608,7 +2614,7 @@ pub async fn import_modpack(
     curseforge_api_key: Option<String>,
     include_optional: Option<bool>,
 ) -> crate::errors::AppResult<PackImportResult> {
-    let path = grants.consume(PathUse::PackRead, &path, &window)?.to_string_lossy().into_owned();
+    let path = crate::storage::display_profile_path(&grants.consume(PathUse::PackRead, &path, &window)?);
     let archive = checked_absolute(Path::new(&path))?;
     if !archive.is_file()
         || archive
@@ -3235,7 +3241,7 @@ async fn export_confirmed_shared_pack(
         &format!(".mrpack-export-{}.part", uuid::Uuid::new_v4()),
     )?;
     let result = PackExportResult {
-        path: output.to_string_lossy().into_owned(),
+        path: crate::storage::display_profile_path(&output),
         download_files: index.files.len(),
         override_files: raw_files.len(),
         warnings,
