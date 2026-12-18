@@ -149,7 +149,7 @@ export function WorldScene(props: WorldSceneProps) {
     const html = document.documentElement;
     const query = (text: string) => typeof window.matchMedia === "function" ? window.matchMedia(text) : null;
     const reduce = query("(prefers-reduced-motion: reduce)"), contrast = query("(prefers-contrast: more)"), forced = query("(forced-colors: active)"), fine = query("(any-pointer: fine)");
-    let disposed = false, lost = false, visible = true, animation: number | null = null;
+    let disposed = false, lost = false, visible = true, focused = true, animation: number | null = null;
     let drawn = 0, lastDraw: number | null = null, downgrades = 0, lastKey = "";
     let needsSubmission = false, gpuComplete = false;
     let lastGpuAt: number | null = null, lastSubmissionAt: number | null = null, skippedSubmissions = 0;
@@ -174,6 +174,7 @@ export function WorldScene(props: WorldSceneProps) {
     let homeFrameReported = false;
     let previousPhase = current.current.phase;
     let previousPaused = Boolean(current.current.paused);
+    let previousFocused = focused;
     let previousPage = current.current.page;
     let previousStation = current.current.station;
     let previousScene = current.current.scene;
@@ -253,7 +254,7 @@ export function WorldScene(props: WorldSceneProps) {
     const requestedInputs = () => ({ ...userInputs(), material: !renderer?.capabilities.floatTargets || tier?.forceSolid ? "solid" as WorldMaterial : current.current.material });
     const director = createWorldDirector(userInputs());
     let lastFrame = director.step(0, performance.now());
-    const permitted = () => !disposed && !lost && (!current.current.paused || wakeUntilSettled || pauseFramePending) && !document.hidden && visible;
+    const permitted = () => !disposed && !lost && (!current.current.paused || wakeUntilSettled || pauseFramePending) && !document.hidden && visible && focused;
     const replayEligible = () => Boolean(renderer) && !lost && !current.current.paused && tier?.kind === "animated" &&
       current.current.phase === "idle" && requestedInputs().material === "lattice";
     // The cold intro stays off over a chosen background image; an explicit
@@ -1016,7 +1017,7 @@ export function WorldScene(props: WorldSceneProps) {
         if (current.current.paused) pauseFrameDone = true;
       }
       host!.dataset.worldFrames = String(drawn);
-      host!.dataset.worldSettled = String(frame.settled && gpuComplete && !needsSubmission && !lost);
+      host!.dataset.worldSettled = String(frame.settled && !lost && tier.kind === "animated");
       host!.dataset.worldMaterial = renderer?.material ?? "solid";
       host!.dataset.worldScene = submittedScene;
       host!.dataset.worldStation = current.current.station ?? (current.current.page === "home" ? "home" : "content");
@@ -1360,11 +1361,6 @@ export function WorldScene(props: WorldSceneProps) {
       }
       lastRafAt = now;
       const introRunning = introPending || introT0 !== null || introTail !== null;
-      if (lastFrame.settled && !needsSubmission && !introRunning && !paletteFinalPending && !colourBlending()) {
-        if (!gpuComplete) gpuComplete = renderer!.pollFrameComplete();
-        if (lost) return;
-        publish(lastFrame); start(); return;
-      }
       if (current.current.scenic && !introRunning && lastDraw !== null && now - lastDraw < 33) {
         start();
         return;
@@ -1378,7 +1374,7 @@ export function WorldScene(props: WorldSceneProps) {
       // A paused scene submits no frames, except the one still that owns the
       // modal's opening frame (or a launch transition that is finishing).
       if (current.current.paused && !pauseFramePending && !wakeUntilSettled) return;
-      if (renderer && permitted() && tier.kind === "animated" && (introRunning || !lastFrame.settled || needsSubmission || !gpuComplete || pauseFramePending || paletteFinalPending || colourBlending()) && animation === null)
+      if (renderer && permitted() && tier.kind === "animated" && (introRunning || !lastFrame.settled || current.current.phase === "running" || needsSubmission || !gpuComplete || pauseFramePending || paletteFinalPending || colourBlending()) && animation === null)
         animation = requestAnimationFrame(tick);
     }
 
@@ -1504,7 +1500,7 @@ export function WorldScene(props: WorldSceneProps) {
       const calm = effects === "lite" || reducedMotion || highContrast;
       if (!calm && calmWordmark) disposeCalmWordmark();
       const starting = Boolean(input.starting);
-      const key = JSON.stringify([input.phase, input.fraction, starting, input.page, input.station, input.scene, input.material, input.paused, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
+      const key = JSON.stringify([input.phase, input.fraction, starting, input.page, input.station, input.scene, input.material, input.paused, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, focused, lost, Boolean(fine?.matches)]);
       // Pause/focus is a flow input: it stops or starts the loop but never changes palette or
       // layout, so a phase change and the blur→idle flip share the fast path (real exit).
       const visualKey = JSON.stringify([input.page, input.station, input.scene, input.material, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
@@ -1514,6 +1510,7 @@ export function WorldScene(props: WorldSceneProps) {
       const phaseReturnedIdle = previousPhase !== "idle" && input.phase === "idle";
       const phaseStarted = previousPhase !== input.phase;
       const pausedChanged = previousPaused !== Boolean(input.paused);
+      const focusChanged = previousFocused !== focused;
       const introRunning = introPending || introT0 !== null || introTail !== null || getIntroStage().stage !== "off";
       // A blur or modal that lands in the middle of a transition must not freeze it either:
       // the intro and a running launch transition always finish before the pause.
@@ -1539,6 +1536,7 @@ export function WorldScene(props: WorldSceneProps) {
       if (flowOnly) {
         previousPhase = input.phase;
         previousPaused = Boolean(input.paused);
+        previousFocused = focused;
         lastKey = key;
         const now = performance.now();
         if (phaseStarted && calmWordmark) disposeCalmWordmark();
@@ -1556,7 +1554,7 @@ export function WorldScene(props: WorldSceneProps) {
         if (tier.kind === "static") {
           if (renderer && permitted()) paint(now, 0);
           else publish(director.snap());
-        } else if (pausedChanged && !phaseStarted) {
+        } else if ((pausedChanged || focusChanged) && !phaseStarted) {
           // A pure pause/unpause has no draw; publish the stop/resume so data-paused and
           // pointer bindings settle immediately. A phase change owns the first rAF instead.
           publish(lastFrame);
@@ -1569,6 +1567,7 @@ export function WorldScene(props: WorldSceneProps) {
       const stationChanged = previousStation !== input.station;
       previousPhase = input.phase;
       previousPaused = Boolean(input.paused);
+      previousFocused = focused;
       previousPage = input.page;
       previousStation = input.station;
       previousScene = input.scene;
@@ -1763,6 +1762,10 @@ export function WorldScene(props: WorldSceneProps) {
     const queries = [reduce, contrast, forced, fine];
     queries.forEach(value => value?.addEventListener?.("change", changed));
     document.addEventListener("visibilitychange", changed);
+    const onWindowFocus = () => { if (!focused) { focused = true; update(); } };
+    const onWindowBlur = () => { if (focused) { focused = false; update(); } };
+    window.addEventListener("focus", onWindowFocus);
+    window.addEventListener("blur", onWindowBlur);
     const onGlyphRequest = (event: Event) => {
       if (
         disposed || !permitted() || tier.kind !== "animated" || glyphBudgetPaused
@@ -1808,6 +1811,8 @@ export function WorldScene(props: WorldSceneProps) {
       mutations.disconnect(); unsubscribeColour(); resize?.disconnect(); stageObserver?.disconnect(); intersection?.disconnect();
       queries.forEach(value => value?.removeEventListener?.("change", changed));
       document.removeEventListener("visibilitychange", changed);
+      window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("pointerdown", skipIntro, true);
       document.removeEventListener("keydown", skipIntro, true);
       document.removeEventListener("pointerdown", onUserPointerDown, true);

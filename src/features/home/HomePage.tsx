@@ -743,8 +743,8 @@ export function HomePage({
       data-state={stageState}
     >
       <div className="vx-home__layout" ref={layoutRef}>
-        <section className="vx-home__stage" aria-labelledby="home-instance-title" data-no-world-hover>
-          <div className="vx-home__identity" data-picker-open={pickerLayer.open || accountOpen}
+        <section className="vx-home__stage" aria-labelledby="home-instance-title">
+          <div className="vx-home__identity" data-picker-open={pickerLayer.open || accountOpen} data-no-world-hover
             inert={introHidden || undefined}>
             <h1 id="home-instance-title" className="vx-home__console-name" title={title}>
               <span key={titleSwap.current} className="vx-home__title-swap" data-swap={titleSwap.previous ? "true" : undefined}>
@@ -756,7 +756,7 @@ export function HomePage({
             </h1>
           </div>
 
-          <div className="vx-home__dock-wrap vx-home__console-wrap" inert={introHidden || undefined}>
+          <div className="vx-home__dock-wrap vx-home__console-wrap" data-no-world-hover inert={introHidden || undefined}>
             {currentInstance ? (
               <GlassSurface variant="bar" container className="vx-home__dock" data-home-dock>
                 <div className="vx-home__dock-inner">
@@ -850,13 +850,13 @@ export function HomePage({
         <div
           className="vx-home__char-col"
           ref={characterAreaRef}
-          data-no-world-hover
           onPointerEnter={refreshCharacterRect}
           onPointerLeave={() => { setHeadPointer(null); characterRectRef.current = null; }}
           onPointerMove={onCharPointerMove}
         >
           <span className="vx-home__island-seat" data-island-seat aria-hidden="true" />
           <section ref={characterPanelRef} className="vx-home__character-panel" aria-label={previewLabel}
+            data-no-world-hover
             inert={introHidden || undefined}
             data-character-reveal={returning && tier !== "none" && !staticScene && !previewUnavailable ? "on" : "off"}
             onPointerMove={onPillZonePointerMove}

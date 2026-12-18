@@ -217,6 +217,63 @@ it("wakes a paused world for a phase change and re-pauses only after the transit
   expect(scene().dataset.paused).toBe("true");
 });
 
+it("keeps a focused running world moving after its calm transition lands", async () => {
+  await render({ page: "content" }); await advance(100);
+  await render({ page: "home" }); await advance(100);
+  fake.draw.mockClear();
+  await render({ phase: "running" }); await advance(5000);
+  expect(scene().dataset.worldSettled).toBe("true");
+  expect(scene().dataset.worldActive).toBe("true");
+  expect(scene().dataset.paused).toBe("false");
+  const frames = Number(scene().dataset.worldFrames);
+  const draws = fake.draw.mock.calls.length;
+  await advance(1000);
+  expect(Number(scene().dataset.worldFrames)).toBeGreaterThan(frames);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(draws + 10);
+});
+
+it("may stop a running world when the window is unfocused or hidden and resumes when watched", async () => {
+  await render(); await render({ phase: "running" }); await advance(4000);
+  const runningDraws = fake.draw.mock.calls.length;
+  await act(async () => { window.dispatchEvent(new Event("blur")); });
+  expect(scene().dataset.paused).toBe("true");
+  expect(frames.size).toBe(0);
+  await advance(1000);
+  expect(fake.draw.mock.calls.length).toBe(runningDraws);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(scene().dataset.paused).toBe("false");
+  await advance(200);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(runningDraws);
+  const afterFocus = fake.draw.mock.calls.length;
+  await act(async () => { hidden = true; document.dispatchEvent(new Event("visibilitychange")); });
+  expect(scene().dataset.paused).toBe("true");
+  await advance(500);
+  expect(fake.draw.mock.calls.length).toBe(afterFocus);
+  await act(async () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); });
+  await advance(200);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(afterFocus);
+});
+
+it("glides the running pace down and back up instead of snapping", async () => {
+  await render({ page: "content" }); await advance(100);
+  await render({ page: "home" }); await advance(100);
+  expect(fake.draw.mock.calls.at(-1)![0].timeScale).toBeCloseTo(1, 2);
+  await render({ phase: "running" });
+  await advance(250);
+  const slowing = fake.draw.mock.calls.at(-1)![0].timeScale;
+  expect(slowing).toBeLessThan(1);
+  expect(slowing).toBeGreaterThan(.12);
+  await advance(4000);
+  expect(fake.draw.mock.calls.at(-1)![0].timeScale).toBeCloseTo(.12, 3);
+  await render({ phase: "idle" });
+  await advance(250);
+  const speeding = fake.draw.mock.calls.at(-1)![0].timeScale;
+  expect(speeding).toBeGreaterThan(.12);
+  expect(speeding).toBeLessThan(1);
+  await advance(4000);
+  expect(fake.draw.mock.calls.at(-1)![0].timeScale).toBeCloseTo(1, 2);
+});
+
 it("passes starting into the world and breathes the charge without remounting", async () => {
   await render({ phase: "preparing", fraction: 1 }); await advance(5000);
   expect(fake.draw.mock.calls.at(-1)![0].front).toBeCloseTo(165, 0);
@@ -455,20 +512,15 @@ it("renders every available full-policy RAF callback without an idle frame cap",
   expect(fake.draw.mock.calls.length - count).toBe(12);
   expect(fake.pollFrameComplete).not.toHaveBeenCalled();
 });
-it("reports settled only after the final GPU fence completes without submitting more frames", async () => {
-  await render(); fake.pollFrameComplete.mockReturnValue(false);
+it("reports a settled running world while its frames keep moving", async () => {
+  await render();
   await render({ phase: "running" }); await advance(5000);
-  const count = fake.draw.mock.calls.length;
   expect(fake.draw.mock.calls.at(-1)![0].settled).toBe(true);
-  expect(scene().dataset.worldSettled).toBe("false");
-  expect(fake.pollFrameComplete).toHaveBeenCalled();
-  await advance(700);
-  expect(fake.draw).toHaveBeenCalledTimes(count);
-  expect(scene().dataset.worldSettled).toBe("false");
-  fake.pollFrameComplete.mockReturnValue(true); await advance(20);
   expect(scene().dataset.worldSettled).toBe("true");
-  expect(fake.draw).toHaveBeenCalledTimes(count);
-  expect(frames.size).toBe(0);
+  const count = fake.draw.mock.calls.length;
+  await advance(700);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(count);
+  expect(scene().dataset.worldSettled).toBe("true");
 });
 it("does not poll completion while paused or create a static completion loop", async () => {
   await render(); fake.pollFrameComplete.mockReturnValue(false);
@@ -494,17 +546,20 @@ it("counts only actual submissions while skipped callbacks advance the attempt c
   await advance(10, 100);
   expect(Number(scene().dataset.worldFrames)).toBe(Number(count) + 1);
 });
-it("keeps retrying the final settled running frame until the GPU accepts it", async () => {
+it("keeps attempting running frames while a draw is backpressured", async () => {
   await render(); const count = Number(scene().dataset.worldFrames);
   fake.draw.mockReturnValue({ cpuMs: 0, gpuMs: null, submitted: false, pointsSubmitted: false });
   await render({ phase: "running" }); await advance(5000);
   expect(fake.draw.mock.calls.at(-1)![0].settled).toBe(true);
   expect(Number(scene().dataset.worldFrames)).toBe(count);
-  expect(frames.size).toBe(1);
+  const attempts = fake.draw.mock.calls.length;
+  await advance(100);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(attempts);
+  expect(Number(scene().dataset.worldFrames)).toBe(count);
   fake.draw.mockReturnValue({ cpuMs: 2, gpuMs: null, submitted: true, pointsSubmitted: true });
   await advance(20);
-  expect(Number(scene().dataset.worldFrames)).toBe(count + 1);
-  expect(frames.size).toBe(0);
+  expect(Number(scene().dataset.worldFrames)).toBeGreaterThan(count);
+  expect(frames.size).toBeGreaterThan(0);
 });
 it("does not poll a backpressured frame while paused or hidden", async () => {
   await render();
@@ -751,6 +806,7 @@ it("gates world hover to blank world outside [data-no-world-hover] zones and cle
     fake.setPointer.mockClear();
     await act(async () => window.dispatchEvent(new FocusEvent("blur")));
     expect(fake.setPointer).toHaveBeenCalledWith(null);
+    await act(async () => window.dispatchEvent(new Event("focus")));
 
     // Suppress hover for 1000 ms after returning from preparing/running to idle.
     await render({ page: "home", phase: "preparing", fraction: .2 });

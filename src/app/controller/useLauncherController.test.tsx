@@ -442,6 +442,42 @@ describe("launcher controller", () => {
     expect(current.progress).toBeNull();
   });
 
+  it("coalesces a burst of launch progress while delivering the latest reading", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let finish!: (result: { gameId: string; pid: number }) => void;
+    const launchResult = new Promise<{ gameId: string; pid: number }>(resolve => { finish = resolve; });
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "reserve_launch_task") return "owned-launch-burst";
+      if (name === "launch_game") return launchResult;
+      return normal(name, args);
+    });
+    await render();
+    let launching!: Promise<void>;
+    await act(async () => { launching = current.launch(); });
+    const delivered = { versionId: "1.21.1", stage: "assets", total: 100, bytesCompleted: 0, bytesTotal: 0, message: "fixture progress" };
+    const emit = (completed: number) => listeners.get("launcher://progress")?.({ ...delivered, taskId: "owned-launch-burst", operation: "launch", completed });
+    vi.useFakeTimers();
+    try {
+      await act(async () => emit(1));
+      expect(current.progress?.completed).toBe(1);
+      for (let completed = 2; completed <= 50; completed++) {
+        await act(async () => emit(completed));
+        expect(current.progress?.completed, `event ${completed} waited for the coalescing interval`).toBe(1);
+      }
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(current.progress?.completed).toBe(50);
+      await act(async () => emit(51));
+      expect(current.progress?.completed).toBe(51);
+      // A pending trailing update is discarded when the launch ends.
+      await act(async () => emit(52));
+      await act(async () => { finish({ gameId: "owned-fixture", pid: 12345 }); await launching; });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(current.progress).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("launches the selected instance using its reservation and ignores cancellation after it starts", async () => {
     await render();
     act(() => current.selectInstance("fixture-world"));

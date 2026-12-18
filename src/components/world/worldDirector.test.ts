@@ -322,6 +322,23 @@ describe("crystal world director", () => {
     expect(time.advance(5)).toMatchObject({ timeScale: .12, settled: true });
   });
 
+  it("keeps a running world active at its slow pace and glides back up when the game ends", () => {
+    const time = timeline({ ...initial, phase: "running" });
+    const running = time.advance(5);
+    expect(running).toMatchObject({ settled: true, active: true });
+    expect(running.timeScale).toBeCloseTo(.12, 4);
+    time.director.setInputs(initial);
+    const commit = time.director.step(0, time.now);
+    expect(commit.timeScale).toBeCloseTo(.12, 4);
+    const rising = time.advance(.25);
+    expect(rising.timeScale).toBeGreaterThan(.12);
+    expect(rising.timeScale).toBeLessThan(1);
+    expect(rising.active).toBe(true);
+    const restored = time.advance(5);
+    expect(restored.timeScale).toBeCloseTo(1, 3);
+    expect(restored.active).toBe(false);
+  });
+
   it("holds the running ring radius while its amplitude decays, then rides and fades the thaw", () => {
     const time = timeline();
     time.director.setInputs({ ...initial, phase: "preparing", fraction: .8 });
@@ -385,7 +402,7 @@ describe("crystal world director", () => {
   it("dims and settles a running world and ignores later pointer activity", () => {
     const time = timeline({ ...initial, phase: "running" });
     const frame = time.advance(5);
-    expect(frame).toMatchObject({ front: 165, settled: true, active: false });
+    expect(frame).toMatchObject({ front: 165, settled: true, active: true });
     // timeScale rides the same exponential settle curve as the other scalars, so it
     // approaches .12 from above and lands inside the settled tolerance instead of snapping.
     expect(frame.timeScale).toBeGreaterThan(.12);
@@ -394,7 +411,7 @@ describe("crystal world director", () => {
     expect(frame.bloom).toBeCloseTo(.1, 3);
     expect(frame.runDim).toBeCloseTo(.3, 3);
     time.director.noteInteraction(time.now);
-    expect(time.advance(.05)).toMatchObject({ settled: true, active: false });
+    expect(time.advance(.05)).toMatchObject({ settled: true, active: true });
     time.director.setInputs(initial);
     expect(time.advance(.05).settled).toBe(false);
     expect(time.advance(3).exposure).toBeCloseTo(1, 2);

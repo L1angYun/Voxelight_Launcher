@@ -464,7 +464,7 @@ test("launch state: home preparation follows real 37% progress and cancellation 
   expect(errors).toEqual([]);
 });
 
-test("launch state: success fills the world, freezes its rendered frames, and Stop restores idle", async ({ page }, testInfo) => {
+test("launch state: success fills the world, keeps a calm moving world, and Stop restores idle", async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -488,18 +488,19 @@ test("launch state: success fills the world, freezes its rendered frames, and St
   // Exclude the legacy 830 ms Overture pause from the settled-world observation.
   await page.waitForTimeout(1000);
   await expect(scene).toHaveAttribute("data-paused", "false");
+  await expect.poll(async () => await scene.getAttribute("data-world-settled"), { timeout: 15_000 }).toBe("true");
   await expect.poll(async () => {
     const before = Number(await scene.getAttribute("data-world-frames"));
     await page.waitForTimeout(700);
-    return { delta: Number(await scene.getAttribute("data-world-frames")) - before, settled: await scene.getAttribute("data-world-settled") };
-  }, { timeout: 15_000 }).toEqual({ delta: 0, settled: "true" });
+    return Number(await scene.getAttribute("data-world-frames")) - before;
+  }, { timeout: 15_000 }).toBeGreaterThan(0);
   await withWorldView(page, async capture => {
-    const before = await capture(testInfo.outputPath("launch-running-frozen.png"));
+    const before = await capture(testInfo.outputPath("launch-running-moving.png"));
     const frames = Number(await scene.getAttribute("data-world-frames"));
     await page.waitForTimeout(1000);
-    const after = await capture(testInfo.outputPath("launch-running-still.png"));
-    expect(Number(await scene.getAttribute("data-world-frames"))).toBe(frames);
-    expect(changedPixels(before, after, 0)).toBe(0);
+    const after = await capture(testInfo.outputPath("launch-running-moved.png"));
+    expect(Number(await scene.getAttribute("data-world-frames"))).toBeGreaterThan(frames);
+    expect(changedPixels(before, after, 0)).toBeGreaterThan(0);
     expect(changedPixels(idle, before)).toBeGreaterThan(100);
   });
   const stoppedFrames = Number(await scene.getAttribute("data-world-frames"));

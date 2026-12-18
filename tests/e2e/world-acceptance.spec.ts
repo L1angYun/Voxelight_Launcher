@@ -597,11 +597,12 @@ for (const theme of ["dark", "light"] as const) for (const [width, height] of [[
       return frontMax > 0 && front === frontMax;
     }).toBe(true);
     reports["running-front"] = await captureState(page, directory, "running-front");
+    await expect.poll(async () => await scene.getAttribute("data-world-settled"), { timeout: 15_000 }).toBe("true");
     await expect.poll(async () => {
       const before = Number(await scene.getAttribute("data-world-frames"));
       await page.waitForTimeout(700);
-      return { delta: Number(await scene.getAttribute("data-world-frames")) - before, settled: await scene.getAttribute("data-world-settled") };
-    }, { timeout: 15_000 }).toEqual({ delta: 0, settled: "true" });
+      return Number(await scene.getAttribute("data-world-frames")) - before;
+    }, { timeout: 15_000 }).toBeGreaterThan(0);
     reports["running-settled"] = await captureState(page, directory, "running-settled");
     await expect(page.locator(previewSourceTarget.selector)).toHaveCount(0);
     for (const report of Object.values(reports)) {

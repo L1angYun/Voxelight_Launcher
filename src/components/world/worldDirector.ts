@@ -806,9 +806,11 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       const scalarSettling = scalarKeys.some(key => Math.abs(frame[key] - target[key]) > .001)
         || Math.abs(frame.timeScale - (inputs.phase === "running" ? .12 : 1)) > .001
         || Math.abs(push - (inputs.phase === "preparing" ? 1 : 0)) > .001;
+      // A running world calms to a slower pace, but it keeps moving: the frame stays
+      // active so the scene never settles into a still picture while someone watches it.
       frame.active = introMode !== null ||
-        (inputs.phase === "running" ? !frame.settled :
-        orbiting ||
+        inputs.phase === "running" ||
+        (orbiting ||
         scalarSettling ||
         frame.glyph.active ||
         frame.cry > 0 ||

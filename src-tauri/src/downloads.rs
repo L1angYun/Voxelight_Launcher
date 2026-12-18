@@ -34,6 +34,10 @@ const STILL_ACTIVE: &str = "该任务仍在执行或排队";
 /// older build could record an empty `default-skin` row; such rows are dropped
 /// once when the journal loads and are never written or published again.
 const PREVIEW_TASK_KIND: &str = "default-skin";
+/// Progress storms update the active job on every chunk/file, but the full task
+/// history snapshot is only republished at this cadence (stage changes and
+/// terminal mutations still publish immediately).
+const PROGRESS_SNAPSHOT_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Only a preview row that tracked no files is disposable history. A row that
 /// recorded files is real data and is kept as it is.
@@ -499,6 +503,7 @@ struct Scheduler {
     active: Option<String>,
     revision: u64,
     last_save: Instant,
+    last_progress_emit: Option<Instant>,
 }
 
 impl Default for Scheduler {
@@ -509,6 +514,7 @@ impl Default for Scheduler {
             active: None,
             revision: 0,
             last_save: Instant::now(),
+            last_progress_emit: None,
         }
     }
 }
@@ -1537,13 +1543,18 @@ impl DownloadControl {
     /// Stamp progress synchronously while on the source task's stack. Do not
     /// feed it back through app listeners that can run after the task changes.
     pub fn record_progress(&self, mut progress: ProgressEvent) -> Option<ProgressEvent> {
-        self.mutate(false, |state| {
-            let id = state.active.as_ref()?;
-            let task = state.live.get(id)?;
-            if *task.signal.borrow() == RunSignal::Cancelled {
-                return None;
+        let emitter = self.emitter.lock().ok().and_then(|emit| emit.clone());
+        let (event, snapshot) = {
+            let mut state = self.scheduler.lock().ok()?;
+            let id = state.active.clone()?;
+            {
+                let task = state.live.get(&id)?;
+                if *task.signal.borrow() == RunSignal::Cancelled {
+                    return None;
+                }
             }
-            let job = state.jobs.iter_mut().find(|job| &job.id == id)?;
+            let network_bytes = state.live.get(&id)?.network_bytes;
+            let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             // A nested game install shows its amounts and speed under the stage of
             // the enclosing resource task, and cannot finish that task.
             if job.kind == "resource" && job.stage == "resource-loader" && !progress.stage.starts_with("resource-") {
@@ -1552,7 +1563,10 @@ impl DownloadControl {
                 }
                 progress.stage.clone_from(&job.stage);
             }
-            job.network_bytes = task.network_bytes;
+            let previous_stage = job.stage.clone();
+            let previous_completed = job.completed;
+            let resource_task = job.kind == "resource";
+            job.network_bytes = network_bytes;
             // A retry can increase the remaining work without moving the bar back.
             job.remaining_bytes = (progress.stage == "resource-download")
                 .then(|| progress.bytes_total.saturating_sub(progress.bytes_completed));
@@ -1561,7 +1575,7 @@ impl DownloadControl {
             {
                 progress.bytes_completed = progress.bytes_completed.max(job.bytes_completed);
             }
-            progress.task_id.clone_from(id);
+            progress.task_id.clone_from(&id);
             progress.operation.clone_from(&job.kind);
             job.stage.clone_from(&progress.stage);
             job.message.clone_from(&progress.message);
@@ -1570,8 +1584,31 @@ impl DownloadControl {
             job.bytes_completed = progress.bytes_completed;
             job.bytes_total = progress.bytes_total;
             job.updated_at = chrono::Utc::now().to_rfc3339();
-            Some(progress)
-        })
+            self.connections.set_owner(state.active.as_deref());
+            state.revision += 1;
+            if state.last_save.elapsed() >= Duration::from_millis(750) {
+                state.last_save = Instant::now();
+                if let Some(path) = &self.journal {
+                    if let Err(error) = write_journal(path, &state.jobs) {
+                        eprintln!("[voxelight/downloads] cannot save task history: {error}");
+                    }
+                }
+            }
+            let snapshot_due = previous_stage != progress.stage
+                || (resource_task && progress.completed != previous_completed)
+                || state.last_progress_emit.map_or(true, |at| at.elapsed() >= PROGRESS_SNAPSHOT_INTERVAL);
+            let snapshot = if snapshot_due {
+                state.last_progress_emit = Some(Instant::now());
+                emitter.as_ref().map(|_| snapshot_of(&state))
+            } else {
+                None
+            };
+            (Some(progress), snapshot)
+        };
+        if let (Some(snapshot), Some(emit)) = (snapshot, emitter) {
+            emit(snapshot);
+        }
+        event
     }
 
     pub fn set_paused(&self, id: &str, paused: bool) {
@@ -1970,7 +2007,7 @@ pub fn cancel_download_task(
     state.control.snapshot()
 }
 #[tauri::command]
-pub fn reserve_launch_task(
+pub async fn reserve_launch_task(
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
     instance_id: Option<String>,
@@ -1979,7 +2016,14 @@ pub fn reserve_launch_task(
     if let Some(id) = instance_id.as_deref() {
         crate::storage::validate_id(id)?;
     }
-    Ok(state.control.reserve_launch(&version_id, instance_id)?)
+    let state = state.inner().clone();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        state.control.reserve_launch(&version_id, instance_id)
+    });
+    match task.await {
+        Ok(result) => Ok(result?),
+        Err(error) => Err(format!("启动任务预留失败：{error}").into()),
+    }
 }
 
 #[tauri::command]
@@ -2473,6 +2517,83 @@ mod tests {
         assert_eq!(next_row.status, "running");
         assert_eq!(next_row.completed, 0);
         assert_eq!(*control.active_signal().unwrap().borrow(), RunSignal::Ready);
+    }
+
+    #[test]
+    fn progress_bursts_publish_one_task_snapshot_but_every_progress_event() {
+        let control = DownloadControl::default();
+        let (sender, events) = mpsc::channel();
+        control.set_emitter(move |snapshot| {
+            let _ = sender.send(snapshot);
+        });
+        let task = control.begin("install", "fixture", "Fixture").unwrap();
+        let _started = events.recv_timeout(Duration::from_secs(1)).unwrap();
+        for completed in 1..=100u64 {
+            let event = control
+                .record_progress(ProgressEvent {
+                    task_id: String::new(),
+                    operation: String::new(),
+                    version_id: "fixture".into(),
+                    stage: "download".into(),
+                    completed: completed as usize,
+                    total: 100,
+                    bytes_completed: completed,
+                    bytes_total: 100,
+                    message: format!("fixture {completed}"),
+                })
+                .expect("progress is stamped");
+            assert_eq!(event.task_id, task);
+            assert_eq!(event.operation, "install");
+            assert_eq!(event.completed, completed as usize);
+        }
+        let mut snapshots = Vec::new();
+        while let Ok(snapshot) = events.try_recv() {
+            snapshots.push(snapshot);
+        }
+        assert!(
+            snapshots.len() <= 1,
+            "a burst of progress folds into one task snapshot, got {}",
+            snapshots.len()
+        );
+        assert_eq!(control.snapshot().tasks[0].completed, 100);
+
+        let done = control
+            .record_progress(ProgressEvent {
+                task_id: String::new(),
+                operation: String::new(),
+                version_id: "fixture".into(),
+                stage: "complete".into(),
+                completed: 100,
+                total: 100,
+                bytes_completed: 100,
+                bytes_total: 100,
+                message: "fixture done".into(),
+            })
+            .unwrap();
+        assert_eq!(done.stage, "complete");
+        let stage_change = events
+            .recv_timeout(Duration::from_secs(1))
+            .expect("a stage change publishes immediately");
+        assert_eq!(stage_change.tasks[0].stage, "complete");
+        assert_eq!(stage_change.tasks[0].completed, 100);
+        control.finish(&task, None);
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(1)).unwrap().tasks[0].status,
+            "completed"
+        );
+    }
+
+    #[test]
+    fn reserve_launch_task_runs_its_journal_write_off_the_ui_thread() {
+        let source = include_str!("downloads.rs");
+        let (_, rest) = source.split_once("pub async fn reserve_launch_task(").expect(
+            "reserve_launch_task must be async so Tauri does not run it on the UI thread",
+        );
+        let body = &rest[..rest.find("#[tauri::command]").unwrap_or(rest.len())];
+        assert!(
+            body.contains("spawn_blocking"),
+            "the launch reservation journal write must run on the blocking pool"
+        );
     }
 
     #[test]

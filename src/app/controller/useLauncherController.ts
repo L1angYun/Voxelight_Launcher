@@ -25,6 +25,7 @@ import { recheckInstanceGameVersions } from "../../lib/useInstanceGameVersion";
 import type { LauncherContextValue, LauncherNotice } from "./types";
 
 const previewFields = [...appearanceFields, "customBackground"] as const;
+const PROGRESS_COALESCE_MS = 100;
 
 interface LaunchRequest {
   target: LaunchTarget;
@@ -128,6 +129,10 @@ export function useLauncherController(): LauncherContextValue {
   const [preparing, setPreparing] = useState<{ instanceId?: string; graphicsRetry: boolean } | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [resourceProgress, setResourceProgress] = useState<Progress | null>(null);
+  const progressShownRef = useRef<Progress | null>(null);
+  const progressPublishedAt = useRef(-Infinity);
+  const pendingProgress = useRef<{ event: Progress; request: LaunchRequest } | null>(null);
+  const progressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const launchRequest = useRef<LaunchRequest>(undefined);
   // Only the latest player request owns a retry. Lists of games can also
   // contain games launched elsewhere, for which we have no account or server.
@@ -146,6 +151,44 @@ export function useLauncherController(): LauncherContextValue {
   const selectionRevision = useRef(0);
   const gamePid = lastLaunched?.pid;
   const operationCount = useRef(0);
+
+  const clearPendingProgress = useCallback(() => {
+    if (progressTimer.current !== null) {
+      clearTimeout(progressTimer.current);
+      progressTimer.current = null;
+    }
+    pendingProgress.current = null;
+  }, []);
+
+  const publishProgress = useCallback((event: Progress, request: LaunchRequest) => {
+    const shown = progressShownRef.current;
+    const stageChanged = !shown || shown.stage !== event.stage || shown.operation !== event.operation;
+    const now = performance.now();
+    const since = now - progressPublishedAt.current;
+    if (stageChanged || since >= PROGRESS_COALESCE_MS) {
+      clearPendingProgress();
+      progressShownRef.current = event;
+      progressPublishedAt.current = now;
+      setProgress(event);
+      return;
+    }
+    pendingProgress.current = { event, request };
+    if (progressTimer.current === null) {
+      progressTimer.current = setTimeout(() => {
+        progressTimer.current = null;
+        const pending = pendingProgress.current;
+        pendingProgress.current = null;
+        if (!pending) return;
+        const currentRequest = launchRequest.current;
+        if (currentRequest !== pending.request || currentRequest.id !== pending.event.taskId || currentRequest.cancelRequested) return;
+        progressShownRef.current = pending.event;
+        progressPublishedAt.current = performance.now();
+        setProgress(pending.event);
+      }, Math.max(1, PROGRESS_COALESCE_MS - since));
+    }
+  }, [clearPendingProgress]);
+
+  useEffect(() => () => clearPendingProgress(), [clearPendingProgress]);
 
   const resolveGameName = useCallback((gameId?: string, instanceId?: string, versionId?: string) => {
     const inst = instanceId ? instancesRef.current.find((candidate) => candidate.id === instanceId) : undefined;
@@ -414,6 +457,9 @@ export function useLauncherController(): LauncherContextValue {
     };
     firstAttempt.current = graphicsRetry ? undefined : request;
     launchRequest.current = request;
+    clearPendingProgress();
+    progressShownRef.current = null;
+    progressPublishedAt.current = -Infinity;
     setProgress(null);
     setPreparing({ instanceId, graphicsRetry });
     let cancelled = false;
@@ -449,6 +495,9 @@ export function useLauncherController(): LauncherContextValue {
     }).finally(() => {
       if (launchRequest.current === request) {
         launchRequest.current = undefined;
+        clearPendingProgress();
+        progressShownRef.current = null;
+        progressPublishedAt.current = -Infinity;
         setProgress(null);
         setPreparing(null);
       }
@@ -473,7 +522,7 @@ export function useLauncherController(): LauncherContextValue {
       // The game is running whatever the next read of the launcher's data says.
       await refresh();
     }
-  }, [abandonRetry, refresh, resolveGameName, run, settingsFor, showNotice]);
+  }, [abandonRetry, clearPendingProgress, refresh, resolveGameName, run, settingsFor, showNotice]);
 
   const driveMissing = useCallback((target?: Instance) => {
     const path = target?.gameFolder || config.gameDirectory;
@@ -605,7 +654,7 @@ export function useLauncherController(): LauncherContextValue {
         if (event.operation === "resource") setResourceProgress(event);
         const request = launchRequest.current;
         if (event.operation === "launch" && request?.id && event.taskId === request.id && !request.cancelRequested) {
-          setProgress(event);
+          publishProgress(event, request);
         }
       }),
       events<LogEntry>("launcher://log", (item) => {
@@ -700,7 +749,7 @@ export function useLauncherController(): LauncherContextValue {
       ++bootstrapGeneration.current;
       for (const promise of disposers) void promise.then((dispose) => dispose());
     };
-  }, [abandonRetry, publishGames, refresh, reload, resolveGameName, settingsFor, showNotice, startLaunch]);
+  }, [abandonRetry, publishGames, publishProgress, refresh, reload, resolveGameName, settingsFor, showNotice, startLaunch]);
 
   return {
     bootstrapped,
