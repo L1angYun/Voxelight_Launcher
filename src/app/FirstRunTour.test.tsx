@@ -628,9 +628,9 @@ describe("FirstRunTour", () => {
   });
 
   it("lays every box on the card in the glass's own layer, and keeps the sunken well for the solid material", () => {
-    expect(tourDeclarations(".vx-oobe__panel").background).toBe("var(--surface-sunken)");
+    expect(tourDeclarations(".vx-oobe__panel").background).toBe("var(--well-fill)");
     const layered = ':root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-oobe__panel';
-    expect(tourDeclarations(layered).background).toBe("var(--layer-well)");
+    expect(tourDeclarations(layered).background).toBeUndefined();
     expect(tourDeclarations(layered)["box-shadow"]).toContain("var(--edge-layer-inner)");
     // A path is a row in the checks, never a box of its own.
     expect(tourDeclarations(".vx-oobe__path-row").background).toBeUndefined();

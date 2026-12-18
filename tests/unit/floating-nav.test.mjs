@@ -293,7 +293,8 @@ test("drags the active indicator with pointer capture and navigates once on rele
   advance(6);
   assert.equal(slot().dataset.activeId, "library");
   assert.equal(slot().dataset.dragging, "true");
-  assert.equal(slot().style.width, "104px");
+  const width = Number.parseFloat(slot().style.width);
+  assert.ok(width > 72 && width < 104, `expected width to glide from 72 toward 104, got ${width}`);
   assert.notEqual(slot().style.transform, "translate3d(0px, 0px, 0)");
 
   dispatchPointer("pointerup", 336);
@@ -306,7 +307,9 @@ test("drags the active indicator with pointer capture and navigates once on rele
   act(() => item("home").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })));
   assert.deepEqual(navigations, ["library"], "the click synthesized after a drag must be ignored");
   assert.equal(slot(), indicator);
+  await render("library", { onNavigate: (next) => navigations.push(next) });
   flush();
+  assert.equal(slot().style.width, "104px");
 });
 
 test("cancels a dragged indicator without navigating", async () => {

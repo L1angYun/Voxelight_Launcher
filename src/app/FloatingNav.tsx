@@ -104,6 +104,8 @@ function JellyNavigationIndicator({
   const springs = useMemo(() => ({
     x: new Spring(),
     y: new Spring(),
+    width: new Spring(),
+    height: new Spring(),
     press: new Spring(),
     stretch: new Spring(),
     bendX: new Spring(),
@@ -113,7 +115,7 @@ function JellyNavigationIndicator({
   // The label row's offset in the nav, read when the slider is measured so the
   // per-frame lens paint never forces a layout after writing the slider's size.
   const groupOffsetRef = useRef({ x: 0, y: 0 });
-  const paintLens = useCallback((strength: number, x: number, y: number, width: number, height: number, lift: number) => {
+  const paintLens = useCallback((strength: number, x: number, y: number, width: number, height: number, lift: number, mapWidth = width, mapHeight = height) => {
     const nav = navRef.current;
     const group = nav?.querySelector<HTMLElement>(".vx-floating-nav__group") ?? null;
     const image = lensImageRef.current;
@@ -122,7 +124,7 @@ function JellyNavigationIndicator({
       if (group?.style.filter) group.style.removeProperty("filter");
       return;
     }
-    const map = labelLensMap(width, height);
+    const map = labelLensMap(mapWidth, mapHeight);
     if (!map || !image || !displacement) return;
     if (image.getAttribute("href") !== map.url) image.setAttribute("href", map.url);
     const lensWidth = width * lift;
@@ -144,17 +146,19 @@ function JellyNavigationIndicator({
     const lift = 1 + pressure * amount * 0.035;
     const matrix = jellyMatrix(staticMotion ? 0 : springs.stretch.value, angle.current, lift);
     const energy = Math.abs(springs.stretch.value) + Math.hypot(springs.bendX.value, springs.bendY.value) * 0.015;
-    indicator.style.width = `${rect.width}px`;
-    indicator.style.height = `${rect.height}px`;
-    const overspill = Math.max(0, (Math.abs(matrix.m11) * rect.width + Math.abs(matrix.m12) * rect.height - rect.width) / 2);
-    const x = clamp(springs.x.value, overspill, Math.max(overspill, navigationSize.current.width - rect.width - overspill));
-    const y = clamp(springs.y.value, 0, Math.max(0, navigationSize.current.height - rect.height));
+    const width = Math.max(0, springs.width.value);
+    const height = Math.max(0, springs.height.value);
+    indicator.style.width = `${width}px`;
+    indicator.style.height = `${height}px`;
+    const overspill = Math.max(0, (Math.abs(matrix.m11) * width + Math.abs(matrix.m12) * height - width) / 2);
+    const x = clamp(springs.x.value, overspill, Math.max(overspill, navigationSize.current.width - width - overspill));
+    const y = clamp(springs.y.value, 0, Math.max(0, navigationSize.current.height - height));
     indicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     // Lifted (pressed, dragged or travelling) the slider magnifies the labels
     // under it. It bends the bar it sits on and never opens the bar onto the
     // world behind it.
     const travel = Math.min(1, Math.hypot(springs.x.velocity, springs.y.velocity) / 900);
-    paintLens(staticMotion || !lens ? 0 : Math.max(Math.min(1, pressure), travel), x, y, rect.width, rect.height, lift);
+    paintLens(staticMotion || !lens ? 0 : Math.max(Math.min(1, pressure), travel), x, y, width, height, lift, rect.width, rect.height);
     if (staticMotion || !Object.values(springs).some((spring) => spring.moving) && pressure === 0) {
       for (const property of jellyPose) indicator.style.removeProperty(`--jelly-${property}`);
       return;
@@ -171,8 +175,8 @@ function JellyNavigationIndicator({
     // the finger is beside it; a key press lights it from the middle.
     const point = pressPointRef.current;
     const nav = geometryRef.current?.nav;
-    const originX = point && nav ? clamp(((point.x - nav.left - x) / rect.width) * 100, 0, 100) : 50;
-    const originY = point && nav ? clamp(((point.y - nav.top - y) / rect.height) * 100, 0, 100) : 50;
+    const originX = point && nav && width > 0 ? clamp(((point.x - nav.left - x) / width) * 100, 0, 100) : 50;
+    const originY = point && nav && height > 0 ? clamp(((point.y - nav.top - y) / height) * 100, 0, 100) : 50;
     indicator.style.setProperty("--jelly-x", `${originX.toFixed(1)}%`);
     indicator.style.setProperty("--jelly-y", `${originY.toFixed(1)}%`);
   }, [geometryRef, lens, paintLens, pressPointRef, springs, staticMotion]);
@@ -222,8 +226,11 @@ function JellyNavigationIndicator({
         springs.stretch.target = Math.min(speed / 2400, 0.25) * 0.7;
         springs.bendX.target = clamp((springs.x.target - springs.x.value) * 0.12, -11, 11) * 0.7;
         springs.bendY.target = clamp((springs.y.target - springs.y.value) * 0.12, -11, 11) * 0.7;
-        springs.x.step(seconds, NAV_INDICATOR_SPRING.x.stiffness, springs.press.value > 0.1 ? NAV_INDICATOR_SPRING.x.pressedDamping : NAV_INDICATOR_SPRING.x.damping);
+        const xDamping = springs.press.value > 0.1 ? NAV_INDICATOR_SPRING.x.pressedDamping : NAV_INDICATOR_SPRING.x.damping;
+        springs.x.step(seconds, NAV_INDICATOR_SPRING.x.stiffness, xDamping);
         springs.y.step(seconds, NAV_INDICATOR_SPRING.y.stiffness, NAV_INDICATOR_SPRING.y.damping);
+        springs.width.step(seconds, NAV_INDICATOR_SPRING.x.stiffness, xDamping);
+        springs.height.step(seconds, NAV_INDICATOR_SPRING.y.stiffness, NAV_INDICATOR_SPRING.y.damping);
         springs.press.step(seconds, NAV_INDICATOR_SPRING.press.stiffness, NAV_INDICATOR_SPRING.press.damping);
         springs.stretch.step(seconds, NAV_INDICATOR_SPRING.stretch.stiffness, NAV_INDICATOR_SPRING.stretch.damping);
         springs.bendX.step(seconds, NAV_INDICATOR_SPRING.bend.stiffness, NAV_INDICATOR_SPRING.bend.damping);
@@ -299,18 +306,22 @@ function JellyNavigationIndicator({
     // A layout update on the way (a label or the bar changes its width, the
     // window is resized) only moves the end point; snapping there cut the slide
     // short. At rest, layout updates still snap.
-    const travelling = !navigating && frame.current !== null && (springs.x.moving || springs.y.moving);
+    const travelling = !navigating && frame.current !== null && (springs.x.moving || springs.y.moving || springs.width.moving || springs.height.moving);
     const snapToLayout = !initialized.current || staticMotion || snap || !(navigating || travelling);
     measuredActiveId.current = activeId;
     target.current = rect;
     springs.x.target = target.current.x;
     springs.y.target = target.current.y;
+    springs.width.target = target.current.width;
+    springs.height.target = target.current.height;
     if (snapToLayout) {
       if (frame.current !== null && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(frame.current);
       frame.current = null;
       previousTime.current = 0;
       springs.x.snap(target.current.x);
       springs.y.snap(target.current.y);
+      springs.width.snap(target.current.width);
+      springs.height.snap(target.current.height);
       // Drag entry and release can both measure the same selected item. Layout
       // snapping must preserve its independent press/release spring; only an
       // accessibility preference removes that deformation immediately.
@@ -361,7 +372,7 @@ function JellyNavigationIndicator({
       measureFrame.current = null;
       // A slider that hides while held or on its way stops where it is and
       // must not leave the labels magnified.
-      for (const spring of [springs.x, springs.y]) spring.snap(spring.value);
+      for (const spring of [springs.x, springs.y, springs.width, springs.height]) spring.snap(spring.value);
       for (const spring of [springs.press, springs.stretch, springs.bendX, springs.bendY]) spring.snap(0);
       paint();
       if (entering) measureRef.current(true);

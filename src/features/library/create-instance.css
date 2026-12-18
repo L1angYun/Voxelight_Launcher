@@ -135,6 +135,19 @@
   gap: var(--space-2);
 }
 
+/* Keep one primary button across modes and glide its label box without stretching text. */
+.vx-create-primary__label {
+  display: flex;
+  justify-content: center;
+}
+.vx-create-primary__label > .vx-size-glide__content {
+  flex: none;
+}
+.vx-create-primary__label > .vx-size-glide__content > .vx-size-glide__layer[data-leaving] {
+  display: flex;
+  justify-content: center;
+}
+
 /* Game folder: one compact row with an add button, or a select beside it when
    the user keeps several folders. */
 .vx-create-folder-group,

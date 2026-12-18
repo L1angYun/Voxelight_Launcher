@@ -363,6 +363,91 @@ describe("floating nav highlight", () => {
       for (let i = 0; i < 12; i += 1) places.add(await nextFrame());
       expect([...places]).toEqual([388, 428]);
     });
+
+    it("glides width and height on springs between items of different sizes", async () => {
+      HTMLElement.prototype.getBoundingClientRect = function sizedRect() {
+        if (this.classList?.contains("vx-floating-nav")) return makeRect(0, 8, 700, 48);
+        if (this.dataset?.page === "home") return makeRect(20, 14, 72, 36);
+        if (this.dataset?.page === "library") return makeRect(112, 11, 86, 42);
+        return makeRect(0, 0, 0, 0);
+      };
+      const slot = () => container.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
+      await renderNav({ page: "home" });
+      await settle();
+      expect(slot().style.width).toBe("72px");
+      expect(slot().style.height).toBe("36px");
+
+      await renderNav({ page: "library" });
+      const widths: number[] = [];
+      const heights: number[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        await nextFrame();
+        widths.push(Number.parseFloat(slot().style.width));
+        heights.push(Number.parseFloat(slot().style.height));
+      }
+      expect(widths.filter((w) => w > 72.5 && w < 85.5).length, JSON.stringify(widths)).toBeGreaterThanOrEqual(3);
+      expect(heights.filter((h) => h > 36.2 && h < 41.8).length, JSON.stringify(heights)).toBeGreaterThanOrEqual(3);
+
+      await settle();
+      expect(slot().style.width).toBe("86px");
+      expect(slot().style.height).toBe("42px");
+    });
+
+    it("clamps horizontal travel using the animated width", async () => {
+      let settingsRect = makeRect(428, 14, 72, 36);
+      HTMLElement.prototype.getBoundingClientRect = function boundedRect() {
+        if (this.classList?.contains("vx-floating-nav")) return makeRect(0, 8, 500, 48);
+        if (this.dataset?.page === "home") return makeRect(20, 14, 72, 36);
+        if (this.dataset?.page === "settings") return settingsRect;
+        return makeRect(0, 0, 0, 0);
+      };
+      const slot = () => container.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
+      await renderNav({ page: "home" });
+      await settle();
+      await renderNav({ page: "settings" });
+      await settle();
+      expect(slot().style.width).toBe("72px");
+
+      // While travelling back toward home and widening settings near the right edge,
+      // clamping with the animated width keeps the slider inside the bar without a jump.
+      await renderNav({ page: "home" });
+      await nextFrame();
+      settingsRect = makeRect(380, 14, 120, 36);
+      await renderNav({ page: "settings" });
+      const widths: number[] = [];
+      for (let i = 0; i < 12 && frames.size; i += 1) {
+        const x = await nextFrame();
+        const width = Number.parseFloat(slot().style.width);
+        widths.push(width);
+        expect(x + width).toBeLessThanOrEqual(500.01);
+      }
+      expect(widths.some((w) => w > 73 && w < 119), JSON.stringify(widths)).toBe(true);
+      expect(await settle()).toBe(380);
+      expect(slot().style.width).toBe("120px");
+    });
+
+    it.each([
+      { reducedMotion: true, effects: "full" as const },
+      { reducedMotion: false, effects: "lite" as const },
+    ])("snaps width and height immediately in static motion (%j)", async (override) => {
+      appearanceState.reducedMotion = override.reducedMotion;
+      appearanceState.effects = override.effects;
+      HTMLElement.prototype.getBoundingClientRect = function sizedRect() {
+        if (this.classList?.contains("vx-floating-nav")) return makeRect(0, 8, 700, 48);
+        if (this.dataset?.page === "home") return makeRect(20, 14, 72, 36);
+        if (this.dataset?.page === "library") return makeRect(112, 11, 86, 42);
+        return makeRect(0, 0, 0, 0);
+      };
+      const slot = () => container.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
+      await renderNav({ page: "home" });
+      expect(slot().style.width).toBe("72px");
+      expect(slot().style.height).toBe("36px");
+
+      await renderNav({ page: "library" });
+      expect(frames.size).toBe(0);
+      expect(slot().style.width).toBe("86px");
+      expect(slot().style.height).toBe("42px");
+    });
   });
 
   it("switches the destination label at the midpoint of the layer lens fade", async () => {

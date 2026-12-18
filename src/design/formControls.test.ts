@@ -185,26 +185,32 @@ describe("shared field states", () => {
   });
 
   it("keeps the sunken well for the solid material and lays a well layer over the glass on the layered one", () => {
-    expect(roles(".vx-well")).toMatchObject({ background: "var(--surface-sunken)", "box-shadow": "var(--edge-shade)" });
+    expect(roles(".vx-well")).toMatchObject({ background: "var(--well-fill)", "box-shadow": "var(--edge-shade)" });
     const layered = roles(':root[data-inner-material="layered"]:where(:not([data-high-contrast="true"])) .vx-well');
-    expect(layered.background).toBe("var(--layer-well)");
+    expect(layered.background).toBeUndefined();
     expect(layered["box-shadow"]).toBe("inset 0 0 0 1px var(--border-subtle), var(--edge-layer-inner)");
   });
 
   it("leaves the fill of every well to the material, so none stays an opaque plate on the glass", () => {
     // What is no well: image placeholders, grooves, the character's stage and a disabled tile.
-    const solid = new Set([".vx-well", ".vx-oobe__panel", ".vx-latency-radar__stage", ".vx-range__track", ".vx-appearance-preview__viewport",
+    const solid = new Set([".vx-latency-radar__stage", ".vx-range__track", ".vx-appearance-preview__viewport",
       ".vx-cape-field:disabled .vx-cape-choice__tile", ".vx-project-details__art", ".vx-create-project__icon", ".vx-world-row__icon",
       ".vx-world-shot", ".vx-server-row__icon"]);
     const plates: string[] = [];
+    const rawLayerWells: string[] = [];
     for (const file of readdirSync("src", { recursive: true, encoding: "utf8" })) {
       if (!file.endsWith(".css")) continue;
-      parse(readFileSync(`src/${file}`, "utf8")).walkDecls(/^background(-color)?$/, (declaration) => {
+      const normalized = file.replace(/\\/g, "/");
+      parse(readFileSync(`src/${normalized}`, "utf8")).walkDecls(/^background(-color)?$/, (declaration) => {
         const selector = (declaration.parent as Rule).selector;
         if (declaration.value.includes("var(--surface-sunken)") && !solid.has(selector)) plates.push(selector);
+        if (normalized !== "design/tokens.css" && declaration.value.includes("var(--layer-well)")) {
+          rawLayerWells.push(`${normalized}:${selector}`);
+        }
       });
     }
     expect(plates).toEqual([]);
+    expect(rawLayerWells).toEqual([]);
   });
 
   it("wraps dialog copy with pretty", () => {

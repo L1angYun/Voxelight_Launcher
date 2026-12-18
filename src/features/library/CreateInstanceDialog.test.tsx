@@ -9,6 +9,13 @@ import type { LauncherContextValue } from "../../app/controller/types";
 import { LeaveGuardProvider, useLeaveGuard } from "../../app/leaveGuard";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
 
+const appearance = vi.hoisted(() => ({
+  effects: "lite" as "full" | "lite",
+  reducedMotion: true,
+  reducedTransparency: false,
+  highContrast: false,
+}));
+
 vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
   command: vi.fn(),
@@ -16,7 +23,7 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
 }));
 vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => launcher }));
 vi.mock("../../app/AppearanceProvider", () => ({
-  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
+  useAppearance: () => appearance,
 }));
 vi.mock("../../visual/glass/GlassSystem", () => ({
   GlassSurface: ({ children, className }: { children: React.ReactNode; className?: string }) => createElement("div", { className }, children),
@@ -111,6 +118,10 @@ async function search(text: string) {
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   i18n = undefined;
+  appearance.effects = "lite";
+  appearance.reducedMotion = true;
+  appearance.reducedTransparency = false;
+  appearance.highContrast = false;
   document.documentElement.dataset.effects = "lite";
   launcher = fixture();
   commandMock.mockReset();
@@ -556,5 +567,175 @@ describe("create instance beta.5 layout", () => {
     versions = [];
     await act(async () => button("Quilt").click());
     expect(select().textContent).toBe("No loader versions available");
+  });
+});
+
+describe("primary button width glide", () => {
+  const originalDescriptors = Object.getOwnPropertyDescriptors(HTMLElement.prototype);
+  const originalAnimate = (Element.prototype as { animate?: unknown }).animate;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    for (const name of ["offsetWidth", "offsetHeight"] as const) {
+      Object.defineProperty(HTMLElement.prototype, name, originalDescriptors[name]);
+    }
+    if (originalAnimate === undefined) {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    } else {
+      Element.prototype.animate = originalAnimate as typeof Element.prototype.animate;
+    }
+  });
+
+  function setupGlideLayout() {
+    let now = 1000;
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      frames.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      frames.delete(id);
+    });
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    Element.prototype.animate = vi.fn(() => ({ cancel() {} }) as unknown as Animation);
+
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Set<Element>; reported: Map<Element, { width: number; height: number }> }> = [];
+    const labelSize = (el: Element): { width: number; height: number } => {
+      if (el.classList.contains("vx-size-glide")) {
+        const box = el as HTMLElement;
+        const inner = box.querySelector(":scope > .vx-size-glide__content");
+        const innerSize = inner ? labelSize(inner) : { width: 0, height: 0 };
+        return {
+          width: box.style.width ? Number.parseFloat(box.style.width) : innerSize.width,
+          height: box.style.height ? Number.parseFloat(box.style.height) : innerSize.height,
+        };
+      }
+      if (el.classList.contains("vx-size-glide__content")) {
+        const live = el.querySelector(":scope > .vx-size-glide__layer:not([data-leaving])") ?? el;
+        const text = live.textContent?.trim() ?? "";
+        if (text === "Install and prepare game") return { width: 97, height: 20 };
+        if (text === "Import modpack") return { width: 69, height: 20 };
+        return { width: 80, height: 20 };
+      }
+      return { width: 0, height: 0 };
+    };
+
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+      configurable: true,
+      get() { return labelSize(this).width; },
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get() { return labelSize(this).height; },
+    });
+
+    vi.stubGlobal("ResizeObserver", class {
+      readonly callback: ResizeObserverCallback;
+      readonly targets = new Set<Element>();
+      readonly reported = new Map<Element, { width: number; height: number }>();
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+      observe(target: Element) {
+        this.targets.add(target);
+        this.reported.set(target, { width: -1, height: -1 });
+      }
+      unobserve(target: Element) {
+        this.targets.delete(target);
+        this.reported.delete(target);
+      }
+      disconnect() {
+        this.targets.clear();
+      }
+    });
+
+    const deliverObservers = () => {
+      for (const observer of [...observers]) {
+        const entries: ResizeObserverEntry[] = [];
+        for (const [target, prev] of observer.reported) {
+          const next = labelSize(target);
+          if (next.width === prev.width && next.height === prev.height) continue;
+          observer.reported.set(target, next);
+          entries.push({ target, contentRect: next as DOMRectReadOnly } as unknown as ResizeObserverEntry);
+        }
+        if (entries.length) observer.callback(entries, observer as unknown as ResizeObserver);
+      }
+    };
+
+    const advanceFrame = async (ms = 16) => {
+      await act(async () => {
+        now += ms;
+        const due = [...frames.values()];
+        frames.clear();
+        for (const cb of due) cb(now);
+        deliverObservers();
+      });
+    };
+
+    return { deliverObservers, advanceFrame, frames };
+  }
+
+  it("glides the primary button width smoothly without stretching text when switching modes in full motion", async () => {
+    appearance.effects = "full";
+    appearance.reducedMotion = false;
+    document.documentElement.dataset.effects = "full";
+    const { deliverObservers, advanceFrame, frames } = setupGlideLayout();
+
+    await open();
+    await act(async () => { deliverObservers(); });
+
+    const btn = container.querySelector<HTMLButtonElement>('.vx-dialog__footer [data-create-primary="version"]')!;
+    const glideBox = () => btn.querySelector<HTMLElement>(".vx-size-glide");
+    expect(glideBox()).not.toBeNull();
+    expect(glideBox()!.style.width).toBe("");
+
+    const importTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((item) => item.textContent === "Import modpack")!;
+    await act(async () => { importTab.click(); });
+
+    expect(container.querySelector('.vx-dialog__footer [data-create-primary="import"]')).toBe(btn);
+    expect(glideBox()!.style.width).toBe("97px");
+
+    const widths: number[] = [];
+    for (let i = 0; i < 20 && glideBox()!.style.width; i += 1) {
+      await advanceFrame(16);
+      if (glideBox()!.style.width) widths.push(Number.parseFloat(glideBox()!.style.width));
+    }
+    expect(widths.filter((w) => w > 69.5 && w < 96.5).length, JSON.stringify(widths)).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < widths.length; i += 1) {
+      expect(widths[i]).toBeLessThan(widths[i - 1]);
+    }
+    // Text layers do not squash or stretch with scale transforms.
+    for (const layer of btn.querySelectorAll<HTMLElement>(".vx-size-glide__layer")) {
+      expect(layer.style.transform).toBe("");
+    }
+    while (frames.size) await advanceFrame(16);
+    expect(glideBox()!.style.width).toBe("");
+  });
+
+  it.each([
+    { effects: "lite" as const, reducedMotion: false },
+    { effects: "full" as const, reducedMotion: true },
+  ])("updates the primary button width immediately without gliding in calm tiers (%j)", async (override) => {
+    appearance.effects = override.effects;
+    appearance.reducedMotion = override.reducedMotion;
+    document.documentElement.dataset.effects = override.effects;
+    const { deliverObservers } = setupGlideLayout();
+
+    await open();
+    await act(async () => { deliverObservers(); });
+
+    const btn = container.querySelector<HTMLButtonElement>('.vx-dialog__footer [data-create-primary="version"]')!;
+    const importTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((item) => item.textContent === "Import modpack")!;
+    await act(async () => { importTab.click(); });
+
+    expect(container.querySelector('.vx-dialog__footer [data-create-primary="import"]')).toBe(btn);
+    expect(btn.querySelector<HTMLElement>(".vx-size-glide")?.style.width ?? "").toBe("");
+    expect(btn.querySelectorAll("[data-leaving]")).toHaveLength(0);
   });
 });

@@ -21,6 +21,7 @@ import { SearchField } from "../../components/ui/SearchField";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
+import { SizeGlide } from "../../components/ui/SizeGlide";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { OptifineManualHint } from "./OptifineManualHint";
 import { defaultLoaderVersion } from "../../lib/loaderTypes";
@@ -562,15 +563,30 @@ export function CreateInstanceDialog({
   const packFile = droppedPackPath ? droppedFileName(droppedPackPath) : "";
   const title = mode === "modpack" ? t("library:installModpack") : mode === "import" ? t("library:importPack") : t("library:createInstance");
   const description = mode === "import" ? t("library:importDescription") : t("library:createDescription");
-  const versionPrimary = <Button variant="primary" type="submit" form={formId} data-create-primary="version"
-    disabled={Boolean(busy) || !validSelection}
-    onClick={(event) => { event.preventDefault(); void installNow(); }}>{t("library:installPrepare")}</Button>;
-  const importPrimary = <Button variant="primary" type="submit" form={formId} data-create-primary="import"
-    disabled={Boolean(busy)}
-    onClick={(event) => { event.preventDefault(); void importPack(Boolean(droppedPackPath)); }}>{t("library:importPack")}</Button>;
-  const modpackPrimary = <Button variant="primary" type="submit" form={formId} data-create-primary="modpack"
-    disabled={packInstallDisabled}
-    onClick={(event) => { event.preventDefault(); void installModpackNow(); }}>{t("library:installModpack")}</Button>;
+  const primaryLabel = mode === "version"
+    ? t("library:installPrepare")
+    : mode === "import"
+      ? t("library:importPack")
+      : t("library:installModpack");
+  const primaryDisabled = mode === "version"
+    ? Boolean(busy) || !validSelection
+    : mode === "import"
+      ? Boolean(busy)
+      : packInstallDisabled;
+  const primaryAction = () => {
+    if (mode === "version") void installNow();
+    else if (mode === "import") void importPack(Boolean(droppedPackPath));
+    else void installModpackNow();
+  };
+  const primaryButton = (
+    <Button variant="primary" type="submit" form={formId} className="vx-create-primary" data-create-primary={mode}
+      disabled={primaryDisabled}
+      onClick={(event) => { event.preventDefault(); primaryAction(); }}>
+      <SizeGlide axis="width" swapKey={motionTier === "full" ? primaryLabel : undefined} className="vx-create-primary__label">
+        {primaryLabel}
+      </SizeGlide>
+    </Button>
+  );
   const footerSummary = mode === "version" ? (
     <>
       <span>{chosenVersion || t("library:selectVersion")}</span>
@@ -822,15 +838,11 @@ export function CreateInstanceDialog({
         <div className="vx-create-footer__summary" aria-live="off">{footerSummary}</div>
         <div className="vx-create-footer__actions">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t("common:actions.cancel")}</Button>
-          {mode === "version" ? versionPrimary : mode === "import" ? importPrimary : (
-            <>
-              {project && packSource === "curseforge"
-                ? <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void importPack()}>
-                  {t("discover:importCurseforgeZip")}
-                </Button> : null}
-              {modpackPrimary}
-            </>
-          )}
+          {mode === "modpack" && project && packSource === "curseforge"
+            ? <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void importPack()}>
+              {t("discover:importCurseforgeZip")}
+            </Button> : null}
+          {primaryButton}
         </div>
       </div>}
     >
