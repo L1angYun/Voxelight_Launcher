@@ -36,3 +36,14 @@ it("strips custom strokeWidth from button icons so CSS controls stroke weight", 
     expect(icon?.getAttribute("stroke-width")).not.toBe("1.25");
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
+
+it("gives an icon-only button no empty label beside its icon, so the icon sits in the middle", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Button variant="ghost" aria-label="Open Lumen" icon={<Play />} />));
+    expect(container.querySelector(".vx-button__icon")).not.toBeNull();
+    expect(container.querySelector(".vx-button__label")).toBeNull();
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

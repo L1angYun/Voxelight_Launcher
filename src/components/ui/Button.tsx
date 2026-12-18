@@ -45,7 +45,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       aria-busy={loading || undefined}
     >
       {icon ? <span className="vx-button__icon" aria-hidden="true">{sizedIcon}</span> : null}
-      <span className="vx-button__label">{children}</span>
+      {/* An icon-only button has no label: an empty one would still take the
+          gap beside the icon and push the icon off the middle. */}
+      {children == null || children === false || children === "" ? null : <span className="vx-button__label">{children}</span>}
     </button>
   );
 });
