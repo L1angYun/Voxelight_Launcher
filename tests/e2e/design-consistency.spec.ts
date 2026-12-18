@@ -77,11 +77,15 @@ async function readDesign(page: Page, pageId: string) {
       // Home zooms its controls in a window larger than the default; a button's
       // own size is what every page shares, so the zoom is taken out.
       const zoom = (element as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
+      // A zoomed box snaps to device pixels, so its own size comes back a
+      // hundredth off; it is read to a tenth there.
+      const step = zoom === 1 ? 100 : 10;
+      const own = (length: number) => Math.round(length / zoom * step) / step;
       return { text: element.textContent?.trim(), classes: element.className,
         size: (element.classList.contains("vx-button--sm") ? "sm" : element.classList.contains("vx-button--lg") ? "lg" : "md") as "sm" | "md" | "lg",
         // Hundredths of a pixel: a card still settling from its arrival can report 32.00003.
-        height: Math.round(rect.height / zoom * 100) / 100, radius: css.borderRadius, x: rect.x, right: rect.right,
-        icon: icon ? { width: Math.round(icon.width / zoom * 100) / 100, height: Math.round(icon.height / zoom * 100) / 100 } : null };
+        height: own(rect.height), radius: css.borderRadius, x: rect.x, right: rect.right,
+        icon: icon ? { width: own(icon.width), height: own(icon.height) } : null };
     });
     const surfaces = [...stage.querySelectorAll<HTMLElement>(".vx-panel,.vx-card,.vx-appearance-preview")].filter(shown).map(element => {
       const css = getComputedStyle(element);
