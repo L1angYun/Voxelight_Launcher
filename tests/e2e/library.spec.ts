@@ -384,27 +384,49 @@ test("a heading that glides comes back once, without a second entry", async ({ p
   await openLibrary(page);
   await expect(page.locator(".vx-instance-card")).toHaveCount(4);
   await page.waitForTimeout(800);
+  // The test browser renders in software, a few frames a second with every
+  // effect on, so sampling frames can miss the whole way. The heading's own
+  // animations are read instead: what they are, and the opacity they give.
   await page.evaluate(() => {
     const group = [...document.querySelectorAll<HTMLElement>(".vx-library-group")].find((item) => item.textContent!.includes("Delta"))!;
-    const heading = group.querySelector(".vx-library-group__heading")!;
-    const seen: number[] = [], entries: string[] = [];
-    Object.assign(window, { heading: seen, entries });
+    const heading = group.querySelector<HTMLElement>(".vx-library-group__heading")!;
+    const started: Animation[] = [], entries: string[] = [];
+    Object.assign(window, { headingAnimations: started, entries });
     heading.addEventListener("animationstart", (event) => entries.push((event as AnimationEvent).animationName));
-    const sample = () => { seen.push(Number(getComputedStyle(heading).opacity)); requestAnimationFrame(sample); };
-    requestAnimationFrame(sample);
+    const animate = heading.animate.bind(heading);
+    heading.animate = (keyframes, options) => {
+      const animation = animate(keyframes, options);
+      started.push(animation);
+      return animation;
+    };
   });
   await page.locator(".vx-library-commandbar input").first().fill("Delta");
-  await page.waitForTimeout(900);
-  const { heading: seen, entries } = await page.evaluate(() => {
-    const { heading, entries } = window as unknown as { heading: number[]; entries: string[] };
-    return { heading, entries };
+  await expect.poll(() => page.evaluate(() => (window as unknown as { headingAnimations: Animation[] }).headingAnimations.length), { timeout: 3000 }).toBeGreaterThan(0);
+  const way = await page.evaluate(async () => {
+    const { headingAnimations, entries } = window as unknown as { headingAnimations: Animation[]; entries: string[] };
+    const animation = headingAnimations[0]!;
+    const heading = (animation.effect as KeyframeEffect).target as HTMLElement;
+    const duration = Number(animation.effect!.getComputedTiming().duration);
+    const opacityAt = (share: number) => {
+      animation.pause();
+      animation.currentTime = duration * share;
+      return Number(getComputedStyle(heading).opacity);
+    };
+    const middle = opacityAt(.5);
+    animation.finish();
+    const end = Number(getComputedStyle(heading).opacity);
+    const after: number[] = [];
+    for (let check = 0; check < 6; check += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      after.push(Number(getComputedStyle(heading).opacity));
+    }
+    return { count: headingAnimations.length, middle, end, after, entries };
   });
-  const gone = seen.findIndex((opacity) => opacity < .05);
-  expect(gone, "it goes out for the way").toBeGreaterThan(0);
-  const back = seen.findIndex((opacity, index) => index > gone && opacity > .9);
-  expect(back).toBeGreaterThan(gone);
-  expect(Math.min(...seen.slice(back)), "and stays once it is back").toBeGreaterThan(.89);
-  expect(entries, "its first entry is not played again").not.toContain("vx-settle");
+  expect(way.count, "the heading goes out and comes back once").toBe(1);
+  expect(way.middle, "it goes out for the way").toBeLessThan(.05);
+  expect(way.end, "it comes back").toBeGreaterThan(.89);
+  expect(Math.min(...way.after), "and stays once it is back").toBeGreaterThan(.89);
+  expect(way.entries, "its first entry is not played again").not.toContain("vx-settle");
 });
 
 test("hiding the first instance hands the focus to the next one", async ({ page }) => {
