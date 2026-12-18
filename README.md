@@ -22,8 +22,6 @@
 
 <br>
 
-Voxelight is an open-source launcher for Minecraft: Java Edition on 64-bit Windows. Before it switches a loader or updates a modpack, it backs up the instance; a mod install that fails is rolled back, and a change that was cut short is recovered when you open the launcher again. Lumen, an optional AI assistant that uses your own API key or a model on your PC, reads your instances, logs and crash reports to find what went wrong, and only reads unless you allow more. The launcher also runs local servers, and a patched lwjgl.dll stops the start crash that Minecraft 1.14 to 1.21.x has on some PCs. It installs mods, resource packs, shaders and modpacks from Modrinth and CurseForge, can download through the BMCLAPI mirror in the Chinese mainland, and uses the game folders of PCL and HMCL as they are.
-
 <sub>Unofficial: not affiliated with or endorsed by Mojang or Microsoft.</sub>
 
 ## Download

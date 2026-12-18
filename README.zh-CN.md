@@ -22,8 +22,6 @@
 
 <br>
 
-Voxelight 是一款开源的 Minecraft: Java 版启动器，面向 64 位 Windows。更换加载器、更新整合包之前会先备份实例，装模组失败会整体回滚，被打断的操作会在下次打开启动器时恢复。可选的 AI 助手 Lumen 使用你自己的 API Key 或本机上的模型，能查看实例、日志和崩溃报告，帮你找出问题所在；它默认只读，你允许后才能改动。启动器还能运行本地服务端，并用修补版的 lwjgl.dll 解决部分电脑上 Minecraft 1.14 到 1.21.x 一启动就崩的问题。模组、资源包、光影和整合包可以从 Modrinth 与 CurseForge 安装，在中国大陆可以改用 BMCLAPI 镜像下载，PCL 和 HMCL 的游戏文件夹可以直接使用。
-
 <sub>非官方项目，与 Mojang 及 Microsoft 无关，也未获其认可。</sub>
 
 ## 下载
