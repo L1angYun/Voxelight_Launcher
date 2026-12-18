@@ -74,11 +74,14 @@ async function readDesign(page: Page, pageId: string) {
     const buttons = [...stage.querySelectorAll<HTMLElement>(".vx-button")].filter(shown).map(element => {
       const css = getComputedStyle(element), rect = element.getBoundingClientRect();
       const icon = element.querySelector<HTMLElement>(".vx-button__icon svg")?.getBoundingClientRect();
+      // Home zooms its controls in a window larger than the default; a button's
+      // own size is what every page shares, so the zoom is taken out.
+      const zoom = (element as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
       return { text: element.textContent?.trim(), classes: element.className,
         size: (element.classList.contains("vx-button--sm") ? "sm" : element.classList.contains("vx-button--lg") ? "lg" : "md") as "sm" | "md" | "lg",
         // Hundredths of a pixel: a card still settling from its arrival can report 32.00003.
-        height: Math.round(rect.height * 100) / 100, radius: css.borderRadius, x: rect.x, right: rect.right,
-        icon: icon ? { width: Math.round(icon.width * 100) / 100, height: Math.round(icon.height * 100) / 100 } : null };
+        height: Math.round(rect.height / zoom * 100) / 100, radius: css.borderRadius, x: rect.x, right: rect.right,
+        icon: icon ? { width: Math.round(icon.width / zoom * 100) / 100, height: Math.round(icon.height / zoom * 100) / 100 } : null };
     });
     const surfaces = [...stage.querySelectorAll<HTMLElement>(".vx-panel,.vx-card,.vx-appearance-preview")].filter(shown).map(element => {
       const css = getComputedStyle(element);

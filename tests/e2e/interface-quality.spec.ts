@@ -272,6 +272,8 @@ for (const width of [1050, 1280, 1920]) nativeTest(`R2-19 home ${width} records 
       pickerLabel: rect("[data-home-picker] .vx-home__picker-label"),
       slots: [...document.querySelectorAll("[data-home-hotbar] [data-instance-id]")].map(element => element.getBoundingClientRect().toJSON()),
       createSlot: rect("[data-home-hotbar] .vx-home-hotbar__slot--create"),
+      // A window larger than the default zooms Home's hotbar with the rest of Home.
+      hotbarZoom: (document.querySelector("[data-home-hotbar]") as (HTMLElement & { currentCSSZoom?: number }) | null)?.currentCSSZoom ?? 1,
       dock: rect("[data-home-dock]"),
     };
   });
@@ -283,7 +285,7 @@ for (const width of [1050, 1280, 1920]) nativeTest(`R2-19 home ${width} records 
   expect(result.picker!.width).toBeGreaterThan(width === 1050 ? 240 : 280);
   expect(result.pickerLabel!.width).toBeGreaterThan(120);
   expect(result.slots.length).toBeGreaterThanOrEqual(1);
-  for (const slot of [...result.slots, result.createSlot!]) expect(Math.abs(slot.width - 56)).toBeLessThanOrEqual(1);
+  for (const slot of [...result.slots, result.createSlot!]) expect(Math.abs(slot.width / result.hotbarZoom - 56)).toBeLessThanOrEqual(1);
   for (const slot of [...result.slots, result.createSlot!]) { expect(slot.left).toBeGreaterThanOrEqual(0); expect(slot.right).toBeLessThanOrEqual(width); }
 });
 
