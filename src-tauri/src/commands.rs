@@ -3559,6 +3559,32 @@ pub async fn start_microsoft_login(
 mod tests {
     use super::*;
 
+    /// The size of the future a command returns, without running it.
+    fn command_future_size<F, Fut>(_: F) -> usize
+    where
+        F: FnOnce(
+            AppHandle,
+            Shared<'static>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<bool>,
+            Option<String>,
+        ) -> Fut,
+    {
+        std::mem::size_of::<Fut>()
+    }
+
+    #[test]
+    fn the_launch_command_is_small_enough_to_build_on_the_main_thread() {
+        // Tauri builds a command's future on the main thread, whose stack is
+        // 1 MB on Windows; a launch command of about 1.7 MB crashed there.
+        let size = command_future_size(launch_game);
+        assert!(size < 16 * 1024, "the launch command takes {size} bytes");
+    }
+
     #[test]
     fn c5_logs_folder_does_not_depend_on_unavailable_game_directory() {
         let root = crate::instances::StagingDirectory::create(
