@@ -2120,6 +2120,22 @@ describe("settings search index coverage", () => {
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Proxy username");
   });
 
+  it("lists a detected proxy by its address and source without naming Windows twice", async () => {
+    await render();
+    commandMock.mockImplementation(async (name: string) => name === "detect_local_proxies" ? {
+      systemProxy: null, autoConfigUrl: null, candidates: [
+        { source: "windowsSystem", url: "http://127.0.0.1:7897", host: "127.0.0.1", port: 7897, label: "Windows" },
+        { source: "environment", url: "http://corp.example:8080", host: "corp.example", port: 8080, label: "HTTPS_PROXY" },
+        { source: "localPort", url: "http://127.0.0.1:3128", host: "127.0.0.1", port: 3128, label: "" },
+      ],
+    } : null);
+    await click("Downloads");
+    await click("Detect local proxy");
+    await wait(60);
+    const rows = [...document.querySelectorAll(".vx-proxy-detected__meta")].map((row) => row.textContent?.replace(/\s+/g, " ").trim());
+    expect(rows).toEqual(["Windows system proxy", "Environment variable HTTPS_PROXY", "Local proxy port"]);
+  });
+
   it("reveals proxy mode when the credentials section is hidden", async () => {
     await render();
     await search("Save proxy credentials");

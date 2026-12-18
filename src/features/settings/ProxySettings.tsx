@@ -229,8 +229,9 @@ export function ProxySettings({ config, savedConfig, onChange, onError, onNotice
                 <div className="vx-proxy-detected__info">
                   <code>{item.url}</code>
                   <small className="vx-proxy-detected__meta">
-                    <span>{t(`settings:proxy.sources.${item.source}`)}</span>{" "}
-                    <span>{item.label}</span>
+                    <span>{t(`settings:proxy.sources.${item.source}`)}</span>
+                    {/* Only a variable name adds to the source; "Windows" would repeat it. */}
+                    {item.source === "environment" && item.label ? <>{" "}<span>{item.label}</span></> : null}
                   </small>
                 </div>
                 <Button size="sm" variant="ghost" onClick={() => applyDetected(item)}>
