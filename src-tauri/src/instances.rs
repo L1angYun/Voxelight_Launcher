@@ -1773,6 +1773,30 @@ pub(crate) fn sync_version_instances_using(
     Err(crate::errors::STORAGE_STATE_CHANGED.into())
 }
 
+/// Java majors required by installed versions in every configured game folder.
+/// The offline scan is read-only and follows `inheritsFrom` chains.
+pub(crate) fn installed_java_majors(
+    state: &LauncherState,
+    data: &crate::models::Persisted,
+) -> std::collections::HashSet<u32> {
+    let mut majors = std::collections::HashSet::new();
+    for folder in data.config.game_folder_roots() {
+        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
+            continue;
+        };
+        for version in crate::minecraft::scan_versions_at_root(
+            &root,
+            &data.config.download_source,
+            Some(&state.data_dir),
+        ) {
+            if let Some(major) = version.java_major {
+                majors.insert(major);
+            }
+        }
+    }
+    majors
+}
+
 /// `None`: the folder list changed while the folders were read, so nothing
 /// was saved and they must be read again.
 fn scan_folders_once(

@@ -2431,6 +2431,7 @@ fn sweep_pack_cache(state: &LauncherState) {
 fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
     sweep_one_shot_downloads(state);
     sweep_pack_cache(state);
+    crate::minecraft::sweep_unused_runtimes(state);
     crate::server_manager::import::sweep_import_stages(state);
     let Ok(data) = state.snapshot() else { return };
     let mut swept = std::collections::HashSet::new();

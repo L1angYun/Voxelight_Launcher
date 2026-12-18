@@ -3894,7 +3894,13 @@ async fn select_java(
 ) -> Result<JavaRuntime, JavaMismatch> {
     constraint.validate()?;
     let runtimes = detect_java(config, data_dir).await;
-    pick_intact_java(runtimes, config, data_dir, constraint).await
+    let picked = pick_intact_java(runtimes, config, data_dir, constraint).await;
+    if let Ok(java) = &picked {
+        if let Some(root) = managed_runtime_root(data_dir, &java.path) {
+            touch_runtime_marker(&root);
+        }
+    }
+    picked
 }
 
 /// Verify launcher-managed runtimes even when pinned. A failed automatic
@@ -3910,6 +3916,7 @@ async fn pick_intact_java(
         let Ok(java) = &picked else { return picked };
         let Some(root) = managed_runtime_root(data_dir, &java.path) else { return picked };
         if managed_runtime_intact(&root).await {
+            touch_runtime_marker(&root);
             return picked;
         }
         if !config.java_path.trim().is_empty() {
@@ -4023,12 +4030,376 @@ fn clean_runtime_stages(staging: &Path, now: std::time::SystemTime) {
             }
             let Ok(lock_path) = safe_join(staging, &format!("{name}.lock")) else { continue };
             let Ok(lock) = fs::OpenOptions::new().read(true).write(true).open(&lock_path) else { continue };
-            if lock.try_lock().is_ok() && fs::remove_dir_all(&path).is_ok() {
+            if lock.try_lock().is_ok() && remove_runtime_tree(&path).is_ok() {
                 drop(lock);
                 let _ = fs::remove_file(lock_path);
             }
         }
     }
+}
+
+const RUNTIME_MARKER: &str = ".voxelight-last-used";
+const RUNTIME_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Refreshes the last-used marker of a managed runtime. Its modified time is
+/// the only state; the file itself stays empty.
+fn touch_runtime_marker(root: &Path) {
+    let marker = root.join(RUNTIME_MARKER);
+    match fs::symlink_metadata(&marker) {
+        Ok(metadata) => {
+            if crate::resources::linked(&metadata) || !metadata.is_file() {
+                return;
+            }
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.access_mode(0x100); // FILE_WRITE_ATTRIBUTES
+            }
+            #[cfg(not(windows))]
+            options.write(true);
+            match options.open(&marker) {
+                Ok(file) => {
+                    if let Err(error) = file.set_modified(std::time::SystemTime::now()) {
+                        eprintln!("[voxelight/runtimes] cannot refresh {}: {error}", marker.display());
+                    }
+                }
+                Err(error) => eprintln!("[voxelight/runtimes] cannot open {}: {error}", marker.display()),
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match fs::OpenOptions::new().write(true).create_new(true).open(&marker) {
+                Ok(file) => {
+                    if let Err(error) = file.set_modified(std::time::SystemTime::now()) {
+                        eprintln!("[voxelight/runtimes] cannot stamp {}: {error}", marker.display());
+                    }
+                }
+                Err(error) => eprintln!("[voxelight/runtimes] cannot create {}: {error}", marker.display()),
+            }
+        }
+        Err(error) => eprintln!("[voxelight/runtimes] cannot read {}: {error}", marker.display()),
+    }
+}
+
+fn known_runtime_component_major(component: &str) -> Option<u32> {
+    match component {
+        "jre-legacy" => Some(8),
+        "java-runtime-alpha" => Some(16),
+        "java-runtime-beta" | "java-runtime-gamma" => Some(17),
+        "java-runtime-delta" => Some(21),
+        "java-runtime-epsilon" => Some(25),
+        _ => None,
+    }
+}
+
+fn runtime_release_major(root: &Path) -> Option<u32> {
+    let path = root.join("release");
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || crate::resources::linked(&metadata) || metadata.len() > 64 * 1024 {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
+    text.lines().find_map(|line| {
+        let (key, value) = line.trim().split_once('=')?;
+        if key.trim() != "JAVA_VERSION" {
+            return None;
+        }
+        java_major(value.trim().trim_matches('"'))
+    })
+}
+
+fn runtime_version_order(left: &str, right: &str) -> std::cmp::Ordering {
+    fn key(version: &str) -> Vec<u64> {
+        version
+            .split(|character: char| !character.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    }
+    key(left).cmp(&key(right)).then_with(|| left.cmp(right))
+}
+
+/// Removes a tree without following symbolic links or junction points.
+fn remove_runtime_tree(path: &Path) -> std::io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if crate::resources::linked(&metadata) {
+        return fs::remove_dir(path).or_else(|_| fs::remove_file(path));
+    }
+    if metadata.is_dir() {
+        for entry in fs::read_dir(path)? {
+            remove_runtime_tree(&entry?.path())?;
+        }
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+fn runtime_tree_size(path: &Path) -> u64 {
+    let Ok(metadata) = fs::symlink_metadata(path) else { return 0 };
+    if crate::resources::linked(&metadata) {
+        return 0;
+    }
+    if metadata.is_dir() {
+        let mut total = 0u64;
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                total = total.saturating_add(runtime_tree_size(&entry.path()));
+            }
+        }
+        total
+    } else if metadata.is_file() {
+        metadata.len()
+    } else {
+        0
+    }
+}
+
+fn runtime_components(runtimes: &Path) -> Vec<(String, Vec<(String, PathBuf, PathBuf)>)> {
+    let Ok(root_metadata) = fs::symlink_metadata(runtimes) else { return Vec::new() };
+    if !root_metadata.is_dir() || crate::resources::linked(&root_metadata) {
+        return Vec::new();
+    }
+    let Some(canonical_root) = canonical_runtime_path(runtimes) else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(runtimes) else { return Vec::new() };
+    let mut components = Vec::new();
+    for entry in entries.flatten() {
+        let Some(component) = entry.file_name().to_str().map(str::to_owned) else { continue };
+        if validate_id(&component).is_err() {
+            continue;
+        }
+        let component_path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&component_path) else { continue };
+        if !metadata.is_dir() || crate::resources::linked(&metadata) {
+            continue;
+        }
+        let Some(canonical_component) = canonical_runtime_path(&component_path) else { continue };
+        let Some(tail) = crate::processes::directory_tail(&canonical_component, &canonical_root) else { continue };
+        let mut parts = tail.components();
+        if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
+            continue;
+        }
+        let Ok(versions) = fs::read_dir(&component_path) else { continue };
+        let mut candidates = Vec::new();
+        for version_entry in versions.flatten() {
+            let Some(version) = version_entry.file_name().to_str().map(str::to_owned) else { continue };
+            if validate_id(&version).is_err() {
+                continue;
+            }
+            let version_path = version_entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&version_path) else { continue };
+            if !metadata.is_dir() || crate::resources::linked(&metadata) {
+                continue;
+            }
+            let Some(canonical_version) = canonical_runtime_path(&version_path) else { continue };
+            let Some(tail) = crate::processes::directory_tail(&canonical_version, &canonical_root) else { continue };
+            let parts: Vec<_> = tail.components().collect();
+            let [std::path::Component::Normal(_), std::path::Component::Normal(_)] = parts[..] else { continue };
+            candidates.push((version, version_path, canonical_version));
+        }
+        if !candidates.is_empty() {
+            components.push((component, candidates));
+        }
+    }
+    components
+}
+
+fn canonical_runtime_path(path: &Path) -> Option<PathBuf> {
+    let canonical = path.canonicalize().ok()?;
+    Some(comparable_path(&canonical))
+}
+
+fn comparable_path(path: &Path) -> PathBuf {
+    if let Ok(processed) = to_process_path(path) {
+        return processed;
+    }
+    #[cfg(windows)]
+    {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+        let prefix: Vec<u16> = r"\\?\".encode_utf16().collect();
+        if units.starts_with(&prefix) {
+            let rest = &units[prefix.len()..];
+            let unc: Vec<u16> = r"UNC\".encode_utf16().collect();
+            if rest.starts_with(&unc) {
+                let mut output: Vec<u16> = r"\\".encode_utf16().collect();
+                output.extend_from_slice(&rest[unc.len()..]);
+                return PathBuf::from(OsString::from_wide(&output));
+            }
+            if rest.len() >= 2 && rest[1] == b':' as u16 {
+                return PathBuf::from(OsString::from_wide(rest));
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+fn normalize_java_pin(path: &str) -> Option<PathBuf> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let raw = Path::new(trimmed);
+    if let Ok(canonical) = raw.canonicalize() {
+        return Some(comparable_path(&canonical));
+    }
+    let cleaned = comparable_path(raw);
+    if let Ok(canonical) = cleaned.canonicalize() {
+        return Some(comparable_path(&canonical));
+    }
+    if let (Some(parent), Some(name)) = (cleaned.parent(), cleaned.file_name()) {
+        if let Ok(parent) = parent.canonicalize() {
+            return Some(comparable_path(&parent.join(name)));
+        }
+    }
+    Some(cleaned)
+}
+
+fn runtime_pinned(root: &Path, canonical_root: &Path, pins: &[PathBuf]) -> bool {
+    pins.iter().any(|pin| {
+        crate::processes::directory_tail(pin, canonical_root).is_some()
+            || crate::processes::directory_tail(pin, root).is_some()
+    })
+}
+
+fn runtime_pins(data: &Persisted) -> Vec<PathBuf> {
+    let mut raw = Vec::new();
+    if !data.config.java_path.trim().is_empty() {
+        raw.push(data.config.java_path.clone());
+    }
+    for instance in &data.instances {
+        if let Some(path) = instance.java_path.as_deref() {
+            raw.push(path.to_owned());
+        }
+    }
+    raw.iter().filter_map(|path| normalize_java_pin(path)).collect()
+}
+
+fn runtime_staging_directory(data_dir: &Path, create: bool) -> Option<PathBuf> {
+    let staging = safe_join(data_dir, "runtime-staging").ok()?;
+    match fs::symlink_metadata(&staging) {
+        Ok(metadata) => (metadata.is_dir() && !crate::resources::linked(&metadata)).then_some(staging),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
+            fs::create_dir_all(&staging).ok()?;
+            let metadata = fs::symlink_metadata(&staging).ok()?;
+            (metadata.is_dir() && !crate::resources::linked(&metadata)).then_some(staging)
+        }
+        Err(_) => None,
+    }
+}
+
+fn clean_removing_runtime_stages(staging: &Path) -> Vec<(String, u64)> {
+    let mut removed = Vec::new();
+    let Ok(entries) = fs::read_dir(staging) else { return removed };
+    for entry in entries.flatten() {
+        let name_os = entry.file_name();
+        let Some(name) = name_os.to_str() else { continue };
+        if crate::instances::stage_token(name, "removing-").is_none() {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else { continue };
+        if !metadata.is_dir() || crate::resources::linked(&metadata) {
+            continue;
+        }
+        let size = runtime_tree_size(&path);
+        match remove_runtime_tree(&path) {
+            Ok(()) => removed.push((name.to_owned(), size)),
+            Err(error) => eprintln!("[voxelight/runtimes] cannot finish removing {name}: {error}"),
+        }
+    }
+    removed
+}
+
+/// Startup sweep for launcher-managed Java runtimes. The caller holds the
+/// operation lock. Only real `<data>/runtimes/<component>/<version>` folders
+/// unused for 30 days, unpinned and not needed by an installed version or a
+/// managed server are retired through `runtime-staging/removing-<uuid>`.
+pub(crate) fn sweep_unused_runtimes(state: &LauncherState) {
+    let Ok(data) = state.snapshot() else { return };
+    if !data.config.java_auto_download {
+        return;
+    }
+    let now = std::time::SystemTime::now();
+    let mut removed_stages = Vec::new();
+    if let Some(staging) = runtime_staging_directory(&state.data_dir, false) {
+        removed_stages = clean_removing_runtime_stages(&staging);
+    }
+    let runtimes = state.data_dir.join("runtimes");
+    let mut components = runtime_components(&runtimes);
+    let mut removed_live: Vec<(String, u64)> = Vec::new();
+    if !components.is_empty() {
+        let mut required_majors = crate::instances::installed_java_majors(state, &data);
+        required_majors.extend(crate::server_manager::managed_server_java_majors(state));
+        let pins = runtime_pins(&data);
+        for (component, mut candidates) in components.drain(..) {
+            candidates.sort_by(|left, right| runtime_version_order(&right.0, &left.0));
+            let major = known_runtime_component_major(&component)
+                .or_else(|| candidates.iter().find_map(|(_, root, _)| runtime_release_major(root)));
+            let needed = major.is_some_and(|major| required_majors.contains(&major));
+            for (index, (version, root, canonical_root)) in candidates.into_iter().enumerate() {
+                let marker = root.join(RUNTIME_MARKER);
+                match fs::symlink_metadata(&marker) {
+                    Ok(metadata) => {
+                        if crate::resources::linked(&metadata) || !metadata.is_file() {
+                            continue;
+                        }
+                        let Ok(modified) = metadata.modified() else { continue };
+                        if !now.duration_since(modified).is_ok_and(|age| age >= RUNTIME_KEEP) {
+                            continue;
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        touch_runtime_marker(&root);
+                        continue;
+                    }
+                    Err(_) => continue,
+                }
+                if major.is_none() || (needed && index == 0) {
+                    continue;
+                }
+                if runtime_pinned(&root, &canonical_root, &pins) {
+                    continue;
+                }
+                let size = runtime_tree_size(&root);
+                let Some(staging) = runtime_staging_directory(&state.data_dir, true) else {
+                    eprintln!("[voxelight/runtimes] cannot prepare the runtime staging directory");
+                    continue;
+                };
+                let target = staging.join(format!("removing-{}", uuid::Uuid::new_v4()));
+                if let Err(error) = crate::instances::rename_owned_directory(&root, &target) {
+                    eprintln!("[voxelight/runtimes] cannot retire {component}/{version}: {error}");
+                    continue;
+                }
+                match remove_runtime_tree(&target) {
+                    Ok(()) => removed_live.push((format!("runtimes/{component}/{version}"), size)),
+                    Err(error) => {
+                        eprintln!("[voxelight/runtimes] cannot finish removing {component}/{version}: {error}");
+                    }
+                }
+            }
+        }
+    }
+    if removed_live.is_empty() && removed_stages.is_empty() {
+        return;
+    }
+    let total = removed_live
+        .iter()
+        .chain(removed_stages.iter())
+        .fold(0u64, |sum, (_, size)| sum.saturating_add(*size));
+    let mut parts = Vec::new();
+    if !removed_live.is_empty() {
+        let names: Vec<_> = removed_live.iter().map(|(name, _)| name.as_str()).collect();
+        parts.push(format!("已清理 30 天未使用的 Java 运行时：{}", names.join("、")));
+    }
+    if !removed_stages.is_empty() {
+        let names: Vec<_> = removed_stages.iter().map(|(name, _)| name.as_str()).collect();
+        parts.push(format!("已清理上次未删完的 Java 运行时：{}", names.join("、")));
+    }
+    let message = format!("{}；释放 {:.1} MB（{total} 字节）", parts.join("；"), total as f64 / (1024.0 * 1024.0));
+    log_optional(None, state, None, "info", message);
 }
 
 async fn verify_runtime_files(
@@ -4063,7 +4434,7 @@ fn publish_runtime(
         return Err(error.to_string());
     }
     if replacing {
-        let _ = fs::remove_dir_all(previous);
+        let _ = remove_runtime_tree(&previous);
     }
     Ok(())
 }
@@ -4227,6 +4598,7 @@ async fn install_official_java(
     java.path = process_path_text(&safe_join(&target, "bin/java.exe")?)?;
     state.control.checkpoint().await?;
     publish_runtime(&mut stage, &target)?;
+    touch_runtime_marker(&target);
     log(
         app,
         state,
@@ -4303,6 +4675,9 @@ async fn select_or_install_java_constrained(
     } else {
         selected.map_err(|error| error.to_string())?
     };
+    if let Some(root) = managed_runtime_root(&state.data_dir, &java.path) {
+        touch_runtime_marker(&root);
+    }
     if let Some(warning) = java_preference_warning(&java, &constraint) {
         log(app, state, "warn", warning);
     }
@@ -11680,5 +12055,442 @@ mod managed_runtime_path_tests {
             fs::create_dir(&manifest).unwrap();
             assert_eq!(pick(auto).await.unwrap().major, 21);
         });
+    }
+
+    const RUNTIME_MARKER_TEST: &str = ".voxelight-last-used";
+
+    struct RuntimeSweepFixture {
+        _holder: crate::instances::StagingDirectory,
+        data: PathBuf,
+        game: PathBuf,
+    }
+
+    impl RuntimeSweepFixture {
+        fn new() -> Self {
+            let holder = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("target/core-tests")
+                    .join(format!("runtime-sweep-{}", uuid::Uuid::new_v4())),
+            )
+            .unwrap();
+            let data = holder.path().join("data");
+            let game = holder.path().join("game");
+            fs::create_dir_all(data.join("runtimes")).unwrap();
+            fs::create_dir_all(&game).unwrap();
+            Self { _holder: holder, data, game }
+        }
+
+        fn state(
+            &self,
+            mutate: impl FnOnce(&mut crate::models::Persisted),
+        ) -> crate::storage::LauncherState {
+            let config = crate::models::Config {
+                game_directory: self.game.to_string_lossy().into_owned(),
+                java_auto_download: true,
+                ..crate::models::Config::default()
+            };
+            let mut config = config;
+            config.normalize_game_folders();
+            let mut persisted = crate::models::Persisted { config, ..Default::default() };
+            mutate(&mut persisted);
+            crate::storage::LauncherState::test_fixture(
+                self.data.clone(),
+                persisted,
+                crate::storage::test_client(),
+            )
+        }
+
+        fn runtime(&self, component: &str, version: &str, age: Option<Duration>) -> PathBuf {
+            let root = self.data.join("runtimes").join(component).join(version);
+            fs::create_dir_all(root.join("bin")).unwrap();
+            fs::write(root.join("bin").join(JAVA_EXECUTABLE), b"java-bytes").unwrap();
+            if let Some(age) = age {
+                let marker = root.join(RUNTIME_MARKER_TEST);
+                fs::write(&marker, b"").unwrap();
+                set_age(&marker, age);
+            }
+            root
+        }
+
+        fn game_version(&self, id: &str, java_major: u32) {
+            let directory = self.game.join("versions").join(id);
+            fs::create_dir_all(&directory).unwrap();
+            let metadata = json!({
+                "id": id,
+                "type": "release",
+                "mainClass": "net.minecraft.client.main.Main",
+                "javaVersion": { "majorVersion": java_major }
+            });
+            fs::write(directory.join(format!("{id}.json")), metadata.to_string()).unwrap();
+        }
+    }
+
+    fn set_age(path: &Path, age: Duration) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+    }
+
+    fn sweep_runtimes(state: &crate::storage::LauncherState) {
+        crate::modpacks::cleanup_stale_pack_staging(state);
+    }
+
+    fn recent_file(path: &Path) -> bool {
+        fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| std::time::SystemTime::now().duration_since(modified).ok())
+            .is_some_and(|age| age < Duration::from_secs(60))
+    }
+
+    fn removing_stage_folders(root: &Path) -> Vec<PathBuf> {
+        fs::read_dir(root.join("runtime-staging"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        name.strip_prefix("removing-")
+                            .is_some_and(|token| uuid::Uuid::parse_str(token).is_ok())
+                    })
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
+    fn junction(link: &Path, target: &Path) {
+        let text = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &text(link), &text(target)])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J failed");
+    }
+
+    #[test]
+    fn runtime_sweep_removes_runtime_unused_for_31_days_and_logs_it() {
+        let fixture = RuntimeSweepFixture::new();
+        let old = fixture.runtime(
+            "java-runtime-gamma",
+            "17.0.8",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(!old.exists(), "an unused runtime is removed");
+        assert!(removing_stage_folders(&fixture.data).is_empty());
+        let log = fs::read_to_string(state.data_dir.join("logs/launcher-current.log"))
+            .expect("the sweep writes an info line");
+        let info: Vec<_> = log.lines().filter(|line| line.contains(" [info] ")).collect();
+        assert_eq!(info.len(), 1, "one info line for the sweep: {log}");
+        assert!(info[0].contains("runtimes/java-runtime-gamma/17.0.8"), "{}", info[0]);
+        assert!(info[0].contains("（10 字节）"), "{}", info[0]);
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_runtime_used_29_days_ago() {
+        let fixture = RuntimeSweepFixture::new();
+        let recent = fixture.runtime(
+            "java-runtime-gamma",
+            "17.0.8",
+            Some(Duration::from_secs(29 * 24 * 60 * 60)),
+        );
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(recent.is_dir(), "a runtime used 29 days ago stays");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_a_runtime_without_marker_and_writes_one() {
+        let fixture = RuntimeSweepFixture::new();
+        let root = fixture.runtime("java-runtime-gamma", "17.0.8", None);
+        let marker = root.join(RUNTIME_MARKER_TEST);
+        assert!(!marker.exists());
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(root.is_dir(), "a runtime without a marker is kept");
+        assert!(marker.is_file(), "the sweep creates the missing marker");
+        assert!(recent_file(&marker));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runtime_sweep_keeps_pinned_runtimes_with_verbatim_and_different_case_paths() {
+        let fixture = RuntimeSweepFixture::new();
+        let global = fixture.runtime(
+            "java-runtime-gamma",
+            "17.0.8",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let instance = fixture.runtime(
+            "java-runtime-delta",
+            "21.0.1",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let global_pin = format!(
+            r"\\?\{}",
+            global.join("bin").join(JAVA_EXECUTABLE).display()
+        );
+        let instance_pin = instance
+            .join("bin")
+            .join(JAVA_EXECUTABLE)
+            .to_string_lossy()
+            .to_ascii_uppercase();
+        let state = fixture.state(|persisted| {
+            persisted.config.java_path = global_pin;
+            persisted.instances.push(crate::models::Instance {
+                id: "pinned".into(),
+                version_id: "1.20.4".into(),
+                java_path: Some(instance_pin),
+                ..Default::default()
+            });
+        });
+        sweep_runtimes(&state);
+        assert!(global.is_dir(), "a pinned runtime is kept with a verbatim path");
+        assert!(instance.is_dir(), "a pinned runtime is kept with another case");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_newest_needed_runtime_and_removes_older_unused_one() {
+        let fixture = RuntimeSweepFixture::new();
+        fixture.game_version("1.20.4", 17);
+        let older = fixture.runtime(
+            "java-runtime-gamma",
+            "17.0.8",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let newest = fixture.runtime(
+            "java-runtime-gamma",
+            "17.0.9",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(newest.is_dir(), "the newest runtime of a needed component stays");
+        assert!(!older.exists(), "the older unused runtime of the same component goes");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_newest_runtime_needed_by_a_managed_server() {
+        let fixture = RuntimeSweepFixture::new();
+        let older = fixture.runtime(
+            "java-runtime-delta",
+            "21.0.1",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let newest = fixture.runtime(
+            "java-runtime-delta",
+            "21.0.9",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let id = uuid::Uuid::new_v4().to_string();
+        let directory = fixture.data.join("servers").join(&id);
+        fs::create_dir_all(&directory).unwrap();
+        let definition = json!({
+            "id": id,
+            "name": "Server fixture",
+            "versionId": "1.21.1",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "settings": {},
+            "javaMajor": 21
+        });
+        fs::write(directory.join("server.json"), definition.to_string()).unwrap();
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(newest.is_dir(), "the newest runtime needed by a server stays");
+        assert!(!older.exists(), "the older runtime needed by nothing goes");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_unknown_components_without_a_known_major() {
+        let fixture = RuntimeSweepFixture::new();
+        let root = fixture.runtime(
+            "java-runtime-unknown",
+            "1.0.0",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(root.is_dir(), "a component whose major cannot be told is kept");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_everything_when_java_auto_download_is_false() {
+        let fixture = RuntimeSweepFixture::new();
+        let old = fixture.runtime(
+            "java-runtime-gamma",
+            "17.0.8",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let leftover = fixture.data.join("runtime-staging").join(format!(
+            "removing-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&leftover).unwrap();
+        fs::write(leftover.join("keep"), b"left").unwrap();
+        let state = fixture.state(|persisted| {
+            persisted.config.java_auto_download = false;
+        });
+        sweep_runtimes(&state);
+        assert!(old.is_dir());
+        assert!(leftover.is_dir(), "the whole sweep is skipped");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runtime_sweep_keeps_a_runtime_with_bin_java_open_whole() {
+        let fixture = RuntimeSweepFixture::new();
+        let root = fixture.runtime(
+            "java-runtime-gamma",
+            "17.0.8",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let java = root.join("bin").join(JAVA_EXECUTABLE);
+        let held = fs::OpenOptions::new().read(true).open(&java).unwrap();
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(root.is_dir(), "the runtime stays whole while Java is open");
+        assert!(java.is_file());
+        assert!(root.join(RUNTIME_MARKER_TEST).is_file());
+        assert!(removing_stage_folders(&fixture.data).is_empty());
+        drop(held);
+        sweep_runtimes(&state);
+        assert!(!root.exists(), "the released runtime is swept next time");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runtime_sweep_skips_component_and_version_junctions_and_never_follows_inner_links() {
+        let fixture = RuntimeSweepFixture::new();
+        let old_age = Duration::from_secs(31 * 24 * 60 * 60);
+        let outside_component = fixture.data.join("outside-component");
+        let hidden_runtime = outside_component.join("17.0.8");
+        fs::create_dir_all(hidden_runtime.join("bin")).unwrap();
+        fs::write(hidden_runtime.join("bin").join(JAVA_EXECUTABLE), b"keep").unwrap();
+        fs::write(hidden_runtime.join(RUNTIME_MARKER_TEST), b"").unwrap();
+        set_age(&hidden_runtime.join(RUNTIME_MARKER_TEST), old_age);
+        let component_link = fixture.data.join("runtimes").join("java-runtime-gamma");
+        junction(&component_link, &outside_component);
+
+        let outside_version = fixture.data.join("outside-version");
+        fs::create_dir_all(outside_version.join("bin")).unwrap();
+        fs::write(outside_version.join("bin").join(JAVA_EXECUTABLE), b"keep").unwrap();
+        fs::write(outside_version.join(RUNTIME_MARKER_TEST), b"").unwrap();
+        set_age(&outside_version.join(RUNTIME_MARKER_TEST), old_age);
+        let delta = fixture.data.join("runtimes").join("java-runtime-delta");
+        fs::create_dir_all(&delta).unwrap();
+        let version_link = delta.join("21.0.1");
+        junction(&version_link, &outside_version);
+
+        let outside_inner = fixture.data.join("outside-inner");
+        fs::create_dir_all(&outside_inner).unwrap();
+        fs::write(outside_inner.join("keep.txt"), b"keep").unwrap();
+        let inner_runtime = fixture.runtime(
+            "java-runtime-epsilon",
+            "25.0.1",
+            Some(old_age),
+        );
+        let inner_link = inner_runtime.join("linked");
+        junction(&inner_link, &outside_inner);
+
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(hidden_runtime.is_dir(), "a component junction is never followed");
+        assert!(hidden_runtime.join("bin").join(JAVA_EXECUTABLE).is_file());
+        assert!(version_link.is_dir(), "a version junction is skipped");
+        assert!(outside_version.join("bin").join(JAVA_EXECUTABLE).is_file());
+        assert!(!inner_runtime.exists(), "the real unused runtime is removed");
+        assert_eq!(
+            fs::read(outside_inner.join("keep.txt")).unwrap(),
+            b"keep",
+            "a junction inside the removed runtime is removed as a link, not walked"
+        );
+        let _ = fs::remove_dir(&component_link);
+        let _ = fs::remove_dir(&version_link);
+    }
+
+    #[test]
+    fn runtime_sweep_does_not_run_while_the_operation_lock_is_held() {
+        let fixture = RuntimeSweepFixture::new();
+        let old = fixture.runtime(
+            "java-runtime-gamma",
+            "17.0.8",
+            Some(Duration::from_secs(31 * 24 * 60 * 60)),
+        );
+        let state = fixture.state(|_| {});
+        let held = state.operation.try_lock().unwrap();
+        sweep_runtimes(&state);
+        assert!(old.is_dir(), "the runtime sweep does not run under the lock");
+        drop(held);
+        sweep_runtimes(&state);
+        assert!(!old.exists(), "the sweep runs once the lock is free");
+    }
+
+    #[test]
+    fn runtime_sweep_removes_only_removing_uuid_folders_from_runtime_staging() {
+        let fixture = RuntimeSweepFixture::new();
+        let staging = fixture.data.join("runtime-staging");
+        let leftover = staging.join(format!("removing-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(leftover.join("bin")).unwrap();
+        fs::write(leftover.join("bin").join(JAVA_EXECUTABLE), b"old").unwrap();
+        let keeping = staging.join(format!("other-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&keeping).unwrap();
+        fs::write(keeping.join("keep.txt"), b"keep").unwrap();
+        let active = staging.join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&active).unwrap();
+        fs::write(active.join("part.bin"), b"active").unwrap();
+        let note = staging.join("notes.txt");
+        fs::write(&note, b"note").unwrap();
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(!leftover.exists(), "the later sweep finishes a leftover removal");
+        assert!(keeping.join("keep.txt").is_file(), "other folders are left alone");
+        assert!(active.join("part.bin").is_file(), "active runtime stages stay");
+        assert!(note.is_file());
+    }
+
+    #[test]
+    fn picking_a_managed_runtime_refreshes_the_last_used_marker() {
+        let fixture = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/core-tests")
+                .join(format!("runtime-pick-{}", uuid::Uuid::new_v4())),
+        )
+        .unwrap();
+        let data = fixture.path().join("data");
+        let root = data.join("runtimes/java-runtime-gamma/17.0.8");
+        let bytes = b"java";
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("bin").join(JAVA_EXECUTABLE), bytes).unwrap();
+        let manifest = json!({"files": {
+            "bin": {"type": "directory"},
+            "bin/java.exe": {"type": "file", "downloads": {"raw": {
+                "url": "",
+                "size": bytes.len(),
+                "sha1": format!("{:x}", Sha1::digest(bytes))
+            }}}
+        }});
+        fs::write(root.join("runtime-manifest.json"), manifest.to_string()).unwrap();
+        let marker = root.join(RUNTIME_MARKER_TEST);
+        fs::write(&marker, b"").unwrap();
+        set_age(&marker, Duration::from_secs(31 * 24 * 60 * 60));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        assert!(runtime.block_on(managed_runtime_intact(&root)), "the marker is not part of the manifest");
+        let managed = JavaRuntime {
+            path: root.join("bin").join(JAVA_EXECUTABLE).to_string_lossy().into_owned(),
+            version: "17.0.8".into(),
+            major: 17,
+            is_64bit: true,
+        };
+        let constraint = java_constraint(&json!({"javaVersion": {"majorVersion": 17}}), None);
+        let auto = Config::default();
+        let selected = runtime
+            .block_on(pick_intact_java(vec![managed.clone()], &auto, &data, &constraint))
+            .unwrap();
+        assert_eq!(selected.path, managed.path);
+        assert!(recent_file(&marker), "picking a managed runtime refreshes the marker");
     }
 }

@@ -1550,6 +1550,25 @@ pub(crate) fn list_managed_servers_inner(
     Ok(result)
 }
 
+/// The Java majors managed servers need. Servers have no Java setting of their
+/// own, so their record of the major is all there is. A malformed record is skipped.
+pub(crate) fn managed_server_java_majors(state: &LauncherState) -> Vec<u32> {
+    let mut majors = Vec::new();
+    let Ok(root) = servers_root(state) else { return majors };
+    let Ok(entries) = fs::read_dir(&root) else { return majors };
+    for entry in entries.flatten() {
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else { continue };
+        if uuid::Uuid::parse_str(&id).is_err() {
+            continue;
+        }
+        let Ok(dir) = server_directory(state, &id) else { continue };
+        if let Some(major) = load_definition(&dir).ok().and_then(|definition| definition.java_major) {
+            majors.push(major);
+        }
+    }
+    majors
+}
+
 #[tauri::command]
 pub fn list_managed_servers(
     state: State<'_, Arc<LauncherState>>,
