@@ -566,20 +566,9 @@ pub(crate) struct LocalProxyReport {
     pub(crate) candidates: Vec<DetectedProxy>,
 }
 
-const LOCAL_PROXY_PORTS: &[(u16, &str)] = &[
-    (7890, "Clash / Mihomo"),
-    (7897, "Clash Verge / Mihomo"),
-    (7891, "Clash"),
-    (10809, "v2rayN"),
-    (10808, "v2rayN / Xray"),
-    (2081, "sing-box / Nekoray"),
-    (20171, "v2rayA"),
-    (1081, "Shadowsocks"),
-    (1087, "Shadowsocks / Surge"),
-    (8118, "Privoxy"),
-    (8888, "Local HTTP proxy"),
-    (3128, "HTTP proxy"),
-];
+/// Ports that local proxy programs listen on by default. A hit is shown by its address alone:
+/// the launcher does not name the program.
+const LOCAL_PROXY_PORTS: &[u16] = &[7890, 7897, 7891, 10809, 10808, 2081, 20171, 1081, 1087, 8118, 8888, 3128];
 
 pub(crate) fn parse_proxy_uri(raw: &str) -> Option<Endpoint> {
     let trimmed = raw.trim();
@@ -808,14 +797,11 @@ pub(crate) async fn detect_local_proxies_inner(exclude_ports: &[u16]) -> LocalPr
     let env_proxies = detect_env_proxies(|key| std::env::var(key).ok());
 
     let mut handles = Vec::new();
-    for &(port, label) in LOCAL_PROXY_PORTS {
+    for &port in LOCAL_PROXY_PORTS {
         if exclude_ports.contains(&port) {
             continue;
         }
-        handles.push((
-            label,
-            tokio::spawn(async move { probe_local_http_proxy(port).await }),
-        ));
+        handles.push(tokio::spawn(async move { probe_local_http_proxy(port).await }));
     }
 
     let mut candidates = Vec::new();
@@ -827,9 +813,9 @@ pub(crate) async fn detect_local_proxies_inner(exclude_ports: &[u16]) -> LocalPr
             candidates.push(env_proxy);
         }
     }
-    for (label, handle) in handles {
+    for handle in handles {
         if let Ok(Some(endpoint)) = handle.await {
-            let item = detected_from_endpoint(endpoint, "localPort", label);
+            let item = detected_from_endpoint(endpoint, "localPort", "");
             if !candidates.iter().any(|c| c.url == item.url) {
                 candidates.push(item);
             }

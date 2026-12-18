@@ -152,6 +152,7 @@
         "proxySystem": "Following Windows system proxy ({{url}}).",
         "proxyEnvironmentFound": "Environment variable {{label}} specifies the proxy {{url}}.",
         "proxyLocalFound": "Detected local proxy {{url}} ({{label}}).",
+        "proxyLocalFoundPlain": "Detected local proxy {{url}}.",
         "proxyCustom": "Will use custom proxy {{url}}.",
         "proxyOff": "Proxy off. Connecting directly.",
         "proxyDirect": "Following system proxy (no proxy active; direct connection).",
@@ -168,7 +169,7 @@
         "sourceHints": {
           "official": "Use only official sources for the game and mod loaders.",
           "auto": "Tries the official source first unless it fails to respond or BMCLAPI is much faster. The other source is a fallback.",
-          "bmclapi": "This community mirror may be faster in mainland China."
+          "bmclapi": "This community mirror may be faster in the Chinese mainland."
         }
       },
       "lumen": {

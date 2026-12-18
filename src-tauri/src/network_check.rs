@@ -221,11 +221,11 @@ pub fn is_cgnat_v4(ip: Ipv4Addr) -> bool {
     a == 100 && (64..=127).contains(&b)
 }
 
-/// Clash/mihomo/sing-box TUN mode commonly uses 198.18.0.0/15 as its local
+/// Local proxies in TUN mode commonly use 198.18.0.0/15 as its local
 /// route and fake-IP DNS range. Nothing else uses this benchmarking range, so
 /// a local route or a STUN host resolving there is a tunnel signal.
 ///
-/// The v2rayN and NekoBox default TUN addresses (172.18.0.1/30, 172.19.0.1)
+/// Other common default TUN addresses (172.18.0.1/30, 172.19.0.1)
 /// are deliberately not matched: they sit in 172.16.0.0/12, which ordinary
 /// office and home LANs, Docker networks and WSL/Hyper-V switches also use.
 /// Telling them apart needs the route's adapter type (Wintun) and prefix

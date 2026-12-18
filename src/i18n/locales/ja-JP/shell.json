@@ -151,6 +151,7 @@
         "proxySystem": "Windows システムプロキシに従います（{{url}}）。",
         "proxyEnvironmentFound": "環境変数 {{label}} でプロキシ {{url}} が指定されています。",
         "proxyLocalFound": "ローカルプロキシ {{url}}（{{label}}）を検出しました。",
+        "proxyLocalFoundPlain": "ローカルプロキシ {{url}} を検出しました。",
         "proxyCustom": "カスタムプロキシ {{url}} を使用します。",
         "proxyOff": "プロキシはオフです。直接接続します。",
         "proxyDirect": "システム設定に従います。プロキシが無効のため直接接続します。",
@@ -167,7 +168,7 @@
         "sourceHints": {
           "official": "ゲームと MODローダーは公式配信元からのみ取得します。",
           "auto": "通常は公式を優先し、応答がない場合や BMCLAPI の方が明らかに速い場合は BMCLAPI を優先します。失敗時はもう一方を試します。",
-          "bmclapi": "中国本土では、このコミュニティミラーの方が速い場合があります。"
+          "bmclapi": "中国大陸では、このコミュニティミラーの方が速い場合があります。"
         }
       },
       "lumen": {

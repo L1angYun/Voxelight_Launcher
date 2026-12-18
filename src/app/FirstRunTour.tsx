@@ -829,7 +829,9 @@ export function FirstRunTour({
                           {proxyStatus && " "}
                           {candidate.source === "environment"
                             ? t("shell:tour.oobe.environment.proxyEnvironmentFound", { url: candidate.url, label: candidate.label })
-                            : t("shell:tour.oobe.environment.proxyLocalFound", { url: candidate.url, label: candidate.label })}
+                            : candidate.label
+                              ? t("shell:tour.oobe.environment.proxyLocalFound", { url: candidate.url, label: candidate.label })
+                              : t("shell:tour.oobe.environment.proxyLocalFoundPlain", { url: candidate.url })}
                         </>
                       )}
                     </span>

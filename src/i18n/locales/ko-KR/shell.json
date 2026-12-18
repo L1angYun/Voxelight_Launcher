@@ -151,6 +151,7 @@
         "proxySystem": "Windows 시스템 프록시를 따르는 중({{url}}).",
         "proxyEnvironmentFound": "환경 변수 {{label}}에 프록시 {{url}}이(가) 지정되어 있습니다.",
         "proxyLocalFound": "로컬 프록시 {{url}} 감지됨({{label}}).",
+        "proxyLocalFoundPlain": "로컬 프록시 {{url}} 감지됨.",
         "proxyCustom": "사용자 지정 프록시 {{url}} 사용 예정.",
         "proxyOff": "프록시가 꺼져 있어 직접 연결합니다.",
         "proxyDirect": "시스템 프록시 따르기(활성 프록시 없음, 직접 연결).",
@@ -167,7 +168,7 @@
         "sourceHints": {
           "official": "게임과 모드 로더는 각각 공식 배포처에서만 다운로드합니다.",
           "auto": "공식 소스를 우선 사용하되, 응답이 없거나 BMCLAPI가 훨씬 빠르면 BMCLAPI를 먼저 사용합니다. 실패하면 다른 소스를 시도합니다.",
-          "bmclapi": "중국 본토에서는 이 커뮤니티 미러가 더 빠를 수 있습니다."
+          "bmclapi": "중국 대륙에서는 이 커뮤니티 미러가 더 빠를 수 있습니다."
         }
       },
       "lumen": {

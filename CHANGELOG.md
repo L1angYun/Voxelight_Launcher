@@ -41,6 +41,7 @@ The first stable release. Since rc.4, a patched lwjgl.dll ends the start crash o
 - **Lumen starts from the cause the launcher already found.** When Lumen opens by itself after the known LWJGL crash at start, or after the patched lwjgl.dll seems to have failed to load, it is told that cause, and whether the instance goes back to the original file.
 - **The Home character walks while a game launches.** It used to break into a sprint as the game started. Once the game is running, the character comes to rest so the game keeps the graphics card, and it walks again for the next launch. Walking and running now share one gait modelled on Minecraft's own: the stride grows from standing and winds down when it stops, and a change of pace carries on from the pose on screen instead of freezing it. The cape lifts with speed and settles after a stop.
 - Home no longer shows a caption under the default character.
+- **Region names follow official usage in every language**, for example "the Chinese mainland" in English. A local proxy the launcher detects is listed by its address and port only.
 
 ### Fixed
 - **DeepSeek can follow a second question after using tools.** Lumen keeps the reasoning returned with each tool call and the final answer for the next turn. Provider error messages no longer expose private response text.
@@ -475,7 +476,7 @@ _Pre-release beta for 0.7.0._
   - Disabling a folder data pack really unloads it.
   - A new file drop no longer breaks an import from an earlier drop.
   - Import size limits follow the detected pack format.
-- **Network check**: recognises Clash/mihomo-style TUN tunnels instead of reporting the proxy's address as a direct-connect address, and a local web server is no longer offered as a proxy.
+- **Network check**: recognises the tunnel that a local proxy opens in TUN mode instead of reporting the proxy's address as a direct-connect address, and a local web server is no longer offered as a proxy.
 - **Beta channel**: no longer falls back to the stable feed when GitHub rate-limits.
 - **Interface**:
   - The empty home page keeps its two actions on one row.

@@ -153,6 +153,7 @@
         "proxySystem": "Proxy del sistema de Windows ({{url}})",
         "proxyEnvironmentFound": "La variable de entorno {{label}} indica el proxy {{url}}.",
         "proxyLocalFound": "Se detectó el proxy local {{url}} ({{label}}).",
+        "proxyLocalFoundPlain": "Se detectó el proxy local {{url}}.",
         "proxyCustom": "Se usará el proxy personalizado {{url}}.",
         "proxyOff": "Proxy desactivado. Conexión directa.",
         "proxyDirect": "Proxy del sistema inactivo. Conexión directa.",
@@ -169,7 +170,7 @@
         "sourceHints": {
           "official": "Solo fuentes oficiales del juego y de los cargadores de mods.",
           "auto": "Da prioridad a la fuente oficial, salvo que no responda o que BMCLAPI sea mucho más rápida. La otra queda como alternativa.",
-          "bmclapi": "Este espejo puede ser más rápido en China continental."
+          "bmclapi": "Este espejo puede ser más rápido en la parte continental de China."
         }
       },
       "lumen": {

@@ -319,7 +319,8 @@ describe("FirstRunTour", () => {
 
   it.each([
     ["environment", "corp.example", "HTTPS_PROXY", "Environment variable HTTPS_PROXY specifies the proxy http://corp.example:8080."],
-    ["localPort", "127.0.0.1", "Local", "Detected local proxy http://127.0.0.1:8080 (Local)."],
+    ["windowsSystem", "127.0.0.1", "Windows", "Detected local proxy http://127.0.0.1:8080 (Windows)."],
+    ["localPort", "127.0.0.1", "", "Detected local proxy http://127.0.0.1:8080."],
   ])("identifies a proxy from %s alongside a custom proxy", async (source, host, label, message) => {
     const stub = installLauncher();
     Object.assign(stub.config, { proxyMode: "custom", proxyScheme: "http", proxyHost: "other.example", proxyPort: 8080 });

@@ -445,7 +445,7 @@ pub fn catalog() -> Vec<ToolSpec> {
 
         ToolSpec {
             name: "detect_local_proxies",
-            description: "Inspect the Windows system proxy, environment proxy variables, and local loopback HTTP proxy listeners (e.g. Clash/v2rayN) without reading credentials.",
+            description: "Inspect the Windows system proxy, environment proxy variables, and local loopback HTTP proxy listeners on common proxy ports without reading credentials.",
             tier: ToolTier::ReadOnly,
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         },
