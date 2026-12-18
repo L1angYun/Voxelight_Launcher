@@ -148,6 +148,9 @@ pub(crate) fn migrate_state_json(mut value: Value) -> Result<Value, String> {
         .ok_or_else(|| "配置根节点必须是对象".to_string())?;
     // Only the old default is ambiguous. Mark every profile before a later explicit Stable choice.
     let migrated = root.insert("updateChannelMigrated".into(), Value::Bool(true));
+    // Before automatic memory, a config had no mode and was read as manual with
+    // the old 4096 MB default. Move that untouched default to automatic once.
+    let memory_migrated = root.insert("memoryModeMigrated".into(), Value::Bool(true));
     let legacy_folder = {
         let config = root
             .entry("config")
@@ -156,6 +159,13 @@ pub(crate) fn migrate_state_json(mut value: Value) -> Result<Value, String> {
             .ok_or_else(|| "config 必须是对象".to_string())?;
         if migrated != Some(Value::Bool(true)) && config.get("updateChannel").and_then(Value::as_str) == Some("stable") {
             config.insert("updateChannel".into(), Value::String("auto".into()));
+        }
+        if memory_migrated != Some(Value::Bool(true))
+            && config.get("memoryMode").and_then(Value::as_str).unwrap_or("manual") == "manual"
+            && config.get("maxMemoryMb").and_then(Value::as_u64).unwrap_or(4096) == 4096
+            && config.get("minMemoryMb").is_none_or(Value::is_null)
+        {
+            config.insert("memoryMode".into(), Value::String("auto".into()));
         }
         config
             .entry("effects")
@@ -1764,6 +1774,42 @@ mod tests {
             drop(state);
             let reopened = LauncherState::load_from(primary).unwrap();
             assert_eq!(reopened.snapshot().unwrap().config.update_channel, "stable", "{old}");
+        }
+    }
+
+    #[test]
+    fn memory_mode_moves_the_untouched_legacy_default_to_automatic_once() {
+        // Before automatic memory, configs had no mode and were read as manual
+        // with the old 4096 MB default, which nobody chose. A manual value or
+        // minimum someone set stays as it is.
+        let cases = [
+            (serde_json::json!({}), "auto"),
+            (serde_json::json!({"maxMemoryMb": 4096}), "auto"),
+            (serde_json::json!({"maxMemoryMb": 4096, "memoryMode": "manual"}), "auto"),
+            (serde_json::json!({"maxMemoryMb": 4096, "memoryMode": "manual", "minMemoryMb": null}), "auto"),
+            (serde_json::json!({"maxMemoryMb": 6144, "memoryMode": "manual"}), "manual"),
+            (serde_json::json!({"maxMemoryMb": 4096, "memoryMode": "manual", "minMemoryMb": 1024}), "manual"),
+            (serde_json::json!({"maxMemoryMb": 4096, "memoryMode": "auto"}), "auto"),
+        ];
+        for (config, expected) in cases {
+            let (root, _, _) = bom_state_fixture();
+            let primary = root.path().join("primary");
+            let file = primary.join(STATE_FILE);
+            let raw = serde_json::json!({"schemaVersion": 2, "config": config.clone()});
+            fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
+            let state = LauncherState::load_from(primary.clone()).unwrap();
+            assert_eq!(state.snapshot().unwrap().config.memory_mode, expected, "{config}");
+            let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            assert_eq!(saved["config"]["memoryMode"], expected, "{config}");
+            // Choosing manual 4096 afterwards is a real choice and survives a restart.
+            state.update(|data| {
+                data.config.memory_mode = "manual".into();
+                data.config.max_memory_mb = 4096;
+                Ok(())
+            }).unwrap();
+            drop(state);
+            let reopened = LauncherState::load_from(primary).unwrap();
+            assert_eq!(reopened.snapshot().unwrap().config.memory_mode, "manual", "{config}");
         }
     }
 

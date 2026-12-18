@@ -502,6 +502,8 @@ pub struct Persisted {
     pub schema_version: u32,
     /// A saved "stable" is now an explicit choice, even on a pre-release build.
     pub update_channel_migrated: bool,
+    /// The untouched pre-automatic memory default has been moved to automatic.
+    pub memory_mode_migrated: bool,
     #[serde(serialize_with = "serialize_config", deserialize_with = "deserialize_config")]
     pub config: Config,
     pub accounts: Vec<Account>,
@@ -544,6 +546,7 @@ impl Default for Persisted {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
             update_channel_migrated: true,
+            memory_mode_migrated: true,
             config: Config::default(),
             accounts: Vec::new(),
             pending_credential_removals: Default::default(),
