@@ -21,6 +21,12 @@ describe("assistant stylesheet", () => {
     expect(css).toMatch(/\.vx-assistant-dialog \.vx-dialog__header p \{ [^}]*font-family: var\(--font-mono\);/);
   });
 
+  it("keeps a wide table, code block or long word inside the message column", () => {
+    // A grid track sized auto grows to its widest child; minmax(0, 1fr) lets the
+    // table and code blocks scroll inside the column instead.
+    expect(css).toMatch(/\.vx-assistant-message__content \{ [^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  });
+
   it("keeps the message role on the secondary text tone", () => {
     expect(css).toMatch(/\.vx-assistant-message__role \{ color: var\(--text-secondary\);/);
   });

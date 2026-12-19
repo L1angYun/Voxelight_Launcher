@@ -581,6 +581,7 @@
     },
     "toolDescriptions": {
       "toggle_instance_resource": "Activa o desactiva un mod, paquete de recursos o shader en una instancia detenida.",
+      "update_instance_resource": "Actualiza un mod, paquete de recursos o shader de una instancia detenida a una versión más nueva. La actualización queda en el historial de recursos y se puede deshacer.",
       "toggle_world_datapack": "Activa o desactiva un paquete de datos en un mundo de una instancia detenida.",
       "create_instance": "Crea una instancia nueva a partir de una versión de Minecraft instalada.",
       "update_instance_notes": "Cambia las notas o la categoría de una instancia.",

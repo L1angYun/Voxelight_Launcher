@@ -580,6 +580,7 @@
     },
     "toolDescriptions": {
       "toggle_instance_resource": "Turn a mod, resource pack or shader pack on or off in a stopped instance.",
+      "update_instance_resource": "Update a mod, resource pack or shader pack in a stopped instance to a newer version. The update goes into the resource history and can be rolled back.",
       "toggle_world_datapack": "Turn a data pack on or off in a world of a stopped instance.",
       "create_instance": "Create a new instance from an installed Minecraft version.",
       "update_instance_notes": "Change the notes or category of an instance.",

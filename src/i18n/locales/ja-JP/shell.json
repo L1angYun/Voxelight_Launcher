@@ -578,6 +578,7 @@
     },
     "toolDescriptions": {
       "toggle_instance_resource": "停止中のインスタンスで MOD、リソースパック、シェーダーパックを有効または無効にします。",
+      "update_instance_resource": "停止中のインスタンスの MOD、リソースパック、シェーダーパックを新しいバージョンに更新します。更新はリソース履歴に残り、元に戻せます。",
       "toggle_world_datapack": "停止中のインスタンスのワールドでデータパックを有効または無効にします。",
       "create_instance": "インストール済みの Minecraft バージョンから新しいインスタンスを作成します。",
       "update_instance_notes": "インスタンスのメモまたはカテゴリを変更します。",

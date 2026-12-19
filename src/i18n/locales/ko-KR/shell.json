@@ -578,6 +578,7 @@
     },
     "toolDescriptions": {
       "toggle_instance_resource": "중지된 인스턴스에서 모드, 리소스 팩 또는 셰이더 팩을 켜거나 끕니다.",
+      "update_instance_resource": "중지된 인스턴스의 모드, 리소스 팩 또는 셰이더 팩을 새 버전으로 업데이트합니다. 업데이트는 리소스 기록에 남으며 되돌릴 수 있습니다.",
       "toggle_world_datapack": "중지된 인스턴스의 월드에서 데이터 팩을 켜거나 끕니다.",
       "create_instance": "설치된 Minecraft 버전으로 새 인스턴스를 만듭니다.",
       "update_instance_notes": "인스턴스의 메모나 분류를 변경합니다.",

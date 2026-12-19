@@ -175,6 +175,14 @@ describe("MarkdownText", () => {
     expect(container.textContent).toContain("snake_case_name");
   });
 
+  it("nests emphasis in bold when their closing stars run together", async () => {
+    await render("***both*** then **bold *and em***");
+    const strong = [...container.querySelectorAll("strong")];
+    expect(strong.map((node) => node.textContent)).toEqual(["both", "bold and em"]);
+    expect(strong.map((node) => node.querySelector("em")?.textContent)).toEqual(["both", "and em"]);
+    expect(container.textContent).not.toContain("*");
+  });
+
   it("keeps single line breaks when the host asks, as a chat reply needs", async () => {
     await render("第一行\n第二行", undefined, true);
     const paragraph = container.querySelector("p")!;

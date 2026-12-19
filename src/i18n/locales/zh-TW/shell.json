@@ -578,6 +578,7 @@
     },
     "toolDescriptions": {
       "toggle_instance_resource": "在已停止的實例中啟用或停用某個模組、資源包或光影包。",
+      "update_instance_resource": "把已停止的實例中某個模組、資源包或光影包更新到新版本。更新會記入資源歷史，可以撤回。",
       "toggle_world_datapack": "為實例中的世界啟用或停用資料包。實例必須已停止執行。",
       "create_instance": "使用已安裝的 Minecraft 版本建立新實例。",
       "update_instance_notes": "修改實例的備註或分類。",

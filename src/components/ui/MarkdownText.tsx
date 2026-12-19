@@ -112,7 +112,10 @@ function parseInline(text: string): InlineNode[] {
     }
 
     if (text.startsWith("**", at)) {
-      const end = text.indexOf("**", at + 2);
+      let end = text.indexOf("**", at + 2);
+      // In a closing run of three or more stars, bold closes on the last two, so
+      // ***both*** and **bold *em*** keep their inner emphasis.
+      while (end !== -1 && text[end + 2] === "*") end += 1;
       if (end > at + 2) {
         flush();
         nodes.push({ kind: "strong", children: parseInline(text.slice(at + 2, end)) });
