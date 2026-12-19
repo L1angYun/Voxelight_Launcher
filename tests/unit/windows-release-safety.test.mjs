@@ -107,7 +107,7 @@ test("H09 registered path contract matches the current NSIS template and retains
   assert.equal(nsisValue("MANUFACTURER"), "{{manufacturer}}");
   const paths = probePowerShell(String.raw`
 . (Join-Path $root 'scripts/installer-safety.ps1')
-$config = Get-Content -Raw (Join-Path $root 'src-tauri/tauri.conf.json') | ConvertFrom-Json
+$config = Get-Content -Raw -Encoding UTF8 (Join-Path $root 'src-tauri/tauri.conf.json') | ConvertFrom-Json
 Get-VoxelightInstallerRegistryPaths $config.productName | ConvertTo-Json -Compress
 `);
   assert.equal(paths.UninstallKey, expand(nsisValue("UNINSTKEY")));

@@ -287,7 +287,7 @@ if ($code -ne 0) {
     exit $code
 }
 
-$tauriConfig = Get-Content -Raw -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') | ConvertFrom-Json
+$tauriConfig = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') | ConvertFrom-Json
 $productName = [string]$tauriConfig.productName
 $version = [string]$tauriConfig.version
 $releaseSetupName = "VoxelightLauncher-$version-x64-setup.exe"

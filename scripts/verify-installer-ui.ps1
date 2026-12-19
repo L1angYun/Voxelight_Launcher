@@ -12,7 +12,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $project = Split-Path -Parent $PSScriptRoot
-$config = Get-Content -Raw (Join-Path $project "src-tauri/tauri.conf.json") | ConvertFrom-Json
+$config = Get-Content -Raw -Encoding UTF8 (Join-Path $project "src-tauri/tauri.conf.json") | ConvertFrom-Json
 . (Join-Path $PSScriptRoot 'installer-safety.ps1')
 Assert-CleanInstallerAccount $config.productName
 

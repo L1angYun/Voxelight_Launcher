@@ -138,3 +138,13 @@ test("every CI job that runs the public secrets guard checks out the full histor
   }
   assert.ok(guardedJobs > 0, "the workflow runs the public secrets guard");
 });
+
+test("PowerShell scripts read the UTF-8 Tauri config as UTF-8", () => {
+  // Windows PowerShell 5.1 reads a file without -Encoding in the ANSI code page,
+  // which garbles the config's Chinese description and breaks ConvertFrom-Json.
+  const readers = ["scripts/build.ps1", "scripts/verify-installer-ui.ps1", "tests/unit/windows-release-safety.test.mjs"]
+    .flatMap(name => source(name).split(/\r?\n/).map(line => ({ name, line })))
+    .filter(({ line }) => /Get-Content\b/.test(line) && /tauri\.conf\.json/.test(line));
+  assert.ok(readers.length >= 3, "every reader of tauri.conf.json is checked");
+  for (const { name, line } of readers) assert.match(line, /-Encoding\s+UTF8\b/, `${name}: ${line.trim()}`);
+});
