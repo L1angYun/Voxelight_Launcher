@@ -482,7 +482,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "update_instance_resource",
-            description: "Apply one available update to a mod, resource pack, or shader pack in a registered stopped instance. Pass the source, fileName, newVersionId, and optional newFileId exactly as returned by check_instance_resource_updates; update_instance_resource requires those ids from that check. The instance must be stopped: a running instance is refused, so tell the player to stop the game first. The update is recorded in resource history and can be rolled back. Call this tool once per resource to update several in one turn. Do not use it for manualOnly rows; those are downloaded by hand from their project page.",
+            description: "Apply one available update to a mod, resource pack, or shader pack in a registered stopped instance. Pass the source, fileName, newVersionId, and optional newFileId exactly as returned by check_instance_resource_updates; update_instance_resource requires those ids from that check. The instance must be stopped: a running instance is refused, so tell the player to stop the game first. The update is recorded in resource history and can be rolled back. Call this tool once per resource to update several; one reply can call at most 16 tools, so update more than 16 resources in batches across replies. Do not use it for manualOnly rows; those are downloaded by hand from their project page.",
             tier: ToolTier::Controlled,
             input_schema: json!({
                 "type": "object",

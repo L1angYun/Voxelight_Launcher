@@ -9,7 +9,10 @@ use std::collections::HashSet;
 
 const INVALID: &str = "assistant.invalidReplay";
 const MAX_DISPLAY_BYTES: usize = 32 * 1024;
-const MAX_CALLS: usize = super::llm::MAX_RESPONSE_CALLS;
+/// Hard ceiling for one provider reply. The turn loop handles replies above
+/// its per-reply limit of 16 by deferring the extra calls to the next reply,
+/// so this only rejects replies larger than four batches (64 calls).
+const MAX_CALLS: usize = super::llm::MAX_RESPONSE_CALLS * 4;
 
 // Display uses the first reported count. Budget settlement checks every count.
 pub(super) const REASONING_TOKEN_PATHS: &[&str] = &[

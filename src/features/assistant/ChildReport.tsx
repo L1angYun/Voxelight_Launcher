@@ -75,7 +75,7 @@ export function ChildReport({ child, toolLabel }: { child: AssistantChildTrace; 
                 status: mapTraceStatus(call.status),
                 rawStatus: call.status,
                 statusLabel: t(`shell:assistant.traceStatus.${call.status}`),
-                summary: visibleSummary(call),
+                summary: visibleSummary(call, t),
               }))}
               ariaLabel={t("shell:assistant.child.calls")}
               expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}

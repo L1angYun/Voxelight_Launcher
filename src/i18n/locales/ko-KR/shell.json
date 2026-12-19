@@ -618,7 +618,18 @@
       "denied": "거부됨",
       "blocked": "차단됨",
       "expired": "만료됨",
-      "error": "실패"
+      "error": "실패",
+      "deferred": "다음 응답에서 실행"
+    },
+    "traceRefusal": {
+      "readOnlyBlocked": "권한이 읽기 전용으로 바뀌어 작업이 차단되었습니다.",
+      "approvalExpired": "승인이 만료되었습니다. 이 작업을 다시 확인해 주세요.",
+      "userDenied": "이 작업을 거부했습니다.",
+      "turnCallLimit": "이 메시지의 Lumen 도구 호출 한도에 도달했습니다.",
+      "turnExpired": "이 메시지 처리 시간이 초과되었습니다.",
+      "wakeBlocked": "자동 점검은 읽기만 하고 변경하지 않습니다. 수정이 필요하면 Lumen에게 요청하세요.",
+      "toolNotOffered": "이 요청에는 이 도구가 제공되지 않았습니다.",
+      "turnTooLarge": "이 메시지에 작업이 너무 많아 승인을 위해 일시 중지할 수 없습니다."
     },
     "approvalTitle": "Lumen 작업 승인",
     "approvalDescription": "제어 모드에서는 Lumen이 런처 상태를 변경하기 전에 사용자의 확인이 필요합니다.",

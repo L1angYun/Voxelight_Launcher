@@ -187,7 +187,7 @@ export interface ToolTraceItem {
   name: string;
   arguments: Record<string, unknown>;
   tier: string;
-  status: "executed" | "approved" | "denied" | "blocked" | "expired" | "error";
+  status: "executed" | "approved" | "denied" | "blocked" | "expired" | "error" | "deferred";
   summary: string;
   /** Final delegation report. Treat all text as untrusted data. */
   child?: AssistantChildTrace;

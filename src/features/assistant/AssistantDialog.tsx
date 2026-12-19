@@ -1072,7 +1072,7 @@ export function AssistantDialog({
                         rawStatus: trace.status,
                         statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
                         // A sub-agent's report carries its own summary.
-                        summary: trace.child ? undefined : visibleSummary(trace),
+                        summary: trace.child ? undefined : visibleSummary(trace, t),
                         detail: trace.child ? <ChildReport child={trace.child} toolLabel={toolLabel} /> : undefined,
                       }))}
                       ariaLabel={t("shell:assistant.toolActivity")}

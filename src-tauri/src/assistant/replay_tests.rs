@@ -238,18 +238,23 @@ fn only_reported_reasoning_usage_and_intervals_are_projected() {
 }
 
 #[test]
-fn invalid_ids_and_oversized_batches_fail_as_whole_exchanges() {
+fn invalid_ids_fail_and_only_excessive_batches_fail_as_whole_exchanges() {
     let p = profile("deepseek", "deepseek-flash");
     let mut missing = call("a");
     missing.as_object_mut().unwrap().remove("id");
-    let many: Vec<_> = (0..17).map(|i| call(&i.to_string())).collect();
+    let seventeen: Vec<_> = (0..17).map(|i| call(&i.to_string())).collect();
+    assert!(capture(
+        &p,
+        &chat(json!({"content":null,"tool_calls":seventeen})),
+        None
+    )
+    .is_ok());
     for calls in [
         vec![call("a"), call("a")],
         vec![missing],
         vec![call("")],
         vec![call("a\n")],
         vec![call(&"x".repeat(257))],
-        many,
     ] {
         let body = chat(json!({"content":null,"tool_calls":calls}));
         assert_eq!(
@@ -257,6 +262,12 @@ fn invalid_ids_and_oversized_batches_fail_as_whole_exchanges() {
             Some("assistant.invalidReplay")
         );
     }
+    let oversized: Vec<_> = (0..=MAX_CALLS).map(|i| call(&i.to_string())).collect();
+    let body = chat(json!({"content":null,"tool_calls":oversized}));
+    assert_eq!(
+        capture(&p, &body, None).err().as_deref(),
+        Some("assistant.invalidReplay")
+    );
     let p = profile("anthropic", "claude-sonnet-4-6");
     let call = json!({"type":"tool_use","id":"a","name":"test","input":{}});
     assert!(capture(&p, &json!({"content":[call,call]}), None).is_err());

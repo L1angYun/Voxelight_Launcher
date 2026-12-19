@@ -618,7 +618,18 @@
       "denied": "拒否済み",
       "blocked": "ブロック済み",
       "expired": "期限切れ",
-      "error": "失敗"
+      "error": "失敗",
+      "deferred": "次の応答で実行"
+    },
+    "traceRefusal": {
+      "readOnlyBlocked": "権限が読み取り専用になったため、操作はブロックされました。",
+      "approvalExpired": "承認の有効期限が切れました。この操作をもう一度確認してください。",
+      "userDenied": "この操作は却下されました。",
+      "turnCallLimit": "このメッセージの Lumen ツール呼び出し上限に達しました。",
+      "turnExpired": "このメッセージの処理がタイムアウトしました。",
+      "wakeBlocked": "自動チェックは読み取りのみで、変更は行いません。修正が必要なときは Lumen に頼んでください。",
+      "toolNotOffered": "このリクエストではこのツールは提供されていません。",
+      "turnTooLarge": "このメッセージの操作が多すぎるため、承認待ちで一時停止できません。"
     },
     "approvalTitle": "Lumen の操作を承認",
     "approvalDescription": "制御モードでは、Lumen がランチャーに変更を加える前に必ず確認を求めます。",

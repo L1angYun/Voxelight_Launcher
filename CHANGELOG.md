@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Lumen can update many mods at once.** Asking Lumen to update more than 16 mods in one go ended with an error saying the conversation record was incomplete or unsafe, and a new conversation started. Lumen now works through them in batches of 16; a step left for the next batch shows as such instead of as a failure. The lines under Lumen's steps that say why one did not run are now in the language of the interface.
+
 ## [0.7.1] - 2026-12-19
 
 A fix release after 0.7.0. Most of it fixes what turned up once 0.7.0 was out; Lumen can also fill the window and update mods, and the other pages use more of a large screen.

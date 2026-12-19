@@ -349,6 +349,25 @@ fn envelope(content: &Value) -> Value {
     serde_json::from_str::<Value>(text).unwrap()["untrustedToolResult"].clone()
 }
 
+fn tool_result_data(request: &Value, id: &str) -> Value {
+    let messages = request["messages"].as_array().expect("messages");
+    for message in messages {
+        if message["tool_call_id"] == id {
+            let content = message["content"].as_str().expect("tool result content");
+            let parsed: Value = serde_json::from_str(content).unwrap();
+            return parsed["untrustedToolResult"]["data"].clone();
+        }
+        if let Some(blocks) = message["content"].as_array() {
+            if let Some(block) = blocks.iter().find(|block| block["tool_use_id"] == id) {
+                let content = block["content"].as_str().expect("tool result content");
+                let parsed: Value = serde_json::from_str(content).unwrap();
+                return parsed["untrustedToolResult"]["data"].clone();
+            }
+        }
+    }
+    panic!("missing tool result for {id}");
+}
+
 fn multiplayer_server_count(ctx: &ToolContext) -> u64 {
     block_on(tools::execute_tool(
         ctx,
@@ -1323,6 +1342,138 @@ fn per_response_and_turn_limits_cover_reads_and_continue_across_approval() {
         let messages = requests[index]["messages"].as_array().unwrap();
         let result = messages.iter().find(|message| message["tool_call_id"] == id).unwrap();
         assert_eq!(envelope(&result["content"])["data"]["reason"], reason);
+    }
+}
+
+#[test]
+fn per_reply_limit_in_full_access_runs_first_16_and_defers_the_rest() {
+    for provider in ["openai", "anthropic"] {
+        let calls: Vec<(&str, &str, Value)> = (0..17)
+            .map(|index| (cid(&format!("read{index}")), "list_instances", json!({})))
+            .collect();
+        let again = cid("again");
+        let retry = [(again, "list_instances", json!({}))];
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![openai_calls(&calls), openai_calls(&retry), openai_text("All listed.")])
+        } else {
+            MockProvider::anthropic(vec![anthropic_calls(&calls), anthropic_calls(&retry), anthropic_text("All listed.")])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "fullAccess");
+
+        let response = block_on(run_turn(&ctx, user_turn("List everything"))).unwrap();
+        assert_eq!(response.reply, "All listed.", "{provider}");
+        assert!(response.error.is_none(), "{provider}");
+        for (id, _, _) in &calls[..16] {
+            assert_eq!(trace(&response, id).status, "executed", "{provider}");
+        }
+        let deferred = trace(&response, calls[16].0);
+        assert_eq!(deferred.status, "deferred", "{provider}");
+        assert_eq!(deferred.summary, RESPONSE_CALL_LIMIT, "{provider}");
+        assert!(RESPONSE_CALL_LIMIT.contains("did not run"));
+        assert!(RESPONSE_CALL_LIMIT.contains("next reply"));
+        assert_eq!(trace(&response, again).status, "executed", "{provider}");
+
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 3, "{provider}");
+        let system = if provider == "openai" {
+            requests[0]["messages"][0]["content"].as_str().unwrap()
+        } else {
+            requests[0]["system"].as_str().unwrap()
+        };
+        assert!(system.contains("at most 16 tools"), "{provider}");
+        let tool = requests[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| {
+                tool["function"]["name"] == "update_instance_resource" || tool["name"] == "update_instance_resource"
+            })
+            .unwrap();
+        let description = tool["function"]["description"]
+            .as_str()
+            .or_else(|| tool["description"].as_str())
+            .unwrap();
+        assert!(description.contains("at most 16 tools"), "{provider}");
+        assert!(description.contains("batches"), "{provider}");
+        let refused = tool_result_data(&requests[1], calls[16].0);
+        assert_eq!(refused["denied"], true, "{provider}");
+        assert_eq!(refused["reason"], RESPONSE_CALL_LIMIT, "{provider}");
+        for (id, _, _) in &calls[..16] {
+            let data = tool_result_data(&requests[1], id);
+            assert!(data.get("error").is_none(), "{provider}: {id}");
+        }
+        let rerun = tool_result_data(&requests[2], again);
+        assert_eq!(rerun["count"], 1, "{provider}");
+    }
+}
+
+#[test]
+fn per_reply_limit_in_controlled_mode_asks_for_16_and_retries_the_rest() {
+    for provider in ["openai", "anthropic"] {
+        let calls: Vec<(&str, &str, Value)> = (0..17)
+            .map(|index| {
+                (
+                    cid(&format!("write{index}")),
+                    "update_instance_notes",
+                    json!({ "instanceId": "inst-1", "notes": format!("note {index}") }),
+                )
+            })
+            .collect();
+        let retry_id = cid("retry");
+        let retry = [(retry_id, "update_instance_notes", calls[16].2.clone())];
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![openai_calls(&calls), openai_calls(&retry), openai_text("All updated.")])
+        } else {
+            MockProvider::anthropic(vec![anthropic_calls(&calls), anthropic_calls(&retry), anthropic_text("All updated.")])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "controlled");
+
+        let first = block_on(run_turn(&ctx, user_turn("Update all notes"))).unwrap();
+        assert_eq!(first.pending_approvals.len(), 16, "{provider}");
+        let pending_ids: Vec<&str> = first.pending_approvals.iter().map(|call| call.id.as_str()).collect();
+        let first_ids: Vec<&str> = calls[..16].iter().map(|call| call.0).collect();
+        assert_eq!(pending_ids, first_ids, "{provider}");
+        assert_eq!(first.traces.len(), 1, "{provider}");
+        assert_eq!(trace(&first, calls[16].0).status, "deferred", "{provider}");
+        assert_eq!(trace(&first, calls[16].0).summary, RESPONSE_CALL_LIMIT, "{provider}");
+        assert!(first.pending_approvals.iter().all(|call| call.id != calls[16].0));
+        assert_eq!(notes(&ctx), "Initial note", "{provider}");
+
+        let approved: Vec<&str> = calls[..16].iter().map(|call| call.0).collect();
+        let second = block_on(run_turn(&ctx, continue_turn(first.continuation.unwrap(), &approved, &[]))).unwrap();
+        assert_eq!(second.pending_approvals.len(), 1, "{provider}");
+        assert_eq!(second.pending_approvals[0].id, retry_id, "{provider}");
+        assert_eq!(second.pending_approvals[0].arguments, calls[16].2, "{provider}");
+        for call in &calls[..16] {
+            assert_eq!(trace(&second, call.0).status, "approved", "{provider}");
+        }
+        assert!(second.traces.iter().all(|item| item.id != calls[16].0), "{provider}");
+        assert_eq!(second.traces.len(), 16, "{provider}");
+        assert_eq!(notes(&ctx), "note 15", "{provider}");
+
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 2, "{provider}");
+        for (index, call) in calls.iter().enumerate() {
+            let data = tool_result_data(&requests[1], call.0);
+            if index == 16 {
+                assert_eq!(data["denied"], true, "{provider}");
+                assert_eq!(data["reason"], RESPONSE_CALL_LIMIT, "{provider}");
+            } else {
+                assert_eq!(data["notes"], format!("note {index}"), "{provider}");
+            }
+        }
+
+        let third = block_on(run_turn(&ctx, continue_turn(second.continuation.unwrap(), &[retry_id], &[]))).unwrap();
+        assert_eq!(third.reply, "All updated.", "{provider}");
+        assert_eq!(third.traces.len(), 1, "{provider}");
+        assert_eq!(trace(&third, retry_id).status, "approved", "{provider}");
+        assert_eq!(trace(&third, retry_id).arguments, calls[16].2, "{provider}");
+        assert!(third.pending_approvals.is_empty(), "{provider}");
+        assert_eq!(notes(&ctx), "note 16", "{provider}");
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 3, "{provider}");
+        let rerun = tool_result_data(&requests[2], retry_id);
+        assert_eq!(rerun["notes"], "note 16", "{provider}");
     }
 }
 

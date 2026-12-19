@@ -622,7 +622,18 @@
       "denied": "denegada",
       "blocked": "bloqueada",
       "expired": "caducada",
-      "error": "falló"
+      "error": "falló",
+      "deferred": "siguiente respuesta"
+    },
+    "traceRefusal": {
+      "readOnlyBlocked": "Acción bloqueada porque Lumen ahora tiene permiso de solo lectura.",
+      "approvalExpired": "La aprobación caducó. Vuelve a confirmar esta acción.",
+      "userDenied": "Has denegado esta acción.",
+      "turnCallLimit": "Este mensaje alcanzó el límite de llamadas a herramientas de Lumen.",
+      "turnExpired": "Lumen se quedó sin tiempo para este mensaje.",
+      "wakeBlocked": "La comprobación automática solo lee. Pide a Lumen que lo arregle si lo necesitas.",
+      "toolNotOffered": "Esta herramienta no está disponible para este mensaje.",
+      "turnTooLarge": "Este mensaje tiene demasiadas acciones para pausar y pedir aprobación."
     },
     "approvalTitle": "Aprobar acción de Lumen",
     "approvalDescription": "Lumen necesita tu confirmación antes de hacer cambios en el iniciador.",

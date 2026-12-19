@@ -1783,6 +1783,61 @@ describe("AssistantDialog", () => {
     expect(document.querySelector(".vx-assistant-trace .vx-assistant-trace__name")?.getAttribute("title")).toBe("list_instances");
   });
 
+  it("shows a deferred call as a neutral next-reply step and localizes launcher refusals", async () => {
+    const traces: AssistantTurnResponse["traces"] = [
+      { id: "t-deferred", name: "list_instances", arguments: {}, tier: "readOnly", status: "deferred", summary: "This call did not run because one reply can call at most 16 tools. Call it again in your next reply to run it." },
+      { id: "t-readonly", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "blocked", summary: "Action blocked because permission is now Read-only." },
+      { id: "t-approval", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "expired", summary: "Approval expired or was never issued for this call. Ask the user again." },
+      { id: "t-denied", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "denied", summary: "User denied this action." },
+      { id: "t-turn-limit", name: "list_instances", arguments: {}, tier: "readOnly", status: "error", summary: "One request can call at most 40 tools." },
+      { id: "t-expired", name: "list_instances", arguments: {}, tier: "readOnly", status: "error", summary: "This request ran out of time." },
+      { id: "t-wake", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "blocked", summary: "This automatic check is read-only. Explain the fix and let the user ask for it." },
+      { id: "t-offered", name: "list_instances", arguments: {}, tier: "readOnly", status: "blocked", summary: "Tool not offered for this request." },
+      { id: "t-large", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "error", summary: "This turn is too large to pause for approval. Ask the user to send the request again with fewer steps." },
+    ];
+    commandMock.mockImplementation(async (name) => {
+      if (name === "open_assistant_session") return "session";
+      if (name === "get_assistant_status") return statusFixture();
+      if (name === "assistant_chat") {
+        return {
+          reply: "",
+          traces,
+          pendingApprovals: [],
+          ...sessionMeta, handle: null,
+          model: "gpt-4o-mini",
+          provider: "openai",
+        } satisfies AssistantTurnResponse;
+      }
+      return null;
+    });
+    await renderDialog({ locale: "zh-CN" });
+    await askStarter();
+
+    const toggle = document.querySelector<HTMLButtonElement>(".vx-assistant-transcript .vx-step-trajectory__toggle");
+    if (toggle) await act(async () => toggle.click());
+    const items = [...document.querySelectorAll<HTMLElement>(".vx-assistant-trace")];
+    expect(items).toHaveLength(traces.length);
+    const deferred = items[0];
+    expect(deferred.dataset.status).toBe("deferred");
+    expect(deferred.dataset.stepStatus).toBe("idle");
+    expect(deferred.textContent).toContain("下一轮执行");
+    expect(deferred.querySelector(".vx-assistant-trace__summary")).toBeNull();
+    expect(deferred.textContent).not.toContain("did not run");
+    const summaries = items.slice(1).map((item) => item.querySelector(".vx-assistant-trace__summary")?.textContent);
+    expect(summaries).toEqual([
+      "权限已改为只读，操作已拦截。",
+      "批准已过期，请重新确认该操作。",
+      "你已拒绝此操作。",
+      "本条消息的 Lumen 工具调用次数已达上限。",
+      "本条消息处理超时。",
+      "自动检查只读取，不做改动。需要修复时请告诉 Lumen。",
+      "本次请求未提供此工具。",
+      "本条消息的操作过多，无法暂停等待批准。",
+    ]);
+    const shown = document.querySelector(".vx-assistant-transcript")?.textContent ?? "";
+    for (const trace of traces) expect(shown).not.toContain(trace.summary);
+  });
+
   it("uses a localized tool description on the approval card instead of the backend English", async () => {
     const pendingCall: PendingToolCall = {
       id: "call-notes",

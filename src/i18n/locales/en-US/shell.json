@@ -621,7 +621,18 @@
       "denied": "denied",
       "blocked": "blocked",
       "expired": "expired",
-      "error": "failed"
+      "error": "failed",
+      "deferred": "next reply"
+    },
+    "traceRefusal": {
+      "readOnlyBlocked": "Blocked because Lumen now has read-only permission.",
+      "approvalExpired": "The approval expired. Confirm this action again.",
+      "userDenied": "You denied this action.",
+      "turnCallLimit": "This message reached Lumen's tool call limit.",
+      "turnExpired": "Lumen ran out of time for this message.",
+      "wakeBlocked": "The automatic check only reads. Ask Lumen if you want it fixed.",
+      "toolNotOffered": "This tool is not available for this message.",
+      "turnTooLarge": "This message has too many actions to pause for approval."
     },
     "approvalTitle": "Approve Lumen action",
     "approvalDescription": "In Controlled mode, Lumen needs your approval before making changes.",
