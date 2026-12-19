@@ -33,11 +33,11 @@ With code:
 ## Before you open a pull request
 
 1. Set up the build as described in [docs/development.md](docs/development.md).
-2. Run `npm run check` and `npm test`. For backend changes, also run `cargo test --locked` in `src-tauri`; for Setup, `npm run setup:test`. If something fails and you don't know why, open the pull request anyway and say which check fails. We will help.
+2. Run `npm run check` and `npm test`. For backend changes, also run `cargo test --locked` in `src-tauri`; for Setup, `npm run setup:test`, `npm run setup:check-i18n` and `cargo test --locked` in `setup/src-tauri`. If something fails and you don't know why, open the pull request anyway and say which check fails. We will help.
 3. Keep one pull request to one change.
-4. New interface text goes into all seven locale files (`npm run check` lists the missing ones). Copy the English into the languages you don't speak; we will translate it.
+4. New interface text goes into all seven locale files (`npm run check` lists the missing ones; for Setup, `npm run setup:check-i18n`). Copy the English into the languages you don't speak; we will translate it.
 5. For visible changes, add a screenshot in the light and the dark theme.
-6. Never commit keys or Client IDs. `npm test` fails if you do.
+6. Never commit keys or Client IDs. `npm test` catches most of them, but not all, so look over your diff.
 
 ## After you open it
 

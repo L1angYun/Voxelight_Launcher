@@ -33,11 +33,11 @@
 ## 提交 Pull Request 之前
 
 1. 按 [docs/development.zh-CN.md](docs/development.zh-CN.md) 配好构建环境。
-2. 运行 `npm run check` 和 `npm test`。改了后端的话，再在 `src-tauri` 里运行 `cargo test --locked`；改了安装程序的话，运行 `npm run setup:test`。有检查失败又不知道原因，也照样提交，并说明是哪一项失败，我们来帮你。
+2. 运行 `npm run check` 和 `npm test`。改了后端的话，再在 `src-tauri` 里运行 `cargo test --locked`；改了安装程序的话，运行 `npm run setup:test` 和 `npm run setup:check-i18n`，再在 `setup/src-tauri` 里运行 `cargo test --locked`。有检查失败又不知道原因，也照样提交，并说明是哪一项失败，我们来帮你。
 3. 一个 Pull Request 只做一件事。
-4. 新增的界面文字要写进全部七种语言的文件（`npm run check` 会列出缺哪些）。不会的语言先复制英文，我们来翻译。
+4. 新增的界面文字要写进全部七种语言的文件（`npm run check` 会列出缺哪些，安装程序的文字用 `npm run setup:check-i18n`）。不会的语言先复制英文，我们来翻译。
 5. 界面上看得见的改动，请附上浅色和深色主题的截图。
-6. 不要提交任何密钥或 Client ID。提交了的话 `npm test` 会失败。
+6. 不要提交任何密钥或 Client ID。`npm test` 能查出大部分，但不是全部，提交前请自己看一遍改动。
 
 ## 提交之后
 
