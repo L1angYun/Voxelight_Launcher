@@ -2792,12 +2792,15 @@ mod tests {
                 })
                 .collect();
             tasks.sort_unstable();
-            assert_eq!(tasks, ["install · Minecraft 1.20.1", "loader · Install forge · 1.20.1"]);
+            assert_eq!(
+                tasks,
+                ["Install forge (loader, 1.20.1)", "Minecraft 1.20.1 (install)"],
+            );
             assert!(!described[0].1);
 
             let settings: Vec<(String, String)> = fields(1);
             let expected_settings = [
-                ("instance", "Fabric Test · 1.21.1 · fabric 0.16.5"),
+                ("instance", "Fabric Test (1.21.1, fabric 0.16.5)"),
                 ("notes", ""),
                 ("memoryMode", "manual"),
                 ("maxMemory", "4096 MB"),

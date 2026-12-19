@@ -379,7 +379,7 @@ fn controlled_call_becomes_pending_and_is_not_executed() {
     assert_eq!(call.id, id);
     assert_eq!(call.reason, ApprovalReason::Controlled);
     assert!(!call.unresolved);
-    assert_eq!(detail(call, "instance").value, "Fabric Test · 1.21.1 · fabric 0.16.5");
+    assert_eq!(detail(call, "instance").value, "Fabric Test (1.21.1, fabric 0.16.5)");
     assert_eq!(detail(call, "notes").value, "Injected");
     assert!(response.traces.is_empty());
     let continuation = response.continuation.unwrap();
@@ -1003,7 +1003,7 @@ fn approval_details_name_the_resource_type_and_file() {
 
     let response = block_on(run_turn(&ctx, user_turn("Disable Sodium"))).unwrap();
     let call = &response.pending_approvals[0];
-    assert_eq!(detail(call, "instance").value, "Fabric Test · 1.21.1 · fabric 0.16.5");
+    assert_eq!(detail(call, "instance").value, "Fabric Test (1.21.1, fabric 0.16.5)");
     assert_eq!(detail(call, "resourceType").value, "mod");
     assert_eq!(detail(call, "fileName").value, "sodium.jar");
 }
@@ -1898,10 +1898,10 @@ fn managed_server_and_running_game_details_name_the_call_target() {
         assert!(!call(id).unresolved);
         item.value.clone()
     };
-    assert_eq!(confirmed(start, "managedServer"), "Creative Build · 1.20.4");
-    assert_eq!(confirmed(stop, "managedServer"), "Survival SMP · 1.21.1");
-    assert_eq!(confirmed(by_instance, "game"), "Fabric Test · PID 12");
-    assert_eq!(confirmed(by_version, "game"), "fixture-version · PID 13");
+    assert_eq!(confirmed(start, "managedServer"), "Creative Build (1.20.4)");
+    assert_eq!(confirmed(stop, "managedServer"), "Survival SMP (1.21.1)");
+    assert_eq!(confirmed(by_instance, "game"), "Fabric Test (PID 12)");
+    assert_eq!(confirmed(by_version, "game"), "fixture-version (PID 13)");
     assert!(call(no_server).unresolved);
     assert_eq!(detail(call(no_server), "managedServer").value, unknown);
     assert!(detail(call(no_server), "managedServer").unresolved);
@@ -2418,7 +2418,7 @@ fn controlled_update_instance_resource_queues_it_with_name_and_both_versions_on_
     assert_eq!(call.id, id);
     assert_eq!(call.reason, ApprovalReason::Controlled);
     assert!(!call.unresolved, "{:?}", call.details);
-    assert_eq!(detail(call, "instance").value, "Fabric Test · 1.21.1 · fabric 0.16.5");
+    assert_eq!(detail(call, "instance").value, "Fabric Test (1.21.1, fabric 0.16.5)");
     assert_eq!(detail(call, "name").value, "Sodium");
     assert_eq!(detail(call, "currentVersion").value, "1.0.0");
     assert_eq!(detail(call, "newVersion").value, "2.0.0");

@@ -169,6 +169,16 @@ function testOnlyRanges(code) {
   return ranges;
 }
 
+function lineNumberAt(text, offset) {
+  let line = 1;
+  for (let i = 0; i < offset; i++) if (text.charCodeAt(i) === 10) line++;
+  return line;
+}
+
+function literalPreview(value) {
+  return value.trim().replace(/\s+/g, " ").slice(0, 100);
+}
+
 // Every Rust file compiled into the launcher, following `mod` declarations
 // from the crate roots and skipping test-only items and modules.
 function productionRustSources(sourceRoot) {
@@ -207,6 +217,102 @@ function productionRustSources(sourceRoot) {
     }
   }
   return { sources, problems };
+}
+
+function checkRustSeparators(sources) {
+  for (const { file, code, literals } of sources) {
+    const relative = path.relative(root, file).replaceAll("\\", "/");
+    for (const literal of literals) {
+      if (!separatorCharacters.test(literal.value)) continue;
+      errors.push(
+        `Separator character in Rust source: ${relative}:${lineNumberAt(code, literal.start)} (${literalPreview(literal.value)})`,
+      );
+    }
+  }
+}
+
+function checkTauriSeparators(file, value, keyPath) {
+  if (typeof value === "string") {
+    if (!separatorCharacters.test(value)) return;
+    const relative = path.relative(root, file).replaceAll("\\", "/");
+    errors.push(
+      `Separator character in tauri config: ${relative}:${keyPath} (${literalPreview(value)})`,
+    );
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => checkTauriSeparators(file, item, `${keyPath}[${index}]`));
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      checkTauriSeparators(file, child, keyPath ? `${keyPath}.${key}` : key);
+    }
+  }
+}
+
+function checkTauriConfigs() {
+  for (const relative of ["src-tauri/tauri.conf.json", "setup/src-tauri/tauri.conf.json"]) {
+    const file = path.join(root, relative);
+    if (!fs.existsSync(file)) continue;
+    let config;
+    try {
+      config = readJson(file);
+    } catch (error) {
+      errors.push(`Invalid tauri config: ${relative}: ${error.message}`);
+      continue;
+    }
+    checkTauriSeparators(file, config, "");
+  }
+}
+
+function installerFiles(directory) {
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const target = path.join(directory, entry.name);
+    if (entry.isDirectory()) return installerFiles(target);
+    return entry.isFile() && entry.name.endsWith(".nsh") ? [target] : [];
+  });
+}
+
+// Double-quoted NSIS strings, skipping `;` comments outside strings.
+function nsisStrings(text) {
+  const strings = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === ";") {
+      const newline = text.indexOf("\n", i);
+      i = newline < 0 ? text.length : newline;
+      continue;
+    }
+    if (text[i] === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== "\n") {
+        if (text.startsWith('$\\"', j)) { j += 3; continue; }
+        if (text.startsWith('$"', j)) { j += 2; continue; }
+        if (text[j] === '"') break;
+        j++;
+      }
+      strings.push({ value: text.slice(i + 1, j), start: i + 1 });
+      i = j < text.length && text[j] === '"' ? j + 1 : j;
+      continue;
+    }
+    i++;
+  }
+  return strings;
+}
+
+function checkInstallerSeparators() {
+  for (const file of installerFiles(path.join(root, "src-tauri", "installer"))) {
+    const text = fs.readFileSync(file, "utf8");
+    const relative = path.relative(root, file).replaceAll("\\", "/");
+    for (const string of nsisStrings(text)) {
+      if (!separatorCharacters.test(string.value)) continue;
+      errors.push(
+        `Separator character in installer text: ${relative}:${lineNumberAt(text, string.start)} (${literalPreview(string.value)})`,
+      );
+    }
+  }
 }
 
 // A backend error code looks like `family.name`. A family is an error family
@@ -286,6 +392,15 @@ const files = sourceFiles(path.join(root, "src"));
 const rust = productionRustSources(path.join(root, "src-tauri", "src"));
 errors.push(...rust.problems);
 const backendCodes = backendErrorCodes(rust.sources);
+checkRustSeparators(rust.sources);
+const setupRustRoot = path.join(root, "setup", "src-tauri", "src");
+if (fs.existsSync(setupRustRoot)) {
+  const setupRust = productionRustSources(setupRustRoot);
+  errors.push(...setupRust.problems);
+  checkRustSeparators(setupRust.sources);
+}
+checkTauriConfigs();
+checkInstallerSeparators();
 // The namespaces the UI looks backend codes up in, such as `shell:errors.${code}`.
 const errorNamespaces = [...new Set(files.flatMap((file) =>
   [...fs.readFileSync(file, "utf8").matchAll(/[`"']([a-z][A-Za-z0-9]*):errors\.\$\{/g)].map((match) => match[1])))].sort();
@@ -351,4 +466,4 @@ if (errors.length) {
   console.error(errors.join("\n"));
   process.exit(1);
 }
-console.log(`i18n checks passed: ${locales.length} locales, ${translationKeys.size} localized keys, ${backendCodes.size} backend error codes, ${files.length} TS/TSX files; no unused keys outside runtime error families.`);
+console.log(`i18n checks passed: ${locales.length} locales, ${translationKeys.size} localized keys, ${backendCodes.size} backend error codes, ${files.length} TS/TSX files; no unused keys outside runtime error families and no separator characters in Rust, Tauri config or installer text.`);

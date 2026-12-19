@@ -427,17 +427,18 @@ fn describe_instance(ctx: &ToolContext, details: &mut Details, instance_id: &str
         .and_then(|data| data.instances.into_iter().find(|item| item.id == instance_id));
     match found {
         Some(instance) => {
-            let mut value = format!("{} · {}", instance.name, instance.version_id);
+            let mut summary = instance.version_id.clone();
             let loader = instance.loader.trim();
             if !loader.is_empty() && loader != "vanilla" {
-                value.push_str(" · ");
-                value.push_str(loader);
-                if !instance.loader_version.trim().is_empty() {
-                    value.push(' ');
-                    value.push_str(instance.loader_version.trim());
+                summary.push_str(", ");
+                summary.push_str(loader);
+                let loader_version = instance.loader_version.trim();
+                if !loader_version.is_empty() {
+                    summary.push(' ');
+                    summary.push_str(loader_version);
                 }
             }
-            details.push("instance", value, false);
+            details.push("instance", format!("{} ({summary})", instance.name), false);
         }
         None => details.push("instance", instance_id, true),
     }
@@ -620,7 +621,7 @@ async fn describe_managed_server(ctx: &ToolContext, details: &mut Details, serve
     match listed.into_iter().find(|server| server.id == server_id) {
         Some(server) => details.push(
             "managedServer",
-            format!("{} · {}", server.name, server.version_id),
+            format!("{} ({})", server.name, server.version_id),
             false,
         ),
         None => details.push("managedServer", server_id, true),
@@ -644,7 +645,7 @@ fn describe_game(ctx: &ToolContext, details: &mut Details, game_id: &str) {
                         .map(|item| item.name)
                 })
                 .unwrap_or_else(|| game.version_id.clone());
-            details.push("game", format!("{label} · PID {}", game.pid), false);
+            details.push("game", format!("{label} (PID {})", game.pid), false);
         }
         None => details.push("game", game_id, true),
     }
@@ -691,9 +692,9 @@ fn describe_retries(ctx: &ToolContext, details: &mut Details) -> RetrySnapshot {
             .filter(|target| !target.is_empty())
             .unwrap_or(job.target.trim());
         let value = if target.is_empty() || job.label.contains(target) {
-            format!("{} · {}", job.kind, job.label)
+            format!("{} ({})", job.label, job.kind)
         } else {
-            format!("{} · {} · {target}", job.kind, job.label)
+            format!("{} ({}, {target})", job.label, job.kind)
         };
         details.push("retryTask", value, false);
     }

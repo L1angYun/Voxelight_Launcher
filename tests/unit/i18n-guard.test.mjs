@@ -117,3 +117,50 @@ test("a Rust module the guard cannot find fails instead of being skipped", async
   const noCrate = await checkTree({ "src/app/example.ts": "export {};", ...backendLocales({}) });
   assert.equal(noCrate.status, 1); assert.match(noCrate.text, /Missing Rust crate root/);
 });
+const plainTree = {
+  "src-tauri/src/lib.rs": "",
+  "src/app/example.ts": "export {};",
+  "src/i18n/locales/en-US/library.json": "{}",
+  "src/i18n/locales/zh-CN/library.json": "{}",
+};
+test("i18n guard refuses separator characters in production Rust but skips comments and tests", async () => {
+  const result = await checkTree({
+    ...plainTree,
+    "src-tauri/src/lib.rs": [
+      "// \"comment · ignored\"",
+      "pub const VISIBLE: &str = \"Fabric Test · 1.21.1\";",
+      "#[cfg(test)]",
+      "mod tests { const OLD: &str = \"Fabric Test · 1.21.1\"; }",
+      "",
+    ].join("\n"),
+    "setup/src-tauri/src/main.rs": "fn main() { let _ = \"Installer • text\"; }\n",
+  });
+  assert.equal(result.status, 1, result.text);
+  assert.match(result.text, /Separator character in Rust source: src-tauri\/src\/lib\.rs:2/);
+  assert.match(result.text, /Separator character in Rust source: setup\/src-tauri\/src\/main\.rs:1/);
+  assert.doesNotMatch(result.text, /comment/);
+  assert.doesNotMatch(result.text, /lib\.rs:4/);
+});
+test("i18n guard refuses separator characters in both Tauri configuration files", async () => {
+  const result = await checkTree({
+    ...plainTree,
+    "src-tauri/tauri.conf.json": JSON.stringify({ bundle: { shortDescription: "Voxelight · Rust" } }),
+    "setup/src-tauri/tauri.conf.json": JSON.stringify({ app: { windows: [{ title: "Voxelight Setup • 安装" }] } }),
+  });
+  assert.equal(result.status, 1, result.text);
+  assert.match(result.text, /Separator character in tauri config: src-tauri\/tauri\.conf\.json:bundle\.shortDescription/);
+  assert.match(result.text, /Separator character in tauri config: setup\/src-tauri\/tauri\.conf\.json:app\.windows\[0\]\.title/);
+});
+test("i18n guard refuses separator characters in installer language text but skips comments", async () => {
+  const result = await checkTree({
+    ...plainTree,
+    "src-tauri/installer/windows/languages/English.nsh": [
+      "; commented · ignored",
+      'LangString currentUserNotice ${LANG_ENGLISH} "Current-user installation · no administrator rights required"',
+      "",
+    ].join("\n"),
+  });
+  assert.equal(result.status, 1, result.text);
+  assert.match(result.text, /Separator character in installer text: src-tauri\/installer\/windows\/languages\/English\.nsh:2/);
+  assert.doesNotMatch(result.text, /ignored/);
+});
