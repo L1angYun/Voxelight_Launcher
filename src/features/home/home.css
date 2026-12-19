@@ -78,7 +78,7 @@
   grid-template-columns: var(--home-dock-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   column-gap: var(--home-col-gap);
-  width: min(100%, calc(var(--content-max) * var(--home-scale)));
+  width: min(100%, calc(var(--content-base) * var(--home-scale)));
   height: 100%;
   margin-inline: auto;
   padding: var(--home-page-block) calc(var(--page-gutter) * var(--home-scale));

@@ -248,7 +248,12 @@
   --gap-group: var(--space-5);
   --gap-section: var(--space-6);
   --page-gutter: var(--space-6);
-  --content-max: 1280px;
+  /* The reading column is 1280 up to a 1920 window; a larger window widens it
+     to two thirds of the window, up to 1600, so a large screen shows more of a
+     page rather than wider empty margins. Home scales its own composition from
+     the base width instead. */
+  --content-base: 1280px;
+  --content-max: clamp(var(--content-base), 66.66vw, 1600px);
   --rail-w: 248px;
   --measure-prose: 36em;
   --measure-short: 28em;

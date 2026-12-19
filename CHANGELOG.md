@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - **Home keeps its composition in a large window.** Maximized or full screen on a large display, the title, the panel and the hotbar kept their default size while the world behind them grew, so they looked small and far apart. Home now shows the default window's composition, larger, scaled to the room under the window bar. Windows no larger than the default keep their own sizes.
+- **The other pages use more of a large window.** Above a 1920-wide window, the library, Discover, Multiplayer, Settings and Downloads kept a 1280-wide column with wide empty margins beside it. The column now grows with the window, up to 1600, so the library shows four cards to a row on a large display.
 - **Automatic memory gives every game at least 4 GB.** An unmodded game got 2 GB and a modded one 3 to 4 GB, which is too little for today's versions. Every game now gets at least 4 GB, and packs with more than 80 mods still get 5, 6 or 8 GB as before. Little free memory at launch can still hold a big pack back, but no longer below 4 GB. Only a PC with less than 6 GB in total gets less, so that Windows keeps 2 GB.
 
 ### Fixed
