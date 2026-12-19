@@ -58,4 +58,30 @@ describe("list arrival", () => {
     expect(page).not.toMatch(/model\.busyPath \? null/);
     expect(readFileSync("src/components/ui/loading-swap.css", "utf8")).toMatch(/\.vx-loading-swap\[data-loading\] > \.vx-loading-swap__content \{ opacity: 0; \}/);
   });
+
+  it("shares the row arrival primitive between Discover and Instance Content", () => {
+    const row = declarations(".vx-row-arrive > * > :not(.vx-card-glow, .vx-lattice-frame, [data-arrive-skip])");
+    expect(row.animation).toBe("vx-row-arrive calc(var(--duration-slow) * 1.5) var(--ease-out) both");
+    expect(row["animation-delay"]).toBe("calc(var(--delay-stagger) * var(--row-arrive-step))");
+    expect(declarations(".vx-row-arrive > :nth-child(n + 8)")["--row-arrive-step"]).toBe("7");
+    expect(css).toMatch(/@keyframes vx-row-arrive \{[^}]*visibility: hidden;[^}]*var\(--arrive-rise\)/s);
+    const rowTransitions: string[] = [];
+    const startingPointerEvents: string[] = [];
+    parse(css).walkRules((rule: Rule) => {
+      if (!rule.selectors.includes(".vx-row-arrive > *")) return;
+      const inStarting = rule.parent?.type === "atrule" && rule.parent.name === "starting-style";
+      rule.walkDecls((decl) => {
+        if (inStarting && decl.prop === "pointer-events") startingPointerEvents.push(decl.value);
+        else if (!inStarting && decl.prop === "transition") rowTransitions.push(decl.value);
+      });
+    });
+    expect(rowTransitions).toHaveLength(1);
+    expect(rowTransitions[0]).toMatch(/pointer-events var\(--duration-exit\) linear allow-discrete/);
+    expect(startingPointerEvents).toEqual(["none"]);
+    expect(declarations(".vx-row-arrive > * > *").animation).toBe("none");
+
+    expect(readFileSync("src/features/discover/DiscoverPage.tsx", "utf8")).toMatch(/className="vx-project-grid vx-row-arrive"/);
+    expect(readFileSync("src/features/library/InstanceContent.tsx", "utf8")).toMatch(/"vx-row-arrive"/);
+    expect(readFileSync("src/features/discover/discover.css", "utf8")).not.toMatch(/@keyframes vx-discover-row-arrive/);
+  });
 });

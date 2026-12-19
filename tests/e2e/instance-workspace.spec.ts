@@ -164,3 +164,171 @@ test("instance settings shows a save bar only while dirty", async ({ page }) => 
   await name.fill(original);
   await expect(bar).toHaveCount(0);
 });
+
+for (const [theme, customBackground] of [
+  ["light", undefined],
+  ["light", "C:\\SyntheticFixture\\bg.png"],
+  ["dark", undefined],
+  ["dark", "C:\\SyntheticFixture\\bg.png"],
+] as const) {
+  test(`full-page Content panel uses the frosted glass material (${theme}, bg=${Boolean(customBackground)})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installLauncherFixture(page, {
+      language: "en-US",
+      theme,
+      effects: "full",
+      instanceCount: 1,
+      customBackground,
+      localResources: [{ fileName: "alpha.zip" }],
+    });
+    await page.goto("/");
+    await openFirstInstance(page);
+    await page.locator('.vx-detail-drawer button[aria-label="Open full page"]').click();
+    await expect(page.locator(".vx-detail-page--page")).toBeVisible();
+    await page.locator('[role="tab"][data-tab="content"]').click();
+    const workspace = page.locator(".vx-detail-page--page .vx-detail-workspace");
+    await expect(workspace).toBeVisible();
+    await expect(workspace).toHaveClass(/vx-panel/);
+    const style = await workspace.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        backdropFilter: cs.backdropFilter,
+        backgroundColor: cs.backgroundColor,
+        backgroundImage: cs.backgroundImage,
+      };
+    });
+    expect(style.backdropFilter).toContain("blur(");
+    expect(style.backgroundImage).not.toBe("none");
+  });
+}
+
+test("switching Content filters replays vx-row-arrive on every row without blank holes", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const mods = Array.from({ length: 12 }, (_, i) => ({
+    kind: "mod",
+    name: `Mod ${String(i + 1).padStart(2, "0")}`,
+    fileName: `mod-${String(i + 1).padStart(2, "0")}.jar`,
+    path: `mods/mod-${i + 1}.jar`,
+    size: 100_000 + i * 1000,
+    enabled: true,
+    metadata: {
+      loader: "fabric",
+      modId: `mod_${i + 1}`,
+      name: `Mod ${String(i + 1).padStart(2, "0")}`,
+      version: "1.0.0",
+      description: "",
+      authors: [],
+      hasIcon: false,
+      dependencies: [],
+      additionalMods: 0,
+    },
+  }));
+  const resourcepacks = [
+    { kind: "resourcepack", name: "00_TopPack.zip", fileName: "00_TopPack.zip", path: "resourcepacks/00_TopPack.zip", size: 50_000, enabled: true },
+    { kind: "resourcepack", name: "01_SecondPack.zip", fileName: "01_SecondPack.zip", path: "resourcepacks/01_SecondPack.zip", size: 60_000, enabled: true },
+  ];
+  await installLauncherFixture(page, { language: "en-US", effects: "full", instanceCount: 1 });
+  await page.addInitScript(({ mods, resourcepacks }) => {
+    type Entry = { kind: string; name: string; fileName: string; path: string; size: number; enabled: boolean; metadata?: unknown };
+    const store: Record<string, Entry[]> = {
+      mod: structuredClone(mods),
+      resourcepack: structuredClone(resourcepacks),
+      shader: [],
+    };
+    const internals = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = (name, args) => {
+      if (name === "list_local_resources") {
+        const type = String(args?.resourceType ?? "resourcepack");
+        return Promise.resolve(structuredClone(store[type] ?? []));
+      }
+      if (name === "toggle_resource") {
+        const type = String(args?.resourceType ?? "resourcepack");
+        const list = store[type] ?? [];
+        const fileName = String(args?.fileName ?? "");
+        const index = list.findIndex((item) => item.fileName === fileName);
+        if (index < 0) return Promise.reject({ code: "resource.unavailable", params: {} });
+        const item = list[index];
+        const nextName = item.enabled ? `${item.fileName}.disabled` : item.fileName.replace(/\.disabled$/, "");
+        const toggled = {
+          ...item,
+          enabled: !item.enabled,
+          fileName: nextName,
+          path: item.path.slice(0, item.path.length - item.fileName.length) + nextName,
+        };
+        list[index] = toggled;
+        return Promise.resolve(structuredClone(toggled));
+      }
+      return original(name, args);
+    };
+  }, { mods, resourcepacks });
+  await page.goto("/");
+  await openFirstInstance(page);
+  await page.locator('[role="tab"][data-tab="content"]').click();
+  await expect(page.locator(".vx-content-row")).toHaveCount(14);
+  await page.locator(".vx-content-kinds").getByRole("button", { name: "Mods (12)" }).click();
+  await expect(page.locator(".vx-content-row")).toHaveCount(12);
+  const waitArriveIdle = () => page.evaluate(() => new Promise<void>((resolve) => {
+    const check = () => {
+      const running = document.getAnimations().filter((a) => (a as CSSAnimation).animationName === "vx-row-arrive" && a.playState === "running");
+      if (running.length === 0) resolve();
+      else requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  }));
+  await waitArriveIdle();
+
+  // Toggling selection must not replay vx-row-arrive.
+  await page.locator('.vx-content-row input[type="checkbox"]').first().check();
+  const afterSelect = await page.evaluate(() =>
+    document.getAnimations().filter((a) => (a as CSSAnimation).animationName === "vx-row-arrive" && a.playState === "running").length);
+  expect(afterSelect).toBe(0);
+
+  // Toggling a switch must not replay vx-row-arrive.
+  await page.locator('.vx-content-row [role="switch"]').first().click();
+  await expect(page.locator('.vx-content-row [role="switch"]').first()).toHaveAttribute("aria-checked", "false");
+  const afterToggle = await page.evaluate(() =>
+    document.getAnimations().filter((a) => (a as CSSAnimation).animationName === "vx-row-arrive" && a.playState === "running").length);
+  expect(afterToggle).toBe(0);
+
+  const sampleSwitch = (targetLabel: string, expectedCount: number) => page.evaluate(async ({ targetLabel, expectedCount }) => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-kinds button")]
+      .find((b) => b.textContent?.includes(targetLabel))!;
+    const oldRows = new Set(document.querySelectorAll(".vx-content-row"));
+    button.click();
+    let rows: Element[] = [];
+    for (const end = performance.now() + 5000; performance.now() < end;) {
+      const current = [...document.querySelectorAll(".vx-content-row")];
+      if (current.length === expectedCount && !oldRows.has(current[0])) {
+        rows = current;
+        break;
+      }
+      await new Promise(requestAnimationFrame);
+    }
+    return rows.slice(0, 10).map((row) => {
+      const firstCell = row.firstElementChild!;
+      const anim = firstCell.getAnimations().find((a) => (a as CSSAnimation).animationName === "vx-row-arrive");
+      return anim ? Number(anim.effect!.getTiming().delay) : -1;
+    });
+  }, { targetLabel, expectedCount });
+
+  // Switch Mods -> All: every row (including reused mod rows) arrives together with row 1 at 0 ms and cap at step 7.
+  const modToAll = await sampleSwitch("All (14)", 14);
+  expect(modToAll).toHaveLength(10);
+  expect(modToAll[0]).toBe(0);
+  expect(modToAll[7]).toBe(modToAll[8]);
+  expect(modToAll[8]).toBe(modToAll[9]);
+  expect(modToAll.every((delay) => delay >= 0)).toBe(true);
+
+  await waitArriveIdle();
+
+  // Switch All -> Mods: also mounts fresh rows with vx-row-arrive starting at 0 ms and cap at step 7.
+  const allToMod = await sampleSwitch("Mods (12)", 12);
+  expect(allToMod).toHaveLength(10);
+  expect(allToMod[0]).toBe(0);
+  expect(allToMod[7]).toBe(allToMod[8]);
+  expect(allToMod[8]).toBe(allToMod[9]);
+  expect(allToMod.every((delay) => delay >= 0)).toBe(true);
+});

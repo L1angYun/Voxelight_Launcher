@@ -193,12 +193,15 @@ describe("instance workspace frame", () => {
     await render("page");
     const frame = container.querySelector(".vx-detail-workspace.vx-size-glide");
     expect(frame).not.toBeNull();
+    expect(frame?.classList.contains("vx-panel")).toBe(true);
     expect(frame?.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")).toBe("instance-tab-overview");
     await act(async () => container.querySelector<HTMLButtonElement>("#instance-tab-logs")!.click());
     expect(container.querySelector(".vx-detail-workspace")).toBe(frame);
     expect(frame?.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")).toBe("instance-tab-logs");
     await render("drawer");
-    expect(container.querySelector('.vx-detail-workspace[role="tabpanel"]')).not.toBeNull();
+    const drawerWorkspace = container.querySelector('.vx-detail-workspace[role="tabpanel"]');
+    expect(drawerWorkspace).not.toBeNull();
+    expect(drawerWorkspace?.classList.contains("vx-panel")).toBe(false);
     expect(container.querySelector(".vx-detail-workspace.vx-size-glide")).toBeNull();
   });
 

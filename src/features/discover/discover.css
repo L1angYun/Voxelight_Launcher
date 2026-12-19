@@ -320,45 +320,21 @@
   isolation: isolate;
   transition: background-color var(--duration-fast) var(--ease-out);
 }
-/* The whole row opens the details, so it waits for its contents too. A discrete
-   value changes half-way through its transition, right after they start. */
-.vx-project-grid > .vx-project-card {
-  --row-arrive-step: 0;
+/* The whole row opens the details, so it waits for its contents too. Keep
+   background-color composed with .vx-row-arrive's pointer-events transition. */
+.vx-project-grid.vx-row-arrive > .vx-project-card {
   transition: background-color var(--duration-fast) var(--ease-out),
     pointer-events var(--duration-exit) linear allow-discrete calc(var(--delay-stagger) * var(--row-arrive-step));
 }
-@starting-style { .vx-project-grid > .vx-project-card { pointer-events: none; } }
 .vx-project-card:last-child { border-bottom: 0; }
 .vx-project-card:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 
 /* Each new batch of results (a first load, a category, source, sort or search
-   change, or Load more) arrives row by row: the row's contents rise 12 px from
-   transparent, 45 ms apart for the first eight rows. The contents move rather
-   than the card, so the card keeps its scroll-driven entry below. While the next
-   batch loads, the outgoing rows step back, so a switch reads as out, then in. */
-@keyframes vx-discover-row-arrive {
-  /* Hidden until its turn comes, so nobody presses a button that is not there yet. */
-  from { opacity: 0; visibility: hidden; transform: translateY(var(--arrive-rise)); }
-  to { opacity: 1; transform: none; }
-}
+   change, or Load more) arrives row by row via .vx-row-arrive (arrive.css).
+   While the next batch loads, the outgoing rows step back, so a switch reads
+   as out, then in. */
 .vx-project-grid { transition: opacity var(--duration-slow) var(--ease-out); }
 .vx-project-grid[aria-busy="true"]:not(:empty) { opacity: var(--opacity-decor-faint); }
-/* Rows start 40 ms apart for the first eight, on the motion tokens, so reduced
-   motion (zero durations) shows them at once. The pointer glow and the hover
-   frame are not content and take no part: an arrival that fills forwards at
-   opacity 1 would pin them visible, and the glow would stay wherever the
-   pointer last left a row. */
-.vx-project-grid > .vx-project-card > :not(.vx-card-glow, .vx-lattice-frame, .vx-project-card__landed) {
-  animation: vx-discover-row-arrive calc(var(--duration-slow) * 1.5) var(--ease-out) both;
-  animation-delay: calc(var(--delay-stagger) * var(--row-arrive-step));
-}
-.vx-project-grid > .vx-project-card:nth-child(2) { --row-arrive-step: 1; }
-.vx-project-grid > .vx-project-card:nth-child(3) { --row-arrive-step: 2; }
-.vx-project-grid > .vx-project-card:nth-child(4) { --row-arrive-step: 3; }
-.vx-project-grid > .vx-project-card:nth-child(5) { --row-arrive-step: 4; }
-.vx-project-grid > .vx-project-card:nth-child(6) { --row-arrive-step: 5; }
-.vx-project-grid > .vx-project-card:nth-child(7) { --row-arrive-step: 6; }
-.vx-project-grid > .vx-project-card:nth-child(n + 8) { --row-arrive-step: 7; }
 
 /* Result rows rise into the reading plane as they scroll in: 24 px up, 96 % to
    full scale and 30 % to full opacity across the row's whole entry, so every
@@ -678,7 +654,6 @@
 [data-effects="lite"] .vx-project-card { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .vx-project-card { animation: none; }
-  .vx-project-grid > .vx-project-card > * { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .vx-project-card { animation: none; }

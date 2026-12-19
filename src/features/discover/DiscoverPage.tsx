@@ -387,7 +387,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
           <LoadingSwap loading={loading && resources.length === 0}
             placeholder={<LatticePlaceholder className="vx-discover-skeleton" active rows={6} variant="media" />}>
             <SectionPanel selectionKey={resultKey} order={resources.length ? resourceTypes.indexOf(resourceType) : undefined} axis="y" rows
-              className="vx-project-grid" aria-busy={loading} inert={loading || stale}>
+              className="vx-project-grid vx-row-arrive" aria-busy={loading} inert={loading || stale}>
               {resources.map((project) => {
                 const key = `${source}:${project.project_id}`;
                 const added = Boolean(boundInstance) && isInstalled(project);

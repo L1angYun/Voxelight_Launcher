@@ -855,4 +855,34 @@ describe("instance content workspace", () => {
       expect(calls("check_resource_updates")).toHaveLength(3);
     });
   });
+
+  it("reuses vx-row-arrive on the rows group only, replays on filter switch, and skips search and selection", async () => {
+    await render();
+    const header = container.querySelector<HTMLElement>(".vx-content-table__head")!;
+    const rowsGroup = () => container.querySelector<HTMLElement>(".vx-content-table__rows")!;
+    expect(header.classList.contains("vx-row-arrive")).toBe(false);
+    expect(container.querySelector(".vx-content-table")?.classList.contains("vx-arrive")).toBe(false);
+    expect(rowsGroup().classList.contains("vx-row-arrive")).toBe(true);
+
+    const firstRow = container.querySelector<HTMLElement>(".vx-content-row")!;
+    const checkbox = firstRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => checkbox.click());
+    expect(container.querySelector(".vx-content-row")).toBe(firstRow);
+
+    const modsButton = buttons().find((button) => button.textContent === "Mods (1)")!;
+    await act(async () => modsButton.click());
+    expect(rowsGroup().classList.contains("vx-row-arrive")).toBe(true);
+    expect(container.querySelector(".vx-content-row")).not.toBe(firstRow);
+
+    const search = container.querySelector<HTMLInputElement>('.vx-search-field input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "Al");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(rowsGroup().classList.contains("vx-row-arrive")).toBe(false);
+
+    const allButton = buttons().find((button) => button.textContent === "All (3)")!;
+    await act(async () => allButton.click());
+    expect(rowsGroup().classList.contains("vx-row-arrive")).toBe(true);
+  });
 });

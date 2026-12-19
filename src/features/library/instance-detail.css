@@ -135,6 +135,7 @@
   .vx-content-kinds { flex-wrap: nowrap; }
   .vx-content-kinds-select { display: none; inline-size: var(--field-width-sm); }
   .vx-content-table { display: grid; min-width: 0; border-block-start: var(--rule); }
+  .vx-content-table__rows { display: grid; min-width: 0; }
   .vx-content-table__head { display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr) 100px 80px auto var(--control-md); align-items: center; gap: var(--space-3); min-width: 0; padding-inline: var(--space-2); min-block-size: var(--control-sm); border-block-end: var(--rule); color: var(--text-tertiary); font: var(--type-caption-strong); }
   .vx-content-row { display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr) 100px 80px auto var(--control-md); align-items: center; gap: var(--space-3); min-width: 0; padding-inline: var(--space-2); min-block-size: var(--vx-content-row-height); border-block-end: var(--rule); }
   .vx-content-check { display: flex; align-items: center; justify-content: center; min-block-size: var(--glyph-sm); cursor: pointer; }

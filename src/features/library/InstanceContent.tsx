@@ -29,15 +29,19 @@ import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { FluidActionTray, sumSelectedBytes } from "../../components/ui/FluidActionTray";
 import { AnchoredPopup, useAnchoredPopup } from "../../components/ui/AnchoredListbox";
 import { LoadingSwap } from "../../components/ui/LoadingSwap";
+import { SectionPanel } from "../../components/ui/SectionPanel";
+import { cn } from "../../lib/utils";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
-import { useWorkspaceContent, workspaceFileKey, workspaceRowKeys } from "./useInstanceContent";
+import { useWorkspaceContent, workspaceFileKey, workspaceRowKeys, type WorkspaceResourceKind } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
 import { displayName, visibleResources } from "./localContentFilter";
 import { errorText, noticeText, sizeText } from "./utils";
 import { formatDate, formatNumber } from "../../i18n/format";
 import { loaderFamily, loaderFamilyForVersionDirectory } from "../../lib/instanceLoader";
 import { focusIsLost, useHeldFocus } from "../../lib/useHeldFocus";
+
+const WORKSPACE_KIND_ORDER: readonly WorkspaceResourceKind[] = ["all", "mod", "resourcepack", "shader"];
 
 function LocalModIcon({ fileName, versionId, instanceId, hasIcon }: { fileName: string; versionId: string; instanceId?: string; hasIcon: boolean }) {
   const container = useRef<HTMLSpanElement>(null);
@@ -266,6 +270,9 @@ export function InstanceContent({
   const selectAllRef = useRef<HTMLInputElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
+  const [searchActive, setSearchActive] = useState(false);
+  const [shownKind, setShownKind] = useState<WorkspaceResourceKind>(kind);
+  const [shownHadRows, setShownHadRows] = useState(false);
   const [focusAfterDelete, setFocusAfterDelete] = useState(false);
   const vanilla = loader !== undefined && loaderFamily(loader) === "vanilla" && loaderFamilyForVersionDirectory(versionId) === "vanilla";
   useFileDrop((dropped) => {
@@ -321,8 +328,12 @@ export function InstanceContent({
   };
 
   const changeKind = (value: string) => {
-    setKind(value as typeof kind);
+    const next = value as typeof kind;
+    if (next === kind) return;
+    setShownHadRows(visible.length > 0);
+    setKind(next);
     setQuery("");
+    setSearchActive(false);
   };
   const clearSelectionAndFocus = () => {
     clearSelection();
@@ -412,7 +423,10 @@ export function InstanceContent({
         label={t("library:resourceSearch")}
         placeholder={t("library:resourceSearchPlaceholder")}
         value={query}
-        onChange={setQuery}
+        onChange={(value) => {
+          setQuery(value);
+          setSearchActive(true);
+        }}
         registerCtrlF
         shortcutPriority={3}
       /> : undefined}
@@ -452,6 +466,11 @@ export function InstanceContent({
     </>
   );
 
+  const switchingKind = shownKind !== kind;
+  const showHeader = view === "files" && (switchingKind ? shownHadRows : visible.length > 0);
+  const showEmpty = !busy && !error && !readError && kindFiles.length === 0;
+  const showFilesArea = view === "files" && (showHeader || visible.length > 0 || showEmpty);
+
   return (
     <div className="vx-content vx-resource-files">
       {toolbar}
@@ -486,96 +505,111 @@ export function InstanceContent({
       {view === "files" && busy === "files" && !files.length ? <span className="sr-only" role="status">{t("common:status.loading")}</span> : null}
       {/* The skeleton rows dissolve while the files (or the empty row) arrive under them. */}
       <LoadingSwap loading={view === "files" && busy === "files" && !files.length} placeholder={<ContentSkeleton rows={8} />}>
-        {view === "files" && !busy && !error && !readError && kindFiles.length === 0 ? (
-          <div className="vx-content-empty">
-            <div className="vx-content-row vx-content-row--empty">
-              <div className="vx-panel">
-                <EmptyState
-                  title={t("library:noResources")}
-                  description={t("library:noResourcesDescription")}
-                  action={<div className="vx-empty__actions">
-                    {onBrowseContent ? <Button variant="secondary" onClick={() => onBrowseContent?.()}>{t("library:workspace.browseDiscover")}</Button> : null}
-                    <Button variant="ghost" onClick={() => void importFiles()}>{t("library:importResources")}</Button>
-                  </div>}
-                />
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {view === "files" && visible.length ? (
-          <div className="vx-content-table vx-resource-list vx-arrive" role="table" aria-label={t("library:workspace.contentTable")}>
-            <div className="vx-content-table__head vx-resource-list__header" role="row">
-              <div role="columnheader">
-                <label className="vx-content-check" htmlFor={selectAllId}>
-                  <input
-                    id={selectAllId}
-                    ref={(node) => {
-                      selectAllRef.current = node;
-                      if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected;
-                    }}
-                    type="checkbox"
-                    checked={allVisibleSelected}
-                    disabled={Boolean(busy)}
-                    onChange={(event) => selectVisible(visible, event.target.checked)}
-                  />
-                  <span className="sr-only">{t("library:selectAllCount", { count: visible.length })}</span>
-                </label>
-              </div>
-              <span role="columnheader">{t("library:workspace.nameColumn")}</span>
-              <span role="columnheader" className="vx-content-version">{t("library:workspace.versionColumn")}</span>
-              <span role="columnheader" className="vx-content-source">{t("library:workspace.sourceColumn")}</span>
-              <span role="columnheader" className="vx-content-state">{t("library:stateColumn")}</span>
-              <span role="columnheader" aria-hidden="true" />
-            </div>
-            {visible.map((file) => {
-              const label = displayName(file);
-              const update = updateFor(file);
-              return (
-                <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row" key={rowKey(file)}>
-                  <div role="cell">
-                    <label className="vx-content-check">
-                      <input
-                        type="checkbox"
-                        aria-label={t("library:workspace.selectFile", { name: label })}
-                        checked={isSelected(file)}
-                        disabled={Boolean(busy)}
-                        onChange={(event) => selectFile(file, event.target.checked)}
-                      />
-                    </label>
-                  </div>
-                  <div role="cell"><LocalFileName file={file} versionId={versionId} instanceId={instanceId} update={update} /></div>
-                  <span role="cell" className="vx-content-version">{file.metadata?.version || "—"}</span>
-                  <span role="cell" className="vx-content-source">{t("library:workspace.localSource")}</span>
-                  <span role="cell" className="vx-content-state">
-                    {update ? (update.manualOnly
-                      ? update.projectUrl ? <ExternalLink url={update.projectUrl}>{t("library:manualDownload")}</ExternalLink> : null
-                      : <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => void applyUpdate(update)}>{t("library:update")}</Button>) : null}
-                    <ResourceSwitch
-                      checked={file.enabled}
+        {showFilesArea ? (
+          <div
+            className={showHeader ? "vx-content-table vx-resource-list" : "vx-content-empty"}
+            role={showHeader ? "table" : undefined}
+            aria-label={showHeader ? t("library:workspace.contentTable") : undefined}
+          >
+            {showHeader ? (
+              <div className="vx-content-table__head vx-resource-list__header" role="row">
+                <div role="columnheader">
+                  <label className="vx-content-check" htmlFor={selectAllId}>
+                    <input
+                      id={selectAllId}
+                      ref={(node) => {
+                        selectAllRef.current = node;
+                        if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected;
+                      }}
+                      type="checkbox"
+                      checked={allVisibleSelected}
                       disabled={Boolean(busy)}
-                      label={t("library:workspace.toggleResource", { name: label })}
-                      showLabel={false}
-                      onToggle={() => void toggle(file)}
+                      onChange={(event) => selectVisible(visible, event.target.checked)}
                     />
-                  </span>
-                  <span role="cell"><MenuButton
-                    label={t("library:workspace.fileActions", { name: label })}
-                    title={t("library:moreActions")}
-                    size="md"
-                    minimumWidth={180}
-                    className="vx-content-more"
-                  >
-                    <MenuItem onSelect={() => void run("folder.open", () => command("open_folder", { kind: "instance", instanceId }))}>
-                      <span className="vx-detail-menu__item"><FolderOpen size={ICON.md} aria-hidden="true" />{t("library:openFolder")}</span>
-                    </MenuItem>
-                    <MenuItem tone="danger" disabled={Boolean(busy)} onSelect={() => void deleteFile(file)}>
-                      <span className="vx-detail-menu__item"><Trash2 size={ICON.md} aria-hidden="true" />{t("library:batchDelete")}</span>
-                    </MenuItem>
-                  </MenuButton></span>
+                    <span className="sr-only">{t("library:selectAllCount", { count: visible.length })}</span>
+                  </label>
                 </div>
-              );
-            })}
+                <span role="columnheader">{t("library:workspace.nameColumn")}</span>
+                <span role="columnheader" className="vx-content-version">{t("library:workspace.versionColumn")}</span>
+                <span role="columnheader" className="vx-content-source">{t("library:workspace.sourceColumn")}</span>
+                <span role="columnheader" className="vx-content-state">{t("library:stateColumn")}</span>
+                <span role="columnheader" aria-hidden="true" />
+              </div>
+            ) : null}
+            <SectionPanel
+              selectionKey={kind}
+              order={WORKSPACE_KIND_ORDER.indexOf(kind)}
+              axis="x"
+              rows={visible.length > 0}
+              onArrive={() => setShownKind(kind)}
+              role={showHeader ? "rowgroup" : undefined}
+              className={cn(
+                "vx-content-table__rows",
+                visible.length > 0 && !searchActive && "vx-row-arrive",
+              )}
+            >
+              {showEmpty ? (
+                <div className="vx-content-row vx-content-row--empty">
+                  <div className="vx-panel">
+                    <EmptyState
+                      title={t("library:noResources")}
+                      description={t("library:noResourcesDescription")}
+                      action={<div className="vx-empty__actions">
+                        {onBrowseContent ? <Button variant="secondary" onClick={() => onBrowseContent?.()}>{t("library:workspace.browseDiscover")}</Button> : null}
+                        <Button variant="ghost" onClick={() => void importFiles()}>{t("library:importResources")}</Button>
+                      </div>}
+                    />
+                  </div>
+                </div>
+              ) : visible.map((file) => {
+                const label = displayName(file);
+                const update = updateFor(file);
+                return (
+                  <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row" key={rowKey(file)}>
+                    <div role="cell">
+                      <label className="vx-content-check">
+                        <input
+                          type="checkbox"
+                          aria-label={t("library:workspace.selectFile", { name: label })}
+                          checked={isSelected(file)}
+                          disabled={Boolean(busy)}
+                          onChange={(event) => selectFile(file, event.target.checked)}
+                        />
+                      </label>
+                    </div>
+                    <div role="cell"><LocalFileName file={file} versionId={versionId} instanceId={instanceId} update={update} /></div>
+                    <span role="cell" className="vx-content-version">{file.metadata?.version || "—"}</span>
+                    <span role="cell" className="vx-content-source">{t("library:workspace.localSource")}</span>
+                    <span role="cell" className="vx-content-state">
+                      {update ? (update.manualOnly
+                        ? update.projectUrl ? <ExternalLink url={update.projectUrl}>{t("library:manualDownload")}</ExternalLink> : null
+                        : <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => void applyUpdate(update)}>{t("library:update")}</Button>) : null}
+                      <ResourceSwitch
+                        checked={file.enabled}
+                        disabled={Boolean(busy)}
+                        label={t("library:workspace.toggleResource", { name: label })}
+                        showLabel={false}
+                        onToggle={() => void toggle(file)}
+                      />
+                    </span>
+                    <span role="cell"><MenuButton
+                      label={t("library:workspace.fileActions", { name: label })}
+                      title={t("library:moreActions")}
+                      size="md"
+                      minimumWidth={180}
+                      className="vx-content-more"
+                    >
+                      <MenuItem onSelect={() => void run("folder.open", () => command("open_folder", { kind: "instance", instanceId }))}>
+                        <span className="vx-detail-menu__item"><FolderOpen size={ICON.md} aria-hidden="true" />{t("library:openFolder")}</span>
+                      </MenuItem>
+                      <MenuItem tone="danger" disabled={Boolean(busy)} onSelect={() => void deleteFile(file)}>
+                        <span className="vx-detail-menu__item"><Trash2 size={ICON.md} aria-hidden="true" />{t("library:batchDelete")}</span>
+                      </MenuItem>
+                    </MenuButton></span>
+                  </div>
+                );
+              })}
+            </SectionPanel>
           </div>
         ) : null}
       </LoadingSwap>

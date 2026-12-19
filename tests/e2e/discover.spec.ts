@@ -136,7 +136,7 @@ test("a row's controls cannot be pressed before the row has begun to arrive", as
   expect(presses.filter(({ opacity }) => opacity > .6).every(({ value }) => value === "auto")).toBe(true);
   await expect(row).toBeVisible();
   const at = (elapsed: "waiting" | "arriving") => row.evaluate((card, when) => [...card.children].flatMap((part) => part.getAnimations()
-    .filter((animation) => (animation as CSSAnimation).animationName === "vx-discover-row-arrive")
+    .filter((animation) => (animation as CSSAnimation).animationName === "vx-row-arrive")
     .map((animation) => {
       animation.pause();
       const delay = Number(animation.effect!.getTiming().delay);

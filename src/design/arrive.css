@@ -23,6 +23,33 @@
 .vx-arrive > :nth-child(6) { --arrive-step: 5; }
 .vx-arrive > :nth-child(7) { --arrive-step: 6; }
 .vx-arrive > :nth-child(n + 8) { --arrive-step: 7; }
+/* Rows whose contents arrive one by one while the row itself stays free for
+   scroll-driven motion and hover: each row's content children rise 12 px from
+   hidden and transparent, 40 ms apart for the first eight rows, and the row
+   waits to take pointer events until its turn comes. Used by Discover and
+   Instance Content. Decorative overlays (.vx-card-glow, .vx-lattice-frame or
+   [data-arrive-skip]) take no part so forwards fill never pins them visible. */
+@keyframes vx-row-arrive {
+  /* Hidden until its turn comes, so nobody presses a button that is not there yet. */
+  from { opacity: 0; visibility: hidden; transform: translateY(var(--arrive-rise)); }
+  to { opacity: 1; transform: none; }
+}
+.vx-row-arrive > * {
+  --row-arrive-step: 0;
+  transition: pointer-events var(--duration-exit) linear allow-discrete calc(var(--delay-stagger) * var(--row-arrive-step));
+}
+@starting-style { .vx-row-arrive > * { pointer-events: none; } }
+.vx-row-arrive > * > :not(.vx-card-glow, .vx-lattice-frame, [data-arrive-skip]) {
+  animation: vx-row-arrive calc(var(--duration-slow) * 1.5) var(--ease-out) both;
+  animation-delay: calc(var(--delay-stagger) * var(--row-arrive-step));
+}
+.vx-row-arrive > :nth-child(2) { --row-arrive-step: 1; }
+.vx-row-arrive > :nth-child(3) { --row-arrive-step: 2; }
+.vx-row-arrive > :nth-child(4) { --row-arrive-step: 3; }
+.vx-row-arrive > :nth-child(5) { --row-arrive-step: 4; }
+.vx-row-arrive > :nth-child(6) { --row-arrive-step: 5; }
+.vx-row-arrive > :nth-child(7) { --row-arrive-step: 6; }
+.vx-row-arrive > :nth-child(n + 8) { --row-arrive-step: 7; }
 /* One value that was just read or changed settles into its place. */
 .vx-settle { animation: vx-settle var(--duration-normal) var(--ease-out) backwards; }
 @keyframes vx-settle {
@@ -40,5 +67,6 @@
   :root:not([data-motion-tier]) .vx-arrive > * { animation: none; }
   :root:not([data-motion-tier]) .vx-settle,
   :root:not([data-motion-tier]) .vx-check-draw > path { animation: none; }
+  .vx-row-arrive > * > * { animation: none; }
 }
 }

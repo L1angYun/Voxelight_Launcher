@@ -105,7 +105,7 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
       <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={project.project_id} />
       <CardGlow />
       <ProjectArt iconUrl={project.icon_url} className="vx-project-card__art" />
-      {landed ? <span className="vx-project-card__landed" aria-hidden="true"><Check className="vx-check-draw" size={ICON.sm} /></span> : null}
+      {landed ? <span className="vx-project-card__landed" data-arrive-skip="" aria-hidden="true"><Check className="vx-check-draw" size={ICON.sm} /></span> : null}
       <div className="vx-project-card__body">
         <div className="vx-project-card__identity"><h3 id={titleId} title={project.title}>{project.title}</h3>{project.author ? <span title={project.author}>{project.author}</span> : null}</div>
         <p className="vx-project-card__description">{project.description || t("discover:noDescription")}</p>

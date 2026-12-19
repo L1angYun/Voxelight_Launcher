@@ -420,7 +420,7 @@ export function InstanceDetailPage({
 
   // Only the tab contents fade and slide. The page's bordered panel stays in place.
   const workspace = (panel: ReactNode) => mode === "page"
-    ? <SizeGlide className="vx-detail-workspace">{panel}</SizeGlide>
+    ? <SizeGlide className="vx-detail-workspace vx-panel">{panel}</SizeGlide>
     : panel;
 
   return (
