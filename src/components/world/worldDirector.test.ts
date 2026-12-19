@@ -545,6 +545,15 @@ describe("crystal world director", () => {
     expect(pushed.eye[2]).toBeCloseTo(30.07, 3);
   });
 
+  it("keeps a reading page's camera where it is while a launch prepares", () => {
+    const reading: WorldInputs = { ...initial, page: "content", station: "library" };
+    const time = timeline(reading);
+    const before = time.advance(3).eye;
+    time.director.setInputs({ ...reading, phase: "preparing", fraction: .1 });
+    const preparing = time.advance(3).eye;
+    for (let index = 0; index < 3; index++) expect(preparing[index]).toBeCloseTo(before[index], 3);
+  });
+
   it("switches to the high frame cap only during interaction and its one-second tail", () => {
     const time = timeline();
     expect(time.frame.active).toBe(false);

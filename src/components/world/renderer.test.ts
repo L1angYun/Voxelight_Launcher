@@ -1025,6 +1025,30 @@ describe("WebGL renderer boundary", () => {
   });
 });
 
+describe("crystals behind a reading page", () => {
+  it("keeps a launch's crystals down behind a reading page and grows them back on Home", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    const director = createWorldDirector({ phase: "running", fraction: null, page: "content", station: "library", scene: "horizon", material: "lattice" });
+    let now = 0, current = director.step(0, now);
+    const run = (seconds: number) => {
+      for (let index = 0; index < Math.round(seconds * 60); index++) { now += 1000 / 60; current = director.step(1 / 60, now); }
+    };
+    const drawnCrystal = () => { r.draw(current, .016); return t.voxelDraws.at(-1)!.uniforms.get("uCry")!; };
+    try {
+      run(3);
+      expect(current.cry).toBeGreaterThan(100);
+      expect(drawnCrystal()).toBeLessThan(.5);
+      director.setInputs({ phase: "running", fraction: null, page: "home", scene: "horizon", material: "lattice" });
+      run(.1);
+      const regrowing = drawnCrystal();
+      expect(regrowing).toBeGreaterThan(.5);
+      expect(regrowing).toBeLessThan(current.cry - 1);
+      run(3);
+      expect(drawnCrystal()).toBeGreaterThan(current.cry * .99);
+    } finally { r.dispose(); }
+  });
+});
+
 describe("visible ring radius", () => {
   it("keeps a cancelled launch's fading ring on the growing surface until it is gone", () => {
     const edge = 12, band = 2;

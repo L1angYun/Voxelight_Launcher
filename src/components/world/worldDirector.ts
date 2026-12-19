@@ -327,6 +327,8 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
   // is before the thaw edge lights up, instead of jumping to the island.
   let ringLeavingAt: number | null = null;
   let push = 0;
+  /** The launch push belongs to the Home shot; a reading page keeps its quiet camera. */
+  const launchPush = () => inputs.phase === "preparing" && inputs.page === "home" ? 1 : 0;
   let lastInteraction = -Infinity;
   let compositionAt = -Infinity;
   let pendingComposition = false;
@@ -518,7 +520,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         cameraEye[index] = target.eye[index]; cameraAt[index] = target.at[index];
         snapSpring(eyeSprings[index], target.eye[index]); snapSpring(atSprings[index], target.at[index]);
       }
-      push = inputs.phase === "preparing" ? 1 : 0;
+      push = launchPush();
       frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
       frame.at = [...cameraAt];
       if (inputs.phase === "preparing") {
@@ -694,7 +696,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         advanceSpring(eyeSprings[index], visualDt, MOTION.camera); advanceSpring(atSprings[index], visualDt, MOTION.camera);
         cameraEye[index] = eyeSprings[index].position; cameraAt[index] = atSprings[index].position;
       }
-      push = approach(push, inputs.phase === "preparing" ? 1 : 0, 1 - Math.exp(-visualDt * 1.3));
+      push = approach(push, launchPush(), 1 - Math.exp(-visualDt * 1.3));
       frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
       frame.at = [...cameraAt];
       frame.timeScale = approach(frame.timeScale, inputs.phase === "running" ? .12 : 1, amount);
@@ -834,7 +836,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       // its target; wake/frame activity must not end before the world has landed.
       const scalarSettling = scalarKeys.some(key => Math.abs(frame[key] - target[key]) > .001)
         || Math.abs(frame.timeScale - (inputs.phase === "running" ? .12 : 1)) > .001
-        || Math.abs(push - (inputs.phase === "preparing" ? 1 : 0)) > .001;
+        || Math.abs(push - launchPush()) > .001;
       // A running world calms to a slower pace, but it keeps moving: the frame stays
       // active so the scene never settles into a still picture while someone watches it.
       frame.active = introMode !== null ||

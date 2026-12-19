@@ -158,6 +158,16 @@ export function visibleRingRadius(frame: Pick<WorldFrame, "ring" | "thaw">, edge
   return ridesThaw ? frame.ring : Math.max(0, frame.ring - Math.max(0, edge - band) * .5);
 }
 
+/**
+ * A launch crystallizes the ground around Home's island. A reading page looks down on
+ * the field from close above, where the same crystals become a wall behind the page,
+ * so they sink back into the lattice while a reading page shows and regrow on Home.
+ */
+export function visibleCrystal(frame: Pick<WorldFrame, "cry" | "thaw" | "home">): { cry: number; thaw: number } {
+  const reach = Number.isFinite(frame.home) ? Math.min(1, Math.max(0, frame.home)) : 1;
+  return { cry: frame.cry * reach, thaw: frame.thaw * reach };
+}
+
 export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callbacks): WorldRenderer | null {
   let context: WebGL2RenderingContext | null;
   try { context = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false, powerPreference: "high-performance" }); }
@@ -508,7 +518,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     return value;
   }
   function crystalUniforms(p: Program, frame: WorldFrame, lat: number, origin: [number, number], band: number, edge: number) {
-    scalar(p, "uLat", lat); scalar(p, "uCry", frame.cry); scalar(p, "uThaw", frame.thaw); scalar(p, "uBand", band); scalar(p, "uEdge", edge);
+    const crystal = visibleCrystal(frame);
+    scalar(p, "uLat", lat); scalar(p, "uCry", crystal.cry); scalar(p, "uThaw", crystal.thaw); scalar(p, "uBand", band); scalar(p, "uEdge", edge);
     scalar(p, "uIsland", frame.island); scalar(p, "uMelt", meltAmount); scalar(p, "uMask", frame.mask);
     scalar(p, "uRingAmp", frame.ringAmp);
     vector2(p, "uOrigin", origin); vector2(p, "uMeltAt", meltAt);
