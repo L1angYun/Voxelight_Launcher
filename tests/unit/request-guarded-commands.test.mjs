@@ -52,3 +52,51 @@ test("every command the frontend sends a requestId to runs once per id in Rust, 
   assert.deepEqual([...frontend].filter(name => !backend.has(name)).sort(), [], "listed in launcher.ts but no request_id in Rust");
   assert.deepEqual([...backend].filter(name => !frontend.has(name)).sort(), [], "request_id in Rust but not listed in launcher.ts");
 });
+
+// Effectful commands that can wait on the operation lock, the network or a
+// child process. A replay must not run any of these twice, so each one has to
+// take a request_id in Rust and receive a requestId from launcher.ts.
+const effectfulWaitingCommands = [
+  "bootstrap",
+  "check_launcher_update",
+  "check_resource_updates",
+  "delete_world_datapack",
+  "dismiss_launcher_suggestion",
+  "get_default_skin",
+  "get_player_profile",
+  "import_launcher_config",
+  "list_loader_versions",
+  "list_versions",
+  "open_folder",
+  "open_game_folder",
+  "plan_modrinth_export",
+  "remove_game_folder_settings",
+  "remove_server",
+  "reserve_launch_task",
+  "reserve_resource_task",
+  "resolve_resource_targets",
+  "save_config",
+  "save_server",
+  "scan_versions",
+  "send_managed_server_command",
+  "set_managed_server_eula",
+  "start_mcp_server",
+  "toggle_resource",
+  "toggle_world_datapack",
+  "update_instance",
+];
+
+test("every effectful command that can wait is guarded, in Rust and launcher.ts", () => {
+  const frontend = frontendNames();
+  const backend = backendNames();
+  assert.deepEqual(
+    effectfulWaitingCommands.filter(name => !backend.has(name)).sort(),
+    [],
+    "effectful command without a request_id guard in Rust",
+  );
+  assert.deepEqual(
+    effectfulWaitingCommands.filter(name => !frontend.has(name)).sort(),
+    [],
+    "effectful command missing from requestGuardedCommands in launcher.ts",
+  );
+});

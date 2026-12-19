@@ -291,9 +291,15 @@ pub(crate) fn parse_release_for_channel(
     if expected_tag.is_some_and(|expected| expected != tag) {
         return Err(invalid("发布标签与跳转链不一致"));
     }
-    let notes = root.get("body").and_then(Value::as_str).map(truncate_notes);
+    let notes = notes_of(root);
     let package = read_package(root, version, tag, source)?;
     Ok(Release { version, tag: tag.to_owned(), source, notes, package })
+}
+
+/// Release notes from a release object, with blank bodies treated as missing.
+fn notes_of(root: &Map<String, Value>) -> Option<String> {
+    let notes = truncate_notes(root.get("body")?.as_str()?);
+    (!notes.trim().is_empty()).then_some(notes)
 }
 
 /// Release notes without control characters. A body longer than the limit
@@ -304,7 +310,11 @@ pub(crate) fn truncate_notes(text: &str) -> String {
         return clean.into_iter().collect();
     }
     let fits = &clean[..MAX_NOTES_CHARS];
-    let end = fits.iter().rposition(|ch| *ch == '\n').unwrap_or(MAX_NOTES_CHARS);
+    let end = fits
+        .iter()
+        .rposition(|ch| *ch == '\n')
+        .filter(|&at| at > 0)
+        .unwrap_or(MAX_NOTES_CHARS);
     fits[..end].iter().collect()
 }
 
@@ -427,7 +437,7 @@ pub(crate) fn pick_gitee_release_for_channel(
         let installer = installer_name_for(version);
         let listed = assets.iter().any(|asset| asset.get("name").and_then(Value::as_str) == Some(&installer));
         if manifests == 1 && listed && best.as_ref().is_none_or(|(current, ..)| version > *current) {
-            let notes = release.get("body").and_then(Value::as_str).map(truncate_notes);
+            let notes = notes_of(release);
             best = Some((version, tag.to_owned(), notes));
         }
     }

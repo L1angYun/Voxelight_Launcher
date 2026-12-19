@@ -825,6 +825,66 @@ fn release_notes_of_a_full_release_are_kept_whole_and_longer_ones_end_on_a_whole
 }
 
 #[test]
+fn release_notes_never_become_empty_and_cut_on_a_character_boundary_at_the_limit() {
+    let no_newline = "é".repeat(MAX_NOTES_CHARS + 20);
+    let kept = truncate_notes(&no_newline);
+    assert_eq!(kept.chars().count(), MAX_NOTES_CHARS, "no line end: stop at the limit");
+    assert!(kept.chars().all(|character| character == 'é'), "whole characters only");
+    let leading_newline = format!("\n{}", "a".repeat(MAX_NOTES_CHARS + 20));
+    let kept = truncate_notes(&leading_newline);
+    assert!(!kept.is_empty(), "a leading newline must not erase the notes");
+    assert_eq!(kept.chars().count(), MAX_NOTES_CHARS);
+    assert!(kept.chars().all(|character| character == 'a' || character == '\n'));
+}
+
+#[test]
+fn blank_release_notes_are_treated_as_missing() {
+    for body in ["", "   ", "\r\n\t \n"] {
+        let mut github = release_json("v0.7.0", SHA, 10);
+        github["body"] = json!(body);
+        assert_eq!(parse_release(&github, Source::GitHub, None).unwrap().notes, None, "GitHub body {body:?}");
+        let mut list = gitee_list("v0.7.0");
+        list[0]["body"] = json!(body);
+        assert_eq!(pick_gitee_release(&list).unwrap(), Some(("v0.7.0".into(), None)), "Gitee body {body:?}");
+    }
+}
+
+#[test]
+fn blank_notes_from_one_source_do_not_hide_the_other_sources_notes() {
+    let mut blank = release_json("v0.7.0", SHA, 10);
+    blank["body"] = json!(" \r\n\t ");
+    let blank = parse_release(&blank, Source::GitHub, None).unwrap();
+    let mut real = release_json("v0.7.0", SHA, 10);
+    real["body"] = json!("## Changes\n- Fixed\n");
+    let real = parse_release(&real, Source::Gitee, None).unwrap();
+    let picked = |first: &Release, second: &Release| match select(Ok(Answer::Release(first.clone())), Some(Ok(Answer::Release(second.clone())))) {
+        Ok(Answer::Release(release)) => release,
+        other => panic!("{other:?}"),
+    };
+    let expected = Some("## Changes\n- Fixed\n");
+    assert_eq!(picked(&blank, &real).notes.as_deref(), expected);
+    assert_eq!(picked(&real, &blank).notes.as_deref(), expected);
+    let mut blank_after_parse = real.clone();
+    blank_after_parse.notes = Some("".into());
+    assert_eq!(picked(&blank_after_parse, &real).notes.as_deref(), expected);
+    assert_eq!(picked(&real, &blank_after_parse).notes.as_deref(), expected);
+}
+
+#[test]
+fn a_blank_gitee_manifest_body_falls_back_to_the_release_list_notes() {
+    let mut manifest = release_json("v0.7.0", SHA, 5);
+    manifest["body"] = json!("   \n");
+    let fake = Fake::with(vec![
+        (GITEE_RELEASES, ok(gitee_list("v0.7.0"))),
+        (&gitee_manifest_url("v0.7.0"), ok(manifest)),
+    ]);
+    let Answer::Release(release) = run(check(&fake, Preference::Gitee, &RateLimit::default(), chrono::Utc::now())).unwrap() else {
+        panic!("expected a release");
+    };
+    assert_eq!(release.notes.as_deref(), Some("gitee notes v0.7.0"));
+}
+
+#[test]
 fn auto_refuses_when_the_sources_disagree_on_the_same_version() {
     let fake = Fake::with(vec![
         (API_LATEST, ok(release_json("v0.7.0", SHA, 5))),

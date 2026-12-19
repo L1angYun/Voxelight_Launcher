@@ -105,6 +105,16 @@ class SourcePackageTest(unittest.TestCase):
         self.assertTrue(shown)
         self.assertEqual(shown - self.members, set())
 
+    def test_source_zip_contains_the_root_documents_the_readmes_link(self):
+        documents = {
+            "CONTRIBUTING.md",
+            "CONTRIBUTING.zh-CN.md",
+            "SECURITY.md",
+            "SECURITY.zh-CN.md",
+        }
+        self.assertEqual(documents - self.members, set())
+        self.assertEqual(documents - self.manifest_paths, set())
+
     def test_source_zip_contains_the_patched_lwjgl_builds_and_their_sources(self):
         self.assertEqual((LWJGL_INPUTS | LWJGL_SOURCES) - self.members, set())
         self.assertEqual((LWJGL_INPUTS | LWJGL_SOURCES) - self.manifest_paths, set())

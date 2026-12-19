@@ -592,18 +592,20 @@ function metadataRoot(versions = {}) {
   mkdirSync(build);
   const installer = join(build, tauriOutputName(pkg));
   writeFileSync(installer, setupBytes(pkg));
-  return { base, installer, out: join(base, "installer-out") };
+  const notes = join(base, "release-body.md");
+  writeFileSync(notes, "### Summary\n\n- A change.\n");
+  return { base, installer, out: join(base, "installer-out"), notes };
 }
 
 test("release-metadata copies the final installer under the fixed name and writes the matching update.json", () => {
   const m = metadataRoot();
-  const result = writeMetadata({ root: m.base, installer: m.installer, out: m.out });
+  const result = writeMetadata({ root: m.base, installer: m.installer, out: m.out, notes: m.notes });
   assert.deepEqual(readdirSync(m.out).sort(), [installerName(VERSION), "update.json"].sort());
   assert.deepEqual(readFileSync(result.installer), INSTALLER);
   assert.deepEqual(readFileSync(m.installer), INSTALLER, "the selected installer is left in place");
   const text = readFileSync(result.manifest);
   assert.equal(text.subarray(0, 1).toString(), "{", "no BOM");
-  assert.deepEqual(JSON.parse(text), manifestFor());
+  assert.deepEqual(JSON.parse(text), { ...manifestFor(), body: "### Summary\n\n- A change.\n" });
   assert.equal(result.sha256, sha256(INSTALLER));
   // The two scripts agree: the staged installer and its manifest pass prepare.
   const out = join(m.base, "assets");
@@ -654,7 +656,7 @@ test("release-metadata checks the full embedded Setup version before writing out
   for (const bytes of [setupBytes(`${VERSION}-rc.2`), setupBytes("0.7.1"), Buffer.from(`MZ${SETUP_BINARY_MARKER}`)]) {
     const m = metadataRoot();
     writeFileSync(m.installer, bytes);
-    assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out }), /Setup version/);
+    assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out, notes: m.notes }), /Setup version/);
     assert.equal(existsSync(m.out), false);
   }
 });
@@ -662,7 +664,7 @@ test("release-metadata checks the full embedded Setup version before writing out
 test("release-metadata and prepare-release-assets support explicit --prerelease builds", () => {
   const version = "0.7.0-beta.1";
   const m = metadataRoot({ pkg: version, cargo: version, tauri: version });
-  const options = { root: m.base, installer: m.installer, out: m.out };
+  const options = { root: m.base, installer: m.installer, out: m.out, notes: m.notes };
   assert.throws(() => writeMetadata(options), /not a stable/);
   writeFileSync(m.installer, setupBytes("0.7.0-beta.10"));
   assert.throws(() => writeMetadata({ ...options, prerelease: true }), /Setup version/);
@@ -689,13 +691,13 @@ test("release-metadata and prepare-release-assets support explicit --prerelease 
 
 test("release-metadata accepts the Tauri output name only when the Setup marker is present", () => {
   const marked = metadataRoot();
-  const meta = writeMetadata({ root: marked.base, installer: marked.installer, out: marked.out });
+  const meta = writeMetadata({ root: marked.base, installer: marked.installer, out: marked.out, notes: marked.notes });
   assert.equal(readFileSync(meta.installer).includes(Buffer.from(SETUP_BINARY_MARKER)), true);
 
   const rawNamedAsSetup = metadataRoot();
   writeFileSync(rawNamedAsSetup.installer, RAW_NSIS);
   assert.throws(
-    () => writeMetadata({ root: rawNamedAsSetup.base, installer: rawNamedAsSetup.installer, out: rawNamedAsSetup.out }),
+    () => writeMetadata({ root: rawNamedAsSetup.base, installer: rawNamedAsSetup.installer, out: rawNamedAsSetup.out, notes: rawNamedAsSetup.notes }),
     /Setup marker|raw NSIS/,
   );
   assert.equal(existsSync(rawNamedAsSetup.out), false);
@@ -705,7 +707,7 @@ test("release-metadata accepts the Tauri output name only when the Setup marker 
   renameSync(rawButRenamed.installer, renamed);
   writeFileSync(renamed, RAW_NSIS);
   assert.throws(
-    () => writeMetadata({ root: rawButRenamed.base, installer: renamed, out: rawButRenamed.out }),
+    () => writeMetadata({ root: rawButRenamed.base, installer: renamed, out: rawButRenamed.out, notes: rawButRenamed.notes }),
     /Setup marker|raw NSIS/,
   );
   assert.equal(existsSync(rawButRenamed.out), false);
@@ -715,7 +717,7 @@ test("release-metadata accepts an installer already under the fixed name and ref
   const m = metadataRoot();
   const renamed = join(m.base, "bundle", installerName(VERSION));
   renameSync(m.installer, renamed);
-  const meta = writeMetadata({ root: m.base, installer: renamed, out: m.out });
+  const meta = writeMetadata({ root: m.base, installer: renamed, out: m.out, notes: m.notes });
   assert.equal(readdirSync(m.out).length, 2);
   const manifest = JSON.parse(readFileSync(meta.manifest, "utf8"));
   assert.equal(manifest.assets.length, 1);
@@ -724,7 +726,7 @@ test("release-metadata accepts an installer already under the fixed name and ref
   const raw = metadataRoot();
   const rawPath = join(raw.base, "bundle", rawNsisName(VERSION));
   renameSync(raw.installer, rawPath);
-  assert.throws(() => writeMetadata({ root: raw.base, installer: rawPath, out: raw.out }), /Refusing raw NSIS payload/);
+  assert.throws(() => writeMetadata({ root: raw.base, installer: rawPath, out: raw.out, notes: raw.notes }), /Refusing raw NSIS payload/);
   assert.equal(existsSync(raw.out), false);
 });
 
@@ -732,27 +734,27 @@ test("release-metadata refuses another version, a non-executable, an empty file,
   const other = metadataRoot();
   const renamed = join(other.base, "bundle", tauriOutputName("0.6.9"));
   renameSync(other.installer, renamed);
-  assert.throws(() => writeMetadata({ root: other.base, installer: renamed, out: other.out }), /must be the 0\.7\.0 build/);
+  assert.throws(() => writeMetadata({ root: other.base, installer: renamed, out: other.out, notes: other.notes }), /must be the 0\.7\.0 build/);
   const text = metadataRoot();
   writeFileSync(text.installer, "not an executable");
-  assert.throws(() => writeMetadata({ root: text.base, installer: text.installer, out: text.out }), /not a Windows executable/);
+  assert.throws(() => writeMetadata({ root: text.base, installer: text.installer, out: text.out, notes: text.notes }), /not a Windows executable/);
   const empty = metadataRoot();
   writeFileSync(empty.installer, "");
-  assert.throws(() => writeMetadata({ root: empty.base, installer: empty.installer, out: empty.out }), /nonempty file/);
+  assert.throws(() => writeMetadata({ root: empty.base, installer: empty.installer, out: empty.out, notes: empty.notes }), /nonempty file/);
   for (const versions of [{ cargo: "0.7.1" }, { tauri: "0.6.0" }, { pkg: "0.7.0-beta", cargo: "0.7.0-beta", tauri: "0.7.0-beta" }]) {
     const m = metadataRoot(versions);
-    assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out }), /disagree|not a stable/);
+    assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out, notes: m.notes }), /disagree|not a stable/);
   }
   const used = metadataRoot();
   mkdirSync(used.out);
   writeFileSync(join(used.out, "keep.txt"), "keep");
-  assert.throws(() => writeMetadata({ root: used.base, installer: used.installer, out: used.out }), /new or empty directory/);
+  assert.throws(() => writeMetadata({ root: used.base, installer: used.installer, out: used.out, notes: used.notes }), /new or empty directory/);
   assert.deepEqual(readdirSync(used.out), ["keep.txt"]);
   const linked = metadataRoot();
   const target = join(linked.base, "elsewhere");
   mkdirSync(target);
   junction(target, join(linked.base, "link"));
-  assert.throws(() => writeMetadata({ root: linked.base, installer: linked.installer, out: join(linked.base, "link", "out") }), /links or junctions/);
+  assert.throws(() => writeMetadata({ root: linked.base, installer: linked.installer, out: join(linked.base, "link", "out"), notes: linked.notes }), /links or junctions/);
   assert.deepEqual(readdirSync(target), []);
   for (const m of [other, text, empty]) assert.equal(existsSync(m.out), false);
 });
@@ -813,4 +815,39 @@ test("the installer refuses passive downgrades and the window may open only this
   const allowed = opener.allow.map(({ url }) => url);
   for (const base of roots) assert.ok(allowed.includes(`${base}/releases/tag/*`), `${base} release pages`);
   assert.deepEqual(allowed.filter((url) => url.includes("/releases")).sort(), roots.map((base) => `${base}/releases/tag/*`).sort());
+});
+
+test("release staging requires release notes from 0.7.1 on but keeps older manifests valid", () => {
+  const bytes071 = setupBytes("0.7.1");
+  const installer071 = { size: bytes071.length, sha256: sha256(bytes071) };
+  const manifest071 = manifestFor(bytes071, "0.7.1");
+  assert.throws(() => checkManifest(manifest071, "0.7.1", installer071), /notes|body/);
+  checkManifest({ ...manifest071, body: "## Changes\n" }, "0.7.1", installer071);
+  checkManifest(manifestFor(INSTALLER, VERSION), VERSION, { size: INSTALLER.length, sha256: sha256(INSTALLER) });
+  const pre = "0.7.1-beta.1";
+  const preBytes = setupBytes(pre);
+  const preManifest = { ...manifestFor(preBytes, pre), prerelease: true };
+  assert.throws(() => checkManifest(preManifest, pre, { size: preBytes.length, sha256: sha256(preBytes) }, { prerelease: true }), /notes|body/);
+});
+
+test("release-metadata requires release notes for every manifest", () => {
+  const m = metadataRoot();
+  assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out }), /notes/);
+  assert.equal(existsSync(m.out), false);
+});
+
+test("release notes with a local path or a key shape fail the public secrets guard before staging", () => {
+  const mixed = ["11111111", "2222", "1111", "2222", "111111111111"].join("-");
+  const profilePath = ["C:", "Users", "sam", "AppData", "Local", "Temp"].join("\\");
+  for (const [what, body] of [["a local path", `see ${profilePath}\n`], ["a key shape", `clientId: ${mixed}\n`]]) {
+    const m = metadataRoot();
+    const notes = join(m.base, "release-body.md");
+    writeFileSync(notes, body);
+    assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out, notes }), /public secrets guard/, what);
+    assert.equal(existsSync(m.out), false, what);
+    const f = fixture();
+    writeFileSync(f.manifest, JSON.stringify({ ...manifestFor(), body }));
+    assert.throws(() => run(f), /public secrets guard/, what);
+    assert.equal(existsSync(f.out), false, what);
+  }
 });

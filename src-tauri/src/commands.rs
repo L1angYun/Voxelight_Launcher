@@ -31,8 +31,13 @@ pub(crate) fn active_folder_instances(data: &Persisted) -> Vec<Instance> {
 }
 
 #[tauri::command]
-pub async fn bootstrap(state: Shared<'_>) -> Result<Value, String> {
-    bootstrap_inner(state.inner()).await
+pub async fn bootstrap(state: Shared<'_>, request_id: Option<String>) -> Result<Value, String> {
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            bootstrap_inner(state.inner()).await
+        })
+        .await
 }
 
 pub(crate) async fn bootstrap_inner(state: &Arc<LauncherState>) -> Result<Value, String> {
@@ -155,24 +160,30 @@ pub async fn save_config(
     window: tauri::WebviewWindow,
     grants: State<'_, crate::path_grants::PathGrants>,
     state: Shared<'_>, mut config: Config, preserve_appearance: Option<bool>,
+    request_id: Option<String>,
 ) -> AppResult<Config> {
-    let previous = state.snapshot()?.config;
-    let preserve_appearance = preserve_appearance.unwrap_or(false);
-    if preserve_appearance {
-        // Scoped nonvisual writes ignore the incoming visual snapshot, so
-        // an unrelated background change does not trigger a path prompt.
-        keep_saved_appearance(&mut config, &previous);
-    }
-    crate::path_grants::authorize_changed_config_paths(
-        &window,
-        &grants,
-        &previous,
-        &mut config,
-        &state.data_dir,
-    )
-    .await?;
-    reject_inherited_tls(&config, &state.snapshot()?.instances)?;
-    save_approved_config_with_scope(&state, config, Some(&previous), preserve_appearance).map(Config::with_folder_availability).map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let previous = state.snapshot()?.config;
+            let preserve_appearance = preserve_appearance.unwrap_or(false);
+            if preserve_appearance {
+                // Scoped nonvisual writes ignore the incoming visual snapshot, so
+                // an unrelated background change does not trigger a path prompt.
+                keep_saved_appearance(&mut config, &previous);
+            }
+            crate::path_grants::authorize_changed_config_paths(
+                &window,
+                &grants,
+                &previous,
+                &mut config,
+                &state.data_dir,
+            )
+            .await?;
+            reject_inherited_tls(&config, &state.snapshot()?.instances)?;
+            save_approved_config_with_scope(&state, config, Some(&previous), preserve_appearance).map(Config::with_folder_availability).map_err(expected)
+        })
+        .await
 }
 
 /// Names the instances that would inherit an https:// proxy.
@@ -606,19 +617,29 @@ fn validate_visual_preferences(config: &Config) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn list_versions(state: Shared<'_>) -> Result<Value, String> {
-    minecraft::list_versions(&state).await
+pub async fn list_versions(state: Shared<'_>, request_id: Option<String>) -> Result<Value, String> {
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            minecraft::list_versions(&state).await
+        })
+        .await
 }
 
 #[tauri::command]
-pub async fn scan_versions(state: Shared<'_>) -> Result<Vec<InstalledVersion>, String> {
-    let scan_state = state.inner().clone();
-    let report = tokio::task::spawn_blocking(move || {
-        crate::instances::sync_version_instances_reporting(&scan_state)
-    })
-    .await
-    .map_err(|error| format!("扫描实例文件夹失败：{error}"))??;
-    Ok(report.active_versions)
+pub async fn scan_versions(state: Shared<'_>, request_id: Option<String>) -> Result<Vec<InstalledVersion>, String> {
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let scan_state = state.inner().clone();
+            let report = tokio::task::spawn_blocking(move || {
+                crate::instances::sync_version_instances_reporting(&scan_state)
+            })
+            .await
+            .map_err(|error| format!("扫描实例文件夹失败：{error}"))??;
+            Ok(report.active_versions)
+        })
+        .await
 }
 
 /// Switch the active game folder. The renderer may only select a folder that is
@@ -659,18 +680,28 @@ pub(crate) fn set_active_game_folder_inner(
 
 /// Open one configured game folder without making it the active folder.
 #[tauri::command]
-pub fn open_game_folder(app: AppHandle, state: Shared<'_>, path: String) -> AppResult<()> {
-    let directory = game_folder_to_open(&state.snapshot()?.config, &path).map_err(expected)?;
-    app.opener()
-        .open_path(crate::storage::display_profile_path(&directory), None::<&str>)
-        .map_err(|error| {
-            eprintln!("[voxelight/game-folders] could not open {}: {error}", directory.display());
-            expected(format!(
-                "{}{}",
-                crate::errors::GAME_FOLDER_UNAVAILABLE_PREFIX,
-                crate::errors::GAME_FOLDER_OPEN_FAILED
-            ))
+pub async fn open_game_folder(
+    app: AppHandle,
+    state: Shared<'_>,
+    path: String,
+    request_id: Option<String>,
+) -> AppResult<()> {
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let directory = game_folder_to_open(&state.snapshot()?.config, &path).map_err(expected)?;
+            app.opener()
+                .open_path(crate::storage::display_profile_path(&directory), None::<&str>)
+                .map_err(|error| {
+                    eprintln!("[voxelight/game-folders] could not open {}: {error}", directory.display());
+                    expected(format!(
+                        "{}{}",
+                        crate::errors::GAME_FOLDER_UNAVAILABLE_PREFIX,
+                        crate::errors::GAME_FOLDER_OPEN_FAILED
+                    ))
+                })
         })
+        .await
 }
 
 /// The configured folder `path` names, ready to open. A failure carries a
@@ -767,12 +798,18 @@ pub async fn remove_game_folder_settings(
     state: Shared<'_>,
     path: String,
     next_active: Option<String>,
+    request_id: Option<String>,
 ) -> AppResult<Value> {
-    let state = state.inner().clone();
-    tokio::task::spawn_blocking(move || remove_game_folder_settings_inner(&state, &path, next_active.as_deref()))
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let state = state.inner().clone();
+            tokio::task::spawn_blocking(move || remove_game_folder_settings_inner(&state, &path, next_active.as_deref()))
+                .await
+                .map_err(|error| expected(format!("清理游戏文件夹设置失败：{error}")))?
+                .map_err(expected)
+        })
         .await
-        .map_err(|error| expected(format!("清理游戏文件夹设置失败：{error}")))?
-        .map_err(expected)
 }
 
 fn remove_game_folder_settings_inner(
@@ -3521,22 +3558,28 @@ fn registered_folder(
 }
 
 #[tauri::command]
-pub fn open_folder(
+pub async fn open_folder(
     app: AppHandle,
     state: Shared<'_>,
     kind: String,
     version_id: Option<String>,
     instance_id: Option<String>,
+    request_id: Option<String>,
 ) -> AppResult<()> {
-    let folder_error = |detail: String| crate::errors::AppError::new("storage.folderUnavailable").with_detail(detail);
-    let directory = registered_folder(&state, &kind, version_id.as_deref(), instance_id.as_deref()).map_err(folder_error)?;
-    // Looking up a stale registered instance should not create its directory.
-    if !matches!(kind.as_str(), "instance" | "gameLogs") {
-        std::fs::create_dir_all(&directory).map_err(|error| folder_error(error.to_string()))?;
-    }
-    if !directory.is_dir() { return Err(folder_error("实例目录不存在".into())); }
-    app.opener().open_path(crate::storage::display_profile_path(&directory), None::<&str>)
-        .map_err(|error| folder_error(error.to_string()))
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let folder_error = |detail: String| crate::errors::AppError::new("storage.folderUnavailable").with_detail(detail);
+            let directory = registered_folder(&state, &kind, version_id.as_deref(), instance_id.as_deref()).map_err(folder_error)?;
+            // Looking up a stale registered instance should not create its directory.
+            if !matches!(kind.as_str(), "instance" | "gameLogs") {
+                std::fs::create_dir_all(&directory).map_err(|error| folder_error(error.to_string()))?;
+            }
+            if !directory.is_dir() { return Err(folder_error("实例目录不存在".into())); }
+            app.opener().open_path(crate::storage::display_profile_path(&directory), None::<&str>)
+                .map_err(|error| folder_error(error.to_string()))
+        })
+        .await
 }
 
 #[tauri::command]

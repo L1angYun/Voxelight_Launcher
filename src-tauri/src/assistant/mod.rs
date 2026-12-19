@@ -405,22 +405,28 @@ pub async fn start_mcp_server(
     servers: State<'_, Arc<ServerRegistry>>,
     mcp: State<'_, Arc<McpService>>,
     port: Option<u16>,
+    request_id: Option<String>,
 ) -> AppResult<McpStatus> {
-    let config_port = state.snapshot().map_err(expected)?.config.assistant_mcp_port;
-    let target_port = port.unwrap_or(config_port);
-    if target_port < 1024 {
-        return Err(expected("MCP 端口需要在 1024–65535 之间"));
-    }
-    let ctx = tools::ToolContext {
-        state: state.inner().clone(),
-        games: games.inner().clone(),
-        servers: servers.inner().clone(),
-        app: Some(app),
-        mcp_port: Some(target_port),
-        mcp_session: None, turn: None,
-    };
-    mcp.start(ctx, target_port, tokio::runtime::Handle::current())
-        .map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let config_port = state.snapshot().map_err(expected)?.config.assistant_mcp_port;
+            let target_port = port.unwrap_or(config_port);
+            if target_port < 1024 {
+                return Err(expected("MCP 端口需要在 1024–65535 之间"));
+            }
+            let ctx = tools::ToolContext {
+                state: state.inner().clone(),
+                games: games.inner().clone(),
+                servers: servers.inner().clone(),
+                app: Some(app),
+                mcp_port: Some(target_port),
+                mcp_session: None, turn: None,
+            };
+            mcp.start(ctx, target_port, tokio::runtime::Handle::current())
+                .map_err(expected)
+        })
+        .await
 }
 
 #[tauri::command]

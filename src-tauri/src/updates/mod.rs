@@ -449,8 +449,14 @@ pub(crate) fn download_error(detail: String) -> crate::errors::AppError {
 pub(crate) async fn check_launcher_update(
     state: tauri::State<'_, Arc<LauncherState>>,
     service: tauri::State<'_, Arc<UpdateService>>,
+    request_id: Option<String>,
 ) -> AppResult<UpdateView> {
-    check_launcher_update_inner(&state, &service).await
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            check_launcher_update_inner(&state, &service).await
+        })
+        .await
 }
 
 async fn check_launcher_update_inner(state: &LauncherState, service: &UpdateService) -> AppResult<UpdateView> {

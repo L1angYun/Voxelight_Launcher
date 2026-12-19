@@ -281,7 +281,7 @@ pub(crate) fn png_preview_data(bytes: &[u8], max_dimension: u32) -> Result<Strin
 
 const MAX_SKIN_BYTES: u64 = 1024 * 1024;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DefaultSkin {
     pub id: String,
@@ -492,8 +492,14 @@ pub async fn get_default_skin(
     state: State<'_, Arc<LauncherState>>,
     skin: String,
     version_id: Option<String>,
+    request_id: Option<String>,
 ) -> Result<DefaultSkin, String> {
-    load_default_skin(&state, &skin, version_id.as_deref()).await
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            load_default_skin(&state, &skin, version_id.as_deref()).await
+        })
+        .await
 }
 
 fn tree_size(root: &Path) -> Result<u64, String> {
@@ -2116,10 +2122,16 @@ pub async fn toggle_world_datapack(
     instance_id: Option<String>,
     world_folder: String,
     file_name: String,
+    request_id: Option<String>,
 ) -> AppResult<WorldDatapack> {
-    toggle_world_datapack_for_state(&state, version_id, instance_id, world_folder, file_name)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            toggle_world_datapack_for_state(&state, version_id, instance_id, world_folder, file_name)
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 #[tauri::command]
@@ -2129,16 +2141,22 @@ pub async fn delete_world_datapack(
     instance_id: Option<String>,
     world_folder: String,
     file_name: String,
+    request_id: Option<String>,
 ) -> AppResult<()> {
-    let _guard = state.operation.lock().await;
-    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
-    let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    tokio::task::spawn_blocking(move || {
-        delete_world_datapack_in_root(&root, &world_folder, &file_name)
-    })
-    .await
-    .map_err(|e| expected(e.to_string()))?
-    .map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _guard = state.operation.lock().await;
+            let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
+            let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
+            tokio::task::spawn_blocking(move || {
+                delete_world_datapack_in_root(&root, &world_folder, &file_name)
+            })
+            .await
+            .map_err(|e| expected(e.to_string()))?
+            .map_err(expected)
+        })
+        .await
 }
 
 #[cfg(test)]

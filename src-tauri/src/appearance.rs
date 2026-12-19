@@ -180,7 +180,7 @@ pub(crate) fn apply_preset_settings(
     Ok(())
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ImportedPreset {
     config: Config,
@@ -200,11 +200,17 @@ pub async fn import_launcher_config(
     grants: State<'_, PathGrants>,
     state: State<'_, Arc<LauncherState>>,
     path: String,
+    request_id: Option<String>,
 ) -> AppResult<ImportedPreset> {
-    let path = crate::storage::display_profile_path(&grants.consume(PathUse::PresetRead, &path, &window)?);
-    let settings = read_config_preset(&path)?;
-    let config = crate::commands::save_imported_preset_settings(&state, &settings).map_err(expected)?;
-    Ok(ImportedPreset { config: config.with_folder_availability(), heap_arguments_removed: false })
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let path = crate::storage::display_profile_path(&grants.consume(PathUse::PresetRead, &path, &window)?);
+            let settings = read_config_preset(&path)?;
+            let config = crate::commands::save_imported_preset_settings(&state, &settings).map_err(expected)?;
+            Ok(ImportedPreset { config: config.with_folder_availability(), heap_arguments_removed: false })
+        })
+        .await
 }
 
 #[cfg(test)]

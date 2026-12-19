@@ -206,62 +206,76 @@ where
 /// while the NSIS reinstall page can remove the old copy and its directory
 /// page accepts another folder. `main` runs the payload once the window is gone.
 #[tauri::command]
-fn open_classic_installer(
+async fn open_classic_installer(
     app: tauri::AppHandle,
     state: State<'_, Arc<SetupState>>,
+    request_id: Option<String>,
 ) -> Result<(), InstallFailure> {
-    // Claim the install slot for good: no Setup install may start while the
-    // event loop shuts down, and none may be running now.
-    if state
-        .installing
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return Err(InstallFailure {
-            code: "alreadyInstalling".into(),
-            phase: "preflight".into(),
-            exit_code: None,
-            detail: "An installation is already running.".into(),
-        });
-    }
-    state.classic_installer.store(true, Ordering::SeqCst);
-    app.exit(0);
-    Ok(())
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            // Claim the install slot for good: no Setup install may start while the
+            // event loop shuts down, and none may be running now.
+            if state
+                .installing
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return Err(InstallFailure {
+                    code: "alreadyInstalling".into(),
+                    phase: "preflight".into(),
+                    exit_code: None,
+                    detail: "An installation is already running.".into(),
+                });
+            }
+            state.classic_installer.store(true, Ordering::SeqCst);
+            app.exit(0);
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
-fn launch_installed(state: State<'_, Arc<SetupState>>) -> Result<(), String> {
-    if !launch_available(is_process_elevated()) {
-        return Err(
-            "launchBlockedElevated: Setup is running as administrator, so it cannot start \
-             Voxelight Launcher with your normal user rights. Open the launcher from the \
-             Start menu instead."
-                .to_owned(),
-        );
-    }
-    let exe_path = state
-        .installed_exe
-        .lock()
-        .map_err(|_| "Installer state unavailable".to_owned())?
-        .clone()
-        .ok_or_else(|| "No installed launcher path recorded.".to_owned())?;
+async fn launch_installed(
+    state: State<'_, Arc<SetupState>>,
+    request_id: Option<String>,
+) -> Result<(), String> {
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            if !launch_available(is_process_elevated()) {
+                return Err(
+                    "launchBlockedElevated: Setup is running as administrator, so it cannot start \
+                     Voxelight Launcher with your normal user rights. Open the launcher from the \
+                     Start menu instead."
+                        .to_owned(),
+                );
+            }
+            let exe_path = state
+                .installed_exe
+                .lock()
+                .map_err(|_| "Installer state unavailable".to_owned())?
+                .clone()
+                .ok_or_else(|| "No installed launcher path recorded.".to_owned())?;
 
-    if !ordinary_file(&exe_path) {
-        return Err("Installed launcher executable could not be found.".to_owned());
-    }
+            if !ordinary_file(&exe_path) {
+                return Err("Installed launcher executable could not be found.".to_owned());
+            }
 
-    let mut command = Command::new(&exe_path);
-    if let Some(parent) = exe_path.parent() {
-        command.current_dir(parent);
-    }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    command
-        .spawn()
-        .map_err(|error| format!("Could not start Voxelight Launcher: {error}"))?;
-    Ok(())
+            let mut command = Command::new(&exe_path);
+            if let Some(parent) = exe_path.parent() {
+                command.current_dir(parent);
+            }
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            command
+                .spawn()
+                .map_err(|error| format!("Could not start Voxelight Launcher: {error}"))?;
+            Ok(())
+        })
+        .await
 }
 
 /// Runs the embedded NSIS payload directly (for NSIS CLI passthrough or WebView2 fallback).

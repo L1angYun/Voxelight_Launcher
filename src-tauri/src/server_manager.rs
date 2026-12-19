@@ -1709,10 +1709,16 @@ pub async fn set_managed_server_eula(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     accepted: bool,
+    request_id: Option<String>,
 ) -> AppResult<ManagedServerInfo> {
-    set_managed_server_eula_inner(&state, &registry, server_id, accepted)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            set_managed_server_eula_inner(&state, &registry, server_id, accepted)
+                .await
+                .map_err(expected)
+        })
         .await
-        .map_err(expected)
 }
 
 pub(crate) async fn set_managed_server_eula_inner(
@@ -2158,18 +2164,24 @@ pub async fn send_managed_server_command(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     command: String,
+    request_id: Option<String>,
 ) -> AppResult<()> {
-    let dir = server_directory(&state, &server_id)?;
-    let command = validate_console_command(&command)?;
-    registry.write_command(&server_id, &command, None).await?;
-    registry.log(
-        &server_id,
-        &dir,
-        "command",
-        &format!("> {command}"),
-        &Some(app),
-    );
-    Ok(())
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let dir = server_directory(&state, &server_id)?;
+            let command = validate_console_command(&command)?;
+            registry.write_command(&server_id, &command, None).await?;
+            registry.log(
+                &server_id,
+                &dir,
+                "command",
+                &format!("> {command}"),
+                &Some(app),
+            );
+            Ok(())
+        })
+        .await
 }
 #[tauri::command]
 pub fn read_managed_server_logs(
@@ -3680,7 +3692,7 @@ mod tests {
             serde_json::to_value(E::from(detail.to_owned())).unwrap()
         }
         let settings = wire(|(s, r, id, v)| update_managed_server(s, r, id, v, None), SETTINGS_NOT_RESTORED);
-        let command = wire(|(a, s, r, id, c)| send_managed_server_command(a, s, r, id, c), CONSOLE_TIMEOUT);
+        let command = wire(|(a, s, r, id, c)| send_managed_server_command(a, s, r, id, c, None), CONSOLE_TIMEOUT);
         assert_eq!(settings["code"], "server.settingsNotRestored");
         assert_eq!(command["code"], "server.consoleTimeout");
     }

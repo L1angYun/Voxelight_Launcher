@@ -117,3 +117,24 @@ test("smoke defaults use the configured Cargo output, never an old checkout-loca
     assert.equal(runtime.resolveSmokeArtifact("launcher", { ...options, environment: { ...env, CARGO_BUILD_TARGET: "x86_64-pc-windows-msvc" } }), exe);
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
+
+test("every CI job that runs the public secrets guard checks out the full history", () => {
+  const workflow = source(".github/workflows/ci.yml");
+  const jobs = workflow.split(/^ {2}([a-z0-9_-]+):\r?$/m);
+  let guardedJobs = 0;
+  for (let index = 1; index < jobs.length; index += 2) {
+    const name = jobs[index];
+    const body = jobs[index + 1];
+    if (!/\bnpm test\b|\bnpm run check\b(?!:)|check-public-secrets\.mjs/.test(body)) continue;
+    guardedJobs++;
+    const lines = body.split(/\r?\n/);
+    const checkoutAt = lines.findIndex(line => /^\s*- uses: actions\/checkout@[0-9a-f]{40}\b/.test(line));
+    assert.ok(checkoutAt >= 0, `${name} checks out the repository with a pinned action SHA`);
+    let checkout = lines[checkoutAt];
+    for (let line = checkoutAt + 1; line < lines.length && /^\s{8,}/.test(lines[line]); line++) {
+      checkout += `\n${lines[line]}`;
+    }
+    assert.match(checkout, /^\s*fetch-depth:\s*0\s*$/m, `${name} checks out full history for the history audit`);
+  }
+  assert.ok(guardedJobs > 0, "the workflow runs the public secrets guard");
+});

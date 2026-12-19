@@ -2041,8 +2041,14 @@ pub async fn import_launcher_instance(
 pub async fn dismiss_launcher_suggestion(
     state: State<'_, Arc<crate::storage::LauncherState>>,
     path: String,
+    request_id: Option<String>,
 ) -> AppResult<()> {
-    dismiss_suggestion(&state.data_dir, &path).map_err(crate::errors::expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            dismiss_suggestion(&state.data_dir, &path).map_err(crate::errors::expected)
+        })
+        .await
 }
 
 #[cfg(test)]

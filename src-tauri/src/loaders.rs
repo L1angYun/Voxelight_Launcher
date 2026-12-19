@@ -541,10 +541,16 @@ pub async fn list_loader_versions(
     state: State<'_, Arc<LauncherState>>,
     loader: String,
     game_version: String,
+    request_id: Option<String>,
 ) -> Result<Vec<LoaderVersion>, String> {
-    let mut versions = loader_versions(&state, &loader, &game_version, None).await?;
-    versions.truncate(200);
-    Ok(versions)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let mut versions = loader_versions(&state, &loader, &game_version, None).await?;
+            versions.truncate(200);
+            Ok(versions)
+        })
+        .await
 }
 
 fn set_library_artifact(library: &mut Value, artifact: Value) -> Result<(), String> {

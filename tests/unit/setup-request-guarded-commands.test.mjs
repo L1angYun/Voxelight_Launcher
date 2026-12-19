@@ -52,3 +52,25 @@ test("every Setup command the frontend sends a requestId to runs once per id in 
   assert.deepEqual([...frontend].filter(name => !backend.has(name)).sort(), [], "listed in setupApi.ts but no request_id in Rust");
   assert.deepEqual([...backend].filter(name => !frontend.has(name)).sort(), [], "request_id in Rust but not listed in setupApi.ts");
 });
+
+// Setup commands that change state or start/close processes.
+const effectfulSetupCommands = [
+  "launch_installed",
+  "open_classic_installer",
+  "start_install",
+];
+
+test("every effectful Setup command is guarded, in Rust and setupApi.ts", () => {
+  const frontend = frontendNames();
+  const backend = backendNames();
+  assert.deepEqual(
+    effectfulSetupCommands.filter(name => !backend.has(name)).sort(),
+    [],
+    "effectful Setup command without a request_id guard in Rust",
+  );
+  assert.deepEqual(
+    effectfulSetupCommands.filter(name => !frontend.has(name)).sort(),
+    [],
+    "effectful Setup command missing from requestGuardedSetupCommands in setupApi.ts",
+  );
+});

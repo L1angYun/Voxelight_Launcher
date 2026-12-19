@@ -2,6 +2,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::OnceCell;
@@ -37,9 +38,21 @@ impl RequestLedger {
         }
     }
 
-    pub(crate) async fn once<T>(&self, request_id: Option<&str>, run: impl Future<Output = T>) -> T
+    /// The task goes on the heap before anything waits on it. Tauri builds each
+    /// command's future on the main thread, whose stack is 1 MB on Windows, and
+    /// a launch held inline, once for each branch below, overflowed it.
+    pub(crate) fn once<'a, T, F>(&'a self, request_id: Option<&'a str>, run: F) -> impl Future<Output = T> + 'a
     where
         T: Clone + Send + Sync + 'static,
+        F: Future<Output = T> + 'a,
+    {
+        self.once_boxed(request_id, Box::pin(run))
+    }
+
+    async fn once_boxed<T, F>(&self, request_id: Option<&str>, run: Pin<Box<F>>) -> T
+    where
+        T: Clone + Send + Sync + 'static,
+        F: Future<Output = T>,
     {
         let Some(id) = request_id.filter(|id| valid_id(id)) else {
             return run.await;
@@ -126,6 +139,29 @@ mod tests {
         assert_eq!(left.code, right.code);
         assert_eq!(left.params, right.params);
         assert_eq!(left.detail, right.detail);
+    }
+
+    #[test]
+    fn a_command_waiting_on_a_large_task_stays_small() {
+        // Tauri builds each command's future on the main thread, whose stack is
+        // 1 MB on Windows. A command holding the call inline overflowed it.
+        let ledger = RequestLedger::default();
+        let task = || async {
+            let buffer = [7u8; 256 * 1024];
+            tokio::task::yield_now().await;
+            buffer[buffer.len() - 1]
+        };
+        assert!(std::mem::size_of_val(&task()) >= 256 * 1024);
+        let command = async { ledger.once(Some("launch-1"), task()).await };
+        assert!(
+            std::mem::size_of_val(&command) < 4096,
+            "a command holding the call takes {} bytes",
+            std::mem::size_of_val(&command),
+        );
+        let without_id = async { ledger.once(None, task()).await };
+        assert!(std::mem::size_of_val(&without_id) < 4096);
+        assert_eq!(block_on(command), 7);
+        assert_eq!(block_on(without_id), 7);
     }
 
     #[test]

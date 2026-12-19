@@ -265,6 +265,8 @@ export function createPreviewSetupBridge(): SetupBridge {
  * Keep this list in step with the commands that take `request_id` in Rust.
  */
 export const requestGuardedSetupCommands: ReadonlySet<string> = new Set([
+  "launch_installed",
+  "open_classic_installer",
   "start_install",
 ]);
 

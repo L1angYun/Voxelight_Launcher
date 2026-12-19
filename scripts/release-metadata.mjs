@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { publicTextProblems } from "./check-public-secrets.mjs";
 
 export const STABLE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 export const PRERELEASE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-(?:alpha|beta|rc)\.(?:[1-9][0-9]*)$/;
@@ -161,6 +162,9 @@ export function writeMetadata({ root, installer, out, notes, prerelease = false 
     throw new Error(`--prerelease requires a pre-release version such as 0.7.0-beta.1, got ${version}.`);
   }
   if (!installer || !out) throw new Error("--installer and --out are required.");
+  if (typeof notes !== "string" || !notes) {
+    throw new Error("Release notes are required: update.json must carry the release body.");
+  }
   const source = path.resolve(installer);
   const output = path.resolve(out);
   const base = path.basename(source);
@@ -178,14 +182,18 @@ export function writeMetadata({ root, installer, out, notes, prerelease = false 
   if (bytes.length !== stat.size) throw new Error("The installer changed while it was read.");
   assertSetupExecutable(bytes, version);
   const digest = sha256(bytes);
-  const body = notes === undefined ? undefined : releaseNotes(notes);
+  const body = releaseNotes(notes);
+  const noteProblems = publicTextProblems("release-notes.md", Buffer.from(body, "utf8"));
+  if (noteProblems.length > 0) {
+    throw new Error(`The release notes failed the public secrets guard: ${noteProblems.join("; ")}`);
+  }
 
   const manifest = {
     tag_name: `v${version}`,
     draft: false,
     prerelease: isPrerelease,
     assets: [{ name: installerName(version), size: bytes.length, digest: `sha256:${digest}` }],
-    ...(body === undefined ? {} : { body }),
+    body,
   };
   return stageOutput(output, (write) => {
     const target = path.join(output, installerName(version));

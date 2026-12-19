@@ -448,10 +448,16 @@ pub async fn save_server(
     entry: ServerInput,
     index: Option<usize>,
     expected: Option<ServerExpected>,
+    request_id: Option<String>,
 ) -> AppResult<Vec<ServerEntry>> {
-    let _guard = state.operation.lock().await;
-    let target = target(&state, &version_id, instance_id.as_deref(), true)?;
-    save_server_inner(&target, entry, index, expected.as_ref())
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _guard = state.operation.lock().await;
+            let target = target(&state, &version_id, instance_id.as_deref(), true)?;
+            save_server_inner(&target, entry, index, expected.as_ref())
+        })
+        .await
 }
 
 fn remove_server_inner(
@@ -476,10 +482,16 @@ pub async fn remove_server(
     instance_id: Option<String>,
     index: usize,
     expected: Option<ServerExpected>,
+    request_id: Option<String>,
 ) -> AppResult<Vec<ServerEntry>> {
-    let _guard = state.operation.lock().await;
-    let target = target(&state, &version_id, instance_id.as_deref(), true)?;
-    remove_server_inner(&target, index, expected.as_ref())
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _guard = state.operation.lock().await;
+            let target = target(&state, &version_id, instance_id.as_deref(), true)?;
+            remove_server_inner(&target, index, expected.as_ref())
+        })
+        .await
 }
 
 pub fn split_address(address: &str) -> Result<(String, u16), String> {

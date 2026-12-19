@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { buildRoots, findBuildPaths } from "./check-binary-paths.mjs";
+import { publicTextProblems } from "./check-public-secrets.mjs";
 import { assertEmptyOutput, assertNoLinks, assertSetupExecutable, installerName, MAX_INSTALLER_BYTES, PRERELEASE, STABLE, stageOutput } from "./release-metadata.mjs";
 
 /** update.json with full Chinese and English notes; the launcher reads up to 256 KiB. */
@@ -118,12 +119,23 @@ function exactKeys(value, keys, what) {
   }
 }
 
+/** Release notes are required in update.json from 0.7.1 on. */
+export function metadataRequiresNotes(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!match) return false;
+  const [major, minor, patch] = match.slice(1, 4).map(Number);
+  return major > 0 || (major === 0 && (minor > 7 || (minor === 7 && patch >= 1)));
+}
+
 /** The manifest must describe `installer` exactly (name, size and SHA-256). */
 export function checkManifest(manifest, version, installer, { prerelease = false } = {}) {
-  // The release notes ride along from 0.7.1 on; older manifests have none.
-  const notes = Object.hasOwn(manifest ?? {}, "body");
-  exactKeys(manifest, ["tag_name", "draft", "prerelease", "assets", ...(notes ? ["body"] : [])], "update.json");
-  if (notes && (typeof manifest.body !== "string" || !manifest.body.trim())) {
+  // The release notes ride along from 0.7.1 on and are required there; older manifests have none.
+  const hasNotes = Object.hasOwn(manifest ?? {}, "body");
+  if (metadataRequiresNotes(version) && !hasNotes) {
+    throw new Error("update.json must carry nonempty release notes (body) from 0.7.1 on.");
+  }
+  exactKeys(manifest, ["tag_name", "draft", "prerelease", "assets", ...(hasNotes ? ["body"] : [])], "update.json");
+  if (hasNotes && (typeof manifest.body !== "string" || !manifest.body.trim())) {
     throw new Error("update.json release notes must be nonempty text.");
   }
   const expectedPrerelease = prerelease && PRERELEASE.test(version);
@@ -306,7 +318,14 @@ export function prepare({ version, installer, source, out, prerelease = false })
   if (leaked.length) {
     throw new Error(`The installer names a folder of the build machine (${leaked[0].text}); build it with scripts\\build.ps1, which remaps those folders.`);
   }
-  checkManifest(strictJson(manifestFile.bytes), version, installerFile, { prerelease });
+  const manifest = strictJson(manifestFile.bytes);
+  checkManifest(manifest, version, installerFile, { prerelease });
+  if (Object.hasOwn(manifest, "body")) {
+    const noteProblems = publicTextProblems("update.json", Buffer.from(manifest.body, "utf8"));
+    if (noteProblems.length > 0) {
+      throw new Error(`The release notes failed the public secrets guard: ${noteProblems.join("; ")}`);
+    }
+  }
   guardSource(checkZip(sourceFile.bytes, version), version);
 
   const files = stageOutput(output, (write) => {

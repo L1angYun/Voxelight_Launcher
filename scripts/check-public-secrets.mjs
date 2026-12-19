@@ -34,7 +34,7 @@ const CLIENT_VALUE = new RegExp(
 );
 const OAUTH_VALUE = /\b((?:access|refresh)_token)["']?\s*[:=]\s*["']?([^\s"',;&\\]{32,})/gi;
 
-const diagnostics = new Set();
+let diagnostics = new Set();
 function diagnostic(path, line, key) {
   // Even a hostile filename must not turn a diagnostic into a value leak.
   const safe = value => String(value)
@@ -353,6 +353,24 @@ function inspectPublicText(path, buffer) {
   if (!BINARY_EXTENSIONS.has(extname(path).toLowerCase())) inspectLocalPaths(path, text);
 }
 
+/**
+ * Runs the public secret and local-path checks on one text buffer (for
+ * example a staged release's notes) and returns the safe diagnostic entries.
+ * An exception leaves the caller to fail closed.
+ */
+export function publicTextProblems(path, buffer) {
+  const previous = diagnostics;
+  diagnostics = new Set();
+  try {
+    const text = readable(buffer);
+    inspectSecrets(path, text);
+    inspectLocalPaths(path, text);
+    return [...diagnostics].sort();
+  } finally {
+    diagnostics = previous;
+  }
+}
+
 // Local agent workspaces and instruction files, and development-process
 // records, never belong in the repository, now or in history.
 const AGENT_PATH = /^(?:\.claude|\.codex|\.superpowers|\.cursor|\.playwright-mcp)(?:\/|$)|^\.mcp\.json$|(?:^|\/)(?:CLAUDE|AGENTS)\.md$/i;
@@ -618,25 +636,27 @@ function inspect(root) {
   return privateMode;
 }
 
-let mode = "public";
-try {
-  const args = process.argv.slice(2);
-  const archiveMode = args[0] === "--archive";
-  if (archiveMode) args.shift();
-  if (args.length !== 0 && (args.length !== 2 || args[0] !== "--root" || !args[1])) fail(".", "arguments");
-  const root = args.length ? resolve(args[1]) : fileURLToPath(new URL("..", import.meta.url));
-  if (archiveMode) {
-    mode = "archive";
-    inspectArchive(root);
-  } else if (inspect(root)) {
-    mode = "private";
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  let mode = "public";
+  try {
+    const args = process.argv.slice(2);
+    const archiveMode = args[0] === "--archive";
+    if (archiveMode) args.shift();
+    if (args.length !== 0 && (args.length !== 2 || args[0] !== "--root" || !args[1])) fail(".", "arguments");
+    const root = args.length ? resolve(args[1]) : fileURLToPath(new URL("..", import.meta.url));
+    if (archiveMode) {
+      mode = "archive";
+      inspectArchive(root);
+    } else if (inspect(root)) {
+      mode = "private";
+    }
+  } catch {
+    if (diagnostics.size === 0) diagnostic(".", 1, "guard-error");
   }
-} catch {
-  if (diagnostics.size === 0) diagnostic(".", 1, "guard-error");
-}
-if (diagnostics.size > 0) {
-  for (const entry of [...diagnostics].sort()) console.error(entry);
-  process.exitCode = 1;
-} else {
-  console.log(`Public secrets guard passed (${mode} mode).`);
+  if (diagnostics.size > 0) {
+    for (const entry of [...diagnostics].sort()) console.error(entry);
+    process.exitCode = 1;
+  } else {
+    console.log(`Public secrets guard passed (${mode} mode).`);
+  }
 }

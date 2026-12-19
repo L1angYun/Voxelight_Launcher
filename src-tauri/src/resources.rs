@@ -255,7 +255,7 @@ impl ResourceProgress {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalResource {
     pub name: String,
@@ -1683,34 +1683,40 @@ pub async fn resolve_resource_targets(
     resource_type: String,
     resource_version_id: Option<String>,
     file_id: Option<u64>,
+    request_id: Option<String>,
 ) -> AppResult<crate::resource_targets::ResourceTargetPlan> {
-    if source == "curseforge" && resource_version_id.is_none() {
-        let file_id = file_id.ok_or_else(|| expected("请选择要安装的 CurseForge 文件"))?;
-        return crate::curseforge::resolve_pinned_targets(&state, &project_id, &resource_type, file_id).await;
-    }
-    require_modrinth(&source)?;
-    if file_id.is_some() { return Err(expected("资源文件标识无效")); }
-    let kind = ResourceKind::parse(&resource_type)?;
-    identifier(&project_id)?;
-    if let Some(id) = resource_version_id.as_deref() { identifier(id)?; }
-    let api = client(&state, false)?;
-    let project: Project = api_json(&api, &format!("project/{project_id}"), &[]).await?;
-    if project.project_type != kind.project_type() {
-        return Err(expected("资源项目类型与所选分类不一致，已拒绝安装"));
-    }
-    if let Some(id) = resource_version_id.as_deref() {
-        let version = fetch_pinned_modrinth_version(&api, id, &project.id, kind).await?;
-        return resolve_plan(&state, &project, std::slice::from_ref(&version), kind, true, crate::minecraft::manifest(&state)).await;
-    }
-    let versions = all_project_versions(&api, &project.id).await?;
-    resolve_resource_targets_inner(
-        &state,
-        &project,
-        &versions,
-        kind,
-        crate::minecraft::manifest(&state),
-    )
-    .await
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            if source == "curseforge" && resource_version_id.is_none() {
+                let file_id = file_id.ok_or_else(|| expected("请选择要安装的 CurseForge 文件"))?;
+                return crate::curseforge::resolve_pinned_targets(&state, &project_id, &resource_type, file_id).await;
+            }
+            require_modrinth(&source)?;
+            if file_id.is_some() { return Err(expected("资源文件标识无效")); }
+            let kind = ResourceKind::parse(&resource_type)?;
+            identifier(&project_id)?;
+            if let Some(id) = resource_version_id.as_deref() { identifier(id)?; }
+            let api = client(&state, false)?;
+            let project: Project = api_json(&api, &format!("project/{project_id}"), &[]).await?;
+            if project.project_type != kind.project_type() {
+                return Err(expected("资源项目类型与所选分类不一致，已拒绝安装"));
+            }
+            if let Some(id) = resource_version_id.as_deref() {
+                let version = fetch_pinned_modrinth_version(&api, id, &project.id, kind).await?;
+                return resolve_plan(&state, &project, std::slice::from_ref(&version), kind, true, crate::minecraft::manifest(&state)).await;
+            }
+            let versions = all_project_versions(&api, &project.id).await?;
+            resolve_resource_targets_inner(
+                &state,
+                &project,
+                &versions,
+                kind,
+                crate::minecraft::manifest(&state),
+            )
+            .await
+        })
+        .await
 }
 
 async fn resolve_resource_targets_inner(
@@ -1818,9 +1824,15 @@ fn finish_resource_task(state: &LauncherState, task: &str, error: Option<&AppErr
 pub async fn reserve_resource_task(
     state: tauri::State<'_, Arc<LauncherState>>,
     request: ResourceRequest,
+    request_id: Option<String>,
 ) -> AppResult<String> {
-    validate_resource_request(&request)?;
-    Ok(state.control.reserve_resource(request)?)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            validate_resource_request(&request)?;
+            Ok(state.control.reserve_resource(request)?)
+        })
+        .await
 }
 
 pub(crate) fn validate_resource_request(request: &ResourceRequest) -> AppResult<()> {
@@ -2714,7 +2726,7 @@ async fn install_modrinth(
 }
 
 /// The update rows of one resource folder, from Modrinth and CurseForge.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceUpdateCheck {
     pub updates: Vec<resource_transactions::ResourceUpdate>,
@@ -2761,10 +2773,16 @@ pub async fn check_resource_updates(
     version_id: String,
     instance_id: Option<String>,
     resource_type: String,
+    request_id: Option<String>,
 ) -> AppResult<ResourceUpdateCheck> {
-    check_resource_updates_for_state(&state, version_id, instance_id, resource_type)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            check_resource_updates_for_state(&state, version_id, instance_id, resource_type)
+                .await
+                .map(|(check, _)| check)
+        })
         .await
-        .map(|(check, _)| check)
 }
 
 /// The Library update check and Lumen's read-only tool share this path: the
@@ -3196,38 +3214,44 @@ pub async fn toggle_resource(
     instance_id: Option<String>,
     resource_type: String,
     file_name: String,
+    request_id: Option<String>,
 ) -> AppResult<LocalResource> {
-    let kind = ResourceKind::parse(&resource_type)?;
-    validate_id(&file_name)?;
-    let target = {
-        let _operation = state.operation.lock().await;
-        // Enabling or disabling is a write to the game directory.
-        require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
-        let directory = resource_directory(
-            &state.snapshot()?,
-            &version_id,
-            instance_id.as_deref(),
-            kind,
-        )?;
-        resource_transactions::require_no_pending(&directory)?;
-        reject_links(&directory)?;
-        let source = safe_join(&directory, &file_name)?;
-        let (resource, _) = local_resource_without_metadata(source.clone(), kind)?.ok_or("请选择有效的资源文件")?;
-        let target_name = if resource.enabled {
-            format!("{file_name}.disabled")
-        } else {
-            file_name[..file_name.len() - 9].to_owned()
-        };
-        validate_id(&target_name)?;
-        let target = safe_join(&directory, &target_name)?;
-        move_toggled_resource(&source, &target)?;
-        target
-    };
-    // Metadata may open the archive; do that off the async worker and outside the lock.
-    tokio::task::spawn_blocking(move || local_resource(target, kind))
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let kind = ResourceKind::parse(&resource_type)?;
+            validate_id(&file_name)?;
+            let target = {
+                let _operation = state.operation.lock().await;
+                // Enabling or disabling is a write to the game directory.
+                require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
+                let directory = resource_directory(
+                    &state.snapshot()?,
+                    &version_id,
+                    instance_id.as_deref(),
+                    kind,
+                )?;
+                resource_transactions::require_no_pending(&directory)?;
+                reject_links(&directory)?;
+                let source = safe_join(&directory, &file_name)?;
+                let (resource, _) = local_resource_without_metadata(source.clone(), kind)?.ok_or("请选择有效的资源文件")?;
+                let target_name = if resource.enabled {
+                    format!("{file_name}.disabled")
+                } else {
+                    file_name[..file_name.len() - 9].to_owned()
+                };
+                validate_id(&target_name)?;
+                let target = safe_join(&directory, &target_name)?;
+                move_toggled_resource(&source, &target)?;
+                target
+            };
+            // Metadata may open the archive; do that off the async worker and outside the lock.
+            tokio::task::spawn_blocking(move || local_resource(target, kind))
+                .await
+                .map_err(|_| expected("资源状态无法读取"))??
+                .ok_or_else(|| expected("资源状态无法读取"))
+        })
         .await
-        .map_err(|_| expected("资源状态无法读取"))??
-        .ok_or_else(|| expected("资源状态无法读取"))
 }
 
 /// Reject an empty or unbounded batch and fold case-insensitive duplicates

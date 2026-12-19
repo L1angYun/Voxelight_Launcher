@@ -235,8 +235,14 @@ pub async fn get_player_profile(
     state: State<'_, Arc<LauncherState>>,
     auth: State<'_, Arc<AuthService>>,
     account_id: String,
+    request_id: Option<String>,
 ) -> AppResult<PlayerProfile> {
-    auth.get_profile(&account_id, SaveRefresh(&state, Some(&app))).await.map_err(expected)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            auth.get_profile(&account_id, SaveRefresh(&state, Some(&app))).await.map_err(expected)
+        })
+        .await
 }
 fn encode_skin_preview_file(path: &std::path::Path) -> AppResult<String> {
     const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";

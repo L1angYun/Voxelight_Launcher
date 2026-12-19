@@ -2590,102 +2590,108 @@ pub async fn update_instance(
     clear_window_size: Option<bool>,
     reset_runtime: Option<bool>,
     game_proxy_mode: Option<String>,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<Instance> {
-    let previous = instance(&state.snapshot()?, &instance_id)?;
-    // Checked again under the lock; this one only spares a native dialog.
-    require_no_pending_restore(&state, &instance_id)?;
-    let java_path = if let Some(path) = java_path.filter(|path| path_choice_changed(previous.java_path.as_deref(), path)) {
-        if path.trim().is_empty() { Some(path) }
-        else {
-            let chosen = grants.choose_or_confirm(PathUse::Java, path.trim(), &window, true).await?;
-            Some(crate::storage::display_profile_path(&chosen))
-        }
-    } else { None };
-    let _operation = state.operation.lock().await;
-    require_no_pending_restore(&state, &instance_id)?;
-    let current = instance(&state.snapshot()?, &instance_id)?;
-    if !crate::storage::same_optional_profile_path(current.java_path.as_deref(), previous.java_path.as_deref())
-        || !crate::storage::same_optional_profile_path(current.icon_path.as_deref(), previous.icon_path.as_deref())
-    {
-        return Err(crate::errors::STORAGE_STATE_CHANGED.into());
-    }
-    let mut changes = runtime_memory_changes(
-        reset_runtime.unwrap_or(false),
-        max_memory_mb,
-        memory_mode,
-        min_memory_mb,
-        clear_min_memory.unwrap_or(false),
-        clear_max_memory.unwrap_or(false),
-    )?;
-    if let Some(mode) = game_proxy_mode {
-        let value = if mode == "default" {
-            Value::Null
-        } else {
-            let config = state.snapshot()?.config;
-            crate::network::Settings::from_config(&config)
-                .and_then(|proxy| proxy.validate_game_save(&mode))
-                .map_err(crate::errors::AppError::from)?;
-            json!(mode)
-        };
-        changes.push(("gameProxyMode".into(), value));
-    }
-    let global = state.snapshot()?.config;
-    let mut candidate = current.clone();
-    replace_metadata(&mut candidate, &changes)?;
-    crate::memory::validate_instance_memory(&global, &current, &candidate)?;
-    if let Some(java) = java_path {
-        let java = java.trim();
-        if java.is_empty() {
-            changes.push(("javaPath".into(), Value::Null));
-        } else {
-            let path = checked_absolute(Path::new(java))?;
-            if !path.is_file() {
-                return Err("所选 Java 可执行文件不存在".into());
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let previous = instance(&state.snapshot()?, &instance_id)?;
+            // Checked again under the lock; this one only spares a native dialog.
+            require_no_pending_restore(&state, &instance_id)?;
+            let java_path = if let Some(path) = java_path.filter(|path| path_choice_changed(previous.java_path.as_deref(), path)) {
+                if path.trim().is_empty() { Some(path) }
+                else {
+                    let chosen = grants.choose_or_confirm(PathUse::Java, path.trim(), &window, true).await?;
+                    Some(crate::storage::display_profile_path(&chosen))
+                }
+            } else { None };
+            let _operation = state.operation.lock().await;
+            require_no_pending_restore(&state, &instance_id)?;
+            let current = instance(&state.snapshot()?, &instance_id)?;
+            if !crate::storage::same_optional_profile_path(current.java_path.as_deref(), previous.java_path.as_deref())
+                || !crate::storage::same_optional_profile_path(current.icon_path.as_deref(), previous.icon_path.as_deref())
+            {
+                return Err(crate::errors::STORAGE_STATE_CHANGED.into());
             }
-            changes.push(("javaPath".into(), json!(java)));
-        }
-    }
-    if let Some(args) = jvm_arguments {
-        if args.len() > 8192 || args.contains(['\0', '\r', '\n']) {
-            return Err("JVM 参数过长或包含非法字符".into());
-        }
-        crate::memory::validate_changed_heap_arguments(current.jvm_arguments.as_deref().unwrap_or(""), &args)?;
-        changes.push((
-            "jvmArguments".into(),
-            if args.trim().is_empty() {
-                Value::Null
-            } else {
-                json!(args)
-            },
-        ));
-    }
-    window_size_changes(&mut changes, screen_width, screen_height, clear_window_size.unwrap_or(false))?;
-    if let Some(name) = name {
-        validate_name(&name)?;
-        changes.push(("name".into(), json!(name.trim())));
-    }
-    if let Some(category) = category {
-        if category.chars().count() > 64 || category.chars().any(char::is_control) {
-            return Err("分类须少于 64 个可见字符".into());
-        }
-        changes.push(("category".into(), json!(category.trim())));
-    }
-    if let Some(notes) = notes {
-        if notes.chars().count() > 4000 {
-            return Err("备注不能超过 4000 个字符".into());
-        }
-        changes.push(("notes".into(), json!(notes)));
-    }
-    // The icon picker grants a single save. Validate the other fields first.
-    if let Some(icon) = icon_path.filter(|path| path_choice_changed(current.icon_path.as_deref(), path)) {
-        if icon.trim().is_empty() {
-            changes.push(("iconPath".into(), Value::Null));
-        } else {
-            let source = grants.consume(PathUse::InstanceIcon, &icon, &window)?;
-            return save_instance_changes(&state, &current, changes, Some(source));
-        }
-    }
-    save_instance_changes(&state, &current, changes, None)
+            let mut changes = runtime_memory_changes(
+                reset_runtime.unwrap_or(false),
+                max_memory_mb,
+                memory_mode,
+                min_memory_mb,
+                clear_min_memory.unwrap_or(false),
+                clear_max_memory.unwrap_or(false),
+            )?;
+            if let Some(mode) = game_proxy_mode {
+                let value = if mode == "default" {
+                    Value::Null
+                } else {
+                    let config = state.snapshot()?.config;
+                    crate::network::Settings::from_config(&config)
+                        .and_then(|proxy| proxy.validate_game_save(&mode))
+                        .map_err(crate::errors::AppError::from)?;
+                    json!(mode)
+                };
+                changes.push(("gameProxyMode".into(), value));
+            }
+            let global = state.snapshot()?.config;
+            let mut candidate = current.clone();
+            replace_metadata(&mut candidate, &changes)?;
+            crate::memory::validate_instance_memory(&global, &current, &candidate)?;
+            if let Some(java) = java_path {
+                let java = java.trim();
+                if java.is_empty() {
+                    changes.push(("javaPath".into(), Value::Null));
+                } else {
+                    let path = checked_absolute(Path::new(java))?;
+                    if !path.is_file() {
+                        return Err("所选 Java 可执行文件不存在".into());
+                    }
+                    changes.push(("javaPath".into(), json!(java)));
+                }
+            }
+            if let Some(args) = jvm_arguments {
+                if args.len() > 8192 || args.contains(['\0', '\r', '\n']) {
+                    return Err("JVM 参数过长或包含非法字符".into());
+                }
+                crate::memory::validate_changed_heap_arguments(current.jvm_arguments.as_deref().unwrap_or(""), &args)?;
+                changes.push((
+                    "jvmArguments".into(),
+                    if args.trim().is_empty() {
+                        Value::Null
+                    } else {
+                        json!(args)
+                    },
+                ));
+            }
+            window_size_changes(&mut changes, screen_width, screen_height, clear_window_size.unwrap_or(false))?;
+            if let Some(name) = name {
+                validate_name(&name)?;
+                changes.push(("name".into(), json!(name.trim())));
+            }
+            if let Some(category) = category {
+                if category.chars().count() > 64 || category.chars().any(char::is_control) {
+                    return Err("分类须少于 64 个可见字符".into());
+                }
+                changes.push(("category".into(), json!(category.trim())));
+            }
+            if let Some(notes) = notes {
+                if notes.chars().count() > 4000 {
+                    return Err("备注不能超过 4000 个字符".into());
+                }
+                changes.push(("notes".into(), json!(notes)));
+            }
+            // The icon picker grants a single save. Validate the other fields first.
+            if let Some(icon) = icon_path.filter(|path| path_choice_changed(current.icon_path.as_deref(), path)) {
+                if icon.trim().is_empty() {
+                    changes.push(("iconPath".into(), Value::Null));
+                } else {
+                    let source = grants.consume(PathUse::InstanceIcon, &icon, &window)?;
+                    return save_instance_changes(&state, &current, changes, Some(source));
+                }
+            }
+            save_instance_changes(&state, &current, changes, None)
+        })
+        .await
 }
 
 const ICON_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "ico"];

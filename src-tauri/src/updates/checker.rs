@@ -173,7 +173,7 @@ async fn read_gitee(transport: &dyn Transport, channel: Channel, limited: &mut b
     };
     let mut release = read_gitee_manifest(transport, &tag, channel).await?;
     // update.json carries the notes from 0.7.1 on; before that only the release list did.
-    release.notes = release.notes.or(notes);
+    release.notes = notes_or(release.notes, notes);
     Ok(Answer::Release(release))
 }
 
@@ -250,8 +250,14 @@ pub(crate) fn select(first: Result<Answer, String>, second: Option<Result<Answer
         _ => (a, b),
     };
     // A fallback reads update.json only, so the other answer may be the one with notes.
-    kept.notes = kept.notes.or(other.notes);
+    kept.notes = notes_or(kept.notes, other.notes);
     Ok(Found(kept))
+}
+
+fn notes_or(first: Option<String>, second: Option<String>) -> Option<String> {
+    first
+        .filter(|notes| !notes.trim().is_empty())
+        .or_else(|| second.filter(|notes| !notes.trim().is_empty()))
 }
 
 /// Runs the check on the Stable channel.

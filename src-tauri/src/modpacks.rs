@@ -3410,14 +3410,14 @@ pub struct SharedExportOptions {
     include_owned_assets: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExcludedExportFile {
     path: String,
     reason: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedExportPreview {
     download_references: Vec<String>,
@@ -3527,16 +3527,22 @@ pub async fn plan_modrinth_export(
     state: State<'_, Arc<LauncherState>>,
     instance_id: String,
     options: SharedExportOptions,
+    request_id: Option<String>,
 ) -> crate::errors::AppResult<SharedExportPreview> {
-    let _operation = state.operation.lock().await;
-    let data = state.snapshot()?;
-    let instance = instances::instance(&data, &instance_id)?;
-    let directory = crate::minecraft::game_directory(&data.config, &instance.version_id, Some(&instance))?;
-    let root = state.games.require_directory_stopped(&directory, Some(&instance_id), false)?;
-    let task = state.control.begin_with_display("export", &instance_id, "检查共享整合包清单", &instance.name)?;
-    let result = build_shared_export_plan(&state, &instance, &root, options).await;
-    state.control.finish(&task, result.as_ref().err().map(String::as_str));
-    Ok(result?.preview)
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let _operation = state.operation.lock().await;
+            let data = state.snapshot()?;
+            let instance = instances::instance(&data, &instance_id)?;
+            let directory = crate::minecraft::game_directory(&data.config, &instance.version_id, Some(&instance))?;
+            let root = state.games.require_directory_stopped(&directory, Some(&instance_id), false)?;
+            let task = state.control.begin_with_display("export", &instance_id, "检查共享整合包清单", &instance.name)?;
+            let result = build_shared_export_plan(&state, &instance, &root, options).await;
+            state.control.finish(&task, result.as_ref().err().map(String::as_str));
+            Ok(result?.preview)
+        })
+        .await
 }
 
 #[tauri::command]

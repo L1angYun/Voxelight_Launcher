@@ -32,14 +32,14 @@ describe("command request ids", () => {
   });
 
   it("does not add a requestId to a read-only command", async () => {
-    await command("list_versions");
-    await command("list_versions", {});
-    expect(invokeMock).toHaveBeenNthCalledWith(1, "list_versions", undefined);
-    expect(invokeMock).toHaveBeenNthCalledWith(2, "list_versions", {});
+    await command("list_servers");
+    await command("list_servers", {});
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "list_servers", undefined);
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "list_servers", {});
   });
 
   it("keeps guarded command names in the exported set", () => {
     expect(requestGuardedCommands.has("install_modrinth_modpack")).toBe(true);
-    expect(requestGuardedCommands.has("list_versions")).toBe(false);
+    expect(requestGuardedCommands.has("list_servers")).toBe(false);
   });
 });

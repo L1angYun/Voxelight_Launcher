@@ -2011,19 +2011,25 @@ pub async fn reserve_launch_task(
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
     instance_id: Option<String>,
+    request_id: Option<String>,
 ) -> AppResult<String> {
-    crate::storage::validate_id(&version_id)?;
-    if let Some(id) = instance_id.as_deref() {
-        crate::storage::validate_id(id)?;
-    }
-    let state = state.inner().clone();
-    let task = tauri::async_runtime::spawn_blocking(move || {
-        state.control.reserve_launch(&version_id, instance_id)
-    });
-    match task.await {
-        Ok(result) => Ok(result?),
-        Err(error) => Err(format!("启动任务预留失败：{error}").into()),
-    }
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            crate::storage::validate_id(&version_id)?;
+            if let Some(id) = instance_id.as_deref() {
+                crate::storage::validate_id(id)?;
+            }
+            let state = state.inner().clone();
+            let task = tauri::async_runtime::spawn_blocking(move || {
+                state.control.reserve_launch(&version_id, instance_id)
+            });
+            match task.await {
+                Ok(result) => Ok(result?),
+                Err(error) => Err(format!("启动任务预留失败：{error}").into()),
+            }
+        })
+        .await
 }
 
 #[tauri::command]

@@ -126,7 +126,7 @@ struct Journal {
     after: Vec<FileRecord>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceUpdate {
     pub file_name: String,
