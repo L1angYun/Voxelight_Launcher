@@ -1844,3 +1844,64 @@ fn pack_dependencies_accept_the_forge_branch_only_for_the_same_build() {
         assert_eq!(result, if matches { Ok(()) } else { Err(DEPENDENCY_DRIFT.into()) }, "{kind} {installed} vs {key} {requested}");
     }
 }
+
+#[test]
+fn pack_dependencies_use_verified_vanilla_metadata_when_an_official_folder_was_replaced() {
+    use sha1::Digest as _;
+    let holder = instances::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let game = holder.path().join("game");
+    let data = holder.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+    let official = serde_json::to_vec(&json!({
+        "id": "1.21.1", "type": "release", "mainClass": "net.minecraft.client.main.Main", "libraries": []
+    })).unwrap();
+    let manifest = json!({
+        "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+        "versions": [{
+            "id": "1.21.1", "type": "release",
+            "url": "https://piston-meta.mojang.com/v1/packages/1.21.1.json",
+            "sha1": format!("{:x}", sha1::Sha1::digest(&official)),
+        }]
+    });
+    fs::write(data.join("version-manifest-mojang.json"), manifest.to_string()).unwrap();
+    let verified = data.join("verified-profiles/versions/1.21.1/1.21.1.json");
+    fs::create_dir_all(verified.parent().unwrap()).unwrap();
+    fs::write(&verified, &official).unwrap();
+    let version = game.join("versions/1.21.1");
+    fs::create_dir_all(&version).unwrap();
+    fs::write(version.join("1.21.1.json"), json!({
+        "id": "1.21.1", "type": "custom", "clientVersion": "1.21.1",
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}],
+        "arguments": {"game": ["--username", "${auth_player_name}"]}
+    }).to_string()).unwrap();
+    write_test_profile(&game, "Pack", json!({
+        "id": "Pack", "inheritsFrom": "1.21.1",
+        "mainClass": "net.minecraft.client.main.Main", "libraries": []
+    }));
+    let state = LauncherState::test_fixture(
+        data,
+        crate::models::Persisted {
+            config: crate::models::Config {
+                game_directory: game.to_string_lossy().into_owned(),
+                ..crate::models::Config::default()
+            },
+            ..Default::default()
+        },
+        crate::storage::test_client(),
+    );
+    let instance = Instance {
+        id: "pack".into(),
+        name: "Pack".into(),
+        version_id: "Pack".into(),
+        game_folder: game.to_string_lossy().into_owned(),
+        kind: "version".into(),
+        isolated: true,
+        loader: "vanilla".into(),
+        ..Instance::default()
+    };
+    let recorded = BTreeMap::from([("minecraft".into(), "1.21.1".into())]);
+    assert_eq!(require_dependencies_match(&state, &instance, &recorded), Ok(()));
+}

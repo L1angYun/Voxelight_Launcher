@@ -544,7 +544,7 @@ impl Prepared {
 fn require_dependencies_match(state: &LauncherState, instance: &Instance, recorded: &BTreeMap<String, String>) -> Result<(), String> {
     let (minecraft, loader) = dependencies(recorded)?;
     let root = crate::minecraft::metadata_root(&state.snapshot()?, Some(instance))?;
-    let (installed, installed_loader, build) = crate::resources::installed_version(&root, &instance.version_id)
+    let (installed, installed_loader, build) = crate::resources::installed_version_for(state, &root, &instance.version_id)
         .map_err(|_| DEPENDENCY_DRIFT.to_string())?;
     let loader_matches = match &loader {
         None => installed_loader == "vanilla",

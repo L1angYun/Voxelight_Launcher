@@ -137,7 +137,7 @@ fn read_manifest_cache_sync(data_dir: &Path, name: &str) -> Option<Value> {
     Some(value)
 }
 
-fn read_cached_manifests_sync(data_dir: &Path, source: &str) -> Vec<Value> {
+pub(crate) fn read_cached_manifests_sync(data_dir: &Path, source: &str) -> Vec<Value> {
     let Ok(candidates) = download_url_candidates(MANIFEST_URL, source) else {
         return Vec::new();
     };
@@ -214,6 +214,25 @@ fn verified_cached_profile_with_manifests(
     let path = verified_profile_path(data_dir, id).ok()?;
     let bytes = read_local_profile(&path, id).ok()?;
     verify_bytes_against_manifests(&bytes, id, manifests)
+}
+
+/// The verified official metadata for a manifest-listed version: the local
+/// profile when its bytes match the manifest, otherwise launcher's verified
+/// copy. Synchronous callers use the same authority as launch.
+pub(crate) fn sync_official_profile(
+    root: &Path,
+    id: &str,
+    manifests: &[Value],
+    data_dir: Option<&Path>,
+) -> Option<Value> {
+    if let Ok(path) = safe_join(root, &format!("versions/{id}/{id}.json")) {
+        if let Ok(bytes) = read_local_profile(&path, id) {
+            if let Some(metadata) = verify_bytes_against_manifests(&bytes, id, manifests) {
+                return Some(metadata);
+            }
+        }
+    }
+    data_dir.and_then(|dir| verified_cached_profile_with_manifests(dir, id, manifests))
 }
 
 /// Returns the exact SHA-1-verified official vanilla JSON bytes for `id` from
@@ -1007,6 +1026,30 @@ pub(crate) fn scan_versions_at_root(
     download_source: &str,
     data_dir: Option<&Path>,
 ) -> Vec<InstalledVersion> {
+    let manifests = data_dir
+        .map(|dir| read_cached_manifests_sync(dir, download_source))
+        .unwrap_or_default();
+    scan_versions_at_root_with_manifests(root, data_dir, manifests, None)
+}
+
+pub(crate) fn scan_versions_at_root_with_owned(
+    root: &Path,
+    source: &str,
+    data_dir: Option<&Path>,
+    owned_profiles: Option<&std::collections::BTreeMap<String, String>>,
+) -> Vec<InstalledVersion> {
+    let manifests = data_dir
+        .map(|dir| read_cached_manifests_sync(dir, source))
+        .unwrap_or_default();
+    scan_versions_at_root_with_manifests(root, data_dir, manifests, owned_profiles)
+}
+
+fn scan_versions_at_root_with_manifests(
+    root: &Path,
+    data_dir: Option<&Path>,
+    manifests: Vec<Value>,
+    owned_profiles: Option<&std::collections::BTreeMap<String, String>>,
+) -> Vec<InstalledVersion> {
     #[cfg(test)]
     SCAN_PATHS
         .lock()
@@ -1018,9 +1061,6 @@ pub(crate) fn scan_versions_at_root(
     let Ok(entries) = fs::read_dir(versions) else {
         return vec![];
     };
-    let manifests = data_dir
-        .map(|dir| read_cached_manifests_sync(dir, download_source))
-        .unwrap_or_default();
     let mut result = Vec::new();
     let mut walked = 0_usize;
     for entry in entries.flatten() {
@@ -1039,9 +1079,10 @@ pub(crate) fn scan_versions_at_root(
         if !path.is_file() {
             continue;
         }
-        let resolved = resolve_local_chain(root, &id, data_dir, &manifests);
-        let (metadata, has_client, reason, reason_code, java_major) = match resolved {
-            Ok(metadata) => {
+        let resolved = resolve_local_chain_owned(root, &id, data_dir, &manifests, owned_profiles);
+        let (metadata, has_client, reason, reason_code, java_major, loader, loader_version, effective_loader) = match resolved {
+            Ok(resolution) => {
+                let LocalResolution { metadata, loader, loader_version, effective_loader } = resolution;
                 let client_id = metadata["_launcherClientId"].as_str().unwrap_or(&id).to_owned();
                 let installed = safe_join(root, &format!("versions/{client_id}/{client_id}.jar"))
                     .is_ok_and(|p| p.is_file());
@@ -1059,22 +1100,36 @@ pub(crate) fn scan_versions_at_root(
                     (None, None)
                 };
                 let java_major = Some(required_java_major(&metadata));
-                (metadata, installed, reason, reason_code, java_major)
+                (metadata, installed, reason, reason_code, java_major, loader, loader_version, effective_loader)
             }
             // A PCL or HMCL instance whose vanilla base folder is absent (a
             // shared or freshly downloaded .minecraft, or a deleted base).
             // Launch preparation installs an official base, so this is the
             // repairable state, never an unreadable profile.
-            Err(LocalResolveError::BaseMissing(base)) => (
-                json!({}),
-                false,
-                Some(format!("缺少继承版本 {base}，请先安装原版")),
-                Some("baseMissing".to_owned()),
-                None,
-            ),
+            Err(LocalResolveError::BaseMissing(base)) => {
+                (
+                    json!({}),
+                    false,
+                    Some(format!("缺少继承版本 {base}，请先安装原版")),
+                    Some("baseMissing".to_owned()),
+                    None,
+                    "vanilla".into(),
+                    String::new(),
+                    None,
+                )
+            }
             Err(LocalResolveError::Other(error)) => {
                 let code = scan_error_code(&error);
-                (json!({}), false, Some(error), Some(code.to_owned()), None)
+                (
+                    json!({}),
+                    false,
+                    Some(error),
+                    Some(code.to_owned()),
+                    None,
+                    "vanilla".into(),
+                    String::new(),
+                    None,
+                )
             }
         };
         result.push(InstalledVersion {
@@ -1085,6 +1140,9 @@ pub(crate) fn scan_versions_at_root(
             reason,
             reason_code,
             java_major,
+            loader,
+            loader_version,
+            effective_loader,
         });
     }
     result.sort_by(|a, b| b.id.cmp(&a.id));
@@ -1310,16 +1368,41 @@ impl From<&str> for LocalResolveError {
     }
 }
 
+struct LocalResolution {
+    metadata: Value,
+    loader: String,
+    loader_version: String,
+    effective_loader: Option<(String, String, bool)>,
+}
+
 fn resolve_local_chain(
     root: &Path,
     id: &str,
     data_dir: Option<&Path>,
     manifests: &[Value],
 ) -> Result<Value, LocalResolveError> {
+    resolve_local_chain_owned(root, id, data_dir, manifests, None)
+        .map(|resolution| resolution.metadata)
+}
+
+fn resolve_local_chain_owned(
+    root: &Path,
+    id: &str,
+    data_dir: Option<&Path>,
+    manifests: &[Value],
+    owned_profiles: Option<&std::collections::BTreeMap<String, String>>,
+) -> Result<LocalResolution, LocalResolveError> {
     let mut chain = Vec::new();
     let mut minecraft = None;
     let mut visited = HashSet::new();
     let mut current = id.to_owned();
+    let mut loader = None;
+    let mut build = None;
+    let mut parent_loader = None;
+    let mut parent_build = None;
+    let mut own_loader = None;
+    let mut has_parent = false;
+    let mut first = true;
     loop {
         validate_id(&current)?;
         if chain.len() >= 16 || !visited.insert(current.clone()) {
@@ -1327,6 +1410,11 @@ fn resolve_local_chain(
         }
         let path = safe_join(root, &format!("versions/{current}/{current}.json"))?;
         let local_bytes = read_local_profile(&path, &current);
+        let owned = owned_profiles.is_some_and(|owned| {
+            local_bytes.as_deref().is_ok_and(|bytes| {
+                crate::instances::profile_hash_matches(owned, &path, bytes)
+            })
+        });
         if matches!(&local_bytes, Err(error) if error == VERSION_PROFILE_TOO_LARGE) {
             return Err(VERSION_PROFILE_TOO_LARGE.into());
         }
@@ -1396,10 +1484,27 @@ fn resolve_local_chain(
                     &client_jar_path(root, &current, false)?,
                 );
             }
-            if minecraft.is_none() {
+            let trusted_owned = parent.is_none()
+                && !listed_in_manifest
+                && owned
+                && crate::merged_profile::is_complete(&metadata)
+                && local_profile_matches(&metadata, root, &current)
+                && valid_main_class(&metadata);
+            if minecraft.is_none() && !trusted_owned {
                 return Err("独立第三方版本缺少可验证的原版继承关系".into());
             }
         }
+        if !listed_in_manifest {
+            if first {
+                own_loader = crate::resources::profile_loader(&metadata);
+                has_parent = parent.is_some();
+            }
+            crate::resources::apply_profile_loader(&metadata, &mut loader, &mut build);
+            if !first {
+                crate::resources::apply_profile_loader(&metadata, &mut parent_loader, &mut parent_build);
+            }
+        }
+        first = false;
         chain.push(metadata);
         if let Some(parent) = parent {
             current = parent;
@@ -1407,7 +1512,34 @@ fn resolve_local_chain(
             break;
         }
     }
-    Ok(merge_chain(chain, minecraft)?)
+    let metadata = merge_chain(chain, minecraft)?;
+    let base = metadata["_launcherBaseId"].as_str().unwrap_or(id).to_owned();
+    let strip = |build: Option<String>| {
+        let build = build.unwrap_or_default();
+        build.strip_prefix(&format!("{base}-")).unwrap_or(&build).to_owned()
+    };
+    let loader = loader.unwrap_or_else(|| "vanilla".into());
+    let loader_version = strip(build);
+    let effective_loader = if has_parent {
+        let parent_loader = parent_loader.unwrap_or_else(|| "vanilla".into());
+        let parent_build = strip(parent_build);
+        match own_loader {
+            Some((kind, version)) => {
+                let version = version.strip_prefix(&format!("{base}-")).unwrap_or(&version).to_owned();
+                if parent_loader == "vanilla" && !version.is_empty() {
+                    Some((kind.to_owned(), version, true))
+                } else if kind != parent_loader || (!version.is_empty() && version != parent_build) {
+                    None
+                } else {
+                    Some((parent_loader, parent_build, false))
+                }
+            }
+            None => Some((parent_loader, parent_build, false)),
+        }
+    } else {
+        None
+    };
+    Ok(LocalResolution { metadata, loader, loader_version, effective_loader })
 }
 
 fn local_profile_matches(profile: &Value, root: &Path, folder: &str) -> bool {
@@ -1423,6 +1555,8 @@ pub(crate) fn read_local_profile(path: &Path, id: &str) -> Result<Vec<u8>, Strin
             format!("读取版本元数据失败：{error}")
         }
     })?;
+    #[cfg(test)]
+    note_profile_read(path);
     let metadata = file.metadata().map_err(|error| error.to_string())?;
     if !metadata.is_file() || metadata.len() > VERSION_PROFILE_BYTES {
         return Err(VERSION_PROFILE_TOO_LARGE.into());
@@ -1435,6 +1569,26 @@ pub(crate) fn read_local_profile(path: &Path, id: &str) -> Result<Vec<u8>, Strin
         return Err(VERSION_PROFILE_TOO_LARGE.into());
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+thread_local! {
+    static PROFILE_READ_LOG: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn note_profile_read(path: &Path) {
+    PROFILE_READ_LOG.with(|log| log.borrow_mut().push(path.to_path_buf()));
+}
+
+#[cfg(test)]
+pub(crate) fn reset_profile_reads() {
+    PROFILE_READ_LOG.with(|log| log.borrow_mut().clear());
+}
+
+#[cfg(test)]
+pub(crate) fn take_profile_reads() -> Vec<PathBuf> {
+    PROFILE_READ_LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
 }
 
 pub(crate) async fn resolve_metadata(
@@ -7768,6 +7922,43 @@ mod tests {
             let offline = |url: &str| panic!("unexpected request for {url}");
             let copy = resolve_metadata_resolved(&state, "Second", &root, "official", &offline).await.unwrap();
             assert_eq!(copy["downloads"]["client"]["sha1"], format!("{:x}", Sha1::digest(b"client")));
+        });
+    }
+
+    #[test]
+    fn a_rescan_keeps_an_unnamed_launcher_owned_copy_launchable() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let holder = crate::instances::StagingDirectory::create(source_test_directory("unnamed-copy-rescan")).unwrap();
+            let state = Arc::new(source_test_state(holder.path()));
+            let root = holder.path().join("game");
+            cache_manifest(&state, &manifest_fixture(vec![json!({
+                "id": "1.20.4", "url": "https://piston-meta.mojang.com/v1/packages/1.20.4.json", "sha1": "0".repeat(40)
+            })]), false).await;
+            let folder = root.join("versions/Old");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("Old.jar"), b"client").unwrap();
+            fs::write(folder.join("Old.json"), json!({
+                "id": "Old", "mainClass": "net.minecraft.launchwrapper.Launch", "libraries": [],
+                "minecraftArguments": "--username ${auth_player_name}",
+                "downloads": { "client": { "url": "https://piston-data.mojang.com/client.jar",
+                    "sha1": format!("{:x}", Sha1::digest(b"client")) } }
+            }).to_string()).unwrap();
+            crate::instances::sync_version_instances(&state).unwrap();
+            let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Old").unwrap();
+            crate::commands::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
+
+            crate::instances::sync_version_instances(&state).unwrap();
+            let copy = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Second").unwrap();
+            assert_eq!(copy.issue, None, "a launcher-owned copy stays launchable after a rescan");
+            let task = state.control.reserve_launch("Second", Some(copy.id.clone())).unwrap();
+            let prepared = std::sync::atomic::AtomicBool::new(false);
+            with_launch_preparation(&state, &task, "Second", Some(&copy.id), |_| async {
+                prepared.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert!(prepared.load(std::sync::atomic::Ordering::SeqCst));
         });
     }
 

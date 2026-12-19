@@ -1329,7 +1329,7 @@ fn convert_managed_instance_using(
     let backup = write_backup(state, &current, false, &|_| None)?;
     let loader = if current.loader.is_empty() { "vanilla" } else { &current.loader };
     // Keep every parent of a custom base without adding a level to the chain.
-    let profile = if crate::resources::version_context(&root, &current.version_id)
+    let profile = if crate::resources::version_context_for(state, &root, &current.version_id)
         .is_ok_and(|(folder, _)| folder != game_version && folder != current.version_id)
     {
         let id = &current.version_id;
@@ -1843,10 +1843,11 @@ pub(crate) fn installed_java_majors(
         let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
             continue;
         };
-        for version in crate::minecraft::scan_versions_at_root(
+        for version in crate::minecraft::scan_versions_at_root_with_owned(
             &root,
             &data.config.download_source,
             Some(&state.data_dir),
+            Some(&data.owned_profiles),
         ) {
             match version.java_major {
                 Some(major) => {
@@ -1879,10 +1880,11 @@ fn scan_folders_once(
     for folder in folders {
         match crate::processes::configured_game_root(Path::new(&folder)) {
             Ok(root) => {
-                let versions = crate::minecraft::scan_versions_at_root(
+                let versions = crate::minecraft::scan_versions_at_root_with_owned(
                     &root,
                     &config.download_source,
                     Some(&state.data_dir),
+                    Some(&snapshot.owned_profiles),
                 );
                 let listed: std::collections::HashSet<_> = versions.iter().map(|v| v.id.as_str()).collect();
                 let unseen = snapshot.instances.iter().any(|item| {
@@ -1961,7 +1963,8 @@ fn scan_folders_once(
                     } else {
                         let (isolated, directory) =
                             decide_version_isolation(root, &name, data.config.version_isolation)?;
-                        let (loader, loader_version) = crate::resources::loader_context(root, &name);
+                        let loader = version.loader.clone();
+                        let loader_version = version.loader_version.clone();
                         let instance = Instance {
                             id,
                             name: name.clone(),
@@ -2033,32 +2036,29 @@ fn scan_folders_once(
                     }
                 }
                 let vanilla = record.loader == "vanilla";
-                // Most vanilla records are right: ask for the loader alone first, which opens no JAR.
-                if record.loader.is_empty()
-                    || vanilla && crate::resources::version_context(root, &name).is_ok_and(|(_, loader)| loader.is_some())
-                {
-                    let (loader, loader_version) = crate::resources::loader_context(root, &name);
-                    if loader != record.loader {
-                        record.loader = loader;
-                        record.loader_version = loader_version;
+                let detected_loader = version.loader.as_str();
+                let detected_version = version.loader_version.as_str();
+                if record.loader.is_empty() || (vanilla && detected_loader != "vanilla") {
+                    if detected_loader != record.loader {
+                        record.loader = detected_loader.to_owned();
+                        record.loader_version = detected_version.to_owned();
                         changed = true;
                     }
                 } else if !vanilla && record.loader_version.is_empty() {
-                    let (loader, loader_version) = crate::resources::loader_context(root, &name);
-                    if loader == record.loader && !loader_version.is_empty() {
-                        record.loader_version = loader_version;
+                    if detected_loader == record.loader && !detected_version.is_empty() {
+                        record.loader_version = detected_version.to_owned();
                         changed = true;
                     }
                 } else if !vanilla && record.isolated {
                     // An installer can replace an inherited parent before the
                     // switch ever reaches the child's profile commit.
-                    if let Some(loader) = effective_loader(record).filter(|loader| {
-                        !loader.embedded && !loader.build.is_empty()
-                            && (record.loader != loader.kind || record.loader_version != loader.build)
+                    if let Some((kind, build, _)) = version.effective_loader.as_ref().filter(|(kind, build, embedded)| {
+                        !embedded && !build.is_empty()
+                            && (record.loader != *kind || record.loader_version != *build)
                     }) {
                         if require_no_pending_restore_for(state, record).is_ok() {
-                            record.loader = loader.kind;
-                            record.loader_version = loader.build;
+                            record.loader = kind.clone();
+                            record.loader_version = build.clone();
                             changed = true;
                         }
                     }
@@ -2884,7 +2884,7 @@ pub(crate) fn resolve_instance_game_version(
     crate::commands::require_active_loader_folder(&config, current)
         .map_err(|_| format!("{}{}", crate::errors::RETRY_OTHER_FOLDER_PREFIX, current.game_folder))?;
     if let Ok(root) = crate::processes::configured_game_root(Path::new(&config.game_directory)) {
-        if let Ok((game_version, _)) = crate::resources::context_for_version(&root, &current.version_id) {
+        if let Ok((game_version, _)) = crate::resources::context_for_version_for(state, &root, &current.version_id) {
             validate_id(&game_version)?;
             return Ok(game_version);
         }
@@ -10336,5 +10336,216 @@ mod backup_recovery_tests {
         let segment = &body[java..locked];
         assert!(segment.contains("display_profile_path"), "{segment}");
         assert!(!segment.contains("to_string_lossy"), "{segment}");
+    }
+
+    #[test]
+    fn scan_reconciliation_keeps_verified_vanilla_metadata_when_an_official_folder_was_replaced() {
+        use sha1::Digest as _;
+        let holder = StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/conversion-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let game = holder.path().join("game");
+        let data = holder.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let official = serde_json::to_vec(&json!({
+            "id": "1.21.1", "type": "release", "mainClass": "net.minecraft.client.main.Main", "libraries": []
+        })).unwrap();
+        let manifest = json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{
+                "id": "1.21.1", "type": "release",
+                "url": "https://piston-meta.mojang.com/v1/packages/1.21.1.json",
+                "sha1": format!("{:x}", sha1::Sha1::digest(&official)),
+            }]
+        });
+        fs::write(data.join("version-manifest-mojang.json"), manifest.to_string()).unwrap();
+        let verified = data.join("verified-profiles/versions/1.21.1/1.21.1.json");
+        fs::create_dir_all(verified.parent().unwrap()).unwrap();
+        fs::write(&verified, &official).unwrap();
+        let version = game.join("versions/1.21.1");
+        fs::create_dir_all(&version).unwrap();
+        fs::write(version.join("1.21.1.json"), json!({
+            "id": "1.21.1", "type": "custom", "clientVersion": "1.21.1",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}],
+            "arguments": {"game": ["--username", "${auth_player_name}"]}
+        }).to_string()).unwrap();
+        fs::write(version.join("1.21.1.jar"), b"jar").unwrap();
+        let mut config = crate::models::Config {
+            game_directory: game.to_string_lossy().into_owned(),
+            ..crate::models::Config::default()
+        };
+        config.normalize_game_folders();
+        let state = LauncherState::test_fixture(
+            data,
+            Persisted {
+                config,
+                instances: vec![Instance {
+                    id: "vx-1-21-1".into(),
+                    name: "1.21.1".into(),
+                    version_id: "1.21.1".into(),
+                    game_directory: version.to_string_lossy().into_owned(),
+                    kind: "version".into(),
+                    game_folder: game.to_string_lossy().into_owned(),
+                    isolated: true,
+                    loader: "vanilla".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            crate::storage::test_client(),
+        );
+        sync_version_instances(&state).unwrap();
+        let snapshot = state.snapshot().unwrap();
+        let record = snapshot.instances.iter().find(|item| item.version_id == "1.21.1").unwrap();
+        assert_eq!(record.loader, "vanilla");
+        assert_eq!(record.issue, None);
+    }
+
+    #[test]
+    fn library_refresh_reads_each_version_profile_only_once() {
+        use sha1::Digest as _;
+        let holder = StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/conversion-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let game = holder.path().join("game");
+        let versions = game.join("versions");
+        let data = holder.path().join("data");
+        fs::create_dir_all(&versions).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        let mut manifest_versions = Vec::new();
+        let mut profile_paths = Vec::new();
+        let mut instances = Vec::new();
+        let mut add_profile = |id: &str, value: Value, manifest_type: Option<&str>, register: bool| {
+            let folder = versions.join(id);
+            fs::create_dir_all(&folder).unwrap();
+            let path = folder.join(format!("{id}.json"));
+            let bytes = serde_json::to_vec(&value).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            if manifest_type.is_some() {
+                fs::write(folder.join(format!("{id}.jar")), b"jar").unwrap();
+                manifest_versions.push(json!({
+                    "id": id,
+                    "type": manifest_type.unwrap(),
+                    "url": format!("https://piston-meta.mojang.com/v1/packages/{id}.json"),
+                    "sha1": format!("{:x}", sha1::Sha1::digest(&bytes)),
+                }));
+            }
+            profile_paths.push(path);
+            if register {
+                instances.push(Instance {
+                    id: version_instance_id(&game.to_string_lossy(), id),
+                    name: id.into(),
+                    version_id: id.into(),
+                    game_directory: folder.to_string_lossy().into_owned(),
+                    kind: "version".into(),
+                    game_folder: game.to_string_lossy().into_owned(),
+                    isolated: true,
+                    loader: "vanilla".into(),
+                    ..Default::default()
+                });
+            }
+        };
+        for index in 1..=16 {
+            let id = format!("1.20.{index}");
+            add_profile(&id, json!({
+                "id": id, "type": "release", "mainClass": "net.minecraft.client.main.Main", "libraries": []
+            }), Some("release"), index <= 8);
+        }
+        let mut snapshots = Vec::new();
+        for index in 1..=64 {
+            let id = format!("24w{index:02}a");
+            add_profile(&id, json!({
+                "id": id, "type": "snapshot", "mainClass": "net.minecraft.client.main.Main", "libraries": []
+            }), Some("snapshot"), index <= 32);
+            snapshots.push(id);
+        }
+        for index in 0..24 {
+            let id = format!("Child{index:02}");
+            let parent = &snapshots[index % snapshots.len()];
+            add_profile(&id, json!({"id": id, "inheritsFrom": parent}), None, index < 12);
+        }
+        let manifest = json!({
+            "latest": {"release": "1.20.16", "snapshot": "24w64a"},
+            "versions": manifest_versions,
+        });
+        fs::write(data.join("version-manifest-mojang.json"), manifest.to_string()).unwrap();
+        let mut config = crate::models::Config {
+            game_directory: game.to_string_lossy().into_owned(),
+            ..crate::models::Config::default()
+        };
+        config.normalize_game_folders();
+        let state = LauncherState::test_fixture(
+            data,
+            Persisted {
+                config,
+                instances,
+                ..Default::default()
+            },
+            crate::storage::test_client(),
+        );
+
+        crate::minecraft::reset_profile_reads();
+        let started = std::time::Instant::now();
+        let mut scan_reads = Vec::new();
+        sync_version_instances_using(&state, || {
+            scan_reads = crate::minecraft::take_profile_reads();
+        })
+        .unwrap();
+        let first = started.elapsed();
+        let update_reads = crate::minecraft::take_profile_reads();
+
+        let mut steady = Vec::new();
+        let mut steady_update_reads = 0;
+        let mut steady_scan_reads = Vec::new();
+        for _ in 0..5 {
+            crate::minecraft::reset_profile_reads();
+            let started = std::time::Instant::now();
+            let mut reads = Vec::new();
+            sync_version_instances_using(&state, || {
+                reads = crate::minecraft::take_profile_reads();
+            })
+            .unwrap();
+            steady.push(started.elapsed());
+            steady_update_reads += crate::minecraft::take_profile_reads().len();
+            steady_scan_reads = reads;
+        }
+        steady.sort();
+        eprintln!(
+            "library refresh: first={first:?} median={:?} scan_reads={} update_reads={} steady_update_reads={}",
+            steady[steady.len() / 2],
+            scan_reads.len(),
+            update_reads.len(),
+            steady_update_reads,
+        );
+
+        assert!(update_reads.is_empty(), "profiles reread inside state.update: {update_reads:?}");
+        assert_eq!(steady_update_reads, 0);
+        let mut counts: BTreeMap<PathBuf, usize> = BTreeMap::new();
+        for path in scan_reads.iter().chain(update_reads.iter()) {
+            *counts.entry(path.clone()).or_default() += 1;
+        }
+        let expected: std::collections::HashSet<_> = profile_paths.iter().cloned().collect();
+        assert_eq!(counts.keys().cloned().collect::<std::collections::HashSet<_>>(), expected);
+        for path in &profile_paths {
+            let id = path.parent().unwrap().file_name().unwrap().to_string_lossy();
+            if id.starts_with("1.20.") {
+                let count = counts.get(path).copied().unwrap_or(0);
+                assert_eq!(count, 1, "{} read {count} times", path.display());
+            }
+        }
+        assert_eq!(steady_scan_reads.len(), scan_reads.len());
+        let snapshot = state.snapshot().unwrap();
+        for id in profile_paths.iter().filter_map(|path| path.parent().unwrap().file_name().map(|name| name.to_string_lossy().into_owned())) {
+            let record = snapshot.instances.iter().find(|item| item.version_id == id).unwrap();
+            assert_eq!(record.loader, "vanilla", "{id}");
+            assert_eq!(record.issue, None, "{id}");
+        }
     }
 }

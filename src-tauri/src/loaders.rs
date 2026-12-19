@@ -719,16 +719,21 @@ pub(crate) fn check_loader_destination(root: &Path, loader: &str, game: &str, bu
         "optifine" => format!("{game}-OptiFine_{build}"),
         "neoforge" if game != "1.20.1" => format!("neoforge-{build}"),
         "forge" | "neoforge" => {
-            // Older Forge installers used both the short and the Maven version.
-            if version_numbers(game) < vec![1, 13] {
-                loader_destination(root, &format!("{game}-Forge{build}"))?;
-                loader_destination(root, &format!("{game}-forge{game}-{build}"))?;
+            if loader == "forge" && version_numbers(game) < vec![1, 13] {
+                // Legacy Forge installers choose their exact version id. It is
+                // checked once the installer declares it, and again at publication.
+                return Ok(());
             }
             format!("{game}-forge-{build}")
         }
         _ => return Ok(()),
     };
     loader_destination(root, &id).map(|_| ())
+}
+
+fn check_declared_loader_destination(root: &Path, profile: &Value) -> Result<(), String> {
+    let id = profile["id"].as_str().ok_or("加载器版本 ID 缺失")?;
+    loader_destination(root, id).map(|_| ())
 }
 
 async fn prepare_loader_profiles(
@@ -1538,6 +1543,7 @@ async fn heavyweight_loader(
     let installer = read_zip_json(&jar, "install_profile.json")?;
     if is_old_forge_installer(loader, &installer) {
         let old = old_installer_profile(&installer, game_version, version)?;
+        check_declared_loader_destination(root, &old.profile)?;
         let stage = loader_stage(state, loader)?;
         let profile = stage_old_installer(&jar, stage.path(), old)?;
         state.control.checkpoint().await?;
@@ -1552,6 +1558,7 @@ async fn heavyweight_loader(
     let expected_id = expected_profile["id"]
         .as_str()
         .ok_or("官方安装器缺少版本 ID")?;
+    check_declared_loader_destination(root, &expected_profile)?;
     let stage = loader_stage(state, loader)?;
     let stage = stage.path();
     let base_json = safe_join(
@@ -4159,7 +4166,6 @@ mod tests {
             ("fabric", "1.21.1", "0.16.9", "fabric-loader-0.16.9-1.21.1"),
             ("quilt", "1.21.1", "0.27.1", "quilt-loader-0.27.1-1.21.1"),
             ("forge", "1.21.1", "52.0.10", "1.21.1-forge-52.0.10"),
-            ("forge", "1.8.9", OLD_FORGE, "1.8.9-forge1.8.9-11.15.1.2318-1.8.9"),
             ("neoforge", "1.21.1", "21.1.77", "neoforge-21.1.77"),
             ("optifine", "1.20.4", "HD_U_I7", "1.20.4-OptiFine_HD_U_I7"),
         ] {
@@ -4176,6 +4182,41 @@ mod tests {
             };
             assert_eq!(error, format!("{}{id}", crate::errors::PROFILE_CONFLICT_PREFIX));
         }
+    }
+
+    #[test]
+    fn legacy_forge_preflight_defers_to_the_installer_declared_destination() {
+        let root = test_root("legacy-forge-destination");
+        let game = root.join("game");
+        let write_complete = |id: &str| {
+            let folder = game.join("versions").join(id);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(format!("{id}.json")), json!({
+                "id": id, "clientVersion": "1.8.9", "mainClass": "custom.Main",
+                "libraries": [], "arguments": {"game": ["--username", "${auth_player_name}"]}
+            }).to_string()).unwrap();
+        };
+        // Another complete version has the short name the installer never writes.
+        write_complete("1.8.9-forge-11.15.1.2318-1.8.9");
+        assert_eq!(check_loader_destination(&game, "forge", "1.8.9", OLD_FORGE), Ok(()));
+        let old = old_installer_profile(&old_installer(), "1.8.9", OLD_FORGE).unwrap();
+        assert_eq!(old.profile["id"], "1.8.9-forge1.8.9-11.15.1.2318-1.8.9");
+        assert_eq!(check_declared_loader_destination(&game, &old.profile), Ok(()));
+
+        write_complete("1.8.9-forge1.8.9-11.15.1.2318-1.8.9");
+        assert_eq!(check_loader_destination(&game, "forge", "1.8.9", OLD_FORGE), Ok(()));
+        let expected = format!(
+            "{}1.8.9-forge1.8.9-11.15.1.2318-1.8.9",
+            crate::errors::PROFILE_CONFLICT_PREFIX
+        );
+        assert_eq!(
+            check_declared_loader_destination(&game, &old.profile),
+            Err(expected.clone())
+        );
+        let state = loader_state(&root, crate::storage::test_client());
+        assert_eq!(write_profile(&state, &game, &old.profile), Err(expected));
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

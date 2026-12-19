@@ -911,6 +911,7 @@ pub async fn detect_java(state: Shared<'_>) -> Result<Vec<JavaRuntime>, String> 
     Ok(minecraft::detect_java(&state.snapshot()?.config, &state.data_dir).await)
 }
 
+#[cfg(test)]
 fn installed_loader(config: &Config, version_id: &str) -> (String, String) {
     let Ok(root) = crate::processes::configured_game_root(Path::new(&config.game_directory)) else {
         return ("vanilla".into(), String::new());
@@ -1259,7 +1260,7 @@ fn version_folder_profile_value(
     installed_id: &str,
     loader: &str,
 ) -> Result<Value, String> {
-    let base = crate::resources::version_context(root, installed_id)
+    let base = crate::resources::version_context_for(state, root, installed_id)
         .map(|(base, _)| base)
         .unwrap_or_else(|_| installed_id.to_owned());
     require_own_version_profile(state, root, folder, &base)?;
@@ -1785,9 +1786,9 @@ pub(crate) fn create_instance_from_version_impl(
     // Creating a new folder from an installed profile only reads the shared
     // versions/ tree. Other instances may keep running; only an operation on
     // the same folder needs its game stopped.
-    let (base, loader) = crate::resources::version_context(&root, &version_id)?;
+    let (base, loader) = crate::resources::version_context_for(state, &root, &version_id)?;
     let loader = loader.unwrap_or_else(|| "vanilla".into());
-    let (_, loader_version) = installed_loader(&config, &version_id);
+    let (_, loader_version) = crate::resources::loader_context_for(state, &root, &version_id);
     let name = match name.filter(|name| !name.trim().is_empty()) {
         Some(name) => validate_version_folder_name(&name)?,
         None => default_instance_name(&root, &base, &loader),

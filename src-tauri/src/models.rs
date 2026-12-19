@@ -596,6 +596,12 @@ pub struct InstalledVersion {
     /// keep showing a folder that exists but cannot launch.
     pub reason_code: Option<String>,
     pub java_major: Option<u32>,
+    #[serde(skip)]
+    pub(crate) loader: String,
+    #[serde(skip)]
+    pub(crate) loader_version: String,
+    #[serde(skip)]
+    pub(crate) effective_loader: Option<(String, String, bool)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
