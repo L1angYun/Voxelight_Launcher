@@ -740,7 +740,7 @@ export function FloatingNav({
     releasePointer(nav, drag.pointerId);
   }, [layerPage]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prevKey = prevLibraryArrivalKeyRef.current;
     prevLibraryArrivalKeyRef.current = libraryArrivalKey;
     const mediaSuppressed = typeof window !== "undefined" && typeof window.matchMedia === "function"

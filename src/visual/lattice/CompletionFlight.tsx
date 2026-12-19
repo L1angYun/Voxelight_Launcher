@@ -114,6 +114,7 @@ export function CompletionFlight({
   onArrive?: () => void;
 }) {
   const [flights, setFlights] = useState<FlightInstance[]>([]);
+  const [orphanArrival, setOrphanArrival] = useState(0);
   const previousStatusRef = useRef<Map<string, string>>(new Map());
   const activeCentersRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const lastActiveIdsKeyRef = useRef<string>("");
@@ -133,6 +134,9 @@ export function CompletionFlight({
     if (arrivalTimer !== undefined) {
       clearTimeout(arrivalTimer);
       arrivalTimersRef.current.delete(key);
+      // The flight's own end outlasts the arrival beat; if a slow frame kept
+      // the arrival timer from running first, the pulse still arrives.
+      onArriveRef.current?.();
     }
     setFlights((current) => current.filter((flight) => flight.key !== key));
   }
@@ -148,6 +152,53 @@ export function CompletionFlight({
     };
   }, []);
 
+  useEffect(() => {
+    if (!enabled) return;
+    const keep = new Set(flights.map((flight) => flight.key));
+    for (const [key, timer] of timersRef.current.entries()) {
+      if (!keep.has(key)) {
+        clearTimeout(timer);
+        timersRef.current.delete(key);
+      }
+    }
+    for (const [key, timer] of arrivalTimersRef.current.entries()) {
+      if (!keep.has(key) && !key.startsWith("orphan-")) {
+        clearTimeout(timer);
+        arrivalTimersRef.current.delete(key);
+      }
+    }
+    for (const flight of flights) {
+      if (!arrivalTimersRef.current.has(flight.key)) {
+        arrivalTimersRef.current.set(
+          flight.key,
+          setTimeout(() => {
+            arrivalTimersRef.current.delete(flight.key);
+            onArriveRef.current?.();
+          }, ARRIVE_MS),
+        );
+      }
+      if (!timersRef.current.has(flight.key)) {
+        timersRef.current.set(
+          flight.key,
+          setTimeout(() => removeFlight(flight.key), FLIGHT_TIMEOUT_MS),
+        );
+      }
+    }
+  }, [enabled, flights]);
+
+  useEffect(() => {
+    if (!enabled || orphanArrival === 0) return;
+    const key = `orphan-${orphanArrival}`;
+    if (arrivalTimersRef.current.has(key)) return;
+    arrivalTimersRef.current.set(
+      key,
+      setTimeout(() => {
+        arrivalTimersRef.current.delete(key);
+        onArriveRef.current?.();
+      }, ARRIVE_MS),
+    );
+  }, [enabled, orphanArrival]);
+
   useLayoutEffect(() => {
     if (!enabled) {
       for (const timer of timersRef.current.values()) clearTimeout(timer);
@@ -156,6 +207,7 @@ export function CompletionFlight({
       arrivalTimersRef.current.clear();
       lastActiveIdsKeyRef.current = "";
       activeCentersRef.current.clear();
+      setOrphanArrival(0);
       previousStatusRef.current = new Map(items.map((item) => [item.id, item.status]));
       setFlights((current) => (current.length > 0 ? [] : current));
       return;
@@ -181,40 +233,12 @@ export function CompletionFlight({
         }
         if (spawned.length > 0) {
           setFlights((current) => {
-            const combined = [...current, ...spawned].slice(-MAX_FLIGHTS);
-            const keepKeys = new Set(combined.map((entry) => entry.key));
-            for (const [key, timer] of timersRef.current.entries()) {
-              if (!keepKeys.has(key)) {
-                clearTimeout(timer);
-                timersRef.current.delete(key);
-              }
-            }
-            for (const [key, timer] of arrivalTimersRef.current.entries()) {
-              if (!keepKeys.has(key)) {
-                clearTimeout(timer);
-                arrivalTimersRef.current.delete(key);
-              }
-            }
-            for (const entry of combined) {
-              if (!timersRef.current.has(entry.key)) {
-                timersRef.current.set(
-                  entry.key,
-                  setTimeout(() => removeFlight(entry.key), FLIGHT_TIMEOUT_MS),
-                );
-              }
-              if (!arrivalTimersRef.current.has(entry.key)) {
-                arrivalTimersRef.current.set(
-                  entry.key,
-                  setTimeout(() => {
-                    arrivalTimersRef.current.delete(entry.key);
-                    onArriveRef.current?.();
-                  }, ARRIVE_MS),
-                );
-              }
-            }
-            return combined;
+            return [...current, ...spawned].slice(-MAX_FLIGHTS);
           });
         }
+        if (spawned.length === 0) setOrphanArrival((current) => current + 1);
+      } else {
+        setOrphanArrival((current) => current + 1);
       }
     }
 

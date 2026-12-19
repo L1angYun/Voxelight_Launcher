@@ -141,6 +141,43 @@ describe("CompletionFlight", () => {
     expect(container.querySelectorAll(".vx-completion-flight")).toHaveLength(2);
   });
 
+  it("anchors its arrival and cleanup timers after the flight is in the document", async () => {
+    vi.useFakeTimers();
+    const target = document.createElement("button");
+    target.setAttribute("data-page", "library");
+    mockRect(target, 40, 20, 80, 32);
+    fixture.append(target);
+    const row = document.createElement("article");
+    row.setAttribute("data-task-id", "t1");
+    mockRect(row, 200, 120, 400, 50);
+    fixture.append(row);
+    const initialItems = [{ id: "t1", kind: "install", status: "running" }];
+    await act(async () => {
+      root.render(createElement(CompletionFlight, { items: initialItems, enabled: true }));
+    });
+    const scheduled: { delay: number; flights: number }[] = [];
+    const fakeSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+      const ms = Number(delay ?? 0);
+      if (ms === MOTION.flightMs - 40 || ms === MOTION.flightMs + 120) {
+        scheduled.push({ delay: ms, flights: container.querySelectorAll(".vx-completion-flight").length });
+      }
+      return fakeSetTimeout(handler, delay, ...args);
+    }) as typeof setTimeout;
+    try {
+      await act(async () => {
+        root.render(createElement(CompletionFlight, {
+          items: [{ ...initialItems[0], status: "completed" }],
+          enabled: true,
+        }));
+      });
+    } finally {
+      globalThis.setTimeout = fakeSetTimeout;
+    }
+    expect(scheduled.map(({ delay }) => delay).sort((a, b) => a - b)).toEqual([MOTION.flightMs - 40, MOTION.flightMs + 120]);
+    expect(scheduled.every(({ flights }) => flights === 1), `scheduled before the flight was committed: ${JSON.stringify(scheduled)}`).toBe(true);
+  });
+
   it("never calls getBoundingClientRect during progress ticks on unchanged active task IDs", async () => {
     const target = document.createElement("button");
     target.setAttribute("data-page", "library");

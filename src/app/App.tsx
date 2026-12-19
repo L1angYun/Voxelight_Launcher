@@ -283,11 +283,11 @@ function AppShellContent() {
       setRecentlyCompleted(false);
     }, 10_000);
 
-    const deliverCompletion = () => {
+    const deliverCompletion = (pulse: boolean) => {
       if (arrivals > 0 && pageRef.current !== "library") {
         setLibraryUnseenCount((current) => current + arrivals);
       }
-      if (animated) pulseCompletion(arrivals > 0);
+      if (animated && pulse) pulseCompletion(arrivals > 0);
     };
 
     const animated = tierRef.current === "full" && quietModeRef.current === "none" && !scenicActiveRef.current;
@@ -295,11 +295,12 @@ function AppShellContent() {
       const delayMs = Math.max(0, MOTION.flightMs - 40);
       const timer = setTimeout(() => {
         completionTimersRef.current.delete(timer);
-        deliverCompletion();
+        // A library arrival pulses from the flight once it has taken off; other completions pulse here.
+        deliverCompletion(arrivals === 0);
       }, delayMs);
       completionTimersRef.current.add(timer);
     } else {
-      deliverCompletion();
+      deliverCompletion(true);
     }
   }, [downloadTaskList]);
   useEffect(() => {

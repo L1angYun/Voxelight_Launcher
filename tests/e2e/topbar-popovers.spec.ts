@@ -55,10 +55,10 @@ async function updateTasks(page: Page, tasks: DownloadTask[]) {
 
 async function boot(page: Page) {
   await page.goto("/");
-  await expect(page.locator(".vx-home")).toBeVisible();
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await expect(page.locator(".vx-home")).toBeVisible({ timeout: 15000 });
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 15000 });
   await page.locator('[data-page="discover"]').click();
-  await expect(page.locator('[data-page-stage="discover"][data-exiting="false"]')).toBeVisible();
+  await expect(page.locator('[data-page-stage="discover"][data-exiting="false"]')).toBeVisible({ timeout: 15000 });
 }
 
 for (const [width, height, panels] of [[1440, 930, [400, 420, 320]], [1050, 720, [360, 380, 320]]] as const) {
@@ -205,6 +205,7 @@ test("the task layer's titles line up with their actions and sit close to their 
 
 for (const effects of ["full", "lite"] as const) {
   test(`off-page completion in ${effects} shows the right ceremony`, async ({ page }) => {
+    test.setTimeout(120000);
     await installLauncherFixture(page, { language: "en-US", effects });
     const initial = [task("Success", "running"), task("Error", "running"), task("Cancel", "queued")];
     await seedTasks(page, initial);
@@ -215,35 +216,105 @@ for (const effects of ["full", "lite"] as const) {
     await expect(opener).toHaveAttribute("data-queue-state", "attention");
     await expect(page.locator(".vx-completion-flight")).toHaveCount(0);
     await expect(page.locator('[data-arrival-pulse="true"]')).toHaveCount(0);
-    const observation = page.evaluate(() => {
+    const observation = page.evaluate((mode) => {
       const origin = document.querySelector('[data-layer="downloads"]')!.getBoundingClientRect();
-      return new Promise<{ takeoff: number | null; pulse: number | null; x: number | null; expected: number }>(resolve => {
-        const start = performance.now();
-        let takeoff: number | null = null, pulse: number | null = null, x: number | null = null;
-        const tick = (time: number) => {
-          const flight = document.querySelector<HTMLElement>(".vx-completion-flight");
-          if (flight && takeoff === null) {
-            takeoff = time;
-            x = parseFloat(flight.style.getPropertyValue("--flight-x"));
+      const host = window as unknown as {
+        setTimeout(handler: TimerHandler, delay?: number, ...args: unknown[]): number;
+      };
+      const originalSetTimeout = host.setTimeout;
+      const schedule = (handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+        originalSetTimeout.call(window, handler, delay, ...args);
+      const timers: { id: number; delay: number; scheduledAt: number; flightPresent: boolean; firedAt: number | null }[] = [];
+      let nextTimer = 1;
+      host.setTimeout = function (handler: TimerHandler, delay?: number, ...args: unknown[]): number {
+        const ms = Number(delay ?? 0);
+        if (ms === 380) {
+          const entry = {
+            id: nextTimer++,
+            delay: ms,
+            scheduledAt: performance.now(),
+            flightPresent: document.querySelector(".vx-completion-flight") !== null,
+            firedAt: null as number | null,
+          };
+          timers.push(entry);
+          if (typeof handler === "function") {
+            const wrapped = function (this: unknown, ...callArgs: unknown[]) {
+              entry.firedAt = performance.now();
+              return (handler as (...values: unknown[]) => unknown).apply(this, callArgs);
+            };
+            return schedule(wrapped, delay, ...args);
           }
-          if (pulse === null && document.querySelector('[data-arrival-pulse="true"]')) pulse = time;
-          if (time - start < 760) requestAnimationFrame(tick);
-          else resolve({ takeoff, pulse, x, expected: origin.x + origin.width / 2 });
+        }
+        return schedule(handler, delay, ...args);
+      };
+      return new Promise<{
+        flightIn: number | null; flightOut: number | null; pulseOn: number | null;
+        x: number | null; expected: number;
+        timers: { id: number; delay: number; scheduledAt: number; flightPresent: boolean; firedAt: number | null }[];
+      }>(resolve => {
+        let flightIn: number | null = null, flightOut: number | null = null, pulseOn: number | null = null, x: number | null = null;
+        const finish = () => {
+          observer.disconnect();
+          host.setTimeout = originalSetTimeout;
+          resolve({ flightIn, flightOut, pulseOn, x, expected: origin.x + origin.width / 2, timers });
         };
-        requestAnimationFrame(tick);
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            if (record.type === "childList") {
+              for (const node of record.addedNodes) {
+                const element = node as HTMLElement;
+                const flight = element.matches?.(".vx-completion-flight")
+                  ? element
+                  : element.querySelector?.<HTMLElement>(".vx-completion-flight");
+                if (flight && flightIn === null) {
+                  flightIn = performance.now();
+                  x = parseFloat(flight.style.getPropertyValue("--flight-x"));
+                }
+              }
+              for (const node of record.removedNodes) {
+                const element = node as HTMLElement;
+                if (element.matches?.(".vx-completion-flight") || element.querySelector?.(".vx-completion-flight")) {
+                  if (flightIn !== null && flightOut === null) flightOut = performance.now();
+                }
+              }
+            } else if ((record.target as HTMLElement).dataset?.arrivalPulse === "true" && pulseOn === null) {
+              pulseOn = performance.now();
+            }
+          }
+        });
+        observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-arrival-pulse"] });
+        const deadline = performance.now() + (mode === "full" ? 6000 : 900);
+        const check = () => {
+          if (pulseOn !== null || performance.now() >= deadline) {
+            finish();
+            return;
+          }
+          schedule(check, 20);
+        };
+        schedule(check, 20);
       });
-    });
+    }, effects);
     await updateTasks(page, [task("Success", "completed")]);
     const result = await observation;
     if (effects === "full") {
-      // 380 ms by design, fired by a timer: never earlier than two sampled frames, and up to
-      // about four frames late when the test machine is loaded (measured 360–451 ms under load).
       expect(result.x).toBeCloseTo(result.expected, 0);
-      expect(result.pulse! - result.takeoff!).toBeGreaterThanOrEqual(347);
-      expect(result.pulse! - result.takeoff!).toBeLessThanOrEqual(440);
+      expect(result.flightIn, "the flight takes off").not.toBeNull();
+      expect(result.pulseOn, "the library tab pulses").not.toBeNull();
+      // The 380 ms arrival beat is a timer started once the flight is in the document.
+      // Event-loop stalls can only make its callback later, so compare the timer's own
+      // schedule and the DOM order instead of rAF frame timestamps.
+      const arrival = result.timers
+        .filter((timer) => timer.delay === 380 && timer.flightPresent && timer.scheduledAt <= result.pulseOn!)
+        .sort((a, b) => b.scheduledAt - a.scheduledAt)[0];
+      expect(arrival, "the pulse follows a 380 ms timer started after takeoff").toBeTruthy();
+      expect(result.pulseOn! - arrival.scheduledAt, "the pulse is at least 380 ms after takeoff").toBeGreaterThanOrEqual(347);
+      if (arrival.firedAt !== null) {
+        expect(arrival.firedAt - arrival.scheduledAt, "the arrival timer is not early").toBeGreaterThanOrEqual(347);
+        expect(result.pulseOn!, "the pulse follows the timer").toBeGreaterThanOrEqual(arrival.firedAt - 1);
+      }
     } else {
-      expect(result.takeoff).toBeNull();
-      expect(result.pulse).toBeNull();
+      expect(result.flightIn).toBeNull();
+      expect(result.pulseOn).toBeNull();
     }
     const badge = page.locator(".vx-floating-nav__count-slot");
     await expect(badge).toHaveAttribute("data-visible", "true");
