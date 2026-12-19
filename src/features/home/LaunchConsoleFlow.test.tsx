@@ -147,3 +147,82 @@ describe("launch stage completion", () => {
     expect(stageLabel()).toBe("Starting the game");
   });
 });
+
+type LineProps = { preparing?: boolean; running?: boolean; runningStatus?: string; startingAgain?: boolean; progress?: Progress | null };
+
+async function renderLine(props: LineProps) {
+  await act(async () => root.render(
+    <I18nextProvider i18n={i18n}>
+      <LaunchConsole
+        onLaunch={async () => {}} onStop={async () => {}} onCancel={async () => {}}
+        busy="" preparing={props.preparing ?? false} running={props.running ?? false}
+        runningStatus={props.runningStatus} startingAgain={props.startingAgain}
+        progress={props.progress ?? null}
+      />
+    </I18nextProvider>,
+  ));
+}
+
+/** The line's words and visibility every 10 ms for a second. */
+async function sampleLine() {
+  const samples = [{ text: statusText(), visibility: statusLine().dataset.visibility }];
+  for (let at = 0; at < 1000; at += 10) {
+    await act(async () => vi.advanceTimersByTime(10));
+    samples.push({ text: statusText(), visibility: statusLine().dataset.visibility });
+  }
+  return samples;
+}
+
+/** Words may only change once the line has faded out. */
+function cuts(samples: { text: string; visibility?: string }[]) {
+  return samples.flatMap((sample, index) => {
+    const before = samples[index - 1];
+    return before && before.text !== sample.text && before.visibility === "visible"
+      ? [`${JSON.stringify(before.text)} -> ${JSON.stringify(sample.text)} at ${index * 10} ms`]
+      : [];
+  });
+}
+
+describe("the status line on a launch's other edges", () => {
+  it("fades a running game's memory out when the game ends instead of dropping it", async () => {
+    vi.useFakeTimers();
+    await renderLine({ running: true, runningStatus: "Memory 4 GB" });
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(statusText()).toBe("Memory 4 GB");
+    // The game ends: the parent stops passing what it showed.
+    const exit = renderLine({ running: false });
+    await exit;
+    const samples = [{ text: statusText(), visibility: statusLine().dataset.visibility }, ...await sampleLine()];
+    expect(samples[0], "the words stay for the fade").toEqual({ text: "Memory 4 GB", visibility: "hidden" });
+    expect(cuts(samples)).toEqual([]);
+    expect(samples.at(-1)).toEqual({ text: "Ready", visibility: "visible" });
+  });
+
+  it("fades over to the automatic restart's words instead of swapping them in place", async () => {
+    vi.useFakeTimers();
+    await renderLine({});
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(statusText()).toBe("Ready");
+    const before = { text: statusText(), visibility: statusLine().dataset.visibility };
+    await renderLine({ preparing: true, startingAgain: true });
+    const samples = [before, { text: statusText(), visibility: statusLine().dataset.visibility }, ...await sampleLine()];
+    expect(cuts(samples)).toEqual([]);
+    expect(samples.at(-1)).toEqual({ text: "Starting the game again\u2026", visibility: "visible" });
+    // A new stage of the restart keeps its words where they are.
+    await renderLine({ preparing: true, startingAgain: true, progress: progress("download", 10, 100, 128, 1024) });
+    const later = await sampleLine();
+    expect(later.every((sample) => sample.visibility === "visible" && sample.text === "Starting the game again\u2026"), JSON.stringify(later.slice(0, 5))).toBe(true);
+  });
+
+  it("keeps the same words in place when a launch ends before its first figures", async () => {
+    vi.useFakeTimers();
+    await renderLine({});
+    await act(async () => vi.advanceTimersByTime(1000));
+    await renderLine({ preparing: true });
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(statusText()).toBe("Ready");
+    await renderLine({ preparing: false });
+    const samples = [{ text: statusText(), visibility: statusLine().dataset.visibility }, ...await sampleLine()];
+    expect(samples.every((sample) => sample.text === "Ready" && sample.visibility === "visible"), JSON.stringify(samples.filter((sample) => sample.visibility !== "visible").slice(0, 3))).toBe(true);
+  });
+});
