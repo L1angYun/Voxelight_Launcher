@@ -34,13 +34,6 @@
   width: calc(100vw - var(--space-6));
 }
 
-/* The conversation keeps the normal dialog's reading width, centred, so lines
-   do not stretch across a wide screen; the room goes to height. The side space
-   follows the width as it grows, so the column never jumps. */
-.vx-assistant-dialog--maximized .vx-assistant-shell {
-  padding-inline: max(var(--space-5), calc((100% - var(--dialog-width-xl)) / 2 + var(--space-5)));
-}
-
 /* The title and the provider/model meta share one 64 px row with the close
    control, so the dialog's first action never sits below a paragraph. */
 .vx-assistant-dialog .vx-dialog__header {
@@ -107,6 +100,12 @@
   min-width: 0;
   min-height: 0;
   padding: var(--space-3) var(--space-5) var(--space-4);
+  /* Maximized, the conversation keeps the normal dialog's reading width,
+     centred, so lines do not stretch across a wide screen; the room goes to
+     height. The side space always follows the dialog's width, in both
+     directions of the resize, so the column never jumps; at the normal width
+     it is the usual 24. */
+  padding-inline: max(var(--space-5), calc((100% - var(--dialog-width-xl)) / 2 + var(--space-5)));
 }
 
 /* 32 px context strip: readiness on the left, one badge per context fact and
