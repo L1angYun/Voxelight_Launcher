@@ -806,6 +806,79 @@ it("cross-fades reduced-motion launch updates instead of cutting between static 
   }
 });
 
+async function withCrossfadeProbe(run: (animate: ReturnType<typeof vi.fn>) => Promise<void>) {
+  const context = { drawImage: vi.fn(), clearRect: vi.fn(), globalAlpha: 1, globalCompositeOperation: "copy" };
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, kind: string) {
+    return kind === "2d" ? context as unknown as CanvasRenderingContext2D : null;
+  } as typeof HTMLCanvasElement.prototype.getContext);
+  const animate = vi.fn(() => ({ onfinish: null, cancel: vi.fn() }) as unknown as Animation);
+  const proto = HTMLCanvasElement.prototype as unknown as { animate?: typeof animate };
+  const hadAnimate = typeof proto.animate === "function";
+  const previousAnimate = proto.animate;
+  proto.animate = animate;
+  try { await run(animate); } finally {
+    if (hadAnimate) proto.animate = previousAnimate;
+    else delete proto.animate;
+    getContext.mockRestore();
+  }
+}
+
+it("cross-fades a reduced-motion still when the colours change", async () => {
+  await withCrossfadeProbe(async (animate) => {
+    await render({ reducedMotion: true, page: "content" });
+    const canvas = scene().querySelector("canvas.world-scene__canvas") as HTMLCanvasElement;
+    canvas.width = 64; canvas.height = 36;
+    // A second still keeps a picture to fade from.
+    await render({ reducedMotion: true, page: "content", scene: "massif" });
+    await advance(100);
+    const calls = animate.mock.calls.length;
+    await act(async () => {
+      publishColourState({ scale: buildAccentScale("#cc3366", "dark"), ambientPalette: deriveAmbientPalette("#cc3366", "dark"), theme: "dark" });
+    });
+    await advance(100);
+    expect(fake.setPalette.mock.calls.at(-1)![0].accent).toEqual([.8, .2, .4]);
+    expect(animate.mock.calls.length, "the new colours cut in").toBe(calls + 1);
+    expect(scene().querySelector(".world-scene__crossfade")).not.toBeNull();
+    // A theme change publishes its colours a step before the page's theme follows:
+    // the still changes, and fades, once the new theme is drawn.
+    const beforeTheme = animate.mock.calls.length;
+    await act(async () => {
+      publishColourState({ scale: buildAccentScale("#cc3366", "light"), ambientPalette: deriveAmbientPalette("#cc3366", "light"), theme: "light" });
+    });
+    await advance(100);
+    expect(fake.setPalette.mock.calls.at(-1)![0].light).toBe(false);
+    await act(async () => { document.documentElement.dataset.theme = "light"; });
+    await advance(100);
+    expect(fake.setPalette.mock.calls.at(-1)![0].light).toBe(true);
+    expect(animate.mock.calls.length, "the new theme cut in").toBe(beforeTheme + 1);
+  });
+});
+
+it("never cross-fades from a still left over from before the world moved again", async () => {
+  await withCrossfadeProbe(async (animate) => {
+    await render({ reducedMotion: true, page: "home" });
+    const canvas = scene().querySelector("canvas.world-scene__canvas") as HTMLCanvasElement;
+    canvas.width = 64; canvas.height = 36;
+    // Two more stills: the first keeps a picture, the second fades from it.
+    await render({ reducedMotion: true, page: "home", scene: "massif" });
+    await advance(100);
+    await render({ reducedMotion: true, page: "home", scene: "horizon" });
+    await advance(100);
+    const stills = animate.mock.calls.length;
+    expect(stills).toBe(1);
+    // Motion comes back, the page changes, and motion is reduced again.
+    await render({ reducedMotion: false, page: "home" });
+    await advance(100);
+    await render({ reducedMotion: false, page: "content" });
+    await advance(600);
+    const calls = animate.mock.calls.length;
+    await render({ reducedMotion: true, page: "content" });
+    await advance(100);
+    expect(scene().dataset.worldTier).toBe("static");
+    expect(animate.mock.calls.length, "the old Home still was faded in over the page").toBe(calls);
+  });
+});
+
 it("keeps the Home canvas data-world-reveal='hidden' until an anchored frame is submitted", async () => {
   await render({ reducedMotion: true, page: "home" });
   expect(scene().dataset.worldReveal).toBe("hidden");

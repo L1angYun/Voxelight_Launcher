@@ -245,6 +245,7 @@ export function WorldScene(props: WorldSceneProps) {
     let staticSnapshot: HTMLCanvasElement | null = null;
     let staticOverlay: { element: HTMLCanvasElement; animation: Animation | null } | null = null;
     let paintedStaticState = "";
+    let appliedStillPalette = "";
     let qualityFade: HTMLCanvasElement | null = null;
     let revealState: "hidden" | "reveal" | "shown" = "hidden";
     let hoverSuppressUntil = 0;
@@ -1313,15 +1314,27 @@ export function WorldScene(props: WorldSceneProps) {
       };
     }
 
+    /** The provider publishes before its layout effect writes data-theme. */
+    function themeHalfStep(sample: ColourSample): boolean {
+      const datasetTheme = document.documentElement.dataset.theme;
+      return getColourSnapshot().published && (datasetTheme === "light" || datasetTheme === "dark") && datasetTheme !== sample.theme;
+    }
+
+    /** The colours the next still is drawn with. */
+    function stillPalette(): string {
+      const sample = settledSample();
+      return themeHalfStep(sample) ? appliedStillPalette : JSON.stringify(paletteFor(sample));
+    }
+
     function syncPalette() {
       if (!renderer) return;
       const sample = tier.kind === "animated" ? getColourSample(performance.now()) : settledSample();
-      const datasetTheme = document.documentElement.dataset.theme;
-      // The provider publishes before its layout effect writes data-theme. Do
-      // not mix the new scale with the old theme's tokens in that half-step; the
-      // attribute mutation re-enters this function with matching tokens.
-      if (getColourSnapshot().published && (datasetTheme === "light" || datasetTheme === "dark") && datasetTheme !== sample.theme) return;
-      renderer.setPalette(paletteFor(sample), true);
+      // Do not mix the new scale with the old theme's tokens in that half-step;
+      // the attribute mutation re-enters this function with matching tokens.
+      if (themeHalfStep(sample)) return;
+      const palette = paletteFor(sample);
+      if (tier.kind === "static") appliedStillPalette = JSON.stringify(palette);
+      renderer.setPalette(palette, true);
       paletteDirty = false;
       // Make sure the settled endpoint (mix 1) is submitted even when the last
       // frame landed just short of 450 ms; static tiers always snap.
@@ -1335,10 +1348,12 @@ export function WorldScene(props: WorldSceneProps) {
     function paint(now: number, dt: number, scheduled = false) {
       if (!renderer || !permitted()) return;
       const drawAt = performance.now();
+      // The colours are part of the still: a theme or accent change fades too.
       const staticState = tier.kind === "static"
         ? JSON.stringify([
           current.current.phase, current.current.fraction, Boolean(current.current.starting),
           current.current.page, current.current.station, current.current.scene, current.current.material,
+          stillPalette(),
         ]) : "";
       const staticStateChanged = tier.kind === "static" && paintedStaticState !== "" && paintedStaticState !== staticState;
       const previousStaticVisible = staticStateChanged ? visibleStaticSnapshot() : null;
@@ -1700,6 +1715,9 @@ export function WorldScene(props: WorldSceneProps) {
       ensureRenderer();
       tier = selectTier({ webgl2: Boolean(renderer) && !lost, floatTargets: Boolean(renderer?.capabilities.floatTargets), effects, reducedMotion, highContrast });
       for (let index = 0; index < downgrades; index++) tier = nextTier(tier) ?? tier;
+      // A moving world leaves its last still behind: coming back to a still
+      // later must not fade in a picture of another moment or page.
+      if (tier.kind !== "static") { staticSnapshot = null; paintedStaticState = ""; }
       publishTier();
       budget = createFrameBudget(16.7);
       if (drawn > 0 && previousTierKind === "animated" && tier.kind === "animated") {

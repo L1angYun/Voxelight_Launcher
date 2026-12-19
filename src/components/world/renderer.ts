@@ -147,6 +147,17 @@ function cubeVertices(): Float32Array {
   return new Float32Array(data);
 }
 
+/**
+ * Where the lit ring is drawn. A wide growing edge puts the visible crystal
+ * surface inside the outer radius; a ring at the frontier stays on that rising
+ * surface so it hands over instead of disappearing past the front, also while
+ * it fades out after a cancel. The thaw ring already rides its full surface.
+ */
+export function visibleRingRadius(frame: Pick<WorldFrame, "ring" | "thaw">, edge: number, band: number): number {
+  const ridesThaw = frame.thaw > 0 && Math.abs(frame.ring - frame.thaw) < 1e-3;
+  return ridesThaw ? frame.ring : Math.max(0, frame.ring - Math.max(0, edge - band) * .5);
+}
+
 export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callbacks): WorldRenderer | null {
   let context: WebGL2RenderingContext | null;
   try { context = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false, powerPreference: "high-performance" }); }
@@ -594,10 +605,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       growthEdge += (growthTarget - growthEdge) * (1 - Math.exp(-dt * MOTION.world.settleRate));
       edge = Math.max(.1, growthEdge);
     } else growthEdge = band;
-    // A wide growing edge puts the visible crystal surface inside the outer
-    // radius; keep the ring on that rising surface so it hands over instead of
-    // disappearing past the front. The thaw ring already rides its full surface.
-    const ring = frame.thaw > 0 ? frame.ring : Math.max(0, frame.ring - Math.max(0, edge - band) * .5);
+    const ring = visibleRingRadius(frame, edge, band);
     if (!animated) clearInteraction(true);
     else if (!pointerInteractive) clearPointerInteraction(true);
     let lat = particleMaterialAllowed() && frame.lat > LATTICE_EPSILON ? Math.min(1, frame.lat) : 0;

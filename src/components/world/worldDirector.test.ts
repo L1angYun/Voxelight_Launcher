@@ -295,6 +295,31 @@ describe("crystal world director", () => {
     expect(mini.advance(.15)).toMatchObject({ cry: 0, thaw: 0, front: 0 });
   });
 
+  it("fades a cancelled launch's ring out at the frontier before the thaw edge lights up", () => {
+    const time = timeline();
+    time.director.setFrontMax(200);
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: .5 });
+    const grown = time.advance(3);
+    expect(grown.ringAmp).toBe(1);
+    expect(grown.ring).toBeGreaterThan(60);
+    time.director.setInputs(initial);
+    const frames = [grown, time.director.step(0, time.now)];
+    for (let index = 0; index < 90; index++) frames.push(time.advance(1 / 60));
+    // A lit ring may only move as fast as the thaw edge it rides; it never jumps.
+    const jumps = frames.flatMap((frame, index) => {
+      const before = frames[index - 1];
+      if (!before) return [];
+      const lit = Math.min(before.ringAmp, frame.ringAmp) > .02 || Math.max(before.ringAmp, frame.ringAmp) > .2;
+      return lit && Math.abs(frame.ring - before.ring) > 6
+        ? [`${before.ring.toFixed(1)}@${before.ringAmp.toFixed(2)} -> ${frame.ring.toFixed(1)}@${frame.ringAmp.toFixed(2)} at frame ${index}`]
+        : [];
+    });
+    expect(jumps).toEqual([]);
+    // The thaw edge still lights up and fades out with the melt.
+    expect(Math.max(...frames.slice(20).map((frame) => frame.ringAmp))).toBeGreaterThan(.3);
+    expect(time.advance(2)).toMatchObject({ cry: 0, thaw: 0, ring: 0, ringAmp: 0 });
+  });
+
   it("tracks dynamic R_vis via setFrontMax for both preparation progress and running fill", () => {
     const time = timeline();
     time.director.setFrontMax(230);

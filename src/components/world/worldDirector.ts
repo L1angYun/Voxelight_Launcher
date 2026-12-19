@@ -265,6 +265,8 @@ function sceneValues(input: WorldInputs) {
 }
 const approach = (value: number, target: number, amount: number) => Math.abs(value - target) < 1e-6 ? target : value + (target - value) * amount;
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+/** Below this a ring reads as gone and may move without a visible jump. */
+const RING_GONE = .02;
 
 /** Computes a gentle sinusoidal idle orbit eye position around the focus target. */
 export function applyScenicOrbit(eye: Vec3, at: Vec3, simTime: number): Vec3 {
@@ -321,6 +323,9 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
   let runningFrom = 0;
   let ringAmpFrom = 0;
   let retreatAt: number | null = null, retreatFrom = 0, retreatStart = 0, retreatCharge = 0;
+  // A lit ring left at the frontier by a cancelled launch: it fades out where it
+  // is before the thaw edge lights up, instead of jumping to the island.
+  let ringLeavingAt: number | null = null;
   let push = 0;
   let lastInteraction = -Infinity;
   let compositionAt = -Infinity;
@@ -526,6 +531,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       } else { frame.front = inputs.phase === "running" ? frontMax : 0; frame.cry = frame.front; }
       frame.thaw = 0;
       if (inputs.phase === "idle") { retreatAt = clock; retreatFrom = 0; retreatStart = 0; retreatCharge = 0; }
+      ringLeavingAt = null;
       prepAt = inputs.phase === "preparing" ? clock : null;
       prepSim = null;
       runningAt = inputs.phase === "running" ? clock : null;
@@ -556,12 +562,16 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         frame.thaw = retreatFrom > 0 ? retreatStart : 0;
         // Keep the current amplitude: a settled running ring is at 0, so the thaw
         // edge lights up over the first frames instead of popping on at the commit.
-        if (retreatFrom > 0) frame.ring = frame.thaw;
+        // A ring still lit away from the thaw edge fades out where it is first.
+        ringLeavingAt = retreatFrom > 0 && frame.ringAmp > RING_GONE && Math.abs(frame.ring - frame.thaw) > 1e-3
+          ? frame.ring : null;
+        if (retreatFrom > 0 && ringLeavingAt === null) frame.ring = frame.thaw;
       } else if (next.phase !== "idle") {
         retreatAt = null;
         retreatFrom = 0;
         retreatStart = 0;
         retreatCharge = 0;
+        ringLeavingAt = null;
         frame.thaw = 0;
       }
       if (next.phase === "preparing" && inputs.phase !== "preparing") {
@@ -742,6 +752,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
           if (p >= 1) {
             retreatFrom = 0;
             retreatCharge = 0;
+            ringLeavingAt = null;
             frame.cry = 0;
             frame.thaw = 0;
             frame.front = 0;
@@ -754,14 +765,21 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
             const eased = easeInOut(p);
             frame.cry = retreatFrom;
             frame.thaw = retreatStart + (retreatFrom - retreatStart) * eased;
-            frame.ring = frame.thaw;
-            // The edge lights up over the first ~100 ms when the exit starts from a settled
-            // running ring, then rides the thaw down with the same eased p.
-            frame.ringAmp = approach(frame.ringAmp, 1 - eased, 1 - Math.exp(-visualDt * 12));
+            if (ringLeavingAt !== null) {
+              frame.ring = ringLeavingAt;
+              frame.ringAmp = approach(frame.ringAmp, 0, 1 - Math.exp(-visualDt * 20));
+              if (frame.ringAmp <= RING_GONE) { ringLeavingAt = null; frame.ringAmp = 0; frame.ring = frame.thaw; }
+            } else {
+              frame.ring = frame.thaw;
+              // The edge lights up over the first ~100 ms when the exit starts from a settled
+              // running ring, then rides the thaw down with the same eased p.
+              frame.ringAmp = approach(frame.ringAmp, 1 - eased, 1 - Math.exp(-visualDt * 12));
+            }
             frame.charge = retreatCharge * (1 - eased);
           }
         } else {
           retreatCharge = 0;
+          ringLeavingAt = null;
           frame.cry = 0;
           frame.thaw = 0;
           frame.front = 0;

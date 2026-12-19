@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createWorldRenderer } from "./renderer";
+import { createWorldRenderer, visibleRingRadius } from "./renderer";
 import { createWorldDirector } from "./worldDirector";
 import type { Tier } from "./qualityTier";
 
@@ -1022,5 +1022,17 @@ describe("WebGL renderer boundary", () => {
       expect(subImage).toHaveBeenCalledTimes(1);
     } finally { r.dispose(); }
     expect(t.live.size).toBe(0);
+  });
+});
+
+describe("visible ring radius", () => {
+  it("keeps a cancelled launch's fading ring on the growing surface until it is gone", () => {
+    const edge = 12, band = 2;
+    const growing = visibleRingRadius({ ring: 114.8, thaw: 0 }, edge, band);
+    expect(growing).toBeCloseTo(109.8, 6);
+    // The thaw has begun at the island while the frontier's ring fades out where it was.
+    expect(visibleRingRadius({ ring: 114.8, thaw: 9 }, edge, band)).toBeCloseTo(growing, 6);
+    // Once it rides the thaw edge it is drawn on the thaw's full surface.
+    expect(visibleRingRadius({ ring: 9, thaw: 9 }, edge, band)).toBe(9);
   });
 });
