@@ -467,6 +467,57 @@ test("a card still on its way in glides from where it was seen when a search mov
   expect(way!.shown, "it is still about where it was seen when its place changes").toBeLessThan(way!.moved * 0.05);
 });
 
+test("a card brought back during its fade glides from where it was fading", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { effects: "full", instances: [
+    { name: "Alpha", loader: "fabric" }, { name: "Beta", loader: "fabric" }, { name: "Gamma", loader: "fabric" }, { name: "Delta", loader: "fabric" },
+  ] });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(4);
+  await settleCards(page);
+  const way = await page.evaluate(async () => {
+    const input = document.querySelector<HTMLInputElement>(".vx-library-commandbar input")!;
+    const set = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const delta = [...document.querySelectorAll<HTMLElement>(".vx-instance-card")]
+      .find((card) => card.querySelector(".vx-instance-card__name")?.textContent === "Delta")!;
+    // Hold its fade where it starts, however slow the frames are.
+    let fading: Animation | null = null;
+    const animate = delta.animate.bind(delta);
+    delta.animate = (keyframes, options) => {
+      const animation = animate(keyframes, options);
+      const opacity = (keyframes as { opacity?: Array<number | string | null> } | null)?.opacity;
+      if (Array.isArray(opacity) && Number(opacity[opacity.length - 1]) === 0) {
+        animation.pause();
+        fading = animation;
+      }
+      return animation;
+    };
+    set("Alpha");
+    for (const end = performance.now() + 5000; !fading && performance.now() < end;) await new Promise(requestAnimationFrame);
+    if (!fading) return null;
+    await new Promise(requestAnimationFrame);
+    const before = delta.getBoundingClientRect();
+    const place = { left: delta.offsetLeft, top: delta.offsetTop };
+    set("Delta");
+    for (const end = performance.now() + 5000; performance.now() < end;) {
+      await new Promise(requestAnimationFrame);
+      if (delta.offsetLeft === place.left && delta.offsetTop === place.top) continue;
+      const after = delta.getBoundingClientRect();
+      return { moved: Math.hypot(delta.offsetLeft - place.left, delta.offsetTop - place.top), shown: Math.hypot(after.x - before.x, after.y - before.y) };
+    }
+    return { moved: 0, shown: 0 };
+  });
+  expect(way, "the card was fading").not.toBeNull();
+  expect(way!.moved, "and came back at another place in the grid").toBeGreaterThan(100);
+  expect(way!.shown, "it is still about where it was fading when it comes back").toBeLessThan(way!.moved * 0.05);
+  await settleCards(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(1);
+  await expect(page.locator(".vx-instance-card")).toHaveCSS("opacity", "1");
+});
+
 test("an instance that a quick search dropped and brought back is there again", async ({ page }) => {
   await installLauncherFixture(page, { effects: "full", instances: [{ name: "Pine" }, { name: "Port" }, { name: "Bay" }] });
   await openLibrary(page);

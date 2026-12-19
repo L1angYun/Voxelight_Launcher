@@ -57,13 +57,21 @@ function exitTarget(): ExitTarget {
 
 type ExitSnapshot = { transform: string; opacity: string; entering: Animation[]; glide?: { left: number; top: number } };
 
+/** Where an element is seen, transforms included, from its parent's corner. */
+function placeInParent(element: HTMLElement) {
+  const rect = element.getBoundingClientRect();
+  const parentRect = element.parentElement?.getBoundingClientRect();
+  return { left: rect.left - (parentRect?.left ?? 0), top: rect.top - (parentRect?.top ?? 0) };
+}
+
 /**
  * Motion's popLayout measures a leaving element with offsetTop and offsetLeft,
  * which ignore a transform (a layout glide or the entry rise). Keep the
  * transform the element had when it left, and the glide where it stopped. When
  * it was still arriving, its entry stops where it was and the fade starts from
  * the opacity it was seen with, not from the 1 its own opacity holds under the
- * entry. Reading happens before any DOM mutation so a whole list leaves without
+ * entry. Brought back before its fade ends, it glides on from where it was
+ * fading. Reading happens before any DOM mutation so a whole list leaves without
  * a read per mutation, and the fade is set before the element's own effects
  * start it.
  */
@@ -130,6 +138,14 @@ export class ExitTransformProbe extends Component<{
   getSnapshotBeforeUpdate(prevProps: { present: boolean; glideKey?: string }) {
     const element = this.props.target.current;
     if (!element) return null;
+    const glideKey = this.props.glideKey;
+    if (!prevProps.present && this.props.present) {
+      // Back before its fade ended: it glides on from where it was fading.
+      if (glideKey !== undefined) {
+        this.props.snapshot.current = { transform: "", opacity: "", entering: [], glide: placeInParent(element) };
+      }
+      return null;
+    }
     if (prevProps.present && !this.props.present) {
       const style = getComputedStyle(element);
       const entering = typeof element.getAnimations === "function"
@@ -139,15 +155,9 @@ export class ExitTransformProbe extends Component<{
       this.props.snapshot.current = { transform: style.transform, opacity: style.opacity, entering };
       return null;
     }
-    const glideKey = this.props.glideKey;
     const prevGlideKey = prevProps.glideKey;
     if (this.props.present && prevProps.present && glideKey !== undefined && prevGlideKey !== glideKey) {
-      const rect = element.getBoundingClientRect();
-      const parentRect = element.parentElement?.getBoundingClientRect();
-      this.props.snapshot.current = {
-        transform: "", opacity: "", entering: [],
-        glide: { left: rect.left - (parentRect?.left ?? 0), top: rect.top - (parentRect?.top ?? 0) },
-      };
+      this.props.snapshot.current = { transform: "", opacity: "", entering: [], glide: placeInParent(element) };
     }
     return null;
   }
@@ -159,7 +169,10 @@ export class ExitTransformProbe extends Component<{
       if (!prevProps.present) {
         element.style.removeProperty("--vx-exit-transform");
         this.props.leave.opacity = 0;
-        this.stopGlide(true, element);
+        this.props.snapshot.current = null;
+        if (snapshot?.glide) this.startGlide(element, snapshot.glide);
+        else this.stopGlide(true, element);
+        return;
       }
     } else {
       if (prevProps.present) {
