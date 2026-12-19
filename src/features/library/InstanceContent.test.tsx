@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, StrictMode, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
@@ -9,7 +9,7 @@ import { createLauncherI18n } from "../../i18n";
 import { command } from "../../lib/launcher";
 import type { LocalResource } from "./types";
 import { InstanceContent } from "./InstanceContent";
-import { useResourceManager } from "./useInstanceContent";
+import { clearUpdateCheckCache, UPDATE_CHECK_TTL_MS, useResourceManager } from "./useInstanceContent";
 
 const css = readFileSync(join(process.cwd(), "src/features/library/instance-detail.css"), "utf8");
 const commandMock = vi.mocked(command);
@@ -34,9 +34,10 @@ vi.mock("../../app/FileDropContext", () => ({
   useFileDrop: (handle: (files: Record<string, unknown>) => boolean | void) => { drop.handle = handle; },
 }));
 const launcher = vi.hoisted(() => ({
+  running: [] as import("../../lib/launcher").RunningGame[],
   run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
 }));
-vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: [], run: launcher.run }) }));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: launcher.running, run: launcher.run }) }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
 }));
@@ -63,11 +64,9 @@ async function render(language: "en-US" | "zh-CN" = "en-US", instanceId = "fixtu
   await act(async () => {
     root.render(createElement(I18nextProvider, { i18n },
       createElement(InstanceContent, { versionId: "1.21.1", instanceId, loader })));
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 24; i += 1) await Promise.resolve();
   });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); });
 }
 
 const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
@@ -75,6 +74,9 @@ const calls = (name: string) => commandMock.mock.calls.filter(([command]) => com
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  clearUpdateCheckCache();
+  launcher.running = [];
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
   confirm.mockReset().mockResolvedValue(true);
   files = {
     mod: [file("Alpha", "mod")],
@@ -159,16 +161,30 @@ describe("instance content workspace", () => {
   });
 
   it("says that it is checking for updates until the answer is there", async () => {
-    let answer = (_: unknown) => {};
-    const waiting = new Promise((resolve) => { answer = resolve; });
+    const pendingChecks: Array<(value: unknown) => void> = [];
     const base = commandMock.getMockImplementation()!;
-    commandMock.mockImplementation(async (name, args) => name === "check_resource_updates" ? waiting : base(name, args));
+    commandMock.mockImplementation(async (name, args) => name === "check_resource_updates"
+      ? new Promise((resolve) => { pendingChecks.push(resolve); })
+      : base(name, args));
     await render();
+    expect(pendingChecks).toHaveLength(3);
+    const automatic = buttons().find((button) => button.textContent === "Check for updates")!;
+    expect(automatic.disabled).toBe(true);
+    expect(automatic.getAttribute("aria-busy")).toBe("true");
+    expect(container.querySelector(".vx-content > [role=status]")?.textContent).toBe("Checking for updates…");
+    await act(async () => {
+      for (const resolve of pendingChecks.splice(0)) resolve({ updates: [], curseforgeSkipped: false });
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    });
+    expect(buttons().some((button) => button.textContent === "No updates, check again")).toBe(true);
     const check = (await openMenu()).find((item) => item.textContent?.includes("Check for updates"))!;
     await act(async () => check.click());
     expect(container.querySelector(".vx-content-updates [role=status]")?.textContent).toBe("Checking for updates…");
     expect(container.querySelector(".vx-content-skeleton__text")?.textContent).toBe("Checking for updates…");
-    await act(async () => { answer({ updates: [], curseforgeSkipped: false }); await waiting; });
+    await act(async () => {
+      for (const resolve of pendingChecks.splice(0)) resolve({ updates: [], curseforgeSkipped: false });
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    });
     expect(container.querySelector(".vx-content-updates [role=status]")).toBeNull();
     expect(container.querySelector(".vx-content-updates")?.textContent).toContain("No updates available");
   });
@@ -187,12 +203,12 @@ describe("instance content workspace", () => {
     expect(css).toMatch(/--vx-switch-on:\s*var\(--accent-indicator\);/);
   });
 
-  it("puts one search, the type control, Update all and Add content in one toolbar", async () => {
+  it("puts one search, the type control, the update check and Add content in one toolbar", async () => {
     await render();
     const toolbar = container.querySelector<HTMLElement>(".vx-content-toolbar")!;
     expect(toolbar.querySelector(".vx-search-field")).not.toBeNull();
     expect(toolbar.querySelector('[role="group"][aria-label="Resource type"]')).not.toBeNull();
-    expect(buttons().some((button) => button.textContent === "Update all")).toBe(true);
+    expect(buttons().some((button) => button.textContent === "No updates, check again")).toBe(true);
     expect(buttons().some((button) => button.textContent === "Add content")).toBe(true);
     expect(css).toMatch(/\.vx-content-toolbar \{ flex-wrap: nowrap;/);
   });
@@ -237,13 +253,15 @@ describe("instance content workspace", () => {
       return null;
     });
     await render();
+    const automaticCalls = calls("check_resource_updates").length;
+    expect(automaticCalls).toBe(3);
     const add = buttons().find((button) => button.textContent === "Add content")!;
     Object.defineProperty(add, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 120, 38) });
     await act(async () => add.click());
     const check = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")]
       .find((item) => item.textContent?.includes("Check for updates"))!;
     await act(async () => { check.click(); await Promise.resolve(); await Promise.resolve(); });
-    expect(calls("check_resource_updates").length).toBe(3);
+    expect(calls("check_resource_updates").length).toBe(automaticCalls + 3);
     const updateAll = buttons().find((button) => button.textContent?.startsWith("Update all"))!;
     expect(updateAll.disabled).toBe(false);
     expect(updateAll.textContent).toBe("Update all (1)");
@@ -389,7 +407,9 @@ describe("instance content workspace", () => {
     await choose("Files");
     if (mode === "single") await act(async () => container.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
     else await click("Disable");
-    await click("Update");
+    const trayUpdate = [...container.querySelectorAll<HTMLButtonElement>(".vx-resource-batch button")]
+      .find((button) => button.textContent === "Update")!;
+    await act(async () => trayUpdate.click());
     expect(calls("update_resource").map(([, args]) => args?.fileName))
       .toEqual(mode === "single" ? ["alpha.jar.disabled"] : ["alpha.jar.disabled", "beta.jar"]);
   });
@@ -413,13 +433,15 @@ describe("instance content workspace", () => {
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {
       if (name === "list_resource_update_history") { await history; return []; }
-      if (name === "check_resource_updates") await check;
+      if (name === "check_resource_updates") {
+        if ((args as { instanceId?: string })?.instanceId !== "fixture") await check;
+        return { updates: [], curseforgeSkipped: false };
+      }
       return normal(name, args);
     });
     await render();
     await choose("Update history");
     await render("en-US", "different");
-    await choose("Check for updates");
     await act(async () => finishHistory());
     await act(async () => { drop.handle?.({ mods: ["a.jar"], zips: [], modpacks: [], skins: [], unsupported: 0 }); });
     expect(calls("import_local_resources")).toHaveLength(0);
@@ -629,6 +651,7 @@ describe("instance content workspace", () => {
 
     it("offers a fresh file selection after an import failed, even after changing views", async () => {
       await render();
+      const automaticChecks = calls("check_resource_updates").length;
       commandMock.mockRejectedValueOnce({ code: "resource.unavailable" });
       await dropped({ mods: ["C:\\in\\lost.jar"] });
       await choose("Updates");
@@ -636,7 +659,7 @@ describe("instance content workspace", () => {
       expect(action.textContent).toBe("Import resources");
       await act(async () => action.click());
       expect(calls("choose_launcher_path").at(-1)?.[1]).toMatchObject({ purpose: "localResources" });
-      expect(calls("check_resource_updates")).toHaveLength(0);
+      expect(calls("check_resource_updates")).toHaveLength(automaticChecks);
     });
 
     it("leaves a drop without resources to the rest of the app", async () => {
@@ -681,5 +704,155 @@ describe("instance content workspace", () => {
     await render();
     expect(container.querySelector(".vx-empty--panel h2")?.textContent).toBe("No resources in this category");
     expect(container.querySelector(".vx-empty--panel")).not.toBeNull();
+  });
+
+  describe("content update check", () => {
+    const updateRow = {
+      fileName: "alpha.jar", name: "Alpha", currentVersion: "1.0.0", newVersion: "1.1.0",
+      projectId: "alpha-project", newVersionId: "alpha-next", enabled: true, source: "modrinth" as const,
+    };
+    const serve = (updates: Partial<Record<"mod" | "resourcepack" | "shader", typeof updateRow[]>> = {}) =>
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "list_local_resources") return files[(args as { resourceType: string }).resourceType] ?? [];
+        if (name === "check_resource_updates") {
+          return { updates: updates[(args as { resourceType: "mod" | "resourcepack" | "shader" }).resourceType] ?? [], curseforgeSkipped: false };
+        }
+        return null;
+      });
+    const remount = async () => {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await render();
+    };
+    const flush = async (work: () => void = () => {}) => act(async () => {
+      work();
+      for (let i = 0; i < 24; i += 1) await Promise.resolve();
+    });
+
+    it("offers a working check before any result and skips the automatic check while offline", async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+      serve({ mod: [updateRow] });
+      await render();
+      expect(calls("check_resource_updates")).toHaveLength(0);
+      const check = buttons().find((button) => button.textContent === "Check for updates")!;
+      expect(check).toBeDefined();
+      expect(check.disabled).toBe(false);
+      expect(check.getAttribute("aria-busy")).toBeNull();
+      await flush(() => check.click());
+      expect(calls("check_resource_updates")).toHaveLength(3);
+      expect(buttons().find((button) => button.textContent?.startsWith("Update all"))?.textContent).toBe("Update all (1)");
+    });
+
+    it("shows the update count and a per-row update affordance after a check", async () => {
+      serve({ mod: [updateRow] });
+      await render();
+      const updateAll = buttons().find((button) => button.textContent === "Update all (1)")!;
+      expect(updateAll).toBeDefined();
+      expect(updateAll.disabled).toBe(false);
+      const row = [...container.querySelectorAll<HTMLElement>(".vx-content-row")]
+        .find((item) => item.textContent?.includes("Alpha"))!;
+      expect(row.textContent).toContain("Modrinth");
+      expect(row.textContent).toContain("1.0.0 → 1.1.0");
+      const rowUpdate = [...row.querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent === "Update")!;
+      await flush(() => rowUpdate.click());
+      expect(calls("update_resource")[0]?.[1]).toMatchObject({
+        fileName: "alpha.jar", newVersionId: "alpha-next", source: "modrinth", resourceType: "mod",
+      });
+    });
+
+    it("says there is nothing to update and checks again from the button", async () => {
+      serve();
+      await render();
+      expect(calls("check_resource_updates")).toHaveLength(3);
+      const again = buttons().find((button) => button.textContent === "No updates, check again")!;
+      expect(again).toBeDefined();
+      expect(again.disabled).toBe(false);
+      await flush(() => again.click());
+      expect(calls("check_resource_updates")).toHaveLength(6);
+      expect(buttons().some((button) => button.textContent === "No updates, check again")).toBe(true);
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it("offers a retry after a failed check and recovers when retried", async () => {
+      let failNext = true;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "list_local_resources") return files[(args as { resourceType: string }).resourceType] ?? [];
+        if (name === "check_resource_updates") {
+          if ((args as { resourceType: string }).resourceType === "mod" && failNext) {
+            failNext = false;
+            throw { code: "resource.unavailable" };
+          }
+          return { updates: [], curseforgeSkipped: false };
+        }
+        return null;
+      });
+      await render();
+      expect(calls("check_resource_updates")).toHaveLength(3);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("The resource directory cannot be read");
+      const retry = buttons().find((button) => button.textContent === "Retry check")!;
+      expect(retry).toBeDefined();
+      expect(retry.disabled).toBe(false);
+      expect(container.querySelector('[role="alert"] button')?.textContent).toBe("Retry");
+      await flush(() => retry.click());
+      expect(calls("check_resource_updates")).toHaveLength(6);
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(buttons().some((button) => button.textContent === "No updates, check again")).toBe(true);
+    });
+
+    it("checks once per opening, ignores filters and re-renders, and reuses a fresh result", async () => {
+      let now = 1_700_000_000_000;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      serve({ mod: [updateRow] });
+      await render();
+      expect(calls("check_resource_updates")).toHaveLength(3);
+      expect(buttons().some((button) => button.textContent === "Update all (1)")).toBe(true);
+
+      const mods = buttons().find((button) => button.textContent === "Mods (1)")!;
+      await act(async () => { mods.click(); await Promise.resolve(); });
+      const search = container.querySelector<HTMLInputElement>(".vx-resource-search input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "alpha");
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const checkbox = container.querySelector<HTMLInputElement>('.vx-content-row input[type="checkbox"]')!;
+      await act(async () => checkbox.click());
+      expect(calls("check_resource_updates")).toHaveLength(3);
+
+      now += 60_000;
+      await remount();
+      expect(calls("check_resource_updates")).toHaveLength(3);
+      expect(buttons().some((button) => button.textContent === "Update all (1)")).toBe(true);
+
+      now += UPDATE_CHECK_TTL_MS;
+      await remount();
+      expect(calls("check_resource_updates")).toHaveLength(6);
+      expect(buttons().some((button) => button.textContent === "Update all (1)")).toBe(true);
+    });
+
+    it("does not auto-check while that instance's game runs, but checks for another instance", async () => {
+      launcher.running = [{ gameId: "game-1", pid: 42, versionId: "1.21.1", instanceId: "fixture" }];
+      serve();
+      await render();
+      expect(calls("check_resource_updates")).toHaveLength(0);
+      expect(buttons().find((button) => button.textContent === "Check for updates")?.disabled).toBe(false);
+
+      launcher.running = [{ gameId: "game-2", pid: 43, versionId: "1.21.1", instanceId: "other" }];
+      await remount();
+      expect(calls("check_resource_updates")).toHaveLength(3);
+    });
+
+    it("checks once on open under StrictMode", async () => {
+      serve();
+      const i18n = createLauncherI18n("en-US", "en-US");
+      await i18n.initPromise;
+      await act(async () => {
+        root.render(createElement(StrictMode, null,
+          createElement(I18nextProvider, { i18n },
+            createElement(InstanceContent, { versionId: "1.21.1", instanceId: "fixture" }))));
+        for (let i = 0; i < 60; i += 1) await Promise.resolve();
+      });
+      expect(calls("check_resource_updates")).toHaveLength(3);
+    });
   });
 });

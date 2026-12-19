@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { command } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
-import type { LocalResource } from "./types";
+import type { LocalResource, ResourceUpdate } from "./types";
 import { Button } from "../../components/ui/Button";
 import { ICON } from "../../design/icons";
 import { EmptyState } from "../../components/ui/Feedback";
@@ -93,8 +93,13 @@ function ContentSkeleton({ rows, text }: { rows: number; text?: string }) {
   </div>;
 }
 
-function LocalFileName({ file, versionId, instanceId }: { file: LocalResource; versionId: string; instanceId?: string }) {
-  const { i18n } = useTranslation();
+function LocalFileName({ file, versionId, instanceId, update }: {
+  file: LocalResource;
+  versionId: string;
+  instanceId?: string;
+  update?: ResourceUpdate;
+}) {
+  const { t, i18n } = useTranslation();
   const meta = file.metadata;
   return <div className="vx-content-name">
     <LocalModIcon
@@ -107,6 +112,10 @@ function LocalFileName({ file, versionId, instanceId }: { file: LocalResource; v
     <div>
       <strong>{meta?.name || file.name}</strong>
       <small title={file.fileName}>{file.fileName} <span>{sizeText(file.size, i18n.language)}</span></small>
+      {update ? <small className="vx-content-update">
+        <span>{t(`library:source.${update.source}`)}</span>{" "}
+        <span>{update.currentVersion} → {update.newVersion}</span>
+      </small> : null}
     </div>
   </div>;
 }
@@ -240,9 +249,12 @@ export function InstanceContent({
   onOpenSettings?: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const { run } = useLauncher();
+  const { run, running: runningGames = [] } = useLauncher();
   const toast = useToast();
-  const manager = useWorkspaceContent(versionId, instanceId);
+  const instanceRunning = runningGames.some((game) => instanceId
+    ? game.instanceId === instanceId || (game.instanceId == null && game.versionId === versionId)
+    : game.versionId === versionId);
+  const manager = useWorkspaceContent(versionId, instanceId, { autoCheckBlocked: instanceRunning });
   const {
     kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, readError, notice, noticeParams,
     selectedFiles, selectedKeys, selectFile, selectVisible, clearSelection, toggleMany, deleteMany,
@@ -276,8 +288,11 @@ export function InstanceContent({
   const kindFiles = kind === "all" ? files : files.filter((file) => file.kind === kind);
   const visible = visibleResources(kindFiles, { query, state: "all", sort: "name" });
   const selectableUpdates = (updates ?? []).filter((update) => !update.manualOnly);
+  const manualOnlyUpdates = (updates ?? []).filter((update) => update.manualOnly).length;
   const selectedUpdates = selectableUpdates.filter((update) =>
     selectedFiles.some((file) => file.fileName === update.fileName && file.kind === update.kind));
+  const updatesByKey = new Map((updates ?? []).map((update) => [workspaceFileKey(update), update]));
+  const updateFor = (file: LocalResource) => updatesByKey.get(workspaceFileKey(file));
   const rowKey = workspaceRowKeys(files);
   const isSelected = (file: LocalResource) => selectedKeys.has(workspaceFileKey(file));
   const allVisibleSelected = visible.length > 0 && visible.every(isSelected);
@@ -358,8 +373,36 @@ export function InstanceContent({
     : error?.action === "updates" ? { label: retry, run: checkUpdates }
       : error?.action === "history" ? { label: retry, run: showHistory }
         : { label: error ? t("library:refresh") : retry, run: refresh };
+  const checkFailedUpdates = updates === null && !checkingUpdates && error?.action === "updates";
+  const canCheckUpdates = files.length > 0 && !busy;
+  const updateAction = checkingUpdates
+    ? { label: t("library:checkUpdates"), disabled: true, loading: true, onClick: () => {} }
+    : checkFailedUpdates
+      ? { label: t("library:workspace.retryCheck"), disabled: !canCheckUpdates, loading: false, onClick: () => void checkUpdates() }
+      : updates === null
+        ? { label: t("library:checkUpdates"), disabled: !canCheckUpdates, loading: false, onClick: () => void checkUpdates() }
+        : selectableUpdates.length > 0
+          ? {
+            label: t("library:workspace.updateAllCount", { count: selectableUpdates.length }),
+            disabled: Boolean(busy), loading: false, onClick: () => void applyUpdates(selectableUpdates),
+          }
+          : manualOnlyUpdates > 0
+            ? {
+              label: t("library:workspace.manualUpdatesCount", { count: manualOnlyUpdates }),
+              disabled: Boolean(busy), loading: false, onClick: () => setView("updates"),
+            }
+            : manager.updatesIncomplete || manager.curseforgeFailed
+              ? {
+                label: t("library:workspace.retryCheck"),
+                disabled: !canCheckUpdates, loading: false, onClick: () => void checkUpdates(),
+              }
+              : {
+                label: t("library:workspace.noUpdatesCheckAgain"),
+                disabled: !canCheckUpdates, loading: false, onClick: () => void checkUpdates(),
+              };
 
   const toolbar = (
+    <>
     <PageToolbar
       className="vx-content-toolbar vx-toolbar"
       label={t("library:workspace.contentToolbar")}
@@ -394,17 +437,19 @@ export function InstanceContent({
       secondary={<>
         <Button
           variant="secondary"
-          disabled={Boolean(busy) || selectableUpdates.length === 0}
-          loading={checkingUpdates}
-          onClick={() => void applyUpdates(selectableUpdates)}
+          disabled={updateAction.disabled}
+          loading={updateAction.loading}
+          onClick={updateAction.onClick}
         >
-          {selectableUpdates.length
-            ? t("library:workspace.updateAllCount", { count: selectableUpdates.length })
-            : t("library:workspace.updateAll")}
+          {updateAction.label}
         </Button>
         <AddContentMenu label={t("library:workspace.addContent")} items={addItems} />
       </>}
     />
+    {checkingUpdates && view !== "updates"
+      ? <span className="sr-only" role="status">{t("settings:updates.status.checking")}</span>
+      : null}
+    </>
   );
 
   return (
@@ -485,6 +530,7 @@ export function InstanceContent({
             </div>
             {visible.map((file) => {
               const label = displayName(file);
+              const update = updateFor(file);
               return (
                 <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row" key={rowKey(file)}>
                   <div role="cell">
@@ -498,16 +544,21 @@ export function InstanceContent({
                       />
                     </label>
                   </div>
-                  <div role="cell"><LocalFileName file={file} versionId={versionId} instanceId={instanceId} /></div>
+                  <div role="cell"><LocalFileName file={file} versionId={versionId} instanceId={instanceId} update={update} /></div>
                   <span role="cell" className="vx-content-version">{file.metadata?.version || "—"}</span>
                   <span role="cell" className="vx-content-source">{t("library:workspace.localSource")}</span>
-                  <span role="cell" className="vx-content-state"><ResourceSwitch
-                    checked={file.enabled}
-                    disabled={Boolean(busy)}
-                    label={t("library:workspace.toggleResource", { name: label })}
-                    showLabel={false}
-                    onToggle={() => void toggle(file)}
-                  /></span>
+                  <span role="cell" className="vx-content-state">
+                    {update ? (update.manualOnly
+                      ? update.projectUrl ? <ExternalLink url={update.projectUrl}>{t("library:manualDownload")}</ExternalLink> : null
+                      : <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => void applyUpdate(update)}>{t("library:update")}</Button>) : null}
+                    <ResourceSwitch
+                      checked={file.enabled}
+                      disabled={Boolean(busy)}
+                      label={t("library:workspace.toggleResource", { name: label })}
+                      showLabel={false}
+                      onToggle={() => void toggle(file)}
+                    />
+                  </span>
                   <span role="cell"><MenuButton
                     label={t("library:workspace.fileActions", { name: label })}
                     title={t("library:moreActions")}
@@ -565,7 +616,10 @@ export function InstanceContent({
           ) : null}
           <LoadingSwap loading={checkingUpdates} placeholder={<ContentSkeleton rows={4} text={t("settings:updates.status.checking")} />}>
           {!checkingUpdates && !error && !readError && updates === null ? (
-            <div className="vx-panel"><EmptyState title={t("library:updatesNotChecked")} /></div>
+            <div className="vx-panel"><EmptyState
+              title={t("library:updatesNotChecked")}
+              action={<Button variant="secondary" disabled={!canCheckUpdates} onClick={() => void checkUpdates()}>{t("library:checkUpdates")}</Button>}
+            /></div>
           ) : null}
           {!checkingUpdates && !manager.updatesIncomplete && updates?.length === 0 ? (
             <div className="vx-panel"><EmptyState title={t("library:noUpdates")} /></div>

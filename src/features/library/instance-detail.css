@@ -147,7 +147,8 @@
   .vx-content-name small { display: flex; flex-wrap: wrap; gap: var(--space-2); overflow: hidden; color: var(--text-tertiary); font: var(--type-meta); text-overflow: ellipsis; }
   .vx-content-version,
   .vx-content-source { color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .vx-content-state { display: flex; align-items: center; justify-content: flex-end; }
+  .vx-content-state { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+  .vx-content-name .vx-content-update { color: var(--accent-ink); }
   .vx-content-row > [role="cell"]:last-child { display: flex; justify-content: flex-end; }
   /* The empty state is still one full-width row in the Content table, so the
      first row after the toolbar always measures the workspace's real width. */

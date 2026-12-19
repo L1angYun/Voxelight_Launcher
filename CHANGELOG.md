@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **Lumen can update many mods at once.** Asking Lumen to update more than 16 mods in one go ended with an error saying the conversation record was incomplete or unsafe, and a new conversation started. Lumen now works through them in batches of 16; a step left for the next batch shows as such instead of as a failure. The lines under Lumen's steps that say why one did not run are now in the language of the interface.
+- **Updating an instance's content is easier to find.** On an instance's Content tab, Update all stayed greyed out until updates had been checked, and the check was hidden in the Add content menu. The tab now checks once when it opens (not while that instance's game runs or the PC is offline, and at most every five minutes), the button reads Check for updates until then, and each file with an update shows its new version and an Update button.
 
 ## [0.7.1] - 2026-12-19
 

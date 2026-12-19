@@ -15,6 +15,7 @@ import { InstanceLogs } from "./InstanceLogs";
 import { InstanceOverview } from "./InstanceOverview";
 import { InstanceContent } from "./InstanceContent";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
+import { clearUpdateCheckCache } from "./useInstanceContent";
 import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -151,10 +152,7 @@ async function render(node: React.ReactNode, language = "zh-CN") {
     createElement(ConfirmContext.Provider, { value: confirmMock }, node))));
   // Let the first read of the detail sections settle before a test drives it.
   await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 24; i += 1) await Promise.resolve();
   });
 }
 
@@ -174,7 +172,7 @@ async function clickContentMenu(label: string) {
   const item = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")]
     .filter((node) => (node.closest(".vx-anchored-popup") as HTMLElement | null)?.dataset.present === "true")
     .find((node) => node.textContent?.trim() === label);
-  if (!item) throw new Error(`Missing content menu item: ${label}`);
+  if (!item) throw new Error(`Missing content menu item: ${label} in ${[...document.querySelectorAll<HTMLElement>(".vx-anchored-popup")].map((node) => `${node.dataset.present}:${node.textContent}`).join(" | ")}`);
   await act(async () => item.click());
 }
 
@@ -191,6 +189,7 @@ async function clickManageMenu(label: string) {
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  clearUpdateCheckCache();
   resetViewState();
   mockAppearance = liteAppearance;
   document.documentElement.dataset.effects = "full";
@@ -622,7 +621,7 @@ describe("library and instance details", () => {
         : commandName === "check_resource_updates" ? { updates: [], curseforgeSkipped: false } : [];
     });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    if (view !== "files") await clickContentMenu(action);
+    if (view === "history") await clickContentMenu(action);
     expect(container.querySelector(".vx-empty")).toBeNull();
     await act(async () => reject(new Error("Fixture request failed")));
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
@@ -984,7 +983,8 @@ describe("library and instance details", () => {
     });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
     const notices = () => [...container.querySelectorAll(".vx-curseforge-notice")].map((node) => node.textContent);
-    await clickContentMenu("检查更新");
+    // The automatic check on opening Content is the first check.
+    await clickContentMenu("更新");
     expect(notices()).toEqual([
       "未设置 CurseForge API Key，未检查 CurseForge 文件的更新。",
       "未能检查 CurseForge 文件的更新，下面只有 Modrinth 的结果。",
@@ -1124,7 +1124,7 @@ describe("library and instance details", () => {
       expect(container.textContent).toContain("恢复前备份");
       expect(reads()).toBe(6);
       expect(selection().checked).toBe(false);
-      expect(clickText("全部更新").disabled).toBe(true);
+      expect(clickText("全部更新（1）").disabled).toBe(false);
       expect(commandMock.mock.calls.filter(([name]) => name === "list_instance_backups")).toHaveLength(3);
     } finally {
       confirm.mockRestore();

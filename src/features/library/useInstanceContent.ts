@@ -19,6 +19,60 @@ import type {
   World,
 } from "./types";
 
+/**
+ * A fresh result is reused when the Content tab opens again so switching tabs
+ * does not hit Modrinth and CurseForge every time; five minutes keeps it recent
+ * without checking the same unchanged instance in a loop.
+ */
+export const UPDATE_CHECK_TTL_MS = 5 * 60 * 1000;
+
+interface CachedUpdateCheck {
+  checkedAt: number;
+  updates: ResourceUpdate[];
+  curseforgeSkipped: boolean;
+  curseforgeFailed: boolean;
+  updatesIncomplete: boolean;
+}
+
+const updateCheckCache = new Map<string, CachedUpdateCheck>();
+const updateCheckKey = (versionId: string, instanceId?: string) => `${versionId}:${instanceId ?? ""}`;
+
+function readFreshUpdateCheck(versionId: string, instanceId?: string): CachedUpdateCheck | null {
+  const key = updateCheckKey(versionId, instanceId);
+  const entry = updateCheckCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.checkedAt >= UPDATE_CHECK_TTL_MS) {
+    updateCheckCache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function writeUpdateCheck(versionId: string, instanceId: string | undefined, entry: CachedUpdateCheck) {
+  updateCheckCache.set(updateCheckKey(versionId, instanceId), entry);
+}
+
+function dropUpdateCheck(versionId: string, instanceId?: string) {
+  updateCheckCache.delete(updateCheckKey(versionId, instanceId));
+}
+
+function syncUpdateCheckFiles(versionId: string, instanceId: string | undefined, present: ReadonlySet<string>) {
+  const key = updateCheckKey(versionId, instanceId);
+  const entry = updateCheckCache.get(key);
+  if (!entry) return;
+  const kept = entry.updates.filter((item) => present.has(workspaceFileKey(item)));
+  if (kept.length !== entry.updates.length) updateCheckCache.set(key, { ...entry, updates: kept });
+}
+
+/** Tests start each case from an unchecked instance. */
+export function clearUpdateCheckCache() {
+  updateCheckCache.clear();
+}
+
+function isOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
 export function useResourceManager(versionId: string, instanceId?: string) {
   const { t } = useTranslation();
   const confirm = useConfirm();
@@ -514,17 +568,25 @@ async function runBatch<T>(items: readonly T[], stopAtFailure: boolean, change: 
  * The Content tab's data: it loads the three resource folders together so the
  * type filter can show real counts and "All" is a real list, not a promise.
  */
-export function useWorkspaceContent(versionId: string, instanceId?: string) {
+export interface WorkspaceContentOptions {
+  /** The instance's game is running: leave the automatic check for later. */
+  autoCheckBlocked?: boolean;
+}
+
+export function useWorkspaceContent(versionId: string, instanceId?: string, options: WorkspaceContentOptions = {}) {
   const confirm = useConfirm();
+  const autoCheckBlockedRef = useRef(Boolean(options.autoCheckBlocked));
+  autoCheckBlockedRef.current = Boolean(options.autoCheckBlocked);
+  const initialCache = useRef<CachedUpdateCheck | null>(readFreshUpdateCheck(versionId, instanceId));
   const [kind, setKindState] = useState<WorkspaceResourceKind>("all");
   const [view, setView] = useState<ResourceView>("files");
   const [files, setFiles] = useState<LocalResource[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [updates, setUpdates] = useState<ResourceUpdate[] | null>(null);
+  const [updates, setUpdates] = useState<ResourceUpdate[] | null>(initialCache.current?.updates ?? null);
   const [history, setHistory] = useState<ResourceHistory[] | null>(null);
-  const [curseforgeSkipped, setCurseforgeSkipped] = useState(false);
-  const [curseforgeFailed, setCurseforgeFailed] = useState(false);
-  const [updatesIncomplete, setUpdatesIncomplete] = useState(false);
+  const [curseforgeSkipped, setCurseforgeSkipped] = useState(initialCache.current?.curseforgeSkipped ?? false);
+  const [curseforgeFailed, setCurseforgeFailed] = useState(initialCache.current?.curseforgeFailed ?? false);
+  const [updatesIncomplete, setUpdatesIncomplete] = useState(initialCache.current?.updatesIncomplete ?? false);
   const [busy, setBusy] = useState(versionId && desktop ? "files" : "");
   const [error, setError] = useState<{ cause: LauncherError; action: string } | null>(null);
   const [readError, setReadError] = useState<LauncherError | null>(null);
@@ -570,6 +632,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
       setFiles(next);
       setSelectedKeys((previous) => new Set([...previous].filter((key) => present.has(key))));
       setUpdates((previous) => previous?.filter((item) => present.has(workspaceFileKey(item))) ?? previous);
+      syncUpdateCheckFiles(versionId, instanceId, present);
       return present;
     } catch (cause) {
       if (current()) setReadError(normalizeError(cause));
@@ -578,18 +641,58 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
   }, [instanceId, versionId]);
   const refresh = useCallback(() => run("files", loadAll), [loadAll, run]);
 
+  const checkUpdatesFor = useCallback((reveal: boolean) => run("updates", async (current) => {
+    if (reveal) setView("updates");
+    dropUpdateCheck(versionId, instanceId);
+    setUpdates(null);
+    setCurseforgeSkipped(false);
+    setCurseforgeFailed(false);
+    setUpdatesIncomplete(false);
+    const results = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
+      const result = await command<ResourceUpdateCheck>("check_resource_updates", { versionId, instanceId, resourceType })
+        .catch((cause) => {
+          if (resourceType === "mod" && normalizeError(cause).code === "resource.loaderRequired") return;
+          throw cause;
+        });
+      return { resourceType, result };
+    }));
+    if (!current()) return;
+    const nextUpdates = results.flatMap(({ resourceType, result }) =>
+      (result?.updates ?? []).map((update) => ({ ...update, kind: resourceType })));
+    const nextSkipped = results.some(({ result }) => Boolean(result?.curseforgeSkipped));
+    const nextFailed = results.some(({ result }) => Boolean(result?.curseforgeError));
+    const nextIncomplete = results.some(({ result }) => Boolean(result?.modrinthError || result?.curseforgeIncomplete));
+    setUpdates(nextUpdates);
+    setCurseforgeSkipped(nextSkipped);
+    setCurseforgeFailed(nextFailed);
+    setUpdatesIncomplete(nextIncomplete);
+    writeUpdateCheck(versionId, instanceId, {
+      checkedAt: Date.now(), updates: nextUpdates, curseforgeSkipped: nextSkipped,
+      curseforgeFailed: nextFailed, updatesIncomplete: nextIncomplete,
+    });
+  }), [instanceId, run, versionId]);
+  const checkUpdates = useCallback((options?: { reveal?: boolean }) =>
+    checkUpdatesFor(options?.reveal !== false), [checkUpdatesFor]);
+
   useEffect(() => {
     setView("files");
     setFiles([]);
     setSelectedKeys(new Set());
-    setUpdates(null);
+    const cached = readFreshUpdateCheck(versionId, instanceId);
+    setUpdates(cached?.updates ?? null);
     setHistory(null);
-    setCurseforgeSkipped(false);
-    setCurseforgeFailed(false);
-    setUpdatesIncomplete(false);
-    void refresh();
-    return () => { owner.current = null; shown.current += 1; };
-  }, [refresh]);
+    setCurseforgeSkipped(cached?.curseforgeSkipped ?? false);
+    setCurseforgeFailed(cached?.curseforgeFailed ?? false);
+    setUpdatesIncomplete(cached?.updatesIncomplete ?? false);
+    let cancelled = false;
+    void (async () => {
+      const present = await refresh();
+      if (cancelled || cached || !present?.size) return;
+      if (autoCheckBlockedRef.current || isOffline()) return;
+      await checkUpdatesFor(false);
+    })();
+    return () => { cancelled = true; owner.current = null; shown.current += 1; };
+  }, [checkUpdatesFor, instanceId, refresh, versionId]);
 
   // Nothing is busy while the question is open. The answer counts only for the instance it was asked about.
   const ask = useCallback<typeof confirm>(async (message, details) => {
@@ -632,6 +735,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     const pending = targets.filter((file) => file.enabled !== enabled);
     if (!pending.length) return;
     return run("toggle", async (current) => {
+      dropUpdateCheck(versionId, instanceId);
       const renamed = new Map<string, LocalResource>();
       const { done, left, failure } = await runBatch(pending, true, async (file) => {
         const resourceType = file.kind ?? "resourcepack";
@@ -662,6 +766,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
 
   const deleteMany = useCallback(async (targets: LocalResource[], confirmation: string) => targets.length > 0
     && await ask(confirmation, { tone: "danger" }) && run("delete", async (current) => {
+    dropUpdateCheck(versionId, instanceId);
     const groups = WORKSPACE_KINDS.map((resourceType) => ({
       resourceType,
       fileNames: targets.filter((file) => (file.kind ?? "resourcepack") === resourceType).map((file) => file.fileName),
@@ -707,28 +812,6 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     }
   }), [ask, instanceId, loadAll, run, versionId]);
 
-  const checkUpdates = useCallback(() => run("updates", async (current) => {
-    setView("updates");
-    setUpdates(null);
-    setCurseforgeSkipped(false);
-    setCurseforgeFailed(false);
-    setUpdatesIncomplete(false);
-    const results = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
-      const result = await command<ResourceUpdateCheck>("check_resource_updates", { versionId, instanceId, resourceType })
-        .catch((cause) => {
-          if (resourceType === "mod" && normalizeError(cause).code === "resource.loaderRequired") return;
-          throw cause;
-        });
-      return { resourceType, result };
-    }));
-    if (!current()) return;
-    setUpdates(results.flatMap(({ resourceType, result }) =>
-      (result?.updates ?? []).map((update) => ({ ...update, kind: resourceType }))));
-    setCurseforgeSkipped(results.some(({ result }) => Boolean(result?.curseforgeSkipped)));
-    setCurseforgeFailed(results.some(({ result }) => Boolean(result?.curseforgeError)));
-    setUpdatesIncomplete(results.some(({ result }) => Boolean(result?.modrinthError || result?.curseforgeIncomplete)));
-  }), [instanceId, run, versionId]);
-
   const readHistory = useCallback(async (current: () => boolean) => {
     const lists = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
       const result = await command<ResourceHistory[]>("list_resource_update_history", { versionId, instanceId, resourceType });
@@ -745,6 +828,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
 
   const rollback = useCallback(async (entry: ResourceHistory, confirmation = entry.name) => !entry.canRecover
     && entry.status === "committed" && await ask(confirmation, { tone: "danger" }) && run("rollback", async (current) => {
+    dropUpdateCheck(versionId, instanceId);
     const resourceType = entry.kind ?? "resourcepack";
     const result = await command<RollbackResult>("rollback_resource_update", {
       versionId, instanceId, resourceType, updateId: entry.updateId,
@@ -762,6 +846,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
 
   const recover = useCallback(async (entry: ResourceHistory, confirmation: string) => entry.canRecover
     && await ask(confirmation) && run("recover", async (current) => {
+    dropUpdateCheck(versionId, instanceId);
     const resourceType = entry.kind ?? "resourcepack";
     await command("recover_resource_update", {
       versionId, instanceId, resourceType, updateId: entry.updateId,
@@ -785,6 +870,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
   const applyUpdates = useCallback((targets: readonly ResourceUpdate[]) => run("update", async (current) => {
     const pending = targets.filter((update) => !update.manualOnly);
     if (!pending.length) return;
+    dropUpdateCheck(versionId, instanceId);
     const { done, left, failure } = await runBatch(pending, false, (update) => command("update_resource", {
       versionId, instanceId,
       resourceType: update.kind ?? (kind === "all" ? "mod" : kind),
@@ -824,6 +910,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
   const importPaths = useCallback((dropped?: string[], skipped = 0) => run("import", async (current) => {
     const paths = dropped ?? await pickLauncherPaths("localResources");
     if (!paths?.length || !current()) return;
+    dropUpdateCheck(versionId, instanceId);
     // Keep the whole selection in one command, including files outside the shown type.
     const fits = (path: string) => kind !== "all" && path.toLowerCase().endsWith(kind === "mod" ? ".jar" : ".zip");
     const resourceType = paths.some(fits) ? kind : "auto";
