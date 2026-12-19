@@ -99,6 +99,28 @@ describe("queue indicator completion", () => {
     expect(container.querySelector('[data-testid="lattice-progress"]')).toBeNull();
   });
 
+  it.each(["stops downloading", "ends"])("keeps the underline's bar for its fade when the work %s", async (how) => {
+    vi.useFakeTimers();
+    const running = task({});
+    await render({ activeCount: 1, progress: running, tasks: [running] });
+    const bar = container.querySelector('[data-testid="lattice-progress"]');
+    expect(bar).not.toBeNull();
+    if (how === "ends") {
+      const done = task({ status: "completed", stage: "complete" });
+      await render({ activeCount: 0, progress: done, recentlyCompleted: true, tasks: [done] });
+    } else {
+      const starting = task({ stage: "complete", completed: 1, bytesCompleted: 100 });
+      await render({ activeCount: 1, progress: starting, tasks: [starting] });
+    }
+    expect(progress().dataset.visible).toBe("false");
+    // The underline fades out over --duration-exit; its bar must still be there to fade.
+    expect(container.querySelector('[data-testid="lattice-progress"]'), "the bar is gone before its fade").toBe(bar);
+    await act(async () => vi.advanceTimersByTime(60));
+    expect(container.querySelector('[data-testid="lattice-progress"]')).toBe(bar);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(container.querySelector('[data-testid="lattice-progress"]')).toBeNull();
+  });
+
   it("keeps the completion dot mounted and fades it through the shared marker transition", async () => {
     const done = task({ status: "completed", stage: "complete" });
     await render({ activeCount: 0, recentlyCompleted: true, tasks: [done] });

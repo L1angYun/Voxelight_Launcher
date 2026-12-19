@@ -104,6 +104,8 @@ export function QueueIndicator({
   const displayedCount = downloading ? activeCount : lastWork.count;
   const showCount = status === "active" && downloading && displayedCount > 0;
   const showProgress = downloading && displayedCount > 0;
+  // The last work's bar stays until the underline has faded out.
+  const keepsProgress = showProgress || (lastWork.count > 0 && lastWork.progress !== undefined);
   const label = status === "attention" ? t("shell:topbar.downloadsAttention", { count: attentionCount })
     : status === "active" ? t("shell:topbar.downloadsActive", { count: activeCount })
     : status === "done" ? t("shell:topbar.downloadsDone") : t("shell:topbar.downloadsIdle");
@@ -123,7 +125,7 @@ export function QueueIndicator({
         {displayedCount > 0 ? <span key={displayedCount}>{displayedCount > 99 ? "99+" : displayedCount}</span> : null}
       </span>
       <span className="vx-topbar__progress" data-visible={showProgress} aria-hidden="true">
-        {showProgress ? <LatticeProgress variant="compact"
+        {keepsProgress ? <LatticeProgress variant="compact"
           taskId={displayProgress?.id}
           completed={downloading ? completed : (displayBytes ? displayProgress?.bytesCompleted : displayProgress?.completed) ?? 0}
           total={downloading ? total : (displayBytes ? displayProgress?.bytesTotal : displayProgress?.total) ?? 0}
