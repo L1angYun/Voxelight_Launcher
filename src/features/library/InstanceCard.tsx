@@ -279,12 +279,17 @@ export const InstanceCard = memo(function InstanceCard({
 
   return (
     <>
-      <ExitTransformProbe present={present} target={exit.target} snapshot={exit.snapshot} opacity={exit.opacity} />
+      <ExitTransformProbe
+        present={present}
+        target={exit.target}
+        snapshot={exit.snapshot}
+        leave={exit.leave}
+        glideKey={layoutOrder}
+      />
       <motion.article
         ref={exit.mergedRef}
-        style={{ opacity: exit.opacity }}
         {...common}
-        {...listGlide(layoutOrder)}
+        {...listGlide(layoutOrder, exit.leave)}
       >
         {frame}
         <CardGlow />

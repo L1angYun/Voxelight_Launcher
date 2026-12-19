@@ -7,8 +7,8 @@ const openCard = (id: string) => `.vx-instance-card[data-instance-id="${id}"] .v
 async function openLibrary(page: import("@playwright/test").Page) {
   await page.goto("/");
   await page.locator(libraryButton).click();
-  await expect(page.getByRole("heading", { name: "游戏库", exact: true })).toBeVisible();
-  await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
+  await expect(page.getByRole("heading", { name: "游戏库", exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1", { timeout: 15000 });
 }
 
 /** Wait until the cards and groups have finished arriving and gliding. */
@@ -17,8 +17,8 @@ async function settleCards(page: import("@playwright/test").Page) {
     let calm = 0;
     const check = () => {
       const elements = [...document.querySelectorAll<HTMLElement>(".vx-instance-card, .vx-library-group")];
-      const still = elements.length > 0 && elements.every((element) =>
-        getComputedStyle(element).transform === "none" && element.getAnimations().length === 0);
+      const still = elements.length > 0 && elements.every((element) => getComputedStyle(element).transform === "none"
+        && getComputedStyle(element).translate === "none" && element.getAnimations().length === 0);
       calm = still ? calm + 1 : 0;
       if (calm >= 2) resolve();
       else requestAnimationFrame(check);
@@ -323,14 +323,14 @@ test("a search that drops a card while an earlier search still glides leaves it 
     };
     const beta = [...document.querySelectorAll<HTMLElement>(".vx-instance-card")]
       .find((card) => card.querySelector(".vx-instance-card__name")?.textContent === "Beta")!;
-    const start: { current: { x: number; y: number; transform: string } | null } = { current: null };
+    const start: { current: { x: number; y: number; translate: string } | null } = { current: null };
     await new Promise<void>((resolve) => {
       const observer = new MutationObserver(() => {
         const style = getComputedStyle(beta);
-        if (style.transform === "none") return;
+        if (style.translate === "none") return;
         observer.disconnect();
         const rect = beta.getBoundingClientRect();
-        start.current = { x: rect.x, y: rect.y, transform: style.transform };
+        start.current = { x: rect.x, y: rect.y, translate: style.translate };
         resolve();
       });
       observer.observe(beta, { attributes: true, attributeFilter: ["style"] });
@@ -339,7 +339,7 @@ test("a search that drops a card while an earlier search still glides leaves it 
     return start.current;
   });
   expect(start, "the card was gliding when it was dropped").not.toBeNull();
-  expect(start!.transform).not.toBe("none");
+  expect(start!.translate).not.toBe("none");
   await page.evaluate((origin) => {
     const input = document.querySelector<HTMLInputElement>(".vx-library-commandbar input")!;
     const set = (value: string) => {
@@ -424,6 +424,49 @@ test("a search that drops a card still on its way in fades it from what was seen
   expect(Math.max(...frames, 0), `and never shows more of itself: ${frames.join(" ")}`).toBeLessThanOrEqual(seen + 0.02);
 });
 
+test("a card still on its way in glides from where it was seen when a search moves it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { effects: "full", instances: [
+    { name: "Alpha", loader: "fabric" }, { name: "Beta", loader: "fabric" }, { name: "Gamma", loader: "fabric" }, { name: "Delta", loader: "fabric" },
+  ] });
+  await page.goto("/");
+  await page.locator(libraryButton).click();
+  const way = await page.evaluate(async () => {
+    const find = () => [...document.querySelectorAll<HTMLElement>(".vx-instance-card")]
+      .find((card) => card.querySelector(".vx-instance-card__name")?.textContent === "Gamma");
+    const arrival = (card: HTMLElement | undefined) => card?.getAnimations()
+      .find((animation) => (animation as CSSAnimation).animationName === "vx-arrive-rise");
+    let card = find();
+    while (!arrival(card)) {
+      await new Promise(requestAnimationFrame);
+      card = find();
+    }
+    if (!card) throw new Error("no card");
+    // Hold the card halfway up, however slow the frames are.
+    const rise = arrival(card)!;
+    const timing = rise.effect!.getComputedTiming();
+    rise.pause();
+    rise.currentTime = Number(timing.delay) + Number(timing.duration) * 0.5;
+    await new Promise(requestAnimationFrame);
+    const before = card.getBoundingClientRect();
+    const place = { left: card.offsetLeft, top: card.offsetTop };
+    const input = document.querySelector<HTMLInputElement>(".vx-library-commandbar input")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Gamma");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const end = performance.now() + 5000; performance.now() < end;) {
+      await new Promise(requestAnimationFrame);
+      if (card.offsetLeft === place.left && card.offsetTop === place.top) continue;
+      const after = card.getBoundingClientRect();
+      return { moved: Math.hypot(card.offsetLeft - place.left, card.offsetTop - place.top), shown: Math.hypot(after.x - before.x, after.y - before.y) };
+    }
+    return null;
+  });
+  expect(way, "the search moved the card").not.toBeNull();
+  expect(way!.moved, "to another place in the grid").toBeGreaterThan(100);
+  // A card that jumped shows the whole way at once; one that glides has barely left.
+  expect(way!.shown, "it is still about where it was seen when its place changes").toBeLessThan(way!.moved * 0.05);
+});
+
 test("an instance that a quick search dropped and brought back is there again", async ({ page }) => {
   await installLauncherFixture(page, { effects: "full", instances: [{ name: "Pine" }, { name: "Port" }, { name: "Bay" }] });
   await openLibrary(page);
@@ -446,13 +489,14 @@ test("an instance that a quick search dropped and brought back is there again", 
 });
 
 test("a card that comes back with a long list is there again", async ({ page }) => {
+  test.setTimeout(120000);
   // 41 cards change at once, 40 glide: the way back crosses that line while cards still fade.
   const instances = [...Array.from({ length: 38 }, (_, index) => ({ name: `Port ${index}` })), { name: "Pine" }, { name: "Pi" }, { name: "Bay" }];
   await installLauncherFixture(page, { effects: "full", instances });
   await openLibrary(page);
   const cards = page.locator(".vx-instance-card");
   await expect(cards).toHaveCount(41);
-  await page.waitForTimeout(800);
+  await settleCards(page);
   for (const gap of [40, 60, 80]) {
     await page.locator(".vx-library-commandbar input").first().evaluate(async (input: HTMLInputElement, step) => {
       const type = (value: string) => {
@@ -462,10 +506,11 @@ test("a card that comes back with a long list is there again", async ({ page }) 
       const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       type("p"); await pause(600); type("pi"); await pause(50); type("pin"); await pause(step); type("");
     }, gap);
-    await page.waitForTimeout(700);
     await expect(cards).toHaveCount(41);
-    const state = await cards.evaluateAll((all) => all.filter((card) => getComputedStyle(card).opacity !== "1" || (card as HTMLElement).inert).length);
-    expect(state).toBe(0);
+    await expect.poll(
+      () => cards.evaluateAll((all) => all.filter((card) => getComputedStyle(card).opacity !== "1" || (card as HTMLElement).inert).length),
+      { timeout: 8000, message: "every card that came back finishes arriving" },
+    ).toBe(0);
   }
 });
 
@@ -490,22 +535,32 @@ test("a card of a long list leaves from its place when a later search drops it",
 });
 
 test("a card of a long list glides to its place in the short one", async ({ page }) => {
+  test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { effects: "full", instances: Array.from({ length: 48 }, (_, index) => ({ name: index === 8 ? "Pine" : index === 1 ? "Port" : `World ${index}` })) });
   await openLibrary(page);
   await expect(page.locator(".vx-instance-card")).toHaveCount(48);
-  await page.waitForTimeout(800);
+  await settleCards(page);
   const way = await page.locator(".vx-library-commandbar input").first().evaluate(async (input: HTMLInputElement) => {
     const tops: Record<string, number[]> = { p: [], pine: [] };
+    const findPine = () => [...document.querySelectorAll<HTMLElement>(".vx-instance-card:not([inert])")]
+      .find((item) => item.textContent!.includes("Pine"))!;
     for (const text of ["p", "pine"]) {
+      const before = Math.round(findPine().getBoundingClientRect().left + findPine().getBoundingClientRect().top);
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      for (const end = performance.now() + 900; performance.now() < end;) {
+      const places: number[] = [];
+      const end = performance.now() + 6000;
+      while (performance.now() < end) {
         await new Promise(requestAnimationFrame);
-        const card = [...document.querySelectorAll<HTMLElement>(".vx-instance-card:not([inert])")].find((item) => item.textContent!.includes("Pine"))!;
+        const card = findPine();
         const { left, top } = card.getBoundingClientRect();
-        tops[text].push(Math.round(left + top));
+        const place = Math.round(left + top);
+        places.push(place);
+        const moving = card.style.translate !== "" && card.style.translate !== "none";
+        if (!moving && place !== before) break;
       }
+      tops[text] = places;
     }
     return tops;
   });

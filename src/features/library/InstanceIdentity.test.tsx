@@ -22,12 +22,10 @@ vi.mock("motion/react", () => {
     layoutBindings.set(props["data-identity"], { layoutId, dependency: layoutDependency });
     return createElement("span", props);
   };
-  // The card's opacity is a motion value that only the real motion reads.
-  const article = ({ transition: _transition, layout: _layout, layoutDependency: _dependency, style: _style, ...props }:
-    HTMLAttributes<HTMLElement> & { transition?: unknown; layout?: unknown; layoutDependency?: unknown; style?: unknown }) =>
+  const article = ({ transition: _transition, layout: _layout, layoutDependency: _dependency, ...props }:
+    HTMLAttributes<HTMLElement> & { transition?: unknown; layout?: unknown; layoutDependency?: unknown }) =>
     createElement("article", props);
-  const useMotionValue = (value: number) => ({ get: () => value, set: () => undefined });
-  return { motion: { span, article }, useIsPresent: () => true, useMotionValue, LayoutGroup: ({ children }: { children?: ReactNode }) => createElement(Fragment, null, children) };
+  return { motion: { span, article }, useIsPresent: () => true, LayoutGroup: ({ children }: { children?: ReactNode }) => createElement(Fragment, null, children) };
 });
 vi.mock("../../lib/launcher", () => ({ desktop: false }));
 vi.mock("react-i18next", () => ({
