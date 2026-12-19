@@ -26,10 +26,15 @@ export function MemoryOverviewHint({ instanceId }: { instanceId?: string }) {
   const gb = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 });
   return <div className="vx-action-row">
     <small aria-live="polite">{[
-      known ? t(value.recommendedMb == null ? "memory.overviewFallback" : "memory.overview", {
-        total: gb.format(value.totalMb! / 1024), available: gb.format(value.availableMb! / 1024),
-        recommended: value.recommendedMb, fallback: value.fallbackMb,
-      }) : "",
+      !known ? "" : value.recommendedMb == null
+        ? t("memory.overviewFallback", {
+          total: gb.format(value.totalMb! / 1024), available: gb.format(value.availableMb! / 1024),
+          fallback: value.fallbackMb,
+        })
+        : t("memory.overview", {
+          total: gb.format(value.totalMb! / 1024), available: gb.format(value.availableMb! / 1024),
+          recommended: value.recommendedMb,
+        }),
       !known ? t("memory.unavailable") : failed ? t("memory.stale") : "",
     ].filter(Boolean).join(" ")}</small>
     <Button type="button" size="sm" variant="secondary" onClick={() => refresh((value) => value + 1)}>{t("memory.refresh")}</Button>
