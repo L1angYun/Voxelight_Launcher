@@ -6,6 +6,7 @@
     "auto": "自動",
     "manual": "手動",
     "overview": "システム RAM：{{total}} GiB、空き：{{available}} GiB、推奨：{{recommended}} MB（64 ビット版 Java を想定）。",
+    "overviewFallback": "システム RAM：{{total}} GiB、空き：{{available}} GiB。mods フォルダーを読み取れないため、起動時は手動設定の {{fallback}} MB を使います。",
     "stale": "前回の値です。もう一度読み取ることができませんでした。",
     "unavailable": "システムメモリの情報を読み取れませんでした。",
     "refresh": "メモリ情報を更新"

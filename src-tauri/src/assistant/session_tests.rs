@@ -240,6 +240,98 @@ fn profile_change_and_expiry_revoke_pending_work() {
 }
 
 #[test]
+fn a_waiting_approval_stays_resumable_after_six_or_twenty_eight_minutes() {
+    for minutes in [6, 28] {
+        let call = cid("wait-approval");
+        let mock = MockProvider::openai(vec![
+            openai_calls(&[(
+                call,
+                "update_instance_notes",
+                json!({"instanceId":"inst-1","notes":format!("after {minutes} minutes")}),
+            )]),
+            openai_text("Updated after waiting."),
+        ]);
+        let (_root, ctx) = fixture("openai", mock.port, "controlled");
+        let store = Sessions::default();
+        let start = Instant::now();
+        store.set_now(Some(start));
+        let id = store
+            .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+            .unwrap();
+        let run = |input| block_on(store.run("main", &ctx, input));
+        let paused = run(begin(&id)).unwrap();
+        let handle = paused.handle.unwrap();
+        store.set_now(Some(start + Duration::from_secs(minutes * 60)));
+        let resumed = run(decision(&id, &handle, &[call], &[])).unwrap();
+        assert_eq!(resumed.reply, "Updated after waiting.");
+        assert_eq!(
+            ctx.state.snapshot().unwrap().instances[0].notes,
+            format!("after {minutes} minutes")
+        );
+        assert_eq!(mock.requests().len(), 2);
+    }
+}
+
+#[test]
+fn a_waiting_approval_is_rejected_after_the_limit() {
+    let call = cid("wait-limit");
+    let mock = MockProvider::openai(vec![
+        openai_calls(&[(
+            call,
+            "update_instance_notes",
+            json!({"instanceId":"inst-1","notes":"too late"}),
+        )]),
+        openai_text("Never reached."),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let start = Instant::now();
+    store.set_now(Some(start));
+    let id = store
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    let paused = run(begin(&id)).unwrap();
+    let handle = paused.handle.unwrap();
+    let after = start + WAITING + Duration::from_secs(1);
+    {
+        let mut slots = store.lock();
+        let turn = &mut slots.get_mut(&id).unwrap().data.as_mut().unwrap().0;
+        assert_eq!(
+            turn.prepare_at(after, decision(&id, &handle, &[call], &[])).unwrap_err(),
+            HANDLE
+        );
+    }
+    store.set_now(Some(after));
+    assert!(run(decision(&id, &handle, &[call], &[])).is_err());
+    assert_eq!(ctx.state.snapshot().unwrap().instances[0].notes, "Initial note");
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[test]
+fn a_waiting_retry_handle_stays_resumable_after_twenty_eight_minutes() {
+    let mock = MockProvider::openai(vec![
+        openai_calls(&[("bad", "list_instances", json!({"limit":1}))]),
+        json!({"_mock_status":503,"error":{"message":"unavailable"}}),
+        openai_text("No list"),
+    ]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let start = Instant::now();
+    store.set_now(Some(start));
+    let id = store
+        .open("main", profiles::default_snapshot(&ctx.state).unwrap())
+        .unwrap();
+    let run = |input| block_on(store.run("main", &ctx, input));
+    let first = run(begin(&id)).unwrap();
+    let handle = first.handle.unwrap();
+    store.set_now(Some(start + Duration::from_secs(28 * 60)));
+    let retry = run(Input::Retry(Retry { session_id: id, handle })).unwrap();
+    assert_eq!(retry.reply, "No list");
+    assert_eq!(mock.requests().len(), 3);
+}
+
+#[test]
 fn a_cancelled_request_cannot_publish_a_late_reply_or_write() {
     let (_root, ctx) = fixture("openai", 9, "fullAccess");
     let store = Sessions::default();

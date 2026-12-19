@@ -6,6 +6,7 @@
     "auto": "Automatic memory",
     "manual": "Manual memory",
     "overview": "System RAM: {{total}} GiB; available: {{available}} GiB; recommended: {{recommended}} MB (assumes 64-bit Java).",
+    "overviewFallback": "System RAM: {{total}} GiB; available: {{available}} GiB. The mods folder cannot be read, so the launch uses the manual amount of {{fallback}} MB.",
     "stale": "Couldn’t refresh memory information. Showing the last reading.",
     "unavailable": "The system memory could not be read.",
     "refresh": "Refresh memory"

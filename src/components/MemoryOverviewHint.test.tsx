@@ -48,3 +48,14 @@ it("says when the memory cannot be read at all, and can ask again", async () => 
   await refresh();
   expect(container.textContent).toContain("System RAM: 16 GiB");
 });
+
+it("says the launch uses the manual amount when automatic memory cannot read the mods folder", async () => {
+  commandMock.mockResolvedValueOnce({
+    totalMb: 16384, availableMb: 8192, recommendedMb: null, modCount: null,
+    automaticInputsReadable: false, fallbackMb: 5376, effectiveMode: "auto",
+  });
+  await render();
+  expect(container.textContent).toContain("System RAM: 16 GiB");
+  expect(container.textContent).not.toContain("null");
+  expect(container.textContent).toContain("5376 MB");
+});

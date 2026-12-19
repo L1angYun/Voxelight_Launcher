@@ -1,7 +1,7 @@
 //! One owner and one active turn per conversation. The table lock protects
 //! state transitions only. No I/O or launcher lock is taken under it.
 use super::{
-    approval::ApprovalRegistry,
+    approval::{self, ApprovalRegistry},
     llm, profiles,
     tools::{PermissionTier, ToolContext},
 };
@@ -18,6 +18,14 @@ use std::{
 use uuid::Uuid;
 
 const IDLE: Duration = Duration::from_secs(1800);
+/// A conversation waiting for the user's approval or retry decision stays
+/// resumable for as long as an idle conversation is kept, and never longer
+/// than the approval security TTL.
+const WAITING: Duration = if IDLE.as_secs() <= approval::APPROVAL_TTL.as_secs() {
+    IDLE
+} else {
+    approval::APPROVAL_TTL
+};
 pub(crate) const INVALID: &str = "assistant.invalidSession";
 const HANDLE: &str = "assistant.invalidHandle";
 const LIMIT: &str = "assistant.sessionLimit";
@@ -156,6 +164,9 @@ pub(super) struct Conversation {
     pub ledger: super::compact::Ledger,
     turn_id: String,
     pending: Option<(String, llm::PendingContinuation)>,
+    waiting_until: Option<Instant>,
+    waiting_since: Option<Instant>,
+    resume_shift: Duration,
 }
 
 impl Conversation {
@@ -176,10 +187,18 @@ impl Conversation {
             ledger: Default::default(),
             turn_id: token(),
             pending: None,
+            waiting_until: None,
+            waiting_since: None,
+            resume_shift: Duration::ZERO,
         }
     }
 
+    #[cfg(test)]
     fn prepare(&mut self, input: Input) -> Result<llm::AssistantTurnRequest, String> {
+        self.prepare_at(Instant::now(), input)
+    }
+
+    fn prepare_at(&mut self, now: Instant, input: Input) -> Result<llm::AssistantTurnRequest, String> {
         let mut request = llm::AssistantTurnRequest {
             messages: vec![],
             approved_call_ids: vec![],
@@ -201,7 +220,10 @@ impl Conversation {
                     self.snapshot.profile.thinking = profiles::Effort::Auto;
                 }
                 self.turn_id = token();
-                self.deadline = Instant::now() + llm::TURN_TIMEOUT;
+                self.deadline = now + llm::TURN_TIMEOUT;
+                self.waiting_until = None;
+                self.waiting_since = None;
+                self.resume_shift = Duration::ZERO;
                 self.calls = 0;
                 self.children = 0;
                 self.generation += 1;
@@ -218,7 +240,10 @@ impl Conversation {
             }
             input => {
                 let (handle, pending) = self.pending.as_ref().ok_or(HANDLE)?;
-                if Instant::now() >= self.deadline {
+                let expired = self
+                    .waiting_until
+                    .map_or(now >= self.deadline, |until| now >= until);
+                if expired {
                     return Err(HANDLE.into());
                 }
                 match input {
@@ -239,10 +264,29 @@ impl Conversation {
                     Input::Retry(r) if &r.handle == handle && pending.pending_calls.is_empty() => {}
                     _ => return Err(HANDLE.into()),
                 }
+                let shift = self
+                    .waiting_since
+                    .map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
+                if let Some(deadline) = self.deadline.checked_add(shift) {
+                    self.deadline = deadline;
+                }
+                self.waiting_until = None;
+                self.waiting_since = None;
+                self.resume_shift = shift;
                 request.pending_continuation = self.pending.take().map(|(_, c)| c);
             }
         }
         Ok(request)
+    }
+
+    fn start_waiting(&mut self, now: Instant) {
+        self.waiting_since = Some(now);
+        self.waiting_until = Some(now + WAITING);
+        self.resume_shift = Duration::ZERO;
+    }
+
+    fn take_resume_shift(&mut self) -> Duration {
+        std::mem::take(&mut self.resume_shift)
     }
 
     pub fn fits(&self, messages: &[Value], reserve: usize) -> bool {
@@ -319,6 +363,8 @@ impl Drop for Slot {
 pub(crate) struct Sessions {
     slots: Mutex<HashMap<String, Slot>>,
     capacity: Arc<tokio::sync::Semaphore>,
+    #[cfg(test)]
+    test_now: Mutex<Option<Instant>>,
 }
 
 impl Default for Sessions {
@@ -326,11 +372,33 @@ impl Default for Sessions {
         Self {
             slots: Mutex::default(),
             capacity: Arc::new(tokio::sync::Semaphore::new(SLOTS)),
+            #[cfg(test)]
+            test_now: Mutex::new(None),
         }
     }
 }
 
 impl Sessions {
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = *self
+            .test_now
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        {
+            return now;
+        }
+        Instant::now()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_now(&self, now: Option<Instant>) {
+        *self
+            .test_now
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = now;
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Slot>> {
         self.slots
             .lock()
@@ -356,7 +424,7 @@ impl Sessions {
     }
 
     pub fn reasoning(&self, owner: &str, id: &str, step: &str) -> Result<Option<String>, String> {
-        self.expire(Instant::now());
+        self.expire(self.now());
         let slots = self.lock();
         let slot = slots.get(id).filter(|s| s.owner == owner).ok_or(INVALID)?;
         let record = slot
@@ -396,7 +464,8 @@ impl Sessions {
             snapshot.profile.thinking = profiles::Effort::Auto;
             super::controls::patch(&snapshot, false)?;
         }
-        self.expire(Instant::now());
+        let now = self.now();
+        self.expire(now);
         let mut slots = self.lock();
         let permit = self
             .capacity
@@ -423,7 +492,7 @@ impl Sessions {
                 profile: conversation.snapshot.profile.id.clone(),
                 revision: conversation.snapshot.profile.revision,
                 signal: conversation.signal.clone(),
-                expires: Instant::now() + IDLE,
+                expires: now + IDLE,
                 data: Some((conversation, ApprovalRegistry::default())),
             },
         );
@@ -450,8 +519,9 @@ impl Sessions {
         } else {
             None
         };
+        let now = self.now();
         let (_worker_permit, mut turn, registry, request) = {
-            self.expire(Instant::now());
+            self.expire(now);
             let mut slots = self.lock();
             let diagnosis = match &input {
                 Input::Wake(r) if r.after_wake.is_some() => return Err(INVALID.into()),
@@ -495,8 +565,12 @@ impl Sessions {
             if slot.wake != wake || default_id.is_some_and(|id| id != slot.profile) {
                 return Err(INVALID.into());
             }
-            let (turn, _) = slot.data.as_mut().ok_or(INVALID)?;
-            let request = turn.prepare(input)?;
+            let (turn, registry) = slot.data.as_mut().ok_or(INVALID)?;
+            let request = turn.prepare_at(now, input)?;
+            let shift = turn.take_resume_shift();
+            if !shift.is_zero() {
+                registry.extend_deadlines(shift);
+            }
             if let Some(diagnosis) = diagnosis {
                 turn.history.push(diagnosis.context());
                 turn.ledger.close_diagnosis(&turn.history, diagnosis.shorter_context());
@@ -514,6 +588,7 @@ impl Sessions {
         let result = llm::run_in_session(&ctx, request, &mut turn, &registry).await;
         let current = turn.snapshot.check(&ctx.state);
         let mut slots = self.lock();
+        let now = self.now();
         let slot = slots.get_mut(&id).ok_or(INVALID)?;
         if let Err(err) = current {
             slots.remove(&id);
@@ -525,7 +600,7 @@ impl Sessions {
                 if wake || err == LIMIT || turn.calls > 0 {
                     slots.remove(&id);
                 } else {
-                    slot.expires = Instant::now() + IDLE;
+                    slot.expires = now + IDLE;
                     slot.data = Some((turn, registry));
                 }
                 return Err(err);
@@ -581,13 +656,14 @@ impl Sessions {
         } else if wake {
             // Drop the replay transcript and registry. A new chat may take
             // this plain exchange once before close, replacement or expiry.
-            slot.expires = Instant::now() + IDLE;
+            slot.expires = now + IDLE;
         } else {
-            slot.expires = if turn.pending.is_some() {
-                turn.deadline
+            if turn.pending.is_some() {
+                turn.start_waiting(now);
+                slot.expires = now + WAITING;
             } else {
-                Instant::now() + IDLE
-            };
+                slot.expires = now + IDLE;
+            }
             slot.data = Some((turn, registry));
         }
         Ok(response)

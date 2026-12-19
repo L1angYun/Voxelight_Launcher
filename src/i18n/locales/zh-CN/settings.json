@@ -6,6 +6,7 @@
     "auto": "自动分配",
     "manual": "手动分配",
     "overview": "系统内存：{{total}} GiB；可用：{{available}} GiB；建议分配：{{recommended}} MB（按 64 位 Java 估算）。",
+    "overviewFallback": "系统内存：{{total}} GiB；可用：{{available}} GiB。读不到模组文件夹，启动时按手动设置的 {{fallback}} MB 分配。",
     "stale": "这是上次读取的结果，刚才没能重新读取。",
     "unavailable": "无法读取系统内存信息。",
     "refresh": "刷新内存"

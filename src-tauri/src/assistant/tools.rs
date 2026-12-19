@@ -256,7 +256,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "get_memory_overview",
-            description: "Read system physical RAM, available RAM, the effective allocation mode, the manual amount and the recommended memory (MB). Without instanceId the recommendation is for an unmodded game; for a question about an instance, pass its instanceId.",
+            description: "Read system physical RAM, available RAM, the effective allocation mode, the manual amount and the recommended memory (MB). Without instanceId the recommendation is for an unmodded game; for a question about an instance, pass its instanceId. When automaticInputsReadable is false, recommendedMb and modCount are null because the mods folder or system memory could not be read; automatic mode then launches with fallbackMb (the same amount as manualMaxMb), not a recommendation.",
             tier: ToolTier::ReadOnly,
             input_schema: json!({
                 "type": "object",

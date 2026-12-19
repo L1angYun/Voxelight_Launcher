@@ -26,9 +26,9 @@ export function MemoryOverviewHint({ instanceId }: { instanceId?: string }) {
   const gb = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 });
   return <div className="vx-action-row">
     <small aria-live="polite">{[
-      known ? t("memory.overview", {
+      known ? t(value.recommendedMb == null ? "memory.overviewFallback" : "memory.overview", {
         total: gb.format(value.totalMb! / 1024), available: gb.format(value.availableMb! / 1024),
-        recommended: value.recommendedMb,
+        recommended: value.recommendedMb, fallback: value.fallbackMb,
       }) : "",
       !known ? t("memory.unavailable") : failed ? t("memory.stale") : "",
     ].filter(Boolean).join(" ")}</small>

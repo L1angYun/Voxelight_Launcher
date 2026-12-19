@@ -1412,6 +1412,9 @@ pub(super) async fn run_in_session(
                 error.detail = None;
                 let can_retry = Instant::now() < deadline
                     && within_continuation_limits(round, &provider_messages, closed_len, &[], 0, true);
+                if can_retry {
+                    session.deadline = deadline;
+                }
                 return Ok(AssistantTurnResponse {
                     history_committed: false,
                     reply: if can_retry { String::new() } else {
@@ -1641,6 +1644,7 @@ pub(super) async fn run_in_session(
                 call.unresolved = unresolved;
                 registry.issue_with_retries(&call.id, &call.name, &call.arguments, binding, retries);
             }
+            session.deadline = deadline;
             return Ok(AssistantTurnResponse {
                 history_committed: false,
                 reply: turn.text,

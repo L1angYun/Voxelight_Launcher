@@ -6,6 +6,7 @@
     "auto": "자동",
     "manual": "수동",
     "overview": "시스템 RAM: {{total}} GiB, 사용 가능: {{available}} GiB, 권장량: {{recommended}} MB(64비트 Java 기준).",
+    "overviewFallback": "시스템 RAM: {{total}} GiB, 사용 가능: {{available}} GiB. 모드 폴더를 읽을 수 없어 실행 시 수동 설정값 {{fallback}} MB를 사용합니다.",
     "stale": "마지막으로 읽은 값입니다. 다시 읽지 못했습니다.",
     "unavailable": "시스템 메모리 정보를 읽을 수 없습니다.",
     "refresh": "메모리 새로 고침"

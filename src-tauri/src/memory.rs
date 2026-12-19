@@ -195,9 +195,17 @@ pub(crate) fn heap_log(
 pub(crate) struct MemoryOverview {
     total_mb: Option<u64>,
     available_mb: Option<u64>,
-    recommended_mb: u32,
+    recommended_mb: Option<u32>,
     effective_mode: String,
-    mod_count: usize,
+    mod_count: Option<usize>,
+    /// False when automatic mode cannot read both the mods folder and system
+    /// memory, so `recommended_mb` is not a recommendation and launch uses the
+    /// configured fallback instead.
+    automatic_inputs_readable: bool,
+    /// The configured manual amount automatic mode falls back to when its
+    /// inputs cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fallback_mb: Option<u32>,
 }
 
 /// Resolves the loader the way launch does: a known instance loader wins,
@@ -220,16 +228,27 @@ pub(crate) fn memory_overview(
     snapshot: Option<MemorySnapshot>,
 ) -> MemoryOverview {
     let (memory, mod_count) = match mods {
-        Ok(count) => (snapshot, count),
-        Err(_) => (None, 0),
+        Ok(count) => (snapshot, Some(count)),
+        Err(_) => (None, None),
     };
     let fallback = manual_max(config, instance);
+    let automatic_inputs_readable = mod_count.is_some() && memory.is_some();
+    let (recommended_mb, fallback_mb) = if automatic_inputs_readable {
+        (
+            Some(auto_heap_mb(memory, loader, mod_count.unwrap_or(0), true, fallback).max_mb),
+            None,
+        )
+    } else {
+        (None, Some(fallback))
+    };
     MemoryOverview {
         total_mb: memory.map(|value| value.total_mb),
         available_mb: memory.map(|value| value.available_mb),
-        recommended_mb: auto_heap_mb(memory, loader, mod_count, true, fallback).max_mb,
+        recommended_mb,
         effective_mode: effective_mode(config, instance).into(),
         mod_count,
+        automatic_inputs_readable,
+        fallback_mb,
     }
 }
 
@@ -279,7 +298,8 @@ pub(crate) fn assistant_memory_overview(
             object.insert("note".into(), "recommendedMb here is for an unmodded game. In automatic mode every \
                 instance gets its own amount at launch from its loader and mod count; call again with \
                 that instance's instanceId (from list_instances) for its recommendation. manualMaxMb is \
-                used only when effectiveMode is manual.".into());
+                the launch amount when effectiveMode is manual, and the fallback in automatic mode when \
+                the mods folder or system memory cannot be read.".into());
         }
     }
     Ok(value)
@@ -494,9 +514,34 @@ mod tests {
         let instance = Instance { memory_mode: Some("auto".into()), ..Default::default() };
         let config = Config::default();
         let overview = memory_overview(&config, Some(&instance), Some("forge"), Ok(200), Some(LARGE));
-        assert_eq!((overview.total_mb, overview.mod_count, overview.recommended_mb), (Some(32_768), 200, 6144));
+        assert_eq!((overview.total_mb, overview.mod_count, overview.recommended_mb), (Some(32_768), Some(200), Some(6144)));
+        assert!(overview.automatic_inputs_readable);
+        assert_eq!(overview.fallback_mb, None);
         let hidden = memory_overview(&config, Some(&instance), Some("forge"), Err("链接".into()), Some(LARGE));
         assert_eq!((hidden.total_mb, hidden.available_mb), (None, None));
+        assert_eq!((hidden.mod_count, hidden.recommended_mb), (None, None));
+        assert!(!hidden.automatic_inputs_readable);
+        assert_eq!(hidden.fallback_mb, Some(manual_max(&config, Some(&instance))));
+    }
+
+    #[test]
+    fn c5_automatic_overview_names_the_fallback_when_an_input_is_unreadable() {
+        let instance = Instance { memory_mode: Some("auto".into()), ..Default::default() };
+        let config = Config { max_memory_mb: 5376, ..Default::default() };
+        let fallback = manual_max(&config, Some(&instance));
+        let no_memory = memory_overview(&config, Some(&instance), Some("forge"), Ok(200), None);
+        assert_eq!(no_memory.mod_count, Some(200));
+        assert_eq!(no_memory.recommended_mb, None);
+        assert_eq!(no_memory.fallback_mb, Some(fallback));
+        assert!(!no_memory.automatic_inputs_readable);
+
+        let unreadable_mods = memory_overview(
+            &config, Some(&instance), Some("forge"), Err("链接".into()), Some(LARGE),
+        );
+        assert_eq!(unreadable_mods.mod_count, None);
+        assert_eq!(unreadable_mods.recommended_mb, None);
+        assert_eq!(unreadable_mods.fallback_mb, Some(fallback));
+        assert!(!unreadable_mods.automatic_inputs_readable);
     }
 
     #[test]
@@ -584,6 +629,7 @@ mod tests {
         assert_eq!(global["manualMaxMb"], 4096);
         let note = global["note"].as_str().expect("the global answer explains its recommendation");
         assert!(note.contains("unmodded") && note.contains("instanceId"), "{note}");
+        assert!(note.contains("fallback") && note.contains("cannot be read"), "{note}");
         assert!(!note.contains(['\r', '\n']) && !note.contains("  "), "{note:?}");
 
         let instance = assistant_memory_overview(&data, Some("aurora-pack")).unwrap();
@@ -592,5 +638,51 @@ mod tests {
         assert_eq!(instance["instanceName"], "Aurora's pack");
         assert_eq!(instance["manualMaxMb"], 4096);
         assert!(instance.get("note").is_none());
+    }
+
+    #[test]
+    fn lumen_is_told_when_an_automatic_recommendation_is_only_a_fallback() {
+        let root = crate::instances::StagingDirectory::create(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/memory-overview-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let game = root.path().join("game");
+        let instance_dir = game.join("instances/inst-1");
+        std::fs::create_dir_all(&instance_dir).unwrap();
+        let mut data = crate::models::Persisted::default();
+        data.config.game_directory = game.to_string_lossy().into_owned();
+        data.config.memory_mode = "auto".into();
+        data.config.max_memory_mb = 5376;
+        data.instances.push(Instance {
+            id: "inst-1".into(),
+            name: "Broken mods".into(),
+            loader: "fabric".into(),
+            version_id: "1.21.1".into(),
+            game_directory: instance_dir.to_string_lossy().into_owned(),
+            memory_mode: Some("auto".into()),
+            ..Default::default()
+        });
+        std::fs::write(instance_dir.join("mods"), b"not a directory").unwrap();
+
+        let unreadable = assistant_memory_overview(&data, Some("inst-1")).unwrap();
+        assert_eq!(unreadable["effectiveMode"], "auto");
+        assert_eq!(unreadable["automaticInputsReadable"], false);
+        assert!(unreadable["modCount"].is_null());
+        assert!(unreadable["recommendedMb"].is_null());
+        assert_eq!(unreadable["fallbackMb"], 5376);
+        assert_eq!(unreadable["manualMaxMb"], 5376);
+        assert!(unreadable["totalMb"].is_null());
+
+        std::fs::remove_file(instance_dir.join("mods")).unwrap();
+        std::fs::create_dir(instance_dir.join("mods")).unwrap();
+        let readable = assistant_memory_overview(&data, Some("inst-1")).unwrap();
+        assert_eq!(readable["automaticInputsReadable"], true);
+        assert_eq!(readable["modCount"], 0);
+        assert!(readable.get("fallbackMb").is_none());
+        if readable["totalMb"].is_number() && readable["availableMb"].is_number() {
+            assert!(readable["recommendedMb"].is_number());
+        }
     }
 }

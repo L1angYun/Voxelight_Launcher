@@ -2383,16 +2383,25 @@ fn controlled_update_instance_resource_queues_it_with_name_and_both_versions_on_
     let new_bytes = resource_mod_jar("Sodium", "2.0.0");
     let cdn = crate::parts::range_server::RangeServer::new(vec![]);
     let cdn_port = cdn.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
+    let current = resource_version_json(
+        "ver-1", "AANobbMI", "Sodium", "1.0.0", 1, "sodium-1.0.0.jar", &old_bytes, cdn_port,
+    );
+    let local_hash = format!("{:x}", Sha512::digest(&old_bytes));
+    let identified = json!({ &local_hash: current });
     let newer = resource_version_json(
         "ver-2", "AANobbMI", "Sodium", "2.0.0", 2, "sodium-2.0.0.jar", &new_bytes, cdn_port,
     );
-    let api = start_modrinth(move |path| {
-        if path == "/version/ver-2" {
+    let api = start_modrinth({
+        let identified = identified.clone();
+        move |path| {
+        if path == "/version_files" {
+            (200, identified.clone())
+        } else if path == "/version/ver-2" {
             (200, newer.clone())
         } else {
             (404, json!({ "error": "not_found" }))
         }
-    });
+    }});
     let _endpoints = use_resource_endpoints(api, api, cdn_port);
     let id = cid("update-resource");
     let mock = MockProvider::openai(vec![openai_calls(&[(
@@ -2424,6 +2433,265 @@ fn controlled_update_instance_resource_queues_it_with_name_and_both_versions_on_
     assert_eq!(detail(call, "newVersion").value, "2.0.0");
     assert!(response.traces.is_empty());
     assert_eq!(std::fs::read(mods.join("sodium-1.0.0.jar")).unwrap(), old_bytes);
+}
+
+#[test]
+fn update_resource_card_shows_only_a_verified_modrinth_version() {
+    let old_bytes = resource_mod_jar("Sodium", "1.0.0");
+    let new_bytes = resource_mod_jar("Sodium", "2.0.0");
+    let cdn = crate::parts::range_server::RangeServer::new(vec![]);
+    let cdn_port = cdn.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
+    let current = resource_version_json(
+        "ver-1", "AANobbMI", "Sodium", "1.0.0", 1, "sodium-1.0.0.jar", &old_bytes, cdn_port,
+    );
+    let local_hash = format!("{:x}", Sha512::digest(&old_bytes));
+    let identified = json!({ &local_hash: current });
+    let newer = resource_version_json(
+        "ver-2", "AANobbMI", "Sodium", "2.0.0", 2, "sodium-2.0.0.jar", &new_bytes, cdn_port,
+    );
+    let wrong_project = json!({
+        "id": "ver-other", "project_id": "evil-project",
+        "name": "Evil Sodium", "version_number": "9.9.9",
+    });
+    let wrong_id = json!({
+        "id": "another-version", "project_id": "AANobbMI",
+        "name": "Another Sodium", "version_number": "8.8.8",
+    });
+    let api = start_modrinth({
+        let identified = identified.clone();
+        move |path| {
+            if path == "/version_files" {
+                (200, identified.clone())
+            } else if path == "/version/ver-2" {
+                (200, newer.clone())
+            } else if path == "/version/ver-other" {
+                (200, wrong_project.clone())
+            } else if path == "/version/ver-wrong" {
+                (200, wrong_id.clone())
+            } else {
+                (404, json!({ "error": "not_found" }))
+            }
+        }
+    });
+    let _endpoints = use_resource_endpoints(api, api, cdn_port);
+    let good = cid("update-modrinth-good");
+    let other = cid("update-modrinth-other");
+    let wrong = cid("update-modrinth-wrong");
+    let base = |version: &str| json!({
+        "instanceId": "inst-1",
+        "resourceType": "mod",
+        "fileName": "sodium-1.0.0.jar",
+        "newVersionId": version,
+        "source": "modrinth",
+    });
+    let mock = MockProvider::openai(vec![openai_calls(&[
+        (good, "update_instance_resource", base("ver-2")),
+        (other, "update_instance_resource", base("ver-other")),
+        (wrong, "update_instance_resource", base("ver-wrong")),
+    ])]);
+    let (root, ctx) = fixture("openai", mock.port, "controlled");
+    install_fixture_resource_version(&root.path().join("game"));
+    let mods = root.path().join("game/instances/inst-1/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium-1.0.0.jar"), &old_bytes).unwrap();
+
+    let response = block_on(run_turn(&ctx, user_turn("Update Sodium"))).unwrap();
+    assert_eq!(response.pending_approvals.len(), 3);
+    let call = |id: &str| response.pending_approvals.iter().find(|call| call.id == id).unwrap();
+    let resolved = call(good);
+    assert!(!resolved.unresolved, "{:?}", resolved.details);
+    assert_eq!(detail(resolved, "newVersion").value, "2.0.0");
+    assert!(!detail(resolved, "newVersion").unresolved);
+
+    for (id, rendered) in [(other, "9.9.9"), (wrong, "8.8.8")] {
+        let mismatched = call(id);
+        assert!(mismatched.unresolved);
+        let new_version = detail(mismatched, "newVersion");
+        assert!(new_version.unresolved);
+        assert!(!new_version.value.contains(rendered), "{}", new_version.value);
+    }
+    assert_eq!(detail(call(other), "newVersion").value, "ver-other");
+    assert_eq!(detail(call(wrong), "newVersion").value, "ver-wrong");
+}
+
+fn save_curseforge_test_key(state: &LauncherState) {
+    let key = ["$", "2a", "$", "10", "$"].join("") + &"a".repeat(53);
+    crate::secrets::save_service_secret(
+        &state.data_dir,
+        crate::curseforge_key::CURSEFORGE_SECRET_KEY,
+        &key,
+    )
+    .unwrap();
+}
+
+fn curseforge_update_file(
+    id: u64,
+    mod_id: u64,
+    name: &str,
+    display_name: &str,
+    bytes: &[u8],
+    day: u32,
+    fingerprint: Option<u32>,
+) -> Value {
+    let mut file = json!({
+        "id": id,
+        "modId": mod_id,
+        "gameId": 432,
+        "isAvailable": true,
+        "fileName": name,
+        "displayName": display_name,
+        "fileLength": bytes.len(),
+        "downloadUrl": format!("https://mediafilez.forgecdn.net/files/{id}/{name}"),
+        "hashes": [
+            { "algo": 1, "value": format!("{:x}", sha1::Sha1::digest(bytes)) },
+            { "algo": 2, "value": format!("{:x}", md5::compute(bytes)) },
+        ],
+        "gameVersions": ["1.21.1", "Fabric"],
+        "dependencies": [],
+        "fileDate": format!("2026-01-{day:02}T00:00:00Z"),
+        "releaseType": 1,
+    });
+    if let Some(fingerprint) = fingerprint {
+        file["fileFingerprint"] = json!(fingerprint);
+    }
+    file
+}
+
+#[test]
+fn update_resource_card_shows_only_a_verified_curseforge_file() {
+    use crate::parts::range_server::{RangeServer, Scripted};
+    let old_bytes = resource_mod_jar("Sodium", "1.0.0");
+    let new_bytes = resource_mod_jar("Sodium", "2.0.0");
+    let current_file = curseforge_update_file(
+        900,
+        456,
+        "sodium-1.0.0.jar",
+        "Sodium 1.0.0",
+        &old_bytes,
+        1,
+        Some(crate::curseforge::fingerprint::fingerprint_bytes(&old_bytes)),
+    );
+    let new_file = curseforge_update_file(
+        1001,
+        456,
+        "sodium-2.0.0.jar",
+        "Sodium 2.0.0",
+        &new_bytes,
+        2,
+        None,
+    );
+    let answer = |data: Value| Scripted::ok(
+        json!({ "data": data }).to_string().as_bytes(),
+        "\"cf\"",
+    );
+    let api = RangeServer::new(vec![
+        answer(json!({ "exactMatches": [{ "id": 456, "file": current_file }] })),
+        answer(json!({
+            "id": 456, "gameId": 432, "name": "Sodium", "slug": "sodium",
+            "summary": "Sodium", "classId": 6, "downloadCount": 0.0,
+            "authors": [], "allowModDistribution": true,
+        })),
+        answer(new_file),
+    ]);
+    let api_port = api.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
+    let _endpoints = use_resource_endpoints(api_port, api_port, 9);
+    let id = cid("update-curseforge-good");
+    let mock = MockProvider::openai(vec![openai_calls(&[(
+        id,
+        "update_instance_resource",
+        json!({
+            "instanceId": "inst-1",
+            "resourceType": "mod",
+            "fileName": "sodium-1.0.0.jar",
+            "newVersionId": "999",
+            "source": "curseforge",
+            "newFileId": 1001,
+        }),
+    )])]);
+    let (root, ctx) = fixture("openai", mock.port, "controlled");
+    save_curseforge_test_key(&ctx.state);
+    install_fixture_resource_version(&root.path().join("game"));
+    let mods = root.path().join("game/instances/inst-1/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium-1.0.0.jar"), &old_bytes).unwrap();
+
+    let response = block_on(run_turn(&ctx, user_turn("Update Sodium"))).unwrap();
+    assert_eq!(response.pending_approvals.len(), 1);
+    let call = &response.pending_approvals[0];
+    assert!(!call.unresolved, "{:?}", call.details);
+    let new_version = detail(call, "newVersion");
+    assert_eq!(new_version.value, "Sodium 2.0.0");
+    assert!(!new_version.unresolved);
+    assert_ne!(new_version.value, "999");
+}
+
+#[test]
+fn update_resource_card_marks_a_curseforge_file_of_another_project_unresolved() {
+    use crate::parts::range_server::{RangeServer, Scripted};
+    let old_bytes = resource_mod_jar("Sodium", "1.0.0");
+    let new_bytes = resource_mod_jar("Other", "2.0.0");
+    let current_file = curseforge_update_file(
+        900,
+        456,
+        "sodium-1.0.0.jar",
+        "Sodium 1.0.0",
+        &old_bytes,
+        1,
+        Some(crate::curseforge::fingerprint::fingerprint_bytes(&old_bytes)),
+    );
+    let other_file = curseforge_update_file(
+        1001,
+        789,
+        "other-2.0.0.jar",
+        "Other 2.0.0",
+        &new_bytes,
+        2,
+        None,
+    );
+    let answer = |data: Value| Scripted::ok(
+        json!({ "data": data }).to_string().as_bytes(),
+        "\"cf\"",
+    );
+    let api = RangeServer::new(vec![
+        answer(json!({ "exactMatches": [{ "id": 456, "file": current_file }] })),
+        answer(json!({
+            "id": 456, "gameId": 432, "name": "Sodium", "slug": "sodium",
+            "summary": "Sodium", "classId": 6, "downloadCount": 0.0,
+            "authors": [], "allowModDistribution": true,
+        })),
+        answer(other_file),
+    ]);
+    let api_port = api.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
+    let _endpoints = use_resource_endpoints(api_port, api_port, 9);
+    let id = cid("update-curseforge-other");
+    let mock = MockProvider::openai(vec![openai_calls(&[(
+        id,
+        "update_instance_resource",
+        json!({
+            "instanceId": "inst-1",
+            "resourceType": "mod",
+            "fileName": "sodium-1.0.0.jar",
+            "newVersionId": "999",
+            "source": "curseforge",
+            "newFileId": 1001,
+        }),
+    )])]);
+    let (root, ctx) = fixture("openai", mock.port, "controlled");
+    save_curseforge_test_key(&ctx.state);
+    install_fixture_resource_version(&root.path().join("game"));
+    let mods = root.path().join("game/instances/inst-1/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium-1.0.0.jar"), &old_bytes).unwrap();
+
+    let response = block_on(run_turn(&ctx, user_turn("Update Sodium"))).unwrap();
+    assert_eq!(response.pending_approvals.len(), 1);
+    let call = &response.pending_approvals[0];
+    assert!(call.unresolved);
+    let new_version = detail(call, "newVersion");
+    assert!(new_version.unresolved);
+    assert_eq!(new_version.value, "1001");
+    assert_ne!(new_version.value, "999");
+    assert!(!new_version.value.contains("Other"));
 }
 
 #[test]

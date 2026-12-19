@@ -807,7 +807,7 @@ export function FirstRunTour({
                 <span className="vx-oobe__check-text">
                   <span className="vx-oobe__check-title"><Layers size={14} aria-hidden="true" />{t("shell:tour.oobe.environment.memoryTitle")}</span>
                   <span className="vx-oobe__muted">
-                    {memoryOverview && memoryOverview.totalMb != null
+                    {memoryOverview && memoryOverview.totalMb != null && memoryOverview.recommendedMb != null
                       ? t("shell:tour.oobe.environment.memorySummary", {
                         total: gb.format(memoryOverview.totalMb / 1024),
                         recommended: memoryOverview.recommendedMb,

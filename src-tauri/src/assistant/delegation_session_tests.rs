@@ -273,10 +273,12 @@ fn children_share_a_turn_quota_across_approval_and_do_not_inherit_approval_ids()
         })
     };
     let reply = run(resume()).unwrap();
+    let resumed_deadline = store.lock()[&id].data.as_ref().unwrap().0.deadline;
+    assert!(resumed_deadline >= deadline);
     assert!(run(resume()).is_err());
     assert_eq!(
         store.lock()[&id].data.as_ref().unwrap().0.deadline,
-        deadline
+        resumed_deadline
     );
     assert_eq!(reply.reply, "Parent answer");
     assert_eq!(ctx.state.snapshot().unwrap().instances[0].notes, "approved");

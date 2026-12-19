@@ -3386,6 +3386,36 @@ pub(crate) async fn update_one(
     Ok(replace_with_file(state, directory, kind, &project, &file, local, enabled).await?)
 }
 
+/// The readable label of the CurseForge file an update will install. The local
+/// file is identified the same way as an update check, and the new file must
+/// belong to that project exactly as `update_one` requires.
+pub(crate) async fn update_file_label(
+    state: &LauncherState,
+    directory: &Path,
+    file_name: &str,
+    resource_type: &str,
+    new_file_id: u64,
+) -> Result<String, String> {
+    validate_id(file_name)?;
+    if !(1..=u64::from(u32::MAX)).contains(&new_file_id) {
+        return Err("CurseForge 文件标识无效".into());
+    }
+    let kind = ResourceKind::parse(resource_type)?;
+    let key = service_key(state)?;
+    let client = api_client(state)?;
+    let (_, enabled) = crate::resources::resource_file_name(file_name);
+    let locals = local_files(state, directory, vec![(file_name.to_owned(), enabled)]).await?;
+    let identified = identify(&client, &key, &locals).await?;
+    let (mod_id, _) = identified
+        .get(file_name)
+        .ok_or("无法确认此文件的 CurseForge 身份，未知资源不会被自动替换")?;
+    let (_project, file) =
+        get_pinned_file(&client, &key, &mod_id.to_string(), resource_type, new_file_id, kind)
+            .await
+            .map_err(|error| error.detail.unwrap_or(error.code))?;
+    Ok(version_label(&file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -19,9 +19,12 @@ export interface SystemAppearance {
 export interface MemoryOverview {
   totalMb: number | null;
   availableMb: number | null;
-  recommendedMb: number;
+  /** Null when automatic memory cannot read the mods folder or system memory; the launch then uses `fallbackMb`. */
+  recommendedMb: number | null;
   effectiveMode: string;
-  modCount: number;
+  modCount: number | null;
+  automaticInputsReadable?: boolean;
+  fallbackMb?: number;
 }
 
 export interface DetectedProxy {

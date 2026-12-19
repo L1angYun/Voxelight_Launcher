@@ -7,7 +7,7 @@ use crate::downloads::RetrySnapshot;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -241,6 +241,22 @@ impl ApprovalRegistry {
         self.consume_at(Instant::now(), call_id, name, arguments)
     }
 
+    /// A waiting conversation's clock stops while the user is away, so the turn
+    /// deadlines bound to its pending approvals move forward by the wait.
+    pub(crate) fn extend_deadlines(&self, by: Duration) {
+        if by.is_zero() {
+            return;
+        }
+        let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        for entry in entries.values_mut() {
+            if let Some(deadline) = &mut entry.binding.deadline {
+                if let Some(extended) = deadline.checked_add(by) {
+                    *deadline = extended;
+                }
+            }
+        }
+    }
+
     #[cfg(test)]
     fn consume_at(
         &self,
@@ -364,17 +380,27 @@ impl<'a> Lookups<'a> {
     }
 }
 
-async fn modrinth_lookup(lookups: &Lookups<'_>, endpoint: String) -> Option<Value> {
+async fn modrinth_request(
+    lookups: &Lookups<'_>,
+    endpoint: &str,
+    method: reqwest::Method,
+    body: Option<&Value>,
+) -> Option<Value> {
     let client = lookups.client()?;
     let origin = crate::resources::modrinth_origin().ok()?;
     let url = format!("{}/{endpoint}", crate::resources::modrinth_api());
     let deadline = lookups.deadline;
+    let body = body.cloned();
     let request = async move {
         // Discover, installs and lookups share one cooldown. One that outlasts the
         // deadline leaves the detail unresolved.
         let budget = deadline.saturating_duration_since(tokio::time::Instant::now());
         crate::request_pacing::wait_for_origin(&origin, budget).await.ok()?;
-        let mut response = client.get(url).send().await.ok()?;
+        let mut builder = client.request(method, url);
+        if let Some(body) = body {
+            builder = builder.json(&body);
+        }
+        let mut response = builder.send().await.ok()?;
         crate::resources::record_modrinth_limit(&origin, &response);
         if !response.status().is_success()
             || response
@@ -396,6 +422,100 @@ async fn modrinth_lookup(lookups: &Lookups<'_>, endpoint: String) -> Option<Valu
         .await
         .ok()
         .flatten()
+}
+
+async fn modrinth_lookup(lookups: &Lookups<'_>, endpoint: String) -> Option<Value> {
+    modrinth_request(lookups, &endpoint, reqwest::Method::GET, None).await
+}
+
+async fn modrinth_post_lookup(lookups: &Lookups<'_>, endpoint: &str, body: &Value) -> Option<Value> {
+    modrinth_request(lookups, endpoint, reqwest::Method::POST, Some(body)).await
+}
+
+fn local_file_sha512(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash = Sha512::new();
+    let mut buffer = [0u8; 128 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+    }
+    Some(format!("{:x}", hash.finalize()))
+}
+
+fn readable_version(found: &Value) -> Option<String> {
+    let number = found.get("version_number").and_then(Value::as_str).unwrap_or_default().trim();
+    let name = found.get("name").and_then(Value::as_str).unwrap_or_default().trim();
+    if !number.is_empty() {
+        Some(number.to_owned())
+    } else if !name.is_empty() {
+        Some(name.to_owned())
+    } else {
+        None
+    }
+}
+
+async fn new_modrinth_version(
+    lookups: &Lookups<'_>,
+    requested: &str,
+    local: Option<&crate::resources::LocalResource>,
+) -> Option<String> {
+    let local = local?;
+    let hash = local_file_sha512(std::path::Path::new(&local.path))?;
+    let identity = async {
+        let body = serde_json::json!({ "hashes": [hash], "algorithm": "sha512" });
+        let value = modrinth_post_lookup(lookups, "version_files", &body).await?;
+        value
+            .get(hash.as_str())
+            .and_then(|version| version.get("project_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let version = async {
+        let id = new_version_id_filter(requested)?;
+        modrinth_lookup(lookups, format!("version/{id}")).await
+    };
+    let (local_project, found) = futures_util::future::join(identity, version).await;
+    let local_project = local_project?;
+    let found = found?;
+    if found.get("id").and_then(Value::as_str) != Some(requested) {
+        return None;
+    }
+    if found.get("project_id").and_then(Value::as_str) != Some(local_project.as_str()) {
+        return None;
+    }
+    readable_version(&found)
+}
+
+async fn new_curseforge_version(
+    lookups: &Lookups<'_>,
+    local: Option<&crate::resources::LocalResource>,
+    file_name: Option<&str>,
+    resource_type: Option<&str>,
+    new_file_id: Option<u64>,
+) -> Option<String> {
+    let local = local?;
+    let file_name = file_name?;
+    let resource_type = resource_type?;
+    let new_file_id = new_file_id?;
+    let directory = std::path::Path::new(&local.path).parent()?;
+    tokio::time::timeout_at(
+        lookups.deadline,
+        crate::curseforge::update_file_label(
+            &lookups.ctx.state,
+            directory,
+            file_name,
+            resource_type,
+            new_file_id,
+        ),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
 }
 
 struct Details {
@@ -508,15 +628,17 @@ async fn describe_modrinth(lookups: &Lookups<'_>, details: &mut Details, argumen
     }
 }
 
-/// The instance, the local resource's name and current version, and the
-/// requested new version. A Modrinth version id is looked up so the card shows
-/// the readable version number; local metadata supplies the current one.
+/// The instance, the local resource's name and current version, and the new
+/// version the action will install. Modrinth's version id and CurseForge's file
+/// id are looked up and checked against the local file's project, so the card
+/// shows the readable target only when it matches what will run.
 async fn describe_update_resource(lookups: &Lookups<'_>, details: &mut Details, arguments: &Value) {
     let ctx = lookups.ctx;
     let instance_id = arg_text(arguments, "instanceId");
     let resource_type = arg_text(arguments, "resourceType");
     let file_name = arg_text(arguments, "fileName");
     let new_version_id = arg_text(arguments, "newVersionId");
+    let new_file_id = arguments.get("newFileId").and_then(Value::as_u64);
     let source = arg_text(arguments, "source");
     if let Some(kind) = resource_type.as_deref() {
         details.push("resourceType", kind, false);
@@ -576,32 +698,36 @@ async fn describe_update_resource(lookups: &Lookups<'_>, details: &mut Details, 
         }
     }
     let requested = new_version_id.unwrap_or_default();
-    let looked_up = if source.as_deref() == Some("modrinth") {
-        match new_version_id_filter(&requested) {
-            Some(id) => modrinth_lookup(lookups, format!("version/{id}")).await,
-            None => None,
+    let resolved = match source.as_deref() {
+        None | Some("modrinth") => {
+            new_modrinth_version(lookups, &requested, local.as_ref()).await
         }
-    } else {
-        None
-    };
-    let unresolved = looked_up.is_none() && source.as_deref() == Some("modrinth");
-    let new_version = looked_up
-        .as_ref()
-        .and_then(|found| {
-            let number = found.get("version_number").and_then(Value::as_str).unwrap_or_default().trim();
-            let name = found.get("name").and_then(Value::as_str).unwrap_or_default().trim();
-            if !number.is_empty() {
-                Some(number.to_owned())
-            } else if !name.is_empty() {
-                Some(name.to_owned())
-            } else {
-                None
-            }
-        })
-        .unwrap_or(requested);
-    if !new_version.is_empty() {
-        details.push("newVersion", new_version, unresolved);
+        Some("curseforge") => {
+            new_curseforge_version(
+                lookups,
+                local.as_ref(),
+                file_name.as_deref(),
+                resource_type.as_deref(),
+                new_file_id,
+            )
+            .await
+        }
+        Some(_) => None,
     }
+    .map(|value| value.trim().to_owned())
+    .filter(|value| !value.is_empty());
+    let (new_version, unresolved) = match resolved {
+        Some(value) => (value, false),
+        None => {
+            let fallback = match source.as_deref() {
+                Some("curseforge") => new_file_id.map(|id| id.to_string()),
+                None | Some("modrinth") => (!requested.is_empty()).then(|| requested.clone()),
+                Some(_) => None,
+            };
+            (fallback.unwrap_or_else(|| "unknown".to_owned()), true)
+        }
+    };
+    details.push("newVersion", new_version, unresolved);
 }
 
 fn new_version_id_filter(value: &str) -> Option<&str> {
@@ -881,7 +1007,42 @@ mod tests {
             registry.consume_at(start + APPROVAL_TTL, "c4", "update_instance_notes", &args),
             None
         );
+        registry.issue_at(start, "c5", "update_instance_notes", &args, binding);
+        assert_eq!(
+            registry.consume_at(start + Duration::from_secs(28 * 60), "c5", "update_instance_notes", &args),
+            Some(binding)
+        );
         assert_eq!(registry.consume_at(start, "unknown", "update_instance_notes", &args), None);
+    }
+
+    #[test]
+    fn waiting_extends_bound_turn_deadlines_without_extending_approval_ttl() {
+        let registry = ApprovalRegistry::default();
+        let args = json!({ "instanceId": "a", "notes": "x" });
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5 * 60);
+        let binding = TurnBinding {
+            wake: false,
+            unapproved_writes: 0,
+            round: 1,
+            calls_used: 0,
+            ran_tool: false,
+            deadline: Some(deadline),
+        };
+        registry.issue_at(start, "c1", "update_instance_notes", &args, binding);
+        let wait = Duration::from_secs(28 * 60);
+        registry.extend_deadlines(wait);
+        let resumed = registry
+            .consume_at(start + wait, "c1", "update_instance_notes", &args)
+            .unwrap();
+        assert_eq!(resumed.deadline, Some(deadline + wait));
+
+        registry.issue_at(start, "c2", "update_instance_notes", &args, binding);
+        registry.extend_deadlines(wait);
+        assert_eq!(
+            registry.consume_at(start + APPROVAL_TTL, "c2", "update_instance_notes", &args),
+            None
+        );
     }
 
     #[test]

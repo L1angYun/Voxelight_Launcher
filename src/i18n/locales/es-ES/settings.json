@@ -6,6 +6,7 @@
     "auto": "Memoria automática",
     "manual": "Memoria manual",
     "overview": "RAM del sistema: {{total}} GiB; disponible: {{available}} GiB; recomendada: {{recommended}} MB (suponiendo Java de 64 bits).",
+    "overviewFallback": "RAM del sistema: {{total}} GiB; disponible: {{available}} GiB. No se puede leer la carpeta de mods, así que el inicio usa la cantidad manual de {{fallback}} MB.",
     "stale": "Es la última lectura; no se pudo volver a leer la memoria.",
     "unavailable": "No se pudo leer la memoria del sistema.",
     "refresh": "Actualizar memoria"
