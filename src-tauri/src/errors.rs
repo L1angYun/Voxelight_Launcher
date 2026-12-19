@@ -615,6 +615,9 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         }
         return error.with_detail(detail);
     }
+    if let Some(error) = file_download_failure(&detail) {
+        return error.with_detail(detail);
+    }
     let code = if detail.starts_with("预设 JSON 无效") {
         "config.presetInvalid"
     } else if detail.starts_with(crate::modpacks::PLATFORM_REFUSED) {
@@ -835,6 +838,28 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     AppError::new(code).with_detail(detail)
 }
 
+/// A file the launcher could not download, from the messages of its download
+/// paths (modpack files, resources, game files and Java), with the server's
+/// HTTP status or the file's name when the message has them.
+fn file_download_failure(detail: &str) -> Option<AppError> {
+    let rest = ["整合包文件下载失败", "Modrinth 资源下载失败", "CurseForge 资源下载失败", "资源下载失败", "下载失败"]
+        .iter()
+        .find_map(|prefix| detail.strip_prefix(prefix))?;
+    if rest.is_empty() || rest == "，请检查网络和磁盘空间后重试" {
+        return Some(AppError::new("download.fileFailed"));
+    }
+    if let Some(status) = rest
+        .strip_prefix("（HTTP ")
+        .and_then(|status| status.strip_suffix('）'))
+        .and_then(|status| status.parse::<u16>().ok())
+    {
+        return Some(AppError::new("download.fileFailedStatus").with_param("status", status));
+    }
+    // `（<file>）：<one reason per source>`
+    let (file, _) = rest.strip_prefix('（')?.split_once("）：")?;
+    (!file.is_empty()).then(|| AppError::new("download.fileFailedNamed").with_param("file", file))
+}
+
 /// The remote source of a Discover search, project or version page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DiscoverSource {
@@ -927,6 +952,44 @@ fn java_mismatch(detail: &str) -> Option<AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A refused or broken download ended in "an unexpected error, see the
+    // diagnostics" (the toast) and in "the task failed" (the queue outside
+    // Chinese): it now says a file was not downloaded, with the server's HTTP
+    // status or the file's name when the message has them.
+    #[test]
+    fn a_file_that_was_not_downloaded_says_so() {
+        let cases: [(&str, &str, Option<(&str, serde_json::Value)>); 9] = [
+            ("整合包文件下载失败", "download.fileFailed", None),
+            ("整合包文件下载失败（HTTP 503）", "download.fileFailedStatus", Some(("status", 503.into()))),
+            ("Modrinth 资源下载失败（HTTP 404）", "download.fileFailedStatus", Some(("status", 404.into()))),
+            ("CurseForge 资源下载失败（HTTP 429）", "download.fileFailedStatus", Some(("status", 429.into()))),
+            ("Modrinth 资源下载失败，请检查网络和磁盘空间后重试", "download.fileFailed", None),
+            ("资源下载失败（HTTP 502）", "download.fileFailedStatus", Some(("status", 502.into()))),
+            ("下载失败（HTTP 500）", "download.fileFailedStatus", Some(("status", 500.into()))),
+            (
+                "资源下载失败（java.exe）：a：下载服务返回错误：404；b：SHA-1 或文件大小校验失败",
+                "download.fileFailedNamed",
+                Some(("file", "java.exe".into())),
+            ),
+            (
+                "资源下载失败（client.jar）：https://piston-data.mojang.com/x：error sending request",
+                "download.fileFailedNamed",
+                Some(("file", "client.jar".into())),
+            ),
+        ];
+        for (detail, code, param) in cases {
+            let error = expected(detail);
+            assert_eq!(error.code, code, "{detail}");
+            assert_eq!(error.detail.as_deref(), Some(detail), "the diagnostic detail is kept");
+            if let Some((name, value)) = param {
+                assert_eq!(error.params[name], value, "{detail}");
+            }
+        }
+        // Other messages that only mention a download keep their own codes.
+        assert_eq!(expected("任务已取消，已校验文件保留供下次复用").code, "download.cancelled");
+        assert_eq!(expected("资源下载失败（").code, "internal.unexpected");
+    }
 
     #[test]
     fn a_loader_version_the_publisher_no_longer_has_says_so() {

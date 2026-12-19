@@ -196,4 +196,34 @@ describe("active task list in full motion", () => {
     );
     expect(row.querySelector("button")?.getAttribute("aria-label")).toBe("Retry: Loader installation: 1.20.1");
   });
+
+  // A refused modpack file used to read "The task failed" outside Chinese, and
+  // the toast said an unexpected error happened.
+  it("says a file was not downloaded, with the server's status", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(
+      createElement(I18nextProvider, { i18n }, createElement(TaskList, {
+        tasks: [{
+          ...task("pack"),
+          kind: "modpack",
+          target: "adrenaline",
+          label: "Retry pack",
+          status: "failed",
+          stage: "failed",
+          retryable: true,
+          error: "整合包文件下载失败（HTTP 503）",
+          cause: { code: "download.fileFailedStatus", params: { status: 503 } },
+        }],
+        rates: {},
+        busyTaskId: null,
+        onAction: vi.fn(),
+        compact: true,
+      })),
+    ));
+    const row = container.querySelector<HTMLElement>(".vx-task-row--history")!;
+    expect(row.querySelector(".vx-task-row__failure")?.textContent).toBe(
+      "A file could not be downloaded: the download server answered HTTP 503. Try again later.",
+    );
+  });
 });
