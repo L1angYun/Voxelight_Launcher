@@ -331,7 +331,12 @@ fn pinned_build<'a>(loader: &str, choices: &'a [LoaderVersion], requested: &str)
 }
 
 /// The build an install uses, settled before anything is downloaded.
-fn choose_loader_version(loader: &str, choices: &[LoaderVersion], requested: &str) -> Result<String, String> {
+fn choose_loader_version(
+    loader: &str,
+    game_version: &str,
+    choices: &[LoaderVersion],
+    requested: &str,
+) -> Result<String, String> {
     let latest = requested.is_empty() || requested == "latest";
     let choice = if latest {
         choices.iter().find(|v| v.recommended && v.supported)
@@ -340,7 +345,14 @@ fn choose_loader_version(loader: &str, choices: &[LoaderVersion], requested: &st
             .ok_or("此游戏版本没有可安装的加载器版本")?
     } else {
         validate_id(requested)?;
-        pinned_build(loader, choices, requested).ok_or("所选加载器版本不在对应游戏版本的官方列表中")?
+        pinned_build(loader, choices, requested).ok_or_else(|| {
+            loader_version_unavailable(
+                loader,
+                game_version,
+                requested,
+                "所选加载器版本不在对应游戏版本的官方列表中",
+            )
+        })?
     };
     if !choice.supported {
         return Err(LOADER_BUILD_UNSUPPORTED.into());
@@ -1028,8 +1040,12 @@ fn unavailable_version(loader: &str, game_version: &str, version: &str, error: S
     if !minecraft::missing_on_service(&error) {
         return error;
     }
+    loader_version_unavailable(loader, game_version, version, &error)
+}
+
+fn loader_version_unavailable(loader: &str, game_version: &str, version: &str, technical: &str) -> String {
     format!(
-        "{}{}\t{version}\t{game_version}\t{error}",
+        "{}{}\t{version}\t{game_version}\t{technical}",
         crate::errors::LOADER_VERSION_UNAVAILABLE_PREFIX,
         loader_display_name(loader),
     )
@@ -1081,16 +1097,21 @@ fn optifine_patcher_timeout(minutes: u32) -> String {
     )
 }
 
-/// The journal and task list keep the encoded error; the log keeps the
-/// technical text it always had.
-fn log_loader_error(app: &AppHandle, state: &LauncherState, error: &str) {
+fn loader_log_message(error: &str) -> String {
     let encoded = error.starts_with(crate::errors::LOADER_INSTALLER_FAILED_PREFIX)
-        || error.starts_with(crate::errors::LOADER_INSTALLER_TIMEOUT_PREFIX);
-    let message = if encoded {
+        || error.starts_with(crate::errors::LOADER_INSTALLER_TIMEOUT_PREFIX)
+        || error.starts_with(crate::errors::LOADER_VERSION_UNAVAILABLE_PREFIX);
+    if encoded {
         crate::errors::expected(error).detail.unwrap_or_else(|| error.to_owned())
     } else {
         error.to_owned()
-    };
+    }
+}
+
+/// The journal and task list keep the encoded error; the log keeps the
+/// technical text it always had.
+fn log_loader_error(app: &AppHandle, state: &LauncherState, error: &str) {
+    let message = loader_log_message(error);
     minecraft::log(app, state, "error", message);
 }
 
@@ -2180,7 +2201,7 @@ async fn resolve_loader_install(
     }
     // Cancellation must interrupt a stalled list request and stop any fallback.
     let choices = controlled_loader_fetch(&state.control, loader_versions(state, loader, game_version, pin)).await?;
-    let build = choose_loader_version(loader, &choices, loader_version)?;
+    let build = choose_loader_version(loader, game_version, &choices, loader_version)?;
     if pin != Some(build.as_str()) {
         check_loader_destination(&root, loader, game_version, &build)?;
     }
@@ -2484,6 +2505,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_loader_log_entry_keeps_the_technical_text() {
+        let unavailable = format!(
+            "{}Fabric\t0.0.1\t1.21.1\t所选加载器版本不在对应游戏版本的官方列表中",
+            crate::errors::LOADER_VERSION_UNAVAILABLE_PREFIX,
+        );
+        assert_eq!(
+            loader_log_message(&unavailable),
+            "所选加载器版本不在对应游戏版本的官方列表中",
+        );
+        assert_eq!(
+            loader_log_message(&loader_installer_failure("forge", Some(1))),
+            "forge 安装器失败，退出码 Some(1)；详见启动器日志",
+        );
+        assert_eq!(loader_log_message("plain error"), "plain error");
+    }
+
     fn optifine_installer_bytes() -> Vec<u8> {
         use std::io::Write;
         let mut cursor = std::io::Cursor::new(Vec::new());
@@ -2618,23 +2656,41 @@ mod tests {
             id: id.into(), stable: true, recommended, supported,
         };
         let choices = [version("3", false, false), version("2", false, true), version("1", true, true)];
-        assert_eq!(choose_loader_version("forge", &choices, "latest").unwrap(), "1");
-        assert_eq!(choose_loader_version("forge", &choices, "").unwrap(), "1");
-        assert_eq!(choose_loader_version("forge", &choices[..2], "latest").unwrap(), "2");
-        assert_eq!(choose_loader_version("forge", &choices, "2").unwrap(), "2");
-        assert!(choose_loader_version("forge", &choices, "4").unwrap_err().contains("官方列表"));
-        assert!(choose_loader_version("forge", &choices, "../1").is_err());
-        assert_eq!(choose_loader_version("forge", &choices, "3").unwrap_err(), LOADER_BUILD_UNSUPPORTED);
-        assert_eq!(choose_loader_version("forge", &choices[..1], "latest").unwrap_err(), LOADER_BUILD_UNSUPPORTED);
-        assert_eq!(choose_loader_version("forge", &[], "latest").unwrap_err(), "此游戏版本没有可安装的加载器版本");
+        assert_eq!(choose_loader_version("forge", "1.21.1", &choices, "latest").unwrap(), "1");
+        assert_eq!(choose_loader_version("forge", "1.21.1", &choices, "").unwrap(), "1");
+        assert_eq!(choose_loader_version("forge", "1.21.1", &choices[..2], "latest").unwrap(), "2");
+        assert_eq!(choose_loader_version("forge", "1.21.1", &choices, "2").unwrap(), "2");
+        let missing = crate::errors::expected(
+            choose_loader_version("forge", "1.21.1", &choices, "4").unwrap_err(),
+        );
+        assert_eq!(missing.code, "loader.versionUnavailable");
+        assert!(missing.detail.unwrap_or_default().contains("官方列表"));
+        assert!(choose_loader_version("forge", "1.21.1", &choices, "../1").is_err());
+        assert_eq!(choose_loader_version("forge", "1.21.1", &choices, "3").unwrap_err(), LOADER_BUILD_UNSUPPORTED);
+        assert_eq!(choose_loader_version("forge", "1.21.1", &choices[..1], "latest").unwrap_err(), LOADER_BUILD_UNSUPPORTED);
+        assert_eq!(choose_loader_version("forge", "1.21.1", &[], "latest").unwrap_err(), "此游戏版本没有可安装的加载器版本");
         // Forge named its branch in the version of many old builds, while its
         // own promotions and modpacks give the number alone.
         let old = [version("10.13.4.1614-1.7.10", false, true), version("10.13.4.161", false, true)];
-        assert_eq!(choose_loader_version("forge", &old, "10.13.4.1614").unwrap(), "10.13.4.1614-1.7.10");
-        assert_eq!(choose_loader_version("forge", &old, "10.13.4.161").unwrap(), "10.13.4.161");
-        assert!(choose_loader_version("forge", &old, "10.13.4.16").is_err());
+        assert_eq!(choose_loader_version("forge", "1.7.10", &old, "10.13.4.1614").unwrap(), "10.13.4.1614-1.7.10");
+        assert_eq!(choose_loader_version("forge", "1.7.10", &old, "10.13.4.161").unwrap(), "10.13.4.161");
+        assert!(choose_loader_version("forge", "1.7.10", &old, "10.13.4.16").is_err());
         let betas = [version("0.17.0-beta.4", false, true), version("0.17.0-beta.3", false, true)];
-        assert!(choose_loader_version("quilt", &betas, "0.17.0").is_err(), "another loader's suffix is part of its version");
+        assert!(choose_loader_version("quilt", "1.21.1", &betas, "0.17.0").is_err(), "another loader's suffix is part of its version");
+    }
+
+    #[test]
+    fn a_pinned_loader_version_missing_from_the_list_is_unavailable() {
+        let choices = [LoaderVersion {
+            id: "1".into(), stable: true, recommended: true, supported: true,
+        }];
+        let detail = choose_loader_version("forge", "1.21.1", &choices, "4").unwrap_err();
+        let error = crate::errors::expected(detail);
+        assert_eq!(error.code, "loader.versionUnavailable");
+        assert_eq!(error.params["loader"], "Forge");
+        assert_eq!(error.params["version"], "4");
+        assert_eq!(error.params["game"], "1.21.1");
+        assert_eq!(error.detail.as_deref(), Some("所选加载器版本不在对应游戏版本的官方列表中"));
     }
 
     #[test]
