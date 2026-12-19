@@ -127,7 +127,10 @@ export interface StagePresentation {
 
 /** The identity of a stage: its phase and, while preparing, its progress stage. */
 export function stageKeyFor(phase: ConsolePhase, progress: Progress | null): string {
-  return phase === "preparing" ? progress?.stage ?? "queued" : phase;
+  if (phase !== "preparing") return phase;
+  const stage = progress?.stage ?? "queued";
+  // The download task registry calls this stage `java-runtime`; Home labels it `java`.
+  return stage === "java-runtime" ? "java" : stage;
 }
 
 /** A finished stage's own final snapshot: every known count and byte total complete. */

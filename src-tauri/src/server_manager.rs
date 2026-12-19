@@ -1509,11 +1509,7 @@ async fn install_jar(
     minecraft::ensure_download_with_source_and_control(state, &download, &source, Some(&state.control))
     .await?;
     definition.jar_sha1 = Some(download.sha1);
-    definition.java_major = Some(
-        metadata["javaVersion"]["majorVersion"]
-            .as_u64()
-            .unwrap_or(8) as u32,
-    );
+    definition.java_major = Some(minecraft::required_java_major(&metadata));
     definition.install_error = None;
     save_definition(dir, definition)?;
     Ok(metadata)
@@ -1550,23 +1546,52 @@ pub(crate) fn list_managed_servers_inner(
     Ok(result)
 }
 
+/// The Java major a managed server would ask for when it starts: its recorded
+/// major, or the version metadata it starts with. `None` means it cannot be
+/// known, so the runtime sweep must keep every runtime rather than guess.
+fn server_java_major(
+    state: &LauncherState,
+    dir: &Path,
+    definition: &ServerDefinition,
+) -> Option<u32> {
+    if let Some(major) = definition.java_major {
+        return Some(major);
+    }
+    let data = state.snapshot().ok()?;
+    let metadata_root = safe_join(dir, "metadata").ok()?;
+    if let Some(major) = crate::instances::local_profile_java_major(
+        state,
+        &data,
+        &metadata_root,
+        &definition.version_id,
+    ) {
+        return Some(major);
+    }
+    crate::instances::local_version_java_major(state, &data, &definition.version_id)
+}
+
 /// The Java majors managed servers need. Servers have no Java setting of their
-/// own, so their record of the major is all there is. A malformed record is skipped.
-pub(crate) fn managed_server_java_majors(state: &LauncherState) -> Vec<u32> {
+/// own; a record without a major uses the metadata it would start from. `None`
+/// means at least one server's requirement is unknown.
+pub(crate) fn managed_server_java_majors(state: &LauncherState) -> Option<Vec<u32>> {
     let mut majors = Vec::new();
-    let Ok(root) = servers_root(state) else { return majors };
-    let Ok(entries) = fs::read_dir(&root) else { return majors };
+    let Ok(root) = servers_root(state) else { return None };
+    let entries = match fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(majors),
+        Err(_) => return None,
+    };
     for entry in entries.flatten() {
         let Some(id) = entry.file_name().to_str().map(str::to_owned) else { continue };
         if uuid::Uuid::parse_str(&id).is_err() {
             continue;
         }
         let Ok(dir) = server_directory(state, &id) else { continue };
-        if let Some(major) = load_definition(&dir).ok().and_then(|definition| definition.java_major) {
-            majors.push(major);
-        }
+        let Ok(definition) = load_definition(&dir) else { return None };
+        let Some(major) = server_java_major(state, &dir, &definition) else { return None };
+        majors.push(major);
     }
-    majors
+    Some(majors)
 }
 
 #[tauri::command]
@@ -1912,7 +1937,7 @@ async fn start_managed_server_inner(
             // only chooses Java, as for a vanilla server.
             ServerSource::Imported => {
                 let metadata = minecraft::official_metadata(state, &definition.version_id, &safe_join(&dir, "metadata")?).await?;
-                definition.java_major = Some(metadata["javaVersion"]["majorVersion"].as_u64().unwrap_or(8) as u32);
+                definition.java_major = Some(minecraft::required_java_major(&metadata));
                 save_definition(&dir, &definition)?;
                 metadata
             }

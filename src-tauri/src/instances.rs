@@ -1773,14 +1773,73 @@ pub(crate) fn sync_version_instances_using(
     Err(crate::errors::STORAGE_STATE_CHANGED.into())
 }
 
-/// Java majors required by installed versions in every configured game folder.
-/// The offline scan is read-only and follows `inheritsFrom` chains.
+/// Every game folder that can hold version profiles: the configured roots and
+/// each instance's own `game_folder`, which may lie outside the configured roots.
+pub(crate) fn version_game_roots(data: &Persisted) -> Vec<String> {
+    let mut roots = data.config.game_folder_roots();
+    for instance in &data.instances {
+        let folder = instance.game_folder.trim();
+        if folder.is_empty()
+            || roots
+                .iter()
+                .any(|root| crate::models::same_game_folder_path(root, folder))
+        {
+            continue;
+        }
+        roots.push(folder.to_owned());
+    }
+    roots
+}
+
+/// The Java major that a local version profile for `version_id` would ask for.
+/// Uses the same rule as launch selection; `None` when no readable profile can
+/// be resolved locally.
+pub(crate) fn local_version_java_major(
+    state: &LauncherState,
+    data: &Persisted,
+    version_id: &str,
+) -> Option<u32> {
+    for folder in version_game_roots(data) {
+        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
+            continue;
+        };
+        if let Some(major) = local_profile_java_major(state, data, &root, version_id) {
+            return Some(major);
+        }
+    }
+    local_profile_java_major(
+        state,
+        data,
+        &state.data_dir.join("verified-profiles"),
+        version_id,
+    )
+}
+
+/// One local profile requirement using the configured source's cached manifests.
+pub(crate) fn local_profile_java_major(
+    state: &LauncherState,
+    data: &Persisted,
+    root: &Path,
+    version_id: &str,
+) -> Option<u32> {
+    crate::minecraft::local_profile_java_major(
+        root,
+        version_id,
+        Some(&state.data_dir),
+        &data.config.download_source,
+    )
+}
+
+/// Java majors required by installed versions in every configured game folder
+/// and every instance folder. The offline scan is read-only and follows
+/// `inheritsFrom` chains. `None` means at least one installed profile could not
+/// be resolved, so the runtime sweep must keep every runtime rather than guess.
 pub(crate) fn installed_java_majors(
     state: &LauncherState,
     data: &crate::models::Persisted,
-) -> std::collections::HashSet<u32> {
+) -> Option<std::collections::HashSet<u32>> {
     let mut majors = std::collections::HashSet::new();
-    for folder in data.config.game_folder_roots() {
+    for folder in version_game_roots(data) {
         let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
             continue;
         };
@@ -1789,12 +1848,15 @@ pub(crate) fn installed_java_majors(
             &data.config.download_source,
             Some(&state.data_dir),
         ) {
-            if let Some(major) = version.java_major {
-                majors.insert(major);
+            match version.java_major {
+                Some(major) => {
+                    majors.insert(major);
+                }
+                None => return None,
             }
         }
     }
-    majors
+    Some(majors)
 }
 
 /// `None`: the folder list changed while the folders were read, so nothing

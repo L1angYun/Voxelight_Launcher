@@ -488,6 +488,57 @@ fn v2_importing_a_jar_copies_it_into_a_new_server_with_the_eula_off() {
 }
 
 #[test]
+fn import_records_a_known_version_java_major_and_leaves_an_unknown_one_empty() {
+    let root = scratch();
+    let state = state(&root);
+    let game = root.join("game");
+    let version = game.join("versions/1.21.4");
+    fs::create_dir_all(&version).unwrap();
+    fs::write(
+        version.join("1.21.4.json"),
+        serde_json::json!({
+            "id": "1.21.4",
+            "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "javaVersion": { "majorVersion": 21 },
+            "libraries": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    state
+        .update(|data| {
+            data.config.game_directory = game.to_string_lossy().into_owned();
+            data.config.game_folders.clear();
+            data.config.normalize_game_folders();
+            Ok(())
+        })
+        .unwrap();
+    let source = root.join("paper-1.21.4-123.jar");
+    jar(&source, Some(PAPERCLIP), &[]);
+    let definition = import_into(
+        &state,
+        &request(ImportKind::Jar, &source, "paper-1.21.4-123.jar"),
+        &source,
+    )
+    .unwrap();
+    let dir = server_directory(&state, &definition.id).unwrap();
+    assert_eq!(definition.java_major, Some(21));
+    assert_eq!(load_definition(&dir).unwrap().java_major, Some(21));
+    assert_eq!(
+        server_info(&state, &ServerRegistry::default(), definition).unwrap().java_major,
+        Some(21)
+    );
+
+    let mut unknown = request(ImportKind::Jar, &source, "paper-1.21.4-123.jar");
+    unknown.version_id = "1.20.1".into();
+    let second = import_into(&state, &unknown, &source).unwrap();
+    assert_eq!(second.java_major, None, "an unknown local version leaves the major unset");
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn v2_importing_a_folder_keeps_its_files_and_settings_but_turns_the_eula_off() {
     let root = scratch();
     let state = state(&root);

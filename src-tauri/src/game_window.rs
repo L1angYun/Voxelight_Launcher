@@ -7,6 +7,8 @@
 // fallback. If the player switched to another program in the meantime, the
 // foreground belongs to that program and is never taken away from it.
 
+use std::time::Duration;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TopLevelWindow {
     pub handle: isize,
@@ -42,21 +44,134 @@ where
         .map(|window| window.handle)
 }
 
+fn raised_window_present(windows: &[TopLevelWindow], pid: u32, handle: isize) -> bool {
+    handle != 0
+        && windows
+            .iter()
+            .any(|window| window.visible && window.pid == pid && window.handle == handle)
+}
+
+/// How long the watcher waits for a first window before giving up.
+const WINDOW_WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// The watcher polls quickly during the usual start-up time, then slowly.
+const FAST_POLL_WINDOW: Duration = Duration::from_secs(30);
+const FAST_POLL_INTERVAL: Duration = Duration::from_millis(30);
+const SLOW_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// After raising a window, watch this long for the game replacing it.
+const FOLLOW_UP_WINDOW: Duration = Duration::from_secs(60);
+
+pub(crate) fn poll_interval(elapsed: Duration) -> Duration {
+    if elapsed < FAST_POLL_WINDOW {
+        FAST_POLL_INTERVAL
+    } else {
+        SLOW_POLL_INTERVAL
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WatchAction {
+    Wait(Duration),
+    Raise { handle: isize, next_poll: Duration },
+    Stop,
+}
+
+/// The window hand-off state machine. It knows nothing about Win32, so tests
+/// can drive it with fake clocks, window lists and foreground owners.
+#[derive(Debug)]
+pub(crate) struct WindowWatch {
+    game_pid: u32,
+    launcher_pid: u32,
+    raised: Option<isize>,
+    raised_at: Option<Duration>,
+    stopped: bool,
+}
+
+impl WindowWatch {
+    pub(crate) fn new(game_pid: u32, launcher_pid: u32) -> Self {
+        Self {
+            game_pid,
+            launcher_pid,
+            raised: None,
+            raised_at: None,
+            stopped: game_pid == 0 || launcher_pid == 0 || game_pid == launcher_pid,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// Advance the watcher with one observation. `Raise` is returned only when
+    /// the launcher owns the foreground; the caller performs the Win32 call and
+    /// polls again after `next_poll`.
+    pub(crate) fn observe(
+        &mut self,
+        elapsed: Duration,
+        process_alive: bool,
+        windows: &[TopLevelWindow],
+        foreground_pid: Option<u32>,
+    ) -> WatchAction {
+        if self.stopped {
+            return WatchAction::Stop;
+        }
+        if !process_alive {
+            self.stopped = true;
+            return WatchAction::Stop;
+        }
+        let poll = poll_interval(elapsed);
+        if let Some(raised) = self.raised {
+            if elapsed.saturating_sub(self.raised_at.unwrap_or(elapsed)) >= FOLLOW_UP_WINDOW {
+                self.stopped = true;
+                return WatchAction::Stop;
+            }
+            // A still-visible raised window needs no second raise. Once it is
+            // gone, a newer visible top-level window of the same process gets
+            // its one hand-off while the launcher is in front.
+            if raised_window_present(windows, self.game_pid, raised) {
+                return WatchAction::Wait(poll);
+            }
+            if let Some(handle) = find_window_by_pid(windows.iter().copied(), self.game_pid) {
+                if handle != raised
+                    && should_raise_game(foreground_pid, self.launcher_pid, self.game_pid)
+                {
+                    self.raised = Some(handle);
+                    return WatchAction::Raise { handle, next_poll: poll };
+                }
+            }
+            return WatchAction::Wait(poll);
+        }
+        if elapsed >= WINDOW_WAIT_LIMIT {
+            self.stopped = true;
+            return WatchAction::Stop;
+        }
+        if let Some(handle) = find_window_by_pid(windows.iter().copied(), self.game_pid) {
+            if should_raise_game(foreground_pid, self.launcher_pid, self.game_pid) {
+                self.raised = Some(handle);
+                self.raised_at = Some(elapsed);
+                return WatchAction::Raise { handle, next_poll: poll };
+            }
+        }
+        WatchAction::Wait(poll)
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::time::Instant;
     use windows::core::BOOL;
     use windows::Win32::{
-        Foundation::{HWND, LPARAM},
+        Foundation::{HANDLE, HWND, LPARAM, WAIT_TIMEOUT},
+        System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        },
         UI::WindowsAndMessaging::{
             AllowSetForegroundWindow, EnumWindows, GetForegroundWindow,
             GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
         },
     };
-
-    const WINDOW_WAIT: Duration = Duration::from_secs(30);
-    const POLL_INTERVAL: Duration = Duration::from_millis(30);
 
     fn foreground_pid() -> Option<u32> {
         let window = unsafe { GetForegroundWindow() };
@@ -93,6 +208,30 @@ mod platform {
         windows
     }
 
+    /// The game process handle opened once, so PID reuse cannot keep the
+    /// watcher alive or point it at another process.
+    struct ProcessHandle(OwnedHandle);
+
+    impl ProcessHandle {
+        fn open(pid: u32) -> Option<Self> {
+            let handle = unsafe {
+                OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                    false,
+                    pid,
+                )
+            }
+            .ok()?;
+            // OpenProcess returned a newly owned handle, closed by OwnedHandle.
+            Some(Self(unsafe { OwnedHandle::from_raw_handle(handle.0) }))
+        }
+
+        fn is_alive(&self) -> bool {
+            let waited = unsafe { WaitForSingleObject(HANDLE(self.0.as_raw_handle()), 0) };
+            waited == WAIT_TIMEOUT
+        }
+    }
+
     /// Grant the game process foreground rights while the launcher is in front.
     pub(crate) fn allow_game_foreground(game_pid: u32) {
         let launcher_pid = std::process::id();
@@ -102,8 +241,9 @@ mod platform {
         let _ = unsafe { AllowSetForegroundWindow(game_pid) };
     }
 
-    /// Wait for the game's first visible top-level window and, if the launcher
-    /// is still in front, bring it forward once.
+    /// Watch the game process until its window has been handed off or it exits,
+    /// keeping watch briefly in case the game replaces that window, and never
+    /// taking the foreground from another program.
     pub(crate) fn watch_game_window(game_pid: u32) {
         if game_pid == 0 {
             return;
@@ -112,18 +252,27 @@ mod platform {
         let _ = std::thread::Builder::new()
             .name("voxelight-game-window".into())
             .spawn(move || {
-                let deadline = Instant::now() + WINDOW_WAIT;
-                while Instant::now() < deadline {
-                    let windows = enumerate_top_level_windows();
-                    if let Some(handle) = find_window_by_pid(windows, game_pid) {
-                        if should_raise_game(foreground_pid(), launcher_pid, game_pid) {
+                let process = ProcessHandle::open(game_pid);
+                let mut watch = WindowWatch::new(game_pid, launcher_pid);
+                let start = Instant::now();
+                loop {
+                    let elapsed = start.elapsed();
+                    let alive = process.as_ref().is_some_and(ProcessHandle::is_alive);
+                    let windows = if alive {
+                        enumerate_top_level_windows()
+                    } else {
+                        Vec::new()
+                    };
+                    match watch.observe(elapsed, alive, &windows, foreground_pid()) {
+                        WatchAction::Stop => break,
+                        WatchAction::Wait(poll) => std::thread::sleep(poll),
+                        WatchAction::Raise { handle, next_poll } => {
                             let _ = unsafe {
                                 SetForegroundWindow(HWND(handle as *mut core::ffi::c_void))
                             };
+                            std::thread::sleep(next_poll);
                         }
-                        return;
                     }
-                    std::thread::sleep(POLL_INTERVAL);
                 }
             });
     }
@@ -141,6 +290,10 @@ pub(crate) fn watch_game_window(_game_pid: u32) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn window(handle: isize, pid: u32) -> TopLevelWindow {
+        TopLevelWindow { handle, pid, visible: true }
+    }
 
     #[test]
     fn raises_the_game_only_when_the_launcher_is_foreground() {
@@ -169,6 +322,104 @@ mod tests {
                 200,
             ),
             None
+        );
+    }
+
+    #[test]
+    fn raises_a_window_that_appears_after_forty_seconds() {
+        let mut watch = WindowWatch::new(200, 100);
+        assert_eq!(
+            watch.observe(Duration::from_secs(1), true, &[], Some(100)),
+            WatchAction::Wait(FAST_POLL_INTERVAL)
+        );
+        assert_eq!(
+            watch.observe(Duration::from_secs(40), true, &[], Some(100)),
+            WatchAction::Wait(SLOW_POLL_INTERVAL),
+            "after thirty seconds the watcher still polls, just less often"
+        );
+        let windows = [window(51, 200)];
+        assert_eq!(
+            watch.observe(Duration::from_secs(40), true, &windows, Some(100)),
+            WatchAction::Raise { handle: 51, next_poll: SLOW_POLL_INTERVAL }
+        );
+    }
+
+    #[test]
+    fn raises_a_new_window_after_the_first_one_is_gone() {
+        let mut watch = WindowWatch::new(200, 100);
+        let first = [window(51, 200)];
+        assert_eq!(
+            watch.observe(Duration::from_secs(1), true, &first, Some(100)),
+            WatchAction::Raise { handle: 51, next_poll: FAST_POLL_INTERVAL }
+        );
+        // While the raised window is visible a newer sibling does not steal its raise.
+        let both = [window(52, 200), window(51, 200)];
+        assert_eq!(
+            watch.observe(Duration::from_secs(2), true, &both, Some(100)),
+            WatchAction::Wait(FAST_POLL_INTERVAL)
+        );
+        let second = [window(52, 200)];
+        assert_eq!(
+            watch.observe(Duration::from_secs(3), true, &second, Some(100)),
+            WatchAction::Raise { handle: 52, next_poll: FAST_POLL_INTERVAL }
+        );
+    }
+
+    #[test]
+    fn never_raises_while_another_program_is_in_front() {
+        let mut watch = WindowWatch::new(200, 100);
+        let first = [window(51, 200)];
+        assert_eq!(
+            watch.observe(Duration::from_secs(1), true, &first, Some(300)),
+            WatchAction::Wait(FAST_POLL_INTERVAL)
+        );
+        // Returning to the launcher later is again allowed to hand the window over.
+        assert_eq!(
+            watch.observe(Duration::from_secs(2), true, &first, Some(100)),
+            WatchAction::Raise { handle: 51, next_poll: FAST_POLL_INTERVAL }
+        );
+        // A replacement window is not raised while the user is in another program.
+        let second = [window(52, 200)];
+        assert_eq!(
+            watch.observe(Duration::from_secs(3), true, &second, Some(300)),
+            WatchAction::Wait(FAST_POLL_INTERVAL)
+        );
+        assert_eq!(
+            watch.observe(Duration::from_secs(4), true, &second, Some(100)),
+            WatchAction::Raise { handle: 52, next_poll: FAST_POLL_INTERVAL }
+        );
+    }
+
+    #[test]
+    fn stops_when_the_process_exits_or_the_follow_up_ends() {
+        let mut watch = WindowWatch::new(200, 100);
+        let windows = [window(51, 200)];
+        assert_eq!(
+            watch.observe(Duration::from_secs(1), false, &windows, Some(100)),
+            WatchAction::Stop,
+            "an exited process is not waited on"
+        );
+        assert!(watch.stopped());
+
+        let mut watch = WindowWatch::new(200, 100);
+        assert_eq!(
+            watch.observe(Duration::from_secs(1), true, &windows, Some(100)),
+            WatchAction::Raise { handle: 51, next_poll: FAST_POLL_INTERVAL }
+        );
+        assert_eq!(
+            watch.observe(Duration::from_secs(60), true, &windows, Some(100)),
+            WatchAction::Wait(SLOW_POLL_INTERVAL)
+        );
+        assert_eq!(
+            watch.observe(Duration::from_secs(61), true, &windows, Some(100)),
+            WatchAction::Stop
+        );
+
+        let mut watch = WindowWatch::new(200, 100);
+        assert_eq!(
+            watch.observe(Duration::from_secs(10 * 60), true, &[], Some(100)),
+            WatchAction::Stop,
+            "the wait is capped"
         );
     }
 }

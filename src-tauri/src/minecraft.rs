@@ -340,6 +340,30 @@ pub fn progress(
     bytes_total: u64,
     message: impl Into<String>,
 ) {
+    progress_optional(
+        Some(app),
+        state,
+        version,
+        stage,
+        completed,
+        total,
+        bytes_completed,
+        bytes_total,
+        message,
+    );
+}
+
+pub(crate) fn progress_optional(
+    app: Option<&AppHandle>,
+    state: &LauncherState,
+    version: &str,
+    stage: &str,
+    completed: usize,
+    total: usize,
+    bytes_completed: u64,
+    bytes_total: u64,
+    message: impl Into<String>,
+) {
     let event = ProgressEvent {
         task_id: String::new(),
         operation: String::new(),
@@ -352,7 +376,9 @@ pub fn progress(
         version_id: version.into(),
     };
     if let Some(event) = state.control.record_progress(event) {
-        let _ = app.emit("launcher://progress", event);
+        if let Some(app) = app {
+            let _ = app.emit("launcher://progress", event);
+        }
     }
 }
 
@@ -1014,7 +1040,7 @@ pub(crate) fn scan_versions_at_root(
             continue;
         }
         let resolved = resolve_local_chain(root, &id, data_dir, &manifests);
-        let (metadata, has_client, reason, reason_code) = match resolved {
+        let (metadata, has_client, reason, reason_code, java_major) = match resolved {
             Ok(metadata) => {
                 let client_id = metadata["_launcherClientId"].as_str().unwrap_or(&id).to_owned();
                 let installed = safe_join(root, &format!("versions/{client_id}/{client_id}.jar"))
@@ -1032,7 +1058,8 @@ pub(crate) fn scan_versions_at_root(
                 } else {
                     (None, None)
                 };
-                (metadata, installed, reason, reason_code)
+                let java_major = Some(required_java_major(&metadata));
+                (metadata, installed, reason, reason_code, java_major)
             }
             // A PCL or HMCL instance whose vanilla base folder is absent (a
             // shared or freshly downloaded .minecraft, or a deleted base).
@@ -1043,10 +1070,11 @@ pub(crate) fn scan_versions_at_root(
                 false,
                 Some(format!("缺少继承版本 {base}，请先安装原版")),
                 Some("baseMissing".to_owned()),
+                None,
             ),
             Err(LocalResolveError::Other(error)) => {
                 let code = scan_error_code(&error);
-                (json!({}), false, Some(error), Some(code.to_owned()))
+                (json!({}), false, Some(error), Some(code.to_owned()), None)
             }
         };
         result.push(InstalledVersion {
@@ -1056,9 +1084,7 @@ pub(crate) fn scan_versions_at_root(
             launchable: reason.is_none(),
             reason,
             reason_code,
-            java_major: metadata["javaVersion"]["majorVersion"]
-                .as_u64()
-                .map(|v| v as u32),
+            java_major,
         });
     }
     result.sort_by(|a, b| b.id.cmp(&a.id));
@@ -1233,6 +1259,23 @@ fn merge_chain(mut chain: Vec<Value>, minecraft: Option<String>) -> Result<Value
 #[cfg(test)]
 pub(crate) fn resolve_local_metadata(root: &Path, id: &str) -> Result<Value, String> {
     resolve_local_chain(root, id, None, &[]).map_err(LocalResolveError::into_message)
+}
+
+/// The Java major that starting `id` from `root` would choose from local
+/// profiles, using the same rule as `java_constraint`. `None` means no readable
+/// profile is known here, so the runtime sweep must keep every runtime rather
+/// than guess.
+pub(crate) fn local_profile_java_major(
+    root: &Path,
+    id: &str,
+    data_dir: Option<&Path>,
+    source: &str,
+) -> Option<u32> {
+    let manifests = data_dir
+        .map(|dir| read_cached_manifests_sync(dir, source))
+        .unwrap_or_default();
+    let metadata = resolve_local_chain(root, id, data_dir, &manifests).ok()?;
+    Some(required_java_major(&metadata))
 }
 
 /// Why the local resolver could not build a version's metadata. The scan must
@@ -2145,9 +2188,21 @@ pub(crate) async fn ensure_download_with_source_and_control(
     source: &str,
     control: Option<&crate::downloads::DownloadControl>,
 ) -> Result<bool, String> {
+    ensure_download_with_source_and_control_resolved_state(
+        state, file, source, control, &identity_url,
+    ).await
+}
+
+async fn ensure_download_with_source_and_control_resolved_state(
+    state: &LauncherState,
+    file: &Download,
+    source: &str,
+    control: Option<&crate::downloads::DownloadControl>,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+) -> Result<bool, String> {
     let policy = control.map_or(DownloadPolicy::Uncapped, DownloadPolicy::Foreground);
     ensure_download_with_policy(
-        state.client(), state.mirror_client().map(Some), file, source, policy, &identity_url,
+        state.client(), state.mirror_client().map(Some), file, source, policy, resolver,
         Some(&state.data_dir), false, part_store_for(state, file).as_ref(),
     ).await
 }
@@ -2361,24 +2416,6 @@ fn strict_loader_download(loader_install: bool, url: &str) -> bool {
 fn candidate_label(url: &str, mirror: bool) -> String {
     let host = reqwest::Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
     format!("{}（{host}）", if mirror { "镜像" } else { "官方源" })
-}
-
-async fn ensure_json_download_with_source_and_control(
-    client: &reqwest::Client,
-    file: &Download,
-    source: &str,
-    control: Option<&crate::downloads::DownloadControl>,
-    validate: impl Fn(&Value) -> Result<(), String>,
-) -> Result<(Value, bool), String> {
-    ensure_json_download_with_source_and_control_resolved(
-        Ok(client),
-        file,
-        source,
-        control,
-        &identity_url,
-        validate,
-    )
-    .await
 }
 
 /// Like ensure_download_with_policy, `client` is only needed on a cache miss.
@@ -3179,7 +3216,9 @@ pub async fn install(
 ) -> Result<(InstallResult, Value), String> {
     let config = state.snapshot()?.config;
     require_install_root_stopped(state, &config)?;
-    Box::pin(install_with_config(state, app, id, &config)).await
+    let (result, metadata, _) =
+        Box::pin(install_with_config(state, Some(app), id, &config, true, &identity_url)).await?;
+    Ok((result, metadata))
 }
 
 /// H06 for installs: the configured root, refused while a game launched from
@@ -3191,21 +3230,63 @@ pub(crate) fn require_install_root_stopped(state: &LauncherState, config: &Confi
     Ok(root)
 }
 
+#[derive(Clone, Copy, Debug)]
+struct InstallCompletion {
+    total: usize,
+    total_bytes: u64,
+    downloaded: usize,
+}
+
+fn report_install_complete(
+    app: Option<&AppHandle>,
+    state: &LauncherState,
+    id: &str,
+    completion: &InstallCompletion,
+) {
+    progress_optional(
+        app,
+        state,
+        id,
+        "complete",
+        completion.total,
+        completion.total,
+        completion.total_bytes,
+        completion.total_bytes,
+        "安装完成，全部资源校验通过",
+    );
+    if app.is_some() {
+        log_optional(
+            app,
+            state,
+            None,
+            "info",
+            format!(
+                "{id} 安装完成：下载 {}，复用 {} 个文件",
+                completion.downloaded,
+                completion.total - completion.downloaded
+            ),
+        );
+    }
+}
+
 async fn install_with_config(
     state: &LauncherState,
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     id: &str,
     config: &Config,
-) -> Result<(InstallResult, Value), String> {
+    emit_complete: bool,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+) -> Result<(InstallResult, Value, InstallCompletion), String> {
     let effective = crate::source_select::with_effective_source(state, config).await?;
     let config = &effective;
-    install_with_effective_source_resolved(
+    install_with_effective_source_resolved_inner(
         state,
-        Some(app),
+        app,
         id,
         config,
         &config.download_source,
-        &identity_url,
+        resolver,
+        emit_complete,
     )
     .await
 }
@@ -3290,6 +3371,7 @@ async fn prepare_client_alias(
     })
 }
 
+#[cfg(test)]
 async fn install_with_effective_source_resolved(
     state: &LauncherState,
     app: Option<&AppHandle>,
@@ -3298,27 +3380,44 @@ async fn install_with_effective_source_resolved(
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Result<(InstallResult, Value), String> {
+    let (result, metadata, _) = install_with_effective_source_resolved_inner(
+        state, app, id, config, source, resolver, true,
+    )
+    .await?;
+    Ok((result, metadata))
+}
+
+async fn install_with_effective_source_resolved_inner(
+    state: &LauncherState,
+    app: Option<&AppHandle>,
+    id: &str,
+    config: &Config,
+    source: &str,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+    emit_complete: bool,
+) -> Result<(InstallResult, Value, InstallCompletion), String> {
     validate_id(id)?;
     let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
     let root = root.as_path();
     crate::instances::require_version_available(state, root, id)?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     state.control.checkpoint().await?;
-    if let Some(app) = app {
-        progress(
+    progress_optional(
+        app,
+        state,
+        id,
+        "metadata",
+        0,
+        0,
+        0,
+        0,
+        "解析版本继承链并校验 Mojang 原版元数据",
+    );
+    if app.is_some() {
+        log_optional(
             app,
             state,
-            id,
-            "metadata",
-            0,
-            0,
-            0,
-            0,
-            "解析版本继承链并校验 Mojang 原版元数据",
-        );
-        log(
-            app,
-            state,
+            None,
             "info",
             format!("准备安装/修复 {id}；原版及加载器资源分别验证来源与 SHA-1"),
         );
@@ -3421,19 +3520,17 @@ async fn install_with_effective_source_resolved(
     let completed = AtomicUsize::new(usize::from(public_valid));
     let downloaded = AtomicUsize::new(0);
     let completed_bytes = AtomicU64::new(reused_bytes);
-    if let Some(app) = app {
-        progress(
-            app,
-            state,
-            id,
-            "download",
-            0,
-            total,
-            0,
-            total_bytes,
-            format!("检查并下载 {total} 个文件"),
-        );
-    }
+    progress_optional(
+        app,
+        state,
+        id,
+        "download",
+        0,
+        total,
+        0,
+        total_bytes,
+        format!("检查并下载 {total} 个文件"),
+    );
     stream::iter(files.into_iter().map(|(file, sidecar)| {
         let completed = &completed;
         let downloaded = &downloaded;
@@ -3458,20 +3555,25 @@ async fn install_with_effective_source_resolved(
             let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
             let bytes = completed_bytes.fetch_add(file.size.unwrap_or(0), Ordering::Relaxed)
                 + file.size.unwrap_or(0);
-            if let Some(app) = app {
-                if done == 1 || done % 10 == 0 || done == total {
-                    progress(
-                        app,
-                        state,
-                        id,
-                        "download",
-                        done,
-                        total,
-                        bytes,
-                        total_bytes,
-                        format!("已校验 {done}/{total} 个文件"),
-                    );
-                }
+            let report = if emit_complete {
+                done == 1 || done % 10 == 0 || done == total
+            } else {
+                // A launch reports 100% only on its final `complete` stage,
+                // after Java is ready.
+                done < total && (done == 1 || done % 10 == 0)
+            };
+            if report {
+                progress_optional(
+                    app,
+                    state,
+                    id,
+                    "download",
+                    done,
+                    total,
+                    bytes,
+                    total_bytes,
+                    format!("已校验 {done}/{total} 个文件"),
+                );
             }
             Ok::<_, String>(())
         }
@@ -3488,24 +3590,13 @@ async fn install_with_effective_source_resolved(
     metadata["_launcherPrivateClient"] = private.into();
     metadata["_launcherClientId"] = id.into();
     let count = downloaded.load(Ordering::Relaxed);
-    if let Some(app) = app {
-        progress(
-            app,
-            state,
-            id,
-            "complete",
-            total,
-            total,
-            total_bytes,
-            total_bytes,
-            "安装完成，全部资源校验通过",
-        );
-        log(
-            app,
-            state,
-            "info",
-            format!("{id} 安装完成：下载 {count}，复用 {} 个文件", total - count),
-        );
+    let completion = InstallCompletion {
+        total,
+        total_bytes,
+        downloaded: count,
+    };
+    if emit_complete {
+        report_install_complete(app, state, id, &completion);
     }
     Ok((
         InstallResult {
@@ -3514,6 +3605,7 @@ async fn install_with_effective_source_resolved(
             reused: total - count,
         },
         metadata,
+        completion,
     ))
 }
 
@@ -4349,10 +4441,17 @@ pub(crate) fn sweep_unused_runtimes(state: &LauncherState) {
     let mut components = runtime_components(&runtimes);
     let mut removed_live: Vec<(String, u64)> = Vec::new();
     if !components.is_empty() {
-        let mut required_majors = crate::instances::installed_java_majors(state, &data);
-        required_majors.extend(crate::server_manager::managed_server_java_majors(state));
+        let required_majors = crate::instances::installed_java_majors(state, &data)
+            .zip(crate::server_manager::managed_server_java_majors(state))
+            .map(|(mut installed, servers)| {
+                installed.extend(servers);
+                installed
+            });
         let pins = runtime_pins(&data);
         for (component, mut candidates) in components.drain(..) {
+            // If any installed version or managed server cannot be resolved,
+            // keep every runtime rather than guess what it needs.
+            let Some(required_majors) = &required_majors else { continue };
             candidates.sort_by(|left, right| runtime_version_order(&right.0, &left.0));
             let major = known_runtime_component_major(&component)
                 .or_else(|| candidates.iter().find_map(|(_, root, _)| runtime_release_major(root)));
@@ -4459,10 +4558,12 @@ fn publish_runtime(
 
 async fn install_official_java(
     state: &LauncherState,
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     metadata: &Value,
     config: &Config,
     constraint: &JavaConstraint,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+    emit_final_progress: bool,
 ) -> Result<JavaRuntime, String> {
     constraint.validate().map_err(|error| error.to_string())?;
     let effective = crate::source_select::with_effective_source(state, config).await?;
@@ -4482,7 +4583,7 @@ async fn install_official_java(
     validate_id(component)?;
     state.control.checkpoint().await?;
     let mut stage = create_runtime_stage(&state.data_dir)?;
-    let runtime = java_runtime_index(state, component, &config.download_source, &identity_url).await?;
+    let runtime = java_runtime_index(state, component, &config.download_source, resolver).await?;
     let vendor_version = runtime["version"]["name"]
         .as_str()
         .ok_or("Java运行时版本信息缺失")?;
@@ -4494,11 +4595,12 @@ async fn install_official_java(
     let root = stage.path();
     let manifest_download =
         download_from(&runtime["manifest"], root, Some("runtime-manifest.json"))?;
-    let (runtime_manifest, _) = ensure_json_download_with_source_and_control(
-        state.client()?,
+    let (runtime_manifest, _) = ensure_json_download_with_source_and_control_resolved(
+        state.client(),
         &manifest_download,
         &config.download_source,
         Some(&state.control),
+        resolver,
         |value| {
             let files = value["files"].as_object().ok_or("Java运行时文件清单无效")?;
             for (path, entry) in files {
@@ -4555,8 +4657,8 @@ async fn install_official_java(
     let done = AtomicUsize::new(0);
     let bytes = AtomicU64::new(0);
     let version_id = metadata["id"].as_str().unwrap_or(component);
-    log(app,state,"info",format!("安装Mojang Windows x64 Java {required} ({vendor_version})，共{total}个文件，逐文件SHA-1校验"));
-    progress(
+    log_optional(app,state,None,"info",format!("安装Mojang Windows x64 Java {required} ({vendor_version})，共{total}个文件，逐文件SHA-1校验"));
+    progress_optional(
         app,
         state,
         version_id,
@@ -4572,18 +4674,24 @@ async fn install_official_java(
         let done = &done;
         let bytes = &bytes;
         async move {
-            ensure_download_with_source_and_control(
+            ensure_download_with_source_and_control_resolved_state(
                 state,
                 &file,
                 download_source,
                 Some(&state.control),
+                resolver,
             )
             .await?;
             let completed = done.fetch_add(1, Ordering::Relaxed) + 1;
             let completed_bytes =
                 bytes.fetch_add(file.size.unwrap_or(0), Ordering::Relaxed) + file.size.unwrap_or(0);
-            if completed == 1 || completed % 10 == 0 || completed == total {
-                progress(
+            let report = if emit_final_progress {
+                completed == 1 || completed % 10 == 0 || completed == total
+            } else {
+                completed < total && (completed == 1 || completed % 10 == 0)
+            };
+            if report {
+                progress_optional(
                     app,
                     state,
                     version_id,
@@ -4617,9 +4725,10 @@ async fn install_official_java(
     state.control.checkpoint().await?;
     publish_runtime(&mut stage, &target)?;
     touch_runtime_marker(&target);
-    log(
+    log_optional(
         app,
         state,
+        None,
         "info",
         format!("官方Java {} 已安装并通过实际运行检测", java.version),
     );
@@ -4635,7 +4744,7 @@ pub(crate) async fn select_or_install_java(
 ) -> Result<JavaRuntime, String> {
     // The managed vanilla server and loader installers pass Mojang metadata.
     let constraint = JavaConstraint { usage, ..java_constraint(metadata, None) };
-    select_or_install_java_constrained(state, app, config, metadata, constraint).await
+    select_or_install_java_constrained(state, Some(app), config, metadata, constraint, &identity_url, true).await
 }
 
 fn java_download_unavailable(error: &str) -> bool {
@@ -4679,17 +4788,28 @@ fn java_install_result(
 
 async fn select_or_install_java_constrained(
     state: &LauncherState,
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     config: &Config,
     metadata: &Value,
     constraint: JavaConstraint,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+    emit_final_progress: bool,
 ) -> Result<JavaRuntime, String> {
     // Probing installed runtimes can take seconds each; a cancel ends the wait.
     let selected = state.control.during_cancellable_io(select_java(config, &state.data_dir, &constraint)).await?;
     let java = if needs_official_install(config, &selected, &constraint) {
-        let installed = install_official_java(state, app, metadata, config, &constraint).await;
+        let installed = install_official_java(
+            state,
+            app,
+            metadata,
+            config,
+            &constraint,
+            resolver,
+            emit_final_progress,
+        )
+        .await;
         state.control.checkpoint().await?;
-        java_install_result(installed, selected, &constraint, |message| log(app, state, "warn", message))?
+        java_install_result(installed, selected, &constraint, |message| log_optional(app, state, None, "warn", message))?
     } else {
         selected.map_err(|error| error.to_string())?
     };
@@ -4697,7 +4817,7 @@ async fn select_or_install_java_constrained(
         touch_runtime_marker(&root);
     }
     if let Some(warning) = java_preference_warning(&java, &constraint) {
-        log(app, state, "warn", warning);
+        log_optional(app, state, None, "warn", warning);
     }
     Ok(java)
 }
@@ -4725,7 +4845,7 @@ pub async fn install_java(
                 let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
                 let metadata = resolve_metadata(&state, &game_version, &root).await?;
                 let constraint = java_constraint(&metadata, crate::resources::detect_loader(&metadata));
-                install_official_java(&state, &app, &metadata, &config, &constraint).await
+                install_official_java(&state, Some(&app), &metadata, &config, &constraint, &identity_url, true).await
             }
             .await;
             state
@@ -5590,6 +5710,35 @@ fn jvm_response_file(arguments: &[String]) -> String {
         .join("\n")
 }
 
+async fn prepare_launch_install_and_java<'a>(
+    state: &LauncherState,
+    app: Option<&AppHandle>,
+    id: &str,
+    config: &Config,
+    instance: Option<&'a crate::models::Instance>,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+) -> Result<(Value, JavaRuntime, Option<&'a str>), String> {
+    let (_, metadata, completion) =
+        install_with_config(state, app, id, config, false, resolver).await?;
+    let loader = instance
+        .map(|instance| instance.loader.as_str())
+        .filter(|loader| matches!(*loader, "forge" | "neoforge" | "fabric" | "quilt"))
+        .or_else(|| crate::resources::detect_loader(&metadata));
+    let instance_pin = instance.is_some_and(|row| {
+        row.java_path
+            .as_deref()
+            .is_some_and(|path| !path.trim().is_empty())
+    });
+    let constraint = java_constraint(&metadata, loader);
+    let java = select_or_install_java_constrained(state, app, config, &metadata, constraint, resolver, false)
+        .await
+        .map_err(|error| name_java_pin_source(error, instance_pin))?;
+    // The launch's `complete` means the game can start now: the version files
+    // are verified and any Java download has finished.
+    report_install_complete(app, state, id, &completion);
+    Ok((metadata, java, loader))
+}
+
 async fn launch_prepared(
     state: Arc<LauncherState>,
     app: AppHandle,
@@ -5645,16 +5794,9 @@ async fn launch_prepared(
     let custom = custom_jvm_arguments(&config.jvm_arguments)?;
     let managed_proxy_args = launch_proxy_args(&config, instance, &custom)?;
     let game_dir = game_directory(&config, &id, instance)?;
-    let (_, metadata) = install_with_config(&state, &app, &id, &config).await?;
-    let loader = instance
-        .map(|instance| instance.loader.as_str())
-        .filter(|loader| matches!(*loader, "forge" | "neoforge" | "fabric" | "quilt"))
-        .or_else(|| crate::resources::detect_loader(&metadata));
-    let instance_pin = instance.is_some_and(|row| row.java_path.as_deref().is_some_and(|path| !path.trim().is_empty()));
-    let constraint = java_constraint(&metadata, loader);
-    let java = select_or_install_java_constrained(&state, &app, &config, &metadata, constraint)
-        .await
-        .map_err(|error| name_java_pin_source(error, instance_pin))?;
+    let (metadata, java, loader) =
+        prepare_launch_install_and_java(&state, Some(&app), &id, &config, instance, &identity_url)
+            .await?;
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
     let mut launch_scratch = crate::process_output::LaunchScratch::create(&game_dir)?;
     let natives = prepare_natives(&metadata, &root, &launch_scratch)?;
@@ -6895,6 +7037,112 @@ mod tests {
         assert!(launch.contains("let mut arguments = launcher_jvm_options(memory, managed_proxy_args, &custom,"));
         assert!(launch.contains("jvm_response_file(&arguments[..jvm_argument_count])"));
         assert!(!launch.contains("-Dfile.encoding"), "the options are built in one place");
+    }
+
+    #[test]
+    fn launch_progress_emits_java_before_complete_and_standalone_install_keeps_complete() {
+        block_on(async {
+            let directory = source_test_directory("launch-java-stage-order");
+            let state = source_test_state(&directory.join("data"));
+            let config = state.snapshot().unwrap().config;
+            let sha1 = |bytes: &[u8]| format!("{:x}", Sha1::digest(bytes));
+            let client = b"client".as_slice();
+            let profile = serde_json::to_vec(&json!({
+                "id": "fixture",
+                "type": "release",
+                "mainClass": "net.minecraft.client.main.Main",
+                "javaVersion": { "majorVersion": 999, "component": "java-runtime-fixture" },
+                "downloads": { "client": {
+                    "url": "https://piston-data.mojang.com/v1/objects/client/fixture.jar",
+                    "sha1": sha1(client),
+                    "size": client.len(),
+                }},
+                "libraries": []
+            }))
+            .unwrap();
+            let manifest = manifest_fixture(vec![json!({
+                "id": "fixture",
+                "url": "https://piston-meta.mojang.com/v1/packages/fixture.json",
+                "sha1": sha1(&profile),
+            })]);
+            let runtime_manifest = br#"{"files":{}}"#;
+            let runtime_index = serde_json::to_vec(&json!({
+                "windows-x64": { "java-runtime-fixture": [{
+                    "version": { "name": "999.0.1" },
+                    "manifest": {
+                        "url": "https://piston-meta.mojang.com/runtime/fixture.json",
+                        "sha1": sha1(runtime_manifest),
+                    }
+                }]}
+            }))
+            .unwrap();
+            let runtime_index_path = format!(
+                "/piston-meta.mojang.com{}",
+                reqwest::Url::parse(JAVA_RUNTIME_INDEX).unwrap().path()
+            );
+            let server = TestServer::new(&[
+                ("/piston-meta.mojang.com/mc/game/version_manifest_v2.json", 200, &manifest),
+                ("/piston-meta.mojang.com/v1/packages/fixture.json", 200, &profile),
+                ("/piston-data.mojang.com/v1/objects/client/fixture.jar", 200, client),
+                (&runtime_index_path, 200, &runtime_index),
+                ("/piston-meta.mojang.com/runtime/fixture.json", 200, runtime_manifest),
+            ]);
+            let task = state.control.begin("launch", "fixture", "Fixture").unwrap();
+            let error = prepare_launch_install_and_java(
+                &state,
+                None,
+                "fixture",
+                &config,
+                None,
+                &server.resolver(),
+            )
+            .await
+            .unwrap_err();
+            assert!(error.contains("java -version"), "{error}");
+            let stages = state.control.take_progress_stages();
+            assert_eq!(stages.first().map(String::as_str), Some("metadata"), "{stages:?}");
+            let download = stages
+                .iter()
+                .position(|stage| stage == "download")
+                .expect("the install reports its download stage");
+            let java = stages
+                .iter()
+                .position(|stage| stage == "java-runtime")
+                .expect("the Java download reports its stage");
+            assert!(download < java, "{stages:?}");
+            assert!(
+                !stages.iter().any(|stage| stage == "complete"),
+                "a launch must not emit complete before Java is ready: {stages:?}"
+            );
+            state.control.finish(&task, Some("test"));
+
+            // A standalone version install keeps its own complete event.
+            let task = state.control.begin("install", "fixture", "Fixture").unwrap();
+            install_with_effective_source_resolved_inner(
+                &state,
+                None,
+                "fixture",
+                &config,
+                "official",
+                &server.resolver(),
+                true,
+            )
+            .await
+            .unwrap();
+            let stages = state.control.take_progress_stages();
+            let complete = stages
+                .iter()
+                .position(|stage| stage == "complete")
+                .expect("a standalone install emits complete");
+            assert!(
+                stages.iter().position(|stage| stage == "download").unwrap() < complete,
+                "{stages:?}"
+            );
+            state.control.finish(&task, None);
+            drop(server);
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
     }
 
     #[test]
@@ -12343,6 +12591,136 @@ mod managed_runtime_path_tests {
         sweep_runtimes(&state);
         assert!(newest.is_dir(), "the newest runtime needed by a server stays");
         assert!(!older.exists(), "the older runtime needed by nothing goes");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_java_for_an_imported_server_without_a_recorded_major() {
+        let fixture = RuntimeSweepFixture::new();
+        let old_age = Duration::from_secs(31 * 24 * 60 * 60);
+        let needed = fixture.runtime("java-runtime-delta", "21.0.1", Some(old_age));
+        let unrelated = fixture.runtime("java-runtime-gamma", "17.0.8", Some(old_age));
+        let id = uuid::Uuid::new_v4().to_string();
+        let directory = fixture.data.join("servers").join(&id);
+        let metadata = directory
+            .join("metadata/versions/1.21.1/1.21.1.json");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        fs::write(
+            &metadata,
+            json!({
+                "id": "1.21.1",
+                "type": "release",
+                "mainClass": "net.minecraft.client.main.Main",
+                "javaVersion": { "majorVersion": 21 },
+                "libraries": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let definition = json!({
+            "id": id,
+            "name": "Imported server",
+            "versionId": "1.21.1",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "settings": {},
+            "source": "imported"
+        });
+        fs::write(directory.join("server.json"), definition.to_string()).unwrap();
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(needed.is_dir(), "the server's version metadata keeps its Java 21 runtime");
+        assert!(!unrelated.exists(), "an unrelated older runtime still goes");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_runtime_needed_by_an_instance_outside_configured_folders() {
+        let fixture = RuntimeSweepFixture::new();
+        let old_age = Duration::from_secs(31 * 24 * 60 * 60);
+        let needed = fixture.runtime("java-runtime-delta", "21.0.1", Some(old_age));
+        let unrelated = fixture.runtime("java-runtime-gamma", "17.0.8", Some(old_age));
+        let external = fixture._holder.path().join("external-game");
+        let profile = external.join("versions/pack/pack.json");
+        fs::create_dir_all(profile.parent().unwrap()).unwrap();
+        fs::write(
+            &profile,
+            json!({
+                "id": "pack",
+                "type": "release",
+                "mainClass": "net.minecraft.client.main.Main",
+                "javaVersion": { "majorVersion": 21 },
+                "libraries": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let state = fixture.state(|persisted| {
+            persisted.instances.push(crate::models::Instance {
+                id: "outside".into(),
+                name: "Outside".into(),
+                version_id: "pack".into(),
+                game_folder: external.to_string_lossy().into_owned(),
+                ..Default::default()
+            });
+        });
+        sweep_runtimes(&state);
+        assert!(needed.is_dir(), "the instance's own game folder keeps its Java 21 runtime");
+        assert!(!unrelated.exists(), "an unrelated older runtime still goes");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_java_8_for_a_version_without_java_version() {
+        let fixture = RuntimeSweepFixture::new();
+        let old_age = Duration::from_secs(31 * 24 * 60 * 60);
+        let directory = fixture.game.join("versions/default8");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("default8.json"),
+            json!({
+                "id": "default8",
+                "type": "release",
+                "mainClass": "net.minecraft.client.main.Main",
+                "libraries": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let legacy = fixture.runtime("jre-legacy", "1.8.0", Some(old_age));
+        let unrelated = fixture.runtime("java-runtime-delta", "21.0.1", Some(old_age));
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(legacy.is_dir(), "launch defaults a profile without javaVersion to Java 8");
+        assert!(!unrelated.exists(), "an unrelated older runtime still goes");
+    }
+
+    #[test]
+    fn runtime_sweep_keeps_every_runtime_when_a_java_requirement_is_unknown() {
+        let fixture = RuntimeSweepFixture::new();
+        let old_age = Duration::from_secs(31 * 24 * 60 * 60);
+        let gamma = fixture.runtime("java-runtime-gamma", "17.0.8", Some(old_age));
+        let delta = fixture.runtime("java-runtime-delta", "21.0.1", Some(old_age));
+        let id = uuid::Uuid::new_v4().to_string();
+        let directory = fixture.data.join("servers").join(&id);
+        fs::create_dir_all(&directory).unwrap();
+        let definition = json!({
+            "id": id,
+            "name": "Unknown server",
+            "versionId": "1.21.1",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "settings": {},
+            "source": "imported"
+        });
+        fs::write(directory.join("server.json"), definition.to_string()).unwrap();
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(gamma.is_dir() && delta.is_dir(), "an unknown requirement keeps every runtime");
+        drop(state);
+
+        // A corrupt installed version profile is also unknown.
+        let broken = fixture.game.join("versions/broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("broken.json"), b"{not json").unwrap();
+        let state = fixture.state(|_| {});
+        sweep_runtimes(&state);
+        assert!(gamma.is_dir() && delta.is_dir(), "an unresolved installed profile keeps every runtime");
     }
 
     #[test]

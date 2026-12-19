@@ -681,6 +681,8 @@ impl Drop for ConnectionPermit<'_> {
 pub struct DownloadControl {
     scheduler: Mutex<Scheduler>,
     emitter: Mutex<Option<Arc<SnapshotEmitter>>>,
+    #[cfg(test)]
+    progress_stages: Mutex<Vec<String>>,
     limit_kib: watch::Sender<u64>,
     next_slot: tokio::sync::Mutex<Instant>,
     journal: Option<PathBuf>,
@@ -695,6 +697,8 @@ impl Default for DownloadControl {
         Self {
             scheduler: Mutex::new(Scheduler::default()),
             emitter: Mutex::new(None),
+            #[cfg(test)]
+            progress_stages: Mutex::new(Vec::new()),
             limit_kib: watch::channel(0).0,
             next_slot: tokio::sync::Mutex::new(Instant::now()),
             journal: None,
@@ -1014,6 +1018,14 @@ impl DownloadControl {
 
     pub fn list(&self) -> Vec<DownloadJob> {
         self.snapshot().tasks
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_progress_stages(&self) -> Vec<String> {
+        self.progress_stages
+            .lock()
+            .map(|mut stages| std::mem::take(&mut *stages))
+            .unwrap_or_default()
     }
 
     fn create_job(
@@ -1603,6 +1615,10 @@ impl DownloadControl {
             } else {
                 None
             };
+            #[cfg(test)]
+            if let Ok(mut stages) = self.progress_stages.lock() {
+                stages.push(progress.stage.clone());
+            }
             (Some(progress), snapshot)
         };
         if let (Some(snapshot), Some(emit)) = (snapshot, emitter) {

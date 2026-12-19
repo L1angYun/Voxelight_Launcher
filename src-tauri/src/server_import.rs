@@ -1213,6 +1213,11 @@ fn import_with(
         "eula.txt",
         b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
     )?;
+    let java_major = crate::instances::local_version_java_major(
+        state,
+        &state.snapshot()?,
+        &request.version_id,
+    );
     let definition = ServerDefinition {
         id,
         name: request.name.trim().into(),
@@ -1222,7 +1227,7 @@ fn import_with(
         eula_accepted: false,
         eula_accepted_at: None,
         jar_sha1: None,
-        java_major: None,
+        java_major,
         install_error: None,
         source: ServerSource::Imported,
         jar,
