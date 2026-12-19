@@ -92,6 +92,9 @@ test("system light and dark changes update the interface and rendered world toge
   await expect(base).toHaveCSS("background-color", "rgb(243, 241, 235)");
   await expect(scene).toHaveAttribute("data-world-tier", "static");
   await expect.poll(async () => Number(await scene.getAttribute("data-world-frames"))).toBeGreaterThan(darkFrames);
+  // A still fades over to the new colours rather than cutting; read it once the fade is done.
+  await expect(scene.locator(".world-scene__crossfade")).toHaveCount(0);
+  const lightFrames = Number(await scene.getAttribute("data-world-frames"));
   const light = await captureWorld(page, resolve(evidence, "system-light-world.png"));
   await page.screenshot({ path: resolve(evidence, "system-light-ui.png") });
   expect(await scene.locator("canvas").evaluate((element, original) => element === original, canvas)).toBe(true);
@@ -110,6 +113,8 @@ test("system light and dark changes update the interface and rendered world toge
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(scene).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(base).toHaveCSS("background-color", "rgb(7, 8, 11)");
+  await expect.poll(async () => Number(await scene.getAttribute("data-world-frames"))).toBeGreaterThan(lightFrames);
+  await expect(scene.locator(".world-scene__crossfade")).toHaveCount(0);
   const restored = await captureWorld(page, resolve(evidence, "system-restored-dark-world.png"));
   expect(Math.abs(sky(restored) - measurements.dark)).toBeLessThan(3);
   await writeFile(resolve(evidence, "system-sky-luminance.json"), JSON.stringify(measurements, null, 2));

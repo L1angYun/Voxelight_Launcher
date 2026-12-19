@@ -210,8 +210,8 @@ test("resource and world writes keep every command scoped to its selected instan
   // Every content/world command carries the selected instance; no ambient
   // version context may leak into a second drill.
   expect(recorded.filter((call) => call.name === "toggle_resource").map((call) => call.args)).toEqual([
-    { versionId: "1.21.1", instanceId: "fixture-world", resourceType: "resourcepack", fileName: "fixture.zip" },
-    { versionId: "1.20.1", instanceId: "fixture-second", resourceType: "resourcepack", fileName: "fixture.zip" },
+    { versionId: "1.21.1", instanceId: "fixture-world", resourceType: "resourcepack", fileName: "fixture.zip", requestId: expect.any(String) },
+    { versionId: "1.20.1", instanceId: "fixture-second", resourceType: "resourcepack", fileName: "fixture.zip", requestId: expect.any(String) },
   ]);
   expect(recorded.filter((call) => call.name === "import_world").map((call) => call.args)).toEqual([
     // Each import carries its own request id, so a replayed call runs once.
