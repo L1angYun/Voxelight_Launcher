@@ -124,6 +124,15 @@ export function CompletionFlight({
   onArriveRef.current = onArrive;
   const seqRef = useRef(0);
 
+  /** Flights that will not land after all, turned off or taken away on the
+      way, still light the Library once: nothing else will. */
+  function landPendingArrivals(arrivals: Map<string, ReturnType<typeof setTimeout>>) {
+    if (arrivals.size === 0) return;
+    for (const timer of arrivals.values()) clearTimeout(timer);
+    arrivals.clear();
+    onArriveRef.current?.();
+  }
+
   function removeFlight(key: string) {
     const timer = timersRef.current.get(key);
     if (timer !== undefined) {
@@ -147,9 +156,10 @@ export function CompletionFlight({
     return () => {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
-      for (const timer of arrivals.values()) clearTimeout(timer);
-      arrivals.clear();
+      landPendingArrivals(arrivals);
     };
+    // landPendingArrivals reads only refs, so the first one serves the unmount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -203,8 +213,7 @@ export function CompletionFlight({
     if (!enabled) {
       for (const timer of timersRef.current.values()) clearTimeout(timer);
       timersRef.current.clear();
-      for (const timer of arrivalTimersRef.current.values()) clearTimeout(timer);
-      arrivalTimersRef.current.clear();
+      landPendingArrivals(arrivalTimersRef.current);
       lastActiveIdsKeyRef.current = "";
       activeCentersRef.current.clear();
       setOrphanArrival(0);

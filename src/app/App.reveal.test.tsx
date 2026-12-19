@@ -344,6 +344,41 @@ describe("app navigation and download completion", () => {
     expect(libraryButton().querySelector(".vx-floating-nav__count")?.textContent).toBe("1");
   });
 
+  it("lights the Library when the page changes while a finished download is on its way", async () => {
+    const { update } = await mountFullApp();
+    const libraryButton = () => container.querySelector<HTMLButtonElement>('[data-page="library"]')!;
+    const goTo = (digit: string) => act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: digit, code: `Digit${digit}`, ctrlKey: true, bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The light lasts a moment; count each time it comes on.
+    let lit = 0;
+    const watch = new MutationObserver(() => {
+      if (libraryButton().dataset.arrivalPulse === "true" && !lighting) lit += 1;
+      lighting = libraryButton().dataset.arrivalPulse === "true";
+    });
+    let lighting = false;
+    watch.observe(container, { subtree: true, attributes: true, attributeFilter: ["data-arrival-pulse"] });
+
+    // From Home to Downloads: the top bar's flight stops on the way.
+    await update([makeTask("t-away", "running")]);
+    await update([makeTask("t-away", "completed")]);
+    await act(async () => { vi.advanceTimersByTime(100); });
+    await goTo("6");
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(lit).toBe(1);
+
+    // From Downloads to Home: the page's own flight goes with the page.
+    await update([makeTask("t-away", "completed"), makeTask("t-back", "running")]);
+    await update([makeTask("t-away", "completed"), makeTask("t-back", "completed")]);
+    await act(async () => { vi.advanceTimersByTime(100); });
+    await goTo("1");
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    watch.disconnect();
+    expect(lit).toBe(2);
+  });
+
   it("delays arrival pulse and WindowRim sweep by 380ms when on the Downloads page in Full mode", async () => {
     const { update } = await mountFullApp();
     const pulse = () => container.querySelector(".vx-window-rim__pulse");

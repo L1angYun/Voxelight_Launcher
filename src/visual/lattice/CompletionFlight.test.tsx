@@ -178,6 +178,45 @@ describe("CompletionFlight", () => {
     expect(scheduled.every(({ flights }) => flights === 1), `scheduled before the flight was committed: ${JSON.stringify(scheduled)}`).toBe(true);
   });
 
+  it("still lands a flight's arrival, once, when it is turned off or taken away before it lands", async () => {
+    vi.useFakeTimers();
+    const target = document.createElement("button");
+    target.setAttribute("data-page", "library");
+    mockRect(target, 40, 20, 80, 32);
+    fixture.append(target);
+    for (const [index, id] of ["t1", "t2"].entries()) {
+      const row = document.createElement("article");
+      row.setAttribute("data-task-id", id);
+      mockRect(row, 200, 120 + index * 60, 400, 50);
+      fixture.append(row);
+    }
+    const running = [
+      { id: "t1", kind: "install", status: "running" },
+      { id: "t2", kind: "install", status: "running" },
+    ];
+    const completed = running.map((item) => ({ ...item, status: "completed" }));
+
+    // Turned off on the way, as the top bar's flight is when Downloads opens.
+    const turnedOff = vi.fn();
+    await act(async () => { root.render(createElement(CompletionFlight, { items: running, enabled: true, onArrive: turnedOff })); });
+    await act(async () => { root.render(createElement(CompletionFlight, { items: completed, enabled: true, onArrive: turnedOff })); });
+    expect(container.querySelectorAll(".vx-completion-flight")).toHaveLength(2);
+    await act(async () => { vi.advanceTimersByTime(100); });
+    await act(async () => { root.render(createElement(CompletionFlight, { items: completed, enabled: false, onArrive: turnedOff })); });
+    await act(async () => { vi.advanceTimersByTime(MOTION.flightMs * 2); });
+    expect(turnedOff).toHaveBeenCalledOnce();
+
+    // Taken away on the way, as the Downloads page's flight is when another page opens.
+    const takenAway = vi.fn();
+    await act(async () => { root.render(createElement(CompletionFlight, { key: "again", items: running, enabled: true, onArrive: takenAway })); });
+    await act(async () => { root.render(createElement(CompletionFlight, { key: "again", items: completed, enabled: true, onArrive: takenAway })); });
+    await act(async () => { vi.advanceTimersByTime(100); });
+    await act(async () => { root.render(null); });
+    await act(async () => { vi.advanceTimersByTime(MOTION.flightMs * 2); });
+    expect(takenAway).toHaveBeenCalledOnce();
+    expect(turnedOff).toHaveBeenCalledOnce();
+  });
+
   it("never calls getBoundingClientRect during progress ticks on unchanged active task IDs", async () => {
     const target = document.createElement("button");
     target.setAttribute("data-page", "library");
