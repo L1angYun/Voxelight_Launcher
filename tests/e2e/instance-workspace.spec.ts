@@ -332,3 +332,53 @@ test("switching Content filters replays vx-row-arrive on every row without blank
   expect(allToMod[8]).toBe(allToMod[9]);
   expect(allToMod.every((delay) => delay >= 0)).toBe(true);
 });
+
+// A row with an update has an Update button beside its switch. Each row used to
+// be its own grid, so that row's state column grew and pushed its version and
+// source to the left of the header's. Header and rows now share one set of columns.
+for (const width of [1440, 860]) {
+  test(`Content columns stay aligned when some rows have updates (${width} px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await installLauncherFixture(page, { language: "en-US", instanceCount: 1 });
+    await page.addInitScript(() => {
+      const mod = (name: string, version: string) => ({
+        kind: "mod", name, fileName: `${name.toLowerCase()}-${version}.jar`, path: `mods/${name.toLowerCase()}-${version}.jar`,
+        size: 120_000, enabled: true,
+        metadata: { loader: "fabric", modId: name.toLowerCase(), name, version, description: "", authors: [], hasIcon: false, dependencies: [], additionalMods: 0 },
+      });
+      const mods = [mod("Aurora", "1.0.0"), mod("Iris", "1.8.0"), mod("Lithium", "0.14.0"), mod("Sodium", "0.6.0")];
+      const update = (name: string, from: string, to: string) => ({
+        fileName: `${name.toLowerCase()}-${from}.jar`, name, currentVersion: from, newVersion: to,
+        projectId: name.toLowerCase(), newVersionId: `${name}-next`, enabled: true, source: "modrinth",
+      });
+      const internals = (window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+      }).__TAURI_INTERNALS__;
+      const original = internals.invoke;
+      internals.invoke = (name, args) => {
+        const mods_ = String(args?.resourceType) === "mod";
+        if (name === "list_local_resources") return Promise.resolve(mods_ ? structuredClone(mods) : []);
+        if (name === "check_resource_updates") {
+          return Promise.resolve({ curseforgeSkipped: false, updates: mods_ ? [update("Iris", "1.8.0", "1.8.8"), update("Sodium", "0.6.0", "0.6.13")] : [] });
+        }
+        return original(name, args);
+      };
+    });
+    await page.goto("/");
+    await openFirstInstance(page);
+    await page.locator('.vx-detail-drawer button[aria-label="Open full page"]').click();
+    await expect(page.locator(".vx-detail-page--page")).toBeVisible();
+    await page.locator('[role="tab"][data-tab="content"]').click();
+    await expect(page.locator(".vx-content-row")).toHaveCount(4);
+    await expect(page.locator(".vx-content-row .vx-content-state .vx-button")).toHaveCount(2);
+    const edges = () => page.evaluate(() => {
+      const left = (el: Element | null) => (el && getComputedStyle(el).display !== "none" ? Math.round(el.getBoundingClientRect().left) : null);
+      const rows = [document.querySelector(".vx-content-table__head")!, ...document.querySelectorAll(".vx-content-table .vx-content-row")];
+      return rows.map((row) => [".vx-content-version", ".vx-content-source", ".vx-content-state"].map((cell) => left(row.querySelector(cell))));
+    });
+    await expect.poll(async () => new Set((await edges()).map((row) => row.join())).size).toBe(1);
+    const [header] = await edges();
+    if (width >= 1200) expect(header.every((edge) => edge !== null)).toBe(true);
+    else expect(header.slice(0, 2)).toEqual([null, null]);
+  });
+}

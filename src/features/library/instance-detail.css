@@ -134,10 +134,13 @@
   .vx-content-toolbar .vx-page-toolbar__secondary { flex: none; margin-inline-start: auto; }
   .vx-content-kinds { flex-wrap: nowrap; }
   .vx-content-kinds-select { display: none; inline-size: var(--field-width-sm); }
-  .vx-content-table { display: grid; min-width: 0; border-block-start: var(--rule); }
-  .vx-content-table__rows { display: grid; min-width: 0; }
-  .vx-content-table__head { display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr) 100px 80px auto var(--control-md); align-items: center; gap: var(--space-3); min-width: 0; padding-inline: var(--space-2); min-block-size: var(--control-sm); border-block-end: var(--rule); color: var(--text-tertiary); font: var(--type-caption-strong); }
+  /* One set of columns for the header and every row: the state column grows to
+     the widest row (an Update button beside the switch) and the others follow. */
+  .vx-content-table { display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr) 100px 80px auto var(--control-md); column-gap: var(--space-3); min-width: 0; border-block-start: var(--rule); }
+  .vx-content-table__rows { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; min-width: 0; }
+  .vx-content-table__head { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; gap: var(--space-3); min-width: 0; padding-inline: var(--space-2); min-block-size: var(--control-sm); border-block-end: var(--rule); color: var(--text-tertiary); font: var(--type-caption-strong); }
   .vx-content-row { display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr) 100px 80px auto var(--control-md); align-items: center; gap: var(--space-3); min-width: 0; padding-inline: var(--space-2); min-block-size: var(--vx-content-row-height); border-block-end: var(--rule); }
+  .vx-content-table .vx-content-row:not(.vx-content-row--empty) { grid-column: 1 / -1; grid-template-columns: subgrid; }
   .vx-content-check { display: flex; align-items: center; justify-content: center; min-block-size: var(--glyph-sm); cursor: pointer; }
   .vx-content-check:has(:disabled) { cursor: default; }
   .vx-content-check input { inline-size: var(--check-size); block-size: var(--check-size); margin: 0; }
@@ -173,7 +176,7 @@
   @container (max-width: 899px) {
     .vx-content-kinds { display: none; }
     .vx-content-kinds-select { display: block; }
-    .vx-content-table__head,
+    .vx-content-table { grid-template-columns: var(--check-size) minmax(0, 1fr) auto var(--control-md); }
     .vx-content-row { grid-template-columns: var(--check-size) minmax(0, 1fr) auto var(--control-md); --vx-content-row-height: 56px; }
     .vx-content-version,
     .vx-content-source { display: none; }
