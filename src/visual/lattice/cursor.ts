@@ -211,6 +211,8 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   let cssHeight = 0;
   let ratio = 1;
   let ink = "#ece7da";
+  /** The root is gliding its accent tokens over to a new accent (tokens.css). */
+  let accentGliding = false;
   let indicator = DEFAULT_ACCENT;
   let overturePlaying = false;
   // Watches the target and every box around it: a control that keeps its size
@@ -492,6 +494,8 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       return;
     }
     if (!inside && !target) { clear(); return; }
+    // The ring takes each step of the accent's glide, like everything drawn in CSS.
+    if (accentGliding) readPalette();
     updateOpacity(now);
     g.clearRect(0, 0, canvas.width, canvas.height);
     if (opacity === 0 && opacityGoal === 0) {
@@ -580,7 +584,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     if (clipped) g.restore();
     else g.globalAlpha = 1;
     setState(target ? keyboardElement ? "focus" : "target" : "pointer");
-    if (opacity !== opacityGoal || moving) schedule(false);
+    if (opacity !== opacityGoal || moving || accentGliding) schedule(false);
   }
 
   function move(event: PointerEvent) {
@@ -764,6 +768,16 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     policyChanged();
     schedule();
   };
+  // A new accent glides on the root, so the colour read when the launcher marks
+  // it is still the old one: follow the glide until it ends.
+  const accentGlide = (event: Event) => {
+    if (event.target !== document.documentElement || (event as TransitionEvent).propertyName !== "--accent-indicator") return;
+    accentGliding = event.type === "transitionrun";
+    readPalette();
+    schedule();
+  };
+  const glideEvents = ["transitionrun", "transitionend", "transitioncancel"] as const;
+  glideEvents.forEach((type) => document.documentElement.addEventListener(type, accentGlide));
   const observer = new MutationObserver(syncAfterTheme);
   observer.observe(document.documentElement, {
     attributes: true,
@@ -796,6 +810,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       clear();
       cancelThemeSync?.();
       observer.disconnect();
+      glideEvents.forEach((type) => document.documentElement.removeEventListener(type, accentGlide));
       targetObserver?.disconnect();
       overtureObserver.disconnect();
       targetResize?.disconnect();

@@ -375,6 +375,39 @@ describe("Lattice cursor halo", () => {
     delete document.documentElement.dataset.accent;
   });
 
+  // The root glides its accent tokens (tokens.css), so the new accent is not
+  // there yet when the launcher marks it: the ring read the old colour at the
+  // start of the glide and kept it. It follows the glide frame by frame now,
+  // with the pointer at rest, and ends on the new accent.
+  it("follows the root's accent glide to the new colour while the pointer rests", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = ":root { --accent-indicator: #0078d4; }";
+    document.head.append(sheet);
+    const glide = (type: string) => document.documentElement.dispatchEvent(
+      Object.assign(new Event(type, { bubbles: true }), { propertyName: "--accent-indicator" }));
+    try {
+      halo = mountCursorHalo(document.body);
+      pointer(document.body, 400, 300); settle();
+      expect(callbacks.size).toBe(0);
+      document.documentElement.dataset.accent = "#e6098e";
+      glide("transitionrun");
+      await Promise.resolve(); frame(2100);
+      expect(context.fillStyle).toBe("#0078d4");
+      sheet.textContent = ":root { --accent-indicator: #7a4090; }";
+      frame(2116);
+      expect(context.fillStyle).toBe("#7a4090");
+      sheet.textContent = ":root { --accent-indicator: #e6098e; }";
+      glide("transitionend");
+      frame(2133);
+      expect(context.fillStyle).toBe("#e6098e");
+      settle(2150);
+      expect(callbacks.size).toBe(0);
+    } finally {
+      sheet.remove();
+      delete document.documentElement.dataset.accent;
+    }
+  });
+
   // The ring is the pointer's own: a spring that chased it trailed 85 px
   // behind a pointer crossing the window at 800 px a second.
   it("keeps the free orbit on a moving pointer instead of trailing it", () => {
