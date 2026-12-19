@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { installContextMenuGuard } from "./nativeContextMenu";
 
 function rightClick(target: Element): boolean {
   const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+function rightClickAt(target: Element, clientX: number, clientY: number): boolean {
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX, clientY });
   target.dispatchEvent(event);
   return event.defaultPrevented;
 }
@@ -51,6 +57,31 @@ describe("native context menu guard", () => {
 
     expect(rightClick(message)).toBe(false);
     expect(rightClick(document.getElementById("other")!)).toBe(true);
+  });
+
+  it("hides the page menu beside the selected text, where the selection only lies inside what was clicked", () => {
+    document.body.innerHTML = `<main><p id="message">Lumen says hello</p><p id="other">Elsewhere</p></main>`;
+    uninstall = installContextMenuGuard(document);
+    const message = document.getElementById("message")!;
+    const range = document.createRange();
+    range.setStart(message.firstChild!, 0);
+    range.setEnd(message.firstChild!, 5);
+    document.getSelection()!.addRange(range);
+    // jsdom lays nothing out: "Lumen" stands at 10..60 x 10..30.
+    const rects = vi.fn(() => [new DOMRect(10, 10, 50, 20)] as unknown as DOMRectList);
+    Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: rects });
+    try {
+      expect(rightClickAt(message, 30, 20)).toBe(false);
+      // The menu key opens at the selection's first line, just above its bottom edge.
+      expect(rightClickAt(message, 10, 29)).toBe(false);
+      expect(rightClickAt(message, 140, 20)).toBe(true);
+      expect(rightClickAt(document.querySelector("main")!, 400, 300)).toBe(true);
+      expect(rightClickAt(document.body, 400, 300)).toBe(true);
+      expect(rightClickAt(document.getElementById("other")!, 30, 60)).toBe(true);
+      expect(rects).toHaveBeenCalled();
+    } finally {
+      delete (Range.prototype as { getClientRects?: unknown }).getClientRects;
+    }
   });
 
   it("leaves a menu the launcher opens itself alone, and can be removed", () => {

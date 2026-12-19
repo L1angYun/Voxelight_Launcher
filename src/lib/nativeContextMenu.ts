@@ -27,30 +27,45 @@ function isTextField(element: Element): boolean {
   return editable !== null && editable !== "false";
 }
 
-function isOnSelectedText(doc: Document, target: Node): boolean {
+/**
+ * Whether the click lands on the selected text itself. A page or a card that
+ * merely holds the selection is not on it, so the point has to fall on one of
+ * the selection's own boxes. The menu key opens the menu at the selection's
+ * first line, which lands there too.
+ */
+function isOnSelectedText(doc: Document, target: Node, x: number, y: number): boolean {
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false;
   for (let index = 0; index < selection.rangeCount; index += 1) {
-    if (selection.getRangeAt(index).intersectsNode(target)) return true;
+    const range = selection.getRangeAt(index);
+    // Without layout (a test page), all that can be known is what the range touches.
+    if (typeof range.getClientRects !== "function") {
+      if (range.intersectsNode(target)) return true;
+      continue;
+    }
+    for (const box of range.getClientRects()) {
+      if (x >= box.left - 1 && x <= box.right + 1 && y >= box.top - 1 && y <= box.bottom + 1) return true;
+    }
   }
   return false;
 }
 
-function keepsNativeMenu(doc: Document, target: EventTarget | null): boolean {
+function keepsNativeMenu(doc: Document, event: MouseEvent): boolean {
+  const { target } = event;
   if (!(target instanceof Node)) return false;
   const element = target instanceof Element ? target : target.parentElement;
   if (element) {
     const field = element.closest("input, textarea, [contenteditable]");
     if (field && isTextField(field)) return true;
   }
-  return isOnSelectedText(doc, target);
+  return isOnSelectedText(doc, target, event.clientX, event.clientY);
 }
 
 /** Suppresses the page menu everywhere else; returns a function that removes the guard. */
 export function installContextMenuGuard(doc: Document): () => void {
   const onContextMenu = (event: MouseEvent) => {
     if (event.defaultPrevented) return;
-    if (keepsNativeMenu(doc, event.target)) return;
+    if (keepsNativeMenu(doc, event)) return;
     event.preventDefault();
   };
   doc.addEventListener("contextmenu", onContextMenu);
