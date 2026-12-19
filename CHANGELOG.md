@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-19
+
+A fix release after 0.7.0. Most of it fixes what turned up once 0.7.0 was out; Lumen can also fill the window and update mods, and the other pages use more of a large screen.
+
 ### Security
 - **Vite 8.3.8.** Vite, which only builds the launcher and serves it while it is being developed, is updated from 8.3.5 for GHSA-p4f5-76q4-ffq7: a development server opened to the network could run code sent to it. The launcher you install does not contain Vite, and its own development server listens only on this PC.
 
