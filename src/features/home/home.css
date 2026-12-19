@@ -90,7 +90,9 @@
   grid-row: 1;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  /* Too short for the title and the panel, the stage keeps the title in view
+     rather than pushing it up under the window bar. */
+  justify-content: safe flex-end;
   min-width: 0;
 }
 .vx-home__identity {
@@ -973,6 +975,18 @@
     /* Pre-L-03 compact stage: the same 480 x 310 character box as the R10 build. */
     --home-character-height: 310px;
   }
+}
+/* A small screen at 150-200% display scale opens the window below its minimum
+   size. The title, the panel and the hotbar close up so they still fit under
+   the window bar; the version picker already names the version the panel's
+   first line repeats. */
+@media (max-height: 470px) {
+  .vx-home { --home-page-block-base: var(--space-3); }
+  .vx-home__identity { margin-block-end: var(--space-2); }
+}
+@media (max-height: 420px) {
+  .vx-home { --home-dock-h: 230px; }
+  .vx-home__dock .vx-launch-console__meta { display: none; }
 }
 }
 @layer overrides {

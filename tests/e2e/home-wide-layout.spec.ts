@@ -94,3 +94,23 @@ test("the hotbar tip stands over the hovered slot in a scaled window", async ({ 
   const tipBox = await rect(page, ".vx-home-hotbar__tip");
   expect(Math.abs(tipBox.x + tipBox.width / 2 - (slotBox.x + slotBox.width / 2))).toBeLessThanOrEqual(2);
 });
+
+// A small screen at 125-200% display scale opens the launcher below its own
+// minimum size (the window fits the free work area). The title, the launch
+// panel and the hotbar still fit under the window bar, and the panel and the
+// hotbar keep one line.
+test("a window fitted to a small screen at high display scale keeps Home inside it", async ({ page }) => {
+  for (const [width, height] of [[1077, 552], [936, 476], [887, 448], [853, 412], [776, 386]] as const) {
+    await openHome(page, width, height);
+    const layout = await rect(page, ".vx-home__layout");
+    const title = await settled(page, ".vx-home__console-name");
+    const dock = await settled(page, ".vx-home__dock");
+    const hotbar = await settled(page, ".vx-home-hotbar__bar");
+    const size = `${width}x${height}`;
+    expect(title.y, `${size}: the title is under the window bar`).toBeGreaterThanOrEqual(layout.y);
+    expect(dock.y + dock.height, `${size}: the panel runs off the window`).toBeLessThanOrEqual(height + .5);
+    expect(hotbar.y + hotbar.height, `${size}: the hotbar runs off the window`).toBeLessThanOrEqual(height + .5);
+    expect(Math.abs(hotbar.y + hotbar.height - (dock.y + dock.height)), `${size}: the hotbar and the panel part`).toBeLessThanOrEqual(1);
+    await expect(page.locator(".vx-launch-console__launch").first(), size).toBeInViewport({ ratio: 1 });
+  }
+});
