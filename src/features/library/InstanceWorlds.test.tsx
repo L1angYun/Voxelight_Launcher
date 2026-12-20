@@ -5,7 +5,7 @@ import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLauncherI18n } from "../../i18n";
 import { command } from "../../lib/launcher";
-import { pickLauncherPaths } from "../../lib/nativePaths";
+import { pickLauncherPath, pickLauncherPaths } from "../../lib/nativePaths";
 import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { InstanceWorlds } from "./InstanceWorlds";
 
@@ -19,26 +19,26 @@ const launcher = vi.hoisted(() => ({
   run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
 }));
 vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: [], run: launcher.run }) }));
-vi.mock("../../app/AppearanceProvider", () => ({
-  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
-}));
+const appearance = vi.hoisted(() => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }));
+vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearance }));
 vi.mock("../../visual/glass/GlassSystem", () => ({
   GlassSurface: ({ children, className }: { children: ReactNode; className?: string }) => createElement("div", { className }, children),
 }));
 
 const commandMock = vi.mocked(command);
+const pickLauncherPathMock = vi.mocked(pickLauncherPath);
 const pickLauncherPathsMock = vi.mocked(pickLauncherPaths);
 const confirmMock = vi.fn<ConfirmFn>(async () => true);
 let root: Root;
 let container: HTMLDivElement;
 let packs: { fileName: string; name: string; isDirectory: boolean; enabled: boolean; sizeBytes: number }[];
 
-async function render() {
+async function render(instanceId = "fixture", versionId = "1.21.1") {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
     createElement(ConfirmContext.Provider, { value: confirmMock },
-      createElement(InstanceWorlds, { versionId: "1.21.1", instanceId: "fixture" })))));
+      createElement(InstanceWorlds, { versionId, instanceId })))));
 }
 
 it("keeps the worlds when only the screenshots cannot be read", async () => {
@@ -60,6 +60,7 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   packs = [{ fileName: "Terralith.zip", name: "Terralith", isDirectory: false, enabled: true, sizeBytes: 2048 }];
   commandMock.mockReset();
+  pickLauncherPathMock.mockReset();
   pickLauncherPathsMock.mockReset();
   confirmMock.mockReset();
   confirmMock.mockResolvedValue(true);
@@ -96,6 +97,228 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.restoreAllMocks();
+});
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+describe("Aurora world backups", () => {
+  const outputPath = "Aurora.zip";
+  const originalAppearance = { ...appearance };
+  const rows = () => [...container.querySelectorAll<HTMLElement>(".vx-world-row")];
+  const copies = () => container.querySelector<HTMLElement>(".vx-world-row__copies");
+  const backup = (index = 0) => act(async () => rows()[index].querySelector<HTMLButtonElement>('[aria-label="Back up world"]')!.click());
+  const saved = () => container.textContent?.includes("World backup saved.");
+  const animations = vi.fn<() => { finished: Promise<void> }[]>();
+  const original = Object.getOwnPropertyDescriptor(HTMLSpanElement.prototype, "getAnimations");
+
+  beforeEach(() => {
+    Object.assign(appearance, { effects: "full", reducedMotion: false });
+    pickLauncherPathMock.mockResolvedValue(outputPath);
+    commandMock.mockImplementation(async (name) => name === "list_worlds" ? [
+      { folderName: "Aurora", name: "Aurora", sizeBytes: 4096, hardcore: false, iconDataUrl: "data:image/png;base64,AA==" },
+      { folderName: "Aurora-2", name: "Aurora", sizeBytes: 1024, hardcore: false },
+    ] : []);
+    // jsdom has no CSS timeline. Resolve the actual layers independently of the native command.
+    animations.mockReset().mockReturnValue([]);
+    Object.defineProperty(HTMLSpanElement.prototype, "getAnimations", {
+      configurable: true,
+      value(this: HTMLElement, options?: GetAnimationsOptions) {
+        return options?.subtree && this.matches(".vx-world-row__copies") ? animations() : [];
+      },
+    });
+  });
+
+  afterEach(() => {
+    Object.assign(appearance, originalAppearance);
+    if (original) Object.defineProperty(HTMLSpanElement.prototype, "getAnimations", original);
+    else Reflect.deleteProperty(HTMLSpanElement.prototype, "getAnimations");
+  });
+
+  it("stacks only the chosen folder after the picker and waits for the real save", async () => {
+    const picker = deferred<string>();
+    const write = deferred();
+    const fold = deferred();
+    pickLauncherPathMock.mockReturnValueOnce(picker.promise);
+    await render();
+    commandMock.mockReturnValueOnce(write.promise);
+    await backup();
+    expect(pickLauncherPathMock).toHaveBeenCalledWith("worldWrite", "Aurora.zip");
+    expect(commandMock).not.toHaveBeenCalledWith("backup_world", expect.anything());
+    expect(copies()).toBeNull();
+
+    await act(async () => picker.resolve(outputPath));
+    expect(commandMock).toHaveBeenCalledWith("backup_world", {
+      versionId: "1.21.1", instanceId: "fixture", worldFolder: "Aurora", outputPath,
+    });
+    const [first, second] = rows();
+    expect(first.getAttribute("aria-busy")).toBe("true");
+    expect(first.querySelectorAll(".vx-world-row__copies img")).toHaveLength(2);
+    expect(copies()?.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(second.querySelector(".vx-world-row__copies")).toBeNull();
+    expect(second.hasAttribute("aria-busy")).toBe(false);
+    expect(container.querySelector('[role="progressbar"], progress')).toBeNull();
+    await backup(1);
+    expect(pickLauncherPathMock).toHaveBeenCalledTimes(1);
+    expect(animations).not.toHaveBeenCalled();
+    expect(copies()?.hasAttribute("data-folding")).toBe(false);
+    expect(saved()).toBe(false);
+
+    animations.mockReturnValueOnce([]).mockReturnValueOnce([{ finished: fold.promise }]);
+    await act(async () => write.resolve());
+    expect(first.hasAttribute("aria-busy")).toBe(false);
+    expect(copies()?.dataset.folding).toBe("true");
+    expect(saved()).toBe(true);
+    await act(async () => fold.resolve());
+    expect(copies()).toBeNull();
+    expect(first.querySelectorAll("img")).toHaveLength(1);
+  });
+
+  it("lets both globe copies rise before folding an immediate save from the menu", async () => {
+    const far = deferred();
+    const near = deferred();
+    const fold = deferred();
+    animations.mockReturnValueOnce([{ finished: far.promise }, { finished: near.promise }])
+      .mockReturnValueOnce([{ finished: fold.promise }]);
+    await render();
+    const more = rows()[1].querySelector<HTMLButtonElement>(".vx-menu__trigger")!;
+    Object.defineProperty(more, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(200, 200, 32, 32) });
+    await act(async () => more.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>(".vx-menu__item")]
+      .find((item) => item.textContent?.includes("Back up world"))!.click());
+    expect(commandMock).toHaveBeenCalledWith("backup_world", expect.objectContaining({ worldFolder: "Aurora-2" }));
+    expect(saved()).toBe(true);
+    expect(rows()[1].querySelectorAll(".vx-world-row__copies svg")).toHaveLength(2);
+    await act(async () => far.resolve());
+    expect(copies()?.hasAttribute("data-folding")).toBe(false);
+    await act(async () => near.resolve());
+    expect(copies()?.dataset.folding).toBe("true");
+    await act(async () => fold.resolve());
+    expect(copies()).toBeNull();
+  });
+
+  it("clears the last success on cancellation and never starts a write on picker failure", async () => {
+    appearance.reducedMotion = true;
+    await render();
+    await backup();
+    expect(saved()).toBe(true);
+    commandMock.mockClear();
+    pickLauncherPathMock.mockResolvedValueOnce(null);
+    await backup();
+    expect(saved()).toBe(false);
+    expect(copies()).toBeNull();
+    expect(container.querySelector("[role=alert]")).toBeNull();
+    pickLauncherPathMock.mockRejectedValueOnce({ code: "resource.unavailable" });
+    await backup();
+    expect(container.querySelector("[role=alert]")).not.toBeNull();
+    expect(copies()).toBeNull();
+    expect(commandMock).not.toHaveBeenCalled();
+  });
+
+  it("drops the copies without folding when the write fails", async () => {
+    const write = deferred();
+    await render();
+    commandMock.mockReturnValueOnce(write.promise);
+    await backup();
+    expect(copies()).not.toBeNull();
+    await act(async () => write.reject({ code: "resource.unavailable" }));
+    expect(animations).not.toHaveBeenCalled();
+    expect(copies()).toBeNull();
+    expect(saved()).toBe(false);
+    expect(container.querySelector("[role=alert]")).not.toBeNull();
+    expect(rows()[0].hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it.each(["path", "error"])("ignores a late picker %s after a version change", async (outcome) => {
+    const picker = deferred<string>();
+    pickLauncherPathMock.mockReturnValueOnce(picker.promise);
+    await render();
+    await backup();
+    await render("fixture", "1.21.2");
+    await act(async () => outcome === "path" ? picker.resolve(outputPath) : picker.reject({ code: "resource.unavailable" }));
+    expect(commandMock).not.toHaveBeenCalledWith("backup_world", expect.anything());
+    expect(container.querySelector("[role=alert]")).toBeNull();
+    expect(copies()).toBeNull();
+    expect(saved()).toBe(false);
+  });
+
+  it.each(["success", "failure"])("ignores a late %s while the same folder in another instance is saving", async (outcome) => {
+    const previous = deferred();
+    const current = deferred();
+    await render();
+    commandMock.mockReturnValueOnce(previous.promise);
+    await backup();
+    await render("other");
+    expect(copies()).toBeNull();
+    commandMock.mockReturnValueOnce(current.promise);
+    await backup();
+    const stack = copies();
+    expect(stack).not.toBeNull();
+    await act(async () => outcome === "success" ? previous.resolve() : previous.reject({ code: "resource.unavailable" }));
+    expect(copies()).toBe(stack);
+    expect(animations).not.toHaveBeenCalled();
+    expect(saved()).toBe(false);
+    expect(container.querySelector("[role=alert]")).toBeNull();
+    await act(async () => current.resolve());
+    expect(saved()).toBe(true);
+    expect(copies()).toBeNull();
+  });
+
+  it("does not replay a save that finished while the folder was filtered out", async () => {
+    const write = deferred();
+    await render();
+    commandMock.mockReturnValueOnce(write.promise);
+    await backup();
+    const search = container.querySelector<HTMLInputElement>('.vx-worlds__toolbar input[type="search"]')!;
+    const filter = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await filter("Aurora-2");
+    expect(rows()).toHaveLength(1);
+    expect(copies()).toBeNull();
+    await act(async () => write.resolve());
+    expect(saved()).toBe(true);
+    await filter("");
+    expect(rows()).toHaveLength(2);
+    expect(copies()).toBeNull();
+    expect(animations).not.toHaveBeenCalled();
+  });
+
+  it("keeps a repeat backup independent of the previous fold", async () => {
+    const fold = deferred();
+    const next = deferred();
+    animations.mockReturnValueOnce([]).mockReturnValueOnce([{ finished: fold.promise }]);
+    await render();
+    await backup();
+    expect(copies()?.dataset.folding).toBe("true");
+    commandMock.mockReturnValueOnce(next.promise);
+    await backup();
+    await act(async () => fold.resolve());
+    expect(copies()?.hasAttribute("data-folding")).toBe(false);
+    expect(rows()[0].getAttribute("aria-busy")).toBe("true");
+    await act(async () => next.resolve());
+    expect(copies()).toBeNull();
+  });
+
+  it.each([
+    { effects: "lite" }, { reducedTransparency: true }, { reducedMotion: true }, { highContrast: true },
+  ])("keeps a static stack until success for %j", async (mode) => {
+    Object.assign(appearance, mode);
+    const write = deferred();
+    await render();
+    commandMock.mockReturnValueOnce(write.promise);
+    await backup();
+    expect(copies()?.children).toHaveLength(2);
+    await act(async () => write.resolve());
+    expect(copies()).toBeNull();
+    expect(animations).not.toHaveBeenCalled();
+    expect(saved()).toBe(true);
+  });
 });
 
 describe("instance worlds workspace", () => {

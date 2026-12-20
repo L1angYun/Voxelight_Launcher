@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, Globe2, Image, Package, RefreshCw, Trash2, Upload } from "lucide-react";
 import { command } from "../../lib/launcher";
@@ -14,9 +14,11 @@ import { Collapse } from "../../components/ui/Collapse";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
 import { ICON } from "../../design/icons";
+import { useMotionTier } from "../../design/useMotionTier";
 import { LoadingSwap } from "../../components/ui/LoadingSwap";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { ResourceSwitch } from "./InstanceContent";
+import type { World } from "./types";
 import { useWorlds } from "./useInstanceContent";
 import { useWorldDatapacks } from "./useWorldDatapacks";
 import { errorText, noticeText, sizeText } from "./utils";
@@ -27,6 +29,11 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
   const { run } = useLauncher();
   const manager = useWorlds(versionId, instanceId);
   const { worlds, screenshots, preview, worldName, setWorldName, busy, error, notice } = manager;
+  const { backup, clearBackup } = manager;
+  const { tier } = useMotionTier();
+  const copies = useRef<HTMLSpanElement>(null);
+  const [foldingRequest, setFoldingRequest] = useState<number | null>(null);
+  const folding = backup?.request === foldingRequest;
   const [query, setQuery] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [datapackWorld, setDatapackWorld] = useState<string | null>(null);
@@ -47,6 +54,41 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
   useEffect(() => {
     if (datapackWorld && !worlds.some((world) => world.folderName === datapackWorld)) setDatapackWorld(null);
   }, [datapackWorld, worlds]);
+
+  useEffect(() => {
+    if (!backup?.saved) return;
+    const stack = copies.current;
+    if (!stack || tier !== "full") {
+      clearBackup(backup.request);
+      return;
+    }
+
+    // A fast save can be the first render of the copies. Let both layers open
+    // before folding, without holding the command or timing a long backup.
+    let active = true;
+    const animations = stack.getAnimations?.({ subtree: true }) ?? [];
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (!active) return;
+      if (folding || copies.current !== stack) clearBackup(backup.request);
+      else setFoldingRequest(backup.request);
+    });
+    return () => { active = false; };
+  }, [backup, clearBackup, folding, tier]);
+
+  function renderWorldIcon(world: World) {
+    const icon = world.iconDataUrl ? <img src={world.iconDataUrl} alt="" /> : <Globe2 size={ICON.xl} />;
+    return (
+      <span className="vx-world-row__stack" aria-hidden="true">
+        {backup?.folderName === world.folderName ? (
+          <span className="vx-world-row__copies" key={backup.request} ref={copies} data-folding={folding || undefined}>
+            <span className="vx-world-row__icon">{icon}</span>
+            <span className="vx-world-row__icon">{icon}</span>
+          </span>
+        ) : null}
+        <span className="vx-world-row__icon">{icon}</span>
+      </span>
+    );
+  }
 
   const term = query.trim().toLocaleLowerCase();
   const visible = term
@@ -97,10 +139,8 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
         {visible.length ? (
           <div className="vx-worlds__list vx-arrive" role="list" aria-label={t("library:worlds")}>
             {visible.map((world) => (
-              <div className="vx-world-row" role="listitem" key={world.folderName}>
-                <span className="vx-world-row__icon" aria-hidden="true">
-                  {world.iconDataUrl ? <img src={world.iconDataUrl} alt="" /> : <Globe2 size={ICON.xl} />}
-                </span>
+              <div className="vx-world-row" role="listitem" key={world.folderName} aria-busy={busy === `backup:${world.folderName}` || undefined}>
+                {renderWorldIcon(world)}
                 <div className="vx-world-row__name">
                   <strong>{world.name}</strong>
                   <small>

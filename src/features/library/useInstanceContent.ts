@@ -999,12 +999,19 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
   };
 }
 
+interface WorldBackup {
+  request: number;
+  folderName: string;
+  saved: boolean;
+}
+
 export function useWorlds(versionId: string, instanceId?: string) {
   const { t } = useTranslation();
   const [worlds, setWorlds] = useState<World[]>([]);
   const [screenshots, setScreenshots] = useState<Screenshot[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [worldName, setWorldName] = useState("");
+  const [backup, setBackup] = useState<WorldBackup | null>(null);
   const [busy, setBusy] = useState(versionId && desktop ? "worlds" : "");
   const [error, setError] = useState<string | { code: string; fileName: string }>("");
   const [notice, setNotice] = useState("");
@@ -1032,6 +1039,7 @@ export function useWorlds(versionId: string, instanceId?: string) {
     ++generation.current;
     setWorlds([]);
     setScreenshots([]);
+    setBackup(null);
     setPreview(null);
     setError("");
     setNotice("");
@@ -1063,25 +1071,43 @@ export function useWorlds(versionId: string, instanceId?: string) {
     }
   }, [busy, instanceId, refresh, t, versionId, worldName]);
 
+  const clearBackup = useCallback((request: number) => {
+    setBackup((current) => current?.request === request ? null : current);
+  }, []);
+
   const backupWorld = useCallback(async (world: World) => {
     if (!desktop || busy) return;
+    const selection = generation.current;
+    setBackup(null);
+    setNotice((current) => current === "worldBackedUp" ? "" : current);
     let outputPath: string | null = null;
     try { outputPath = await pickLauncherPath("worldWrite", `${world.folderName}.zip`); }
-    catch (cause) { setError(normalizeError(cause).code); return; }
-    if (!outputPath) return;
+    catch (cause) {
+      if (selection === generation.current) setError(normalizeError(cause).code);
+      return;
+    }
+    if (!outputPath || selection !== generation.current) return;
+
     const request = ++generation.current;
+    const pending = { request, folderName: world.folderName, saved: false };
+    setBackup(pending);
     setBusy(`backup:${world.folderName}`);
     setError("");
     try {
       await command("backup_world", { versionId, instanceId, worldFolder: world.folderName, outputPath });
       if (request !== generation.current) return;
+      setBackup({ ...pending, saved: true });
       setNotice("worldBackedUp");
     } catch (cause) {
-      if (request === generation.current) setError(normalizeError(cause).code);
+      if (request === generation.current) {
+        setError(normalizeError(cause).code);
+        setBackup(null);
+      }
     } finally {
       if (request === generation.current) setBusy("");
+      else clearBackup(request);
     }
-  }, [busy, instanceId, t, versionId]);
+  }, [busy, clearBackup, instanceId, versionId]);
 
   const readScreenshot = useCallback(async (fileName: string) => {
     if (!desktop || busy) return;
@@ -1100,7 +1126,7 @@ export function useWorlds(versionId: string, instanceId?: string) {
   }, [busy, instanceId, versionId]);
 
   return {
-    worlds, screenshots, preview, worldName, setWorldName, busy, notice, importWorld, backupWorld, readScreenshot,
+    worlds, screenshots, preview, worldName, setWorldName, busy, notice, importWorld, backupWorld, backup, clearBackup, readScreenshot,
     error: typeof error === "string" ? error : error.code,
     retry: () => typeof error === "string" ? refresh() : readScreenshot(error.fileName),
     clearPreview: () => setPreview(null),
