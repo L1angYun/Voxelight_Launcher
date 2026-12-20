@@ -2,10 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { inspectStylesheet, compareSpacingBudget, compareMotionTierBaseline, compareFontSizeBaseline, repeatedSelectorLists,
-  alwaysDefinedTokens, definedTokenFallbacks, tokenConsumers, mirroredTokenReaders, inspectDesign } from "../../scripts/check-design-tokens.mjs";
+  alwaysDefinedTokens, definedTokenFallbacks, tokenConsumers, mirroredTokenReaders, inlineStyleErrors, inspectDesign } from "../../scripts/check-design-tokens.mjs";
 
 const inspect = (css, filename = "src/features/demo.css") => inspectStylesheet(css, filename);
 const has = (result, fragment) => result.errors.some(error => error.includes(fragment));
+
+test("inline JSX styles cannot reintroduce literal colours, spacing or radii", () => {
+  const filename = "setup/src/steps/WelcomeStep.tsx";
+  const errors = inlineStyleErrors('const el = <Scale style={{ marginRight: 4, gap: "2px", borderRadius: 6, color: "#fff" }} />;', filename);
+  assert.equal(errors.length, 4);
+  for (const prop of ["marginRight", "gap", "borderRadius", "color"])
+    assert.ok(errors.some(error => error.includes(filename + ":1:") && error.includes(prop)), prop);
+  const allowed = 'const el = <div style={{ padding: 0, gap: "var(--space-half)", borderRadius: "50%", color: tint }} />;';
+  assert.deepEqual(inlineStyleErrors(allowed, filename), []);
+  assert.deepEqual(inlineStyleErrors("// <div style={{ padding: 12 }} />", filename), []);
+});
 
 test("R1 panel curves keep the full six–twelve–sixteen–pill scale", () => {
   assert.deepEqual(inspect(":root { --radius-sm: 6px; --radius-md: 12px; --radius-lg: 16px; --radius-pill: 999px; }", "src/design/tokens.css").errors, []);
@@ -292,6 +303,8 @@ test("R23 every token is read by at least two files, composition and mirrors inc
 test("the repository keeps one declaration per token, no dead fallbacks and no single-reader tokens (R12)", () => {
   const result = inspectDesign(fileURLToPath(new URL("../../", import.meta.url)));
   for (const rule of ["R20", "R21", "R23"]) assert.deepEqual(ruleErrors(result, rule), [], rule);
+  assert.equal(result.files["setup/src/setup.css"], 0, "Setup must pass the same spacing checks as the launcher");
+  assert.deepEqual(result.errors.filter(error => error.startsWith("setup/src/")), []);
   assert.ok(result.tokens.declared > 200);
   assert.deepEqual(result.tokens.thin, []);
 });

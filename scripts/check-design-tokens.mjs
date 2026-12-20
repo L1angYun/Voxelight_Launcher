@@ -1,6 +1,6 @@
 import { parse } from "postcss";
 import ts from "typescript";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, relative, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SPRING_TOKEN_SOURCES, TIMING_TOKEN_SOURCES, WORLD_EASE_TOKEN } from "./generate-spring-easing.mjs";
@@ -495,6 +495,46 @@ export function mirroredTokenReaders() {
   const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new Map([...mirrors].map(([token, reader]) => [token, new RegExp(`(?<![\\w$])${escape(reader)}(?![\\w])`)]));
 }
+// React converts nonzero numeric spacing and radii to pixels. Check literal
+// JSX style objects as well as stylesheets, leaving measured values alone.
+export function inlineStyleErrors(text, filename) {
+  if (!filename.endsWith(".tsx") || !/\bstyle\s*=/.test(text)) return [];
+  const source = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, false);
+  const errors = [];
+  function unwrap(node) {
+    while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node))
+      node = node.expression;
+    return node;
+  }
+  function checkField(field) {
+    if (!ts.isPropertyAssignment(field) || !field.name.text) return;
+    const name = field.name.text;
+    const prop = name.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
+    const literal = unwrap(field.initializer);
+    const value = ts.isStringLiteralLike(literal) ? literal.text : literal.getText(source);
+    const numeric = /^-?\d*\.?\d+$/.test(value);
+    if (!ts.isStringLiteralLike(literal) && !numeric) return;
+    const pixels = numeric && Number(value) !== 0;
+    const spacing = /^(?:margin|padding)(?:-|$)|^(?:row-|column-)?gap$/.test(prop);
+    const radius = /^border(?:-.*)?-radius$/.test(prop);
+    if ((spacing && (pixels || spacingLiteralCount(value))) || (radius && !tokenRadius(value))
+      || colorLiteral(value, { prop }, filename, []).length) {
+      const { line } = source.getLineAndCharacterOfPosition(field.getStart(source));
+      errors.push(filename + ":" + (line + 1) + ": inline " + name + " must use a design token (" + value + ")");
+    }
+  }
+  function visit(node) {
+    if (ts.isJsxAttribute(node) && node.name.text === "style" && node.initializer
+      && ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+      const style = unwrap(node.initializer.expression);
+      if (ts.isObjectLiteralExpression(style)) style.properties.forEach(checkField);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return errors;
+}
+
 /** Script text with its comments blanked, parsed rather than pattern-matched. */
 export function scriptCode(text, fileName) {
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false);
@@ -735,7 +775,10 @@ export function inspectDesign(root) {
     }
     return found;
   };
+  // Setup imports the launcher's tokens and follows the same stylesheet rules.
   const all = collect(join(root, "src"));
+  const setup = join(root, "setup/src");
+  if (existsSync(setup)) collect(setup, all);
   const files = all.filter(file => file.endsWith(".css")), scripts = all.filter(file => !file.endsWith(".css"));
   const tokensCss = readFileSync(join(root, "src/design/tokens.css"), "utf8");
   const definedTokens = alwaysDefinedTokens(tokensCss);
@@ -751,14 +794,11 @@ export function inspectDesign(root) {
   // R21 covers inline styles in scripts too (style objects, cssText).
   for (const file of scripts.sort()) {
     const name = relative(root, file).replaceAll("\\", "/"), text = readFileSync(file, "utf8");
+    errors.push(...inlineStyleErrors(text, name));
     for (const { name: token, line } of definedTokenFallbacks(text, definedTokens))
       errors.push(`${name}:${line}: ${token} is always defined in tokens.css; drop its var() fallback (R21)`);
     sources.push({ name, text });
   }
-  // The setup app shares tokens.css, so its stylesheets and scripts count as readers.
-  let setupFiles = [];
-  try { setupFiles = collect(join(root, "setup/src")); } catch { /* no setup app in this tree */ }
-  for (const file of setupFiles) sources.push({ name: relative(root, file).replaceAll("\\", "/"), text: readFileSync(file, "utf8") });
   const tokens = tokenConsumers(tokensCss, sources);
   for (const { name, line, files } of tokens.thin)
     errors.push(`src/design/tokens.css:${line}: ${name} is read by ${files.length ? `only ${files[0]}` : "nothing"}; `

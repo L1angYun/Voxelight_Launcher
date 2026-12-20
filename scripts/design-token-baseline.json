@@ -1,6 +1,7 @@
 {
   "spacingPixels": 0,
   "files": {
+    "setup/src/setup.css": 0,
     "src/app/file-drop.css": 0,
     "src/app/home-background.css": 0,
     "src/app/shell.css": 0,
