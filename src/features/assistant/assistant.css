@@ -9,29 +9,119 @@
   height: var(--assistant-height);
   max-height: calc(100dvh - var(--space-6));
   padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
+  color: var(--text-primary);
 }
 
 .vx-assistant-dialog[open] {
   display: flex;
 }
 
-/* Maximize grows Lumen to the window and back on the same ease, so the edges
-   travel instead of jumping. The open and close motion stays as it was. */
-.vx-assistant-dialog {
-  transition:
-    opacity var(--duration-overlay) var(--ease-overlay),
-    transform var(--duration-overlay) var(--ease-overlay),
-    display var(--duration-overlay) var(--ease-overlay) allow-discrete,
-    overlay var(--duration-overlay) var(--ease-overlay) allow-discrete,
-    width var(--duration-slow) var(--ease-out),
-    height var(--duration-slow) var(--ease-out);
-}
-
 .vx-assistant-dialog--maximized {
   --assistant-height: calc(100dvh - var(--space-6));
   width: calc(100vw - var(--space-6));
+}
+
+/* The glass sheet lives one level below the top-layer dialog box, so Maximize
+   and Restore can glide it with transform and clip-path on a layout that is
+   already final: the conversation is laid out once and never reflows. */
+.vx-assistant-surface {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* While the sheet is clipped between the two sizes, its own border and shadow
+   are clipped too. A frame of straight edges and corners plus a shadow box
+   redraws them, moved with transforms only. */
+.vx-assistant-shadow,
+.vx-assistant-frame {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+
+.vx-assistant-dialog[data-gliding="true"] .vx-assistant-shadow,
+.vx-assistant-dialog[data-gliding="true"] .vx-assistant-frame {
+  display: block;
+}
+
+.vx-assistant-shadow {
+  z-index: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-5);
+}
+
+.vx-assistant-frame {
+  --vx-glide-border: 1px;
+  --vx-glide-radius: var(--radius-lg);
+  z-index: 2;
+  color: var(--glass-rim-outer);
+}
+
+.vx-assistant-frame i {
+  position: absolute;
+  display: block;
+  box-sizing: border-box;
+  transform-origin: center;
+}
+
+.vx-assistant-frame__top,
+.vx-assistant-frame__bottom,
+.vx-assistant-frame__left,
+.vx-assistant-frame__right {
+  background: currentColor;
+}
+
+.vx-assistant-frame__top-rim {
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+.vx-assistant-frame__tl,
+.vx-assistant-frame__tr,
+.vx-assistant-frame__bl,
+.vx-assistant-frame__br {
+  width: var(--vx-glide-radius);
+  height: var(--vx-glide-radius);
+  border: 0 solid currentColor;
+}
+
+.vx-assistant-frame__tl {
+  border-top-width: var(--vx-glide-border);
+  border-left-width: var(--vx-glide-border);
+  border-top-left-radius: var(--vx-glide-radius);
+}
+
+.vx-assistant-frame__tr {
+  border-top-width: var(--vx-glide-border);
+  border-right-width: var(--vx-glide-border);
+  border-top-right-radius: var(--vx-glide-radius);
+}
+
+.vx-assistant-frame__bl {
+  border-bottom-width: var(--vx-glide-border);
+  border-left-width: var(--vx-glide-border);
+  border-bottom-left-radius: var(--vx-glide-radius);
+}
+
+.vx-assistant-frame__br {
+  border-bottom-width: var(--vx-glide-border);
+  border-right-width: var(--vx-glide-border);
+  border-bottom-right-radius: var(--vx-glide-radius);
 }
 
 /* The title and the provider/model meta share one 64 px row with the close
@@ -104,8 +194,9 @@
      centred, so lines do not stretch across a wide screen; the room goes to
      height. The side space always follows the dialog's width, in both
      directions of the resize, so the column never jumps; at the normal width
-     it is the usual 24. */
-  padding-inline: max(var(--space-5), calc((100% - var(--dialog-width-xl)) / 2 + var(--space-5)));
+     it is the usual 24. The extra 1 px is the sheet's border on each side. */
+  --vx-assistant-shell-inset: max(var(--space-5), calc((100% - var(--dialog-width-xl)) / 2 + var(--space-5) + 1px));
+  padding-inline: var(--vx-assistant-shell-inset);
 }
 
 /* 32 px context strip: readiness on the left, one badge per context fact and
@@ -181,10 +272,9 @@
 
 /* The reading well: the shared sunken surface, one scroll area, padding 16. */
 .vx-assistant-transcript {
-  display: grid;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
-  gap: var(--space-3);
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -192,9 +282,34 @@
   scrollbar-gutter: stable;
 }
 
+.vx-assistant-transcript-content {
+  display: grid;
+  align-content: start;
+  flex: 1 0 auto;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 /* A new conversation starts in the middle of the well; the first message
    takes over from the top. */
-.vx-assistant-transcript:has(> .vx-assistant-empty) { align-content: safe center; }
+.vx-assistant-transcript:has(> .vx-assistant-transcript-content > .vx-assistant-empty) .vx-assistant-transcript-content {
+  align-content: safe center;
+}
+
+.vx-assistant-transcript-rim {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  inset-inline: var(--radius-md);
+  inset-block-end: 0;
+  height: 1px;
+  background: var(--border-subtle);
+  pointer-events: none;
+}
+
+.vx-assistant-dialog[data-gliding="true"] .vx-assistant-transcript-rim {
+  display: block;
+}
 
 .vx-assistant-empty {
   display: grid;

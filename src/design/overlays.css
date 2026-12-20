@@ -49,6 +49,9 @@
   width: min(var(--dialog-width), calc(100vw - var(--space-6)));
   max-height: min(760px, calc(100vh - var(--space-7)));
   padding: var(--space-5);
+}
+.vx-dialog,
+.vx-dialog__surface {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   background: var(--surface-overlay);

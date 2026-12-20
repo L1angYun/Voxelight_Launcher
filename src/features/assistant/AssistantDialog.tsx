@@ -38,6 +38,7 @@ import type {
 import { serviceWords } from "./serviceWords";
 import { ChildReport } from "./ChildReport";
 import { mapTraceStatus, visibleSummary } from "./traceSteps";
+import { useAssistantGlide } from "./useAssistantGlide";
 import { CUSTOM_PRESET, presetFor } from "../settings/assistantPresets";
 import "./assistant.css";
 
@@ -290,7 +291,7 @@ export function AssistantDialog({
   const sessionIdRef = useRef<string | null>(null);
   // When the conversation last finished a turn; Rust times it out from there.
   const lastTurnAtRef = useRef(0);
-  const [maximized, setMaximized] = useState(false);
+  const { maximized, sheetMaximized, dialogRef, toggleMaximized } = useAssistantGlide(open, transcriptRef);
   const wakeIdRef = useRef<string | null>(null);
   const afterWakeRef = useRef<{ id: string; useAuto?: boolean } | undefined>(undefined);
   const childWatchRef = useRef<{ sessionId: string; watch: Promise<ChildWatch | null> } | null>(null);
@@ -930,10 +931,26 @@ export function AssistantDialog({
       open={open}
       onOpenChange={onOpenChange}
       glide={false}
+      dialogRef={dialogRef}
+      surfaceClassName="vx-assistant-surface"
+      dialogLayers={<>
+        <div className="vx-assistant-shadow" aria-hidden="true" />
+        <div className="vx-assistant-frame" aria-hidden="true">
+          <i className="vx-assistant-frame__top" />
+          <i className="vx-assistant-frame__top-rim" />
+          <i className="vx-assistant-frame__bottom" />
+          <i className="vx-assistant-frame__left" />
+          <i className="vx-assistant-frame__right" />
+          <i className="vx-assistant-frame__tl" />
+          <i className="vx-assistant-frame__tr" />
+          <i className="vx-assistant-frame__bl" />
+          <i className="vx-assistant-frame__br" />
+        </div>
+      </>}
       title={t("shell:assistant.title")}
       description={headerMeta}
       closeLabel={t("common:a11y.closeDialog")}
-      className={maximized ? "vx-assistant-dialog vx-assistant-dialog--maximized" : "vx-assistant-dialog"}
+      className={sheetMaximized ? "vx-assistant-dialog vx-assistant-dialog--maximized" : "vx-assistant-dialog"}
       titleIcon={<LumenMark width={20} height={20} />}
       headerActions={<>
         {switcher && status ? (
@@ -955,7 +972,7 @@ export function AssistantDialog({
           label={maximized ? t("common:actions.restore") : t("common:actions.maximize")}
           icon={maximized ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
           aria-pressed={maximized}
-          onClick={() => setMaximized((value) => !value)}
+          onClick={toggleMaximized}
         />
       </>}
     >
@@ -999,6 +1016,7 @@ export function AssistantDialog({
             aria-live="polite"
             onScroll={handleTranscriptScroll}
           >
+            <div className="vx-assistant-transcript-content">
             {entries.length === 0 ? (
               <div className="vx-assistant-empty">
                 <LumenStar />
@@ -1128,7 +1146,10 @@ export function AssistantDialog({
                 {errorMessage(error)}
               </Notice>
             ) : null}
+            </div>
           </div>
+
+          <i className="vx-assistant-transcript-rim" aria-hidden="true" />
 
           <Button
             className="vx-assistant-jump"

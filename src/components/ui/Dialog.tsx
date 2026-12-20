@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { IconButton } from "./Button";
@@ -47,6 +47,14 @@ export interface DialogProps {
   /** The dialog follows its content's height. Off for a dialog of a fixed size whose
       body lays out its own columns (the assistant, the palette, the create dialog). */
   glide?: boolean;
+  /** Put the glass sheet, border and shadow on one child surface so a feature can
+      glide that sheet inside the transparent top-layer dialog box. */
+  surfaceClassName?: string;
+  /** Decorative layers inside the top-layer dialog box, such as a frame drawn
+      over a sheet that is being clipped during a glide. */
+  dialogLayers?: ReactNode;
+  /** Gives a feature access to the native dialog element, e.g. to glide its own sheet. */
+  dialogRef?: { current: HTMLDialogElement | null };
 }
 
 export function Dialog({
@@ -62,6 +70,9 @@ export function Dialog({
   headerActions,
   titleIcon,
   glide = true,
+  surfaceClassName,
+  dialogLayers,
+  dialogRef,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
@@ -90,6 +101,12 @@ export function Dialog({
   }, []);
 
   const wasOpenRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!dialogRef) return;
+    dialogRef.current = ref.current;
+    return () => { dialogRef.current = null; };
+  }, [dialogRef]);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -189,11 +206,30 @@ export function Dialog({
     }
   }
 
+  const header = (
+    <div className="vx-dialog__header">
+      {titleIcon ? <span className="vx-dialog__title-icon" aria-hidden="true">{titleIcon}</span> : null}
+      <div>
+        <h2 id={titleId} tabIndex={-1}>{title}</h2>
+        {paragraphs.map((paragraph, index) => <p key={index} id={paragraphIds[index]}>{paragraph}</p>)}
+      </div>
+      {headerActions ? <div className="vx-dialog__header-actions">{headerActions}</div> : null}
+      <IconButton label={closeLabel ?? t("common:a11y.closeDialog")} icon={<X size={18} />} data-dialog-close="true" onClick={() => onOpenChange(false)} />
+    </div>
+  );
+  const body = children == null ? null : glide
+    // The body glides to its content's height, so an error, a step or a new list
+    // grows the dialog instead of snapping its edges.
+    ? <SizeGlide className="vx-dialog__body" contentClassName="vx-dialog__flow">{children}</SizeGlide>
+    : <div className="vx-dialog__body">{children}</div>;
+  const errorSlot = <Collapse open={Boolean(error)}>{error ? <Notice tone="danger" className="vx-dialog__error">{error}</Notice> : null}</Collapse>;
+  const footerSlot = footer ? <div className="vx-dialog__footer">{footer}</div> : null;
+
   return (
     <SelectionProjectionContext.Provider value={false}>
     <dialog
       ref={ref}
-      className={cn("vx-dialog vx-overlay-motion vx-overlay-surface", className)}
+      className={cn("vx-dialog vx-overlay-motion", !surfaceClassName && "vx-overlay-surface", className)}
       style={{
         "--vx-sheet-min-tint": Math.min(sheet.tint.dark[0], sheet.tint.light[0]),
         "--vx-sheet-blur": sheet.blur,
@@ -225,22 +261,15 @@ export function Dialog({
       onKeyDown={handleKeyDown}
       onPointerDown={handleBackdropPointerDown}
     >
-      <div className="vx-dialog__header">
-        {titleIcon ? <span className="vx-dialog__title-icon" aria-hidden="true">{titleIcon}</span> : null}
-        <div>
-          <h2 id={titleId} tabIndex={-1}>{title}</h2>
-          {paragraphs.map((paragraph, index) => <p key={index} id={paragraphIds[index]}>{paragraph}</p>)}
+      {surfaceClassName ? (
+        <div className={cn("vx-dialog__surface vx-overlay-surface", surfaceClassName)}>
+          {header}
+          {body}
+          {errorSlot}
+          {footerSlot}
         </div>
-        {headerActions ? <div className="vx-dialog__header-actions">{headerActions}</div> : null}
-        <IconButton label={closeLabel ?? t("common:a11y.closeDialog")} icon={<X size={18} />} data-dialog-close="true" onClick={() => onOpenChange(false)} />
-      </div>
-      {children == null ? null : glide
-        // The body glides to its content's height, so an error, a step or a new list
-        // grows the dialog instead of snapping its edges.
-        ? <SizeGlide className="vx-dialog__body" contentClassName="vx-dialog__flow">{children}</SizeGlide>
-        : <div className="vx-dialog__body">{children}</div>}
-      <Collapse open={Boolean(error)}>{error ? <Notice tone="danger" className="vx-dialog__error">{error}</Notice> : null}</Collapse>
-      {footer ? <div className="vx-dialog__footer">{footer}</div> : null}
+      ) : <>{header}{body}{errorSlot}{footerSlot}</>}
+      {dialogLayers}
     </dialog>
     </SelectionProjectionContext.Provider>
   );
