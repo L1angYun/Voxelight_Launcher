@@ -673,6 +673,7 @@
   pointer-events: none;
 }
 .vx-home__character-panel {
+  --home-feet-bottom: 16%;
   position: absolute;
   left: var(--home-feet-x, calc(50% + var(--home-character-shift)));
   top: var(--home-feet-y, var(--home-island-top));
@@ -680,7 +681,7 @@
   height: var(--home-character-height);
   min-width: 0;
   overflow: visible;
-  transform: translate(-50%, -84%);
+  transform: translate(-50%, calc(var(--home-feet-bottom) - 100%));
 }
 .vx-home__character-panel[data-character-reveal="on"] { opacity: 0; }
 .vx-home__character-panel[data-character-reveal="on"]:has(.vx-character-canvas:is([data-character-state="ready"], [data-character-state="error"])) {
@@ -690,7 +691,7 @@
 .vx-home__character { position: relative; z-index: 1; width: 100%; height: 100%; }
 .vx-home__character .vx-character-canvas__mount { height: 100%; }
 .vx-home__character-orbit { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
-.vx-home__feet { position: absolute; left: calc(50% - 1px); bottom: 16%; width: 2px; height: 2px; pointer-events: none; }
+.vx-home__feet { position: absolute; left: calc(50% - 1px); bottom: var(--home-feet-bottom); width: 2px; height: 2px; pointer-events: none; }
 .vx-home__character-floor {
   position: absolute;
   inset: auto 22% 12%;

@@ -138,3 +138,126 @@ test("Shortcut Help is 720 wide, focuses its heading and lists the new groups", 
   await page.keyboard.press("Escape");
   await expect(help).not.toBeVisible();
 });
+
+async function openShortcutSonar(page: Page, effects: "full" | "lite" = "full") {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page, { language: "en-US", effects });
+  await page.goto("/");
+  await page.locator("main").click({ position: { x: 5, y: 5 } });
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  // Keep even a short pulse inspectable on slow renderers. The sheet opens normally.
+  const pause = await page.addStyleTag({ content: `
+    .vx-shortcut-help__sonar::before, .vx-shortcut-help__keycap { animation-play-state: paused !important; }
+  ` });
+  await page.keyboard.press("F1");
+  const help = page.locator("dialog.vx-shortcuts-dialog[open]");
+  await expect(help.locator("h2")).toBeFocused();
+  await expect(help).toHaveCSS("transform", "none");
+  return { help, pause };
+}
+
+test("Aurora sends one light wave from the focused title to the visible keys in distance order", async ({ page }) => {
+  const { help, pause } = await openShortcutSonar(page);
+  const wave = help.locator(".vx-shortcut-help__sonar");
+  await expect(wave).toHaveAttribute("aria-hidden", "true");
+  await expect(wave).toHaveCSS("pointer-events", "none");
+  const snapshot = await help.evaluate(dialog => {
+    const title = document.createRange();
+    title.selectNodeContents(dialog.querySelector("h2")!);
+    const text = title.getBoundingClientRect();
+    const x = text.left + text.width / 2, y = text.top + text.height / 2;
+    const layer = dialog.querySelector(".vx-shortcut-help__sonar")!;
+    const box = layer.getBoundingClientRect();
+    const crest = getComputedStyle(layer, "::before");
+    const viewport = dialog.querySelector(".vx-dialog__body")!.getBoundingClientRect();
+    const keys = [...dialog.querySelectorAll("kbd")].map(cap => {
+      const rect = cap.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      const pulse = cap.getAnimations().find(a => (a as CSSAnimation).animationName === "vx-shortcut-sonar-key");
+      return {
+        visible: cy >= viewport.top && cy <= viewport.bottom,
+        distance: Math.hypot(cx - x, cy - y),
+        delay: pulse?.effect?.getTiming().delay ?? null,
+      };
+    });
+    return {
+      originError: Math.hypot(box.left + parseFloat(crest.left) - x, box.top + parseFloat(crest.top) - y),
+      name: crest.animationName, iterations: crest.animationIterationCount, keys,
+    };
+  });
+  expect(snapshot.name).toBe("vx-shortcut-sonar");
+  expect(snapshot.iterations).toBe("1");
+  expect(snapshot.originError).toBeLessThan(2);
+  const clipped = snapshot.keys.filter(key => !key.visible);
+  expect(clipped.length).toBeGreaterThan(0);
+  expect(clipped.every(key => key.delay === null)).toBe(true);
+  const visible = snapshot.keys.filter(key => key.visible).sort((a, b) => a.distance - b.distance);
+  expect(visible.length).toBeGreaterThan(2);
+  expect(visible.every(key => key.delay !== null)).toBe(true);
+  expect(visible.at(-1)!.delay).toBeGreaterThan(visible[0].delay!);
+  for (let i = 1; i < visible.length; i++) {
+    expect(visible[i].delay).toBeGreaterThanOrEqual(visible[i - 1].delay!);
+  }
+
+  const sample = await help.locator("kbd").first().evaluate(cap => {
+    const pulse = cap.getAnimations().find(a => (a as CSSAnimation).animationName === "vx-shortcut-sonar-key")!;
+    const timing = pulse.effect!.getTiming();
+    const style = getComputedStyle(cap);
+    const ink = style.color, edge = style.borderColor;
+    pulse.currentTime = timing.delay! + Number(timing.duration) / 4;
+    return { lit: style.borderColor !== edge, sameInk: style.color === ink, opacity: style.opacity };
+  });
+  expect(sample).toEqual({ lit: true, sameInk: true, opacity: "1" });
+  await pause.evaluate(style => (style as HTMLStyleElement).remove());
+  await expect(help).not.toHaveAttribute("data-shortcut-sonar", "");
+  await expect(help.locator("h2")).toBeFocused();
+  await expect(help.locator("kbd").first()).toHaveCSS("animation-name", "none");
+});
+
+test("Aurora stops on Tab, scrolling or Escape and only replays on a new opening", async ({ page }) => {
+  const { help } = await openShortcutSonar(page);
+  await expect(help).toHaveAttribute("data-shortcut-sonar", "");
+  await page.keyboard.press("Tab");
+  await expect(help.locator("[data-dialog-close]")).toBeFocused();
+  await expect(help).not.toHaveAttribute("data-shortcut-sonar", "");
+  await help.locator("h2").focus();
+  await expect(help).not.toHaveAttribute("data-shortcut-sonar", "");
+
+  await page.keyboard.press("Escape");
+  await expect(help).not.toBeVisible();
+  await page.keyboard.press("F1");
+  await expect(help).toHaveAttribute("data-shortcut-sonar", "");
+  await help.locator(".vx-dialog__body").evaluate(body => { body.scrollTop = body.scrollHeight; });
+  await expect(help).not.toHaveAttribute("data-shortcut-sonar", "");
+  await page.keyboard.press("Escape");
+  await expect(help).not.toBeVisible();
+  await page.keyboard.press("F1");
+  await expect(help).toHaveAttribute("data-shortcut-sonar", "");
+  await page.keyboard.press("Escape");
+  await expect(help).not.toBeVisible();
+});
+
+test("Aurora cancels an active wave when motion is reduced and stays still when restored", async ({ page }) => {
+  const { help } = await openShortcutSonar(page);
+  await expect(help).toHaveAttribute("data-shortcut-sonar", "");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(help).not.toHaveAttribute("data-shortcut-sonar", "");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(page.locator("html")).toHaveAttribute("data-motion-tier", "full");
+  await expect(help.locator("kbd").first()).toHaveCSS("animation-name", "none");
+  await expect(help.locator("h2")).toBeFocused();
+});
+
+for (const mode of ["lite", "reduced", "high contrast", "forced colors"] as const) {
+  test(`Aurora keeps shortcut help static in ${mode} mode`, async ({ page }) => {
+    if (mode === "reduced") await page.emulateMedia({ reducedMotion: "reduce" });
+    if (mode === "high contrast") await page.emulateMedia({ contrast: "more" });
+    if (mode === "forced colors") await page.emulateMedia({ forcedColors: "active" });
+    const { help } = await openShortcutSonar(page, mode === "lite" ? "lite" : "full");
+    await expect(help.locator(".vx-shortcut-help__sonar")).toBeHidden();
+    await expect(help.locator("kbd").first()).toBeVisible();
+    await expect(help.locator("kbd").first()).toHaveCSS("animation-name", "none");
+    await page.keyboard.press("Escape");
+    await expect(help).not.toBeVisible();
+  });
+}

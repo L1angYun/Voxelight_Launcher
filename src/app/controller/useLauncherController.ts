@@ -155,6 +155,7 @@ export function useLauncherController(): LauncherContextValue {
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<LauncherNotice | null>(null);
   const [lastLaunched, setLastLaunched] = useState<LaunchResult & { instanceId?: string }>();
+  const [lastCleanExit, setLastCleanExit] = useState<LauncherContextValue["lastCleanExit"]>();
   const recentlyExitedGames = useRef<string[]>([]);
   const stoppingGames = useRef(new Set<string>());
   const requestedStopGames = useRef(new Set<string>());
@@ -703,6 +704,10 @@ export function useLauncherController(): LauncherContextValue {
         const name = resolveGameName(result.gameId, lwjglFailure?.instanceId);
         const target = runningGameTargets.current.get(result.gameId);
         runningGameTargets.current.delete(result.gameId);
+        if (target?.instanceId && result.code === 0 && !requestedStop && !locallyRequested && !result.notice
+          && !launchRequest.current && runningGameTargets.current.size === 0) {
+          setLastCleanExit({ gameId: result.gameId, instanceId: target.instanceId });
+        }
         // The native side has just added this session's playtime to the instance.
         const reloaded = reload().then(() => true, () => false);
         const crashed = !requestedStop && ((result.code !== null && result.code !== 0) || lwjglFailure !== undefined);
@@ -798,6 +803,7 @@ export function useLauncherController(): LauncherContextValue {
     notice,
     gamePid,
     lastLaunchedGameId: lastLaunched?.gameId,
+    lastCleanExit,
     selectedGamePid,
     reload,
     refresh,

@@ -936,6 +936,33 @@ describe("launcher controller", () => {
     });
   });
 
+  it("only marks a clean exit of the last Aurora game for the home lights", async () => {
+    await render();
+    const game = { gameId: "aurora", instanceId: "fixture-world", pid: 61, versionId: "1.21.1" };
+    const emit = (name: string, data: unknown) => act(() => { listeners.get("launcher://" + name)?.(data); });
+    const other = { ...game, pid: 62, gameId: "second" };
+    emit("games", [game, other]);
+    emit("game-exit", { ...other, code: 0 });
+    expect(current.lastCleanExit).toBeUndefined();
+    // The game list may empty before the exit code arrives.
+    emit("games", []);
+    expect(current.lastCleanExit).toBeUndefined();
+    emit("game-exit", { ...game, code: 0, requestedStop: false });
+    expect(current.lastCleanExit).toEqual({ gameId: game.gameId, instanceId: game.instanceId });
+    const clean = current.lastCleanExit;
+    for (const [index, fields] of [
+      { code: 1 }, { code: null }, { code: 0, requestedStop: true },
+      { code: 0, notice: { code: "patchedLwjglLoadFailed", params: { instanceId: game.instanceId } } },
+    ].entries()) {
+      const next = { ...game, gameId: "failed-" + index };
+      emit("games", [next]);
+      emit("game-exit", { ...next, ...fields });
+      expect(current.lastCleanExit).toBe(clean);
+    }
+    emit("game-exit", { ...game, code: 0 });
+    expect(current.lastCleanExit).toBe(clean);
+  });
+
   it("unsubscribes all native events on unmount", async () => {
     await render();
     expect(listeners.size).toBeGreaterThan(0);

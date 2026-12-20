@@ -56,6 +56,59 @@
   text-align: center;
 }
 
+/* A single soft crest behind the content, clipped to the top-layer sheet. */
+.vx-shortcut-help__sonar {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: clip;
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+  :root[data-motion-tier="full"] .vx-shortcuts-dialog[open] {
+    & .vx-shortcut-help__sonar { display: block; }
+
+    &[data-shortcut-sonar] {
+      --vx-sonar-travel: calc(var(--duration-sweep) * 2);
+    }
+    &[data-shortcut-sonar] .vx-shortcut-help__sonar::before {
+      content: "";
+      position: absolute;
+      left: var(--vx-sonar-x);
+      top: var(--vx-sonar-y);
+      width: calc(var(--vx-sonar-radius) * 2);
+      aspect-ratio: 1;
+      translate: -50% -50%;
+      background: radial-gradient(circle closest-side,
+        transparent 86%, var(--accent-soft) 95%, var(--accent-wash) 99%, transparent);
+      opacity: 0;
+      animation: vx-shortcut-sonar var(--vx-sonar-travel) linear 1;
+    }
+    /* Only caps measured at opening have an arrival. The rim brightens just
+       ahead of the crest and returns to the existing raised edge. */
+    &[data-shortcut-sonar] .vx-shortcut-help__keycap {
+      animation: vx-shortcut-sonar-key var(--duration-normal) linear
+        calc(var(--vx-sonar-travel) * var(--vx-sonar-arrival) - var(--delay-stagger)) 1;
+    }
+  }
+}
+
+@keyframes vx-shortcut-sonar {
+  from { scale: 0; opacity: 0; }
+  16%, 68% { opacity: var(--opacity-decor); }
+  to { scale: 1; opacity: 0; }
+}
+@keyframes vx-shortcut-sonar-key {
+  25% {
+    border-color: var(--accent-indicator);
+    box-shadow: var(--edge-light), inset 0 -1px 0 var(--accent-border), var(--shadow-accent-glow);
+    animation-timing-function: var(--ease-out);
+  }
+}
+
 /* First-run setup: a 600 px card on the reading-page left edge. At 1440 it
    starts at x=112 and ends well short of the character; at 1050 it starts at
    x=24. The bar above stays visible as the map, and its window buttons stay in reach. */

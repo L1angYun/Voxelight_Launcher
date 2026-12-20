@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **A gate on the home island.** In Full effects, launching a game from Home builds a gate behind your character. The light folds in as the game starts. When the last game exits normally and its instance is still on screen, sparks settle into a small campfire. Stopping a game or a crash skips the fire.
+- **Keyboard shortcuts light up in order.** Open shortcut help with F1 to see a wave travel from the title to the visible keys. Moving focus or scrolling ends it. Both effects respect reduced motion.
+
 ## [0.7.3] - 2026-12-20
 
 Voxelight now backs up supported standalone instances before updating Fabric in place. It also remembers the last instance you selected and gives Lumen more room when maximized.

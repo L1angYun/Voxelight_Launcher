@@ -31,6 +31,7 @@ import { folderDisplayName } from "../library/useLibraryInstances";
 import { PatchedLwjglLearnMore, usePatchedLwjgl } from "../lwjgl/PatchedLwjgl";
 import { patchedLwjglFailure } from "../lwjgl/patchedLwjglNotice";
 import { SizeGlide } from "../../components/ui/SizeGlide";
+import { LaunchLights } from "./LaunchLights";
 import { LaunchConsole } from "./LaunchConsole";
 import { HomeHotbar } from "./HomeHotbar";
 import { HomeAnimationSelector } from "./HomeAnimationSelector";
@@ -93,6 +94,7 @@ function useChangedDetails(id: string | undefined, details: readonly string[]): 
 
 export function HomePage({
   returning = false,
+  showLaunchLights = false,
   onCommitted,
   onDownloads,
   onOpenAccounts,
@@ -100,6 +102,7 @@ export function HomePage({
   onOpenInstance,
 }: {
   returning?: boolean;
+  showLaunchLights?: boolean;
   onCommitted?: () => void;
   onDownloads?: () => void;
   onOpenAccounts?: () => void;
@@ -860,6 +863,9 @@ export function HomePage({
             onPointerLeave={onPillZonePointerLeave}>
             <div className="vx-home__character-orbit" aria-hidden="true">
               {effects === "lite" ? <LiteIsland /> : <span className="vx-home__character-floor" />}
+              {showLaunchLights && currentInstance && !previewUnavailable && (
+                <LaunchLights key={currentInstance.id} instanceId={currentInstance.id} requested={launchRequested} />
+              )}
             </div>
             <span className="vx-home__feet" data-world-anchor aria-hidden="true" />
             {!previewUnavailable ? (

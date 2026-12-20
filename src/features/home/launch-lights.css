@@ -1,0 +1,60 @@
+@layer features {
+.vx-launch-lights {
+  position: absolute;
+  inset-inline: 0;
+  bottom: var(--home-feet-bottom);
+  width: 100%;
+  height: 100%;
+  color: var(--accent-ink);
+  fill: var(--gate-core);
+  pointer-events: none;
+  transform-origin: 50% 90%;
+}
+.vx-gate__block { animation: vx-gate-assemble var(--duration-normal) var(--ease-out) backwards; }
+.vx-gate__rim { animation: vx-gate-trace var(--duration-ambient) var(--ease-out) backwards; }
+.vx-gate__halo { animation: vx-gate-light var(--duration-ambient) var(--ease-out) both; }
+.vx-gate__spark { animation: vx-gate-inward var(--duration-sweep) linear both; }
+.vx-launch-lights[data-moment="cancel"] { animation: vx-gate-withdraw var(--duration-normal) var(--ease-out) both; }
+.vx-launch-lights[data-moment="handoff"] {
+  animation: vx-gate-close calc(var(--duration-ambient) + var(--duration-normal)) var(--ease-exit) both;
+}
+.vx-launch-lights[data-moment="return"] {
+  color: var(--camp-flame);
+  fill: var(--camp-core);
+  animation: vx-camp-fade calc(var(--duration-ambient) + var(--duration-spring-enter)) var(--ease-out) both;
+}
+.vx-camp__ember { animation: vx-camp-fall var(--duration-sweep) linear both; }
+.vx-camp__fire { animation: vx-camp-kindle var(--duration-slow) var(--ease-out) var(--duration-spring-enter) both; }
+
+@keyframes vx-gate-assemble {
+  from { opacity: 0; transform: translate(-4%, 4%); }
+  to { opacity: 1; transform: translate(0, 0); }
+}
+@keyframes vx-gate-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes vx-gate-light { from { opacity: 0; } to { opacity: var(--opacity-decor-strong); } }
+@keyframes vx-gate-inward {
+  0% { opacity: 0; transform: translate(-46%, 8%); }
+  32% { opacity: 1; transform: translate(-37%, -5%); }
+  74% { opacity: 1; transform: translate(-20%, -12%); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+@keyframes vx-gate-withdraw { to { opacity: 0; transform: translateY(4%) scale(.92); } }
+@keyframes vx-gate-close {
+  0%, 48% { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(.55, .88); }
+}
+@keyframes vx-camp-fall {
+  0% { opacity: 0; transform: translate(-20%, -49%); }
+  20% { opacity: 1; transform: translate(-16%, -52%); }
+  56% { opacity: 1; transform: translate(-7%, -38%); }
+  100% { opacity: 0; transform: translate(0, -4%); }
+}
+@keyframes vx-camp-kindle {
+  from { opacity: 0; transform: scale(.4, .1); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes vx-camp-fade { 0%, 74% { opacity: 1; } to { opacity: 0; } }
+@media (forced-colors: active), (prefers-reduced-motion: reduce) {
+  .vx-launch-lights { display: none; }
+}
+}

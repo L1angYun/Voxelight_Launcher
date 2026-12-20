@@ -49,6 +49,8 @@ export interface LauncherContextValue {
   /** The last game this launcher started, whichever instance it belongs to. */
   gamePid?: number;
   lastLaunchedGameId?: string;
+  /** A clean game exit, distinct from a stop or a temporarily empty game list. */
+  lastCleanExit?: { gameId: string; instanceId: string };
   /** The last started game's pid only while it belongs to the selected instance, so
       switching to another instance while one runs offers Launch for that one. */
   selectedGamePid?: number;
