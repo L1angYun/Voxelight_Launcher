@@ -17,6 +17,7 @@ const CROSSFADE_MS = 220;
 /** Owner A/B 2026-12-11 chose B: over a photo the dark top bar deepens with
  *  the photo's own hue; ?bar-tint=neutral keeps the neutral panel (A). */
 const PHOTO_BAR_TINT_VAR = "--vx-bar-photo-tint";
+const PHOTO_PANEL_FROST_VAR = "--vx-photo-panel-frost";
 function photoBarTintEnabled() {
   return typeof window === "undefined" || new URLSearchParams(window.location.search).get("bar-tint") !== "neutral";
 }
@@ -164,6 +165,8 @@ export function AppBackground({ onImageShownChange }: {
       registerCustomBackdropGrid(measured?.grid ?? null);
       if (photoTint && measured) shell?.style.setProperty(PHOTO_BAR_TINT_VAR, photoBarTint(measured.barColor));
       else shell?.style.removeProperty(PHOTO_BAR_TINT_VAR);
+      if (measured) shell?.style.setProperty(PHOTO_PANEL_FROST_VAR, String(measured.panelFrost) + "%");
+      else shell?.style.removeProperty(PHOTO_PANEL_FROST_VAR);
       notifyAmbientStateChanged();
     };
     const schedule = () => {
@@ -184,6 +187,7 @@ export function AppBackground({ onImageShownChange }: {
       window.removeEventListener("resize", settle);
       themeObserver?.disconnect();
       shell?.style.removeProperty(PHOTO_BAR_TINT_VAR);
+      shell?.style.removeProperty(PHOTO_PANEL_FROST_VAR);
       registerCustomBackdropGrid(null);
       notifyAmbientStateChanged();
     };

@@ -44,6 +44,18 @@ function luminance(byte: number) {
 const cell = (row: number, column: number) => row * BACKDROP_GRID_COLUMNS + column;
 
 describe("background backdrop grid", () => {
+  it("lets calm photos tint the panel and protects small text from extreme patches", () => {
+    for (const light of [true, false]) {
+      const ink: BackdropScrim["ink"] = light ? [243, 241, 235] : DARK.ink;
+      const scrim = { ...DARK, ink, dim: 0 };
+      const pixels = light ? solid(180, 224, 242) : solid(14, 23, 32);
+      const calm = compositeBackdrop(pixels, WIDTH, HEIGHT, scrim).panelFrost;
+      expect(calm).toBeLessThanOrEqual(65);
+      pixels.set(light ? [0, 0, 0, 255] : [255, 255, 255, 255], pixels.length - 4);
+      expect(compositeBackdrop(pixels, WIDTH, HEIGHT, scrim).panelFrost).toBe(90);
+    }
+  });
+
   it("measures a white photo under the dim alone where no band reaches", () => {
     const grid = compositeBackdropGrid(solid(255, 255, 255), WIDTH, HEIGHT, DARK);
     expect(grid).toHaveLength(BACKDROP_GRID_COLUMNS * BACKDROP_GRID_ROWS);

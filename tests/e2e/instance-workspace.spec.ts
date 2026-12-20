@@ -179,8 +179,21 @@ for (const [theme, customBackground] of [
       effects: "full",
       instanceCount: 1,
       customBackground,
+      backgroundWorld: false,
       localResources: [{ fileName: "alpha.zip" }],
     });
+    if (customBackground) await page.addInitScript((theme) => {
+      const api = (window as unknown as { __TAURI_INTERNALS__: { invoke: (name: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+      const invoke = api.invoke;
+      api.invoke = async (name, args) => {
+        if (name !== "get_launcher_background") return invoke(name, args);
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d")!;
+        context.fillStyle = theme === "light" ? "#a7ddee" : "#102232";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL();
+      };
+    }, theme);
     await page.goto("/");
     await openFirstInstance(page);
     await page.locator('.vx-detail-drawer button[aria-label="Open full page"]').click();
@@ -199,6 +212,13 @@ for (const [theme, customBackground] of [
     });
     expect(style.backdropFilter).toContain("blur(");
     expect(style.backgroundImage).not.toBe("none");
+    if (customBackground) {
+      await expect(page.locator(".vx-app-background[data-visible=true]")).toBeVisible();
+      await expect.poll(() => workspace.evaluate(el =>
+        parseFloat(getComputedStyle(el).getPropertyValue("--vx-panel-frost")))).toBeLessThanOrEqual(65);
+      await page.evaluate(() => document.documentElement.setAttribute("data-reduced-transparency", "true"));
+      await expect(workspace).toHaveCSS("backdrop-filter", "none");
+    }
   });
 }
 

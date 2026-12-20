@@ -39,6 +39,7 @@ export interface BackdropScrim {
   shellHeight: number;
   fade: number;
   viewportHeight: number;
+  saturation?: number;
 }
 
 export function scrimStyle(): Record<string, string> {
@@ -86,6 +87,8 @@ export interface CompositeBackdrop {
   grid: Float32Array;
   /** Mean colour under the top bar (rows above --shell-height), as shown. */
   barColor: [number, number, number];
+  /** Panel tint percentage over the measured photo, including its dim layer. */
+  panelFrost: number;
 }
 
 /**
@@ -99,12 +102,19 @@ export function compositeBackdropGrid(
   return compositeBackdrop(pixels, width, height, scrim).grid;
 }
 
+function saturatedByte(channel: number, luma: number, saturation: number) {
+  return Math.max(0, Math.min(255, luma + (channel - luma) * saturation));
+}
+
 export function compositeBackdrop(
   pixels: ArrayLike<number>, width: number, height: number, scrim: BackdropScrim,
 ): CompositeBackdrop {
   const grid = new Float32Array(BACKDROP_GRID_COLUMNS * BACKDROP_GRID_ROWS);
   const bar = [0, 0, 0];
   let barSamples = 0;
+  const light = scrim.ink[1] > 127;
+  const saturation = scrim.saturation ?? 1;
+  let darkest = 255, brightest = 0;
   const [inkR, inkG, inkB] = scrim.ink;
   const dim = Math.max(0, Math.min(1, scrim.dim));
   for (let y = 0; y < height; y++) {
@@ -125,6 +135,15 @@ export function compositeBackdrop(
         g += (inkG - g) * alpha;
         b += (inkB - b) * alpha;
       }
+      // Use the same samples as the bar. On light sheets protect the darkest
+      // patch, on dark sheets the brightest, even when a photo is mostly calm.
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (light) {
+        darkest = Math.min(darkest, 0.2126 * saturatedByte(r, luma, saturation)
+          + 0.7152 * saturatedByte(g, luma, saturation) + 0.0722 * saturatedByte(b, luma, saturation));
+      } else {
+        brightest = Math.max(brightest, saturatedByte(Math.max(r, g, b), luma, saturation));
+      }
       if (underBar) {
         bar[0] += r;
         bar[1] += g;
@@ -137,7 +156,13 @@ export function compositeBackdrop(
     }
   }
   const samples = Math.max(1, barSamples);
-  return { grid, barColor: [bar[0] / samples, bar[1] / samples, bar[2] / samples] };
+  // At the current tertiary ink steps, keep the light surface at or above 225
+  // sRGB and the dark below 40 before the inner sheen. Round towards more
+  // tint. A dark or bright outlier can still require the full photo fallback.
+  const coverage = light ? (225 - darkest) / Math.max(1, 250 - darkest)
+    : (brightest - 40) / Math.max(1, brightest - 16);
+  const panelFrost = Math.min(90, Math.max(52, Math.ceil(coverage * 100)));
+  return { grid, barColor: [bar[0] / samples, bar[1] / samples, bar[2] / samples], panelFrost };
 }
 
 /** The dark glass tint the contrast solver assumes (--surface-panel, dark). */
@@ -223,6 +248,7 @@ export function measureBackdrop(
     return compositeBackdrop(data, width, height, {
       ink,
       dim,
+      saturation: pixelsOf(style.getPropertyValue("--glass-saturate"), 1),
       top: BACKDROP_SCRIM.top,
       shell: BACKDROP_SCRIM.shell,
       left: BACKDROP_SCRIM.left,
