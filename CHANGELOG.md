@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - **Setup follows the launcher theme.** The close button, warnings and progress indicators now use the launcher's theme colours. Locked paths and disabled options are easier to read during an upgrade.
 - **The latency panel matches the server list before a query.** With full effects enabled, it now has the same frosted background as the list. The chart stays transparent once you check a server.
+- **Fabric can be updated in place on supported standalone instances.** Settings and Lumen now back up the instance before updating the Fabric libraries and JVM flags. The local game JAR, other arguments and mods stay in place. Official versions, shared profiles and unrecognized layouts remain protected.
+- **The launcher remembers your selection.** Reopening the launcher restores the instance or game version you last selected, even if you never launched it. A removed selection falls back to the available library.
+- **Maximizing Lumen gives the conversation more room.** The transcript and input now widen together on large screens and return to their original width when restored.
+- **Lumen explains blocked loader changes.** The step now shows a translated explanation. When a provider sends tool requests as plain text, Lumen reports the problem without displaying the raw instructions or running them.
+- **Instance details keep their frosted look over custom wallpapers.** With full effects enabled, the panel lets more colour through on calm backgrounds and keeps a stronger tint when text needs it.
 
 ## [0.7.2] - 2026-12-20
 
