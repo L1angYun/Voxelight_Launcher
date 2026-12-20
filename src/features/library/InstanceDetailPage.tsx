@@ -167,6 +167,12 @@ export function InstanceDetailPage({
     };
   }, [instance.id, backup.refresh]);
   const stillShown = () => shownId.current === instance.id;
+  // Settings and Overview can change the loader, isolation or instance kind; none of those
+  // may reuse an update check from the folder they replaced.
+  const instanceChanged = useCallback(async () => {
+    setDirectoryRevision((revision) => revision + 1);
+    await onChanged();
+  }, [onChanged]);
   const { busy: backupPending, start: runBackupWork } = useInstanceWork(instance.id, "backup");
   const copy = useInstanceWork(instance.id, "copy");
   const refreshBackups = async (replaced = false) => {
@@ -469,7 +475,7 @@ export function InstanceDetailPage({
               {tab === "overview" ? (
                 <InstanceOverview
                   instance={instance}
-                  onChanged={onChanged}
+                  onChanged={instanceChanged}
                   onRequestBackup={(id, message) => {
                     if (shownId.current === id) setBackupOpen(true);
                     else notify({
@@ -488,6 +494,7 @@ export function InstanceDetailPage({
                   versionId={instance.versionId}
                   instanceId={instance.id}
                   loader={instance.loader}
+                  directoryRevision={directoryRevision}
                   onBrowseContent={onBrowseContent}
                   onOpenSettings={openInstanceSettings}
                 />
@@ -511,7 +518,7 @@ export function InstanceDetailPage({
                   key={instance.id}
                   instance={instance}
                   running={running}
-                  onChanged={onChanged}
+                  onChanged={instanceChanged}
                   onBrowseContent={onBrowseContent}
                   onOpenSettings={onOpenSettings}
                   onRequestBackup={openBackups}

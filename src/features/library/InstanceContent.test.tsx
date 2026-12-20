@@ -38,9 +38,10 @@ const launcher = vi.hoisted(() => ({
   run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
 }));
 vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: launcher.running, run: launcher.run }) }));
-vi.mock("../../app/AppearanceProvider", () => ({
-  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
+const appearance = vi.hoisted(() => ({
+  effects: "lite" as "full" | "lite", reducedMotion: true, reducedTransparency: false, highContrast: false,
 }));
+vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearance }));
 vi.mock("../../visual/glass/GlassSystem", () => ({
   GlassSurface: ({ children, className }: { children: ReactNode; className?: string }) => createElement("div", { className }, children),
 }));
@@ -58,12 +59,12 @@ const file = (name: string, kind: "mod" | "resourcepack" | "shader", enabled = t
   } : undefined,
 });
 
-async function render(language: "en-US" | "zh-CN" = "en-US", instanceId = "fixture", loader = "fabric") {
+async function render(language: "en-US" | "zh-CN" = "en-US", instanceId = "fixture", loader = "fabric", directoryRevision = 0) {
   const i18n = createLauncherI18n(language, language);
   await i18n.initPromise;
   await act(async () => {
     root.render(createElement(I18nextProvider, { i18n },
-      createElement(InstanceContent, { versionId: "1.21.1", instanceId, loader })));
+      createElement(InstanceContent, { versionId: "1.21.1", instanceId, loader, directoryRevision })));
     for (let i = 0; i < 24; i += 1) await Promise.resolve();
   });
   await act(async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); });
@@ -75,6 +76,10 @@ const calls = (name: string) => commandMock.mock.calls.filter(([command]) => com
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   clearUpdateCheckCache();
+  appearance.effects = "lite";
+  appearance.reducedMotion = true;
+  appearance.reducedTransparency = false;
+  appearance.highContrast = false;
   launcher.running = [];
   Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
   confirm.mockReset().mockResolvedValue(true);
@@ -444,7 +449,8 @@ describe("instance content workspace", () => {
     await render("en-US", "different");
     await act(async () => finishHistory());
     await act(async () => { drop.handle?.({ mods: ["a.jar"], zips: [], modpacks: [], skins: [], unsupported: 0 }); });
-    expect(calls("import_local_resources")).toHaveLength(0);
+    // A read-only check no longer holds the write lock, so the import can start.
+    expect(calls("import_local_resources")).toHaveLength(1);
     await act(async () => finishCheck());
   });
 
@@ -719,14 +725,27 @@ describe("instance content workspace", () => {
         }
         return null;
       });
-    const remount = async () => {
+    const remount = async (options: { loader?: string; directoryRevision?: number } = {}) => {
       await act(async () => root.unmount());
       root = createRoot(container);
-      await render();
+      await render("en-US", "fixture", options.loader ?? "fabric", options.directoryRevision ?? 0);
     };
     const flush = async (work: () => void = () => {}) => act(async () => {
       work();
       for (let i = 0; i < 24; i += 1) await Promise.resolve();
+    });
+
+    it("keeps cached updates hidden when the folder cannot be read", async () => {
+      serve({ mod: [updateRow] });
+      await render();
+      expect(buttons().some((button) => button.textContent === "Update all (1)")).toBe(true);
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "list_local_resources") throw { code: "resource.unavailable" };
+        return normal(name, args);
+      });
+      await remount();
+      expect(buttons().some((button) => button.textContent?.startsWith("Update all"))).toBe(false);
     });
 
     it("offers a working check before any result and skips the automatic check while offline", async () => {
@@ -884,5 +903,186 @@ describe("instance content workspace", () => {
     const allButton = buttons().find((button) => button.textContent === "All (3)")!;
     await act(async () => allButton.click());
     expect(rowsGroup().classList.contains("vx-row-arrive")).toBe(true);
+  });
+
+  it("keeps the Content header and empty state when an empty filter is chosen and left (reduced motion)", async () => {
+    await render();
+    const button = (prefix: string) => buttons().find((item) => item.textContent?.startsWith(prefix))!;
+    await act(async () => { button("Shaders (0)").click(); });
+    expect(container.querySelector(".vx-content-table__head")).toBeNull();
+    expect(container.querySelector(".vx-content-empty")).not.toBeNull();
+    expect(container.querySelector(".vx-content-empty .vx-content-row--empty")).not.toBeNull();
+    expect(container.querySelector(".vx-content-table")).toBeNull();
+
+    await act(async () => { button("Mods (1)").click(); });
+    expect(container.querySelector(".vx-content-table__head")).not.toBeNull();
+    expect(container.querySelector(".vx-content-table--files .vx-content-table__rows > .vx-content-row")).not.toBeNull();
+    expect(container.querySelector(".vx-content-empty")).toBeNull();
+  });
+
+  it("keeps the Content header and empty state when an empty filter is chosen and left (full motion)", async () => {
+    appearance.effects = "full";
+    appearance.reducedMotion = false;
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: vi.fn(() => ({ cancel: vi.fn() })) });
+    try {
+      await render();
+      const button = (prefix: string) => buttons().find((item) => item.textContent?.startsWith(prefix))!;
+      const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 110)); });
+      await act(async () => { button("Shaders (0)").click(); });
+      await settle();
+      expect(container.querySelector(".vx-content-table__head")).toBeNull();
+      expect(container.querySelector(".vx-content-empty .vx-content-row--empty")).not.toBeNull();
+      expect(container.querySelector(".vx-content-table")).toBeNull();
+
+      await act(async () => { button("Mods (1)").click(); });
+      await settle();
+      expect(container.querySelector(".vx-content-table__head")).not.toBeNull();
+      expect(container.querySelector(".vx-content-table--files .vx-content-table__rows > .vx-content-row")).not.toBeNull();
+      expect(container.querySelector(".vx-content-empty")).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, "animate", original);
+      else Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
+  it("scopes the file-table subgrid so update and history rows keep their two columns", () => {
+    expect(css).toMatch(/\.vx-content-table--files \{ grid-template-columns:/);
+    expect(css).not.toMatch(/\.vx-content-table \.vx-content-row:not\(\.vx-content-row--empty\)/);
+    expect(css).toMatch(/\.vx-content-table__rows > \.vx-content-row \{ grid-column: 1 \/ -1; \}/);
+    expect(css).toMatch(/\.vx-content-table__rows > \.vx-content-row:not\(\.vx-content-row--empty\) \{ grid-template-columns: subgrid; \}/);
+  });
+
+  it.each([
+    { name: "a skipped CurseForge check", result: { updates: [], curseforgeSkipped: true }, label: "Retry check",
+      notice: "No CurseForge API key is set" },
+    { name: "a partial check with Modrinth updates", result: {
+      updates: [{ fileName: "alpha.jar", name: "Alpha", currentVersion: "1.0.0", newVersion: "1.1.0",
+        projectId: "alpha-project", newVersionId: "alpha-next", enabled: true, source: "modrinth" }],
+      curseforgeSkipped: false, curseforgeError: "fixture",
+    }, label: "Update all (1)", notice: "CurseForge files could not be checked" },
+  ])("shows $name while still in the Files view", async ({ result, label, notice }) => {
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_local_resources") return files[(args as { resourceType: string }).resourceType] ?? [];
+      if (name === "check_resource_updates") return {
+        ...result, updates: args?.resourceType === "mod" ? result.updates : [],
+      };
+      return null;
+    });
+    await render();
+    expect(buttons().some((button) => button.textContent === label)).toBe(true);
+    expect(buttons().some((button) => button.textContent === "No updates, check again")).toBe(false);
+    expect(container.querySelector(".vx-content-check-notices .vx-curseforge-notice")?.textContent).toContain(notice);
+    expect(container.querySelector(".vx-content-row--empty")).toBeNull();
+  });
+
+  it("checks again when the folder changes behind a fresh cached result", async () => {
+    let checks = 0;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_local_resources") return files[args!.resourceType as string] ?? [];
+      if (name === "check_resource_updates") {
+        checks += 1;
+        return { updates: checks <= 3 && args?.resourceType === "mod" ? [{
+          fileName: "alpha.jar", name: "Alpha", currentVersion: "1.0.0", newVersion: "1.1.0",
+          projectId: "alpha-project", newVersionId: "alpha-next", enabled: true, source: "modrinth",
+        }] : [], curseforgeSkipped: false };
+      }
+      return null;
+    });
+    await render();
+    expect(calls("check_resource_updates")).toHaveLength(3);
+    expect(buttons().some((button) => button.textContent === "Update all (1)")).toBe(true);
+
+    files.mod = [{ ...files.mod[0], size: 4096, modifiedMs: 222, metadata: { ...files.mod[0].metadata!, version: "1.1.0" } }];
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render();
+    expect(calls("check_resource_updates")).toHaveLength(6);
+    expect(buttons().some((button) => button.textContent === "Update all (1)")).toBe(false);
+    expect(container.textContent).not.toContain("1.0.0 → 1.1.0");
+    expect(buttons().some((button) => button.textContent === "No updates, check again")).toBe(true);
+  });
+
+  it.each([
+    { name: "the loader", options: { loader: "forge" } },
+    { name: "the directory revision", options: { directoryRevision: 1 } },
+  ])("does not reuse cached updates when $name changes", async ({ options }) => {
+    let checks = 0;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_local_resources") return files[args!.resourceType as string] ?? [];
+      if (name === "check_resource_updates") {
+        checks += 1;
+        return { updates: args?.resourceType === "mod" ? [{
+          fileName: "alpha.jar", name: "Alpha", currentVersion: "1.0.0", newVersion: "1.1.0",
+          projectId: "alpha-project", newVersionId: "alpha-next", enabled: true, source: "modrinth",
+        }] : [], curseforgeSkipped: false };
+      }
+      return null;
+    });
+    await render();
+    expect(checks).toBe(3);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render("en-US", "fixture", options.loader ?? "fabric", options.directoryRevision ?? 0);
+    expect(checks).toBe(6);
+  });
+
+  it("keeps row controls usable while the automatic update check is in flight", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "check_resource_updates") {
+        await pending;
+        return { updates: [], curseforgeSkipped: false };
+      }
+      return normal(name, args);
+    });
+    await render();
+    expect(calls("check_resource_updates")).toHaveLength(3);
+    const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const checkbox = container.querySelector<HTMLInputElement>('.vx-content-row input[type="checkbox"]')!;
+    expect(toggle.disabled).toBe(false);
+    expect(checkbox.disabled).toBe(false);
+
+    await act(async () => {
+      toggle.click();
+      for (let i = 0; i < 24; i += 1) await Promise.resolve();
+    });
+    expect(calls("toggle_resource")).toHaveLength(1);
+    await act(async () => {
+      finish();
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    });
+    // The superseded read-only result must not replace the state the write produced.
+    expect(buttons().some((button) => button.textContent === "Check for updates")).toBe(true);
+  });
+
+  it("returns focus to the file list when a row update replaces the focused button", async () => {
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_local_resources") return files[args!.resourceType as string] ?? [];
+      if (name === "check_resource_updates") return {
+        updates: args?.resourceType === "mod" ? [{
+          fileName: "alpha.jar", name: "Alpha", currentVersion: "1.0.0", newVersion: "1.1.0",
+          projectId: "alpha-project", newVersionId: "alpha-next", enabled: true, source: "modrinth",
+        }] : [], curseforgeSkipped: false,
+      };
+      if (name === "update_resource") {
+        files.mod = [{ ...file("Alpha", "mod", true, "1.1.0"), fileName: "alpha-1.1.0.jar", path: "mods/alpha-1.1.0.jar", size: 4096 }];
+        return {};
+      }
+      return null;
+    });
+    await render();
+    const row = [...container.querySelectorAll<HTMLElement>(".vx-content-row")]
+      .find((item) => item.textContent?.includes("Alpha"))!;
+    const update = [...row.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Update")!;
+    update.focus();
+    expect(document.activeElement).toBe(update);
+    await act(async () => {
+      update.click();
+      for (let i = 0; i < 40; i += 1) await Promise.resolve();
+    });
+    expect(container.querySelector(".vx-content-table__head input[type=checkbox]")).toBe(document.activeElement);
   });
 });

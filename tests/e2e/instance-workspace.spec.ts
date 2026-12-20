@@ -382,3 +382,84 @@ for (const width of [1440, 860]) {
     else expect(header.slice(0, 2)).toEqual([null, null]);
   });
 }
+
+// The Content file table shares its columns with the header through subgrid.
+// Update and history rows reuse the table wrapper but must keep their own two columns.
+test("Updates and history rows keep their name and action columns", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installLauncherFixture(page, { language: "en-US", instanceCount: 1 });
+  await page.addInitScript(() => {
+    const mod = {
+      kind: "mod", name: "Aurora", fileName: "aurora-1.0.0.jar", path: "mods/aurora-1.0.0.jar",
+      size: 120_000, enabled: true,
+      metadata: { loader: "fabric", modId: "aurora", name: "Aurora", version: "1.0.0", description: "", authors: [], hasIcon: false, dependencies: [], additionalMods: 0 },
+    };
+    const update = {
+      fileName: "aurora-1.0.0.jar", name: "Aurora", currentVersion: "1.0.0", newVersion: "1.1.0",
+      projectId: "aurora", newVersionId: "aurora-next", enabled: true, source: "modrinth",
+    };
+    const internals = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = (name, args) => {
+      const mods = String(args?.resourceType) === "mod";
+      if (name === "list_local_resources") return Promise.resolve(mods ? [structuredClone(mod)] : []);
+      if (name === "check_resource_updates") {
+        return Promise.resolve({ curseforgeSkipped: false, updates: mods ? [structuredClone(update)] : [] });
+      }
+      if (name === "list_resource_update_history") {
+        return Promise.resolve(mods ? [{
+          kind: "mod", updateId: "aurora-history", name: "Aurora", createdAt: "2026-12-19T10:00:00Z",
+          status: "committed", projects: ["aurora"], canRecover: false,
+        }] : []);
+      }
+      return original(name, args);
+    };
+  });
+  await page.goto("/");
+  await openFirstInstance(page);
+  await page.locator('.vx-detail-drawer button[aria-label="Open full page"]').click();
+  await expect(page.locator(".vx-detail-page--page")).toBeVisible();
+  await page.locator('[role="tab"][data-tab="content"]').click();
+  await expect(page.locator(".vx-content-row")).toHaveCount(1);
+
+  const choose = async (label: string) => {
+    await page.getByRole("button", { name: "Add content" }).click();
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+  };
+  const measure = async (selector: string) => {
+    const row = page.locator(selector).first();
+    await expect(row).toBeVisible();
+    await expect.poll(() => page.locator(".vx-content").evaluate((node) =>
+      node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length)).toBe(0);
+    return row.evaluate((node) => {
+      const table = node.closest(".vx-content-table")!;
+      const name = node.querySelector(".vx-content-name")!;
+      const action = node.querySelector('[role="cell"]:last-child')!;
+      const bounds = (element: Element) => element.getBoundingClientRect();
+      return {
+        rowColumns: getComputedStyle(node).gridTemplateColumns.split(" ").filter(Boolean).length,
+        tableLeft: bounds(table).left, tableWidth: bounds(table).width,
+        nameLeft: bounds(name).left, actionLeft: bounds(action).left,
+        actionRight: bounds(action).right, tableRight: bounds(table).right,
+      };
+    });
+  };
+
+  await choose("Updates");
+  await expect(page.locator(".vx-content-updates .vx-content-row--entry")).toHaveCount(1);
+  let layout = await measure(".vx-content-updates .vx-content-row--entry");
+  expect(layout.rowColumns).toBe(2);
+  expect(layout.nameLeft - layout.tableLeft).toBeLessThan(layout.tableWidth / 4);
+  expect(layout.actionLeft - layout.tableLeft).toBeGreaterThan(layout.tableWidth / 2);
+  expect(layout.tableRight - layout.actionRight).toBeLessThan(layout.tableWidth / 4);
+
+  await choose("Update history");
+  await expect(page.locator(".vx-content-history .vx-content-row--entry")).toHaveCount(1);
+  layout = await measure(".vx-content-history .vx-content-row--entry");
+  expect(layout.rowColumns).toBe(2);
+  expect(layout.nameLeft - layout.tableLeft).toBeLessThan(layout.tableWidth / 4);
+  expect(layout.actionLeft - layout.tableLeft).toBeGreaterThan(layout.tableWidth / 2);
+  expect(layout.tableRight - layout.actionRight).toBeLessThan(layout.tableWidth / 4);
+});

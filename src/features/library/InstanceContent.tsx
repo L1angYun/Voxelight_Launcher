@@ -243,12 +243,14 @@ export function InstanceContent({
   versionId,
   instanceId,
   loader,
+  directoryRevision,
   onBrowseContent,
   onOpenSettings,
 }: {
   versionId: string;
   instanceId?: string;
   loader?: string;
+  directoryRevision?: number;
   onBrowseContent?: () => void;
   onOpenSettings?: () => void;
 }) {
@@ -258,7 +260,9 @@ export function InstanceContent({
   const instanceRunning = runningGames.some((game) => instanceId
     ? game.instanceId === instanceId || (game.instanceId == null && game.versionId === versionId)
     : game.versionId === versionId);
-  const manager = useWorkspaceContent(versionId, instanceId, { autoCheckBlocked: instanceRunning });
+  const manager = useWorkspaceContent(versionId, instanceId, {
+    autoCheckBlocked: instanceRunning, loader, directoryRevision,
+  });
   const {
     kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, readError, notice, noticeParams,
     selectedFiles, selectedKeys, selectFile, selectVisible, clearSelection, toggleMany, deleteMany,
@@ -318,6 +322,11 @@ export function InstanceContent({
       setFocusAfterDelete(true);
     }
   };
+  // Recover focus when the Update button disappears, unless the user moved elsewhere.
+  const updateFile = async (update: ResourceUpdate, button: HTMLButtonElement) => {
+    const applied = await applyUpdate(update);
+    if (applied && (document.activeElement === button || focusIsLost())) setFocusAfterDelete(true);
+  };
 
   const deleteSelected = async () => {
     const hadFocus = document.activeElement === deleteRef.current;
@@ -355,7 +364,7 @@ export function InstanceContent({
     id: "check",
     label: t("library:checkUpdates"),
     icon: <RefreshCw size={ICON.md} aria-hidden="true" />,
-    disabled: !files.length || Boolean(busy),
+    disabled: !files.length || Boolean(busy) || checkingUpdates,
     onSelect: () => void checkUpdates(),
   });
   addItems.push({
@@ -385,7 +394,8 @@ export function InstanceContent({
       : error?.action === "history" ? { label: retry, run: showHistory }
         : { label: error ? t("library:refresh") : retry, run: refresh };
   const checkFailedUpdates = updates === null && !checkingUpdates && error?.action === "updates";
-  const canCheckUpdates = files.length > 0 && !busy;
+  const checkIncomplete = manager.updatesIncomplete || manager.curseforgeFailed || manager.curseforgeSkipped;
+  const canCheckUpdates = files.length > 0 && !busy && !checkingUpdates;
   const updateAction = checkingUpdates
     ? { label: t("library:checkUpdates"), disabled: true, loading: true, onClick: () => {} }
     : checkFailedUpdates
@@ -402,7 +412,7 @@ export function InstanceContent({
               label: t("library:workspace.manualUpdatesCount", { count: manualOnlyUpdates }),
               disabled: Boolean(busy), loading: false, onClick: () => setView("updates"),
             }
-            : manager.updatesIncomplete || manager.curseforgeFailed
+            : checkIncomplete
               ? {
                 label: t("library:workspace.retryCheck"),
                 disabled: !canCheckUpdates, loading: false, onClick: () => void checkUpdates(),
@@ -501,13 +511,20 @@ export function InstanceContent({
           {t("library:vanillaModsHint")}
         </Notice>
       </Collapse>
+      {!checkingUpdates && updates !== null && checkIncomplete ? (
+        <div className="vx-content-check-notices">
+          {manager.curseforgeSkipped ? <Notice tone="info" live="off" className="vx-curseforge-notice">{t("library:curseforgeSkipped")}</Notice> : null}
+          {manager.curseforgeFailed ? <Notice tone="warning" live="off" className="vx-curseforge-notice">{t("library:curseforgeFailed")}</Notice> : null}
+          {manager.updatesIncomplete ? <Notice tone="warning" live="off" className="vx-curseforge-notice">{t("shell:updatesIncomplete")}</Notice> : null}
+        </div>
+      ) : null}
 
       {view === "files" && busy === "files" && !files.length ? <span className="sr-only" role="status">{t("common:status.loading")}</span> : null}
       {/* The skeleton rows dissolve while the files (or the empty row) arrive under them. */}
       <LoadingSwap loading={view === "files" && busy === "files" && !files.length} placeholder={<ContentSkeleton rows={8} />}>
         {showFilesArea ? (
           <div
-            className={showHeader ? "vx-content-table vx-resource-list" : "vx-content-empty"}
+            className={showHeader ? "vx-content-table vx-content-table--files vx-resource-list" : "vx-content-empty"}
             role={showHeader ? "table" : undefined}
             aria-label={showHeader ? t("library:workspace.contentTable") : undefined}
           >
@@ -583,7 +600,7 @@ export function InstanceContent({
                     <span role="cell" className="vx-content-state">
                       {update ? (update.manualOnly
                         ? update.projectUrl ? <ExternalLink url={update.projectUrl}>{t("library:manualDownload")}</ExternalLink> : null
-                        : <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={() => void applyUpdate(update)}>{t("library:update")}</Button>) : null}
+                        : <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={(event) => void updateFile(update, event.currentTarget)}>{t("library:update")}</Button>) : null}
                       <ResourceSwitch
                         checked={file.enabled}
                         disabled={Boolean(busy)}
@@ -641,9 +658,6 @@ export function InstanceContent({
 
       {view === "updates" ? (
         <div className="vx-content-updates">
-          {manager.curseforgeSkipped ? <Notice tone="info" live="off" className="vx-curseforge-notice">{t("library:curseforgeSkipped")}</Notice> : null}
-          {manager.curseforgeFailed ? <Notice tone="warning" live="off" className="vx-curseforge-notice">{t("library:curseforgeFailed")}</Notice> : null}
-          {manager.updatesIncomplete ? <Notice tone="warning" live="off" className="vx-curseforge-notice">{t("shell:updatesIncomplete")}</Notice> : null}
           {checkingUpdates ? <p className="sr-only" role="status">{t("settings:updates.status.checking")}</p> : null}
           {(updates?.length ?? 0) > 0 && selectableUpdates.length === 0 && !checkingUpdates ? (
             <Notice tone="info" live="off">{t("library:manualOnlyHint")}</Notice>
@@ -655,7 +669,7 @@ export function InstanceContent({
               action={<Button variant="secondary" disabled={!canCheckUpdates} onClick={() => void checkUpdates()}>{t("library:checkUpdates")}</Button>}
             /></div>
           ) : null}
-          {!checkingUpdates && !manager.updatesIncomplete && updates?.length === 0 ? (
+          {!checkingUpdates && !checkIncomplete && updates?.length === 0 ? (
             <div className="vx-panel"><EmptyState title={t("library:noUpdates")} /></div>
           ) : null}
           {updates?.length ? (

@@ -67,8 +67,6 @@ export function SectionPanel({ selectionKey, order, axis = "x", boxed = false, r
     };
   }, [axis, leaving, shown]);
 
-  const arrive = useRef(onArrive);
-  useEffect(() => { arrive.current = onArrive; });
   const mounted = useRef(shown.key);
   const entering = useRef<Animation[]>([]);
   const resizing = useRef<Animation | undefined>(undefined);
@@ -98,8 +96,8 @@ export function SectionPanel({ selectionKey, order, axis = "x", boxed = false, r
         entering.current.push(resizing.current);
       }
     }
-    arrive.current?.();
-  }, [axis, boxed, rows, shown.key]);
+    onArrive?.();
+  }, [axis, boxed, onArrive, rows, shown.key]);
 
   // A host that looks for something inside needs the whole section at once.
   useLayoutEffect(() => { if (!boxed) resizing.current?.cancel(); }, [boxed]);

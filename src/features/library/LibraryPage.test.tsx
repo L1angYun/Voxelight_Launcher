@@ -990,7 +990,7 @@ describe("library and instance details", () => {
       "未能检查 CurseForge 文件的更新，下面只有 Modrinth 的结果。",
     ]);
     expect(container.textContent).not.toContain("fixture-curseforge-diagnostic");
-    expect(container.querySelector(".vx-empty h2")?.textContent).toBe("没有可用更新");
+    expect(container.querySelector(".vx-empty h2")).toBeNull();
     await clickContentMenu("检查更新");
     expect(notices()).toEqual([]);
     await act(async () => fail(new Error("Fixture request failed")));
@@ -1078,7 +1078,7 @@ describe("library and instance details", () => {
     commandMock.mockImplementation(async (name, args) => {
       if (name === "list_local_resources") return args?.resourceType === "resourcepack" ? [presentFile] : [];
       if (name === "check_resource_updates") return {
-        updates: args?.resourceType === "resourcepack" ? [{
+        updates: !restored && args?.resourceType === "resourcepack" ? [{
           ...presentFile, currentVersion: "1.0", newVersion: "1.1", projectId: "p", newVersionId: "v", source: "modrinth",
         }] : [],
       };
@@ -1124,7 +1124,10 @@ describe("library and instance details", () => {
       expect(container.textContent).toContain("恢复前备份");
       expect(reads()).toBe(6);
       expect(selection().checked).toBe(false);
-      expect(clickText("全部更新（1）").disabled).toBe(false);
+      // The restored folder is scanned again, not served the pre-restore update rows.
+      expect(clickText("全部更新（1）")).toBeUndefined();
+      expect(clickText("已是最新，再次检查").disabled).toBe(false);
+      expect(commandMock.mock.calls.filter(([name]) => name === "check_resource_updates")).toHaveLength(9);
       expect(commandMock.mock.calls.filter(([name]) => name === "list_instance_backups")).toHaveLength(3);
     } finally {
       confirm.mockRestore();

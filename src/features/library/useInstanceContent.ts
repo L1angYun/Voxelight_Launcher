@@ -28,6 +28,8 @@ export const UPDATE_CHECK_TTL_MS = 5 * 60 * 1000;
 
 interface CachedUpdateCheck {
   checkedAt: number;
+  /** What the instance held when the check finished, so a changed folder is never served stale rows. */
+  signature: string;
   updates: ResourceUpdate[];
   curseforgeSkipped: boolean;
   curseforgeFailed: boolean;
@@ -35,10 +37,18 @@ interface CachedUpdateCheck {
 }
 
 const updateCheckCache = new Map<string, CachedUpdateCheck>();
-const updateCheckKey = (versionId: string, instanceId?: string) => `${versionId}:${instanceId ?? ""}`;
+const updateCheckKey = (versionId: string, instanceId: string | undefined, scope: string) => `${versionId}:${instanceId ?? ""}:${scope}`;
+const updateCheckPrefix = (versionId: string, instanceId?: string) => `${versionId}:${instanceId ?? ""}:`;
 
-function readFreshUpdateCheck(versionId: string, instanceId?: string): CachedUpdateCheck | null {
-  const key = updateCheckKey(versionId, instanceId);
+/** The files that decide whether an update result still describes this folder. */
+function resourceSignature(files: readonly LocalResource[]) {
+  return files.map((file) => [
+    file.kind ?? "", file.fileName, file.enabled ? "1" : "0", file.size, file.modifiedMs ?? "", file.metadata?.version ?? "",
+  ].join(":")).sort().join("|");
+}
+
+function readFreshUpdateCheck(versionId: string, instanceId: string | undefined, scope: string): CachedUpdateCheck | null {
+  const key = updateCheckKey(versionId, instanceId, scope);
   const entry = updateCheckCache.get(key);
   if (!entry) return null;
   if (Date.now() - entry.checkedAt >= UPDATE_CHECK_TTL_MS) {
@@ -48,20 +58,14 @@ function readFreshUpdateCheck(versionId: string, instanceId?: string): CachedUpd
   return entry;
 }
 
-function writeUpdateCheck(versionId: string, instanceId: string | undefined, entry: CachedUpdateCheck) {
-  updateCheckCache.set(updateCheckKey(versionId, instanceId), entry);
+function writeUpdateCheck(versionId: string, instanceId: string | undefined, scope: string, entry: CachedUpdateCheck) {
+  updateCheckCache.set(updateCheckKey(versionId, instanceId, scope), entry);
 }
 
+/** A write or a changed directory invalidates every cached view of that instance. */
 function dropUpdateCheck(versionId: string, instanceId?: string) {
-  updateCheckCache.delete(updateCheckKey(versionId, instanceId));
-}
-
-function syncUpdateCheckFiles(versionId: string, instanceId: string | undefined, present: ReadonlySet<string>) {
-  const key = updateCheckKey(versionId, instanceId);
-  const entry = updateCheckCache.get(key);
-  if (!entry) return;
-  const kept = entry.updates.filter((item) => present.has(workspaceFileKey(item)));
-  if (kept.length !== entry.updates.length) updateCheckCache.set(key, { ...entry, updates: kept });
+  const prefix = updateCheckPrefix(versionId, instanceId);
+  for (const key of updateCheckCache.keys()) if (key.startsWith(prefix)) updateCheckCache.delete(key);
 }
 
 /** Tests start each case from an unchecked instance. */
@@ -571,22 +575,27 @@ async function runBatch<T>(items: readonly T[], stopAtFailure: boolean, change: 
 export interface WorkspaceContentOptions {
   /** The instance's game is running: leave the automatic check for later. */
   autoCheckBlocked?: boolean;
+  /** The loader decides which files the check can identify. */
+  loader?: string;
+  /** Bumped when a backup restore or an instance change replaces the folder. */
+  directoryRevision?: number;
 }
 
 export function useWorkspaceContent(versionId: string, instanceId?: string, options: WorkspaceContentOptions = {}) {
   const confirm = useConfirm();
   const autoCheckBlockedRef = useRef(Boolean(options.autoCheckBlocked));
   autoCheckBlockedRef.current = Boolean(options.autoCheckBlocked);
-  const initialCache = useRef<CachedUpdateCheck | null>(readFreshUpdateCheck(versionId, instanceId));
+  const cacheScope = `${options.loader ?? ""}:${options.directoryRevision ?? 0}`;
   const [kind, setKindState] = useState<WorkspaceResourceKind>("all");
   const [view, setView] = useState<ResourceView>("files");
   const [files, setFiles] = useState<LocalResource[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [updates, setUpdates] = useState<ResourceUpdate[] | null>(initialCache.current?.updates ?? null);
+  const [updates, setUpdates] = useState<ResourceUpdate[] | null>(null);
   const [history, setHistory] = useState<ResourceHistory[] | null>(null);
-  const [curseforgeSkipped, setCurseforgeSkipped] = useState(initialCache.current?.curseforgeSkipped ?? false);
-  const [curseforgeFailed, setCurseforgeFailed] = useState(initialCache.current?.curseforgeFailed ?? false);
-  const [updatesIncomplete, setUpdatesIncomplete] = useState(initialCache.current?.updatesIncomplete ?? false);
+  const [curseforgeSkipped, setCurseforgeSkipped] = useState(false);
+  const [curseforgeFailed, setCurseforgeFailed] = useState(false);
+  const [updatesIncomplete, setUpdatesIncomplete] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [busy, setBusy] = useState(versionId && desktop ? "files" : "");
   const [error, setError] = useState<{ cause: LauncherError; action: string } | null>(null);
   const [readError, setReadError] = useState<LauncherError | null>(null);
@@ -595,13 +604,18 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
   const [unfinished, setUnfinished] = useState<UnfinishedBatch | null>(null);
   const owner = useRef<symbol | null>(null);
   const shown = useRef(0);
+  const currentSignature = useRef("");
+  const checkGeneration = useRef(0);
 
   // A write owns its follow-up scan too. A previous instance may still be finishing a batch.
+  // A read-only update check yields to it: its late answer is ignored.
   const run = useCallback(async <T>(action: string, work: (current: () => boolean) => Promise<T>) => {
     if (!desktop || !versionId || owner.current) return;
     const request = Symbol();
     owner.current = request;
     const current = () => owner.current === request;
+    checkGeneration.current += 1;
+    setCheckingUpdates(false);
     setBusy(action);
     setError(null);
     setReadError(null);
@@ -629,70 +643,110 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
       if (!current()) return null;
       const next = lists.flat();
       const present = new Set(next.map(workspaceFileKey));
+      const signature = resourceSignature(next);
+      currentSignature.current = signature;
+      const key = updateCheckKey(versionId, instanceId, cacheScope);
+      const cached = updateCheckCache.get(key);
+      if (cached && cached.signature !== signature) {
+        // Restore, Lumen or another program changed the folder behind this tab: drop the old rows.
+        updateCheckCache.delete(key);
+        setUpdates(null);
+        setCurseforgeSkipped(false);
+        setCurseforgeFailed(false);
+        setUpdatesIncomplete(false);
+      } else {
+        setUpdates((previous) => previous?.filter((item) => present.has(workspaceFileKey(item))) ?? previous);
+      }
       setFiles(next);
       setSelectedKeys((previous) => new Set([...previous].filter((key) => present.has(key))));
-      setUpdates((previous) => previous?.filter((item) => present.has(workspaceFileKey(item))) ?? previous);
-      syncUpdateCheckFiles(versionId, instanceId, present);
       return present;
     } catch (cause) {
       if (current()) setReadError(normalizeError(cause));
       return null;
     }
-  }, [instanceId, versionId]);
+  }, [cacheScope, instanceId, versionId]);
   const refresh = useCallback(() => run("files", loadAll), [loadAll, run]);
 
-  const checkUpdatesFor = useCallback((reveal: boolean) => run("updates", async (current) => {
+  // Keep rows usable during a read-only check. Starting a write advances the generation
+  // so a late result cannot replace the new list.
+  const checkUpdatesFor = useCallback(async (reveal: boolean) => {
+    if (!versionId || !desktop || owner.current) return;
+    const request = ++checkGeneration.current;
+    const current = () => request === checkGeneration.current;
     if (reveal) setView("updates");
     dropUpdateCheck(versionId, instanceId);
     setUpdates(null);
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
     setUpdatesIncomplete(false);
-    const results = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
-      const result = await command<ResourceUpdateCheck>("check_resource_updates", { versionId, instanceId, resourceType })
-        .catch((cause) => {
-          if (resourceType === "mod" && normalizeError(cause).code === "resource.loaderRequired") return;
-          throw cause;
-        });
-      return { resourceType, result };
-    }));
-    if (!current()) return;
-    const nextUpdates = results.flatMap(({ resourceType, result }) =>
-      (result?.updates ?? []).map((update) => ({ ...update, kind: resourceType })));
-    const nextSkipped = results.some(({ result }) => Boolean(result?.curseforgeSkipped));
-    const nextFailed = results.some(({ result }) => Boolean(result?.curseforgeError));
-    const nextIncomplete = results.some(({ result }) => Boolean(result?.modrinthError || result?.curseforgeIncomplete));
-    setUpdates(nextUpdates);
-    setCurseforgeSkipped(nextSkipped);
-    setCurseforgeFailed(nextFailed);
-    setUpdatesIncomplete(nextIncomplete);
-    writeUpdateCheck(versionId, instanceId, {
-      checkedAt: Date.now(), updates: nextUpdates, curseforgeSkipped: nextSkipped,
-      curseforgeFailed: nextFailed, updatesIncomplete: nextIncomplete,
-    });
-  }), [instanceId, run, versionId]);
+    setCheckingUpdates(true);
+    setError(null);
+    setReadError(null);
+    setUnfinished(null);
+    setNotice("");
+    setNoticeParams(undefined);
+    try {
+      const results = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
+        const result = await command<ResourceUpdateCheck>("check_resource_updates", { versionId, instanceId, resourceType })
+          .catch((cause) => {
+            if (resourceType === "mod" && normalizeError(cause).code === "resource.loaderRequired") return;
+            throw cause;
+          });
+        return { resourceType, result };
+      }));
+      if (!current()) return;
+      const nextUpdates = results.flatMap(({ resourceType, result }) =>
+        (result?.updates ?? []).map((update) => ({ ...update, kind: resourceType })));
+      const nextSkipped = results.some(({ result }) => Boolean(result?.curseforgeSkipped));
+      const nextFailed = results.some(({ result }) => Boolean(result?.curseforgeError));
+      const nextIncomplete = results.some(({ result }) => Boolean(result?.modrinthError || result?.curseforgeIncomplete));
+      setUpdates(nextUpdates);
+      setCurseforgeSkipped(nextSkipped);
+      setCurseforgeFailed(nextFailed);
+      setUpdatesIncomplete(nextIncomplete);
+      writeUpdateCheck(versionId, instanceId, cacheScope, {
+        checkedAt: Date.now(), signature: currentSignature.current, updates: nextUpdates,
+        curseforgeSkipped: nextSkipped, curseforgeFailed: nextFailed, updatesIncomplete: nextIncomplete,
+      });
+    } catch (cause) {
+      if (current()) setError({ cause: normalizeError(cause), action: "updates" });
+    } finally {
+      if (current()) setCheckingUpdates(false);
+    }
+  }, [cacheScope, instanceId, versionId]);
   const checkUpdates = useCallback((options?: { reveal?: boolean }) =>
     checkUpdatesFor(options?.reveal !== false), [checkUpdatesFor]);
 
   useEffect(() => {
+    checkGeneration.current += 1;
+    setCheckingUpdates(false);
     setView("files");
     setFiles([]);
     setSelectedKeys(new Set());
-    const cached = readFreshUpdateCheck(versionId, instanceId);
-    setUpdates(cached?.updates ?? null);
+    setUpdates(null);
     setHistory(null);
-    setCurseforgeSkipped(cached?.curseforgeSkipped ?? false);
-    setCurseforgeFailed(cached?.curseforgeFailed ?? false);
-    setUpdatesIncomplete(cached?.updatesIncomplete ?? false);
+    setCurseforgeSkipped(false);
+    setCurseforgeFailed(false);
+    setUpdatesIncomplete(false);
+    currentSignature.current = "";
     let cancelled = false;
     void (async () => {
       const present = await refresh();
-      if (cancelled || cached || !present?.size) return;
+      if (cancelled || !present?.size) return;
+      // The cached rows are only reusable if the folder now holds the same files.
+      const cached = readFreshUpdateCheck(versionId, instanceId, cacheScope);
+      if (cached && cached.signature === currentSignature.current) {
+        setUpdates(cached.updates);
+        setCurseforgeSkipped(cached.curseforgeSkipped);
+        setCurseforgeFailed(cached.curseforgeFailed);
+        setUpdatesIncomplete(cached.updatesIncomplete);
+        return;
+      }
       if (autoCheckBlockedRef.current || isOffline()) return;
       await checkUpdatesFor(false);
     })();
-    return () => { cancelled = true; owner.current = null; shown.current += 1; };
-  }, [checkUpdatesFor, instanceId, refresh, versionId]);
+    return () => { cancelled = true; checkGeneration.current += 1; owner.current = null; shown.current += 1; };
+  }, [cacheScope, checkUpdatesFor, instanceId, refresh, versionId]);
 
   // Nothing is busy while the question is open. The answer counts only for the instance it was asked about.
   const ask = useCallback<typeof confirm>(async (message, details) => {
@@ -869,7 +923,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
 
   const applyUpdates = useCallback((targets: readonly ResourceUpdate[]) => run("update", async (current) => {
     const pending = targets.filter((update) => !update.manualOnly);
-    if (!pending.length) return;
+    if (!pending.length) return false;
     dropUpdateCheck(versionId, instanceId);
     const { done, left, failure } = await runBatch(pending, false, (update) => command("update_resource", {
       versionId, instanceId,
@@ -904,6 +958,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
       }
       throw failure;
     }
+    return true;
   }), [instanceId, kind, loadAll, run, versionId]);
   const applyUpdate = useCallback((update: ResourceUpdate) => applyUpdates([update]), [applyUpdates]);
 
@@ -937,7 +992,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
   const importFiles = useCallback(() => importPaths(), [importPaths]);
 
   return {
-    kind, setKind, view, setView, files, updates, history, curseforgeSkipped, curseforgeFailed, updatesIncomplete, checkingUpdates: busy === "updates",
+    kind, setKind, view, setView, files, updates, history, curseforgeSkipped, curseforgeFailed, updatesIncomplete, checkingUpdates,
     busy, error, readError, notice, noticeParams, selectedFiles, selectedKeys, selectFile, selectVisible,
     clearSelection, refresh, toggle, toggleMany, deleteMany, checkUpdates, showHistory,
     rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
