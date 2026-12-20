@@ -1,0 +1,35 @@
+@layer features {
+.vx-night-aurora {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 58%;
+  pointer-events: none;
+  overflow: hidden;
+}
+.vx-night-aurora__near { animation: vx-aurora-drift calc(var(--duration-world) * 9) linear infinite alternate; }
+.vx-night-aurora__far {
+  opacity: var(--opacity-decor);
+  animation: vx-aurora-drift calc(var(--duration-world) * 14) linear infinite alternate-reverse;
+}
+.vx-night-aurora__star { animation: vx-aurora-star calc(var(--duration-world) * 16) linear infinite; }
+.vx-night-aurora__glow { animation: vx-aurora-glow calc(var(--duration-world) * 16) linear infinite; }
+@keyframes vx-aurora-drift {
+  from { transform: translate(-5%, 4%) skewX(-4deg); }
+  20% { transform: translate(-4%, 3%) skewX(-3deg); }
+  80% { transform: translate(4%, -2%) skewX(4deg); }
+  to { transform: translate(5%, -3%) skewX(5deg); }
+}
+@keyframes vx-aurora-star {
+  0%, 25% { transform: translate(0, 0); opacity: 0; }
+  26% { opacity: 1; }
+  29%, 100% { transform: translate(-28%, 49%); opacity: 0; }
+}
+@keyframes vx-aurora-glow {
+  0%, 28%, 34%, 100% { opacity: 0; }
+  29% { opacity: var(--opacity-decor); }
+}
+.vx-night-aurora:has(+ .world-scene:is([data-world-tier="css"], [data-paused="true"])) { display: none; }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .vx-night-aurora { display: none; }
+}
+}

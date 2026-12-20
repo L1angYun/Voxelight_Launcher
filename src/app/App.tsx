@@ -12,6 +12,7 @@ import { useRetriedTaskRefresh } from "../features/downloads/useRetriedTaskRefre
 import { AccountsPage } from "../features/accounts/AccountsPage";
 import { MultiplayerPage } from "../features/multiplayer/MultiplayerPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
+import { NightAurora } from "./NightAurora";
 import { WorldScene } from "../components/WorldScene";
 import { useIntroStage, predictColdIntroEligible } from "../components/world/introStage";
 import { AppBackground } from "./HomeBackground";
@@ -616,6 +617,13 @@ function AppShellContent() {
           intensity={ambientIntensity}
           highContrast={highContrast}
         />
+        {shellReady && bootstrapped && tier === "full" && !customBackgroundShown
+          && ambientEnabled && ambientIntensity > 0 && daylightAmbient.enabled
+          && quietMode === "none" && !modalPresent && world.phase === "idle" ? (
+          <AnimatePresence>
+            {scenicActive && daylightAmbient.phase === "night" ? <NightAurora key="aurora" intensity={ambientIntensity} /> : null}
+          </AnimatePresence>
+        ) : null}
         {/* Global WorldScene background — runs on all pages for glass refraction */}
         {shellReady && bootstrapped ? <WorldScene
           className="vx-global-scene"
