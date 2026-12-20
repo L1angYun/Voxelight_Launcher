@@ -182,8 +182,10 @@ test("resource and world writes keep every command scoped to its selected instan
     // The fixture answers every resource kind, so narrow to the resource-pack
     // row before toggling; the command must still carry that kind and instance.
     await page.locator(".vx-content-kinds").getByRole("button", { name: /资源包/ }).click();
-    await page.locator(".vx-resource-row").filter({ hasText: "fixture.zip" })
-      .getByRole("switch", { name: "启用 Synthetic pack", exact: true }).click();
+    // The outgoing rows stay mounted until the filter transition ends.
+    const pack = page.locator(".vx-resource-row").filter({ hasText: "fixture.zip" });
+    await expect(pack).toHaveCount(1);
+    await pack.getByRole("switch", { name: "启用 Synthetic pack", exact: true }).click();
     await page.getByRole("tab", { name: "世界", exact: true }).click();
     // L-06 imports a world through its name dialog, so open it and confirm the
     // import; the command is issued by the dialog's primary action.
