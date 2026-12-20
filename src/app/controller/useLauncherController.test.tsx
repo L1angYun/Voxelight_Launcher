@@ -134,6 +134,12 @@ async function render() {
 }
 
 beforeEach(() => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => store.set(key, value),
+    removeItem: (key: string) => store.delete(key),
+  });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   bootstrap = fixtureBootstrap();
   listeners.clear();
@@ -161,6 +167,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -563,6 +570,43 @@ describe("launcher controller", () => {
     await act(async () => current.reload());
     expect(current.selectedInstance).toBeUndefined();
     expect(current.selectedVersionId).toBe("1.21.1");
+  });
+
+  it("restores the selected instance after a restart even without launching it", async () => {
+    bootstrap.instances = [instanceFixture("world-old", "1.20.1"), instanceFixture("Aurora", "1.21.1")];
+    await render();
+    act(() => current.selectInstance("Aurora"));
+    await act(async () => root.render(null));
+    bootstrap.instances[1].versionId = "1.21.2";
+    await render();
+    expect(current.selectedInstance?.id).toBe("Aurora");
+    expect(current.selectedVersionId).toBe("1.21.2");
+    await act(async () => root.render(null));
+    bootstrap.instances.pop();
+    await render();
+    expect(current.selectedInstance?.id).toBe("world-old");
+    expect(current.selectedVersionId).toBe("1.20.1");
+  });
+
+  it("restores an explicit version-only choice and ignores malformed storage", async () => {
+    window.localStorage.setItem("vx:launch-target", "{");
+    bootstrap.installedVersions = [installedFixture("1.21.1")];
+    await render();
+    expect(current.selectedInstance?.id).toBe("fixture-world");
+    act(() => current.selectVersion("1.21.1"));
+    await act(async () => root.render(null));
+    await render();
+    expect(current.selectedInstance).toBeUndefined();
+    expect(current.selectedVersionId).toBe("1.21.1");
+  });
+
+  it("can switch instances when the WebView blocks local storage", async () => {
+    const blocked = () => { throw new Error("Storage unavailable"); };
+    vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked, removeItem: blocked });
+    bootstrap.instances.push(instanceFixture("Aurora", "1.20.4"));
+    await render();
+    act(() => current.selectInstance("Aurora"));
+    expect(current.selectedInstance?.id).toBe("Aurora");
   });
 
   it("selects the first instance when the launcher starts without a choice", async () => {

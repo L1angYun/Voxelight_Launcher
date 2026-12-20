@@ -85,6 +85,19 @@ interface Selection {
   versionOnly: boolean;
 }
 
+const TARGET_STORAGE_KEY = "vx:launch-target";
+
+// Restore only an identifier. Bootstrap checks it against the current library
+// and supplies the instance's current version, even after a loader change.
+function readSelection(): Selection {
+  try {
+    const value = window.localStorage.getItem(TARGET_STORAGE_KEY);
+    if (value?.startsWith("instance:")) return { instanceId: value.slice("instance:".length), versionId: "", versionOnly: false };
+    if (value?.startsWith("version:")) return { versionId: value.slice("version:".length), versionOnly: true };
+  } catch { /* Storage can be unavailable in a restricted WebView. */ }
+  return { versionId: "", versionOnly: false };
+}
+
 /** Reconcile the selection with a fresh Bootstrap so both halves stay one pair. */
 function reconcileSelection(previous: Selection, result: Bootstrap): Selection {
   const kept = previous.instanceId === undefined
@@ -120,7 +133,7 @@ export function useLauncherController(): LauncherContextValue {
   const bootstrapGeneration = useRef(0);
   const configRevision = useRef(0);
   const [manifest, setManifest] = useState<VersionManifest | null>(null);
-  const [selection, setSelection] = useState<Selection>({ versionId: "", versionOnly: false });
+  const [selection, setSelection] = useState<Selection>(readSelection);
   // The latest instance list, so a selection made right after `await reload()`
   // (from a callback created before it) still resolves the new instance.
   const instancesRef = useRef<Instance[]>([]);
@@ -208,6 +221,16 @@ export function useLauncherController(): LauncherContextValue {
   // A selected instance implies its version, whatever order the two were set in.
   const selectedVersionId = selectedInstance?.versionId ?? selection.versionId;
   const selectedVersion = data.installedVersions.find((version) => version.id === selectedVersionId);
+  const target = selectedInstance || (selection.versionOnly && selectedVersion)
+    ? gameLogKey(selectedVersionId, selectedInstance?.id)
+    : null;
+  useEffect(() => {
+    if (!bootstrapped) return;
+    try {
+      if (target) window.localStorage.setItem(TARGET_STORAGE_KEY, target);
+      else window.localStorage.removeItem(TARGET_STORAGE_KEY);
+    } catch { /* A storage failure must not prevent selection or launch. */ }
+  }, [bootstrapped, target]);
   const selectedGamePid = lastLaunched
     && (selectedInstance ? lastLaunched.instanceId === selectedInstance.id : !lastLaunched.instanceId)
     ? lastLaunched.pid : undefined;

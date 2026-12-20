@@ -74,6 +74,21 @@ test("a larger window shows the default composition, scaled", async ({ page }) =
   }
 });
 
+test("Home keeps the selected instance across a restart without launching it", async ({ page }) => {
+  await installLauncherFixture(page, { instances: [
+    { id: "first", name: "Survival", loader: "vanilla" },
+    { id: "aurora", name: "Aurora", loader: "fabric" },
+  ] });
+  await page.goto("/");
+  const choice = page.locator('[data-home-hotbar] [data-instance-id="aurora"]');
+  await expect(choice).toBeVisible();
+  await expect(choice).not.toHaveAttribute("data-current", "true");
+  await choice.click();
+  await expect(choice).toHaveAttribute("data-current", "true");
+  await page.reload();
+  await expect(choice).toHaveAttribute("data-current", "true");
+});
+
 test("the default window and smaller ones keep their own sizes", async ({ page }) => {
   for (const [width, height] of [[1440, 930], [1333, 862], [1050, 720]] as const) {
     await openHome(page, width, height);
