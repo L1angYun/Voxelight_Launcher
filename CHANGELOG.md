@@ -9,10 +9,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-20
+
+Lumen can update mods in batches, and the Content tab checks for updates when you open it.
+
 ### Fixed
-- **Lumen can update many mods at once.** Asking Lumen to update more than 16 mods in one go ended with an error saying the conversation record was incomplete or unsafe, and a new conversation started. Lumen now works through them in batches of 16; a step left for the next batch shows as such instead of as a failure. The lines under Lumen's steps that say why one did not run are now in the language of the interface.
-- **Updating an instance's content is easier to find.** On an instance's Content tab, Update all stayed greyed out until updates had been checked, and the check was hidden in the Add content menu. The tab now checks once when it opens (not while that instance's game runs or the PC is offline, and at most every five minutes), the button reads Check for updates until then, and each file with an update shows its new version and an Update button.
-- **Switching filters on the Content tab is smooth.** Switching between All, Mods, Resource packs and Shaders cut to the new list at once, left the panel blank for a moment, or moved the rows that stayed and left gaps where new ones then popped in. The old list now fades out and the new one arrives row by row, the same way as on Discover, and the column headings stay in place. On the full instance page the tab's panel is the frosted glass of the other panels instead of an opaque plate.
+- **Lumen can update mods in batches.** When the model requested updates for 17 mods in a single reply, Lumen reported an incomplete conversation and ended the chat. Lumen now runs up to 16 tool calls per reply. For replies with 17 to 32 calls, it asks the model to retry the remaining calls in the next round. The steps explain why a call did not run in the language of the interface.
+- **Maximizing and restoring Lumen is smoother.** The dialog no longer lays out the conversation on every frame. The welcome screen stays centered, and a long conversation scrolled to the bottom stays on the latest message.
+- **Content updates are easier to find.** Opening an instance's Content tab checks for updates automatically, except when the PC is offline or the instance is running. The tab reuses results for five minutes if the files are unchanged. You can check manually, then update individual files or all available updates at once. The tab also flags manual downloads and incomplete checks.
+- **Switching filters on the Content tab is smoother.** Switching between All, Mods, Resource packs and Shaders could leave a blank panel, move rows abruptly or leave gaps before new rows appeared. The old list now fades out and the new one arrives row by row, just as on Discover. Column headings stay in place. On the full instance page, the Content panel now uses the same frosted glass as the other panels.
 
 ## [0.7.1] - 2026-12-19
 
