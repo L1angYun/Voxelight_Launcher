@@ -540,16 +540,16 @@ describe("HomePage stage", () => {
     expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("停止");
   });
 
-  it("renders the hotbar, switches on keys 1-3 and plays FX-12 once", async () => {
+  it("Aurora sends one directional FX-12 request per committed hotbar change", async () => {
     const { WORLD_GLYPH_EVENT } = await import("../../components/world/glyphConstellation");
-    const glyphs: string[] = [];
-    const onGlyph = (event: Event) => glyphs.push((event as CustomEvent<{ family: string }>).detail.family);
+    const glyphs: unknown[] = [];
+    const onGlyph = (event: Event) => glyphs.push((event as CustomEvent).detail);
     window.addEventListener(WORLD_GLYPH_EVENT, onGlyph);
     try {
       mockLauncher.data.instances = [
-        instance("fixture-world", "合成测试世界"),
-        instance("fixture-b", "最近 B", { loader: "fabric", lastPlayed: "2026-12-02T12:00:00Z" }),
-        instance("fixture-c", "最近 C", { loader: "forge", lastPlayed: "2026-12-01T12:00:00Z" }),
+        instance("fixture-world", "Aurora", { lastPlayed: "2026-12-01T18:00:00Z" }),
+        instance("fixture-b", "Aurora B", { loader: "fabric", lastPlayed: "2026-12-02T12:00:00Z" }),
+        instance("fixture-c", "Aurora C", { loader: "forge", lastPlayed: "2026-12-01T12:00:00Z" }),
       ];
       mockLauncher.selectedInstance = mockLauncher.data.instances[0];
       await render();
@@ -559,10 +559,15 @@ describe("HomePage stage", () => {
       expect(hotbar.querySelector('.vx-home-hotbar__slot[data-instance-id="fixture-world"]')?.getAttribute("data-current")).toBe("true");
       await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "2", bubbles: true })));
       expect(mockLauncher.selectInstance).toHaveBeenCalledWith("fixture-b");
-      expect(glyphs).toEqual(["fabric"]);
+      expect(glyphs).toEqual([]);
+      mockLauncher.selectedInstance = mockLauncher.data.instances[1];
+      await render();
+      expect(glyphs).toEqual([{ family: "fabric", direction: 1 }]);
       await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true })));
       expect(mockLauncher.selectInstance).toHaveBeenCalledWith("fixture-c");
-      expect(glyphs).toEqual(["fabric", "forge"]);
+      mockLauncher.selectedInstance = mockLauncher.data.instances[2];
+      await render();
+      expect(glyphs).toEqual([{ family: "fabric", direction: 1 }, { family: "forge", direction: 1 }]);
 
       const input = document.createElement("input");
       document.body.append(input);
@@ -570,6 +575,12 @@ describe("HomePage stage", () => {
       await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true })));
       expect(mockLauncher.selectInstance).not.toHaveBeenCalledWith("fixture-world");
       input.remove();
+
+      await act(async () => hotbar.querySelector<HTMLButtonElement>('[data-instance-id="fixture-world"]')!.click());
+      mockLauncher.selectedInstance = mockLauncher.data.instances[0];
+      await render();
+      expect(glyphs).toHaveLength(3);
+      expect(glyphs.at(-1)).toEqual({ family: "vanilla", direction: -1 });
     } finally {
       window.removeEventListener(WORLD_GLYPH_EVENT, onGlyph);
     }
@@ -1207,7 +1218,7 @@ describe("HomePage stage", () => {
     expect(pill().dataset.visible).toBe("false");
   });
 
-  it("dispatches FX-12 only for a confirmed different instance and never in lite or reduced motion", async () => {
+  it("Aurora dispatches FX-12 only for a confirmed different instance and never in lite or reduced motion", async () => {
     const { WORLD_GLYPH_EVENT, WORLD_GLYPH_INTERRUPT_EVENT } = await import("../../components/world/glyphConstellation");
     mockLauncher.data.instances = [
       instance("inst-vanilla", "Vanilla", { loader: "vanilla" }),
@@ -1223,11 +1234,12 @@ describe("HomePage stage", () => {
     try {
       await render();
       await chooseViaPicker("inst-neoforge");
+      expect(glyphs).toEqual([]);
+      mockLauncher.selectedInstance = mockLauncher.data.instances[1];
+      await render();
       expect(glyphs).toEqual(["neoforge"]);
       // Re-selecting the current instance does not trigger.
-      mockLauncher.selectedInstance = mockLauncher.data.instances[0];
-      await render();
-      await chooseViaPicker("inst-vanilla");
+      await chooseViaPicker("inst-neoforge");
       expect(glyphs).toEqual(["neoforge"]);
       // Launching interrupts the constellation immediately.
       await act(async () => container.querySelector<HTMLButtonElement>("[data-launch-primary]")!.click());
@@ -1235,13 +1247,17 @@ describe("HomePage stage", () => {
 
       mockEffects = "lite";
       await render();
-      await chooseViaPicker("inst-neoforge");
+      await chooseViaPicker("inst-vanilla");
+      mockLauncher.selectedInstance = mockLauncher.data.instances[0];
+      await render();
       expect(glyphs).toEqual(["neoforge"]);
 
       mockEffects = "full";
       mockReducedMotion = true;
       await render();
       await chooseViaPicker("inst-neoforge");
+      mockLauncher.selectedInstance = mockLauncher.data.instances[1];
+      await render();
       expect(glyphs).toEqual(["neoforge"]);
     } finally {
       window.removeEventListener(WORLD_GLYPH_EVENT, onGlyph);

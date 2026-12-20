@@ -6,6 +6,7 @@ import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId } from "./types
 import { createSpring, advanceSpring, isMoving, snapSpring } from "../../visual/glass/jelly";
 import { MOTION } from "../../design/motion";
 import type { InstanceIconFamily } from "../InstanceIconTiles";
+import { TERRAIN_FLIP_MS, type TerrainFlip } from "./terrainFlip";
 import {
   GLYPH_TIMING,
   IDLE_GLYPH_FRAME,
@@ -200,6 +201,7 @@ export interface WorldFrame {
   /** 1 while the ring is the intro's landing wave (broader, brighter points), 0 for the launch frontier. */
   ringGlow: number;
   morph: { start: number; dur: number; toWord: boolean; fromWord: boolean; transit: number };
+  terrainFlip: TerrainFlip | null;
   glyph: WorldGlyphFrame;
   intro: WorldIntroFrame;
   /** The intro's camera push (a fraction of the eye-to-target distance, 0 outside the
@@ -211,8 +213,9 @@ export interface WorldDirector {
   setInputs(inputs: WorldInputs): void;
   setFrontMax(rVis: number): void;
   setCameraOffset(offset: CameraOffset, mode: "snap" | "spring"): void;
+  triggerInstanceSwitch(family: InstanceIconFamily, direction: -1 | 1): boolean;
   triggerGlyph(family: InstanceIconFamily, now?: number): boolean;
-  interruptGlyph(): void;
+  interruptGlyph(): boolean;
   /** Resolve a static policy immediately, without advancing simulation time. */
   snap(): WorldFrame;
   beginIntro(mode?: WorldIntroMode): void;
@@ -301,6 +304,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     ringAmp: inputs.phase === "preparing" ? 1 : 0,
     ringGlow: 0,
     morph: { start: -1, dur: .001, toWord: false, fromWord: false, transit: 0 },
+    terrainFlip: null,
     glyph: { ...IDLE_GLYPH_FRAME },
     intro: { ...IDLE_INTRO_FRAME },
     introDolly: 0,
@@ -383,16 +387,32 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     };
   }
 
+  function startGlyph(family: InstanceIconFamily, requestNow: number) {
+    lastGlyphTriggerAt = requestNow;
+    glyphSeq += 1;
+    glyphFamily = family;
+    glyphPhase = "gather";
+    // The flight freezes with the visual clock. A request before the first
+    // step seeds it with the caller's monotonic timestamp.
+    glyphStartedAt = clock ?? requestNow;
+    glyphInterruptAt = null;
+    glyphInterruptGlow = 1;
+    syncGlyphFrame(0);
+  }
+
   function interruptGlyph() {
-    if (glyphPhase === "idle" || glyphPhase === "interrupt") return;
+    const hadFlip = frame.terrainFlip !== null;
+    frame.terrainFlip = null;
+    if (glyphPhase === "idle" || glyphPhase === "interrupt") return hadFlip;
     if (frame.glyph.glow <= 0.001) {
       clearGlyph();
-      return;
+    } else {
+      glyphInterruptGlow = frame.glyph.glow;
+      glyphPhase = "interrupt";
+      glyphInterruptAt = clock;
+      syncGlyphFrame(0);
     }
-    glyphInterruptGlow = frame.glyph.glow;
-    glyphPhase = "interrupt";
-    glyphInterruptAt = clock;
-    syncGlyphFrame(0);
+    return true;
   }
 
   function applyDolly(eye: Vec3, at: Vec3, dolly: number): Vec3 {
@@ -428,6 +448,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     // restricted to Home; every other moving surface rejects both.
     if (inputs.phase !== "idle" || inputs.material !== "lattice" || inputs.scenic) return;
     if (mode === "cold" && inputs.page !== "home") return;
+    interruptGlyph();
     introMode = mode;
     wakeAt = null;
     wakeFired = false;
@@ -490,26 +511,23 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
       }
     },
+    triggerInstanceSwitch(family, direction) {
+      if (inputs.page !== "home" || inputs.phase !== "idle" || inputs.scenic || introMode !== null) return false;
+      interruptGlyph();
+      frame.terrainFlip = { family, direction, elapsedMs: 0 };
+      return true;
+    },
     triggerGlyph(family, now) {
-      if (inputs.page !== "home" || inputs.phase !== "idle" || inputs.material !== "lattice" || inputs.scenic) return false;
+      if (inputs.page !== "home" || inputs.phase !== "idle" || inputs.material !== "lattice" || inputs.scenic || frame.terrainFlip) return false;
       const requestNow = now !== undefined && Number.isFinite(now) ? Math.max(clock ?? now, now) : (clock ?? 0);
       if (requestNow - lastGlyphTriggerAt < GLYPH_TIMING.cooldownMs) return false;
-      lastGlyphTriggerAt = requestNow;
-      glyphSeq += 1;
-      glyphFamily = family;
-      glyphPhase = "gather";
-      // The lifecycle runs on the visual clock; it freezes with the world rather than
-      // finishing behind a pause. Before the first step there is no visual time yet, so the
-      // request's own monotonic timestamp seeds the flight instead of being discarded.
-      glyphStartedAt = clock ?? (now !== undefined && Number.isFinite(now) ? Math.max(0, now) : 0);
-      glyphInterruptAt = null;
-      glyphInterruptGlow = 1;
-      syncGlyphFrame(0);
+      startGlyph(family, requestNow);
       return true;
     },
     interruptGlyph,
     snap() {
       endIntro();
+      frame.terrainFlip = null;
       clearGlyph();
       cameraDolly = 0;
       flashAt = null; flashPending = false; frame.flash = 0;
@@ -619,11 +637,8 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         compositionAt = clock ?? -Infinity;
         pendingComposition = clock === null;
       }
-      if (next.material !== "lattice") {
-        clearGlyph();
-      } else if (next.phase !== "idle" || next.page !== "home" || next.scene !== inputs.scene || next.scenic) {
-        interruptGlyph();
-      }
+      if (compositionChanged || next.phase !== "idle" || next.page !== "home" || next.scenic) interruptGlyph();
+      if (next.material !== "lattice") clearGlyph();
       inputs = { ...next };
       frame.page = inputs.page;
     },
@@ -815,6 +830,18 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
           }
         }
       }
+      // The flip owns the one pending family. A later pick replaces it even
+      // during the standalone glyph cooldown, and interruption drops it.
+      const flip = frame.terrainFlip;
+      if (flip) {
+        const elapsedMs = flip.elapsedMs + visualDt * 1000;
+        if (elapsedMs >= TERRAIN_FLIP_MS - 1e-6) {
+          frame.terrainFlip = null;
+          if (inputs.material === "lattice") startGlyph(flip.family, Number.isFinite(now) ? now : clock);
+        } else {
+          frame.terrainFlip = { ...flip, elapsedMs };
+        }
+      }
       if (introMode !== null && !wakeFired && introTime >= INTRO_WAKE_START_MS && inputs.page === "home") {
         wakeFired = true;
         wakeAt = clock - Math.min(introTime - INTRO_WAKE_START_MS, 34);
@@ -843,7 +870,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         inputs.phase === "running" ||
         (orbiting ||
         scalarSettling ||
-        frame.glyph.active ||
+        frame.terrainFlip !== null || frame.glyph.active ||
         frame.cry > 0 ||
         frame.ringAmp > 0 || frame.charge > 0 ||
         eyeSprings.some(isMoving) || atSprings.some(isMoving) ||

@@ -6,6 +6,7 @@ import type { WorldMaterial, RGB, WorldPalette } from "./types";
 export type { RGB, WorldPalette } from "./types";
 import { createWorldPaletteBlender } from "./paletteBlend";
 import type { WorldFrame } from "./worldDirector";
+import { terrainFlipBand } from "./terrainFlip";
 import type { PsoPrewarmResult, PsoPrewarmSlice } from "./psoPrewarm";
 import { GLYPH_TEX_SIDE, GLYPH_TEX_SLOTS, buildGlyphTargetBuffer } from "./glyphConstellation";
 import { BLUR_FRAGMENT, COMPOSITE_FRAGMENT, FULLSCREEN_VERTEX, SKY_FRAGMENT, TERRAIN_FRAGMENT,
@@ -141,6 +142,8 @@ function cubeVertices(): Float32Array {
     [[0, 0, -1], [[.5, -.5, -.5], [-.5, -.5, -.5], [-.5, .5, -.5], [.5, .5, -.5]]],
     [[1, 0, 0], [[.5, -.5, .5], [.5, -.5, -.5], [.5, .5, -.5], [.5, .5, .5]]],
     [[-1, 0, 0], [[-.5, -.5, -.5], [-.5, -.5, .5], [-.5, .5, .5], [-.5, .5, -.5]]],
+    // Only a turning top cell exposes its underside. Keep this face last.
+    [[0, -1, 0], [[-.5, -.5, -.5], [.5, -.5, -.5], [.5, -.5, .5], [-.5, -.5, .5]]],
   ];
   const data: number[] = [];
   for (const [normal, points] of faces) for (const index of [0, 1, 2, 0, 2, 3]) data.push(...points[index], ...normal);
@@ -695,6 +698,14 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     scalar(c.voxel, "uLight", Number(active.light));
     scalar(c.voxel, "uPaperInk", frame.paperInk);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, f.grid * f.grid);
+    if (animated && frame.terrainFlip) {
+      // The same field, program and mesh draw just the rolling top cells.
+      // The long column skirts stay closed, including on steep ridges.
+      const band = terrainFlipBand(frame.terrainFlip, f.grid);
+      vector4(c.voxel, "uFlip", band.uniform);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, band.count);
+      vector4(c.voxel, "uFlip", [0, 0, 0, 0]);
+    }
 
     if (lat > 0 && particles) {
       const p = particles, points = p.programs.points, state = p.targets[p.read];

@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWorldRenderer, visibleRingRadius } from "./renderer";
 import { createWorldDirector } from "./worldDirector";
+import { TERRAIN_FLIP_MS, terrainFlipBand } from "./terrainFlip";
 import type { Tier } from "./qualityTier";
 
 type Handle = { kind: string; id: number };
@@ -994,6 +995,50 @@ describe("WebGL renderer boundary", () => {
       r.setPalette({ light: false, ink: [0, 0, 0], point: [1, 1, 1], accent: [.9, .1, .3], haze: [.2, .2, .2] });
       r.draw(frame(), .016);
       expect(t.vectors.get("uAccent")![0]).toBeCloseTo(.9, 5);
+    } finally { r.dispose(); }
+    expect(t.live.size).toBe(0);
+  });
+
+  it.each([110, 160] as const)("Aurora limits the %i grid to turning rows and mirrors the sweep", grid => {
+    const flip = { family: "forge", direction: 1, elapsedMs: TERRAIN_FLIP_MS / 2 } as const;
+    const band = terrainFlipBand(flip, grid);
+    const [first, start, lag, direction] = band.uniform;
+    const rows = band.count / grid;
+    expect(first).toBeGreaterThan(0);
+    expect(first + rows).toBeLessThan(grid);
+    expect(start + lag).toBeGreaterThan(1);
+    expect(start).toBeLessThanOrEqual(1);
+    expect(start - (rows - 1) * lag).toBeGreaterThanOrEqual(0);
+    expect(start - rows * lag).toBeLessThan(0);
+    expect(terrainFlipBand({ ...flip, direction: -1 }, grid)).toEqual({
+      count: band.count, uniform: [first, start, lag, -direction],
+    });
+  });
+
+  it.each(["lattice", "solid"] as const)("Aurora draws closed %s top cells only during the flip on the same mesh", material => {
+    const t = mount({ float: material === "lattice" }); const r = t.renderer!;
+    const draw = vi.spyOn(t.gl, "drawArraysInstanced");
+    const director = createWorldDirector({ phase: "idle", fraction: null, page: "home", scene: "massif", material });
+    const idle = director.step(0, 0);
+    const terrainFlip = { family: "fabric", direction: -1, elapsedMs: TERRAIN_FLIP_MS / 2 } as const;
+    try {
+      r.draw(idle, .016);
+      const seat = r.islandTop;
+      const origin = t.vectors.get("uOrigin");
+      const textures = t.textures.length;
+      r.draw({ ...idle, terrainFlip }, .016);
+      expect(draw).toHaveBeenCalledTimes(3);
+      expect(draw).toHaveBeenLastCalledWith(t.gl.TRIANGLES, 0, 36, terrainFlipBand(terrainFlip, 160).count);
+      expect(t.vectors.get("uFlip")).toEqual([0, 0, 0, 0]);
+      expect(t.vectors.get("uOrigin")).toEqual(origin);
+      expect(r.islandTop).toEqual(seat);
+      expect(t.textures).toHaveLength(textures);
+      expect(t.voxelDraws.at(-1)!.vertex).toContain("max(20., uIsland + 10.)");
+      expect(t.voxelDraws.at(-1)!.vertex).toContain("vN.xy = roll * aNor.xy");
+      expect(t.voxelDraws.at(-1)!.fragment).toContain("mix(mix(uCold, uWarm, vTurn.y), uAccent");
+      r.draw(idle, .016);
+      expect(draw).toHaveBeenCalledTimes(4);
+      expect(draw).toHaveBeenLastCalledWith(t.gl.TRIANGLES, 0, 30, 160 * 160);
     } finally { r.dispose(); }
     expect(t.live.size).toBe(0);
   });

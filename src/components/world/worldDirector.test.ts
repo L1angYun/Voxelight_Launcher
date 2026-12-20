@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { describe, expect, it } from "vitest";
 import { MOTION } from "../../design/motion";
+import { TERRAIN_FLIP_MS } from "./terrainFlip";
 import { makeCamera, projectPoint } from "./camera";
 import {
   compressedIntroTime,
@@ -856,6 +857,66 @@ describe("crystal world director", () => {
     time.director.setInputs({ ...initial, scenic: false });
     const restored = time.advance(3);
     for (let i = 0; i < 3; i++) expect(restored.eye[i]).toBeCloseTo(base.eye[i], 2);
+  });
+
+  it.each(["horizon", "massif"] as const)("Aurora flips both materials without moving the %s camera or island", scene => {
+    for (const material of ["solid", "lattice"] as const) {
+      const time = timeline({ ...initial, scene, material });
+      const base = time.frame;
+      expect(time.director.triggerInstanceSwitch("fabric", 1)).toBe(true);
+      const crest = time.advance(TERRAIN_FLIP_MS / 2000);
+      expect(crest).toMatchObject({
+        active: true, eye: base.eye, at: base.at, fov: base.fov, island: base.island,
+        ring: 0, cry: 0, flash: 0, glyph: { active: false }, terrainFlip: { direction: 1 },
+      });
+      const landed = time.advance(TERRAIN_FLIP_MS / 2000);
+      expect(landed.terrainFlip).toBeNull();
+      expect(landed.active).toBe(material === "lattice");
+      expect(landed.glyph.phase).toBe(material === "lattice" ? "gather" : "idle");
+      expect(time.advance(2.7).active).toBe(false);
+    }
+  });
+
+  it("Aurora keeps only the latest switch on the capped visual clock, including during a glyph", () => {
+    const time = timeline();
+    time.director.triggerInstanceSwitch("forge", 1);
+    expect(time.wake(1, 5000).terrainFlip?.elapsedMs).toBeCloseTo(1000 / 30);
+    time.advance(.3);
+    time.director.triggerInstanceSwitch("fabric", -1);
+    const reversed = time.advance(TERRAIN_FLIP_MS / 1000 - .01);
+    expect(reversed.terrainFlip).toMatchObject({ direction: -1, family: "fabric" });
+    expect(reversed.glyph.active).toBe(false);
+    expect(time.advance(.01).glyph).toMatchObject({ family: "fabric", phase: "gather", id: 1 });
+    time.advance(.5);
+    time.director.triggerInstanceSwitch("quilt", 1);
+    expect(time.advance(.4).glyph.active).toBe(false);
+    expect(time.advance(.4).glyph).toMatchObject({ family: "quilt", phase: "gather", id: 2 });
+    expect(time.advance(3).active).toBe(false);
+  });
+
+  it("Aurora drops the pending glyph on interruption, snap, replay and world changes", () => {
+    for (const change of [
+      { phase: "preparing" }, { phase: "running" }, { page: "content" }, { scene: "massif" },
+      { material: "solid" }, { scenic: true },
+    ] as const) {
+      const time = timeline();
+      time.director.triggerInstanceSwitch("forge", 1);
+      time.advance(.2);
+      time.director.setInputs({ ...initial, ...change });
+      expect(time.director.step(0, time.now).terrainFlip).toBeNull();
+      time.director.setInputs(initial);
+      expect(time.advance(1).glyph.active).toBe(false);
+    }
+    const time = timeline();
+    time.director.triggerInstanceSwitch("forge", 1);
+    expect(time.director.interruptGlyph()).toBe(true);
+    expect(time.advance(1).glyph.active).toBe(false);
+    time.director.triggerInstanceSwitch("forge", 1);
+    expect(time.director.snap().terrainFlip).toBeNull();
+    time.director.triggerInstanceSwitch("forge", 1);
+    time.director.replayIntro();
+    expect(time.director.triggerInstanceSwitch("fabric", -1)).toBe(false);
+    expect(time.advance(1)).toMatchObject({ terrainFlip: null, glyph: { active: false } });
   });
 
   it("plays the 2.6 s glyph constellation lifecycle without touching introActive, and enforces a 2.5 s cooldown", () => {

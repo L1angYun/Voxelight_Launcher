@@ -1610,12 +1610,13 @@ export function WorldScene(props: WorldSceneProps) {
       const calm = effects === "lite" || reducedMotion || highContrast;
       if (!calm && calmWordmark) disposeCalmWordmark();
       const starting = Boolean(input.starting);
-      const key = JSON.stringify([input.phase, input.fraction, starting, input.page, input.station, input.scene, input.material, input.paused, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, focused, lost, Boolean(fine?.matches)]);
+      const key = JSON.stringify([input.phase, input.fraction, starting, input.page, input.station, input.scene, input.material, input.paused, input.customBackground, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, focused, lost, Boolean(fine?.matches)]);
       // Pause/focus is a flow input: it stops or starts the loop but never changes palette or
       // layout, so a phase change and the blur→idle flip share the fast path (real exit).
       const visualKey = JSON.stringify([input.page, input.station, input.scene, input.material, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
       const visualChanged = visualKey !== lastVisualKey;
       if (!force && key === lastKey && visualKey === lastVisualKey && !paletteDirty) return;
+      if (input.customBackground || calm) director.interruptGlyph();
       const launchStarted = previousPhase === "idle" && input.phase === "preparing";
       const phaseReturnedIdle = previousPhase !== "idle" && input.phase === "idle";
       const phaseStarted = previousPhase !== input.phase;
@@ -1880,31 +1881,33 @@ export function WorldScene(props: WorldSceneProps) {
     window.addEventListener("focus", onWindowFocus);
     window.addEventListener("blur", onWindowBlur);
     const onGlyphRequest = (event: Event) => {
+      const input = current.current;
       if (
-        disposed || !permitted() || tier.kind !== "animated" || glyphBudgetPaused
-        || requestedInputs().material !== "lattice" || current.current.page !== "home"
-        || current.current.phase !== "idle" || current.current.scenic || getIntroStage().stage !== "off"
+        !permitted() || tier.kind !== "animated" || glyphBudgetPaused || input.paused || input.customBackground
+        || input.page !== "home" || input.phase !== "idle" || input.scenic || getIntroStage().stage !== "off"
       ) return;
-      const family = (event as CustomEvent<WorldGlyphEventDetail | undefined>).detail?.family;
+      const { family, direction } = (event as CustomEvent<WorldGlyphEventDetail | undefined>).detail ?? {};
       if (!isInstanceIconFamily(family)) return;
-      if (director.triggerGlyph(family, performance.now())) {
+      const accepted = direction === undefined
+        ? requestedInputs().material === "lattice" && director.triggerGlyph(family, performance.now())
+        : (direction === 1 || direction === -1) && director.triggerInstanceSwitch(family, direction);
+      if (accepted) {
         needsSubmission = true;
         gpuComplete = false;
         start();
       }
     };
     const onGlyphInterrupt = () => {
-      if (!lastFrame.glyph.active) return;
-      director.interruptGlyph();
+      // A second press can arrive before the first requested frame is drawn.
+      if (!director.interruptGlyph()) return;
       needsSubmission = true;
       gpuComplete = false;
       start();
     };
-    const onUserPointerDown = () => { if (lastFrame.glyph.active) onGlyphInterrupt(); };
-    const onUserKeyDown = (event: KeyboardEvent) => { if (lastFrame.glyph.active && !isModifierKey(event)) onGlyphInterrupt(); };
+    const onUserKeyDown = (event: KeyboardEvent) => { if (!isModifierKey(event)) onGlyphInterrupt(); };
     document.addEventListener("pointerdown", skipIntro, { capture: true, passive: true });
     document.addEventListener("keydown", skipIntro, { capture: true });
-    document.addEventListener("pointerdown", onUserPointerDown, { capture: true, passive: true });
+    document.addEventListener("pointerdown", onGlyphInterrupt, { capture: true, passive: true });
     document.addEventListener("keydown", onUserKeyDown, { capture: true });
     window.addEventListener("resize", resized);
     window.addEventListener("vx:world-anchor", anchorCommitted);
@@ -1931,7 +1934,7 @@ export function WorldScene(props: WorldSceneProps) {
       window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("pointerdown", skipIntro, true);
       document.removeEventListener("keydown", skipIntro, true);
-      document.removeEventListener("pointerdown", onUserPointerDown, true);
+      document.removeEventListener("pointerdown", onGlyphInterrupt, true);
       document.removeEventListener("keydown", onUserKeyDown, true);
       window.removeEventListener("resize", resized);
       window.removeEventListener("vx:world-anchor", anchorCommitted);
@@ -1942,7 +1945,7 @@ export function WorldScene(props: WorldSceneProps) {
       renderer?.dispose();
     };
   }, []);
-  useEffect(() => runtime.current?.update(), [props.phase, props.fraction, props.starting, props.page, props.station, props.scene, props.material, props.paused, props.effects, props.reducedMotion, props.homeCommitted, props.scenic]);
+  useEffect(() => runtime.current?.update(), [props.phase, props.fraction, props.starting, props.page, props.station, props.scene, props.material, props.paused, props.customBackground, props.effects, props.reducedMotion, props.homeCommitted, props.scenic]);
   // Settings and the tour hide "Replay intro" while the scene is paused, since
   // replayIntro() ignores requests then.
   useEffect(() => publishWorldPaused(Boolean(props.paused)), [props.paused]);

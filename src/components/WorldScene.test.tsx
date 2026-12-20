@@ -1019,6 +1019,53 @@ it("never queues a prewarm for the static tier, Lite or high contrast", async ()
   expect(fake.prewarmSlice).not.toHaveBeenCalled();
 });
 
+it("Aurora routes directional picks to solid and lattice and cancels before the next draw", async () => {
+  const { requestWorldGlyph, interruptWorldGlyph } = await import("./world/glyphConstellation");
+  await render({ material: "solid" });
+  await act(async () => requestWorldGlyph("forge", 1));
+  await advance(120);
+  expect(fake.draw.mock.calls.at(-1)![0]).toMatchObject({
+    terrainFlip: { family: "forge", direction: 1 }, glyph: { active: false },
+  });
+  await advance(800);
+  expect(fake.draw.mock.calls.at(-1)![0]).toMatchObject({ terrainFlip: null, glyph: { active: false } });
+
+  await render();
+  await act(async () => {
+    requestWorldGlyph("fabric", 1);
+    interruptWorldGlyph();
+  });
+  await advance(800);
+  expect(fake.draw.mock.calls.at(-1)![0]).toMatchObject({ terrainFlip: null, glyph: { active: false } });
+  await act(async () => requestWorldGlyph("quilt", -1));
+  await advance(100);
+  expect(fake.draw.mock.calls.at(-1)![0].terrainFlip).toMatchObject({ direction: -1 });
+  expect(scene().dataset.worldGlyph).toBe("idle");
+  await advance(700);
+  expect(scene().dataset.worldGlyph).toBe("gather");
+  expect(fake.draw.mock.calls.at(-1)![0].glyph.family).toBe("quilt");
+  expect(bridge.create).toHaveBeenCalledTimes(1);
+});
+
+it("Aurora suppresses terrain switches on wallpaper, paused and static surfaces without replaying them", async () => {
+  const { requestWorldGlyph } = await import("./world/glyphConstellation");
+  await render({ material: "solid" });
+  await act(async () => requestWorldGlyph("fabric", 1));
+  await advance(100);
+  expect(fake.draw.mock.calls.at(-1)![0].terrainFlip).not.toBeNull();
+  fake.draw.mockClear();
+  for (const props of [
+    { customBackground: true }, { paused: true }, { reducedMotion: true }, { scenic: true }, { page: "content" },
+  ] as const) {
+    await render(props);
+    await act(async () => requestWorldGlyph("forge", -1));
+    await advance(100);
+    await render();
+    await advance(100);
+  }
+  expect(fake.draw.mock.calls.every(([frame]) => frame.terrainFlip === null && !frame.glyph.active)).toBe(true);
+});
+
 it("triggers, interrupts, and skips the world glyph constellation according to tier and interactions", async () => {
   const { requestWorldGlyph } = await import("./world/glyphConstellation");
   await render({ page: "home", material: "lattice", effects: "full" });

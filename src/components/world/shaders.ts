@@ -322,11 +322,19 @@ uniform mat4 uVP;
 uniform vec2 uOffset;
 uniform float uN, uSpan, uFront, uCharge;
 uniform float uLight;
+uniform vec4 uFlip;
 ${CRYSTAL_GLSL}
 out vec3 vN, vW, vL;
+flat out vec2 vTurn;
 out float vH, vM, vHeat, vLit, vChg, vIsland, vCr;
 void main() {
   ivec2 id = ivec2(gl_InstanceID % int(uN), gl_InstanceID / int(uN));
+  float row = float(id.y);
+  bool turning = uFlip.w != 0.;
+  if (turning) {
+    int x = int(uFlip.x) + id.y;
+    id = ivec2(uFlip.w > 0. ? x : int(uN) - 1 - x, id.x);
+  }
   vec4 f = texelFetch(uField, id, 0);
   float h = (f.r * 255. * 256. + f.g * 255.) / 65535. * 40.;
   vec2 c = ((vec2(id) + .5) / uN - .5) * uSpan + uOffset;
@@ -336,8 +344,37 @@ void main() {
   float s = mix(.13, .97, m * m) * pitch * mix(1., smoothstep(.03, .12, cr) * mix(.16, 1., crE), uLat);
   float depth = mix(s, mix(9., 3., uLat), m * mix(1., crE * crE * crE, uLat));
   vec3 p = vec3(c.x + aPos.x * s, aPos.y > 0. ? h : h - depth, c.y + aPos.z * s);
-  vN = aNor; vW = p; vL = aPos; vH = h; vM = m; vHeat = f.a; vLit = f.b; vCr = cr;
+  vN = aNor; vL = aPos; vH = h; vM = m; vHeat = f.a; vLit = f.b; vCr = cr;
   float d = length(c - uOrigin);
+  vTurn = vec2(0.);
+  if (turning) {
+    // Lock the whole island feather, even on solid where uIsland is zero.
+    // Both Home cameras face -Z. Fade in only behind the character's seat.
+    float lockRadius = max(20., uIsland + 10.);
+    float weight = smoothstep(lockRadius, lockRadius + 14., d) * smoothstep(6., 24., uOrigin.y - c.y);
+    // The back of each row rolls a little ahead of its nearer terraces.
+    float delay = .14 * (float(id.y) + .5) / uN;
+    float t = clamp((uFlip.y - row * uFlip.z - delay) / .86, 0., 1.);
+    float reveal = weight * smoothstep(0., .24, t) * (1. - smoothstep(.72, 1., t));
+    if (reveal <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
+
+    float turn = smoothstep(0., 1., t);
+    float angle = -uFlip.w * 3.14159265 * turn;
+    float cs = cos(angle), sn = sin(angle);
+    mat2 roll = mat2(cs, sn, -sn, cs);
+    // Keep the rotating diagonal inside its cell. Lattice ridges briefly
+    // acquire real faces without disturbing the particle simulation.
+    float side = pitch * mix(.56, .95, m) * reveal;
+    vec3 cell = aPos * side;
+    cell.xy = roll * cell.xy / (abs(cs) + abs(sn));
+    float arc = 4. * turn * (1. - turn);
+    p = vec3(c.x, h + pitch * 1.85 * arc * weight - .5 * side * cr, c.y) + cell;
+    vN.xy = roll * aNor.xy;
+    if (abs(aNor.x) > .5) vL.x = aPos.y;
+    vCr = 1.;
+    vTurn = vec2(reveal, turn);
+  }
+  vW = p;
   float isl = 1. - smoothstep(uIsland, uIsland + 10., d);
   vIsland = isl;
   vLit = max(vLit, mix(1.25, 1.1, uLight) * uLat * isl);
@@ -351,6 +388,7 @@ void main() {
 export const VOXEL_FRAGMENT = `#version 300 es
 precision highp float;
 in vec3 vN, vW, vL;
+flat in vec2 vTurn;
 in float vH, vM, vHeat, vLit, vChg, vIsland, vCr;
 out vec4 o;
 uniform vec3 uEye, uAccent, uSun, uHaze, uInk, uPoint, uAmbient, uWarm, uCold;
@@ -385,6 +423,14 @@ void main() {
   paper = mix(paper, fogCol, dimMix);
   paper = max(paper, vec3(150. / 255., 146. / 255., 142. / 255.));
   col = mix(col, paper, uLight);
+  if (vTurn.x > 0.) {
+    // A cool leading face, accent at the crest, then a warm trailing face.
+    float crest = 1. - abs(2. * vTurn.y - 1.);
+    vec3 enamel = mix(mix(uCold, uWarm, vTurn.y), uAccent, .34 + .58 * crest);
+    enamel *= .68 + .46 * sideLight + .18 * max(vN.y, 0.);
+    float rim = topEdge * max(vN.y, 0.) * .24;
+    col = mix(col, mix(enamel, mix(uPoint, uInk, uLight), rim), vTurn.x * mix(.94, .72, uLight));
+  }
   vec3 hazeOut = mix(uHaze, fogCol, uLight);
   float fog = (1. - exp(-pow(length(vW - uEye) / uFogD, 2.4))) * mix(.96, .88, uLight);
   float vis = max(smoothstep(.03, .12, vCr), 1. - uLat);

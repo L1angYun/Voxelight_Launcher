@@ -126,6 +126,7 @@ export function HomePage({
     lastLaunchedGameId,
     selectedGamePid,
     selectInstance,
+    watchSelection,
     launch,
     stop,
     cancelPreparation,
@@ -414,14 +415,32 @@ export function HomePage({
     });
   }
 
+  const canAnimateSelection = !launchActive && !launchRequested && effects === "full" && !staticScene
+    && tier === "full" && intro.stage === "off" && !(config.customBackground && config.backgroundWorld === false);
+  const pendingSelection = useRef<{ id: string; direction: -1 | 1; isCurrent: () => boolean } | null>(null);
+
   function chooseInstanceFromPicker(id?: string) {
+    pendingSelection.current = null;
     selectInstance(id);
-    if (!id || id === currentInstance?.id || preparing || anyRunning || launchRequested) return;
-    if (effects !== "full" || staticScene || tier !== "full" || intro.stage !== "off") return;
-    const next = data.instances.find((item) => item.id === id);
-    if (!next) return;
-    requestWorldGlyph(resolveGlyphFamily(next));
+    if (!canAnimateSelection || !id || !currentInstance || id === currentInstance.id) return;
+    // The hotbar moves the selected slot to the front. Keep both pickers on
+    // the same stable order so going back reverses the sweep.
+    const from = data.instances.findIndex(item => item.id === currentInstance.id);
+    const to = data.instances.findIndex(item => item.id === id);
+    if (from < 0 || to < 0) return;
+    pendingSelection.current = { id, direction: to > from ? 1 : -1, isCurrent: watchSelection() };
   }
+
+  // Only a committed picker choice owns a transition. Startup selection,
+  // imports and a superseding selection elsewhere never replay a stale pick.
+  useEffect(() => {
+    const pending = pendingSelection.current;
+    if (!pending) return;
+    pendingSelection.current = null;
+    if (canAnimateSelection && pending.isCurrent() && selectedInstance?.id === pending.id && currentInstance?.id === pending.id) {
+      requestWorldGlyph(resolveGlyphFamily(currentInstance), pending.direction);
+    }
+  }, [canAnimateSelection, currentInstance, selectedInstance]);
 
   function installed(_versionId: string, instanceId?: string) {
     play({

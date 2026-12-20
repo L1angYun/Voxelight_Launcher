@@ -74,6 +74,8 @@ export interface WorldGlyphFrame {
 
 export interface WorldGlyphEventDetail {
   family: InstanceIconFamily;
+  /** A committed Home selection leads with a terrain flip. Standalone glyphs omit this. */
+  direction?: -1 | 1;
 }
 
 export interface GlyphSample {
@@ -137,9 +139,10 @@ export function isInstanceIconFamily(value: unknown): value is InstanceIconFamil
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(GLYPHS, value);
 }
 
-export function requestWorldGlyph(family: InstanceIconFamily): void {
+export function requestWorldGlyph(family: InstanceIconFamily, direction?: -1 | 1): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent<WorldGlyphEventDetail>(WORLD_GLYPH_EVENT, { detail: { family } }));
+  const detail = direction === undefined ? { family } : { family, direction };
+  window.dispatchEvent(new CustomEvent<WorldGlyphEventDetail>(WORLD_GLYPH_EVENT, { detail }));
 }
 
 export function interruptWorldGlyph(): void {
