@@ -456,6 +456,7 @@
     "assistant.invalidReplay": "服务返回的对话记录不完整或不安全，请开始新会话。",
     "assistant.unsupportedEffort": "此模型或地址不支持所选思考模式，请选择其他模式。",
     "assistant.emptyReply": "模型返回了空白回复。",
+    "assistant.textToolCall": "模型把工具请求写进了回复正文。这些请求没有执行，请重试。",
     "assistant.emptyMessage": "发送前请输入消息内容。",
     "instance.deleteDependants": "以下实例继承自此版本文件夹，删除后它们将无法启动：{{instances}}。请先删除这些实例，或保留此版本。",
     "instance.officialVersionName": "该名称是官方 Minecraft 版本。若实例文件夹使用官方版本 ID 但基础版本不同，将无法启动；请换一个名称。",

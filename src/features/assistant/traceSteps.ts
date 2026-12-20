@@ -41,6 +41,9 @@ export function visibleSummary(trace: ToolTraceItem, t?: TFunction): string | un
   const refusal = REFUSAL_SUMMARIES[trace.summary.trim()];
   if (refusal) return t ? t(`shell:assistant.traceRefusal.${refusal}`) : undefined;
   const raw = trace.summary.trim();
+  if (trace.status === "error" && raw === "instance.loaderSwitchShared") {
+    return t?.("shell:errors.instance.loaderSwitchShared");
+  }
   const ok = trace.status === "executed" || trace.status === "approved";
   return ok && /^[[{]/.test(raw) ? undefined : trace.summary;
 }

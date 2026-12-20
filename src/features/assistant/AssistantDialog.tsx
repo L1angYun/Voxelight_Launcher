@@ -650,7 +650,7 @@ export function AssistantDialog({
       // Only known pre-tool failures can repeat a prompt. A lost IPC reply
       // could hide a completed action, and a spent handle is never reusable.
       const beforeTools = [
-        "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply",
+        "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply", "assistant.textToolCall",
       ].includes(failure.code);
       if (failure.code === "assistant.unsupportedEffort" && (action.kind === "prompt" || action.kind === "wake") && !action.useAuto) {
         // Update the switcher without closing the chat that can still use Auto.

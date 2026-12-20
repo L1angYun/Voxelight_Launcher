@@ -1786,6 +1786,7 @@ describe("AssistantDialog", () => {
   it("shows a deferred call as a neutral next-reply step and localizes launcher refusals", async () => {
     const traces: AssistantTurnResponse["traces"] = [
       { id: "t-deferred", name: "list_instances", arguments: {}, tier: "readOnly", status: "deferred", summary: "This call did not run because one reply can call at most 16 tools. Call it again in your next reply to run it." },
+      { id: "t-loader", name: "change_instance_loader", arguments: {}, tier: "controlled", status: "error", summary: "instance.loaderSwitchShared" },
       { id: "t-readonly", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "blocked", summary: "Action blocked because permission is now Read-only." },
       { id: "t-approval", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "expired", summary: "Approval expired or was never issued for this call. Ask the user again." },
       { id: "t-denied", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "denied", summary: "User denied this action." },
@@ -1825,6 +1826,7 @@ describe("AssistantDialog", () => {
     expect(deferred.textContent).not.toContain("did not run");
     const summaries = items.slice(1).map((item) => item.querySelector(".vx-assistant-trace__summary")?.textContent);
     expect(summaries).toEqual([
+      expect.stringContaining("此实例的版本文件夹"),
       "权限已改为只读，操作已拦截。",
       "批准已过期，请重新确认该操作。",
       "你已拒绝此操作。",

@@ -173,6 +173,19 @@ pub(in crate::assistant) fn openai_calls(calls: &[(&str, &str, Value)]) -> Value
     json!({ "choices": [{ "message": { "role": "assistant", "content": null, "tool_calls": tool_calls } }] })
 }
 
+#[test]
+fn textual_tool_requests_are_neither_replayed_nor_executed() {
+    for marker in ["<｜｜DSML｜｜ calls>", "<||DSML|| invoke name=\"list_instances\">"] {
+        let content = format!("Aurora\n  {marker}\n");
+        for (provider, body) in [("openai", openai_text(&content)), ("anthropic", anthropic_text(&content))] {
+            assert_eq!(parse_chat_response(provider, &body).err().as_deref(), Some(ASSISTANT_TEXT_TOOL_CALL));
+        }
+    }
+    assert!(parse_chat_response("openai", &openai_text("Aurora uses DSML.")).is_ok());
+    let native = openai_calls(&[("c1", "list_instances", json!({}))]);
+    assert_eq!(parse_chat_response("openai", &native).unwrap().tool_calls.len(), 1);
+}
+
 fn anthropic_text(text: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": text }] })
 }

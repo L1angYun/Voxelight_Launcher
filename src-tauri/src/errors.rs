@@ -264,6 +264,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | crate::content::SCREENSHOT_INVALID
             | crate::content::SCREENSHOT_TOO_LARGE
             | crate::assistant::ASSISTANT_REPLY_TRUNCATED
+            | crate::assistant::ASSISTANT_TEXT_TOOL_CALL
             | crate::assistant::ASSISTANT_EMPTY_REPLY
             | "assistant.unsupportedEffort"
             | "assistant.invalidReplay"

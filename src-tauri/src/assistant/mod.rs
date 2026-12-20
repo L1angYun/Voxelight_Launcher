@@ -33,6 +33,7 @@ pub(crate) const ASSISTANT_MODEL_REQUIRED: &str = "请先在「设置 → Lumen 
 pub(crate) const ASSISTANT_INVALID_BASE_URL: &str = "助手 API 地址必须为 HTTPS 网址，或本机回环 HTTP（127.0.0.1 / localhost）";
 pub(crate) const ASSISTANT_PROVIDER_ERROR: &str = "AI 服务请求失败";
 pub(crate) const ASSISTANT_REPLY_TRUNCATED: &str = "assistant.replyTruncated";
+pub(crate) const ASSISTANT_TEXT_TOOL_CALL: &str = "assistant.textToolCall";
 pub(crate) const ASSISTANT_EMPTY_REPLY: &str = "assistant.emptyReply";
 pub(crate) const ASSISTANT_EMPTY_MESSAGE: &str = "请输入消息内容";
 

@@ -11,7 +11,7 @@ use super::{
     tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier},
     validate_base_url, AssistantFailure, ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE,
     ASSISTANT_EMPTY_REPLY, ASSISTANT_INVALID_BASE_URL, ASSISTANT_MODEL_REQUIRED,
-    ASSISTANT_PROVIDER_ERROR, ASSISTANT_REPLY_TRUNCATED,
+    ASSISTANT_PROVIDER_ERROR, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL,
 };
 use crate::models::Config;
 use serde::{Deserialize, Serialize};
@@ -917,6 +917,19 @@ pub(super) fn parse_chat_response(provider: &str, body: &Value) -> Result<Provid
     } else {
         parse_openai_response(body)?
     };
+    // A provider may emit its private tool syntax as ordinary text. Never
+    // interpret it as a call or retain it as a completed assistant message.
+    if turn.text.lines().any(|line| {
+        let line = line.trim_start();
+        ["<｜｜DSML｜｜", "<||DSML||", "<｜DSML｜", "<|DSML|"].iter().any(|marker| {
+            line.strip_prefix(marker).is_some_and(|rest| {
+                let tag = rest.trim_start();
+                tag.starts_with("calls>") || tag.starts_with("invoke ") || tag.starts_with("tool_calls>")
+            })
+        })
+    }) {
+        return Err(ASSISTANT_TEXT_TOOL_CALL.into());
+    }
     if turn.text.trim().is_empty() && turn.tool_calls.is_empty() {
         return Err(ASSISTANT_EMPTY_REPLY.into());
     }
@@ -951,7 +964,7 @@ async fn send_provider_request(
     let pin=super::replay::upstream(profile,&parsed,upstream,api_key)?;
     let envelope=super::replay::capture(profile,&parsed,api_key)?;
     let mut turn = parse_chat_response(provider, envelope.body()).map_err(|detail| match detail.as_str() {
-        ASSISTANT_REPLY_TRUNCATED | ASSISTANT_EMPTY_REPLY => detail,
+        ASSISTANT_REPLY_TRUNCATED | ASSISTANT_EMPTY_REPLY | ASSISTANT_TEXT_TOOL_CALL => detail,
         _ => AssistantFailure::provider(Some(status), detail).chat_error(),
     })?;
     // A reply that asks for a tool cannot close the turn. Reject it before
@@ -1125,10 +1138,14 @@ async fn execute_call(
                 status: status.into(),
                 summary: summarize_output(&msg),
             });
+            let mut output = json!({ "error": msg });
+            if msg == crate::errors::INSTANCE_LOADER_SWITCH_SHARED {
+                output["reason"] = json!("The launcher cannot replace this version profile in place. It is complete, official or inherited by other instances. This applies to every target loader version. Changing loaders requires a separate instance. No files were changed.");
+            }
             results.push(CompletedToolResult {
                 id,
                 name,
-                output_json: bounded_output(json!({ "error": msg }), budget),
+                output_json: bounded_output(output, budget),
                 is_error: true,
             });
             matches!(error, tools::ToolExecError::Failed(_))

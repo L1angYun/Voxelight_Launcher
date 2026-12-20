@@ -457,6 +457,7 @@
     "assistant.invalidReplay": "The service returned an incomplete or unsafe exchange. Start a fresh conversation.",
     "assistant.unsupportedEffort": "This model or endpoint cannot use the selected thinking setting. Choose another setting.",
     "assistant.emptyReply": "The model returned an empty reply.",
+    "assistant.textToolCall": "The model wrote tool requests in its reply. Those requests did not run. Try again.",
     "assistant.emptyMessage": "Enter a message before sending.",
     "instance.deleteDependants": "This version folder cannot be deleted because these instances inherit from it: {{instances}}. Delete those instances first, or keep this one.",
     "instance.officialVersionName": "That name is an official Minecraft version. A version folder with an official id but a different base cannot launch; choose another name.",

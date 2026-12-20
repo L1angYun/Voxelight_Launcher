@@ -458,6 +458,7 @@
     "assistant.invalidReplay": "El servicio devolvió un intercambio incompleto o inseguro. Inicia otra conversación.",
     "assistant.unsupportedEffort": "El modelo o servicio no admite este ajuste de razonamiento. Elige otro.",
     "assistant.emptyReply": "El modelo devolvió una respuesta vacía.",
+    "assistant.textToolCall": "El modelo escribió solicitudes de herramientas en la respuesta. Esas solicitudes no se ejecutaron. Vuelve a intentarlo.",
     "assistant.emptyMessage": "Escribe un mensaje antes de enviar.",
     "instance.deleteDependants": "No se puede eliminar esta carpeta de versión porque estas instancias heredan de ella: {{instances}}. Elimina esas instancias primero o conserva esta versión.",
     "instance.officialVersionName": "Ese nombre es una versión oficial de Minecraft. Una carpeta de versión con un id oficial pero otra versión base no se puede iniciar; elige otro nombre.",
