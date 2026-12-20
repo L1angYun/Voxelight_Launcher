@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-20
+
+Voxelight now backs up supported standalone instances before updating Fabric in place. It also remembers the last instance you selected and gives Lumen more room when maximized.
+
 ### Fixed
 - **Setup follows the launcher theme.** The close button, warnings and progress indicators now use the launcher's theme colours. Locked paths and disabled options are easier to read during an upgrade.
 - **The latency panel matches the server list before a query.** With full effects enabled, it now has the same frosted background as the list. The chart stays transparent once you check a server.
