@@ -15,7 +15,7 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
 }));
 vi.mock("../../app/controller/LauncherProvider", () => ({
   useLauncher: () => ({
-    run: (_key: string, task: () => Promise<unknown>) => task(),
+    run: (_key: string, task: () => Promise<unknown>) => task().catch(reportError),
     busy: "",
     config: { ...defaults, memoryMode: "auto", maxMemoryMb: 4096, minMemoryMb: 2048, screenWidth: 1280, screenHeight: 720, javaPath: "C:\\Java\\bin\\java.exe" },
   }),
@@ -31,6 +31,7 @@ const commandMock = vi.mocked(command);
 let root: Root;
 let container: HTMLDivElement;
 const confirmMock = vi.fn<ConfirmFn>();
+const reportError = vi.fn<(error: unknown) => void>();
 const openSettings = vi.fn();
 const onBackupsChanged = vi.fn(async () => {});
 let onChanged: () => Promise<void>;
@@ -78,6 +79,7 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   commandMock.mockReset();
   confirmMock.mockReset().mockResolvedValue(true);
+  reportError.mockReset().mockImplementation((error) => { throw error; });
   openSettings.mockReset();
   onBackupsChanged.mockClear();
   commandMock.mockImplementation(async (name) => {
@@ -296,6 +298,7 @@ describe("instance settings inheritance and save bar", () => {
   });
 
   it.each([true, false])("respects the loader backup requirement (%s)", async (mandatory) => {
+    if (mandatory) reportError.mockImplementationOnce(() => undefined);
     commandMock.mockImplementation(async (name, args) => {
       if (name === "get_resource_context") return { gameVersion: "1.21.1" };
       if (name === "change_instance_loader" && !args?.skipBackup) {
@@ -310,6 +313,12 @@ describe("instance settings inheritance and save bar", () => {
     const changes = commandMock.mock.calls.filter(([name]) => name === "change_instance_loader");
     expect(changes.map(([, input]) => input?.skipBackup)).toEqual(mandatory ? [false] : [false, true]);
     expect(confirmMock).toHaveBeenCalledTimes(mandatory ? 1 : 2);
+    if (mandatory) {
+      expect(reportError).toHaveBeenCalledWith({ code: "loader.switchBackupFailed", params: { backupRequired: true } });
+      expect(onBackupsChanged).not.toHaveBeenCalled();
+    } else {
+      expect(reportError).not.toHaveBeenCalled();
+    }
   });
 
   it("asks the backend to clear the window size when it is reset", async () => {
