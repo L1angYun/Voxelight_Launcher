@@ -629,6 +629,7 @@
       "approvalExpired": "The approval expired. Confirm this action again.",
       "userDenied": "You denied this action.",
       "turnCallLimit": "This message reached Lumen's tool call limit.",
+      "roundLimit": "This message reached Lumen's tool round limit.",
       "turnExpired": "Lumen ran out of time for this message.",
       "wakeBlocked": "The automatic check only reads. Ask Lumen if you want it fixed.",
       "toolNotOffered": "This tool is not available for this message.",

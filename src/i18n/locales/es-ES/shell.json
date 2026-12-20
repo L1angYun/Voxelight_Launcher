@@ -630,6 +630,7 @@
       "approvalExpired": "La aprobación caducó. Vuelve a confirmar esta acción.",
       "userDenied": "Has denegado esta acción.",
       "turnCallLimit": "Este mensaje alcanzó el límite de llamadas a herramientas de Lumen.",
+      "roundLimit": "Este mensaje alcanzó el límite de rondas de herramientas de Lumen.",
       "turnExpired": "Lumen se quedó sin tiempo para este mensaje.",
       "wakeBlocked": "La comprobación automática solo lee. Pide a Lumen que lo arregle si lo necesitas.",
       "toolNotOffered": "Esta herramienta no está disponible para este mensaje.",

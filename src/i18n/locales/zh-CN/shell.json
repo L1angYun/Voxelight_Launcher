@@ -619,13 +619,14 @@
       "blocked": "已拦截",
       "expired": "已过期",
       "error": "失败",
-      "deferred": "下一轮执行"
+      "deferred": "下一轮再试"
     },
     "traceRefusal": {
       "readOnlyBlocked": "权限已改为只读，操作已拦截。",
       "approvalExpired": "批准已过期，请重新确认该操作。",
       "userDenied": "你已拒绝此操作。",
       "turnCallLimit": "本条消息的 Lumen 工具调用次数已达上限。",
+      "roundLimit": "本条消息的 Lumen 工具轮次已达上限。",
       "turnExpired": "本条消息处理超时。",
       "wakeBlocked": "自动检查只读取，不做改动。需要修复时请告诉 Lumen。",
       "toolNotOffered": "本次请求未提供此工具。",

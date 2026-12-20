@@ -47,13 +47,15 @@ const DUPLICATE_CALL_ID: &str = "This reply uses the same tool call id twice.";
 const INVALID_TOOL_CALL: &str = "This reply contains a malformed tool call.";
 const RESPONSE_CALL_LIMIT: &str = "This call did not run because one reply can call at most 16 tools. Call it again in your next reply to run it.";
 const TURN_CALL_LIMIT: &str = "One request can call at most 40 tools.";
+const ROUND_LIMIT: &str = "This call did not run because this request reached its tool round limit.";
 pub(crate) const TURN_EXPIRED: &str = "This request ran out of time.";
 const TURN_TOO_LARGE: &str = "This turn is too large to pause for approval. Ask the user to send the request again with fewer steps.";
 const CONTINUATION_LIMIT: &str = "助手工具调用上下文已达上限，请重新发送消息";
 /// Calls one turn may leave waiting for the user; a continuation carries at most this many.
 const MAX_PENDING_CALLS: usize = MAX_RESPONSE_CALLS;
-/// Finished results a continuation may carry.
-const MAX_CONTINUATION_RESULTS: usize = 32;
+/// Finished results a continuation may carry. The reply ceiling in replay.rs
+/// is tied to this: one reply's results and pending calls always fit.
+pub(super) const MAX_CONTINUATION_RESULTS: usize = 32;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1479,8 +1481,33 @@ pub(super) async fn run_in_session(
         for (index, call) in turn.tool_calls.into_iter().enumerate() {
             let spec = catalog.iter().find(|item| item.name == call.name);
             let tier = spec.map(|item| item.tier).unwrap_or_else(||tool_tier(&call.name));
+            let live = if wake {
+                PermissionTier::ReadOnly
+            } else {
+                session.permission.min(live_permission(ctx))
+            };
+            let unavailable = if tier != ToolTier::Controlled {
+                "Tool not offered for this request."
+            } else if wake {
+                WAKE_BLOCKED
+            } else {
+                READ_ONLY_BLOCKED
+            };
             let limit = if index >= MAX_RESPONSE_CALLS {
-                Some(("deferred", RESPONSE_CALL_LIMIT))
+                if calls_used >= MAX_TURN_CALLS {
+                    Some(("error", TURN_CALL_LIMIT))
+                } else if Instant::now() >= deadline {
+                    Some(("error", TURN_EXPIRED))
+                } else if spec.is_none()
+                    || (tier == ToolTier::Controlled
+                        && (wake || live == PermissionTier::ReadOnly))
+                {
+                    Some(("blocked", unavailable))
+                } else if round + 1 >= MAX_TOOL_ROUNDS {
+                    Some(("error", ROUND_LIMIT))
+                } else {
+                    Some(("deferred", RESPONSE_CALL_LIMIT))
+                }
             } else if calls_used >= MAX_TURN_CALLS {
                 Some(("error", TURN_CALL_LIMIT))
             } else if Instant::now() >= deadline {
@@ -1488,24 +1515,6 @@ pub(super) async fn run_in_session(
             } else {
                 None
             };
-            if call.name == "delegate_task" {
-                let (trace, result) = if limit.is_none() && spec.is_some() {
-                    session.calls = calls_used + 1;
-                    let remaining = MAX_TURN_CALLS - session.calls;
-                    let outcome = super::delegation::run(ctx, session, &call, remaining).await;
-                    if session.signal.stopped() { return Err("assistant.invalidSession".into()); }
-                    snapshot.check(&ctx.state)?;
-                    calls_used = session.calls;
-                    ran_tool = true;
-                    outcome
-                } else {
-                    calls_used += usize::from(limit.is_none());
-                    super::delegation::denied(&call)
-                };
-                traces.push(trace);
-                completed_results.push(result);
-                continue;
-            }
             if let Some((status, reason)) = limit {
                 refuse_call(
                     &mut traces,
@@ -1523,11 +1532,28 @@ pub(super) async fn run_in_session(
             calls_used += 1;
 
             if spec.is_none() {
-                let reason = if tier != ToolTier::Controlled {
-                    "Tool not offered for this request."
-                } else if wake { WAKE_BLOCKED } else { READ_ONLY_BLOCKED };
-                refuse_call(&mut traces, &mut completed_results, call.id, call.name, call.arguments,
-                    tier, "blocked", reason);
+                if call.name == "delegate_task" {
+                    let (trace, result) =
+                        super::delegation::denied(&call, "blocked", unavailable);
+                    traces.push(trace);
+                    completed_results.push(result);
+                } else {
+                    refuse_call(&mut traces, &mut completed_results, call.id, call.name, call.arguments,
+                        tier, "blocked", unavailable);
+                }
+                continue;
+            }
+            if call.name == "delegate_task" {
+                session.calls = calls_used;
+                let remaining = MAX_TURN_CALLS - session.calls;
+                let outcome = super::delegation::run(ctx, session, &call, remaining).await;
+                if session.signal.stopped() { return Err("assistant.invalidSession".into()); }
+                snapshot.check(&ctx.state)?;
+                calls_used = session.calls;
+                ran_tool = true;
+                let (trace, result) = outcome;
+                traces.push(trace);
+                completed_results.push(result);
                 continue;
             }
 

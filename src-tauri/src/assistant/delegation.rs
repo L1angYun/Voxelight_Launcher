@@ -587,14 +587,26 @@ pub(super) async fn run(
     result(call, id, title, calls, report)
 }
 
-pub(super) fn denied(call: &RawToolCall) -> (ToolTraceItem, CompletedToolResult) {
-    result(
+pub(super) fn denied(
+    call: &RawToolCall,
+    status: &str,
+    reason: &str,
+) -> (ToolTraceItem, CompletedToolResult) {
+    let mut report = Report::stopped(State::Denied);
+    report.summary = reason.into();
+    let (mut trace, mut result) = result(
         call,
         uuid::Uuid::new_v4().to_string(),
         String::new(),
         vec![],
-        Report::stopped(State::Denied),
-    )
+        report,
+    );
+    trace.status = status.into();
+    if let Ok(mut value) = serde_json::from_str::<Value>(&result.output_json) {
+        value["reason"] = json!(reason);
+        result.output_json = value.to_string();
+    }
+    (trace, result)
 }
 
 fn result(

@@ -249,6 +249,13 @@ fn invalid_ids_fail_and_only_excessive_batches_fail_as_whole_exchanges() {
         None
     )
     .is_ok());
+    let largest: Vec<_> = (0..MAX_CALLS).map(|i| call(&i.to_string())).collect();
+    assert!(capture(
+        &p,
+        &chat(json!({"content":null,"tool_calls":largest})),
+        None
+    )
+    .is_ok());
     for calls in [
         vec![call("a"), call("a")],
         vec![missing],

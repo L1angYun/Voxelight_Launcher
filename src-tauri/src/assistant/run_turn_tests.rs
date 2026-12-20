@@ -1477,6 +1477,540 @@ fn per_reply_limit_in_controlled_mode_asks_for_16_and_retries_the_rest() {
     }
 }
 
+fn review_largest_reply_batches() -> Vec<usize> {
+    let mut sizes = Vec::new();
+    let mut size = super::super::replay::MAX_CALLS;
+    let mut used = 0usize;
+    let mut round = 0usize;
+    loop {
+        sizes.push(size);
+        if size <= MAX_RESPONSE_CALLS {
+            break;
+        }
+        let first = size.min(MAX_RESPONSE_CALLS);
+        let used_after = used + first.min(MAX_TURN_CALLS.saturating_sub(used));
+        let deferred = if used_after < MAX_TURN_CALLS && round + 1 < MAX_TOOL_ROUNDS {
+            size - MAX_RESPONSE_CALLS
+        } else {
+            0
+        };
+        if deferred == 0 {
+            break;
+        }
+        used = used_after;
+        round += 1;
+        size = deferred;
+    }
+    sizes
+}
+
+#[test]
+fn review_largest_reply_is_worked_through_in_full_access() {
+    for provider in ["openai", "anthropic"] {
+        let batches = review_largest_reply_batches();
+        let mut responses = Vec::new();
+        let mut ids: Vec<Vec<&'static str>> = Vec::new();
+        for (batch, count) in batches.iter().enumerate() {
+            let batch_ids: Vec<&'static str> = (0..*count)
+                .map(|index| cid(&format!("full-{batch}-{index}")))
+                .collect();
+            let calls: Vec<(&str, &str, Value)> = batch_ids
+                .iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    if batch == 0 && index == 0 {
+                        (
+                            *id,
+                            "update_instance_notes",
+                            json!({ "instanceId": "inst-1", "notes": "largest" }),
+                        )
+                    } else {
+                        (*id, "list_instances", json!({}))
+                    }
+                })
+                .collect();
+            responses.push(if provider == "openai" {
+                openai_calls(&calls)
+            } else {
+                anthropic_calls(&calls)
+            });
+            ids.push(batch_ids);
+        }
+        responses.push(if provider == "openai" {
+            openai_text("All done.")
+        } else {
+            anthropic_text("All done.")
+        });
+        let mock = if provider == "openai" {
+            MockProvider::openai(responses)
+        } else {
+            MockProvider::anthropic(responses)
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "fullAccess");
+        let response = block_on(run_turn(&ctx, user_turn("Run the largest reply"))).unwrap();
+        assert_eq!(response.reply, "All done.", "{provider}");
+        assert!(response.error.is_none(), "{provider}");
+        assert_eq!(notes(&ctx), "largest", "{provider}");
+        for id in &ids[0][..MAX_RESPONSE_CALLS] {
+            assert_eq!(trace(&response, id).status, "executed", "{provider}");
+        }
+        for id in &ids[0][MAX_RESPONSE_CALLS..] {
+            let deferred = trace(&response, id);
+            assert_eq!(deferred.status, "deferred", "{provider}");
+            assert_eq!(deferred.summary, RESPONSE_CALL_LIMIT, "{provider}");
+        }
+        for batch in &ids[1..] {
+            for id in batch {
+                assert_eq!(trace(&response, id).status, "executed", "{provider}");
+            }
+        }
+        let requests = mock.requests();
+        assert_eq!(requests.len(), batches.len() + 1, "{provider}");
+        for id in &ids[0][MAX_RESPONSE_CALLS..] {
+            assert_eq!(
+                tool_result_data(&requests[1], id)["reason"],
+                RESPONSE_CALL_LIMIT,
+                "{provider}"
+            );
+        }
+        for id in &ids[1][..] {
+            assert_eq!(tool_result_data(&requests[2], id)["count"], 1, "{provider}");
+        }
+    }
+}
+
+#[test]
+fn review_largest_reply_pauses_for_approval_in_controlled_mode() {
+    for provider in ["openai", "anthropic"] {
+        let batches = review_largest_reply_batches();
+        let mut responses = Vec::new();
+        let mut ids: Vec<Vec<&'static str>> = Vec::new();
+        for (batch, count) in batches.iter().enumerate() {
+            let batch_ids: Vec<&'static str> = (0..*count)
+                .map(|index| cid(&format!("controlled-{batch}-{index}")))
+                .collect();
+            let calls: Vec<(&str, &str, Value)> = batch_ids
+                .iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    if batch == 0 && index == 0 {
+                        (
+                            *id,
+                            "update_instance_notes",
+                            json!({ "instanceId": "inst-1", "notes": "largest" }),
+                        )
+                    } else {
+                        (*id, "list_instances", json!({}))
+                    }
+                })
+                .collect();
+            responses.push(if provider == "openai" {
+                openai_calls(&calls)
+            } else {
+                anthropic_calls(&calls)
+            });
+            ids.push(batch_ids);
+        }
+        responses.push(if provider == "openai" {
+            openai_text("All done.")
+        } else {
+            anthropic_text("All done.")
+        });
+        let mock = if provider == "openai" {
+            MockProvider::openai(responses)
+        } else {
+            MockProvider::anthropic(responses)
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "controlled");
+        let first = block_on(run_turn(&ctx, user_turn("Run the largest reply"))).unwrap();
+        assert_eq!(first.pending_approvals.len(), 1, "{provider}");
+        let write_id = ids[0][0];
+        assert_eq!(first.pending_approvals[0].id, write_id, "{provider}");
+        assert_eq!(notes(&ctx), "Initial note", "{provider}");
+        for id in &ids[0][1..MAX_RESPONSE_CALLS] {
+            assert_eq!(trace(&first, id).status, "executed", "{provider}");
+        }
+        for id in &ids[0][MAX_RESPONSE_CALLS..] {
+            let deferred = trace(&first, id);
+            assert_eq!(deferred.status, "deferred", "{provider}");
+            assert_eq!(deferred.summary, RESPONSE_CALL_LIMIT, "{provider}");
+        }
+        let approved = block_on(run_turn(
+            &ctx,
+            continue_turn(first.continuation.unwrap(), &[write_id], &[]),
+        ))
+        .unwrap();
+        assert_eq!(approved.reply, "All done.", "{provider}");
+        assert!(approved.error.is_none(), "{provider}");
+        assert_eq!(trace(&approved, write_id).status, "approved", "{provider}");
+        assert_eq!(notes(&ctx), "largest", "{provider}");
+        for batch in &ids[1..] {
+            for id in batch {
+                assert_eq!(trace(&approved, id).status, "executed", "{provider}");
+            }
+        }
+        let requests = mock.requests();
+        assert_eq!(requests.len(), batches.len() + 1, "{provider}");
+        for id in &ids[0][MAX_RESPONSE_CALLS..] {
+            assert_eq!(
+                tool_result_data(&requests[1], id)["reason"],
+                RESPONSE_CALL_LIMIT,
+                "{provider}"
+            );
+        }
+        for id in &ids[1][..] {
+            assert_eq!(tool_result_data(&requests[2], id)["count"], 1, "{provider}");
+        }
+    }
+}
+
+#[test]
+fn review_overflow_calls_at_turn_limit_get_real_refusal() {
+    for provider in ["openai", "anthropic"] {
+        let calls = |prefix: &str, count: usize| -> Vec<(&'static str, &'static str, Value)> {
+            (0..count)
+                .map(|index| {
+                    (
+                        cid(&format!("{prefix}-{index}")),
+                        "list_instances",
+                        json!({}),
+                    )
+                })
+                .collect()
+        };
+        let first = calls("turn-1", 16);
+        let second = calls("turn-2", 16);
+        let third = calls("turn-3", 8);
+        let fourth = calls("turn-4", 17);
+        let mut responses = Vec::new();
+        for batch in [&first, &second, &third, &fourth] {
+            responses.push(if provider == "openai" {
+                openai_calls(batch)
+            } else {
+                anthropic_calls(batch)
+            });
+        }
+        responses.push(if provider == "openai" {
+            openai_text("Stopped at the limit.")
+        } else {
+            anthropic_text("Stopped at the limit.")
+        });
+        let mock = if provider == "openai" {
+            MockProvider::openai(responses)
+        } else {
+            MockProvider::anthropic(responses)
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "fullAccess");
+        let response = block_on(run_turn(&ctx, user_turn("Call a lot"))).unwrap();
+        assert_eq!(response.reply, "Stopped at the limit.", "{provider}");
+        for (id, _, _) in &fourth[..16] {
+            let item = trace(&response, id);
+            assert_eq!(item.status, "error", "{provider}");
+            assert_eq!(item.summary, TURN_CALL_LIMIT, "{provider}");
+        }
+        let overflow = trace(&response, fourth[16].0);
+        assert_eq!(overflow.status, "error", "{provider}");
+        assert_eq!(overflow.summary, TURN_CALL_LIMIT, "{provider}");
+        let requests = mock.requests();
+        let data = tool_result_data(&requests[4], fourth[16].0);
+        assert_eq!(data["denied"], true, "{provider}");
+        assert_eq!(data["reason"], TURN_CALL_LIMIT, "{provider}");
+    }
+}
+
+#[test]
+fn review_overflow_calls_in_last_round_get_real_refusal() {
+    for provider in ["openai", "anthropic"] {
+        let mut responses = Vec::new();
+        for round in 0..4 {
+            let id = cid(&format!("early-{round}"));
+            let calls = [(id, "list_instances", json!({}))];
+            responses.push(if provider == "openai" {
+                openai_calls(&calls)
+            } else {
+                anthropic_calls(&calls)
+            });
+        }
+        let fifth: Vec<(&'static str, &'static str, Value)> = (0..17)
+            .map(|index| {
+                (
+                    cid(&format!("last-{index}")),
+                    "list_instances",
+                    json!({}),
+                )
+            })
+            .collect();
+        responses.push(if provider == "openai" {
+            openai_calls(&fifth)
+        } else {
+            anthropic_calls(&fifth)
+        });
+        responses.push(if provider == "openai" {
+            openai_text("Finished.")
+        } else {
+            anthropic_text("Finished.")
+        });
+        let mock = if provider == "openai" {
+            MockProvider::openai(responses)
+        } else {
+            MockProvider::anthropic(responses)
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "fullAccess");
+        let response = block_on(run_turn(&ctx, user_turn("Loop"))).unwrap();
+        assert_eq!(response.reply, "Finished.", "{provider}");
+        for (id, _, _) in &fifth[..16] {
+            assert_eq!(trace(&response, id).status, "executed", "{provider}");
+        }
+        let overflow = trace(&response, fifth[16].0);
+        assert_eq!(overflow.status, "error", "{provider}");
+        assert_eq!(overflow.summary, ROUND_LIMIT, "{provider}");
+        assert_ne!(overflow.summary, RESPONSE_CALL_LIMIT, "{provider}");
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 6, "{provider}");
+        let data = tool_result_data(&requests[5], fifth[16].0);
+        assert_eq!(data["reason"], ROUND_LIMIT, "{provider}");
+    }
+}
+
+#[test]
+fn review_overflow_calls_that_cannot_run_later_get_their_real_refusal() {
+    for provider in ["openai", "anthropic"] {
+        let reads = |prefix: &str| -> Vec<(&'static str, &'static str, Value)> {
+            (0..16)
+                .map(|index| {
+                    (
+                        cid(&format!("{prefix}-{index}")),
+                        "list_instances",
+                        json!({}),
+                    )
+                })
+                .collect()
+        };
+        let answer = if provider == "openai" {
+            openai_text("Done.")
+        } else {
+            anthropic_text("Done.")
+        };
+        let reply = |calls: &[(&str, &str, Value)]| {
+            if provider == "openai" {
+                openai_calls(calls)
+            } else {
+                anthropic_calls(calls)
+            }
+        };
+
+        let mut read_only = reads("readonly");
+        let blocked = cid("readonly-write");
+        read_only.push((
+            blocked,
+            "update_instance_notes",
+            json!({ "instanceId": "inst-1", "notes": "never" }),
+        ));
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![reply(&read_only), answer.clone()])
+        } else {
+            MockProvider::anthropic(vec![reply(&read_only), answer.clone()])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "readOnly");
+        let response = block_on(run_turn(&ctx, user_turn("Try a write"))).unwrap();
+        assert_eq!(response.reply, "Done.", "{provider}");
+        let item = trace(&response, blocked);
+        assert_eq!(item.status, "blocked", "{provider}");
+        assert_eq!(item.summary, READ_ONLY_BLOCKED, "{provider}");
+        let requests = mock.requests();
+        assert_eq!(
+            tool_result_data(&requests[1], blocked)["reason"],
+            READ_ONLY_BLOCKED,
+            "{provider}"
+        );
+
+        let mut wake = reads("wake");
+        let blocked = cid("wake-write");
+        wake.push((
+            blocked,
+            "update_instance_notes",
+            json!({ "instanceId": "inst-1", "notes": "never" }),
+        ));
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![reply(&wake), answer.clone()])
+        } else {
+            MockProvider::anthropic(vec![reply(&wake), answer.clone()])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "fullAccess");
+        let mut request = user_turn("Check");
+        request.wake = true;
+        let response = block_on(run_turn(&ctx, request)).unwrap();
+        assert_eq!(response.reply, "Done.", "{provider}");
+        let item = trace(&response, blocked);
+        assert_eq!(item.status, "blocked", "{provider}");
+        assert_eq!(item.summary, WAKE_BLOCKED, "{provider}");
+        let requests = mock.requests();
+        assert_eq!(
+            tool_result_data(&requests[1], blocked)["reason"],
+            WAKE_BLOCKED,
+            "{provider}"
+        );
+
+        let mut unknown = reads("unknown");
+        let missing = cid("not-offered");
+        unknown.push((missing, "not_a_real_tool", json!({})));
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![reply(&unknown), answer])
+        } else {
+            MockProvider::anthropic(vec![reply(&unknown), answer])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "fullAccess");
+        let response = block_on(run_turn(&ctx, user_turn("Call a missing tool"))).unwrap();
+        assert_eq!(response.reply, "Done.", "{provider}");
+        let item = trace(&response, missing);
+        assert_eq!(item.status, "blocked", "{provider}");
+        assert_eq!(item.summary, "Tool not offered for this request.", "{provider}");
+        let requests = mock.requests();
+        assert_eq!(
+            tool_result_data(&requests[1], missing)["reason"],
+            "Tool not offered for this request.",
+            "{provider}"
+        );
+    }
+}
+
+#[test]
+fn review_overflow_calls_past_deadline_get_real_refusal() {
+    for provider in ["openai", "anthropic"] {
+        let write = cid("late-write");
+        let overflow = cid("late-read");
+        let mut calls: Vec<(&str, &str, Value)> = vec![(
+            write,
+            "update_instance_notes",
+            json!({ "instanceId": "inst-1", "notes": "late" }),
+        )];
+        for index in 0..15 {
+            calls.push((
+                cid(&format!("late-early-{index}")),
+                "list_instances",
+                json!({}),
+            ));
+        }
+        calls.push((overflow, "list_instances", json!({})));
+        let reply = if provider == "openai" {
+            openai_calls(&calls)
+        } else {
+            anthropic_calls(&calls)
+        };
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![reply])
+        } else {
+            MockProvider::anthropic(vec![reply])
+        };
+        let (_root, mut ctx) = fixture(provider, mock.port, "fullAccess");
+        let snapshot =
+            crate::assistant::profiles::default_snapshot(&ctx.state).unwrap();
+        let mut session = crate::assistant::session::Conversation::new(snapshot);
+        session.session_id = "review-deadline".into();
+        let registry = approval::ApprovalRegistry::default();
+        ctx.turn = Some(session.signal.clone());
+        session.deadline = Instant::now() + Duration::from_millis(250);
+        let response = block_on(async {
+            let held = ctx.state.operation.lock().await;
+            let release = async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                drop(held);
+            };
+            let run = run_in_session(&ctx, user_turn("Deadline"), &mut session, &registry);
+            futures_util::future::join(run, release).await.0.unwrap()
+        });
+        let item = trace(&response, overflow);
+        assert_eq!(item.status, "error", "{provider}");
+        assert_eq!(item.summary, TURN_EXPIRED, "{provider}");
+        assert_eq!(notes(&ctx), "Initial note", "{provider}");
+    }
+}
+
+#[test]
+fn review_deferred_delegate_call_is_retried_not_denied() {
+    for provider in ["openai", "anthropic"] {
+        let job = cid("delegate-job");
+        let retry = cid("delegate-retry");
+        let task = json!({
+            "task": "Check versions",
+            "profile": "current",
+            "allowed_tools": []
+        });
+        let mut first: Vec<(&str, &str, Value)> = (0..16)
+            .map(|index| {
+                (
+                    cid(&format!("delegate-read-{index}")),
+                    "list_instances",
+                    json!({}),
+                )
+            })
+            .collect();
+        first.push((job, "delegate_task", task.clone()));
+        let second = [(retry, "delegate_task", task)];
+        let replies = |calls: &[(&str, &str, Value)]| {
+            if provider == "openai" {
+                openai_calls(calls)
+            } else {
+                anthropic_calls(calls)
+            }
+        };
+        let text = |text: &str| {
+            if provider == "openai" {
+                openai_text(text)
+            } else {
+                anthropic_text(text)
+            }
+        };
+        let report = json!({
+            "status": "completed",
+            "summary": "No versions found.",
+            "facts": [],
+            "unknowns": []
+        })
+        .to_string();
+        let responses = vec![
+            replies(&first),
+            replies(&second),
+            text(&report),
+            text("Parent answer"),
+        ];
+        let mock = if provider == "openai" {
+            MockProvider::openai(responses)
+        } else {
+            MockProvider::anthropic(responses)
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "fullAccess");
+        let snapshot =
+            crate::assistant::profiles::default_snapshot(&ctx.state).unwrap();
+        let mut session = crate::assistant::session::Conversation::new(snapshot);
+        session.session_id = "review-delegate".into();
+        let registry = approval::ApprovalRegistry::default();
+        let response = block_on(run_in_session(
+            &ctx,
+            user_turn("Delegate"),
+            &mut session,
+            &registry,
+        ))
+        .unwrap();
+        assert_eq!(response.reply, "Parent answer", "{provider}");
+        assert!(response.error.is_none(), "{provider}");
+        let deferred = trace(&response, job);
+        assert_eq!(deferred.status, "deferred", "{provider}");
+        assert_eq!(deferred.summary, RESPONSE_CALL_LIMIT, "{provider}");
+        let retried = trace(&response, retry);
+        assert_eq!(retried.status, "executed", "{provider}");
+        assert!(retried.child.is_some(), "{provider}");
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 4, "{provider}");
+        let deferred_data = tool_result_data(&requests[1], job);
+        assert_eq!(deferred_data["denied"], true, "{provider}");
+        assert_eq!(deferred_data["reason"], RESPONSE_CALL_LIMIT, "{provider}");
+        let retried_data = tool_result_data(&requests[3], retry);
+        assert_eq!(retried_data["status"], "completed", "{provider}");
+        assert_eq!(retried_data["summary"], "No versions found.", "{provider}");
+    }
+}
+
 #[test]
 fn an_oversized_immutable_exchange_is_rejected_before_execution() {
     for provider in ["openai", "anthropic"] {

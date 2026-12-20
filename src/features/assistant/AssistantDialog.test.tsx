@@ -1820,7 +1820,7 @@ describe("AssistantDialog", () => {
     const deferred = items[0];
     expect(deferred.dataset.status).toBe("deferred");
     expect(deferred.dataset.stepStatus).toBe("idle");
-    expect(deferred.textContent).toContain("下一轮执行");
+    expect(deferred.textContent).toContain("下一轮再试");
     expect(deferred.querySelector(".vx-assistant-trace__summary")).toBeNull();
     expect(deferred.textContent).not.toContain("did not run");
     const summaries = items.slice(1).map((item) => item.querySelector(".vx-assistant-trace__summary")?.textContent);

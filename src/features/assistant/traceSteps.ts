@@ -26,6 +26,7 @@ const REFUSAL_SUMMARIES: Record<string, string> = {
   "Approval expired or was never issued for this call. Ask the user again.": "approvalExpired",
   "User denied this action.": "userDenied",
   "One request can call at most 40 tools.": "turnCallLimit",
+  "This call did not run because this request reached its tool round limit.": "roundLimit",
   "This request ran out of time.": "turnExpired",
   "This automatic check is read-only. Explain the fix and let the user ask for it.": "wakeBlocked",
   "Tool not offered for this request.": "toolNotOffered",
