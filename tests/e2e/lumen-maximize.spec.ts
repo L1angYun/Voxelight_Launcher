@@ -88,25 +88,9 @@ async function checkSeams(page: Page, dialog: Locator) {
   await cdp.detach();
 }
 
-/** The reading column's width (the shell's content box) on every frame for `ms`. */
-function recordColumn(page: Page, ms: number) {
-  return page.evaluate((duration) => new Promise<number[]>((resolve) => {
-    const shell = document.querySelector<HTMLElement>(".vx-assistant-shell")!;
-    const widths: number[] = [];
-    const start = performance.now();
-    const step = () => {
-      const style = getComputedStyle(shell);
-      widths.push(shell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
-      if (performance.now() - start < duration) requestAnimationFrame(step); else resolve(widths);
-    };
-    requestAnimationFrame(step);
-  }), ms);
-}
-
-// Maximize gives Lumen the window's height and keeps the reading width. Restoring
-// dropped the centring padding at once while the dialog was still wide, so the
-// text stretched across the screen for a moment before shrinking back with it.
-test("Lumen keeps its reading width while it grows to the window and back", async ({ page }) => {
+// The well and input share the page width when maximized, and return to
+// the original dialog width on restore.
+test("Lumen widens its transcript and composer on large displays", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await installLauncherFixture(page, { language: "en-US", assistant: { model: "gpt-4o-mini", baseUrl: "http://127.0.0.1:11434/v1" } });
   await page.goto("/");
@@ -118,20 +102,24 @@ test("Lumen keeps its reading width while it grows to the window and back", asyn
   const settled = () => expect.poll(() => page.locator(".vx-assistant-dialog").evaluate((node) =>
     node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length), { timeout: 10_000 }).toBe(0);
   await settled();
-  const [normal] = await recordColumn(page, 0);
-  expect(normal).toBeGreaterThan(600);
-
-  for (const name of ["Maximize", "Restore"]) {
-    const recording = recordColumn(page, 900);
-    await dialog.getByRole("button", { name, exact: true }).click();
-    const widths = await recording;
-    // Within the dialog's 1 px border, the normal column (24 px side space) and
-    // the centred one differ by 2 px, which the resize covers continuously.
-    expect(Math.max(...widths), `${name}: ${widths.map(Math.round).join(" ")}`).toBeLessThanOrEqual(normal + 3);
-    expect(Math.min(...widths), name).toBeGreaterThanOrEqual(normal - 3);
-    await settled();
-  }
-  expect(Math.abs((await recordColumn(page, 0))[0] - normal)).toBeLessThan(.5);
+  const widths = () => dialog.evaluate(node =>
+    [".vx-assistant-transcript-box", ".vx-assistant-composer"].map(selector =>
+      node.querySelector(selector)!.getBoundingClientRect().width));
+  const normal = await widths();
+  expect(normal[0]).toBeGreaterThan(600);
+  await dialog.getByRole("button", { name: "Maximize", exact: true }).click();
+  await settled();
+  const wide = await widths();
+  expect(wide[0]).toBeGreaterThan(normal[0] * 1.5);
+  expect(wide[1]).toBeCloseTo(wide[0], 0);
+  await page.setViewportSize({ width: 2560, height: 1392 });
+  const large = await widths();
+  expect(large[0]).toBeGreaterThan(wide[0]);
+  expect(large[0]).toBeLessThanOrEqual(1600);
+  expect(large[1]).toBeCloseTo(large[0], 0);
+  await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+  await settled();
+  expect(await widths()).toEqual(normal);
 });
 
 // Maximize and Restore glide on the destination layout: the frozen first frame

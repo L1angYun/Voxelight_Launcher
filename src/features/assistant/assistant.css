@@ -190,13 +190,11 @@
   min-width: 0;
   min-height: 0;
   padding: var(--space-3) var(--space-5) var(--space-4);
-  /* Maximized, the conversation keeps the normal dialog's reading width,
-     centred, so lines do not stretch across a wide screen; the room goes to
-     height. The side space always follows the dialog's width, in both
-     directions of the resize, so the column never jumps; at the normal width
-     it is the usual 24. The extra 1 px is the sheet's border on each side. */
-  --vx-assistant-shell-inset: max(var(--space-5), calc((100% - var(--dialog-width-xl)) / 2 + var(--space-5) + 1px));
-  padding-inline: var(--vx-assistant-shell-inset);
+  /* Share the page width on large displays, including the composer and
+     context strip. The normal sheet still caps this at the dialog width. */
+  width: 100%;
+  max-width: var(--content-max);
+  align-self: center;
 }
 
 /* 32 px context strip: readiness on the left, one badge per context fact and
@@ -313,6 +311,8 @@
 
 .vx-assistant-empty {
   display: grid;
+  justify-self: center;
+  max-width: 100%;
   justify-items: center;
   gap: var(--space-4);
   color: var(--text-primary);

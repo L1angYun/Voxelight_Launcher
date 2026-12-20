@@ -26,10 +26,7 @@ interface GlideLayout {
   transcriptScrollTop: number;
   transcriptScrollHeight: number;
   transcriptClientHeight: number;
-  transcriptContentHeight: number;
-  transcriptPaddingTop: number;
-  transcriptPaddingBottom: number;
-  emptyHeight: number | null;
+  items: GlideElement[];
 }
 interface GlideLayer {
   el: HTMLElement;
@@ -37,15 +34,6 @@ interface GlideLayer {
   max: Keyframe;
   frames?: { maximize: Keyframe[]; restore: Keyframe[] };
 }
-interface GlideMetrics {
-  dialogWidth: number;
-  space6: number;
-  space7: number;
-  fontSize: number;
-  viewportWidth: number;
-  viewportHeight: number;
-}
-
 const glideBox = (element: HTMLElement): GlideBox => {
   const rect = element.getBoundingClientRect();
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
@@ -60,17 +48,14 @@ function readGlideLayout(dialog: HTMLDialogElement): GlideLayout | null {
   const transcript = one(".vx-assistant-transcript-box");
   if (!surface || !header || !transcript) return null;
   const scroller = one(".vx-assistant-transcript");
-  const empty = one(".vx-assistant-empty");
-  const scrollerStyle = scroller ? getComputedStyle(scroller) : null;
-  const content = scroller?.querySelector<HTMLElement>(".vx-assistant-transcript-content") ?? null;
-  const paddingTop = scrollerStyle ? cssPx(scrollerStyle.paddingTop, 0) : 0;
-  const paddingBottom = scrollerStyle ? cssPx(scrollerStyle.paddingBottom, 0) : 0;
-  let contentHeight = scroller?.scrollHeight ?? glideBox(transcript).height;
-  if (scroller && !empty && scroller.scrollHeight <= scroller.clientHeight && content && content.children.length > 0) {
-    const contentTop = content.getBoundingClientRect().top;
-    let bottom = contentTop;
-    for (const child of content.children) bottom = Math.max(bottom, child.getBoundingClientRect().bottom);
-    contentHeight = paddingTop + (bottom - contentTop) + paddingBottom;
+  const content = one(".vx-assistant-transcript-content");
+  const viewport = transcript.getBoundingClientRect();
+  const items: GlideElement[] = [];
+  for (const child of content?.children ?? []) {
+    if (!(child instanceof HTMLElement)) continue;
+    const box = glideBox(child);
+    if (box.top >= viewport.bottom) break;
+    if (box.top + box.height > viewport.top) items.push({ el: child, box });
   }
   const collect = (elements: HTMLElement[]) => elements.map((el) => ({ el, box: glideBox(el) }));
   const jump = one(".vx-assistant-jump");
@@ -89,10 +74,7 @@ function readGlideLayout(dialog: HTMLDialogElement): GlideLayout | null {
     transcriptScrollTop: scroller?.scrollTop ?? 0,
     transcriptScrollHeight: scroller?.scrollHeight ?? glideBox(transcript).height,
     transcriptClientHeight: scroller?.clientHeight ?? glideBox(transcript).height,
-    transcriptContentHeight: contentHeight,
-    transcriptPaddingTop: paddingTop,
-    transcriptPaddingBottom: paddingBottom,
-    emptyHeight: empty ? glideBox(empty).height : null,
+    items,
   };
 }
 
@@ -100,7 +82,7 @@ const glidePx = (value: number) => `${Math.abs(value) < 0.005 ? 0 : Math.round(v
 
 /** The two ends of the FLIP on one max-sized layout: the normal sheet placed
     inside it, and the maximized sheet itself. */
-function buildGlideLayers(dialog: HTMLDialogElement, normal: GlideLayout, max: GlideLayout, contentDy: number): GlideLayer[] {
+function buildGlideLayers(dialog: HTMLDialogElement, normal: GlideLayout, max: GlideLayout): GlideLayer[] {
   const layers: GlideLayer[] = [];
   const move = (dx: number, dy: number) => `translate(${glidePx(dx)}, ${glidePx(dy)})`;
   const surfaceNormal = normal.surface.box, surfaceMax = max.surface.box;
@@ -152,24 +134,26 @@ function buildGlideLayers(dialog: HTMLDialogElement, normal: GlideLayout, max: G
   }
 
   const transcriptNormal = normal.transcript.box, transcriptMax = max.transcript.box;
-  const transcriptDx = transcriptNormal.left - transcriptMax.left;
+  // Reveal the wider well symmetrically. Its contents move separately so
+  // that centred prompts and the latest visible reply stay on their anchors.
+  const transcriptLeft = Math.max(0, transcriptNormal.left - transcriptMax.left);
   const transcriptDy = transcriptNormal.top - transcriptMax.top;
-  const transcriptRight = Math.max(0, transcriptMax.width - transcriptNormal.width);
+  const transcriptRight = Math.max(0, transcriptMax.width - transcriptNormal.width - transcriptLeft);
   const transcriptBottom = Math.max(0, transcriptMax.height - transcriptNormal.height);
   const transcriptRadius = max.transcriptRadius || normal.transcriptRadius || "0px";
-  if (Math.abs(transcriptDx) > 0.01 || Math.abs(transcriptDy) > 0.01
+  if (transcriptLeft > 0.01 || Math.abs(transcriptDy) > 0.01
     || transcriptRight > 0.01 || transcriptBottom > 0.01) {
     layers.push({
       el: max.transcript.el,
       normal: {
-        transform: move(transcriptDx, transcriptDy),
-        clipPath: `inset(0px ${glidePx(transcriptRight)} ${glidePx(transcriptBottom)} 0px round ${transcriptRadius})`,
+        transform: move(0, transcriptDy),
+        clipPath: `inset(0px ${glidePx(transcriptRight)} ${glidePx(transcriptBottom)} ${glidePx(transcriptLeft)} round ${transcriptRadius})`,
       },
       max: { transform: move(0, 0), clipPath: `inset(0px 0px 0px 0px round ${transcriptRadius})` },
     });
   }
   if (normal.jump && max.jump) {
-    const ownDx = (normal.jump.box.left - max.jump.box.left) - transcriptDx;
+    const ownDx = normal.jump.box.left - max.jump.box.left;
     const ownDy = (normal.jump.box.top - max.jump.box.top) - transcriptDy;
     if (Math.abs(ownDx) > 0.01 || Math.abs(ownDy) > 0.01) {
       layers.push({
@@ -179,12 +163,16 @@ function buildGlideLayers(dialog: HTMLDialogElement, normal: GlideLayout, max: G
       });
     }
   }
-  const content = dialog.querySelector<HTMLElement>(".vx-assistant-transcript-content");
-  if (content && Math.abs(contentDy) > 0.01) {
+  const firstBoxes = new Map(normal.items.map(({ el, box }) => [el, box]));
+  for (const { el, box } of max.items) {
+    const from = firstBoxes.get(el);
+    if (!from || !box.width || !box.height) continue;
+    const dx = from.left - box.left;
+    const dy = from.top - box.top - transcriptDy;
     layers.push({
-      el: content,
-      normal: { transform: move(0, contentDy) },
-      max: { transform: move(0, 0) },
+      el,
+      normal: { transformOrigin: "top left", transform: `${move(dx, dy)} scale(${from.width / box.width}, ${from.height / box.height})` },
+      max: { transformOrigin: "top left", transform: "translate(0px, 0px) scale(1, 1)" },
     });
   }
   const rim = dialog.querySelector<HTMLElement>(".vx-assistant-transcript-rim");
@@ -212,13 +200,13 @@ function buildGlideLayers(dialog: HTMLDialogElement, normal: GlideLayout, max: G
     }
   }
   for (let index = 0; index < Math.min(normal.bottom.length, max.bottom.length); index += 1) {
-    const dx = normal.bottom[index].box.left - max.bottom[index].box.left;
-    const dy = normal.bottom[index].box.top - max.bottom[index].box.top;
-    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) continue;
+    const a = normal.bottom[index].box, b = max.bottom[index].box;
+    const dx = a.left - b.left, dy = a.top - b.top;
+    if (!b.width || !b.height) continue;
     layers.push({
       el: max.bottom[index].el,
-      normal: { transform: move(dx, dy) },
-      max: { transform: move(0, 0) },
+      normal: { transformOrigin: "top left", transform: `${move(dx, dy)} scale(${a.width / b.width}, ${a.height / b.height})` },
+      max: { transformOrigin: "top left", transform: "translate(0px, 0px) scale(1, 1)" },
     });
   }
   return layers;
@@ -344,82 +332,13 @@ function shadowColor(layer: string): string | null {
   return match ? match[1].trim() : null;
 }
 
-function readGlideMetrics(dialog: HTMLDialogElement): GlideMetrics {
-  const style = getComputedStyle(dialog);
-  return {
-    dialogWidth: cssPx(style.getPropertyValue("--dialog-width-xl"), 800),
-    space6: cssPx(style.getPropertyValue("--space-6"), 32),
-    space7: cssPx(style.getPropertyValue("--space-7"), 48),
-    fontSize: cssPx(style.fontSize, 16),
-    viewportWidth: window.innerWidth,
-    viewportHeight: window.innerHeight,
-  };
-}
-
-function maxSurfaceBox(metrics: GlideMetrics): GlideBox {
-  const width = Math.max(0, Math.min(
-    metrics.viewportWidth - metrics.space6,
-    metrics.viewportWidth - 6 - 2 * metrics.fontSize,
-  ));
-  const height = Math.max(0, metrics.viewportHeight - metrics.space6);
-  return {
-    left: (metrics.viewportWidth - width) / 2,
-    top: (metrics.viewportHeight - height) / 2,
-    width,
-    height,
-  };
-}
-
-/** The 800x640 sheet sits centred for the same reason the window one does, and
-    its reading column is the same width, so its boxes follow from the max ones. */
-function normalLayoutFromMax(max: GlideLayout, metrics: GlideMetrics): GlideLayout {
-  const width = Math.min(metrics.dialogWidth, max.surface.box.width);
-  const height = Math.min(640, metrics.viewportHeight - metrics.space7 - metrics.space6);
-  const maxSurface = max.surface.box;
-  const centerX = maxSurface.left + maxSurface.width / 2;
-  const centerY = maxSurface.top + maxSurface.height / 2;
-  const surface: GlideBox = { left: centerX - width / 2, top: centerY - height / 2, width, height };
-  return projectLayout(max, surface);
-}
-
-function maxLayoutFromNormal(normal: GlideLayout, metrics: GlideMetrics): GlideLayout {
-  return projectLayout(normal, maxSurfaceBox(metrics));
-}
-
-// The reading width stays fixed. The header controls follow their respective
-// corners and the composer follows the bottom edge in either direction.
-function projectLayout(source: GlideLayout, surface: GlideBox): GlideLayout {
-  const before = source.surface.box;
-  const top = surface.top - before.top;
-  const bottom = top + surface.height - before.height;
-  const left = surface.left - before.left;
-  const right = left + surface.width - before.width;
-  const move = (x: number, y: number) => ({ el, box }: GlideElement): GlideElement => ({
-    el, box: { ...box, left: box.left + x, top: box.top + y },
-  });
-  const header = move(left, top)(source.header);
-  header.box.width += right - left;
-  const transcript = move(0, top)(source.transcript);
-  transcript.box.height += bottom - top;
-  return {
-    ...source,
-    surface: { el: source.surface.el, box: surface },
-    header,
-    headerLeft: source.headerLeft.map(move(left, top)),
-    headerRight: source.headerRight.map(move(right, top)),
-    top: source.top.map(move(0, top)),
-    transcript,
-    jump: source.jump && move(0, bottom)(source.jump),
-    bottom: source.bottom.map(move(0, bottom)),
-  };
-}
-
-function centeredEmptyOffset(layout: GlideLayout): number | null {
-  if (layout.emptyHeight === null) return null;
-  const inner = Math.max(0, layout.transcript.box.height - layout.transcriptPaddingTop - layout.transcriptPaddingBottom);
-  return layout.emptyHeight <= inner
-    ? layout.transcriptPaddingTop + (inner - layout.emptyHeight) / 2
-    : layout.transcriptPaddingTop;
+// Preserve a reader's position through rewrapping, or follow the latest reply
+// if they were already at the end. Read the destination after layout, once.
+function alignScroll(scroller: HTMLElement | null, from: GlideLayout) {
+  if (!scroller) return;
+  const range = Math.max(0, from.transcriptScrollHeight - from.transcriptClientHeight);
+  const next = scroller.scrollHeight - scroller.clientHeight;
+  scroller.scrollTop = !range || range - from.transcriptScrollTop <= 24 ? next : next * from.transcriptScrollTop / range;
 }
 
 export function useAssistantGlide(open: boolean, transcriptRef: RefObject<HTMLDivElement | null>) {
@@ -432,7 +351,6 @@ export function useAssistantGlide(open: boolean, transcriptRef: RefObject<HTMLDi
   const glideSourceRef = useRef<GlideLayout | null>(null);
   const glideTargetRef = useRef<"maximize" | "restore" | null>(null);
   const glideTimingRef = useRef({ duration: 0, easing: `cubic-bezier(${MOTION.ease.join(", ")})` });
-  const glideMetricsRef = useRef<GlideMetrics | null>(null);
   const glideTokenRef = useRef(0);
   const glideNormalScrollRef = useRef<number | null>(null);
 
@@ -455,18 +373,7 @@ export function useAssistantGlide(open: boolean, transcriptRef: RefObject<HTMLDi
       const duration = readGlideTime(style.getPropertyValue("--duration-slow"));
       const easing = style.getPropertyValue("--ease-out").trim() || `cubic-bezier(${MOTION.ease.join(", ")})`;
       if (duration <= 0 || typeof Element === "undefined" || typeof Element.prototype.animate !== "function") {
-        if (!next && wasSheetMax) {
-          const source = readGlideLayout(dialog);
-          const metrics = readGlideMetrics(dialog);
-          if (source && metrics) {
-            const normal = normalLayoutFromMax(source, metrics);
-            const limit = Math.max(0, source.transcriptContentHeight - normal.transcript.box.height);
-            const pinned = source.transcriptScrollHeight - source.transcriptScrollTop - source.transcriptClientHeight <= 24;
-            glideNormalScrollRef.current = pinned
-              ? limit
-              : Math.min(Math.max(source.transcriptScrollTop, 0), limit);
-          }
-        }
+        glideSourceRef.current = readGlideLayout(dialog);
         setMaximized(next);
         setSheetMaximized(next);
         return;
@@ -480,7 +387,6 @@ export function useAssistantGlide(open: boolean, transcriptRef: RefObject<HTMLDi
         return;
       }
       glideTimingRef.current = { duration, easing };
-      glideMetricsRef.current = readGlideMetrics(dialog);
       glideSourceRef.current = readGlideLayout(dialog);
       glideTargetRef.current = next ? "maximize" : "restore";
     }
@@ -491,6 +397,10 @@ export function useAssistantGlide(open: boolean, transcriptRef: RefObject<HTMLDi
   useLayoutEffect(() => {
     const target = glideTargetRef.current;
     if (!target) {
+      if (glideSourceRef.current) {
+        alignScroll(transcriptRef.current, glideSourceRef.current);
+        glideSourceRef.current = null;
+      }
       if (!sheetMaximized && glideNormalScrollRef.current !== null) {
         const pending = glideNormalScrollRef.current;
         glideNormalScrollRef.current = null;
@@ -508,48 +418,32 @@ export function useAssistantGlide(open: boolean, transcriptRef: RefObject<HTMLDi
     const dialog = dialogRef.current;
     const source = glideSourceRef.current;
     const timing = glideTimingRef.current;
-    const metrics = glideMetricsRef.current;
     glideTargetRef.current = null;
     glideSourceRef.current = null;
-    if (!dialog || !source || !metrics) {
+    if (!dialog || !source) {
       if (target === "restore") setSheetMaximized(false);
       return;
     }
-    let normalLayout: GlideLayout | null;
-    let maxLayout: GlideLayout | null;
-    if (target === "maximize") {
-      normalLayout = source;
-      maxLayout = maxLayoutFromNormal(source, metrics);
-    } else {
-      maxLayout = source;
-      normalLayout = normalLayoutFromMax(maxLayout, metrics);
+    // Both width and height can change how messages wrap. On restore measure
+    // the narrow layout before paint, then glide on the existing wide sheet.
+    const scroller = transcriptRef.current;
+    const restoring = target === "restore";
+    if (restoring) dialog.classList.remove("vx-assistant-dialog--maximized");
+    alignScroll(scroller, source);
+    const destination = readGlideLayout(dialog);
+    if (restoring) {
+      glideNormalScrollRef.current = scroller?.scrollTop ?? 0;
+      dialog.classList.add("vx-assistant-dialog--maximized");
+      if (scroller) scroller.scrollTop = source.transcriptScrollTop;
     }
-    if (!normalLayout || !maxLayout) {
-      if (target === "restore") setSheetMaximized(false);
+    if (!destination) {
+      if (restoring) setSheetMaximized(false);
       return;
     }
-    const maxHeight = maxLayout.transcript.box.height;
-    const normalHeight = normalLayout.transcript.box.height;
-    const scrollHeight = source.transcriptContentHeight;
-    const sourceScroll = source.transcriptScrollTop;
-    const pinned = scrollHeight - sourceScroll - source.transcriptClientHeight <= 24;
-    const maxLimit = Math.max(0, scrollHeight - maxHeight);
-    const normalLimit = Math.max(0, scrollHeight - normalHeight);
-    const emptyNormal = centeredEmptyOffset(normalLayout);
-    const emptyMax = centeredEmptyOffset(maxLayout);
-    let contentDy = 0;
-    if (emptyNormal !== null && emptyMax !== null) {
-      contentDy = emptyNormal - emptyMax;
-    } else if (target === "maximize") {
-      const maxScroll = pinned ? maxLimit : Math.min(Math.max(sourceScroll, 0), maxLimit);
-      contentDy = maxScroll - sourceScroll;
-    } else {
-      const normalScroll = pinned ? normalLimit : Math.min(Math.max(sourceScroll, 0), normalLimit);
-      contentDy = sourceScroll - normalScroll;
-      glideNormalScrollRef.current = normalScroll;
-    }
+    const normalLayout = restoring ? destination : source;
+    const maxLayout = restoring ? source : destination;
     const layers = [
-      ...buildGlideLayers(dialog, normalLayout, maxLayout, contentDy),
+      ...buildGlideLayers(dialog, normalLayout, maxLayout),
       ...buildFrameLayers(dialog, normalLayout, maxLayout),
     ];
     maxLayout.surface.el.style.borderColor = "transparent";
