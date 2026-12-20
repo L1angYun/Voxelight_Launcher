@@ -9,10 +9,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0-beta.1] - 2026-12-20
+
+The first 0.8.0 beta adds motion to Home, world backups and shortcut help. Choose the Beta update channel to try it.
+
 ### Added
 
 - **A gate on the home island.** In Full effects, launching a game from Home builds a gate behind your character. The light folds in as the game starts. When the last game exits normally and its instance is still on screen, sparks settle into a small campfire. Stopping a game or a crash skips the fire.
-- **Keyboard shortcuts light up in order.** Open shortcut help with F1 to see a wave travel from the title to the visible keys. Moving focus or scrolling ends it. Both effects respect reduced motion.
+- **Keyboard shortcuts light up in order.** Open shortcut help with F1 to see a wave travel from the title to the visible keys. Moving focus or scrolling ends it. These effects respect reduced motion.
+- **The hills turn as you switch instances.** Pick a different instance on Home to send a wave of turning blocks across the distant hills. Your character stays in place. In the lattice world, the instance symbol follows the wave.
+- **World backups show which save is being copied.** After you choose where to save the backup, layers rise behind that world's icon. They fold back together when the backup succeeds.
+- **Northern lights in Scenic view.** With Full effects and ambient light following local time, open Scenic view between 8 pm and 5 am to see ribbons of light and an occasional shooting star over the mountains.
 
 ## [0.7.3] - 2026-12-20
 
