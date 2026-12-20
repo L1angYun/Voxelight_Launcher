@@ -295,6 +295,23 @@ describe("instance settings inheritance and save bar", () => {
     expect(onBackupsChanged).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("respects the loader backup requirement (%s)", async (mandatory) => {
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "get_resource_context") return { gameVersion: "1.21.1" };
+      if (name === "change_instance_loader" && !args?.skipBackup) {
+        throw { code: "loader.switchBackupFailed", params: mandatory ? { backupRequired: true } : {} };
+      }
+      return [];
+    });
+    await render();
+    for (const label of ["Change loader", "Vanilla", "Apply change"]) {
+      await act(async () => buttons().find((button) => button.textContent === label)!.click());
+    }
+    const changes = commandMock.mock.calls.filter(([name]) => name === "change_instance_loader");
+    expect(changes.map(([, input]) => input?.skipBackup)).toEqual(mandatory ? [false] : [false, true]);
+    expect(confirmMock).toHaveBeenCalledTimes(mandatory ? 1 : 2);
+  });
+
   it("asks the backend to clear the window size when it is reset", async () => {
     await render(false, { ...instance, screenWidth: 1600, screenHeight: 900 });
     const group = container.querySelector<HTMLElement>('[aria-labelledby="instance-window-heading"]')!;

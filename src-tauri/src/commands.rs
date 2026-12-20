@@ -1207,10 +1207,27 @@ pub(crate) fn replace_version_folder_profile<T>(
     commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
     validate_version_folder_name(folder)?;
-    let directory = safe_join(root, &format!("versions/{folder}"))?;
     require_child_version(root, folder)?;
+    replace_checked_profile(root, folder, profile, None, prepare, commit)
+}
+
+#[path = "standalone_fabric.rs"]
+pub(crate) mod standalone_fabric;
+
+fn replace_checked_profile<T>(
+    root: &Path,
+    folder: &str,
+    profile: &Value,
+    expected: Option<&str>,
+    prepare: impl FnOnce(&Path, &[u8], &[u8]) -> Result<(), String>,
+    commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
+) -> Result<T, String> {
+    let directory = safe_join(root, &format!("versions/{folder}"))?;
     let path = safe_join(&directory, &format!("{folder}.json"))?;
     let existing = std::fs::read(&path).map_err(|error| format!("无法读取实例版本配置：{error}"))?;
+    if expected.is_some_and(|hash| crate::instances::sha256_bytes(&existing) != hash) {
+        return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+    }
     let current: Value = serde_json::from_slice(&existing)
         .map_err(|error| format!("实例版本配置无效：{error}"))?;
     if !current["id"].as_str().is_some_and(|id| crate::instances::same_version_folder(root, id, folder)) {
@@ -1218,6 +1235,9 @@ pub(crate) fn replace_version_folder_profile<T>(
     }
     let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
     prepare(&path, &existing, &bytes)?;
+    if expected.is_some() && std::fs::read(&path).ok().as_ref() != Some(&existing) {
+        return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+    }
     replace_profile_bytes(&directory, folder, &bytes)?;
     commit(&path, &bytes).map_err(|error| {
         let rollback = match std::fs::read(&path) {
@@ -1387,8 +1407,8 @@ pub(crate) fn require_switchable_instance(
 }
 
 /// A complete version holds the only copy of its arguments and libraries, so
-/// its loader is never replaced in place, whatever Minecraft version it
-/// contains. A pack update works on a staged copy with its own backup.
+/// the generic child writer must never replace it. Standalone Fabric updates
+/// edit only known entries in a checked copy of the original profile.
 fn require_child_version(root: &Path, folder: &str) -> Result<(), String> {
     match crate::resources::version_context(root, folder) {
         Ok((end, _)) if end.eq_ignore_ascii_case(folder) => Err(crate::errors::INSTANCE_LOADER_SWITCH_SHARED.into()),
@@ -1551,6 +1571,7 @@ pub(crate) struct LoaderParents {
     visible: std::collections::HashSet<String>,
     /// For a loader switch: what the instance started with before it.
     pub(crate) loader: Option<crate::instances::EffectiveLoader>,
+    pub(crate) standalone: Option<standalone_fabric::Update>,
 }
 
 impl LoaderParents {
@@ -1579,7 +1600,7 @@ impl LoaderParents {
             })
             .map(|instance| instance.version_id.to_ascii_lowercase())
             .collect();
-        Self { known: true, folders, visible, loader: None }
+        Self { known: true, folders, visible, loader: None, standalone: None }
     }
 
     /// `before_install` for the active game folder, where every install goes.
@@ -7424,8 +7445,117 @@ mod scoped_settings_save_tests {
             .find(|instance| instance.version_id == "My Fabric").unwrap()
     }
 
+    fn standalone_fabric_fixture(root: &Path, state: &LauncherState) -> (Instance, Value) {
+        let libraries = |loader: &str, asm: &str| {
+            let mut libs: Vec<Value> = ["asm", "asm-analysis", "asm-commons", "asm-util", "asm-tree"]
+                .iter().map(|name| json!({"name":format!("org.ow2.asm:{name}:{asm}")})).collect();
+            libs.extend([
+                json!({"name":"net.fabricmc:intermediary:1.20.4"}),
+                json!({"name":"net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7"}),
+                json!({"name":format!("net.fabricmc:fabric-loader:{loader}")}),
+            ]);
+            libs
+        };
+        let mut old = libraries("0.15.11", "9.6");
+        old.insert(2, json!({"name":"com.mojang:authlib:6.0", "custom":true}));
+        let main = "net.fabricmc.loader.impl.launch.knot.KnotClient";
+        let emulate = "-DFabricMcEmu= net.minecraft.client.main.Main ";
+        write_test_version(root, "Aurora", true, json!({
+            "id":"Aurora", "clientVersion":"1.20.4", "mainClass":main,
+            "downloads":{"client":{"size":10}}, "libraries":old,
+            "arguments":{"game":["--username","Aurora","--custom"],"jvm":[{"rules":[],"value":"-Xss1M"},emulate,"-Dmine=true"]}
+        }));
+        crate::instances::sync_version_instances(state).unwrap();
+        let instance = state.snapshot().unwrap().instances.into_iter().find(|v| v.version_id == "Aurora").unwrap();
+        let mut new = libraries("0.20.1", "9.10.1");
+        new.reverse();
+        let installed = json!({
+            "id":"fabric-loader-0.20.1-1.20.4", "inheritsFrom":"1.20.4", "mainClass":main,
+            "launcherMetadata":{"loader":"fabric","loaderVersion":"0.20.1"},
+            "libraries":new, "arguments":{"game":[],"jvm":["-XX:+UnlockDiagnosticVMOptions","-XX:-UseBASE64Intrinsics",emulate]}
+        });
+        (instance, installed)
+    }
+
     #[test]
-    fn a_loader_switch_never_rewrites_a_complete_version() {
+    fn standalone_fabric_updates_in_place_with_a_restorable_backup() {
+        let (_holder, root, state) = version_fixture();
+        let (instance, installed) = standalone_fabric_fixture(&root, &state);
+        let original = read_test_profile(&root, "Aurora");
+        let plan = |loader| crate::instances::plan_loader_switch(&state, &instance.id, loader, Some("0.20.1".into()));
+        assert!(plan("fabric").is_ok());
+        assert_eq!(plan("quilt").err().unwrap().code, crate::errors::INSTANCE_LOADER_SWITCH_SHARED);
+        let update = standalone_fabric::Update::inspect(&state, &instance, "1.20.4").unwrap();
+        let result = tokio::runtime::Runtime::new().unwrap().block_on(crate::instances::run_loader_switch(
+            &state, &instance, crate::instances::LoaderSwitchBackup::StandaloneFabric(update), "fabric", "0.20.1", async {
+                let id = installed["id"].as_str().unwrap().to_owned();
+                write_test_version(&root, &id, false, installed);
+                Ok((id, "fabric".into(), "0.20.1".into()))
+            },
+        )).unwrap();
+        assert_eq!(result.instance.version_id, "Aurora");
+        assert_eq!(result.instance.loader_version, "0.20.1");
+        let id = result.backup_id.unwrap();
+        let path = state.data_dir.join("instance-backups").join(&instance.id).join(format!("{id}.zip"));
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        assert_eq!(serde_json::from_reader::<_, Value>(zip.by_name("Aurora.json").unwrap()).unwrap(), original);
+        let profile = read_test_profile(&root, "Aurora");
+        assert_eq!(profile["id"], "Aurora");
+        assert!(profile.get("inheritsFrom").is_none());
+        assert_eq!(profile["arguments"]["game"], original["arguments"]["game"]);
+        assert_eq!(profile["arguments"]["jvm"], json!(["-XX:+UnlockDiagnosticVMOptions", "-XX:-UseBASE64Intrinsics",
+            "-DFabricMcEmu= net.minecraft.client.main.Main ", {"rules":[],"value":"-Xss1M"}, "-Dmine=true"]));
+        assert_eq!(profile["libraries"][0]["name"], "org.ow2.asm:asm:9.10.1");
+        assert_eq!(profile["libraries"][2], original["libraries"][2]);
+        assert_eq!(profile["libraries"][8]["name"], "net.fabricmc:fabric-loader:0.20.1");
+        assert_eq!(std::fs::read(root.join("versions/Aurora/Aurora.jar")).unwrap(), b"client jar");
+        assert!(state.snapshot().unwrap().pending_loader_switches.is_empty());
+        crate::instances::sync_version_instances(&state).unwrap();
+        assert!(state.snapshot().unwrap().instances.iter().any(|v| v.id == instance.id && v.loader_version == "0.20.1"));
+    }
+
+    #[test]
+    fn standalone_fabric_refuses_unknown_dependencies_and_rolls_back_a_failed_commit() {
+        let (_holder, root, state) = version_fixture();
+        let (instance, installed) = standalone_fabric_fixture(&root, &state);
+        let update = standalone_fabric::Update::inspect(&state, &instance, "1.20.4").unwrap();
+        let id = installed["id"].as_str().unwrap();
+        let path = root.join("versions/Aurora/Aurora.json");
+        let before = std::fs::read(&path).unwrap();
+        let apply = || update.replace(&state, &instance, id, "0.20.1", |_, _, _| Ok(()),
+            |_, _| Err::<(), _>("commit failed".to_owned())).unwrap_err();
+        for field in ["libraries", "flags", "duplicate", "game"] {
+            let mut invalid = installed.clone();
+            match field {
+                "libraries" => invalid["libraries"][2]["name"] = json!("org.example:other:1"),
+                "duplicate" => invalid["libraries"][2] = installed["libraries"][0].clone(),
+                "game" => invalid["inheritsFrom"] = json!("1.21.1"),
+                _ => invalid["arguments"]["jvm"] = json!(["-Dunknown=true"]),
+            }
+            write_test_version(&root, id, false, invalid);
+            assert_eq!(apply(), crate::errors::INSTANCE_LOADER_SWITCH_SHARED);
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        write_test_version(&root, id, false, installed.clone());
+        assert_eq!(apply(), "commit failed");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let mut edited = before.clone();
+        edited.push(b' ');
+        let conflict = update.replace(&state, &instance, id, "0.20.1", |path, _, _| {
+            std::fs::write(path, &edited).unwrap();
+            Ok(())
+        }, |_, _| Ok(()));
+        assert_eq!(conflict.unwrap_err(), crate::errors::STORAGE_STATE_CHANGED);
+        assert_eq!(apply(), crate::errors::STORAGE_STATE_CHANGED);
+        assert_eq!(std::fs::read(&path).unwrap(), edited);
+        write_test_version(&root, "AuroraChild", false, json!({"id":"AuroraChild","inheritsFrom":"Aurora"}));
+        assert_eq!(apply(), crate::errors::INSTANCE_LOADER_SWITCH_SHARED);
+        assert_eq!(standalone_fabric::Update::inspect(&state, &instance, "1.20.4").unwrap_err(),
+            crate::errors::INSTANCE_LOADER_SWITCH_SHARED);
+    }
+
+    #[test]
+    fn a_loader_switch_never_rewrites_an_unrecognized_complete_version() {
         let (_holder, root, state) = version_fixture();
         let instance = complete_version(&root, &state);
         let path = root.join("versions/My Fabric/My Fabric.json");

@@ -82,10 +82,11 @@ pub struct InstanceLoaderChange {
 
 /// Whether a loader switch takes its backup. Only the window's confirmed
 /// second choice skips it; the assistant and MCP never do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LoaderSwitchBackup {
     Required,
     SkippedByUser,
+    StandaloneFabric(crate::commands::standalone_fabric::Update),
 }
 
 impl LoaderSwitchBackup {
@@ -3062,7 +3063,12 @@ fn apply_instance_loader_update_using(
             Ok((updated, changed))
         })
     };
-    let result = if let Some((root, profile)) = &refreshed {
+    let result = if let Some(update) = &parents.standalone {
+        update.replace(
+            state, &current, new_version_id, new_loader_version, prepare,
+            |path, bytes| commit(Some((path, bytes))),
+        )
+    } else if let Some((root, profile)) = &refreshed {
         crate::commands::replace_version_folder_profile(
             root, &current.version_id, profile, prepare, |path, bytes| commit(Some((path, bytes))),
         )
@@ -3264,8 +3270,8 @@ pub(crate) async fn run_loader_switch(
     target_version: &str,
     install: impl std::future::Future<Output = Result<(String, String, String), String>>,
 ) -> Result<InstanceLoaderChange, String> {
-    let snapshot = if backup == LoaderSwitchBackup::Required
-        && loader_switch_needs_backup(current, target_loader, target_version)
+    let snapshot = if matches!(backup, LoaderSwitchBackup::StandaloneFabric(_))
+        || (backup == LoaderSwitchBackup::Required && loader_switch_needs_backup(current, target_loader, target_version))
     {
         Some(backup_before_loader_change(state, current).await?)
     } else {
@@ -3274,12 +3280,17 @@ pub(crate) async fn run_loader_switch(
     // What versions/ holds before the install, to tell a loader folder this
     // switch creates from one that was already there.
     let mut parents = crate::commands::LoaderParents::before_active_install(state);
-    parents.loader = current.is_version_folder().then(|| effective_loader(current)).flatten();
+    if let LoaderSwitchBackup::StandaloneFabric(update) = backup {
+        parents.standalone = Some(update);
+    } else {
+        parents.loader = current.is_version_folder().then(|| effective_loader(current)).flatten();
+    }
     record_loader_change(state, current, snapshot, &parents, install.await).await
 }
 
 /// What a loader switch was asked to do, checked before anything starts.
 pub(crate) struct LoaderSwitchPlan {
+    standalone: Option<crate::commands::standalone_fabric::Update>,
     current: Instance,
     target_loader: String,
     game_version: String,
@@ -3305,12 +3316,19 @@ pub(crate) fn plan_loader_switch(
     let game_version = resolve_instance_game_version(state, &current)?;
     let requested_version = loader_version.unwrap_or_default().trim().to_owned();
     crate::loaders::refuse_unsupported_build(&target_loader, &game_version, &requested_version)?;
-    crate::commands::require_switchable_instance(state, &current, &game_version)?;
+    let standalone = match crate::commands::require_switchable_instance(state, &current, &game_version) {
+        Ok(()) => None,
+        Err(reason) if reason == crate::errors::INSTANCE_LOADER_SWITCH_SHARED && target_loader == "fabric" => {
+            Some(crate::commands::standalone_fabric::Update::inspect(state, &current, &game_version)?)
+        }
+        Err(reason) => return Err(crate::errors::expected(reason)),
+    };
     if target_loader != "vanilla" && !requested_version.is_empty() && requested_version != "latest" {
         validate_id(&requested_version)?;
         crate::loaders::check_loader_destination(&root, &target_loader, &game_version, &requested_version)?;
     }
     Ok(LoaderSwitchPlan {
+        standalone,
         current,
         target_loader,
         game_version,
@@ -3326,11 +3344,13 @@ async fn switch_instance_loader(
     backup: LoaderSwitchBackup,
 ) -> Result<InstanceLoaderChange, String> {
     let LoaderSwitchPlan {
+        standalone,
         current,
         target_loader,
         game_version,
         requested_version,
     } = plan;
+    let backup = standalone.map(LoaderSwitchBackup::StandaloneFabric).unwrap_or(backup);
     let task = state.control.begin_with_display(
         "loader",
         &game_version,
@@ -3561,10 +3581,17 @@ pub async fn change_instance_loader(
                 .try_lock()
                 .map_err(|_| crate::errors::expected("已有安装或启动准备任务运行"))?;
             let plan = plan_loader_switch(&state, &instance_id, &loader, loader_version)?;
+            let mandatory = plan.standalone.is_some();
             let backup = LoaderSwitchBackup::from_window(skip_backup);
             switch_instance_loader(&app, state.inner(), plan, backup)
                 .await
-                .map_err(crate::errors::expected)
+                .map_err(|reason| {
+                    if mandatory && reason.starts_with(LOADER_BACKUP_FAILED_PREFIX) {
+                        crate::errors::expected(reason).with_param("backupRequired", true)
+                    } else {
+                        crate::errors::expected(reason)
+                    }
+                })
         })
         .await
 }

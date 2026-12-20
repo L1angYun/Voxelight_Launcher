@@ -298,7 +298,7 @@ export function InstanceSettings({
       return await attempt(false);
     } catch (error) {
       const refused = normalizeError(error);
-      if (!refused.code.startsWith("loader.switchBackup")) throw error;
+      if (!refused.code.startsWith("loader.switchBackup") || refused.params?.backupRequired) throw error;
       const reason = errorText(refused.code, t, refused.params);
       if (!await confirm(t("library:loaderChange.skipBackupConfirm", { reason }), { tone: "danger" })) throw error;
       return attempt(true);

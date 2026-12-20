@@ -460,7 +460,7 @@
     "assistant.emptyMessage": "发送前请输入消息内容。",
     "instance.deleteDependants": "以下实例继承自此版本文件夹，删除后它们将无法启动：{{instances}}。请先删除这些实例，或保留此版本。",
     "instance.officialVersionName": "该名称是官方 Minecraft 版本。若实例文件夹使用官方版本 ID 但基础版本不同，将无法启动；请换一个名称。",
-    "instance.loaderSwitchShared": "此实例的版本文件夹是共享的：它是官方 Minecraft 版本、完整的独立版本，或有其他实例继承自它。原地更换加载器会一并改变它们，因此实例未改变。请改为用所需的加载器新建一个实例。",
+    "instance.loaderSwitchShared": "此实例的版本文件夹无法原地更换加载器。它可能是官方版本、被其他实例引用，或采用了暂不支持安全更新的独立配置。请用所需的加载器新建实例。",
     "instance.loaderSwitchInstallerFolder": "此实例是加载器安装器创建的版本文件夹（以该加载器版本命名）。之后再次安装同一加载器（例如用它新建或导入其他实例）时会覆盖它的版本配置，因此不能原地更换它的加载器。实例未改变。请使用“复制实例”，在副本上更换加载器，或用所需的加载器新建一个实例。",
     "loader.installerIncomplete": "官方安装程序已退出，但部分 Minecraft 文件未下载，可能是因为无法连接到下载服务器。请重试，或检查网络连接和代理设置。",
     "loader.installerFailed": "{{loader}} 官方安装程序没有完成，退出码 {{code}}。最常见的原因是下载中途断开。请在下载页重试这个任务；如果一直失败，请检查网络连接和代理设置。",

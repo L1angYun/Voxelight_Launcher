@@ -1140,7 +1140,7 @@ async fn execute_call(
             });
             let mut output = json!({ "error": msg });
             if msg == crate::errors::INSTANCE_LOADER_SWITCH_SHARED {
-                output["reason"] = json!("The launcher cannot replace this version profile in place. It is complete, official or inherited by other instances. This applies to every target loader version. Changing loaders requires a separate instance. No files were changed.");
+                output["reason"] = json!("The launcher could not safely apply this change. The version may be official, used by another instance, or a standalone profile with an unsupported layout. Only recognized, unshared standalone Fabric profiles can update Fabric in place. Do not retry another build or suggest toggling a shared flag. Offer a separate instance.");
             }
             results.push(CompletedToolResult {
                 id,

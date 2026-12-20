@@ -460,7 +460,7 @@
     "assistant.emptyMessage": "傳送前請輸入訊息內容。",
     "instance.deleteDependants": "下列實例繼承自此版本資料夾，刪除後它們將無法啟動：{{instances}}。請先刪除這些實例，或保留此版本。",
     "instance.officialVersionName": "此名稱是官方 Minecraft 版本。若實例資料夾使用官方版本 ID 但基礎版本不同，將無法啟動；請改用其他名稱。",
-    "instance.loaderSwitchShared": "此實例的版本資料夾是共用的：它是官方 Minecraft 版本、完整的獨立版本，或有其他實例繼承自它。原地更換載入器會一併變更它們，因此實例未變更。請改為使用所需的載入器建立新實例。",
+    "instance.loaderSwitchShared": "此實例的版本資料夾無法直接更換載入器。它可能是官方版本、被其他實例引用，或使用了目前無法安全更新的獨立設定。請用所需的載入器建立新實例。",
     "instance.loaderSwitchInstallerFolder": "此實例是載入器安裝程式建立的版本資料夾（以該載入器版本命名）。之後再次安裝同一個載入器（例如用它建立或匯入其他實例）時會覆寫它的版本設定，因此無法原地更換它的載入器。實例未變更。請使用「複製實例」，在副本上更換載入器，或使用所需的載入器建立新實例。",
     "loader.installerIncomplete": "官方安裝程式已結束，但部分 Minecraft 檔案尚未下載，可能是因為無法連上下載伺服器。請再試一次，或檢查網路連線和代理設定。",
     "loader.installerFailed": "{{loader}} 官方安裝程式沒有完成，結束碼 {{code}}。最常見的原因是下載中途中斷。請在下載頁重試這個任務；如果一直失敗，請檢查網路連線和代理設定。",
