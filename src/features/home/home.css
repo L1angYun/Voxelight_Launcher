@@ -23,15 +23,13 @@
   --home-col-gap: calc(var(--space-6) * var(--home-scale));
   --home-page-block-base: var(--space-6);
   --home-page-block: calc(var(--home-page-block-base) * var(--home-scale));
-  --home-dock-pad: 16px;
   --home-dock-h: 264px;
   --home-capsule-h: 52px;
   /* The hotbar and the dock stand on one line. The hotbar is zoomed itself,
      so its offset is the unscaled one. */
   --home-hotbar-bottom: var(--home-page-block-base);
   --home-hotbar-shift: 0px;
-  --home-hotbar-pad: 6px;
-  --home-hotbar-gap: 6px;
+  --home-hotbar-gap: calc(var(--space-1) + var(--space-half));
   --home-hotbar-slot: 56px;
   /* 46% of the window's height at scale 1. A larger window's composition counts
      the window bar as grown with it, so the character keeps its share. */
@@ -171,7 +169,7 @@
 .vx-home__dock-inner {
   display: flex;
   min-height: var(--home-dock-h);
-  padding: var(--home-dock-pad);
+  padding: var(--space-4);
   flex-direction: column;
   min-width: 0;
 }
@@ -766,7 +764,7 @@
 }
 .vx-home-hotbar__bar {
   border-radius: var(--radius-md);
-  padding: var(--home-hotbar-pad);
+  padding: var(--home-hotbar-gap);
 }
 .vx-home-hotbar__slots { display: flex; align-items: center; gap: var(--home-hotbar-gap); }
 .vx-home-hotbar__slot {

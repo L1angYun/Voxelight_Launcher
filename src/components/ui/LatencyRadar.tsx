@@ -68,7 +68,7 @@ export function LatencyRadar({
 
   if (!hasQueriedServers(entries)) {
     return (
-      <section className={cn("vx-latency-radar", className)} data-state="idle" aria-label={title}>
+      <section className={cn("vx-panel vx-latency-radar", className)} data-state="idle" aria-label={title}>
         <h3 className="vx-latency-radar__title">{title}</h3>
         <p className="vx-latency-radar__idle-hint">{idleHint}</p>
         <span className="vx-latency-radar__idle-strip" aria-hidden="true" />

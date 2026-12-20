@@ -4,6 +4,7 @@ import { version as packageVersion } from "../../package.json";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { DEFAULT_ACCENT } from "../../src/design/color";
 
 export interface SystemAppearance {
   theme: "light" | "dark";
@@ -106,7 +107,7 @@ function previewBootstrap(): SetupBootstrap {
     version: packageVersion,
     appearance: {
       theme: prefersLight ? "light" : "dark",
-      accentColor: "#0078d4",
+      accentColor: DEFAULT_ACCENT,
       animationsEnabled: true,
       advancedEffectsEnabled: true,
       locale: typeof navigator !== "undefined" ? navigator.language : "en-US",

@@ -34,7 +34,14 @@ async function settled(page: Page, selector: string): Promise<Box> {
 
 /** Each part's box relative to the composition (the Home layout), once the character stands on the island. */
 async function composition(page: Page) {
-  await expect.poll(() => page.locator(".vx-home").evaluate((home) => (home as HTMLElement).style.getPropertyValue("--home-feet-x"))).not.toBe("");
+  // A resize can lay out the new column while the previous island coordinates
+  // are still present. Wait for the current seat before sampling stable boxes.
+  await expect.poll(() => page.locator(".vx-home").evaluate(home => {
+    const seat = home.querySelector("[data-island-seat]")!.getBoundingClientRect();
+    const feet = home.querySelector(".vx-home__feet")!.getBoundingClientRect();
+    if (!(home as HTMLElement).style.getPropertyValue("--home-feet-x")) return Infinity;
+    return Math.max(Math.abs(feet.left + feet.width / 2 - (seat.left + seat.width / 2)), Math.abs(feet.bottom - seat.bottom));
+  }), { timeout: 10_000 }).toBeLessThanOrEqual(3);
   const layout = await rect(page, ".vx-home__layout");
   const boxes = Object.fromEntries(await Promise.all(parts.map(async (part) => {
     const box = await settled(page, part);

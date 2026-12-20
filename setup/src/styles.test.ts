@@ -16,6 +16,11 @@ describe("setup visual contract", () => {
     expect(css).toMatch(/\.vx-setup-chrome__bar \{[\s\S]*?width: min\(100%, 680px\)/);
   });
 
+  it("shares the window close colours and keeps the license icon spacing on the scale", () => {
+    expect(css).toMatch(/\.vx-setup-chrome__close:hover[^{]*\{[^}]*color: var\(--text-on-danger\);[^}]*background: var\(--danger-fill\)/);
+    expect(css).toMatch(/\.vx-setup-link \{[^}]*gap: var\(--space-1\)/);
+  });
+
   it("suppresses focus rings on step headings while leaving the global control ring alone", () => {
     expect(css).toMatch(/\.vx-setup-heading h1:focus[^{]*\{[^}]*outline:\s*none/);
     expect(css).not.toMatch(/\.vx-setup-heading h1[^{]*\{[^}]*outline:\s*2px/);

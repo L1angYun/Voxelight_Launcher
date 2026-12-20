@@ -80,8 +80,8 @@
 }
 
 .vx-setup-chrome__controls .vx-setup-chrome__close:hover:not(:disabled) {
-  color: #ffffff;
-  background: #b43842;
+  color: var(--text-on-danger);
+  background: var(--danger-fill);
 }
 
 .vx-setup-main {
@@ -179,7 +179,7 @@
 @keyframes vx-setup-step-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(calc(var(--arrive-rise) / 2));
   }
   to {
     opacity: 1;
@@ -244,7 +244,7 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface-panel) 84%, transparent);
+  background: var(--layer-inner);
   color: var(--text-secondary);
   font: var(--type-meta);
 }
@@ -269,8 +269,8 @@
 }
 
 .vx-setup-banner--danger {
-  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
-  background: color-mix(in srgb, var(--danger) 12%, var(--surface-panel));
+  border-color: var(--danger-border);
+  background: linear-gradient(var(--danger-soft) 0 0), var(--surface-panel);
 }
 
 .vx-setup-banner--danger strong {
@@ -292,6 +292,9 @@
 }
 
 .vx-setup-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   padding: var(--space-1) 0;
   color: var(--accent-ink);
   font: var(--type-caption-strong);
@@ -300,7 +303,7 @@
 }
 
 .vx-setup-link:hover {
-  opacity: 0.85;
+  text-decoration-thickness: var(--space-half);
 }
 
 .vx-setup-path-row {
@@ -316,7 +319,7 @@
 }
 
 .vx-setup-path-row input[readonly] {
-  opacity: 0.82;
+  color: var(--text-secondary);
 }
 
 .vx-setup-meta {
@@ -343,13 +346,16 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface-panel) 84%, transparent);
+  background: var(--layer-inner);
   cursor: pointer;
 }
 
 .vx-setup-option[data-disabled="true"] {
-  opacity: 0.72;
   cursor: default;
+}
+
+.vx-setup-option[data-disabled="true"] .vx-setup-option__copy strong {
+  color: var(--text-secondary);
 }
 
 .vx-setup-option input[type="checkbox"] {
@@ -358,7 +364,7 @@
 
 .vx-setup-option__copy {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .vx-setup-option__copy strong {
@@ -374,7 +380,7 @@
 
 .vx-setup-summary {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -403,7 +409,7 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface-panel) 78%, transparent);
+  background: var(--layer-inner);
   color: var(--text-tertiary);
   font: var(--type-caption-strong);
 }
@@ -415,7 +421,7 @@
 }
 
 .vx-setup-phase[data-state="done"] {
-  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+  border-color: var(--success-border);
   color: var(--success);
 }
 
@@ -425,7 +431,7 @@
   padding: var(--space-4);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface-panel) 88%, transparent);
+  background: var(--layer-inner);
 }
 
 .vx-setup-progress-box__meta {
@@ -453,11 +459,11 @@
 .vx-setup-error-emblem {
   display: inline-grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--row-md);
+  height: var(--row-md);
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
-  background: color-mix(in srgb, var(--danger) 14%, var(--surface-panel));
+  border: 1px solid var(--danger-border);
+  background: linear-gradient(var(--danger-soft) 0 0), var(--surface-panel);
   color: var(--danger);
 }
 
@@ -515,11 +521,6 @@
 }
 
 @layer overrides {
-[data-reduced-motion="true"] .vx-setup-stage,
-[data-high-contrast="true"] .vx-setup-stage {
-  animation: none;
-}
-
 [data-reduced-transparency="true"] .vx-setup-chrome__bar,
 [data-reduced-transparency="true"] .vx-setup-card,
 [data-high-contrast="true"] .vx-setup-chrome__bar,

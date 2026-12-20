@@ -72,6 +72,7 @@ describe("LatencyRadar", () => {
 
     const radar = container.querySelector<HTMLElement>(".vx-latency-radar")!;
     expect(radar.dataset.state).toBe("idle");
+    expect(radar.classList.contains("vx-panel")).toBe(true);
     expect(radar.getAttribute("aria-label")).toBe("Latency overview");
     expect(radar.querySelector(".vx-latency-radar__title")?.textContent).toBe("Latency overview");
     expect(radar.querySelector(".vx-latency-radar__idle-hint")?.textContent).toBe(
@@ -144,6 +145,7 @@ describe("LatencyRadar", () => {
 
     const radar = container.querySelector<HTMLElement>(".vx-latency-radar")!;
     expect(radar.dataset.state).toBe("active");
+    expect(radar.classList.contains("vx-panel")).toBe(false);
     expect(radar.querySelector(".vx-latency-radar__legend")?.textContent).toBe("Alpha — 36 ms");
 
     const hub = radar.querySelector(".vx-latency-radar__stage > .vx-latency-radar__hub")!;

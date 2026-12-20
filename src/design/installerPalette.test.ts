@@ -97,6 +97,8 @@ describe("classic installer palette", () => {
 
   it("uses the Windows fallback accent instead of the retired brand green", () => {
     expect(DEFAULT_ACCENT).toBe("#0078d4");
+    const platform = readFileSync("setup/src-tauri/src/platform.rs", "utf8");
+    expect(platform.match(/accent_color:\s*"(#[0-9a-f]{6})"/i)?.[1].toLowerCase()).toBe(DEFAULT_ACCENT);
     expect(`#${define("VX_ACCENT").toLowerCase()}`).toBe(DEFAULT_ACCENT);
     expect(`#${define("VX_ACCENT").toLowerCase()}`).toBe(light("accent-indicator").toLowerCase());
     for (const [file, source] of Object.entries({

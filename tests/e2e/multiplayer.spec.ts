@@ -275,50 +275,58 @@ test("LAN worlds and saved-server rows stay inside the 248px rail at the smalles
   }
 });
 
-test("the radar spans the page above the 248 rail and the unchecked detail stays 96 high", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 930 });
-  await installLauncherFixture(page);
-  await mockMultiplayer(page);
-  await openMultiplayer(page);
-  await expect(page.locator(".vx-server-unchecked")).toBeVisible();
-  const idle = await page.evaluate(() => {
-    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().toJSON();
-    return {
-      radar: box(".vx-latency-radar"),
-      workspace: box(".vx-server-workspace"),
-      rail: box(".vx-server-inventory"),
-      detail: box(".vx-server-row"),
-      unchecked: box(".vx-server-unchecked"),
-    };
-  });
-  expect(Math.abs(idle.radar.x - idle.workspace.x)).toBeLessThanOrEqual(1);
-  expect(Math.abs(idle.radar.width - idle.workspace.width)).toBeLessThanOrEqual(1);
-  expect(Math.round(idle.rail.width)).toBe(248);
-  expect(Math.round(idle.detail.width)).toBe(944);
-  expect(idle.unchecked.height).toBe(96);
-  expect(idle.radar.height).toBe(44);
+for (const theme of ["dark", "light"] as const) {
+  test(`the radar spans the page above the 248 rail and the unchecked detail stays 96 high (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 930 });
+    await installLauncherFixture(page, { theme, effects: "full" });
+    await mockMultiplayer(page);
+    await openMultiplayer(page);
+    await expect(page.locator(".vx-server-unchecked")).toBeVisible();
+    const idle = await page.evaluate(() => {
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().toJSON();
+      return {
+        radar: box(".vx-latency-radar"),
+        workspace: box(".vx-server-workspace"),
+        rail: box(".vx-server-inventory"),
+        detail: box(".vx-server-row"),
+        unchecked: box(".vx-server-unchecked"),
+      };
+    });
+    expect(Math.abs(idle.radar.x - idle.workspace.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(idle.radar.width - idle.workspace.width)).toBeLessThanOrEqual(1);
+    expect(Math.round(idle.rail.width)).toBe(248);
+    expect(Math.round(idle.detail.width)).toBe(944);
+    expect(idle.unchecked.height).toBe(96);
+    expect(idle.radar.height).toBe(44);
+    const radar = page.locator(".vx-server-radar");
+    const inventoryFilter = await page.locator(".vx-server-inventory").evaluate((node) => getComputedStyle(node).backdropFilter);
+    expect(inventoryFilter).toContain("blur(");
+    await expect(radar).toHaveCSS("backdrop-filter", inventoryFilter);
 
-  await page.locator('[data-server-address="play.example.invalid:25565"]').getByRole("button", { name: "查询状态", exact: true }).click();
-  await expect(page.locator(".vx-server-players__grid")).toBeVisible();
-  const checked = await page.evaluate(() => {
-    const cells = [...document.querySelectorAll<HTMLElement>(".vx-server-players__grid > span")].map((cell) => cell.getBoundingClientRect().toJSON());
-    return {
-      cells: cells.length,
-      width: cells[0]?.width,
-      height: cells[0]?.height,
-      rows: new Set(cells.map((cell) => Math.round(cell.y))).size,
-      gap: Math.round(cells[1].x - cells[0].right),
-      stage: document.querySelector<HTMLElement>(".vx-latency-radar__stage")!.getBoundingClientRect().height,
-    };
+    await page.locator('[data-server-address="play.example.invalid:25565"]').getByRole("button", { name: "查询状态", exact: true }).click();
+    await expect(page.locator(".vx-server-players__grid")).toBeVisible();
+    const checked = await page.evaluate(() => {
+      const cells = [...document.querySelectorAll<HTMLElement>(".vx-server-players__grid > span")].map((cell) => cell.getBoundingClientRect().toJSON());
+      return {
+        cells: cells.length,
+        width: cells[0]?.width,
+        height: cells[0]?.height,
+        rows: new Set(cells.map((cell) => Math.round(cell.y))).size,
+        gap: Math.round(cells[1].x - cells[0].right),
+        stage: document.querySelector<HTMLElement>(".vx-latency-radar__stage")!.getBoundingClientRect().height,
+      };
+    });
+    expect(checked.cells).toBe(20);
+    expect(checked.width).toBe(10);
+    expect(checked.height).toBe(10);
+    expect(checked.rows).toBe(2);
+    expect(checked.gap).toBe(2);
+    expect(checked.stage).toBe(104);
+    expect(await radar.evaluate((node) => node.getBoundingClientRect().height)).toBe(104);
+    await expect(radar).toHaveCSS("backdrop-filter", "none");
+    await expect(radar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   });
-  expect(checked.cells).toBe(20);
-  expect(checked.width).toBe(10);
-  expect(checked.height).toBe(10);
-  expect(checked.rows).toBe(2);
-  expect(checked.gap).toBe(2);
-  expect(checked.stage).toBe(104);
-  expect(await page.locator(".vx-latency-radar").evaluate((radar) => radar.getBoundingClientRect().height)).toBe(104);
-});
+}
 
 test("high-contrast radar chips remain real buttons that select a server", async ({ page }) => {
   await installLauncherFixture(page);

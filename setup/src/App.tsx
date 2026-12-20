@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { I18nextProvider, useTranslation } from "react-i18next";
 import { RotateCcw } from "lucide-react";
 import { Button } from "../../src/components/ui/Button";
-import { buildAccentScale } from "../../src/design/accent";
+import { buildAccentScale, DEFAULT_ACCENT } from "../../src/design/accent";
 import { resolveMotionTier } from "../../src/design/motion";
 import { installFolderFromPicked } from "./browsePath";
 import { focusHeading } from "./focusHeading";
@@ -63,7 +63,7 @@ function useMedia(query: string): boolean {
 
 const DEFAULT_APPEARANCE: SystemAppearance = {
   theme: "dark",
-  accentColor: "#0078d4",
+  accentColor: DEFAULT_ACCENT,
   animationsEnabled: true,
   advancedEffectsEnabled: true,
   locale: "en-US",

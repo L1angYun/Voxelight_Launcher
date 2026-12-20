@@ -72,7 +72,7 @@ export function WelcomeStep({
             className="vx-setup-link"
             onClick={onOpenLicense}
           >
-            <Scale size={13} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: "4px" }} />
+            <Scale size={13} aria-hidden="true" />
             {t("actions.viewLicense")}
           </button>
         </div>
