@@ -21,6 +21,10 @@ The first 0.8.0 beta adds motion to Home, world backups and shortcut help. Choos
 - **World backups show which save is being copied.** After you choose where to save the backup, layers rise behind that world's icon. They fold back together when the backup succeeds.
 - **Northern lights in Scenic view.** With Full effects and ambient light following local time, open Scenic view between 8 pm and 5 am to see ribbons of light and an occasional shooting star over the mountains.
 
+### Fixed
+
+- **The update dialog has one scrollbar.** Long release notes now fit the space below the download progress. You can scroll to the end while the progress and Cancel button stay in view.
+
 ## [0.7.3] - 2026-12-20
 
 Voxelight now backs up supported standalone instances before updating Fabric in place. It also remembers the last instance you selected and gives Lumen more room when maximized.

@@ -283,6 +283,30 @@ test("the startup update dialog shows release notes and installs in place", asyn
   });
 });
 
+test("only the release notes scroll during an update download", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  const notes = "Aurora release notes.\n\n".repeat(60) + "End of notes.";
+  await installLauncherFixture(page, { launcherUpdate: { latestVersion: "99.0.0", notes, pauseDownloadAt: 0.85 } });
+  await page.goto("/?next-ui");
+  const dialog = page.locator("dialog.vx-update-dialog");
+  await dialog.getByRole("button", { name: "下载并安装", exact: true }).click();
+  const status = dialog.getByRole("status").filter({ hasText: "85%" });
+  const cancel = dialog.getByRole("button", { name: "取消更新" });
+  await expect(status).toBeVisible();
+
+  const region = dialog.getByRole("region", { name: "99.0.0 更新说明" });
+  const body = dialog.locator(".vx-dialog__body");
+  for (const size of [{ width: 1440, height: 930 }, { width: 1050, height: 720 }, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => body.evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
+    await expect(region).toBeInViewport({ ratio: 1 });
+    await region.press("End");
+    await expect(region.getByText("End of notes.")).toBeInViewport();
+    await expect(status).toBeInViewport({ ratio: 1 });
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test("the update source, channel, and the startup check save at once", async ({ page }) => {
   await installLauncherFixture(page);
   await openSettings(page);

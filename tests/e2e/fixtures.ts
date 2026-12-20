@@ -82,7 +82,7 @@ export async function installLauncherFixture(
     /** Files returned by list_local_resources for the first instance's resourcepacks. */
     localResources?: Partial<LocalResource>[];
     /** A newer stable release the update check finds (none: this build is the newest). */
-    launcherUpdate?: { latestVersion: string; notes?: string };
+    launcherUpdate?: { latestVersion: string; notes?: string; pauseDownloadAt?: number };
     /** Discover search pages answered through the Tauri command. */
     modrinthSearch?: { hits: ResourceProject[]; totalHits?: number; nextOffset?: number };
     curseforgeSearch?: { hits: ResourceProject[]; totalHits?: number; nextOffset?: number };
@@ -1008,6 +1008,11 @@ export async function installLauncherFixture(
           }
           if (name === "download_launcher_update") {
             const latest = options.launcherUpdate?.latestVersion ?? appVersion;
+            const fraction = options.launcherUpdate?.pauseDownloadAt;
+            if (fraction !== undefined) {
+              emit("launcher://update-progress", { downloaded: Math.round(UPDATE_INSTALLER_BYTES * fraction), total: UPDATE_INSTALLER_BYTES });
+              return new Promise(() => {});
+            }
             emit("launcher://update-progress", { downloaded: UPDATE_INSTALLER_BYTES, total: UPDATE_INSTALLER_BYTES });
             return { version: latest, fileName: `VoxelightLauncher-${latest}-x64-setup.exe`, size: UPDATE_INSTALLER_BYTES };
           }
