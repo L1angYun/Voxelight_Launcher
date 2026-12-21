@@ -25,6 +25,15 @@ it("matches only saved addresses for Aurora and never persists their names or ad
   expect(await recentServers("Aurora", async () => [server])).toEqual([{ server, time: expect.any(Number) }]);
 });
 
+it("keeps Aurora hidden when another bookmark uses the same address", async () => {
+  await rememberServer("Aurora", server.address);
+  const hidden = { ...server, hideAddress: true, name: "Aurora" };
+  const visible = { ...server, hideAddress: false, name: "Aurora Public" };
+  for (const rows of [[hidden, visible], [visible, hidden]]) {
+    expect((await recentServers("Aurora", async () => rows))[0].server).toEqual(hidden);
+  }
+});
+
 it("bounds the history and keeps the latest three Aurora servers still saved", async () => {
   const servers = Array.from({ length: 40 }, (_, index) => ({ ...server, address: `${index}.example.invalid` }));
   for (const item of servers) await rememberServer("Aurora", item.address);

@@ -44,8 +44,8 @@ const GLASS_OWNERS = new Set([
   // The Home pose choice is a control-glass segmented pill over the stage.
   "src/features/home/HomeAnimationSelector.tsx:vx-home-animation-selector__surface",
 ]);
-// No select trigger opts into glass any more: the pose choice is a segmented pill.
-const GLASS_TRIGGERS = new Set();
+// Weather sits on Home chrome. The pose selector is a segmented pill.
+const GLASS_TRIGGERS = new Set(["src/features/home/HomeWeather.tsx"]);
 
 test("GlassSurface is only used by chrome-tier owners", () => {
   const found = source.flatMap(({ path, rel }) => glassSurfaceOwners(rel, read(path)));

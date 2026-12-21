@@ -88,6 +88,18 @@ for (const reduced of [false, true]) {
   });
 }
 
+test("Aurora launches the previewed world when switching from keyboard to pointer and back", async ({ page }) => {
+  const { trigger, menu } = await setup(page);
+  await trigger.click();
+  await menu.getByRole("button").first().focus();
+  await menu.getByRole("button", { name: /Aurora Lake 1/ }).hover();
+  await expect(menu.locator(".vx-quick-play__caption strong").first()).toHaveText("Aurora Lake 1");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => (window as unknown as QuickWindow).launches)).toEqual([
+    expect.objectContaining({ instanceId: "aurora", worldFolder: "Aurora Save 1", worldSnapshot: "revision-1" }),
+  ]);
+});
+
 test("Aurora ignores a late world list after changing instances", async ({ page }) => {
   const { trigger, menu } = await setup(page, "slow");
   await trigger.click();

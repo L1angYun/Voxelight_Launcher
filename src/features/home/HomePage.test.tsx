@@ -473,6 +473,60 @@ describe("HomePage stage", () => {
     expect(current()).toBe("starting");
   });
 
+  it("Aurora keeps a different instance's preparation out of the dock on the same version", async () => {
+    mockReducedMotion = true;
+    const owner = mockLauncher.selectedInstance!;
+    const other = instance("aurora-other", "Aurora");
+    mockLauncher.data.instances.push(other);
+    mockLauncher.preparing = true;
+    mockLauncher.preparingInstanceId = owner.id;
+    mockLauncher.startingAgain = true;
+    mockLauncher.busy = "game.prepare";
+    mockLauncher.progress = {
+      taskId: "aurora", operation: "launch", stage: "assets", completed: 37, total: 100,
+      bytesCompleted: 37, bytesTotal: 100, message: "", versionId: "1.21.1",
+    };
+    mockLauncher.selectedInstance = other;
+    await render();
+    expect(home().dataset.state).toBe("ready");
+    expect(dock().querySelector("[data-launch-step]")).toBeNull();
+    expect(dock().querySelector('[data-launch-action="preparing"], [role="progressbar"], .vx-quick-play__trigger')).toBeNull();
+    expect(dock().querySelector(".vx-launch-console__status-text")?.textContent).toContain(owner.name);
+    const button = dock().querySelector<HTMLButtonElement>("[data-launch-primary]")!;
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => button.click());
+    expect(mockLauncher.launch).not.toHaveBeenCalled();
+    expect(mockLauncher.cancelPreparation).not.toHaveBeenCalled();
+
+    mockLauncher.selectedRunningGame = { gameId: "aurora", pid: 7, versionId: "1.21.1", instanceId: other.id };
+    await render();
+    expect(dock().querySelector('[data-launch-action="running"]')).not.toBeNull();
+    expect(dock().querySelector('[data-launch-action="preparing"]')).toBeNull();
+
+    mockLauncher.selectedRunningGame = undefined;
+    mockLauncher.selectedInstance = owner;
+    await render();
+    expect(home().dataset.state).toBe("preparing");
+    expect(dock().querySelector('[aria-current="step"]')?.getAttribute("data-launch-step")).toBe("files");
+    expect(dock().querySelector('[data-launch-action="preparing"]')).not.toBeNull();
+  });
+
+  it.each(["java-check", "complete"])("Aurora restores quick play after %s fails without losing advice", async stage => {
+    mockReducedMotion = true;
+    const onOpenInstance = vi.fn();
+    mockLauncher.failedLaunch = { instanceId: "fixture-world", stage };
+    mockLauncher.busy = "game.prepare";
+    await render({ onOpenInstance });
+    expect(dock().querySelector(".vx-quick-play__trigger")).toBeNull();
+    mockLauncher.busy = "";
+    await render({ onOpenInstance });
+    const advice = dock().querySelector(".vx-launch-console__status-text");
+    expect(advice?.getAttribute("role")).toBe("status");
+    expect(advice?.textContent).toContain(stage === "complete" ? "打开实例日志查看启动错误" : "检查 Java 路径和版本");
+    expect(Boolean(dock().querySelector(".vx-launch-console__status-link"))).toBe(stage === "complete");
+    expect(dock().querySelector(".vx-quick-play__trigger")).not.toBeNull();
+  });
+
   it("keeps Aurora's failed step and advice on its own instance only", async () => {
     mockLauncher.failedLaunch = { instanceId: "fixture-world", stage: "java-check" };
     await render();

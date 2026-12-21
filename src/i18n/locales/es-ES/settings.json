@@ -205,7 +205,7 @@
     "clouds": "Sombras de nubes",
     "rain": "Lluvia ligera",
     "snow": "Nieve",
-    "hint": "Se muestra en Inicio con efectos completos y movimiento activado, sin fondo personalizado."
+    "hint": "El tiempo se muestra en el mundo de Inicio con los efectos completos y el movimiento activados."
   },
   "worldMaterial": {
     "lattice": "Retícula",

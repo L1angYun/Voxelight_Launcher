@@ -1402,7 +1402,7 @@ export function WorldScene(props: WorldSceneProps) {
         const floatSupport = renderer.capabilities.floatTargets;
         if (paletteDirty || paletteFinalPending || colourBlending()) syncPalette();
         const input = current.current;
-        const weather = input.phase === "idle" && !input.customBackground && !introPending && introT0 === null
+        const weather = input.phase === "idle" && !introPending && introT0 === null
           ? input.weather : "clear";
         const result = renderer.draw(frame, dt, weather);
         if (renderer.frontMax) director.setFrontMax(renderer.frontMax);

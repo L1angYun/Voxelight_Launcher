@@ -191,6 +191,7 @@ export function LaunchConsole({
   onOpenLogs,
   busy,
   preparing,
+  otherPreparation,
   startingAgain,
   running,
   progress,
@@ -215,6 +216,7 @@ export function LaunchConsole({
   onOpenLogs?: () => void;
   busy: string;
   preparing: boolean;
+  otherPreparation?: string;
   startingAgain?: boolean;
   running: boolean;
   progress: LaunchProgress | null;
@@ -655,7 +657,8 @@ export function LaunchConsole({
     ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(rawProgress)
     : "";
   const stageKey = visualStageKey;
-  const failedStep = visualPhase === "idle" && !busy && !blockedReason ? launchStep(failedStage) : undefined;
+  const launchBlocked = Boolean(busy || blockedReason || otherPreparation);
+  const failedStep = visualPhase === "idle" && !launchBlocked ? launchStep(failedStage) : undefined;
   const currentStep = failedStep ?? (visualPhase === "preparing" || visualPhase === "starting"
     ? (visualPhase === "starting" ? "starting" : reading?.step ?? "metadata") : undefined);
   const stage = visualPhase === "starting"
@@ -764,6 +767,7 @@ export function LaunchConsole({
     if (failedStep) {
       return { text: t(`home:launchHelp.${failedStep}`), role: "status", wrap: true };
     }
+    if (otherPreparation) return { text: otherPreparation, role: "status", wrap: true };
     if (exitedCode) {
       return { text: t("home:exited", { code: exitedCode }), role: "status", wrap: false };
     }
@@ -890,18 +894,21 @@ export function LaunchConsole({
       <Button
         variant="primary"
         size="lg"
-        aria-disabled={Boolean(busy) || Boolean(blockedReason)}
+        aria-disabled={launchBlocked}
         data-launch-primary
         data-launch-action="idle"
         icon={<Play size={19} fill="currentColor" />}
-        onClick={(event) => activate(event, Boolean(busy) || Boolean(blockedReason), onLaunch)}
+        onClick={(event) => activate(event, launchBlocked, onLaunch)}
       >
         {t("common:actions.launch")}
       </Button>
     );
   };
 
-  const isBlocked = visualPhase === "idle" && (Boolean(busy) || Boolean(blockedReason));
+  const isBlocked = visualPhase === "idle" && launchBlocked;
+  const idleStatus = statusPhase === "idle" && visualPhase === "idle";
+  const showQuickPlay = idleStatus && statusVisible && !preparing && !running && !launchBlocked
+    && (!exitedCode || Boolean(failedStep));
   const surfaceState = visualPhase === "idle" ? "idle" : visualPhase === "running" ? "running" : "track";
   // The progress field and its fill belong to the surface, so freeze them for
   // the outgoing preparing layer while its content fades (C5).
@@ -1057,6 +1064,7 @@ export function LaunchConsole({
           className="vx-launch-console__status-line"
           data-visibility={statusVisible && (showRunningStatus || liveStatus.text) ? "visible" : "hidden"}
           data-wrap={liveStatus.wrap ? "true" : undefined}
+          data-failed={idleStatus && failedStep ? "true" : undefined}
         >
           {showRunningStatus ? (
             <span className="vx-launch-console__status-text" data-kind="running">{shownRunningStatus}</span>
@@ -1065,11 +1073,8 @@ export function LaunchConsole({
           ) : (
             <span className="vx-launch-console__status-text">{liveStatus.text}</span>
           )}
-          {quickPlay && <Collapse open={statusVisible && statusPhase === "idle" && visualPhase === "idle"
-            && !liveStatus.role && !preparing && !running && !isBlocked}>
-            {quickPlay}
-          </Collapse>}
-          {(exitedCode || failedStep === "starting") && onOpenLogs && visualPhase === "idle" ? (
+          {quickPlay && <Collapse open={showQuickPlay}>{quickPlay}</Collapse>}
+          {idleStatus && !otherPreparation && onOpenLogs && (exitedCode || failedStep === "starting") ? (
             <button type="button" className="vx-launch-console__status-link" onClick={onOpenLogs}>
               {t("home:logs")}
             </button>

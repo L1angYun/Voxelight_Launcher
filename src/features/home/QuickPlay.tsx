@@ -112,7 +112,14 @@ function Destinations({ places, play }: { places: Place[]; play: (target: QuickP
     </div>
     <div className="vx-launcher-popover__body" ref={rows}>
       {places.map((place, index) => <div key={index}
-        onPointerEnter={() => setActive(index)} onFocus={() => setActive(index)}>
+        onPointerEnter={event => {
+          // Once a row has keyboard focus, keep Enter and Space on the preview.
+          // Hovering an unopened list must not steal focus from the trigger.
+          if (rows.current?.contains(document.activeElement)) {
+            event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+          }
+          setActive(index);
+        }} onFocus={() => setActive(index)}>
         <ListRow leading={<span aria-hidden="true" className="vx-quick-play__thumb"><Thumbnail place={place} /></span>}
           title={<span title={title(place)}>{title(place)}</span>} selected={index === active} divider={false}
           description={<>

@@ -205,7 +205,7 @@
     "clouds": "Cloud shadows",
     "rain": "Light rain",
     "snow": "Snow",
-    "hint": "Visible on Home with Full effects and motion enabled, without a custom background."
+    "hint": "Weather appears in the Home world with Full effects and motion enabled."
   },
   "worldMaterial": {
     "lattice": "Lattice",

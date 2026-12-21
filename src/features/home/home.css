@@ -81,6 +81,14 @@
   margin-inline: auto;
   padding: var(--home-page-block) calc(var(--page-gutter) * var(--home-scale));
 }
+.vx-home-weather {
+  position: absolute;
+  inset-block-start: var(--space-4);
+  inset-inline-end: var(--page-gutter);
+  z-index: 3;
+  width: max-content;
+  max-width: min(30vw, var(--dialog-width));
+}
 .vx-home__stage {
   position: relative;
   zoom: var(--home-scale);
@@ -779,6 +787,17 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* Keep the full advice above the retry and log actions on the narrow dock. */
+.vx-launch-console__status-line[data-failed="true"] {
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.vx-launch-console__status-line[data-failed="true"] .vx-launch-console__status-text {
+  display: block;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.vx-launch-console__status-line[data-failed="true"] .vx-collapse { margin-inline-start: auto; }
 .vx-launch-console__busy { margin: 0; color: var(--text-secondary); }
 .vx-launch-console__status-link {
   flex: none;

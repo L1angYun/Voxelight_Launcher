@@ -409,3 +409,30 @@ fn a_release_name_alone_cannot_override_the_save_format_version() {
     fs::write(&level, fastnbt::to_bytes(&root).unwrap()).unwrap();
     assert!(f.worlds().is_empty());
 }
+
+#[test]
+fn aurora_uses_the_private_client_if_the_public_archive_is_broken() {
+    let f = Fixture::new();
+    f.world(FOLDER, 1, VERSION);
+    let public = client_jar_path(&f.root, VERSION, false).unwrap();
+    let private = client_jar_path(&f.root, VERSION, true).unwrap();
+    fs::write(&public, b"invalid").unwrap();
+    assert!(f.worlds().is_empty());
+    fs::create_dir_all(private.parent().unwrap()).unwrap();
+    let mut jar = zip::ZipWriter::new(fs::File::create(&private).unwrap());
+    jar.start_file("version.json", zip::write::SimpleFileOptions::default()).unwrap();
+    let info = json!({"id":VERSION, "world_version":3955, "series_id":"main", "stable":true});
+    jar.write_all(info.to_string().as_bytes()).unwrap();
+    drop(jar.finish().unwrap());
+    let token = f.worlds().remove(0).snapshot;
+    let target = f.target(Some(FOLDER), Some(&token), None).unwrap().unwrap();
+    let mut metadata = profile();
+    metadata["_launcherBaseId"] = json!(VERSION);
+    metadata["_launcherClientId"] = json!(VERSION);
+    assert!(target.verify_client(&metadata, &f.root, PACK).is_err());
+    metadata["_launcherPrivateClient"] = true.into();
+    target.verify_client(&metadata, &f.root, PACK).unwrap();
+    assert_eq!(fs::read(public).unwrap(), b"invalid");
+    fs::write(private, b"invalid").unwrap();
+    assert!(f.worlds().is_empty());
+}

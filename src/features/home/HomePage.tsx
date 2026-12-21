@@ -35,6 +35,7 @@ import { LaunchLights } from "./LaunchLights";
 import { LaunchConsole } from "./LaunchConsole";
 import { QuickPlay, type QuickPlayTarget } from "./QuickPlay";
 import { HomeHotbar } from "./HomeHotbar";
+import { HomeWeather } from "./HomeWeather";
 import { HomeAnimationSelector } from "./HomeAnimationSelector";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
@@ -362,9 +363,13 @@ export function HomePage({
     ? t("home:accountPreview", { username: activeAccount?.username })
     : t("home:defaultPreview");
 
-  const currentProgress =
-    preparing && (!preparingInstanceId || preparingInstanceId === currentInstance?.id)
-      && progress?.versionId === currentInstance?.versionId ? progress : null;
+  const preparingHere = preparing && (!preparingInstanceId || preparingInstanceId === currentInstance?.id);
+  const currentProgress = preparingHere && progress?.versionId === currentInstance?.versionId ? progress : null;
+  let otherPreparation: string | undefined;
+  if (preparing && !preparingHere) {
+    const owner = data.instances.find(item => item.id === preparingInstanceId);
+    otherPreparation = owner ? t("library:startingStrip", { name: owner.name }) : t("shell:operations.game.prepare");
+  }
 
   // A launch walks, and the first moments of its game too, so the start changes nothing on screen.
   const currentAnimation: CharacterAnimation =
@@ -502,7 +507,7 @@ export function HomePage({
   const changedDetails = useChangedDetails(currentInstance?.id, metaTokens);
   const stageState = running
     ? "running"
-    : preparing
+    : preparingHere
       ? "preparing"
       : currentInstance
         ? "ready"
@@ -769,6 +774,8 @@ export function HomePage({
       data-returning={returning}
       data-state={stageState}
     >
+      {!staticScene && !introHidden && !anyRunning && !preparing && !launchRequested
+        && !(config.customBackground && config.backgroundWorld === false) ? <HomeWeather /> : null}
       <div className="vx-home__layout" ref={layoutRef}>
         <section className="vx-home__stage" aria-labelledby="home-instance-title">
           <div className="vx-home__identity" data-picker-open={pickerLayer.open || accountOpen} data-no-world-hover
@@ -802,8 +809,9 @@ export function HomePage({
                     onCancel={cancelPreparation}
                     onOpenLogs={onOpenInstance ? openLogs : undefined}
                     busy={busy}
-                    preparing={preparing}
-                    startingAgain={startingAgain}
+                    preparing={preparingHere}
+                    startingAgain={preparingHere && startingAgain}
+                    otherPreparation={otherPreparation}
                     running={running}
                     progress={currentProgress}
                     checkAccount={activeAccount?.type !== "offline"}

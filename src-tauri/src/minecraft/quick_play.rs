@@ -95,15 +95,20 @@ fn local_base(
     let client = metadata["_launcherClientId"].as_str()?;
     // A missing JAR can be repaired by launch. Check any installed copy now
     // and the actual prepared client again before accepting game arguments.
-    let mut data_version = None;
+    let mut installed = false;
     for private in [false, true] {
         let path = client_jar_path(&root, client, private).ok()?;
         if path.try_exists().ok()? {
-            data_version = Some(client_data_version(&path, &name)?);
-            break;
+            installed = true;
+            // Launch may have preserved a broken public file and repaired the
+            // client in its private location. Never infer compatibility from
+            // the name alone if all installed copies are unreadable.
+            if let Some(version) = client_data_version(&path, &name) {
+                return Some(Base { name, data_version: Some(version) });
+            }
         }
     }
-    Some(Base { name, data_version })
+    (!installed).then_some(Base { name, data_version: None })
 }
 
 pub(super) struct Selection {

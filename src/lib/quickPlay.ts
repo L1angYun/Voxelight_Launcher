@@ -40,9 +40,15 @@ export async function recentServers(instanceId: string, read: () => Promise<Serv
   const visits = history();
   if (!visits.length || !globalThis.crypto?.subtle) return [];
   const servers = await read();
-  const byId = new Map(await Promise.all(servers.map(async server =>
+  const bookmarks = await Promise.all(servers.map(async server =>
     [await serverId(instanceId, server.address), server] as const
-  )));
+  ));
+  // Visits identify an address, not a particular bookmark. Respect the most
+  // private entry when the same server is saved under more than one name.
+  const byId = new Map<string, ServerEntry>();
+  for (const [id, server] of bookmarks) {
+    if (!byId.has(id) || server.hideAddress) byId.set(id, server);
+  }
   return visits.flatMap(({ id, time }) => {
     const server = byId.get(id);
     return server ? [{ server, time }] : [];
