@@ -13,10 +13,10 @@
 .vx-queue-label { color: var(--text-secondary); }
 .vx-project-tools .vx-button[aria-pressed=true],
 .vx-queue-favorites[aria-pressed=true] {
-  background: var(--accent-soft);
+  background: var(--fill-selected);
   color: var(--accent-ink);
 }
-.vx-project-card[data-queued] { background-color: color-mix(in oklab, var(--accent-soft) 50%, transparent); }
+.vx-project-card[data-queued] { background-color: var(--fill-hover); }
 .vx-project-card__action-stack:has(.vx-project-tools) > .vx-lattice-progress-host { grid-column: 1 / -1; }
 .vx-discover-results[data-has-queue]::after { content: ""; block-size: calc(var(--control-lg) * 4); }
 .vx-discover-results[data-has-queue] button { scroll-margin-block-end: calc(var(--control-lg) * 4); }
@@ -114,7 +114,7 @@
   overflow: hidden;
   border-radius: var(--radius-sm);
   background: var(--surface-card-hover);
-  box-shadow: 0 0 0 1px var(--glass-rim-outer), var(--shadow-2);
+  box-shadow: var(--edge-glass-rim), var(--shadow-2);
 }
 .vx-queue-icon img { position: absolute; width: 100%; height: 100%; object-fit: cover; }
 .vx-queue-icon[data-loaded] svg { visibility: hidden; }
@@ -179,7 +179,7 @@
 }
 @media (max-width: 760px) {
   .vx-queue-anchor { inset-inline: var(--space-3); }
-  .vx-queue-dock { --deck-width: 64px; }
+  .vx-queue-dock { --deck-width: var(--space-8); }
   .vx-queue-surface { padding-inline: var(--space-2); gap: var(--space-1); }
   .vx-queue-tile .vx-queue-icon { width: var(--glyph-md); height: var(--glyph-md); }
 }
