@@ -102,6 +102,7 @@ export interface AssistantStatus extends ProfileReadiness, ProfileCleanup {
   loopbackEndpoint: boolean;
   ready: boolean;
   mcp: McpStatus;
+  canDelegate?: boolean;
   tools: ToolSummary[];
 }
 

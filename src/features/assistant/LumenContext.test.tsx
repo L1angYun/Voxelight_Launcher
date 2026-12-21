@@ -212,6 +212,7 @@ describe("LumenContext", () => {
     expect(latest.wakeRequest?.reason).toContain(title);
     expect(latest.wakeRequest?.prompt).toBe('shell:assistant.wake.crashPrompt: instanceId "version-1.21.1"');
 
+    await act(async () => latest.consumeWakeRequest());
     await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: title, instanceId: `version-${title}` } });
     expect(latest.wakeRequest?.prompt).toBe("shell:assistant.wake.crashPrompt: Minecraft");
   });
@@ -224,7 +225,15 @@ describe("LumenContext", () => {
     expect(latest.wakeRequest).toMatchObject({ autoSend: true, crashInstanceId: "original" });
     expect(latest.writableInstanceId).toBeUndefined();
     await publishNotice({ kind: "error", code: "game.exited", params: { code: 1 } });
+    expect(latest.wakeRequest?.crashInstanceId).toBe("original");
+    const first = latest.consumeWakeRequest;
+    await act(async () => first());
     expect(latest.wakeRequest?.crashInstanceId).toBeUndefined();
+    // A delayed acknowledgement from the first dialog cannot consume the next wake.
+    await act(async () => first());
+    expect(latest.wakeRequest?.id).toBe(2);
+    await act(async () => latest.consumeWakeRequest());
+    expect(latest.wakeRequest).toBeNull();
   });
 
   it("uses the exit notice ID after the active game folder changes", async () => {
@@ -246,12 +255,15 @@ describe("LumenContext", () => {
     expect(latest.wakeRequest?.prompt).toBe(`${base} shell:assistant.wake.knownCause.graphicsLibraryRace`);
 
     const patched = { version: "3.3.3", sha256: "c6e8", persisted: true };
+    await act(async () => latest.consumeWakeRequest());
     await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Pack", instanceId: "version-1.21.1", patchedLwjgl: patched } });
     expect(latest.wakeRequest?.prompt).toBe(`${base} shell:assistant.wake.knownCause.patchedLwjglKept`);
 
+    await act(async () => latest.consumeWakeRequest());
     await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Pack", instanceId: "version-1.21.1", patchedLwjgl: { ...patched, persisted: false } } });
     expect(latest.wakeRequest?.prompt).toBe(`${base} shell:assistant.wake.knownCause.patchedLwjglNotKept`);
 
+    await act(async () => latest.consumeWakeRequest());
     await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Pack", instanceId: "version-1.21.1", hint: "somethingNew" } });
     expect(latest.wakeRequest?.prompt).toBe(base);
   });

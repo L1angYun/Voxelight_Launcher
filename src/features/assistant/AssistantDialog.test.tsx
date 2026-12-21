@@ -122,7 +122,7 @@ function buttonByText(label: string): HTMLButtonElement {
 }
 
 function sendButton(): HTMLButtonElement {
-  const found = document.querySelector<HTMLButtonElement>('.vx-assistant-composer button[type="submit"]');
+  const found = document.querySelector<HTMLButtonElement>('.vx-threads__slot:not([inert]) .vx-assistant-composer button[type="submit"]');
   if (!found) throw new Error("Missing send button");
   return found;
 }
@@ -141,7 +141,7 @@ async function askStarter(index = 0) {
 const sessionMeta = { steps: [], sessionId: "session", turnId: "turn", profileLabel: "Lumen" };
 
 async function typeMessage(prompt: string) {
-  const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+  const field = document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) .vx-assistant-composer textarea")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, prompt);
     field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -581,15 +581,15 @@ describe("AssistantDialog", () => {
       ...sessionMeta, reply, traces, pendingApprovals: [], handle: null, model: "m", provider: "openai",
     });
     const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
-    const transcript = () => document.querySelector(".vx-assistant-transcript")?.textContent;
+    const transcript = () => document.querySelector(".vx-threads__slot:not([inert]) .vx-assistant-transcript")?.textContent;
 
     describe("Aurora crash repair", () => {
       const crash = { id: 9, crashInstanceId: "aurora-id", autoSend: true, prompt: 'Check instanceId "aurora-id"' };
       const diagnosis = {
         ...answer("Aurora needs a dependency."), sessionId: "wake", repairInstanceId: "aurora-id", wakeContextAvailable: true,
       };
-      const field = () => document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
-      const repair = () => document.querySelector<HTMLButtonElement>(".vx-assistant-message--assistant .vx-assistant-repair button");
+      const field = () => document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) .vx-assistant-composer textarea")!;
+      const repair = () => document.querySelector<HTMLButtonElement>(".vx-threads__slot:not([inert]) .vx-assistant-message--assistant .vx-assistant-repair button");
       function setup(response: Partial<AssistantTurnResponse> = {}) {
         const context: lumen.LumenContextValue = {
           managed: true, configured: true, proactive: true, open: true, status: statusFixture(),
@@ -667,6 +667,10 @@ describe("AssistantDialog", () => {
         await renderDialog();
         await typeMessage("  My draft  ");
         await renderDialog({ wakeRequest: crash });
+        const tabs = document.querySelectorAll<HTMLButtonElement>(".vx-threads__tab");
+        expect(tabs).toHaveLength(2);
+        expect(field().value).toBe("");
+        await act(async () => tabs[0].click());
         expect(field().value).toBe("  My draft  ");
         expect(repair()).toBeNull();
         await typeMessage("");
@@ -761,6 +765,8 @@ describe("AssistantDialog", () => {
       const send = (seq: number, text: string, override = {}) => act(async () => {
         tauriEvents.emit("lumen://answer", { sessionId: "session", streamId, seq, text, ...override });
       });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => { vi.useRealTimers(); });
       await send(1, "**Aurora**");
       const preview = () => document.querySelector("[data-answer-preview]");
       expect(preview()?.querySelector("strong")?.textContent).toBe("Aurora");
@@ -768,17 +774,24 @@ describe("AssistantDialog", () => {
       await send(2, "late");
       await send(4, "another session", { sessionId: "other" });
       await send(5, "another request", { streamId: "other" });
+      expect(preview()?.textContent).not.toContain("正在生成");
+      await act(async () => { vi.advanceTimersByTime(200); });
       expect(preview()?.textContent).toContain("Aurora 正在生成");
       await send(6, "");
       expect(preview()).toBeNull();
       await send(7, "Aurora 最终");
+      await send(8, "Aurora 最终 pending");
       await act(async () => finish(answer("Aurora 最终回复", [
         { id: "c", name: "list_instances", arguments: {}, tier: "readOnly", status: "executed", summary: "" },
       ])));
+      await act(async () => { vi.advanceTimersByTime(200); });
       expect(preview()).toBeNull();
+      expect(transcript()).not.toContain("pending");
       expect(document.querySelectorAll(".vx-assistant-message--assistant")).toHaveLength(1);
       expect(transcript()).toContain("Aurora 最终回复");
       const body = document.querySelector("[data-streamed] .vx-assistant-message__body");
+      expect(body?.textContent).toBe("Aurora 最终回复");
+      expect(body?.closest("[inert]")).toBeNull();
       expect(body?.nextElementSibling?.classList.contains("vx-assistant-traces")).toBe(true);
       expect(tauriEvents.count("lumen://answer")).toBe(0);
     });
@@ -790,13 +803,24 @@ describe("AssistantDialog", () => {
       await renderDialog();
       await askStarter();
       const streamId = commandMock.mock.calls.find(([name]) => name === "assistant_chat")?.[1]?.streamId;
-      const emit = () => tauriEvents.emit("lumen://answer", { sessionId: "session", streamId, seq: 1, text: "Aurora" });
-      await act(async () => emit());
+      const emit = (seq: number, text: string) => tauriEvents.emit("lumen://answer", { sessionId: "session", streamId, seq, text });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => { vi.useRealTimers(); });
+      await act(async () => { emit(1, "Aurora"); emit(2, "Aurora pending"); });
       expect(transcript()).toContain("Aurora");
+      expect(transcript()).not.toContain("pending");
       await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-composer__actions button")!.click());
       expect(tauriEvents.count("lumen://answer")).toBe(0);
-      await act(async () => { emit(); finish(answer("Aurora ended")); });
+      commandMock.mockResolvedValueOnce("new-session").mockResolvedValueOnce(answer("New reply"));
+      await askTyped("New conversation");
+      await act(async () => {
+        emit(3, "Aurora late");
+        finish(answer("Aurora ended"));
+        vi.advanceTimersByTime(200);
+      });
       expect(transcript()).not.toContain("Aurora");
+      expect(transcript()).toContain("New reply");
+      expect(document.querySelector("[data-answer-preview]")).toBeNull();
     });
 
     it("reads the reply's Markdown and shows the player's own words as typed", async () => {
@@ -831,6 +855,64 @@ describe("AssistantDialog", () => {
       await renderDialog({ onMutated, open: false });
       await act(async () => fail({ code: "assistant.invalidSession" }));
       expect(onMutated).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps an Aurora approval with its original thread and handle", async () => {
+      let count = 0;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "thread-" + ++count;
+        if (name === "assistant_chat" && (args?.request as { sessionId: string }).sessionId === "thread-1") {
+          return { ...answer("Check this"), sessionId: "thread-1", handle: "approval-1", pendingApprovals: [{
+            id: "edit", name: "update_instance_notes", description: "Update notes", reason: "controlled",
+            arguments: { instanceId: "aurora", notes: "Test" }, details: [], unresolved: false,
+          }] };
+        }
+        if (name === "assistant_chat") return { ...answer("Other reply"), sessionId: "thread-2" };
+        if (name === "resume_assistant_turn") return { ...answer("Applied"), sessionId: "thread-1" };
+        return null;
+      });
+      await renderDialog();
+      await askTyped("Edit Aurora notes");
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+      expect(document.querySelector('.vx-threads__slot:not([inert]) [role="region"] h3')).toBeNull();
+      await askTyped("What is installed?");
+      expect(transcript()).toContain("Other reply");
+      expect(commandMock.mock.calls.some(([name]) => name === "resume_assistant_turn")).toBe(false);
+      await act(async () => document.querySelector<HTMLButtonElement>(".vx-threads__tab")!.click());
+      expect(document.querySelector<HTMLButtonElement>('[aria-label="Close current conversation"]')!.disabled).toBe(true);
+      await act(async () => buttonByText("Approve and run").click());
+      expect(commandMock).toHaveBeenCalledWith("resume_assistant_turn", expect.objectContaining({
+        request: expect.objectContaining({ sessionId: "thread-1", handle: "approval-1", approved: ["edit"] }),
+      }));
+    });
+
+    it("waits for Aurora's active diagnosis before consuming a second crash", async () => {
+      let finish!: (result: AssistantTurnResponse) => void;
+      const consumed = vi.fn();
+      let wakes = 0;
+      commandMock.mockResolvedValueOnce(statusFixture()).mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return args?.wake ? "diagnostic-" + ++wakes : "next";
+        if (name === "assistant_wake") {
+          if (wakes === 1) return new Promise<AssistantTurnResponse>(resolve => { finish = resolve; });
+          return { ...answer("Second cause"), sessionId: "diagnostic-2", wakeContextAvailable: true };
+        }
+        if (name === "assistant_chat") return { ...answer("Second fix"), sessionId: "next" };
+        return null;
+      });
+      const crash = (id: number) => ({
+        id, crashInstanceId: "aurora-" + id, autoSend: true, prompt: "Check " + id, reason: "Crash " + id,
+      });
+      await renderDialog({ wakeRequest: crash(1), onConsumeWake: consumed });
+      await renderDialog({ wakeRequest: crash(2), onConsumeWake: consumed });
+      expect(consumed).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('[data-testid="lumen-wake-banner"]')?.textContent).toContain("Crash 1");
+      await act(async () => finish({ ...answer("First cause"), sessionId: "diagnostic-1", wakeContextAvailable: true }));
+      expect(consumed).toHaveBeenCalledTimes(2);
+      expect(transcript()).toContain("Second cause");
+      await askTyped("Fix the latest crash");
+      expect(requests()).toEqual([{ sessionId: "next", prompt: "Fix the latest crash", afterWake: "diagnostic-2" }]);
     });
 
     it("starts a fresh conversation with just a wake reference for the first follow-up", async () => {
@@ -1069,7 +1151,7 @@ describe("AssistantDialog", () => {
       expect(transcript()).toContain("New conversation. Lumen doesn’t see the messages above.");
       expect(transcript()).not.toContain("New conversation with");
       expect(requests()).toHaveLength(2);
-      expect(document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")?.value).toBe("Two");
+      expect(document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) .vx-assistant-composer textarea")?.value).toBe("Two");
       await act(async () => sendButton().click());
       expect(requests().at(-1)).toEqual({ sessionId: "fresh", prompt: "Two" });
     });
@@ -1469,7 +1551,7 @@ describe("AssistantDialog", () => {
         const next = statusFixture({ profileId: "q", revision: 3, model: "qwen3.5-27b" });
         await act(async () => reads[0](next));
         await askTyped("For Qwen");
-        const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+        const field = document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) .vx-assistant-composer textarea")!;
         await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
         expect(commandMock).not.toHaveBeenCalledWith("open_assistant_session", expect.anything());
         expect(field.value).toBe("For Qwen");
@@ -1490,7 +1572,7 @@ describe("AssistantDialog", () => {
         await act(async () => picker()!.click());
         await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="q"]')!.click());
         await askTyped("Wait");
-        const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+        const field = document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) .vx-assistant-composer textarea")!;
         await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
         expect.soft(requests()).toHaveLength(1);
         expect.soft(field.value).toBe("Wait");
@@ -1815,7 +1897,7 @@ describe("AssistantDialog", () => {
       await askStarter();
       await act(async () => buttonByText("Deny").click());
       expect(document.querySelector('[data-testid="lumen-approval"][data-present="true"]')).toBeNull();
-      expect(document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")?.disabled).toBe(false);
+      expect(document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) .vx-assistant-composer textarea")?.disabled).toBe(false);
       await retry();
       expect(requests()[2]).toEqual(["retry_assistant_answer", { streamId: expect.any(String), request: { sessionId: "session", handle: answered } }]);
       expect(onMutated).not.toHaveBeenCalled();

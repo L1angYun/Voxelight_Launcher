@@ -431,15 +431,20 @@ fn replay_includes_both_tool_steps_and_the_final_answer_after_a_denial() {
 
 #[test]
 fn aurora_diagnosis_offers_only_an_actionable_unambiguous_wake_followup() {
-    for (permission, report, eligible) in [
-        ("fullAccess", "ModResolutionException: Aurora", true),
-        ("controlled", "UnsupportedClassVersionError", true),
-        ("readOnly", "ModResolutionException", false),
-        ("fullAccess", "Failed\n-- System Details --\nOpenGL", false),
+    for (permission, report, confirmed, eligible) in [
+        ("fullAccess", "ModResolutionException: Aurora", true, true),
+        ("controlled", "UnsupportedClassVersionError", true, true),
+        ("readOnly", "ModResolutionException", true, false),
+        ("fullAccess", "Failed\n-- System Details --\nOpenGL", true, false),
+        ("fullAccess", "ModResolutionException: Aurora", false, false),
     ] {
+        let mut answer = openai_text("Aurora");
+        if confirmed {
+            answer["choices"][0]["finish_reason"] = json!("stop");
+        }
         let mock = MockProvider::openai(vec![
             openai_calls(&[(cid("report"), "diagnose_instance", json!({"instanceId":"inst-1"}))]),
-            openai_text("Aurora"),
+            answer,
         ]);
         let (root, ctx) = fixture("openai", mock.port, permission);
         let dir = root.path().join("game/instances/inst-1/crash-reports");
@@ -451,6 +456,8 @@ fn aurora_diagnosis_offers_only_an_actionable_unambiguous_wake_followup() {
         let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false });
         let reply = block_on(store.run("main", &ctx, wake)).unwrap();
         assert!(reply.wake_context_available);
+        assert_eq!(reply.reply, "Aurora");
+        assert!(reply.error.is_none());
         let serialized = serde_json::to_value(reply).unwrap();
         assert_eq!(serialized.get("repairInstanceId").and_then(Value::as_str), eligible.then_some("inst-1"));
     }

@@ -152,6 +152,10 @@ pub struct AssistantTurnResponse {
     /// carry the same truncation code and still have no reusable history.
     #[cfg_attr(test, serde(skip))]
     pub(super) history_committed: bool,
+    // Compatible services can omit the stop reason. Preserve their answers,
+    // but only offer a repair after an explicitly completed diagnosis.
+    #[cfg_attr(test, serde(skip))]
+    pub(super) confirmed_end: bool,
     pub reply: String,
     pub traces: Vec<ToolTraceItem>,
     pub pending_approvals: Vec<PendingToolCall>,
@@ -179,6 +183,7 @@ pub(crate) struct ProviderTurn {
     pub(crate) assistant_message: Value,
     /// The answer stopped at the length limit. Its text is still worth showing.
     pub(crate) truncated: bool,
+    confirmed_end: bool,
 }
 
 // Tests may use unwrap_err without printing a provider payload on failure.
@@ -446,6 +451,7 @@ pub(crate) fn parse_openai_response(body: &Value) -> Result<ProviderTurn, String
         tool_calls,
         assistant_message,
         truncated,
+        confirmed_end: body["choices"][0]["finish_reason"] == "stop",
     })
 }
 
@@ -534,6 +540,7 @@ pub(crate) fn parse_anthropic_response(body: &Value) -> Result<ProviderTurn, Str
             "content": content,
         }),
         truncated,
+        confirmed_end: matches!(body["stop_reason"].as_str(), Some("end_turn" | "stop_sequence")),
     })
 }
 
@@ -1211,6 +1218,7 @@ fn session_limit(
     let code = "assistant.sessionLimit";
     Ok(AssistantTurnResponse {
         history_committed: false,
+        confirmed_end: false,
         reply: session.ledger.local_answer("Context limit reached."),
         traces,
         pending_approvals: Vec::new(),
@@ -1504,6 +1512,7 @@ pub(super) async fn run_with_stream(
                 }
                 return Ok(AssistantTurnResponse {
                     history_committed: false,
+                    confirmed_end: false,
                     reply: if can_retry { String::new() } else {
                         session.ledger.local_answer("No final answer was available.")
                     },
@@ -1541,6 +1550,7 @@ pub(super) async fn run_with_stream(
             session.history = provider_messages;
             return Ok(AssistantTurnResponse {
                 history_committed: true,
+                confirmed_end: turn.confirmed_end,
                 reply: turn.text,
                 traces,
                 pending_approvals: Vec::new(),
@@ -1761,6 +1771,7 @@ pub(super) async fn run_with_stream(
             session.deadline = deadline;
             return Ok(AssistantTurnResponse {
                 history_committed: false,
+                confirmed_end: false,
                 reply: turn.text,
                 traces,
                 pending_approvals: pending_calls.clone(),

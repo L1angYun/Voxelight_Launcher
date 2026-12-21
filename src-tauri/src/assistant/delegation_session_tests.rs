@@ -672,6 +672,9 @@ fn delegation_extends_only_the_interactive_schema_at_every_permission_tier() {
         block_on(store.run("main", &ctx, Input::Start(start(&id)))).unwrap();
         let requests = mock.requests();
         let mut actual = tools(&requests[0]);
+        let status = crate::assistant::build_status(&ctx.state, &crate::assistant::McpService::default()).unwrap();
+        assert!(status.tools.iter().all(|tool| tool.name != DELEGATE));
+        assert_eq!(serde_json::to_value(status).unwrap()["canDelegate"], actual.contains(&DELEGATE));
         let mut expected = tools::catalog_for_assistant(permission)
             .into_iter()
             .map(|spec| spec.name)

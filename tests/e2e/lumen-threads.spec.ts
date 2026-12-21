@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import { expect, test } from "@playwright/test";
+import { installLauncherFixture } from "./fixtures";
+
+test("Aurora keeps drafts, live turns and child reports in their own conversations", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1130, height: 740 });
+  await installLauncherFixture(page, {
+    language: "zh-CN",
+    assistant: { model: "gpt-4o-mini", baseUrl: "http://127.0.0.1:11434/v1" },
+  });
+  await page.addInitScript(() => {
+    const api = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const original = api.invoke;
+    const sessions: string[] = [];
+    Object.assign(window, { sessions });
+    api.invoke = async (name, args) => {
+      const data = await original(name, args);
+      if (name === "get_assistant_status" && data) Object.assign(data, { canDelegate: true });
+      if (name === "assistant_chat" && data) {
+        const request = args!.request as { sessionId: string; prompt: string };
+        sessions.push(request.sessionId);
+        if (sessions.length === 1) {
+          await new Promise<void>(resolve => Object.assign(window, { finishAurora: resolve }));
+          Object.assign(data, { reply: "已核对 Aurora 的内存分配。", traces: [{
+            id: "review", name: "delegate_task", arguments: {}, tier: "readOnly", status: "executed",
+            child: { id: "reviewer", task: "复核当前内存设置", state: "completed",
+              summary: "当前实例分配了 4 GB 内存。", unknowns: [], calls: [],
+              facts: [{ source: "get_memory_overview", value: "4096 MiB" }] },
+          }] });
+        } else Object.assign(data, { reply: "收到另一条消息。" });
+      }
+      return data;
+    };
+  });
+  await page.goto("/");
+  await page.locator("main").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+Shift+K");
+  const dialog = page.locator("dialog.vx-assistant-dialog");
+  const current = dialog.locator(".vx-threads__slot:not([inert])");
+  const field = current.locator("textarea");
+  const add = dialog.getByRole("button", { name: "新建对话", exact: true });
+  const close = dialog.getByRole("button", { name: "关闭当前对话", exact: true });
+  const tabs = dialog.getByRole("tab");
+  const ids = () => page.evaluate(() => (window as unknown as { sessions: string[] }).sessions);
+  await field.fill("检查 Aurora 的内存");
+  await current.getByRole("button", { name: "子代理复核" }).click();
+  await expect(field).toHaveValue(/^检查 Aurora 的内存\n\n请用子代理/);
+  expect(await ids()).toEqual([]);
+  await field.press("Enter");
+  await expect.poll(ids).toHaveLength(1);
+  await add.click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("");
+  await field.fill("第二个草稿");
+  await tabs.first().click();
+  await expect(close).toBeDisabled();
+  await tabs.last().click();
+  await expect(field).toHaveValue("第二个草稿");
+  await page.evaluate(() => (window as unknown as { finishAurora(): void }).finishAurora());
+  await expect(tabs.first().getByRole("img")).toHaveCount(0);
+  await expect(current.locator(".vx-assistant-child")).toHaveCount(0);
+  await field.press("Enter");
+  await expect(current).toContainText("收到另一条消息");
+  await tabs.first().click();
+  await expect(current).toContainText("已核对 Aurora");
+  const child = current.locator(".vx-assistant-child");
+  await child.getByRole("button").click();
+  await expect(child).toContainText("4096 MiB");
+  await expect.poll(() => dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await expect.poll(() => child.evaluate(el => el.getAnimations({ subtree: true })
+    .filter(a => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity).length)).toBe(0);
+  const fact = child.locator(".vx-assistant-child__fact");
+  await expect(fact).toBeInViewport({ ratio: 0.95, timeout: 2000 });
+  const transcript = current.getByRole("log");
+  await transcript.evaluate(el => { el.scrollTop = 0; });
+  await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(25);
+  await tabs.last().click();
+  await expect(field).toHaveValue("");
+  await tabs.first().click();
+  await expect(child.getByRole("button")).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBeLessThan(2);
+  await fact.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("aurora-threads.png") });
+  await field.fill("再查一下版本");
+  await field.press("Enter");
+  await expect.poll(ids).toHaveLength(3);
+  const sent = await ids();
+  expect(sent[0]).not.toBe(sent[1]);
+  expect(sent[0]).toBe(sent[2]);
+  await add.click();
+  await expect(add).toBeDisabled();
+  await expect(tabs).toHaveCount(3);
+  await close.click();
+  await expect(tabs).toHaveCount(2);
+  await tabs.last().press("ArrowLeft");
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("dialog.vx-assistant-dialog[open]")).toHaveCount(1);
+});

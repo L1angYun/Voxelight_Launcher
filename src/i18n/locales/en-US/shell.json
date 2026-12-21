@@ -763,6 +763,18 @@
       "gone": "The reasoning is no longer available.",
       "summary": "Reasoning summary"
     },
+    "threads": {
+      "list": "Conversations",
+      "new": "New conversation",
+      "untitled": "Conversation {{number}}",
+      "close": "Close current conversation",
+      "limit": "Up to 3 conversations can be open at once",
+      "held": "Close an idle conversation to start the new crash diagnosis.",
+      "working": "Replying",
+      "review": "Ask a subagent",
+      "reviewHint": "Add a review request to your draft. Once sent, Lumen decides whether to call a read-only subagent.",
+      "reviewPrompt": "Ask a subagent to independently check the relevant installed versions or memory usage. Use the findings in your answer and say if no subagent ran."
+    },
     "child": {
       "label": "Sub-agent",
       "starting": "Sub-agent starting",

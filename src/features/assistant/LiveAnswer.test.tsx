@@ -1,0 +1,122 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { MOTION, type MotionTier } from "../../design/motion";
+import { createLiveAnswer, LiveAnswer } from "./LiveAnswer";
+
+let tier: MotionTier = "full";
+vi.mock("../../design/useMotionTier", () => ({ useMotionTier: () => ({ tier }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: () => "Lumen" }) }));
+
+const interval = MOTION.duration.content * 1000;
+
+describe("Aurora streaming display", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    tier = "full";
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("groups tiny snapshots on a fixed deadline and skips superseded fragments", () => {
+    const writing = vi.fn();
+    const answer = createLiveAnswer(writing);
+    const fragments: string[] = [];
+    answer.subscribe(() => fragments.push(answer.read()));
+    answer.show("A");
+    answer.show("Au");
+    answer.show("Auro");
+    expect(fragments).toEqual([]);
+    expect(writing).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(interval);
+    answer.show("Auror");
+    vi.advanceTimersByTime(interval - 1);
+    answer.show("Aurora");
+    expect(fragments).toEqual(["Auro"]);
+    vi.advanceTimersByTime(1);
+    expect(fragments).toEqual(["Auro", "Aurora"]);
+    expect(writing.mock.calls).toEqual([[true]]);
+    const burst = "Aurora".repeat(2000);
+    answer.show(burst);
+    vi.advanceTimersByTime(interval);
+    expect(fragments).toEqual(["Auro", "Aurora", burst]);
+  });
+
+  it("retracts immediately, drops a tool preamble and never replays a stopped turn", () => {
+    const writing = vi.fn();
+    const answer = createLiveAnswer(writing);
+    answer.show("Aurora preliminary");
+    answer.show("Aurora preliminary unseen");
+    answer.show("Aurora");
+    expect(answer.read()).toBe("Aurora");
+    answer.show("Aurora pending");
+    answer.show("");
+    vi.advanceTimersByTime(interval);
+    expect(answer.read()).toBe("");
+    answer.show("A");
+    answer.stop();
+    answer.show("Aurora late");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(writing.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("highlights only new rendered text across Markdown blocks and leaves no copyable decoration", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const highlights = new Map<string, Set<Range>>();
+    vi.stubGlobal("CSS", { highlights });
+    vi.stubGlobal("Highlight", Set);
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    host.scrollTop = 12;
+    const answer = createLiveAnswer(vi.fn());
+    const view = () => createElement(LiveAnswer, { answer, transcript: { current: host }, atLatest: { current: false } });
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
+    onTestFinished(async () => {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+      if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    });
+    const fragment = () => Array.from(highlights.get("vx-text-reveal") ?? [], range => range.toString()).join("");
+    const append = async (text: string) => act(async () => {
+      answer.show(text);
+      vi.advanceTimersByTime(interval);
+    });
+
+    const first = "**Aurora** 🌌";
+    answer.show(first);
+    await act(async () => root.render(view()));
+    expect(fragment()).toBe("Aurora 🌌");
+    const strong = host.querySelector("strong");
+    const more = first + " and `code`\n\n| One | Two |\n|---|---|\n| A | B |\n\n~~~ts\nconst n = 1;";
+    await append(more);
+    expect(fragment()).toBe(" and codeOneTwoABconst n = 1;");
+    expect(host.querySelector("strong")).toBe(strong);
+    expect(host.scrollTop).toBe(12);
+    expect(host.querySelector("pre code")?.textContent).toBe("const n = 1;");
+    expect(host.querySelectorAll("td")).toHaveLength(2);
+    expect(host.querySelector(".vx-markdown")?.textContent).toBe("Aurora 🌌 and codeOneTwoABconst n = 1;");
+    expect(host.querySelector("[data-answer-preview]")?.hasAttribute("inert")).toBe(true);
+
+    await append("Aurora **pending");
+    await append("Aurora **pending**");
+    expect(highlights.size).toBe(0);
+    expect(host.querySelector("strong")?.textContent).toBe("pending");
+    tier = "fade";
+    await act(async () => root.render(view()));
+    await append("Aurora **pending** now");
+    expect(fragment()).toBe(" now");
+    tier = "none";
+    await act(async () => root.render(view()));
+    expect(highlights.size).toBe(0);
+    const calls = animate.mock.calls.length;
+    await append("Aurora **pending** now complete");
+    expect(animate).toHaveBeenCalledTimes(calls);
+    expect(host.textContent).toContain("now complete");
+  });
+});

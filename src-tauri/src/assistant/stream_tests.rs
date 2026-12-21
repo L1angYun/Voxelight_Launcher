@@ -323,6 +323,25 @@ fn ordinary_json_fallback_and_unrequested_streams_stay_buffered() {
 }
 
 #[test]
+fn aurora_done_without_a_reason_keeps_text_but_does_not_confirm_a_diagnosis() {
+    let profile = profile("deepseek");
+    for (tail, confirmed) in [("data: [DONE]\n\n".to_owned(), false), (end("stop"), true)] {
+        let input = delta(json!({"content":"Aurora"})) + &tail;
+        let body = decode("openai", &input).unwrap();
+        let (turn, _, _) = super::super::parse_provider_turn(
+            &profile, &body, 200, None, None, true, true,
+        ).unwrap();
+        assert_eq!(turn.text, "Aurora");
+        assert!(!turn.truncated);
+        assert_eq!(turn.confirmed_end, confirmed);
+    }
+    let call = delta(json!({"tool_calls":[{"index":0,"id":"a","function":{
+        "name":"list_instances","arguments":"{}"
+    }}]}));
+    assert!(decode("openai", &(call + "data: [DONE]\n\n")).is_err());
+}
+
+#[test]
 fn malformed_frames_provider_errors_and_missing_end_never_admit_calls() {
     let prefix = delta(
         json!({"tool_calls":[{"index":0,"id":"a","function":{"name":"lookup","arguments":"{}"}}]}),

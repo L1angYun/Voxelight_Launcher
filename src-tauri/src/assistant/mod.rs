@@ -67,6 +67,8 @@ pub struct AssistantStatus {
     pub proactive: bool,
     pub loopback_endpoint: bool,
     pub ready: bool,
+    /// A fresh interactive root can offer delegation. Actual calls are recorded in traces.
+    pub can_delegate: bool,
     pub mcp: McpStatus,
     pub tools: Vec<tools::ToolSummary>,
 }
@@ -223,6 +225,7 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
     let legacy_key_origin = list.legacy.as_ref().and_then(|key| key.key_origin.clone());
     let legacy = list.legacy.filter(|_| !local && status.key_state == "missing");
     let recovery = legacy.as_ref().map(|key| key.key_state.as_str());
+    let supports_tools = controls::supports_tools(profile);
     Ok(AssistantStatus {
         profile_id: profile.id.clone(),
         default_confirmation: list.default_confirmation,
@@ -250,11 +253,12 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
         effective_base_url: profile.route.base_url().to_owned(),
         model: profile.model.clone(),
         ready: status.ready,
+        can_delegate: status.ready && supports_tools && child_budget::enabled(profile),
         loopback_endpoint: local,
         permission: permission.as_str().to_owned(),
         proactive: config.assistant_proactive,
         mcp: mcp.status(config.assistant_mcp_port),
-        tools: if controls::supports_tools(profile) { tools::summaries(permission) } else { Vec::new() },
+        tools: if supports_tools { tools::summaries(permission) } else { Vec::new() },
     })
 }
 
@@ -1020,6 +1024,20 @@ mod tests {
         assert_eq!(decoded.assistant_permission, "readOnly");
         assert_eq!(decoded.assistant_mcp_port, 25590);
         assert!(decoded.assistant_proactive);
+    }
+
+    #[test]
+    fn aurora_unready_service_cannot_offer_delegation_even_on_a_supported_route() {
+        let (_root, ctx) = fixture_context();
+        ctx.state.update(|data| {
+            data.config.assistant_base_url = "https://api.openai.com/v1".into();
+            data.config.assistant_model = "gpt-5.4".into();
+            Ok(())
+        }).unwrap();
+        let status = build_status(&ctx.state, &McpService::default()).unwrap();
+        assert!(!status.ready);
+        assert!(!status.tools.is_empty());
+        assert_eq!(serde_json::to_value(status).unwrap()["canDelegate"], false);
     }
 
     #[test]

@@ -25,6 +25,7 @@ export interface LumenWakeRequest {
   autoSend?: boolean;
   /** From the exit notice, never inferred from the prompt or current selection. */
   crashInstanceId?: string;
+  crashInstanceName?: string;
 }
 
 export interface LumenContextValue {
@@ -76,7 +77,8 @@ export function LumenProvider({ children }: { children: ReactNode }) {
   const { bootstrapped, config, notice, data, selectedInstance } = useLauncher();
   const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [open, setOpen] = useState(false);
-  const [wakeRequest, setWakeRequest] = useState<LumenWakeRequest | null>(null);
+  const [wakes, setWakes] = useState<LumenWakeRequest[]>([]);
+  const wakeRequest = wakes[0] ?? null;
   const wakeCounter = useRef(0);
   const profileSwitchGuard = useRef<(() => Promise<boolean>) | null>(null);
   const refreshGen = useRef(0);
@@ -87,7 +89,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     if (!desktop) {
       setStatus(null);
       setOpen(false);
-      setWakeRequest(null);
+      setWakes([]);
       return null;
     }
     try {
@@ -96,7 +98,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
       setStatus(next);
       if (!next?.ready) {
         setOpen(false);
-        setWakeRequest(null);
+        setWakes([]);
       }
       return next;
     } catch {
@@ -104,7 +106,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
       // Fail closed: never keep stale configured=true state when status cannot be verified.
       setStatus(null);
       setOpen(false);
-      setWakeRequest(null);
+      setWakes([]);
       return null;
     }
   }, []);
@@ -138,7 +140,8 @@ export function LumenProvider({ children }: { children: ReactNode }) {
       if (!configured) return;
       if (request && (request.prompt || request.reason)) {
         wakeCounter.current += 1;
-        setWakeRequest({ id: wakeCounter.current, ...request });
+        const next = { id: wakeCounter.current, ...request };
+        setWakes(queue => [...queue, next]);
       }
       setOpen(true);
     },
@@ -147,12 +150,12 @@ export function LumenProvider({ children }: { children: ReactNode }) {
 
   const closeLumen = useCallback(() => {
     setOpen(false);
-    setWakeRequest(null);
+    setWakes([]);
   }, []);
 
   const consumeWakeRequest = useCallback(() => {
-    setWakeRequest(null);
-  }, []);
+    setWakes(queue => queue[0]?.id === wakeRequest?.id ? queue.slice(1) : queue);
+  }, [wakeRequest]);
 
   // The controller decides whether an exit needs attention or another start.
   // Changing preferences must never send a prompt for an old notice.
@@ -164,13 +167,14 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     const { code: exitCode, instanceId, name, requestedStop, hint, patchedLwjgl } = notice.params ?? {};
     if (requestedStop || exitCode === 0 || (typeof exitCode !== "number" && !patchedLwjglFailure(notice))) return;
     const code = typeof exitCode === "number" ? exitCode : "—";
-    if (document.querySelector("dialog[open], .vx-tour[data-present='true']")) return;
+    if (document.querySelector("dialog[open]:not(.vx-assistant-dialog), .vx-tour[data-present='true']")) return;
     const instance = data.instances.find((item) => item.id === instanceId);
     const crashInstanceId = typeof instanceId === "string" ? instanceId : undefined;
     const target = instance?.name ?? (typeof name === "string" ? name : "Minecraft");
     openLumen({
       reason: t("shell:assistant.wake.crashReason", { target, code }),
       crashInstanceId,
+      crashInstanceName: target,
       prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(crashInstanceId), code }), hint, patchedLwjgl, t),
       autoSend: true,
     });

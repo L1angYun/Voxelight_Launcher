@@ -182,6 +182,97 @@
   overflow: hidden;
 }
 
+
+.vx-threads__profile:empty { display: none; }
+.vx-threads__stage {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+  isolation: isolate;
+}
+.vx-threads__slot { display: contents; }
+.vx-threads__pane {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.vx-threads__slot[inert] .vx-threads__pane { pointer-events: none; }
+.vx-threads {
+  margin-inline: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: min(100%, var(--content-max));
+  align-self: center;
+  padding: var(--space-2) var(--space-5) 0;
+}
+.vx-threads > small { flex-basis: 100%; font: var(--type-meta); color: var(--text-secondary); }
+.vx-threads__rail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  box-shadow: var(--edge-layer-inner);
+  background: var(--layer-inner);
+}
+.vx-threads__tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--control-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding-inline: var(--space-3);
+  gap: var(--space-2);
+  background: transparent;
+  font: var(--type-meta);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.vx-threads__tab:hover { background: var(--fill-hover); }
+.vx-threads__tab:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+.vx-threads__tab[aria-selected="true"] { color: var(--accent-ink); }
+.vx-threads__tab > svg { flex: none; width: var(--icon-sm); height: var(--icon-sm); }
+.vx-threads__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vx-threads__marker {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--radius-sm);
+  background: var(--glass-sheen), var(--fill-selected);
+  box-shadow: var(--edge-glass-rim), var(--shadow-1);
+}
+@media (forced-colors: active) {
+  .vx-threads__tab[aria-selected="true"] { outline: var(--focus-ring); }
+}
+
+/* The fork becomes a check as the review request reaches the draft. */
+.vx-threads__review[data-added] { color: var(--accent-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-motion-tier="full"] .vx-threads__review[data-added] .vx-button__icon {
+    animation: vx-review-request var(--duration-slow) var(--ease-out) both;
+  }
+  :root[data-motion-tier="full"] .vx-assistant-child__details {
+    animation: vx-assistant-message-in var(--duration-slow) var(--ease-out) backwards;
+  }
+}
+@keyframes vx-review-request {
+  from { transform: rotate(-32deg) scale(.7); }
+  60% { transform: translateY(calc(-1 * var(--space-1))) scale(1.24); }
+  to { transform: none; }
+}
+
 .vx-assistant-shell {
   display: flex;
   flex-direction: column;
@@ -729,8 +820,8 @@
   opacity: var(--opacity-decor-faint);
   animation: vx-assistant-dot var(--duration-highlight) var(--ease-out) infinite;
 }
-.vx-assistant-thinking__dots i:nth-child(2) { animation-delay: 0.15s; }
-.vx-assistant-thinking__dots i:nth-child(3) { animation-delay: 0.3s; }
+.vx-assistant-thinking__dots i:nth-child(2) { animation-delay: calc(var(--duration-highlight) / 10); }
+.vx-assistant-thinking__dots i:nth-child(3) { animation-delay: calc(var(--duration-highlight) / 5); }
 
 /* Jump to latest floats over the well's end corner; it never pushes the
    approval card or the composer down. */
@@ -1083,6 +1174,18 @@
 /* Final text replaces its preview without a second entrance. */
 .vx-assistant-message[data-streamed] { animation: none; }
 .vx-assistant-message[data-answer-preview] { animation: none; }
+
+/* Keep the last few lines from rebalancing at every update or on handoff. */
+.vx-assistant-message:is([data-answer-preview], [data-streamed]) .vx-markdown p {
+  text-wrap: wrap;
+}
+
+[data-answer-preview] :is(.vx-assistant-message__role, .vx-markdown) { position: relative; }
+[data-answer-preview] .vx-markdown { --reveal-color: var(--text-primary); }
+[data-answer-preview] .vx-markdown blockquote { --reveal-color: var(--text-secondary); }
+[data-answer-preview] .vx-markdown :is(strong, code) { --reveal-color: var(--text-primary); }
+[data-answer-preview] .vx-markdown a { --reveal-color: var(--accent-ink); }
+
 .vx-assistant-composer__signal { display: none; }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
   :root[data-motion-tier="full"] {
@@ -1119,7 +1222,37 @@
     & [data-answer-preview] .vx-assistant-avatar {
       animation: vx-lumen-writing var(--duration-world) var(--ease-symmetric) infinite;
     }
+
+    /* A miniature of Lumen's four arms sits outside the text flow. Keep it
+       by the name while the last block owns a horizontal scroll area. */
+    & [data-answer-preview] :is(
+      .vx-markdown > :is(p, h3, h4, h5, h6):last-child,
+      .vx-markdown > :is(ol, ul, blockquote):last-child > :last-child:not(:has(ol, ul)),
+      .vx-markdown > :is(ol, ul):last-child > li:last-child > :is(ol, ul):last-child > li:last-child,
+      .vx-assistant-message__role:has(+ .vx-markdown > :is(pre, hr, .vx-markdown__table):last-child)
+    )::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      inline-size: var(--icon-xs);
+      block-size: var(--icon-xs);
+      margin-inline-start: var(--space-1);
+      margin-block-start: calc((1lh - var(--icon-xs)) / 2);
+      border-radius: var(--radius-pill);
+      --arm: linear-gradient(var(--accent-ink) 0 0);
+      --pixel: var(--space-half) var(--space-half) no-repeat;
+      background:
+        var(--arm) center / var(--space-1) var(--space-1) no-repeat,
+        var(--arm) top / var(--pixel), var(--arm) right / var(--pixel),
+        var(--arm) bottom / var(--pixel), var(--arm) left / var(--pixel);
+      box-shadow: var(--shadow-accent-glow);
+      animation: vx-lumen-spark var(--duration-world) var(--ease-symmetric) infinite;
+    }
   }
+}
+@keyframes vx-lumen-spark {
+  0%, 100% { opacity: var(--opacity-decor-strong); }
+  50% { opacity: 1; }
 }
 @keyframes vx-lumen-orbit { to { offset-distance: 100%; } }
 @keyframes vx-lumen-writing {

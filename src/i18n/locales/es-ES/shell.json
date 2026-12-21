@@ -766,6 +766,18 @@
       "gone": "El razonamiento ya no está disponible.",
       "summary": "Resumen del razonamiento"
     },
+    "threads": {
+      "list": "Conversaciones",
+      "new": "Nueva conversación",
+      "untitled": "Conversación {{number}}",
+      "close": "Cerrar conversación actual",
+      "limit": "Puedes abrir hasta 3 conversaciones a la vez",
+      "held": "Cierra una conversación inactiva para iniciar el nuevo diagnóstico.",
+      "working": "Respondiendo",
+      "review": "Pedir revisión",
+      "reviewHint": "Añade una solicitud al borrador. Tras enviarla, Lumen decide si consulta a un subagente de solo lectura.",
+      "reviewPrompt": "Pide a un subagente que compruebe las versiones instaladas o el uso de memoria pertinentes. Usa los resultados en la respuesta e indica si no se consultó a ningún subagente."
+    },
     "child": {
       "label": "Subagente",
       "starting": "Iniciando el subagente",

@@ -2775,6 +2775,48 @@ fn aurora_diagnosis_uses_room_in_a_long_turn_and_shares_with_readers() {
 }
 
 #[test]
+fn aurora_log_window_rejects_stale_line_and_character_offsets() {
+    let (root, ctx) = fixture("openai", 1, "readOnly");
+    let path = root.path().join("game/instances/inst-1/logs/latest.log");
+    let read = |args: Value| block_on(tools::execute_tool(
+        &ctx, "read_instance_log", &args, PermissionTier::ReadOnly, false,
+    ));
+    let newest = || read(json!({"instanceId":"inst-1","maxLines":1})).unwrap();
+    let log = (1..=5000).map(|i| format!("[12:00:00] [main/INFO]: Aurora {i}\n")).collect::<String>();
+    std::fs::write(&path, &log).unwrap();
+    let first = newest();
+    assert_eq!(first["lines"][0]["message"], "Aurora 5000");
+    assert_eq!(first["nextBeforeLine"], 4999);
+    let next = json!({"instanceId":"inst-1","maxLines":1,
+        "beforeLine":first["nextBeforeLine"], "windowId":first["windowId"]});
+    let earlier = read(next.clone()).unwrap();
+    assert_eq!(earlier["lines"][0]["message"], "Aurora 4999");
+    assert_eq!(earlier["windowId"], first["windowId"]);
+    assert!(read(json!({"instanceId":"inst-1","beforeLine":4999})).is_err());
+
+    std::fs::write(&path, format!("{log}[12:00:00] [main/INFO]: Aurora 5001\n")).unwrap();
+    assert!(read(next).unwrap_err().message().contains("窗口已变化"));
+    let fresh = newest();
+    assert_eq!(fresh["lines"][0]["message"], "Aurora 5001");
+    assert_ne!(first["windowId"], fresh["windowId"]);
+    assert!(!fresh.to_string().contains("latest.log"));
+
+    // A byte-limited page can split a single record without changing the line count.
+    let message = "Aurora 星".repeat(6000);
+    std::fs::write(&path, &message).unwrap();
+    let tail = newest();
+    assert!(tail["windowId"].is_string());
+    assert!(tail["nextBeforeChar"].as_u64().unwrap() > 0);
+    let cursor = json!({"instanceId":"inst-1","beforeLine":tail["nextBeforeLine"],
+        "beforeChar":tail["nextBeforeChar"],"windowId":tail["windowId"]});
+    let head = read(cursor.clone()).unwrap();
+    assert_eq!(head["lines"][0]["message"].as_str().unwrap().to_owned()
+        + tail["lines"][0]["message"].as_str().unwrap(), message);
+    std::fs::write(&path, message.replacen("Aurora", "AURORA", 1)).unwrap();
+    assert!(read(cursor).unwrap_err().message().contains("窗口已变化"));
+}
+
+#[test]
 fn aurora_diagnosis_pages_preserve_every_redacted_character_and_record() {
     let budget = output_budget(16);
     let text = "Aurora\n😀\t\"\\世界".repeat(950);

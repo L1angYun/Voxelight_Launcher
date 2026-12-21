@@ -365,13 +365,14 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "read_instance_log",
-            description: "Read the redacted latest.log for this instance. Omit maxLines for all available records. If truncated, pass nextBeforeLine as beforeLine and nextBeforeChar (if present) as beforeChar to read earlier records. Stop at zero.",
+            description: "Read the redacted latest.log for this instance. Omit maxLines for all available records. For earlier records pass windowId, nextBeforeLine as beforeLine and nextBeforeChar (if present) as beforeChar. Stop at zero. If the window changed, discard prior pages and restart without a cursor.",
             tier: ToolTier::ReadOnly,
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "instanceId": { "type": "string" },
                     "maxLines": { "type": "integer", "minimum": 1, "maximum": 5001 },
+                    "windowId": { "type": "string" },
                     "beforeLine": { "type": "integer", "minimum": 1 },
                     "beforeChar": { "type": "integer", "minimum": 1 }
                 },
@@ -1622,16 +1623,27 @@ async fn run_tool(
             let max_lines = optional_u32(args, "maxLines")?.unwrap_or(u32::MAX).max(1) as usize;
             let before = optional_u32(args, "beforeLine")?;
             let before_char = optional_u32(args, "beforeChar")?;
+            let expected_window = optional_string(args, "windowId")?;
+            if (before.is_some() || before_char.is_some()) && expected_window.is_none() {
+                return Err(ToolExecError::Failed("日志续页缺少 windowId，请从最新记录重新读取。".into()));
+            }
             let instance = registered_instance(&ctx.state, &instance_id)?;
             let state = ctx.state.clone();
             let version_id = instance.version_id.clone();
             let id = instance.id.clone();
-            let log = tokio::task::spawn_blocking(move || {
-                crate::processes::read_game_log_inner(&state, &version_id, Some(&id))
+            let (log, window) = tokio::task::spawn_blocking(move || {
+                let log = crate::processes::read_game_log_inner(&state, &version_id, Some(&id))?;
+                // Both offsets refer to this exact redacted window. Never hash
+                // the local path or the original, unredacted file.
+                let bytes = serde_json::to_vec(&(&id, log.truncated, &log.lines)).map_err(|e| e.to_string())?;
+                Ok((log, crate::instances::sha256_bytes(&bytes)))
             })
             .await
             .map_err(|error| ToolExecError::Failed(format!("Log read failed: {error}")))?
             .map_err(ToolExecError::Failed)?;
+            if expected_window.as_ref().is_some_and(|expected| expected != &window) {
+                return Err(ToolExecError::Failed("日志窗口已变化，请丢弃旧分页并从最新记录重新读取。".into()));
+            }
             let total = log.lines.len();
             let end = before.map_or(total, |line| (line as usize).min(total));
             let start = end.saturating_sub(max_lines);
@@ -1646,6 +1658,7 @@ async fn run_tool(
             let mut result = json!({
                 "instanceId": instance_id,
                 "hasLog": log.path.is_some(),
+                "windowId": window,
                 "totalLines": total,
                 "returnedLines": selected.len(),
                 "sourceTruncated": log.truncated,

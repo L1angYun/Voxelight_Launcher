@@ -660,7 +660,7 @@ impl Sessions {
             session_id: id.clone(),
             condensed: turn.ledger.take_notice(),
             wake_context_available: slot.diagnosis.is_some(),
-            repair_instance_id: if can_repair && slot.diagnosis.is_some() && answer.error.is_none()
+            repair_instance_id: if can_repair && answer.confirmed_end && slot.diagnosis.is_some() && answer.error.is_none()
                 && answer.pending_approvals.is_empty()
                 && answer.traces.iter().any(|trace| trace.name == "diagnose_instance" && trace.status == "executed")
             {

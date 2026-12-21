@@ -1449,6 +1449,23 @@ pub(crate) fn latest_stamp(root: &Path) -> Option<FileStamp> {
     file_stamp(&safe_join(root, "logs/latest.log").ok()?, GAME_LOG_TAIL_BYTES)
 }
 
+// Some loggers append instead of rotating. Only skip the old bytes when
+// the end of the previous log is still present at exactly the same offset.
+fn appended_log_start(file: &mut std::fs::File, size: u64, previous: Option<&FileStamp>) -> u64 {
+    if let Some(old) = previous.filter(|old| old.size <= size && old.tail.is_some()) {
+        if tail_hash(file, old.size, GAME_LOG_TAIL_BYTES) == old.tail {
+            return old.size;
+        }
+    }
+    0
+}
+
+fn session_log_start(file: &mut std::fs::File, size: u64, files: Option<&SessionFiles>) -> u64 {
+    let previous = files.and_then(|session| session.before.as_ref())
+        .and_then(|before| before.latest.as_ref());
+    appended_log_start(file, size, previous.filter(|old| old.size < size))
+}
+
 pub(crate) fn logged_graphics_start(root: &Path, previous: Option<&FileStamp>) -> bool {
     let Ok(path) = safe_join(root, "logs/latest.log") else { return false };
     let Some(now) = file_stamp(&path, GAME_LOG_TAIL_BYTES) else { return false };
@@ -1456,14 +1473,7 @@ pub(crate) fn logged_graphics_start(root: &Path, previous: Option<&FileStamp>) -
         return false;
     }
     let Ok(mut file) = std::fs::File::open(path) else { return false };
-    // Some loggers append instead of rotating. If the old content is still
-    // there, only the new records can establish this game's graphics startup.
-    let mut boundary = 0;
-    if let Some(old) = previous.filter(|old| old.size <= now.size && old.tail.is_some()) {
-        if tail_hash(&mut file, old.size, GAME_LOG_TAIL_BYTES) == old.tail {
-            boundary = old.size;
-        }
-    }
+    let boundary = appended_log_start(&mut file, now.size, previous);
     read_tail_lines_from(&mut file, now.size, DIAGNOSTIC_TAIL_BYTES, boundary)
         .is_ok_and(|text| text.lines().any(crate::minecraft::graphics_backend_line))
 }
@@ -1572,12 +1582,13 @@ pub(crate) fn diagnose_instance_inner(
         let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
         let report = path.extension().is_some_and(|ext| ext == "txt");
+        let boundary = if report { 0 } else { session_log_start(&mut file, size, files) };
         let text = if report && size > DIAGNOSTIC_TAIL_BYTES {
             read_large_report(&mut file, size)
         } else {
-            read_tail_lines(&mut file, size, DIAGNOSTIC_TAIL_BYTES)
+            read_tail_lines_from(&mut file, size, DIAGNOSTIC_TAIL_BYTES, boundary)
         };
-        (text.map_err(|e| e.to_string())?, size > DIAGNOSTIC_TAIL_BYTES)
+        (text.map_err(|e| e.to_string())?, size - boundary > DIAGNOSTIC_TAIL_BYTES)
     } else {
         (String::new(), false)
     };
@@ -1761,10 +1772,11 @@ fn read_game_log_file(root: &Path, start: Option<SystemTime>, end: Option<System
     let mut file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
     // A partial first line is not a log record and must not become a synthetic
     // first entry.
-    let text = read_tail_lines(&mut file, size, GAME_LOG_TAIL_BYTES)
+    let boundary = session_log_start(&mut file, size, files);
+    let text = read_tail_lines_from(&mut file, size, GAME_LOG_TAIL_BYTES, boundary)
         .map_err(|error| error.to_string())?;
     let mut lines: Vec<&str> = text.lines().collect();
-    let mut truncated = size > GAME_LOG_TAIL_BYTES;
+    let mut truncated = size - boundary > GAME_LOG_TAIL_BYTES;
     if lines.len() > GAME_LOG_MAX_LINES {
         let extra = lines.len() - GAME_LOG_MAX_LINES;
         lines.drain(..extra);
@@ -2527,6 +2539,29 @@ mod tests {
         fixture.cleanup();
         let first = log.lines.first().and_then(|line| line.message.lines().next());
         assert_eq!((first, diagnosis.excerpt.lines().next()), (Some("new log"), Some("new report")));
+    }
+
+    #[test]
+    fn aurora_appended_log_starts_with_the_current_launch() {
+        let old = "EntrypointException: Aurora from an earlier session\n";
+        let fixture = patched_session(Some(old.as_bytes()));
+        let game = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
+        let start = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let files = LaunchFiles::capture(&fixture.game, start.into());
+        save_launch_history(&fixture.state, &game, files).unwrap();
+        let log = fixture.game.join("logs/latest.log");
+        let current = "GLFW error 65542: OpenGL unavailable";
+        std::fs::write(&log, format!("{old}{current}")).unwrap();
+        let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        let view = fixture.read().unwrap();
+        std::fs::write(&log, "A rotated file has a different start\nOutOfMemoryError: Aurora").unwrap();
+        let rotated = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        fixture.cleanup();
+        assert_eq!(diagnosis.kind, DiagnosisKind::Graphics);
+        assert_eq!(diagnosis.excerpt.trim(), current);
+        assert_eq!(view.lines.len(), 1);
+        assert_eq!(view.lines[0].message, current);
+        assert_eq!(rotated.kind, DiagnosisKind::Memory);
     }
 
     #[test]

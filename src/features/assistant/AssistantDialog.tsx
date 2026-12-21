@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { motion } from "motion/react";
+import { useMotionTier } from "../../design/useMotionTier";
+import { MOTION, motionDuration } from "../../design/motion";
+import { ConversationTabs, useConversations, type ThreadSummary } from "./ConversationDeck";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Send, Sparkles, Trash2, Wrench, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Plus, GitFork, Send, Sparkles, Trash2, Wrench, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
   assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
@@ -245,15 +250,7 @@ function CondensedMark({ recap }: { recap: string }) {
   );
 }
 
-export function AssistantDialog({
-  open,
-  onOpenChange,
-  onConfigure,
-  onMutated,
-  wakeRequest,
-  onConsumeWake,
-  profiles = [],
-}: {
+interface AssistantDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfigure: () => void;
@@ -262,7 +259,87 @@ export function AssistantDialog({
   profiles?: ModelProfile[];
   wakeRequest?: LumenWakeRequest | null;
   onConsumeWake?: () => void;
-}) {
+}
+
+export function AssistantDialog(props: AssistantDialogProps) {
+  const { t } = useTranslation();
+  const { open, onOpenChange } = props;
+  const deck = useConversations(open, props.wakeRequest);
+  const activeTranscript = useRef<HTMLDivElement>(null);
+  const [profileSlot, setProfileSlot] = useState<HTMLDivElement | null>(null);
+  const { maximized, sheetMaximized, dialogRef, toggleMaximized } = useAssistantGlide(open, activeTranscript);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      glide={false}
+      dialogRef={dialogRef}
+      surfaceClassName="vx-assistant-surface"
+      dialogLayers={<>
+        <div className="vx-assistant-shadow" aria-hidden="true" />
+        <div className="vx-assistant-frame" aria-hidden="true">
+          <i className="vx-assistant-frame__top" />
+          <i className="vx-assistant-frame__top-rim" />
+          <i className="vx-assistant-frame__bottom" />
+          <i className="vx-assistant-frame__left" />
+          <i className="vx-assistant-frame__right" />
+          <i className="vx-assistant-frame__tl" />
+          <i className="vx-assistant-frame__tr" />
+          <i className="vx-assistant-frame__bl" />
+          <i className="vx-assistant-frame__br" />
+        </div>
+      </>}
+      title={t("shell:assistant.title")}
+      description={deck.current.service}
+      closeLabel={t("common:a11y.closeDialog")}
+      className={sheetMaximized ? "vx-assistant-dialog vx-assistant-dialog--maximized" : "vx-assistant-dialog"}
+      titleIcon={<LumenMark width={20} height={20} activity={deck.current.phase} />}
+      headerActions={<>
+        <div className="vx-threads__profile" ref={setProfileSlot} />
+        <IconButton label={t("shell:assistant.threads.new")} icon={<Plus />}
+          title={t(deck.full ? "shell:assistant.threads.limit" : "shell:assistant.threads.new")}
+          disabled={deck.full || deck.switching} onClick={deck.add} />
+        <IconButton
+          label={maximized ? t("common:actions.restore") : t("common:actions.maximize")}
+          icon={maximized ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+          aria-pressed={maximized}
+          onClick={toggleMaximized}
+        />
+      </>}
+    >
+      <Collapse open={deck.threads.length > 1}><ConversationTabs deck={deck} /></Collapse>
+      <div className="vx-threads__stage">
+        {deck.threads.map(item => {
+          const active = item.id === deck.selected;
+          return <AssistantConversation key={item.id} {...props}
+            open={open && active} wakeRequest={active ? deck.wake : null}
+            active={active} beforeSelected={item.id < deck.selected} threadId={item.id} report={deck.report} maximized={maximized}
+            activeTranscript={activeTranscript} profileSlot={profileSlot}
+            blockProfileChange={deck.blockProfileChange} />;
+        })}
+      </div>
+    </Dialog>
+  );
+}
+
+interface ConversationProps extends AssistantDialogProps {
+  active: boolean;
+  beforeSelected: boolean;
+  threadId: number;
+  maximized: boolean;
+  activeTranscript: React.RefObject<HTMLDivElement | null>;
+  profileSlot: HTMLDivElement | null;
+  blockProfileChange: boolean;
+  report: (id: number, summary: ThreadSummary) => void;
+}
+
+// Each keyed controller owns its transcript, draft, approval handle, streams
+// and cancellation. The outer window survives switches and owns the glide.
+function AssistantConversation({
+  open, onOpenChange, onConfigure, onMutated, wakeRequest, onConsumeWake, profiles = [],
+  active, beforeSelected, threadId, report, maximized, activeTranscript, profileSlot, blockProfileChange,
+}: ConversationProps) {
+  const { tier } = useMotionTier();
   const { t, i18n } = useTranslation();
   const { managed, status: contextStatus, refreshStatus, profileSwitchGuard, writableInstanceId } = useLumen();
   const [readinessTick, setReadinessTick] = useState(0);
@@ -322,7 +399,6 @@ export function AssistantDialog({
   const sessionIdRef = useRef<string | null>(null);
   // When the conversation last finished a turn; Rust times it out from there.
   const lastTurnAtRef = useRef(0);
-  const { maximized, sheetMaximized, dialogRef, toggleMaximized } = useAssistantGlide(open, transcriptRef);
   const captureStar = useLumenFlight(transcriptRef, open, entries.length === 0, maximized);
   const wakeIdRef = useRef<string | null>(null);
   const afterWakeRef = useRef<{ id: string; useAuto?: boolean } | undefined>(undefined);
@@ -466,12 +542,6 @@ export function AssistantDialog({
     else void loadLocalStatus();
   }, [open, managed, refreshStatus, loadLocalStatus]);
 
-  useEffect(() => {
-    if (!open) return;
-    atLatestRef.current = true;
-    setAtLatest(true);
-  }, [open]);
-
   // Keep the approval card mounted for its exit so the transcript grows
   // smoothly instead of jumping; reduced motion zeroes the CSS duration.
   useEffect(() => {
@@ -501,7 +571,7 @@ export function AssistantDialog({
     if (approvalTimer.current !== undefined) window.clearTimeout(approvalTimer.current);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || !atLatestRef.current) return;
     const el = transcriptRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -555,7 +625,7 @@ export function AssistantDialog({
 
   function handleTranscriptScroll() {
     const el = transcriptRef.current;
-    if (!el) return;
+    if (!el || !open || !el.clientHeight) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const next = distance <= 24;
     atLatestRef.current = next;
@@ -640,14 +710,13 @@ export function AssistantDialog({
     lastRequestRef.current = null;
     setError(null);
     setBusy(true);
-    const live = createLiveAnswer();
+    const live = createLiveAnswer(writing => setAnswerPhase(writing ? "writing" : "waiting"));
     liveAnswer.current = live;
     setAnswerPhase("waiting");
     const preview = {
       signal: live.signal,
       show(text: string) {
         if (live.signal.aborted || liveAnswer.current !== live) return;
-        if (Boolean(text) !== Boolean(live.read())) setAnswerPhase(text ? "writing" : "waiting");
         live.show(text);
       },
     };
@@ -807,6 +876,10 @@ export function AssistantDialog({
   useEffect(() => {
     if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
     if (!status?.ready) return;
+    // Keep the banner and follow-up context on the same diagnosis until the
+    // next automatic crash request can actually start a read-only turn.
+    if (wakeRequest.crashInstanceId && wakeRequest.autoSend
+      && (busy || inFlightRef.current || pendingApprovals.length > 0)) return;
     handledWakeId.current = wakeRequest.id;
     setRepair(null);
     setWakeReason(wakeRequest.reason ?? null);
@@ -1037,39 +1110,40 @@ export function AssistantDialog({
     : 0;
   const shownApprovals = pendingApprovals.length > 0 ? pendingApprovals : approvalSnapshot ?? [];
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      glide={false}
-      dialogRef={dialogRef}
-      surfaceClassName="vx-assistant-surface"
-      dialogLayers={<>
-        <div className="vx-assistant-shadow" aria-hidden="true" />
-        <div className="vx-assistant-frame" aria-hidden="true">
-          <i className="vx-assistant-frame__top" />
-          <i className="vx-assistant-frame__top-rim" />
-          <i className="vx-assistant-frame__bottom" />
-          <i className="vx-assistant-frame__left" />
-          <i className="vx-assistant-frame__right" />
-          <i className="vx-assistant-frame__tl" />
-          <i className="vx-assistant-frame__tr" />
-          <i className="vx-assistant-frame__bl" />
-          <i className="vx-assistant-frame__br" />
-        </div>
-      </>}
-      title={t("shell:assistant.title")}
-      description={headerMeta}
-      closeLabel={t("common:a11y.closeDialog")}
-      className={sheetMaximized ? "vx-assistant-dialog vx-assistant-dialog--maximized" : "vx-assistant-dialog"}
-      titleIcon={<LumenMark width={20} height={20} activity={answerPhase} />}
-      headerActions={<>
-        {switcher && status ? (
+  const titleEntry = entries.find(item => item.role === "user");
+  const title = titleEntry?.role === "user" ? Array.from(titleEntry.content.trim().split("\n", 1)[0]).slice(0, 36).join("") : "";
+  const reviewAdded = input.includes(t("shell:assistant.threads.reviewPrompt"));
+  const occupied = Boolean(entries.length || input || busy || locked);
+  // Applying a tool result can outlive the last streamed fragment.
+  const phase = answerPhase ?? (busy ? "waiting" : null);
+  useLayoutEffect(() => {
+    report(threadId, { title, occupied, locked, switching, service: headerMeta, phase });
+  }, [threadId, report, title, occupied, locked, switching, headerMeta, phase]);
+  useLayoutEffect(() => {
+    if (active) activeTranscript.current = transcriptRef.current;
+  }, [activeTranscript, active, open]);
+  const bornHere = useRef(threadId !== 1 && active && !wakeRequest);
+  useLayoutEffect(() => {
+    if (bornHere.current) textareaRef.current?.focus({ preventScroll: true });
+    bornHere.current = false;
+  }, []);
+  const transition = { duration: motionDuration(tier, "slow"), ease: MOTION.ease };
+  // A tab keeps its scroll offset, text selection and expanded steps while
+  // parked to the same side as its label. Only the selected pane accepts input.
+  const offset = tier === "full" ? (beforeSelected ? "-4%" : "4%") : "0%";
+  const requestReview = () => {
+    const request = t("shell:assistant.threads.reviewPrompt");
+    setRepair(null);
+    setInput(draft => draft.trim() ? draft + "\n\n" + request : request);
+    textareaRef.current?.focus();
+  };
+  return <>
+    {active && profileSlot && switcher && status ? createPortal(
           <Select
             aria-label={t("shell:assistant.profile")}
             className="vx-assistant-profile"
             value={status.profileId}
-            disabled={switching || busy || locked}
+            disabled={blockProfileChange || switching || busy || locked}
             onChange={(value) => void switchProfile(value)}
             options={profiles.map((item) => {
               const state = readiness.get(item.id);
@@ -1077,16 +1151,15 @@ export function AssistantDialog({
                 : item.model || t("shell:assistant.profileNoModel");
               return { value: item.id, label: item.name, metadata, disabled: !item.model || !state?.ready };
             })}
-          />
-        ) : null}
-        <IconButton
-          label={maximized ? t("common:actions.restore") : t("common:actions.maximize")}
-          icon={maximized ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
-          aria-pressed={maximized}
-          onClick={toggleMaximized}
-        />
-      </>}
-    >
+          />,
+      profileSlot) : null}
+    <div className="vx-threads__slot" inert={!active} aria-hidden={!active}>
+      <motion.div className="vx-threads__pane"
+        initial={threadId === 1 ? false : { opacity: 0, x: offset }}
+        animate={active
+          ? { opacity: 1, x: "0%", visibility: "visible" }
+          : { opacity: 0, x: offset, transitionEnd: { visibility: "hidden" } }}
+        transition={transition}>
       <div className="vx-assistant-shell" data-testid="assistant-dialog-body" data-answer-phase={answerPhase ?? undefined}>
         <div className="vx-assistant-bar">
           <span className="vx-assistant-status" data-ready={ready ? "true" : "false"}>
@@ -1204,7 +1277,7 @@ export function AssistantDialog({
                         statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
                         // A sub-agent's report carries its own summary.
                         summary: trace.child ? undefined : visibleSummary(trace, t),
-                        detail: trace.child ? <ChildReport child={trace.child} toolLabel={toolLabel} /> : undefined,
+                        detail: trace.child ? <ChildReport child={trace.child} toolLabel={toolLabel} transcript={transcriptRef} /> : undefined,
                       }))}
                       ariaLabel={t("shell:assistant.toolActivity")}
                       expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}
@@ -1427,7 +1500,7 @@ export function AssistantDialog({
           <span className="vx-assistant-composer__signal" aria-hidden="true"><i /><i /><i /><i /></span>
           <textarea
             ref={textareaRef}
-            data-dialog-autofocus=""
+            data-dialog-autofocus={active ? "" : undefined}
             aria-label={t("shell:assistant.inputLabel")}
             aria-describedby={locked ? lockedHintId : undefined}
             placeholder={
@@ -1454,6 +1527,15 @@ export function AssistantDialog({
             >
               {t("shell:assistant.clear")}
             </Button>
+            {status?.canDelegate && ready ? (
+              <Button className="vx-threads__review" size="sm" variant="ghost" data-added={reviewAdded || undefined}
+                icon={reviewAdded ? <Check size={ICON.sm} /> : <GitFork size={ICON.sm} />}
+                title={t("shell:assistant.threads.reviewHint")}
+                disabled={busy || locked || switching || reviewAdded}
+                onClick={requestReview}>
+                {t("shell:assistant.threads.review")}
+              </Button>
+            ) : null}
             <span className="vx-assistant-composer__hint" aria-hidden="true">{t("shell:assistant.sendHint")}</span>
             <Button
               type="submit"
@@ -1469,6 +1551,7 @@ export function AssistantDialog({
           </div>
         </form>
       </div>
-    </Dialog>
-  );
+      </motion.div>
+    </div>
+  </>;
 }
