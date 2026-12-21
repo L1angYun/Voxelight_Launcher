@@ -111,6 +111,23 @@ fn apply_loader_compatibility(
     }
 }
 
+fn file_dependencies(file: &CfFile) -> impl Iterator<Item = ResourceDependency> + '_ {
+    file.dependencies.iter().map(|dependency| {
+        let kind = match dependency.relation_type {
+            1 => "embedded",
+            2 => "optional",
+            3 => "required",
+            5 => "incompatible",
+            _ => "unknown",
+        };
+        ResourceDependency {
+            project_id: dependency.mod_id.to_string(),
+            kind: kind.into(),
+            name: None,
+        }
+    })
+}
+
 fn curseforge_details(
     project: Project,
     files: Vec<CfFile>,
@@ -124,22 +141,9 @@ fn curseforge_details(
         .filter(|file| client_file(file))
         .take(crate::resources::PROJECT_VERSION_PAGE)
         .map(|file| {
-            for dependency in &file.dependencies {
-                let kind = match dependency.relation_type {
-                    1 => "embedded",
-                    2 => "optional",
-                    3 => "required",
-                    5 => "incompatible",
-                    _ => "unknown",
-                };
-                if seen.insert((dependency.mod_id, kind)) {
-                    dependencies.push(ResourceDependency {
-                        project_id: dependency.mod_id.to_string(),
-                        kind: kind.into(),
-                        name: None,
-                    });
-                }
-            }
+            dependencies.extend(file_dependencies(&file).filter(|dep| {
+                seen.insert((dep.project_id.clone(), dep.kind.clone()))
+            }));
             curseforge_version(&file, minecraft)
         })
         .collect();
@@ -2295,6 +2299,7 @@ fn pinned_metadata(file: &CfFile, kind: ResourceKind) -> VersionLite {
         loaders.push("vanilla".into());
     }
     VersionLite { id: file.id.to_string(), game_versions: file.game_versions.clone(), loaders,
+        dependencies: file_dependencies(file).collect(),
         version_type: "release".into(), date_published: file.file_date.clone() }
 }
 

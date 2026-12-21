@@ -6521,6 +6521,7 @@ mod backup_recovery_tests {
 
         // Both resource providers suggest a free name and validate the submitted one.
         let version = crate::resource_targets::VersionLite {
+            dependencies: Vec::new(),
             id: "mod".into(), game_versions: vec!["1.21.1".into()], loaders: vec!["fabric".into()],
             version_type: "release".into(), date_published: String::new(),
         };

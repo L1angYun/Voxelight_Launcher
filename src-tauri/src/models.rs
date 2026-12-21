@@ -643,7 +643,7 @@ pub struct ResourceVersion {
     pub compatible: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceDependency {
     pub project_id: String,

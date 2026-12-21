@@ -546,14 +546,10 @@ async fn project_versions(
     Ok(versions)
 }
 
-fn modrinth_details(
-    project: Project,
-    versions: Vec<Version>,
-    context: Option<&ResourceContext>,
-) -> ResourceProjectDetails {
+fn modrinth_dependencies(versions: &[Version]) -> Vec<ResourceDependency> {
     let mut dependencies = Vec::new();
     let mut seen = HashSet::new();
-    for version in &versions {
+    for version in versions {
         for dependency in &version.dependencies {
             let Some(project_id) = dependency.project_id.clone() else {
                 continue;
@@ -577,6 +573,15 @@ fn modrinth_details(
             }
         }
     }
+    dependencies
+}
+
+fn modrinth_details(
+    project: Project,
+    versions: Vec<Version>,
+    context: Option<&ResourceContext>,
+) -> ResourceProjectDetails {
+    let dependencies = modrinth_dependencies(&versions);
     let mut game_versions = Vec::new();
     for version in &versions {
         for game in &version.game_versions {
@@ -1660,6 +1665,7 @@ pub(crate) fn no_compatible_version(game: &str, loader: Option<&str>) -> AppErro
 fn version_lite(version: &Version) -> crate::resource_targets::VersionLite {
     crate::resource_targets::VersionLite {
         id: version.id.clone(),
+        dependencies: modrinth_dependencies(std::slice::from_ref(version)),
         game_versions: version.game_versions.clone(),
         loaders: version.loaders.clone(),
         version_type: version.version_type.clone(),

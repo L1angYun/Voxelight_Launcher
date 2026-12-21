@@ -1,6 +1,7 @@
 //! Resource target planning over metadata collected by the command layer.
 
 use crate::errors::{AppError, AppResult};
+use crate::models::ResourceDependency;
 use crate::resources::ResourceKind;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -9,6 +10,7 @@ const MOD_LOADERS: [&str; 4] = ["fabric", "neoforge", "forge", "quilt"];
 
 #[derive(Clone, Debug)]
 pub(crate) struct VersionLite {
+    pub dependencies: Vec<ResourceDependency>,
     pub id: String,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
@@ -43,6 +45,7 @@ pub(crate) struct TargetRow {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resource_version_id: Option<String>,
+    pub dependencies: Vec<ResourceDependency>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -237,6 +240,7 @@ pub(crate) fn rows(
                     compatible: selected.is_some(),
                     reason: reason.map(str::to_string),
                     resource_version_id: selected.map(|version| version.id.clone()),
+                    dependencies: selected.map(|version| version.dependencies.clone()).unwrap_or_default(),
                 },
                 candidate.last_played.as_deref(),
             )
@@ -424,6 +428,7 @@ mod tests {
 
     fn version(id: &str, loaders: &[&str], games: &[&str]) -> VersionLite {
         VersionLite {
+            dependencies: Vec::new(),
             id: id.into(),
             game_versions: games.iter().map(|value| (*value).into()).collect(),
             loaders: loaders.iter().map(|value| (*value).into()).collect(),
@@ -443,6 +448,30 @@ mod tests {
         .into_iter()
         .map(|(id, kind)| (id.into(), kind.into()))
         .collect()
+    }
+
+    #[test]
+    fn aurora_queue_uses_only_the_selected_versions_dependencies() {
+        let mut current = version("current", &["fabric"], &["1.21.1"]);
+        let mut older = version("older", &["fabric"], &["1.20.1"]);
+        for (file, kind) in [(&mut current, "required"), (&mut older, "incompatible")] {
+            file.dependencies.push(ResourceDependency {
+                project_id: "aurora-core".into(),
+                kind: kind.into(),
+                name: None,
+            });
+        }
+        let targets = [
+            candidate("Aurora", Some("1.21.1"), Some("fabric")),
+            candidate("Aurora Forge", Some("1.21.1"), Some("forge")),
+        ];
+        let plan = rows(&targets, &[older, current], ResourceKind::Mod);
+        assert_eq!(plan[0].resource_version_id.as_deref(), Some("current"));
+        assert_eq!(plan[0].dependencies.len(), 1);
+        let wire = serde_json::to_value(&plan[0]).unwrap();
+        assert_eq!(wire["dependencies"][0]["projectId"], "aurora-core");
+        assert_eq!(wire["dependencies"][0]["kind"], "required");
+        assert!(plan[1].dependencies.is_empty());
     }
 
     fn candidate(id: &str, game: Option<&str>, loader: Option<&str>) -> TargetCandidate {
