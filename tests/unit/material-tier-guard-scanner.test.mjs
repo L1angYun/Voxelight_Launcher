@@ -21,6 +21,8 @@ function fixtureGuard(t, content, filename = "src/features/demo/Demo.tsx") {
   write("src/components/ui/AnchoredListbox.tsx", '<GlassSurface variant="menu" className="vx-listbox-surface vx-overlay-motion" />');
   // The owner guard also requires the translucent control and state fills.
   write("src/design/tokens.css", ":root { --surface-panel: #fff; --surface-control: rgb(255 255 255 / .72); --surface-control-hover: rgb(255 255 255 / .82); --fill-hover: rgb(32 35 40 / .05); --fill-selected: rgb(32 35 40 / .08); --fill-pressed: rgb(32 35 40 / .12); }");
+  write("src/features/discover/QueueDock.tsx", 'export const QueueDock = () => <GlassSurface variant="bar" className="vx-queue-surface" role="region" />;');
+  write("src/features/discover/queue.css", ".vx-queue-anchor { position: fixed; }");
   write(filename, content);
   const env = { ...process.env, VX_ROOT: root };
   // A nested runner must not inherit the parent's internal test-worker context.
@@ -43,6 +45,13 @@ test("material owner guard sees a className after a greater-than JSX prop expres
   const result = fixtureGuard(t, 'export const Demo = () => <GlassSurface pressure={count > 0} className="vx-content-lens" />;');
   assert.equal(result.status, 1, "a greater-than expression must not hide the later className");
   assert.match(result.output, /src\/features\/demo\/Demo\.tsx:vx-content-lens/);
+});
+
+test("the Aurora install bar cannot add a second lens for a project tile", t => {
+  const bar = '<GlassSurface variant="bar" className="vx-queue-surface" role="region" />';
+  const result = fixtureGuard(t, `export const QueueDock = () => <>${bar}${bar}</>;`, "src/features/discover/QueueDock.tsx");
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /not ok .*the Aurora install queue owns one fixed bar/);
 });
 
 test("material owner guard retains approved owners when a prop contains a greater-than sign", t => {
