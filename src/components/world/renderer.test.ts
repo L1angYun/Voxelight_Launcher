@@ -224,6 +224,15 @@ describe("WebGL renderer boundary", () => {
     expect(weather().at(-1)?.vertex).toContain("texelFetch(uField");
     r.draw(home, .04, "snow");
     expect(weather().at(-1)?.uniforms.get("uSnow")).toBe(1);
+    const [rain, snow] = weather().slice(-2);
+    expect(rain.uniforms.get("uSnow")).toBe(0);
+    for (const pass of [rain, snow]) {
+      for (const name of ["uFall", "uFrost"]) {
+        expect(pass.uniforms.get(name)).toBeGreaterThan(0);
+        expect(pass.uniforms.get(name)).toBeLessThan(1);
+        expect(pass.uniforms.get(name)).toBe(t.uniforms.get(name));
+      }
+    }
     r.setTier({ kind: "static", grid: 110, particleSide: 0, dprCap: 1, forceSolid: true });
     t.voxelDraws.length = 0;
     r.draw(home, .04, "rain");

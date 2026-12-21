@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Terrain and lighting algorithms ported from the approved crystal-world concept.
+import { WEATHER_FRONT } from "./weather";
 import { GLYPH_PATH } from "./glyphConstellation";
 
 // A GLSL float literal (GLSL ES has no implicit int-to-float conversion).
@@ -37,6 +38,8 @@ out vec4 o;
 uniform sampler2D uPrev;
 uniform float uCloud, uCloudClock, uT, uProfile, uFront, uRingAmp, uBand, uPtrOn, uDecay, uN, uSpan;
 uniform vec2 uPtr, uOrigin, uOffset, uSunXZ;
+uniform mat4 uWeatherVP;
+${WEATHER_FRONT}
 ${NOISE}
 float H(vec2 p) {
   float n = fbm(p * .035 + vec2(uT * .006, 0.));
@@ -71,7 +74,12 @@ void main() {
   // The cast shadow drifts in the same direction and on the same clock as the sky.
   float ridge = mix(1.-smoothstep(-84.,-38.,p.y),smoothstep(4.,18.,h),uProfile);
   float shade = sin(p.x*.105+p.y*.066-uCloudClock*.22+cloud*2.);
-  cloud *= 1.-.62*ridge*uCloud*smoothstep(-.25,.62,shade);
+  float cover = uCloud;
+  if (cover > 0. && cover < 1.) {
+    vec4 clip = uWeatherVP * vec4(p.x, h, p.y, 1.);
+    cover = weatherFront(cover, .5 + .5 * clip.xy / max(.01, clip.w));
+  }
+  cloud *= 1.-.62*ridge*cover*smoothstep(-.25,.62,shade);
   cloud *= mix(.5, 1., smoothstep(-34., 26., p.x));
   o = vec4(floor(encoded / 256.) / 255., mod(encoded, 256.) / 255., (1. - shadow) * cloud, heat);
 }`;
@@ -451,7 +459,9 @@ out vec4 o;
 uniform vec3 uHaze, uInk, uPoint;
 uniform float uHorizon, uDots, uDotPitch, uDotR, uCanvasH, uLight;
 uniform vec4 uQuietBand;
-uniform float uCloudCover, uCloudClock, uAspect;
+uniform float uCloudCover, uCloudClock, uAspect, uFall, uFrost;
+uniform vec3 uAccent;
+${WEATHER_FRONT}
 
 // A low shelf, two raised terraces and a detached wisp. Translate the
 // whole silhouette at subpixel speed so its steps never pop between cells.
@@ -506,7 +516,13 @@ void main() {
     float nearCloud = bank(nearP);
     float farCloud = bank(farP);
     float gap = smoothstep(.075, .185, abs(vUv.x - .62));
-    float veil = uCloudCover * quiet * gap * smoothstep(.59, .68, vUv.y) * (1. - smoothstep(.82, .92, vUv.y));
+    // Wind catches the lit edge of each bank. The loose pixels travel
+    // with the front and vanish at both endpoints, even on reversal.
+    float cover = weatherFront(uCloudCover, vUv);
+    float wet = weatherFront(uFall, vUv);
+    float ice = weatherFront(uFrost, vUv);
+    float edge = 4. * max(cover*(1.-cover), max(wet*(1.-wet), wet*ice*(1.-ice)));
+    float veil = quiet * gap * smoothstep(.59, .68, vUv.y) * (1. - smoothstep(.82, .92, vUv.y));
     // The bright top breaks into the same stipple as the slopes. When
     // rendered on paper, keep the stronger ink on the underside instead.
     float crown = smoothstep(-.65, 2.5, nearP.y);
@@ -516,11 +532,21 @@ void main() {
     vec2 inCell = mod(p, cell) - cell * .5;
     float stipple = 1. - smoothstep(.10, .25, length(inCell) / cell);
     float grain = mix(1., .52 + 1.85 * stipple, min(1., uDots));
-    float cloudInk = veil * (mass * grain + .048 * smoothstep(.62, .79, vUv.y));
+    float cloudInk = veil * cover * (mass * grain + .048 * smoothstep(.62, .79, vUv.y));
     vec3 lining = mix(uPoint, uInk, .32);
     vec3 tint = mix(uPoint, lining, (1. - light) * nearCloud);
     premul = mix(premul, tint, cloudInk);
     a += cloudInk * (1. - a);
+    if (edge > 0.) {
+      float lane = floor(sky.y * 1.6);
+      float slip = mod(lane * 7. + 2., 13.) / 13.;
+      float gust = mod(sky.x - uCloudClock * (3. + slip) + 23.*slip, 24.) / 24.;
+      float dash = smoothstep(.36 + .43 * slip, .98, gust) * (1. - smoothstep(.98, 1., gust));
+      dash *= 1. - smoothstep(.04, .18, abs(mod(sky.y * 1.6, 1.) - .5));
+      float gleam = veil * edge * (.12 + .26 * nearCloud + .40 * dash + .32 * stipple);
+      premul = mix(premul, mix(uPoint, uAccent, .65), gleam);
+      a += gleam * (1. - a);
+    }
   }
   float outA = clamp(a + d * (1. - a), 0., 1.);
   vec3 outRgb = mix(premul + uPoint * d, premul * (1. - d) + uPoint * d, uLight);

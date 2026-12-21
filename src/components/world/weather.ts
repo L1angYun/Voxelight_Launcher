@@ -2,31 +2,50 @@
 import { MOTION } from "../../design/motion";
 import type { WorldWeather } from "./types";
 
-/** Use the renderer's clock so weather sleeps with the world, including GPU backpressure. */
+/** Keep the three fronts independent. Reversing a switch retraces its
+ * current position, even halfway through turning rain into snow. */
 export class Weather {
   cloud = 0;
-  rain = 0;
-  snow = 0;
+  fall = 0;
+  frost = 0;
   time = 0;
+  drift = 0;
+
+  get rain() { return this.fall * (1 - this.frost); }
+  get snow() { return this.fall * this.frost; }
 
   step(mode: WorldWeather, seconds: number, animated: boolean) {
     if (!animated) {
-      this.cloud = this.rain = this.snow = 0;
+      this.cloud = this.fall = this.frost = 0;
       return;
     }
     const dt = Math.max(0, Math.min(.05, seconds));
-    const blend = 1 - Math.exp(-dt * 3 / MOTION.duration.ambient);
-    const fade = (from: number, to: boolean) => {
-      const target = Number(to);
-      const next = from + (target - from) * blend;
-      return Math.abs(next - target) < .008 ? target : next;
-    };
-    this.cloud = fade(this.cloud, mode !== "clear");
-    this.rain = fade(this.rain, mode === "rain");
-    this.snow = fade(this.snow, mode === "snow");
-    if (this.cloud > 0) this.time += dt;
+    const step = dt / (2 * MOTION.duration.ambient);
+    const advance = (from: number, on: boolean) => on ? Math.min(1, from + step) : Math.max(0, from - step);
+    const wet = mode === "rain" || mode === "snow";
+    // Set the first drop's kind before it becomes visible. When drying
+    // out, keep the mix until the last particles have left the screen.
+    if (!this.fall) this.frost = Number(mode === "snow");
+    else if (wet) this.frost = advance(this.frost, mode === "snow");
+    this.cloud = advance(this.cloud, mode !== "clear");
+    this.fall = advance(this.fall, wet);
+    if (this.cloud > 0) {
+      this.time += dt;
+      // The wind picks up between endpoints. Never accelerate falling
+      // particles or change their impact times to speed up the clouds.
+      const gust = (t: number) => t * (1 - t);
+      this.drift += dt * (1 + 36 * Math.max(gust(this.cloud), gust(this.fall), this.fall * gust(this.frost)));
+    }
   }
 }
+
+// Sky, projected slopes and precipitation all sample the same slanted
+// front. The sky leads the ground, and both endpoints are exact.
+export const WEATHER_FRONT = `
+float weatherFront(float progress, vec2 uv) {
+  float x = dot(clamp(uv, 0., 1.), vec2(.8, -.2)) + .2;
+  return smoothstep(.63*x, .63*x + .37, progress);
+}`;
 
 // Reuse the scene's cube mesh and depth buffer. A drop and its two splash
 // fragments share a landing cell. Keep the impact on that same terrace even
@@ -38,11 +57,12 @@ layout(location=1) in vec3 aNor;
 uniform mat4 uVP;
 uniform sampler2D uField;
 uniform vec2 uOffset;
-uniform float uSpan, uN, uTime, uSnow, uGain, uLight, uLat;
+uniform float uSpan, uN, uTime, uSnow, uFall, uFrost, uLight, uLat;
 uniform vec3 uEye, uPoint, uAccent, uInk;
 out vec4 vColour;
 out vec3 vLocal;
 out float vFrost;
+${WEATHER_FRONT}
 float seed(float n) {
   vec3 p = fract(vec3(n) * vec3(.1031,.1030,.0973));
   p += dot(p,p.yzx+33.33);
@@ -99,6 +119,9 @@ void main() {
   }
   vec4 center = uVP*vec4(xz.x,y,xz.y,1.);
   vec2 screen = center.xy / max(.01,center.w);
+  vec2 uv = screen*.5+.5;
+  float ice = weatherFront(uFrost, uv);
+  fade *= weatherFront(uFall, uv) * (snow ? ice : 1.-ice);
   // Leave a quiet area over the dock, the title and the top bar.
   fade *= max(smoothstep(-.47,-.1,screen.x),smoothstep(.13,.55,screen.y));
   fade *= 1.-smoothstep(.70,.88,screen.y);
@@ -112,7 +135,7 @@ void main() {
     vec3 ice = mix(uInk, uAccent, .32);
     facet = mix(ice, vec3(1.), smoothstep(-.4, .48, aNor.y + aNor.z*.42));
   }
-  vColour = vec4(facet, fade*uGain*mix(.88,.72,uLight*(1.-uSnow)));
+  vColour = vec4(facet, fade*mix(.88,.72,uLight*(1.-uSnow)));
   gl_Position = uVP * vec4(vec3(xz.x,y,xz.y)+local,1.);
 }`;
 

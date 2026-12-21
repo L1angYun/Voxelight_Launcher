@@ -657,7 +657,10 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     fullscreen(c.terrain, to.framebuffer, f.grid, f.grid);
     bind(c.terrain, "uPrev", from.texture);
     scalar(c.terrain, "uCloud", weather.cloud);
-    scalar(c.terrain, "uCloudClock", weather.time);
+    scalar(c.terrain, "uCloudClock", weather.drift);
+    if (weather.cloud > 0 && weather.cloud < 1) {
+      gl.uniformMatrix4fv(uniform(c.terrain, "uWeatherVP"), false, camera.viewProj);
+    }
     scalar(c.terrain, "uT", terrainTime); scalar(c.terrain, "uProfile", frame.profile);
     scalar(c.terrain, "uFront", animated ? ring : 0); scalar(c.terrain, "uRingAmp", animated ? frame.ringAmp : 0);
     scalar(c.terrain, "uBand", band); scalar(c.terrain, "uPtrOn", pointerStrength);
@@ -686,7 +689,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     vector3(c.sky, "uHaze", haze); vector3(c.sky, "uInk", active.ink); vector3(c.sky, "uPoint", active.point);
     scalar(c.sky, "uHorizon", frame.horizon); scalar(c.sky, "uDots", lat * frame.runDim);
     scalar(c.sky, "uCloudCover", weather.cloud);
-    scalar(c.sky, "uCloudClock", weather.time);
+    scalar(c.sky, "uCloudClock", weather.drift);
+    vector3(c.sky, "uAccent", active.accent);
+    scalar(c.sky, "uFall", weather.fall); scalar(c.sky, "uFrost", weather.frost);
     scalar(c.sky, "uAspect", aspect);
     scalar(c.sky, "uDotPitch", dotPitch); scalar(c.sky, "uDotR", dotRadius);
     vector4(c.sky, "uQuietBand", quiet);
@@ -762,17 +767,18 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
         gl.uniformMatrix4fv(uniform(p, "uVP"), false, camera.viewProj);
         vector2(p, "uOffset", OFFSET);
         scalar(p, "uN", f.grid); scalar(p, "uSpan", SPAN);
+        scalar(p, "uFall", weather.fall); scalar(p, "uFrost", weather.frost);
         scalar(p, "uTime", weather.time); scalar(p, "uLat", lat);
         scalar(p, "uLight", Number(active.light));
         vector3(p, "uEye", frame.eye); vector3(p, "uInk", active.ink);
         vector3(p, "uAccent", active.accent); vector3(p, "uPoint", active.point);
         const count = f.grid <= 110 ? 350 : 760;
         if (weather.rain) {
-          scalar(p, "uSnow", 0); scalar(p, "uGain", weather.rain);
+          scalar(p, "uSnow", 0);
           gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count * 3);
         }
         if (weather.snow) {
-          scalar(p, "uSnow", 1); scalar(p, "uGain", weather.snow);
+          scalar(p, "uSnow", 1);
           gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
         }
         gl.disable(gl.BLEND); gl.depthMask(true);
