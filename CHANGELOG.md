@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Crash diagnosis keeps the exception chain.** Lumen can read a complete redacted report when it fits and request more pages of longer reports and logs. Listing OpenGL in the system details no longer turns a mod failure into a graphics diagnosis.
+- **Launch progress stays on track.** The percentage follows the whole launch as file counters reset. A new attempt starts fresh.
+- **The update dialog has one scrollbar.** Long release notes fit below the download progress, with the Cancel button still in view.
+
 ## [0.7.3] - 2026-12-20
 
 Voxelight now backs up supported standalone instances before updating Fabric in place. It also remembers the last instance you selected and gives Lumen more room when maximized.
