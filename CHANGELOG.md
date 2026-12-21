@@ -11,16 +11,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- **Switch conversations in Lumen.** Keep up to three conversations open during a launcher session. Each keeps its own draft, replies, approvals and diagnostic context. Read-only crash checks for different instances open separately.
-- **Request a second look.** On supported services, add a request for a read-only subagent to review installed versions or memory. Review the draft before sending. When Lumen calls the subagent, its findings appear under the step that requested them.
-- **Change the weather from Home.** Choose a clear sky, clouds, rain or snow over the animated world, including when using a custom wallpaper.
+- **Switch conversations in Lumen.** Keep up to three conversations open during a launcher session. Each keeps its own draft, replies, approvals and diagnostic context. Different instances get separate crash checks. A trail of dots leads from the plus button to the welcome star in a new conversation.
+- **Give a subagent a task.** On supported services, ask Lumen to choose a task or suggest an environment check, a content inventory or crash triage. Edit the draft before sending. When Lumen calls a read-only subagent, its findings appear under the corresponding step.
+- **Change the weather from Home.** Choose a clear sky, clouds, rain or snow over the animated world, including when using a custom wallpaper. Two layers of clouds drift across the sky and cast moving shadows on the hills.
 
 ### Fixed
 
 - **Beta checks wait for a better answer.** If the first source reports an older version than one already seen, the other source gets its full timeout. A stable release on Gitee's latest link alone cannot confirm that the Beta channel is up to date.
 - **Icons land once in the Discover queue.** The count changes immediately. Each icon joins the stack only after flying in from its project, even when adding several in quick succession.
 - **Content checks stay with the instance.** Checking for updates no longer fills the download history, shows a zero-file download or adds to the toolbar count. The download panels use a lighter frost with the same protection for text over photos.
-- **Lumen reveals replies in short phrases.** Only new text fades in. Earlier lines stay steady, and reduced motion skips the effect.
+- **Content keeps its columns.** Selecting Mods while the first file scan was still running could stack every field on a separate line. The list now stays aligned and the file drop hint fades in and out without flashing the whole window.
+- **Lumen reveals replies gradually.** New text fades in as earlier words finish appearing. The last part of the answer continues the same transition when streaming ends. Reduced motion skips the effect.
 - **Diagnostics stay with the right launch.** Lumen ignores old entries in an appended game log, detects when the log has moved between pages and waits for an explicit end to a diagnosis before offering a repair.
 - **Quick Play stays on target.** Keyboard and pointer selection agree, hidden server addresses stay hidden, and a repaired private client can be used if the public file is unreadable. Home identifies a different instance being prepared and keeps Quick Play available after a failed start.
 - **Shortcut Help and search close smoothly.** Pressing Escape keeps the content in one column until the panel has faded away.
