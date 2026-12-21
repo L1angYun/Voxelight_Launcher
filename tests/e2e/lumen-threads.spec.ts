@@ -24,9 +24,10 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
       if (name === "assistant_chat" && data) {
         const request = args!.request as { sessionId: string; prompt: string };
         sessions.push(request.sessionId);
+        Object.assign(window, { sentPrompt: request.prompt });
         if (sessions.length === 1) {
           await new Promise<void>(resolve => Object.assign(window, { finishAurora: resolve }));
-          Object.assign(data, { reply: "已核对 Aurora 的内存分配。", traces: [{
+          Object.assign(data, { reply: "已核对 Aurora 的内存分配。\n\n可以先保留 4 GB。\n\n启动卡顿还需要核对最近一次的启动日志。", traces: [{
             id: "review", name: "delegate_task", arguments: {}, tier: "readOnly", status: "executed",
             child: { id: "reviewer", role: "environment", task: "复核当前内存设置", state: "completed",
               summary: "当前实例分配了 4 GB 内存。", unknowns: [], calls: [],
@@ -47,27 +48,13 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
   const close = dialog.getByRole("button", { name: "关闭当前对话", exact: true });
   const tabs = dialog.getByRole("tab");
   const ids = () => page.evaluate(() => (window as unknown as { sessions: string[] }).sessions);
-  await field.fill("检查 Aurora 的内存");
-  const delegate = current.getByRole("button", { name: "子代理", exact: true });
-  const choose = async (name: string) => {
-    await delegate.click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
-    await expect(field).toBeFocused();
-  };
-  await choose("自动分工");
-  await expect(field).toHaveValue(/独立调查/);
-  await choose("内容清点");
-  await expect(field).toHaveValue(/^检查 Aurora 的内存\n\n请让子代理清点[^\n]*兼容问题。$/);
-  await choose("崩溃排查");
-  await expect(field).toHaveValue(/^检查 Aurora 的内存\n\n请让子代理查看[^\n]*崩溃分类/);
-  await choose("崩溃排查");
-  await expect(field).toHaveValue("检查 Aurora 的内存");
-  await choose("环境分析");
-  await expect(field).toHaveValue(/^检查 Aurora 的内存\n\n请让子代理分析/);
-  await expect.poll(() => field.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+  const prompt = "检查 Aurora 的内存和启动卡顿";
+  await field.fill(prompt);
+  await expect(current.getByRole("button", { name: "子代理", exact: true })).toHaveCount(0);
   expect(await ids()).toEqual([]);
   await field.press("Enter");
   await expect.poll(ids).toHaveLength(1);
+  expect(await page.evaluate(() => (window as unknown as { sentPrompt: string }).sentPrompt)).toBe(prompt);
   const statusReads = () => page.evaluate(() => (window as unknown as { statusReads: number }).statusReads);
   const opened = await statusReads();
   await add.click();
@@ -103,7 +90,7 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
   await expect(child.getByRole("button")).toHaveAttribute("aria-expanded", "true");
   await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBeLessThan(2);
   await fact.scrollIntoViewIfNeeded();
-  await expect(current.locator(".vx-assistant-child__tag")).toHaveText("环境分析");
+  await expect(current.locator(".vx-assistant-child__tag")).toHaveText("子代理");
   await page.screenshot({ path: info.outputPath("aurora-threads.png") });
   await field.fill("再查一下版本");
   await field.press("Enter");

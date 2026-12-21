@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { useMotionTier } from "../../design/useMotionTier";
 import { MOTION, motionDuration } from "../../design/motion";
-import { DelegationMenu } from "./DelegationMenu";
 import { useNewConversationFlight } from "./useNewConversationFlight";
 import { ConversationTabs, useConversations, type ThreadSummary } from "./ConversationDeck";
 import { useTranslation } from "react-i18next";
@@ -1529,22 +1528,6 @@ function AssistantConversation({
             >
               {t("shell:assistant.clear")}
             </Button>
-            {status?.canDelegate && ready ? (
-              <DelegationMenu draft={message} disabled={busy || locked || switching}
-                onChange={draft => {
-                  setRepair(null);
-                  setInput(draft);
-                  const field = textareaRef.current;
-                  field?.focus();
-                  // The editable request may start below the two-line field.
-                  requestAnimationFrame(() => {
-                    if (field && document.activeElement === field && field.value === draft) {
-                      field.setSelectionRange(draft.length, draft.length);
-                      field.scrollTop = field.scrollHeight;
-                    }
-                  });
-                }} />
-            ) : null}
             <span className="vx-assistant-composer__hint" aria-hidden="true">{t("shell:assistant.sendHint")}</span>
             <Button
               type="submit"

@@ -773,17 +773,7 @@
       "close": "Cerrar conversación actual",
       "limit": "Puedes abrir hasta 3 conversaciones a la vez",
       "held": "Cierra una conversación inactiva para iniciar el nuevo diagnóstico.",
-      "working": "Respondiendo",
-      "delegate": "Subagente",
-      "delegateHint": "Añade una tarea al borrador. Al enviarlo, Lumen decidirá si usa un subagente de solo lectura.",
-      "auto": "Reparto automático",
-      "autoPrompt": "Delega una parte independiente de la investigación en un subagente y resume las pruebas y sugerencias. Indica si no se usó ninguno.",
-      "environment": "Analizar el entorno",
-      "environmentPrompt": "Pide a un subagente que analice las versiones instaladas y la memoria asignada y sugiera ajustes.",
-      "inventory": "Revisar contenido",
-      "inventoryPrompt": "Pide a un subagente que enumere los mods y recursos de esta instancia e identifique posibles incompatibilidades.",
-      "troubleshooting": "Investigar el fallo",
-      "troubleshootingPrompt": "Pide a un subagente que consulte la clasificación del fallo de esta instancia y sugiera qué comprobar después según las pruebas disponibles."
+      "working": "Respondiendo"
     },
     "child": {
       "label": "Subagente",
