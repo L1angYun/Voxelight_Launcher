@@ -96,7 +96,7 @@ export interface Config {
   updateChannel: "auto" | "stable" | "beta";
   tourCompleted?: boolean;
   /** Missing on 0.7 profiles. Only the dedicated tour command advances this value. */
-  tourVersion?: string;
+  tourVersion?: string | null;
   assistant?: import("./assistantTypes").AssistantConfigV2;
   assistantProvider: "openai" | "anthropic";
   assistantBaseUrl: string;
@@ -461,6 +461,7 @@ export const defaults: Config = {
   updateSource: "auto",
   updateChannel: "auto",
   tourCompleted: false,
+  tourVersion: null,
   assistantProvider: "openai",
   assistantBaseUrl: "",
   assistantModel: "",
