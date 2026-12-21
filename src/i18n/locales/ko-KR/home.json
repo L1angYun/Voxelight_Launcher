@@ -36,7 +36,26 @@
   "files": "{{completed}} / {{total}}개 파일",
   "filesChecked": "{{completed}}개 파일 확인됨",
   "progress": "준비 진행률",
+  "launchSteps": {
+    "metadata": "버전",
+    "files": "파일",
+    "java": "Java",
+    "environment": "환경",
+    "account": "계정",
+    "starting": "실행"
+  },
+  "launchHelp": {
+    "metadata": "게임 버전과 연결을 확인하세요.",
+    "files": "연결과 디스크 여유 공간을 확인하세요.",
+    "java": "Java 경로와 버전을 확인하세요.",
+    "environment": "게임 폴더 쓰기 권한을 확인하세요.",
+    "account": "연결과 로그인 상태를 확인하세요.",
+    "starting": "인스턴스 로그에서 실행 오류를 확인하세요."
+  },
   "stages": {
+    "metadata": "버전 정보 읽는 중",
+    "java-check": "Java 확인 중",
+    "account-check": "로그인 상태 확인 중",
     "queued": "준비 대기 중",
     "download": "파일 다운로드 중",
     "assets": "에셋 준비 중",

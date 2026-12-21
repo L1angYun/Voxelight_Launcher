@@ -53,6 +53,9 @@ describe("feature registries", () => {
     ["loader-libraries", "Verifying loader libraries", "校验加载器依赖"],
     ["loader-installer", "Running loader installer", "运行加载器安装器"],
     ["java-runtime", "Installing Java runtime", "安装 Java 运行时"],
+    ["java-check", "Checking Java", "正在检查 Java"],
+    ["natives", "Preparing game environment", "正在准备游戏环境"],
+    ["account-check", "Checking sign-in", "正在检查登录状态"],
   ] as const;
 
   it.each(combinedStages)("labels the combined resource stage %s in both supported languages", async (stage, english, chinese) => {

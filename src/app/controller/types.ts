@@ -41,6 +41,8 @@ export interface LauncherContextValue {
   startingAgain?: boolean;
   /** The instance whose launch is being prepared, whatever is selected meanwhile. */
   preparingInstanceId?: string;
+  /** The last preparation error survives progress cleanup until the next attempt. */
+  failedLaunch?: { instanceId: string; stage: string };
   progress: Progress | null;
   resourceProgress: Progress | null;
   logs: LogEntry[];

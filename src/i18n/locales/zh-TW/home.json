@@ -36,7 +36,26 @@
   "files": "{{completed}} / {{total}} 個檔案",
   "filesChecked": "已檢查 {{completed}} 個檔案",
   "progress": "準備進度",
+  "launchSteps": {
+    "metadata": "版本",
+    "files": "檔案",
+    "java": "Java",
+    "environment": "環境",
+    "account": "帳號",
+    "starting": "啟動"
+  },
+  "launchHelp": {
+    "metadata": "檢查遊戲版本和網路後再試。",
+    "files": "檢查網路和磁碟空間後再試。",
+    "java": "請檢查 Java 路徑和版本。",
+    "environment": "檢查遊戲資料夾的寫入權限。",
+    "account": "檢查網路和帳號登入狀態。",
+    "starting": "開啟實例記錄查看啟動錯誤。"
+  },
   "stages": {
+    "metadata": "正在解析版本",
+    "java-check": "正在檢查 Java",
+    "account-check": "正在檢查登入狀態",
     "queued": "等待準備",
     "download": "正在下載檔案",
     "assets": "正在準備資源",

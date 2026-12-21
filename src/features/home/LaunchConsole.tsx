@@ -23,6 +23,7 @@ import { capsuleAccentShares } from "../../design/accent";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
+import { LaunchSteps, launchStep } from "./LaunchSteps";
 import {
   deriveConsolePhase,
   finalizeProgress,
@@ -236,10 +237,14 @@ export function LaunchConsole({
   otherRunning,
   runningStatus,
   exitedCode,
+  failedStage,
+  checkAccount = true,
 }: {
   instance?: Instance;
   runningGame?: RunningGame;
   exitedCode?: string | null;
+  failedStage?: string;
+  checkAccount?: boolean;
   onLaunch: () => Promise<void>;
   onStop: () => Promise<void>;
   onCancel: () => Promise<void>;
@@ -708,6 +713,9 @@ export function LaunchConsole({
     ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(snapshot.percent)
     : "";
   const stageKey = visualStageKey;
+  const failedStep = visualPhase === "idle" && !busy && !blockedReason ? launchStep(failedStage) : undefined;
+  const currentStep = failedStep ?? (visualPhase === "preparing" || visualPhase === "starting"
+    ? launchStep(visualStageKey) : undefined);
   const stage = visualPhase === "starting"
     ? t("home:stages.starting")
     : i18n.exists(`home:stages.${stageKey}`)
@@ -814,6 +822,9 @@ export function LaunchConsole({
       // The capsule owns the live elapsed figure; the status line carries the
       // stable runtime facts (Java, memory) so it is not a 1 Hz live region.
       return { text: "", role: null, wrap: false };
+    }
+    if (failedStep) {
+      return { text: t(`home:launchHelp.${failedStep}`), role: "status", wrap: true };
     }
     if (exitedCode) {
       return { text: t("home:exited", { code: exitedCode }), role: "status", wrap: false };
@@ -1017,7 +1028,11 @@ export function LaunchConsole({
     <div className="vx-launch-console" data-state={visualPhase} data-surface={surfaceKind(surfaceState)}
       data-capsule-look={legacy ? "legacy" : "tinted"}>
       <span className="sr-only" role="status" aria-atomic="true" data-launch-announcement>{announcement}</span>
-      {meta ? <div className="vx-launch-console__meta">{meta}</div> : null}
+      {meta || currentStep ? (
+        <div className="vx-launch-console__meta">
+          {currentStep ? <LaunchSteps current={currentStep} failed={!!failedStep} checkAccount={checkAccount} /> : meta}
+        </div>
+      ) : null}
       {picker ? <div className="vx-launch-console__picker" data-no-world-interaction>{picker}</div> : null}
       {account ? <div className="vx-launch-console__account" data-no-world-interaction>{account}</div> : null}
       <div
@@ -1110,7 +1125,7 @@ export function LaunchConsole({
           ) : (
             <span className="vx-launch-console__status-text">{liveStatus.text}</span>
           )}
-          {exitedCode && onOpenLogs && visualPhase === "idle" ? (
+          {(exitedCode || failedStep === "starting") && onOpenLogs && visualPhase === "idle" ? (
             <button type="button" className="vx-launch-console__status-link" onClick={onOpenLogs}>
               {t("home:logs")}
             </button>

@@ -36,7 +36,26 @@
   "files": "Archivos: {{completed}} / {{total}}",
   "filesChecked": "Archivos comprobados: {{completed}}",
   "progress": "Progreso de preparación",
+  "launchSteps": {
+    "metadata": "Versión",
+    "files": "Archivos",
+    "java": "Java",
+    "environment": "Entorno",
+    "account": "Cuenta",
+    "starting": "Inicio"
+  },
+  "launchHelp": {
+    "metadata": "Comprueba la versión y la conexión.",
+    "files": "Revisa la conexión y el espacio libre.",
+    "java": "Comprueba la ruta y la versión de Java.",
+    "environment": "Revisa los permisos de la carpeta del juego.",
+    "account": "Comprueba la conexión y la sesión.",
+    "starting": "Consulta los errores de inicio en el registro."
+  },
   "stages": {
+    "metadata": "Leyendo la versión",
+    "java-check": "Comprobando Java",
+    "account-check": "Comprobando la sesión",
     "queued": "Esperando para preparar",
     "download": "Descargando archivos",
     "assets": "Preparando recursos",

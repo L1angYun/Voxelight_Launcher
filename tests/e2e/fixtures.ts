@@ -705,8 +705,12 @@ export async function installLauncherFixture(
     const listeners = new Map<string, Map<number, number>>();
     const cancelledTasks = new Set<string>();
     let finishFixtureLaunch = () => {};
+    let failFixtureLaunch = () => {};
     const manualLaunchCompletion = options.manualLaunchCompletion
-      ? new Promise<void>(resolve => { finishFixtureLaunch = resolve; })
+      ? new Promise<void>((resolve, reject) => {
+        finishFixtureLaunch = resolve;
+        failFixtureLaunch = () => reject({ code: "auth.sessionChanged", params: {} });
+      })
       : null;
     if (manualLaunchCompletion) {
       Object.defineProperty(window, "__completeFixtureLaunch", { value: finishFixtureLaunch });
@@ -1637,6 +1641,18 @@ export async function installLauncherFixture(
               publishTasks();
               emit("launcher://progress", { taskId, operation: "launch", versionId: reservation.versionId, stage: task.stage,
                 completed: task.completed, total: task.total, bytesCompleted: 0, bytesTotal: 0, message: task.message });
+            }
+            if (manualLaunchCompletion) {
+              Object.defineProperty(window, "__fixtureLaunchStep", {
+                configurable: true,
+                value: (stage: string, fail: boolean) => {
+                  emit("launcher://progress", {
+                    taskId, operation: "launch", versionId: reservation.versionId, stage,
+                    completed: 0, total: 0, bytesCompleted: 0, bytesTotal: 0, message: "",
+                  });
+                  if (fail) failFixtureLaunch();
+                },
+              });
             }
             const startingMs = Math.max(0, options.launchStartingMs ?? 0);
             // Retain the original timer even after cancel to ensure its late resolve has no launch effect.

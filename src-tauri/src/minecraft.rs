@@ -5871,7 +5871,7 @@ async fn prepare_launch_install_and_java<'a>(
     config: &Config,
     instance: Option<&'a crate::models::Instance>,
     resolver: &(dyn Fn(&str) -> String + Sync),
-) -> Result<(Value, JavaRuntime, Option<&'a str>), String> {
+) -> Result<(Value, JavaRuntime, Option<&'a str>, InstallCompletion), String> {
     let (_, metadata, completion) =
         install_with_config(state, app, id, config, false, resolver).await?;
     let loader = instance
@@ -5884,13 +5884,12 @@ async fn prepare_launch_install_and_java<'a>(
             .is_some_and(|path| !path.trim().is_empty())
     });
     let constraint = java_constraint(&metadata, loader);
+    // A pinned or locally installed runtime never emits a java-runtime download.
+    progress_optional(app, state, id, "java-check", 0, 0, 0, 0, "检查 Java 版本和路径");
     let java = select_or_install_java_constrained(state, app, config, &metadata, constraint, resolver, false)
         .await
         .map_err(|error| name_java_pin_source(error, instance_pin))?;
-    // The launch's `complete` means the game can start now: the version files
-    // are verified and any Java download has finished.
-    report_install_complete(app, state, id, &completion);
-    Ok((metadata, java, loader))
+    Ok((metadata, java, loader, completion))
 }
 
 async fn launch_prepared(
@@ -5948,9 +5947,10 @@ async fn launch_prepared(
     let custom = custom_jvm_arguments(&config.jvm_arguments)?;
     let managed_proxy_args = launch_proxy_args(&config, instance, &custom)?;
     let game_dir = game_directory(&config, &id, instance)?;
-    let (metadata, java, loader) =
+    let (metadata, java, loader, completion) =
         prepare_launch_install_and_java(&state, Some(&app), &id, &config, instance, &identity_url)
             .await?;
+    progress_optional(Some(&app), &state, &id, "natives", 0, 0, 0, 0, "准备原生库和游戏运行环境");
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
     let mut launch_scratch = crate::process_output::LaunchScratch::create(&game_dir)?;
     let natives = prepare_natives(&metadata, &root, &launch_scratch)?;
@@ -5971,6 +5971,7 @@ async fn launch_prepared(
     };
     // Refresh after dependency downloads, immediately before constructing game arguments.
     let (credentials, refresh_guard) = if account.account_type != "offline" {
+        progress_optional(Some(&app), &state, &id, "account-check", 0, 0, 0, 0, "检查游戏账号登录状态");
         let auth = app
             .try_state::<Arc<crate::auth::AuthService>>()
             .ok_or("认证服务未初始化")?;
@@ -5983,6 +5984,9 @@ async fn launch_prepared(
     } else {
         (None, None)
     };
+    // Home switches to Starting on complete. A failed account refresh must
+    // still belong to preparation, even when every game file was cached.
+    report_install_complete(Some(&app), &state, &id, &completion);
     let username = credentials
         .as_ref()
         .map(|c| c.username.as_str())
@@ -7263,7 +7267,11 @@ mod tests {
                 .iter()
                 .position(|stage| stage == "java-runtime")
                 .expect("the Java download reports its stage");
-            assert!(download < java, "{stages:?}");
+            let check = stages
+                .iter()
+                .position(|stage| stage == "java-check")
+                .expect("the Java check must precede a possible runtime download");
+            assert!(download < check && check < java, "{stages:?}");
             assert!(
                 !stages.iter().any(|stage| stage == "complete"),
                 "a launch must not emit complete before Java is ready: {stages:?}"
@@ -7284,6 +7292,7 @@ mod tests {
             .await
             .unwrap();
             let stages = state.control.take_progress_stages();
+            assert!(!stages.iter().any(|stage| stage == "java-check" || stage == "account-check"));
             let complete = stages
                 .iter()
                 .position(|stage| stage == "complete")

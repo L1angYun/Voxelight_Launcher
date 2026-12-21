@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Home shows each step of a game launch.** Follow version checks, files, Java, the game environment, sign-in and startup above the instance picker. Offline accounts skip sign-in. If preparation fails, the failed step stays visible with a suggestion for what to check. Cancelling returns to the usual instance details.
+
 ## [0.8.0-beta.1] - 2026-12-20
 
 The first 0.8.0 beta adds motion to Home, world backups and shortcut help. Choose the Beta update channel to try it.

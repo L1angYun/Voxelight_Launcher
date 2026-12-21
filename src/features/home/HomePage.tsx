@@ -119,6 +119,8 @@ export function HomePage({
     selectedRunningGame,
     running: runningGames,
     progress,
+    failedLaunch,
+    preparingInstanceId,
     preparing,
     startingAgain,
     busy,
@@ -359,7 +361,8 @@ export function HomePage({
     : t("home:defaultPreview");
 
   const currentProgress =
-    preparing && progress?.versionId === currentInstance?.versionId ? progress : null;
+    preparing && (!preparingInstanceId || preparingInstanceId === currentInstance?.id)
+      && progress?.versionId === currentInstance?.versionId ? progress : null;
 
   // A launch walks, and the first moments of its game too, so the start changes nothing on screen.
   const currentAnimation: CharacterAnimation =
@@ -792,6 +795,8 @@ export function HomePage({
                     startingAgain={startingAgain}
                     running={running}
                     progress={currentProgress}
+                    checkAccount={activeAccount?.type !== "offline"}
+                    failedStage={failedLaunch && failedLaunch.instanceId === currentInstance.id ? failedLaunch.stage : undefined}
                     exitedCode={exitedCode}
                     meta={metaTokens.length > 0 ? (
                       <ul className="vx-home__meta" aria-label={`${t("home:instance")} ${stageTitle}`}>

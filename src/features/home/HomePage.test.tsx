@@ -453,6 +453,37 @@ describe("HomePage stage", () => {
     expect(container.querySelector<HTMLElement>(".vx-home__identity")?.dataset.pickerOpen).toBe("false");
   });
 
+  it("follows Aurora's live stages and leaves out the account check for offline play", async () => {
+    mockLauncher.preparing = true;
+    mockLauncher.progress = {
+      taskId: "aurora", operation: "launch", stage: "metadata", completed: 0, total: 0,
+      bytesCompleted: 0, bytesTotal: 0, message: "", versionId: "1.21.1",
+    };
+    await render();
+    const current = () => dock().querySelector('[aria-current="step"]')?.getAttribute("data-launch-step");
+    expect(current()).toBe("metadata");
+    expect(dock().querySelector('[data-launch-step="account"]')).not.toBeNull();
+    mockLauncher.activeAccount = { ...mockLauncher.activeAccount!, type: "offline" };
+    mockLauncher.progress = { ...mockLauncher.progress, stage: "java-runtime" };
+    await render();
+    expect(current()).toBe("java");
+    expect(dock().querySelector('[data-launch-step="account"]')).toBeNull();
+    mockLauncher.progress = { ...mockLauncher.progress, stage: "complete" };
+    await render();
+    expect(current()).toBe("starting");
+  });
+
+  it("keeps Aurora's failed step and advice on its own instance only", async () => {
+    mockLauncher.failedLaunch = { instanceId: "fixture-world", stage: "java-check" };
+    await render();
+    expect(dock().querySelector('[data-launch-step="java"]')?.getAttribute("data-state")).toBe("failed");
+    expect(dock().textContent).toContain("检查 Java 路径和版本");
+    mockLauncher.failedLaunch = { instanceId: "elsewhere", stage: "java-check" };
+    await render();
+    expect(dock().querySelector("[data-launch-step]")).toBeNull();
+    expect(dock().textContent).not.toContain("检查 Java 路径和版本");
+  });
+
   it("shows a real preparation state and cancels it after the guard", async () => {
     vi.useFakeTimers();
     mockLauncher.preparing = true;

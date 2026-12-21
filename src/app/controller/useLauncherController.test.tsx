@@ -449,6 +449,38 @@ describe("launcher controller", () => {
     expect(current.progress).toBeNull();
   });
 
+  it("keeps Aurora's last launch stage on failure, but never on cancel or retry", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let reject!: (reason: LauncherError) => void;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "reserve_launch_task") return "aurora-launch";
+      if (name === "launch_game") return new Promise<never>((_, fail) => { reject = fail; });
+      return normal(name, args);
+    });
+    await render();
+    let launching!: Promise<void>;
+    const send = (taskId: string, stage: string) => listeners.get("launcher://progress")?.({
+      taskId, stage, versionId: "1.21.1", operation: "launch", completed: 0, total: 0, bytesCompleted: 0, bytesTotal: 0, message: "",
+    });
+    await act(async () => { launching = current.launch(); });
+    await act(async () => {
+      send("aurora-launch", "java-check");
+      send("unrelated-launch", "download");
+      reject(new LauncherError("java.invalid"));
+      await launching;
+    });
+    expect(current.progress).toBeNull();
+    expect(current.failedLaunch).toMatchObject({ instanceId: "fixture-world", stage: "java-check" });
+    await act(async () => { launching = current.launch(); });
+    expect(current.failedLaunch).toBeUndefined();
+    await act(async () => {
+      send("aurora-launch", "download");
+      reject(new LauncherError("download.cancelled"));
+      await launching;
+    });
+    expect(current.failedLaunch).toBeUndefined();
+  });
+
   it("coalesces a burst of launch progress while delivering the latest reading", async () => {
     const normal = commandMock.getMockImplementation()!;
     let finish!: (result: { gameId: string; pid: number }) => void;

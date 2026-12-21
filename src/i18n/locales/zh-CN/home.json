@@ -36,7 +36,26 @@
   "files": "{{completed}} / {{total}} 个文件",
   "filesChecked": "已检查 {{completed}} 个文件",
   "progress": "准备进度",
+  "launchSteps": {
+    "metadata": "版本",
+    "files": "文件",
+    "java": "Java",
+    "environment": "环境",
+    "account": "账号",
+    "starting": "启动"
+  },
+  "launchHelp": {
+    "metadata": "检查游戏版本和网络后重试。",
+    "files": "检查网络和磁盘空间后重试。",
+    "java": "请检查 Java 路径和版本。",
+    "environment": "检查游戏目录的写入权限。",
+    "account": "检查网络和账号登录状态。",
+    "starting": "打开实例日志查看启动错误。"
+  },
   "stages": {
+    "metadata": "正在解析版本",
+    "java-check": "正在检查 Java",
+    "account-check": "正在检查登录状态",
     "queued": "等待准备",
     "download": "正在下载文件",
     "assets": "正在准备资源",

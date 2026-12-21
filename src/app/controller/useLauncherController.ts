@@ -140,6 +140,7 @@ export function useLauncherController(): LauncherContextValue {
   const [running, setRunningGames] = useState<RunningGame[]>([]);
   const [lastGameIds, setLastGameIds] = useState(() => new Map<string, string>());
   const [preparing, setPreparing] = useState<{ instanceId?: string; graphicsRetry: boolean } | null>(null);
+  const [failedLaunch, setFailedLaunch] = useState<LauncherContextValue["failedLaunch"]>();
   const [progress, setProgress] = useState<Progress | null>(null);
   const [resourceProgress, setResourceProgress] = useState<Progress | null>(null);
   const progressShownRef = useRef<Progress | null>(null);
@@ -485,6 +486,7 @@ export function useLauncherController(): LauncherContextValue {
     progressShownRef.current = null;
     progressPublishedAt.current = -Infinity;
     setProgress(null);
+    setFailedLaunch(undefined);
     setPreparing({ instanceId, graphicsRetry });
     let cancelled = false;
     const result = await run("game.prepare", async () => {
@@ -506,6 +508,12 @@ export function useLauncherController(): LauncherContextValue {
       } catch (error) {
         const normalized = normalizeError(error);
         if (normalized.code !== "download.cancelled") {
+          // Capture the owning task before finally clears its progress. A
+          // cancellation can race an unrelated error while the task unwinds.
+          const last = progressShownRef.current;
+          if (instanceId && last && last.taskId === request.id && !request.cancelRequested && launchRequest.current === request) {
+            setFailedLaunch({ instanceId, stage: last.stage });
+          }
           // The backend normally closes its own row. A dispatch failure can
           // precede admission, so release just this request's reservation.
           if (request.id && !request.cancelRequested) {
@@ -795,6 +803,7 @@ export function useLauncherController(): LauncherContextValue {
     lastGameId: (versionId, instanceId) => lastGameIds.get(gameLogKey(versionId, instanceId)),
     preparing: preparing !== null,
     preparingInstanceId: preparing?.instanceId,
+    failedLaunch,
     startingAgain: preparing?.graphicsRetry ?? false,
     progress,
     resourceProgress,

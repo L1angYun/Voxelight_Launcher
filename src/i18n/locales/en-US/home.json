@@ -36,7 +36,26 @@
   "files": "{{completed}} / {{total}} files",
   "filesChecked": "Files checked: {{completed}}",
   "progress": "Preparation progress",
+  "launchSteps": {
+    "metadata": "Version",
+    "files": "Files",
+    "java": "Java",
+    "environment": "Setup",
+    "account": "Account",
+    "starting": "Launch"
+  },
+  "launchHelp": {
+    "metadata": "Check the game version and connection.",
+    "files": "Check the connection and free disk space.",
+    "java": "Check your Java path and version.",
+    "environment": "Check write access to the game folder.",
+    "account": "Check your connection and sign-in status.",
+    "starting": "Open the instance logs for launch errors."
+  },
   "stages": {
+    "metadata": "Reading version metadata",
+    "java-check": "Checking Java",
+    "account-check": "Checking sign-in",
     "queued": "Waiting to prepare",
     "download": "Downloading files",
     "assets": "Preparing assets",

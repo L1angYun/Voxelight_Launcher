@@ -209,6 +209,63 @@
    was added 2026-12-05, which is why the dock is 264 high. */
 .vx-launch-console { display: flex; min-width: 0; flex-direction: column; }
 .vx-launch-console__meta { height: calc(var(--lh-body)); margin: 0 0 var(--space-3); }
+/* Reuse the version line so the launch and cancel targets never move. */
+.vx-launch-steps {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 100%;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+@starting-style { .vx-launch-steps { opacity: 0; } }
+.vx-launch-steps ol {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vx-launch-steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+.vx-launch-steps li + li { flex: 1; }
+.vx-launch-steps li + li::before {
+  content: "";
+  flex: 1;
+  height: var(--space-half);
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  opacity: var(--opacity-decor);
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.vx-launch-steps li[data-state="pending"]::before { opacity: var(--opacity-decor-faint); }
+.vx-launch-steps li:is([data-state="active"], [data-state="past"]) { color: var(--accent-ink); }
+.vx-launch-steps [data-state="failed"] { color: var(--danger); }
+.vx-launch-steps svg { width: var(--icon-md); height: var(--icon-md); flex: none; }
+/* Stack translated captions in one cell. The widest sets the width once. */
+.vx-launch-steps__label {
+  display: grid;
+  min-width: 0;
+  text-align: end;
+  font: var(--type-caption-strong);
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-ink);
+}
+.vx-launch-steps__label > span {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.vx-launch-steps__label > [data-hidden] { opacity: 0; }
 .vx-home__meta {
   display: flex;
   align-items: baseline;
