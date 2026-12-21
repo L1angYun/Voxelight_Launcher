@@ -815,6 +815,23 @@ fn registered_instance(
         .ok_or_else(|| ToolExecError::Failed(format!("Instance '{instance_id}' not found.")))
 }
 
+/// The main tool returns the list. A child only reports aggregate counts.
+pub(super) async fn instance_resources(
+    state: &Arc<LauncherState>,
+    instance_id: &str,
+    resource_type: String,
+) -> Result<Vec<crate::resources::LocalResource>, ToolExecError> {
+    let instance = registered_instance(state, instance_id)?;
+    crate::resources::list_local_resources_for_state(
+        state,
+        instance.version_id,
+        Some(instance.id),
+        resource_type,
+    )
+    .await
+    .map_err(ToolExecError::Failed)
+}
+
 pub(crate) fn require_app(ctx: &ToolContext) -> Result<&tauri::AppHandle, ToolExecError> {
     ctx.app
         .as_ref()
@@ -1554,15 +1571,7 @@ async fn run_tool(
         "list_instance_resources" => {
             let instance_id = require_string(args, "instanceId")?;
             let resource_type = require_string(args, "resourceType")?;
-            let instance = registered_instance(&ctx.state, &instance_id)?;
-            let resources = crate::resources::list_local_resources_for_state(
-                &ctx.state,
-                instance.version_id,
-                Some(instance.id),
-                resource_type,
-            )
-            .await
-            .map_err(ToolExecError::Failed)?;
+            let resources = instance_resources(&ctx.state, &instance_id, resource_type).await?;
             Ok(json!({ "count": resources.len(), "resources": resources }))
         }
         "list_instance_worlds" => {
@@ -1677,11 +1686,10 @@ async fn run_tool(
             let state = ctx.state.clone();
             let version_id = instance.version_id.clone();
             let id = instance.id.clone();
-            let diagnosis = tokio::task::spawn_blocking(move || {
+            let diagnosis = run_blocking_scan(ctx, move || {
                 crate::processes::diagnose_instance_inner(&state, version_id, Some(id))
             })
-            .await
-            .map_err(|error| ToolExecError::Failed(format!("Diagnosis failed: {error}")))?
+            .await?
             .map_err(ToolExecError::Failed)?;
             let start = optional_u32(args, "startChar")?;
             let mut value = serde_json::to_value(&diagnosis)

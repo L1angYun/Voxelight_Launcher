@@ -344,3 +344,152 @@ fn r9_stop_between_validation_and_submission_skips_the_first_poll() {
     let result: Result<(), State> = block_on(submit(&signal, deadline, request));
     assert_eq!(result, Err(State::Cancelled));
 }
+
+#[test]
+fn aurora_child_roles_narrow_the_catalog_and_bind_every_instance_read() {
+    for permission in [
+        PermissionTier::ReadOnly,
+        PermissionTier::Controlled,
+        PermissionTier::FullAccess,
+    ] {
+        for (role, name, args) in [
+            (
+                "inventory",
+                "list_instance_resources",
+                json!({"instanceId":"inst-1","resourceType":"mod"}),
+            ),
+            (
+                "troubleshooting",
+                "diagnose_instance",
+                json!({"instanceId":"inst-1"}),
+            ),
+            (
+                "environment",
+                "get_memory_overview",
+                json!({"instanceId":"inst-1"}),
+            ),
+        ] {
+            let mut spec = json!({"task":"Inspect Aurora","role":role,"instanceId":"inst-1","allowed_tools":[name]});
+            let task = Task::parse(&request(spec.clone())).unwrap();
+            let reads = task.tools(permission);
+            assert_eq!(reads.len(), 1);
+            assert_eq!(reads[0].name, name);
+            assert_eq!(reads[0].tier, ToolTier::ReadOnly);
+            assert!(reads[0].argument_error(&args).is_none());
+            for id in ["inst-2", " inst-1", "inst-1 ", "INST-1", ""] {
+                let mut wrong = args.clone();
+                wrong["instanceId"] = json!(id);
+                assert!(reads[0].argument_error(&wrong).is_some());
+            }
+            let mut missing = args.clone();
+            missing.as_object_mut().unwrap().remove("instanceId");
+            assert!(reads[0].argument_error(&missing).is_some());
+            spec["allowed_tools"] = json!([]);
+            assert!(Task::parse(&request(spec))
+                .unwrap()
+                .tools(permission)
+                .is_empty());
+        }
+    }
+    let task = Task::parse(&request(json!({"task":"Check Aurora"}))).unwrap();
+    let reads = task.tools(PermissionTier::FullAccess);
+    let memory = reads
+        .iter()
+        .find(|s| s.name == "get_memory_overview")
+        .unwrap();
+    assert!(memory.argument_error(&json!({})).is_none());
+    assert!(memory
+        .argument_error(&json!({"instanceId":"inst-1"}))
+        .is_some());
+}
+
+#[test]
+fn aurora_child_rejects_ambiguous_targets_and_scope_expansion() {
+    for bad in [
+        json!({"role":"inventory"}),
+        json!({"role":"troubleshooting"}),
+        json!({"role":"admin","instanceId":"inst-1"}),
+        json!({"role":null}),
+        json!({"role":{"inventory":null},"instanceId":"inst-1"}),
+        json!({"role":"inventory","instanceId":null}),
+        json!({"role":"inventory","instanceId":" inst-1"}),
+        json!({"role":"inventory","instanceId":"../inst-2"}),
+        json!({"instanceId":"inst-1","allowed_tools":["list_instance_resources"]}),
+        json!({"role":"inventory","instanceId":"inst-1","allowed_tools":["get_memory_overview"]}),
+        json!({"role":"inventory","instanceId":"inst-1","allowed_tools":["diagnose_instance"]}),
+        json!({"role":"inventory","instanceId":"inst-1","allowed_tools":["list_instances"]}),
+        json!({"role":"inventory","instanceId":"inst-1","allowed_tools":["check_instance_resource_updates"]}),
+        json!({"role":"troubleshooting","instanceId":"inst-1","allowed_tools":["read_instance_log"]}),
+        json!({"role":"troubleshooting","instanceId":"inst-1","allowed_tools":["delegate_task"]}),
+    ] {
+        let mut args = bad;
+        args["task"] = json!("Inspect Aurora");
+        assert!(Task::parse(&request(args)).is_none());
+    }
+    for path in [
+        r"Check C:\Aurora\mods",
+        "Check /home/aurora/mods",
+        "Check C:/Aurora/logs",
+    ] {
+        assert!(Task::parse(&request(json!({"task":path}))).is_none());
+        let report = json!({"status":"partial","summary":path,"facts":[],"unknowns":[]});
+        assert!(Report::validate(&report.to_string(), &[]).is_none());
+    }
+}
+
+#[test]
+fn aurora_child_progress_exposes_only_static_read_names() {
+    let now = Instant::now();
+    let mut progress = Progress::new("session", 7, "child", now);
+    for name in ["list_instance_resources", "diagnose_instance"] {
+        let event = progress.next(State::Running, Some(name), now);
+        assert_eq!(event.tool_label, Some(name));
+    }
+    assert!(progress
+        .next(State::Running, Some("read_instance_log"), now)
+        .tool_label
+        .is_none());
+}
+
+#[test]
+fn aurora_child_cancelled_scans_retain_capacity_without_publishing() {
+    use crate::assistant::llm::run_turn_tests::fixture;
+    use std::sync::Arc;
+    for (tool, args) in [
+        (
+            INVENTORY,
+            json!({"instanceId":"inst-1","resourceType":"mod"}),
+        ),
+        (TROUBLESHOOT, json!({"instanceId":"inst-1"})),
+    ] {
+        let (_root, mut ctx) = fixture("openai", 9, "readOnly");
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = Arc::new(slots.clone().try_acquire_owned().unwrap());
+        let mut signal = Signal::default();
+        signal.permit = Arc::downgrade(&permit);
+        ctx.turn = Some(Arc::new(signal));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (release, wait) = std::sync::mpsc::channel::<()>();
+                let blocker =
+                    tokio::task::spawn_blocking(move || wait.recv_timeout(Duration::from_secs(10)));
+                let mut scan = Box::pin(evidence::read(&ctx, tool, &args));
+                assert!(futures_util::poll!(&mut scan).is_pending());
+                tokio::task::yield_now().await;
+                ctx.turn.as_ref().unwrap().stop();
+                drop(scan);
+                drop(permit);
+                assert_eq!(slots.available_permits(), 0, "{tool}");
+                release.send(()).unwrap();
+                blocker.await.unwrap().unwrap();
+                let _released = tokio::time::timeout(Duration::from_secs(5), slots.acquire())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            });
+    }
+}
