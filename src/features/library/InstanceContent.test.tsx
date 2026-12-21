@@ -602,6 +602,19 @@ describe("instance content workspace", () => {
       ]);
     });
 
+    it("keeps the empty panel in place while importing the first Aurora mod", async () => {
+      files = { mod: [], resourcepack: [], shader: [] };
+      await render();
+      const panel = container.querySelector(".vx-content-empty");
+      expect(panel).not.toBeNull();
+      let finish = () => {};
+      commandMock.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve([]); }) as never);
+      await dropped({ mods: ["Aurora.jar"] });
+      expect(imports()).toHaveLength(1);
+      expect(container.querySelector(".vx-content-empty")).toBe(panel);
+      await act(async () => finish());
+    });
+
     it("does not start beside another change and says so", async () => {
       const normal = commandMock.getMockImplementation()!;
       let finish = () => {};

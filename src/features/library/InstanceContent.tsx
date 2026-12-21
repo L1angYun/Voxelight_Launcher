@@ -476,10 +476,13 @@ export function InstanceContent({
     </>
   );
 
-  const switchingKind = shownKind !== kind;
-  const showHeader = view === "files" && (switchingKind ? shownHadRows : visible.length > 0);
-  const showEmpty = !busy && !error && !readError && kindFiles.length === 0;
-  const showFilesArea = view === "files" && (showHeader || visible.length > 0 || showEmpty);
+  // The first scan and a search with no matches can leave no panel to
+  // animate out. A freshly mounted panel has no onArrive callback. Real
+  // rows always need their column grid, even before the first hand-off.
+  const leavingRows = shownKind !== kind && shownHadRows;
+  const showHeader = view === "files" && (visible.length > 0 || leavingRows);
+  const showEmpty = (!busy || busy === "import") && !error && !readError && kindFiles.length === 0;
+  const showFilesArea = showHeader || (view === "files" && showEmpty);
 
   return (
     <div className="vx-content vx-resource-files">
@@ -572,8 +575,8 @@ export function InstanceContent({
                       title={t("library:noResources")}
                       description={t("library:noResourcesDescription")}
                       action={<div className="vx-empty__actions">
-                        {onBrowseContent ? <Button variant="secondary" onClick={() => onBrowseContent?.()}>{t("library:workspace.browseDiscover")}</Button> : null}
-                        <Button variant="ghost" onClick={() => void importFiles()}>{t("library:importResources")}</Button>
+                        {onBrowseContent ? <Button variant="secondary" disabled={Boolean(busy)} onClick={() => onBrowseContent?.()}>{t("library:workspace.browseDiscover")}</Button> : null}
+                        <Button variant="ghost" disabled={Boolean(busy)} onClick={() => void importFiles()}>{t("library:importResources")}</Button>
                       </div>}
                     />
                   </div>

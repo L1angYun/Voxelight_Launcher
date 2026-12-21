@@ -483,3 +483,77 @@ test("Updates and history rows keep their name and action columns", async ({ pag
   expect(layout.actionLeft - layout.tableLeft).toBeGreaterThan(layout.tableWidth / 2);
   expect(layout.tableRight - layout.actionRight).toBeLessThan(layout.tableWidth / 4);
 });
+
+test("Aurora keeps the file columns when Mods is chosen during the first scan", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { language: "en-US", effects: "full", instanceCount: 1 });
+  await page.addInitScript(() => {
+    const api = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const original = api.invoke;
+    const scan = new Promise<void>(resolve => Object.assign(window, { finishScan: resolve }));
+    api.invoke = async (name, args) => {
+      if (name !== "list_local_resources") return original(name, args);
+      await scan;
+      const kind = String(args?.resourceType);
+      const count = kind === "mod" ? 47 : kind === "resourcepack" ? 8 : 1;
+      return Array.from({ length: count }, (_, i) => ({
+        kind, name: `Aurora ${i + 1}`, fileName: `aurora-${i + 1}.jar`, path: `${kind}/aurora-${i + 1}.jar`,
+        size: 128_000, enabled: true,
+        metadata: { loader: "fabric", modId: `aurora_${i}`, name: `Aurora ${i + 1}`, version: "1.0.0",
+          description: "", authors: [], hasIcon: false, dependencies: [], additionalMods: 0 },
+      }));
+    };
+  });
+  await page.goto("/");
+  await openFirstInstance(page);
+  await page.locator('[role="tab"][data-tab="content"]').click();
+  const filters = page.locator(".vx-content-kinds");
+  await filters.getByRole("button", { name: "Mods (0)" }).click();
+  await page.evaluate(() => (window as unknown as { finishScan(): void }).finishScan());
+  const rows = page.locator(".vx-resource-file-row");
+  await expect(rows).toHaveCount(47);
+  await expect(filters.getByRole("button", { name: "All (56)" })).toBeVisible();
+  await expect.poll(() => rows.first().evaluate(row => row.getAnimations().length)).toBe(0);
+  await page.screenshot({ path: info.outputPath("aurora-scan.png") });
+  const first = await rows.first().evaluate(row => {
+    const rects = Array.from(row.children, cell => cell.getBoundingClientRect());
+    return { height: row.getBoundingClientRect().height, cells: rects.length,
+      aligned: Math.max(...rects.map(r => r.top)) < Math.min(...rects.map(r => r.bottom)) };
+  });
+  expect(first).toMatchObject({ cells: 6, aligned: true });
+  expect(first.height).toBeLessThan(100);
+  await expect(page.locator(".vx-content-table__head")).toBeVisible();
+});
+
+test("Aurora fades a mod drag without flashing the library or replacing existing files", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { language: "en-US", effects: "full", instanceCount: 1,
+    localResources: [{ fileName: "aurora-pack.zip" }] });
+  await page.goto("/");
+  await openFirstInstance(page);
+  await page.locator('[role="tab"][data-tab="content"]').click();
+  const rows = page.locator(".vx-resource-file-row");
+  await expect(rows).toHaveCount(1);
+  const existing = await rows.first().elementHandle();
+  const emit = (event: string, payload: unknown) =>
+    page.evaluate(([name, data]) => (window as unknown as { __VX_EMIT__: (e: string, p: unknown) => void }).__VX_EMIT__(name, data), [event, payload] as const);
+  const overlay = page.locator(".vx-file-drop-overlay");
+  const drag = (active: boolean) => emit("launcher://file-drag", { active, count: active ? 1 : 0 });
+  await drag(true);
+  await expect(overlay).toHaveCSS("opacity", "1");
+  expect(await overlay.evaluate(node => getComputedStyle(node).transitionProperty)).toContain("opacity");
+  const before = await overlay.elementHandle();
+  await drag(false);
+  await drag(true);
+  await expect(overlay).toHaveCSS("opacity", "1");
+  expect(await before.evaluate(node => node.isConnected)).toBe(true);
+  await drag(false);
+  await emit("launcher://file-drop", { mods: ["Aurora.jar"], zips: [], modpacks: [], skins: [], unsupported: 0 });
+  await expect(rows).toHaveCount(2);
+  await expect(overlay).toBeHidden();
+  expect(await existing.evaluate(node => node.isConnected)).toBe(true);
+  await expect(page.locator(".vx-content-table__head")).toBeVisible();
+  await expect(page.locator(".vx-resource-file-row", { hasText: "Aurora.jar" })).toHaveCount(1);
+});

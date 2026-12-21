@@ -9,6 +9,39 @@
     padding: var(--space-6);
     background: var(--scrim-strong);
     pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-out), visibility var(--duration-fast) step-end;
+  }
+
+  /* A drop target should keep the destination visible. Match the
+     dialog scrim and keep strong contrast for accessibility overrides. */
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    :root:not([data-reduced-transparency="true"], [data-high-contrast="true"]) .vx-file-drop-overlay {
+      background: var(--scrim-soft);
+    }
+    :root[data-theme="light"][data-light-scrim="ink"]:not([data-reduced-transparency="true"], [data-high-contrast="true"]) .vx-file-drop-overlay {
+      background: var(--scrim-ink);
+    }
+  }
+
+  /* Brief crossings should never flash a full-window scrim. Opacity
+     reverses in place if the pointer comes straight back into the window. */
+  .vx-file-drop-overlay[data-file-drop-overlay] {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity var(--duration-normal) var(--ease-out) var(--duration-exit), visibility var(--duration-exit) step-start;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-motion-tier="full"] .vx-file-drop-overlay__card {
+      transform: translateY(var(--overlay-offset)) scale(var(--overlay-scale));
+      transition: transform var(--duration-slow) var(--ease-out);
+    }
+    :root[data-motion-tier="full"] .vx-file-drop-overlay[data-file-drop-overlay] .vx-file-drop-overlay__card {
+      transform: none;
+      transition-delay: var(--duration-exit);
+    }
   }
 
   .vx-file-drop-overlay__card {

@@ -81,14 +81,18 @@ export function FileDropProvider({
     void listen<FileDragState>("launcher://file-drag", (event) => {
       if (!active) return;
       const payload = event.payload;
-      setDrag({ active: Boolean(payload?.active), count: Number(payload?.count) || 0 });
+      // Keep the count stable while the same overlay fades out. Native
+      // drops can send Leave and Drop back to back or immediately re-enter.
+      setDrag(previous => payload?.active
+        ? { active: true, count: Number(payload.count) || 0 }
+        : { ...previous, active: false });
     }).then((unlisten) => {
       if (active) unlisteners.push(unlisten);
       else unlisten();
     });
     void listen<DroppedFiles>("launcher://file-drop", (event) => {
       if (!active) return;
-      setDrag({ active: false, count: 0 });
+      setDrag(previous => previous.active ? { ...previous, active: false } : previous);
       const payload = event.payload;
       if (!payload) return;
       const files: DroppedFiles = {
@@ -116,15 +120,14 @@ export function FileDropProvider({
   return (
     <FileDropContext.Provider value={context}>
       {children}
-      {drag.active ? (
-        <div className="vx-file-drop-overlay" role="status" aria-live="polite" data-file-drop-overlay>
-          <div className="vx-file-drop-overlay__card">
-            <Upload size={28} aria-hidden="true" />
-            <strong>{t("shell:drop.title")}</strong>
-            <span>{t(hintKey, { count: drag.count })}</span>
-          </div>
+      <div className="vx-file-drop-overlay" role="status" aria-live="polite"
+        aria-hidden={!drag.active} data-file-drop-overlay={drag.active ? "" : undefined}>
+        <div className="vx-file-drop-overlay__card">
+          <Upload size={28} aria-hidden="true" />
+          <strong>{t("shell:drop.title")}</strong>
+          <span>{t(hintKey, { count: drag.count })}</span>
         </div>
-      ) : null}
+      </div>
     </FileDropContext.Provider>
   );
 }
