@@ -654,6 +654,13 @@ describe("InstanceDetailDrawer (FX-14)", () => {
   });
 
   it("lets Tab wait for the section that a tab has just opened", async () => {
+    // Keep the second press inside the same transition, even on a busy
+    // runner. React must commit the new panel before the focus retry runs.
+    vi.useFakeTimers();
+    const finishSwitch = async () => {
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+    };
     Element.prototype.animate = vi.fn(() => ({ cancel: vi.fn(), finished: new Promise(() => {}) })) as never;
     const ownCheck = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
     Element.prototype.checkVisibility = function visible() { return !this.closest("dialog:not([open])"); };
@@ -669,25 +676,25 @@ describe("InstanceDetailDrawer (FX-14)", () => {
       expect(press.defaultPrevented).toBe(true);
       expect(document.activeElement).toBe(tab);
       // Two steps: the section changes when the first one ends.
-      for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      await finishSwitch();
       expect(drawer.querySelector('[role="tabpanel"]')!.contains(document.activeElement)).toBe(true);
       const first = document.activeElement;
 
       // Every press counts: two of them reach the second control.
       const overview = drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="overview"]')!;
       await act(async () => overview.click());
-      for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      await finishSwitch();
       tab.focus();
       await act(async () => tab.click());
       for (let press = 0; press < 2; press += 1) await act(async () => { tab.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
-      for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      await finishSwitch();
       const panel = drawer.querySelector('[role="tabpanel"]')!;
       expect(panel.contains(document.activeElement)).toBe(true);
       expect(document.activeElement).not.toBe(first);
 
       // The section can be there before the first press was carried out.
       await act(async () => overview.click());
-      for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      await finishSwitch();
       const steps: (Element | null)[] = [];
       const step = () => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
       tab.focus();
@@ -700,6 +707,8 @@ describe("InstanceDetailDrawer (FX-14)", () => {
       await step();
       expect(document.activeElement).toBe(steps[1]);
     } finally {
+      // Unmount may schedule a history traversal that outlives this test.
+      vi.useRealTimers();
       delete (Element.prototype as { animate?: unknown }).animate;
       if (ownCheck) Object.defineProperty(Element.prototype, "checkVisibility", ownCheck);
       else delete (Element.prototype as { checkVisibility?: unknown }).checkVisibility;
