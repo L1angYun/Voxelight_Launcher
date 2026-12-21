@@ -37,3 +37,16 @@ it("reads an independent snapshot before finishing setup with a changed download
   await invoke("set_tour_completed", { completed: true });
   expect(await invoke("bootstrap")).toMatchObject({ config: { downloadSource: "bmclapi", tourCompleted: true } });
 });
+
+it("Aurora keeps a completed tour across stale settings and clears it on reset", async () => {
+  const invoke = await fixture();
+  const stale = await invoke<Config>("get_config");
+  const done = await invoke<Config>("set_tour_completed", { completed: true });
+  expect(done).toMatchObject({ tourCompleted: true, tourVersion: "0.8" });
+  const saved = await invoke<Config>("save_config", { config: { ...stale, tourVersion: "0.7" } });
+  expect(saved).toMatchObject({ tourCompleted: true, tourVersion: "0.8" });
+  await invoke("reset_launcher_state");
+  const reset = await invoke<Config>("get_config");
+  expect(reset.tourCompleted).toBe(false);
+  expect(reset.tourVersion).toBeUndefined();
+});

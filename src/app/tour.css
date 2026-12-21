@@ -148,6 +148,7 @@
   box-shadow: var(--shadow-4);
   pointer-events: auto;
 }
+.vx-tour__card[data-tour-kind="update"] { block-size: min(480px, var(--tour-room)); }
 .vx-tour__card[data-present="false"] { pointer-events: none; }
 .vx-tour__card:focus { outline: none; }
 .vx-tour__card:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }

@@ -90,7 +90,7 @@ function deferred<T>() {
 
 function bootstrapPayload(): Bootstrap {
   return {
-    config: { ...defaults, theme: "system", language: "system", effects: "full", worldMaterial: "lattice", tourCompleted: true },
+    config: { ...defaults, theme: "system", language: "system", effects: "full", worldMaterial: "lattice", tourCompleted: true, tourVersion: "0.8" },
     accounts: [],
     instances: [{
       id: "i1", name: "26.3", versionId: "26.3", gameDirectory: "C:\\Synthetic", createdAt: "2026-01-01T00:00:00Z",

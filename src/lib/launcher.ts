@@ -95,6 +95,8 @@ export interface Config {
   updateSource: "auto" | "github" | "gitee";
   updateChannel: "auto" | "stable" | "beta";
   tourCompleted?: boolean;
+  /** Missing on 0.7 profiles. Only the dedicated tour command advances this value. */
+  tourVersion?: string;
   assistant?: import("./assistantTypes").AssistantConfigV2;
   assistantProvider: "openai" | "anthropic";
   assistantBaseUrl: string;
@@ -134,7 +136,8 @@ export function configChanges(base: Config, next: Config): Partial<Config> {
   // Profile revisions come from Rust. Overlaying the old snapshot after a
   // save would send a stale revision on the next edit or key operation.
   return Object.fromEntries((Object.keys(next) as (keyof Config)[])
-    .filter(key => key !== "assistant" && !sameConfigValue(key, base[key], next[key]))
+    .filter(key => key !== "assistant" && key !== "tourCompleted" && key !== "tourVersion"
+      && !sameConfigValue(key, base[key], next[key]))
     .map(key => [key, next[key]]));
 }
 

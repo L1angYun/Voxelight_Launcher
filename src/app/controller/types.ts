@@ -36,6 +36,8 @@ export interface LauncherContextValue {
   selectedVersionId: string;
   selectedRunningGame?: RunningGame;
   running: RunningGame[];
+  /** An empty list is inconclusive until the initial game snapshot arrives. */
+  loadingGames?: boolean;
   /** The last game seen for this log, even if it has already exited. */
   lastGameId?(versionId: string, instanceId?: string): string | undefined;
   preparing: boolean;
@@ -65,7 +67,7 @@ export interface LauncherContextValue {
    */
   refresh(): Promise<boolean>;
   saveConfig(next: Config, options?: { appearancePatch: AppearancePatch } | { preserveAppearance: true }): Promise<Config>;
-  /** Records the one first-run flag without touching the rest of the config. */
+  /** Records the completed tour release without touching the rest of the config. */
   setTourCompleted(completed: boolean): Promise<Config>;
   /** Records that the player was told about the patched lwjgl.dll, and nothing else. */
   markPatchedLwjglNoticeShown?(): Promise<Config>;

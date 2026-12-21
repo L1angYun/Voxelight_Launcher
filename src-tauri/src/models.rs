@@ -80,8 +80,11 @@ pub struct Config {
     /// "auto" follows the running build, "stable" excludes pre-releases, "beta" includes them.
     pub update_channel: String,
     pub default_skin: String,
-    /// The first-run tour was finished or skipped; older profiles have not seen it.
+    /// Kept for profiles shared with launchers that only know the first-run flag.
     pub tour_completed: bool,
+    /// Last tour seen, independent of patch and prerelease numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tour_version: Option<String>,
     #[serde(default, deserialize_with = "crate::assistant::profiles::deserialize_config", skip_serializing_if = "Option::is_none")]
     pub assistant: Option<crate::assistant::profiles::AssistantConfigV2>,
     /// Built-in assistant provider: "openai" (OpenAI-compatible) or "anthropic".
@@ -176,6 +179,7 @@ impl Default for Config {
             update_channel: "auto".into(),
             default_skin: "steve".into(),
             tour_completed: false,
+            tour_version: None,
             assistant: None,
             assistant_provider: "openai".into(),
             assistant_base_url: String::new(),
@@ -424,6 +428,10 @@ where
     D: serde::Deserializer<'de>,
 {
     let mut config = Config::deserialize(deserializer)?;
+    // The first launcher with setup was 0.7. Reading a profile never consumes an update.
+    if config.tour_completed && config.tour_version.is_none() {
+        config.tour_version = Some("0.7".into());
+    }
     config.migrate_legacy_accent();
     config.normalize_profile_paths();
     config.normalize_game_folders();
@@ -756,6 +764,21 @@ mod tests {
         let saved = serde_json::to_value(&config).unwrap();
         assert_eq!(saved["tourCompleted"], true);
         assert!(serde_json::from_value::<Config>(saved).unwrap().tour_completed);
+    }
+
+    #[test]
+    fn aurora_only_migrates_completed_legacy_tours() {
+        for (config, seen) in [
+            (serde_json::json!({}), None),
+            (serde_json::json!({ "tourCompleted": false }), None),
+            (serde_json::json!({ "tourCompleted": true }), Some("0.7")),
+            (serde_json::json!({ "tourCompleted": true, "tourVersion": "0.8" }), Some("0.8")),
+        ] {
+            let state: Persisted = serde_json::from_value(serde_json::json!({ "config": config })).unwrap();
+            assert_eq!(state.config.tour_version.as_deref(), seen);
+            let saved = serde_json::to_value(&state).unwrap();
+            assert_eq!(saved["config"]["tourVersion"].as_str(), seen);
+        }
     }
 
     #[test]

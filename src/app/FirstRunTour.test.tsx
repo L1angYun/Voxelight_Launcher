@@ -12,6 +12,7 @@ import { publishIntroStage } from "../components/world/introStage";
 import { publishWorldAvailability } from "../components/world/worldAvailability";
 import { WORLD_INTRO_REPLAY_EVENT } from "../components/world/worldReplay";
 import { FirstRunTour } from "./FirstRunTour";
+import { updateTourDue } from "./UpdateTour";
 import { ShortcutHelp } from "./ShortcutHelp";
 import type { NavigationPage } from "./FloatingNav";
 
@@ -59,7 +60,7 @@ let container: HTMLDivElement;
 let main: HTMLElement;
 
 function installLauncher({ bootstrapped = true, tourCompleted = false }: { bootstrapped?: boolean; tourCompleted?: boolean } = {}): LauncherStub {
-  const config: Config = { ...defaults, tourCompleted };
+  const config: Config = { ...defaults, tourCompleted, tourVersion: tourCompleted ? "0.8" : undefined };
   const stub: LauncherStub = {
     bootstrapped,
     config,
@@ -76,7 +77,7 @@ function installLauncher({ bootstrapped = true, tourCompleted = false }: { boots
     reload: vi.fn(async () => {}),
   };
   vi.mocked(stub.setTourCompleted).mockImplementation(async (completed: boolean) => {
-    const next = { ...stub.config, tourCompleted: completed };
+    const next = { ...stub.config, tourCompleted: completed, tourVersion: completed ? "0.8" : undefined };
     stub.config = next;
     return next;
   });
@@ -221,6 +222,117 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+describe("Aurora update tour", () => {
+  it("only crosses from completed 0.7 profiles to the 0.8 release family", () => {
+    for (const version of ["0.8.0-beta.1", "0.8.0-beta.2", "0.8.0", "0.8.4+build"]) {
+      expect(updateTourDue({ tourCompleted: true }, version)).toBe(true);
+      expect(updateTourDue({ tourCompleted: true, tourVersion: "0.7.5" }, version)).toBe(true);
+      for (const tourVersion of ["0.6", "0.8", "0.8.0-beta.1", "0.8.2", "0.9", "1.0"]) {
+        expect(updateTourDue({ tourCompleted: true, tourVersion }, version)).toBe(false);
+      }
+      expect(updateTourDue({ tourCompleted: false }, version)).toBe(false);
+      expect(updateTourDue({}, version)).toBe(false);
+    }
+    for (const version of ["0.7.2", "0.9.0", "1.0.0"]) {
+      expect(updateTourDue({ tourCompleted: true }, version)).toBe(false);
+    }
+  });
+
+  it("defers before opening, never edits settings and acknowledges the update once", async () => {
+    const stub = installLauncher({ tourCompleted: true });
+    delete stub.config.tourVersion;
+    const before = { ...stub.config };
+    await render(<FirstRunTour deferUpdate />);
+    expect(tour()).toBeNull();
+    expect(stub.setTourCompleted).not.toHaveBeenCalled();
+    await render(<FirstRunTour />);
+    expect(tour()?.dataset.tourTotal).toBe("2");
+    expect(tour()?.textContent).toContain("Quick Play");
+    expect(tour()?.textContent).toContain("Streaming replies");
+    expect(tour()?.textContent).toContain("Launch progress");
+    await click(tourButton("Next"));
+    expect(tour()?.querySelector('[data-launch-step="files"]')).not.toBeNull();
+    await click(tourButton("Back"));
+    await click(tourButton("Next"));
+    await click(tourButton("Done"));
+    expect(stub.config).toEqual({ ...before, tourVersion: "0.8" });
+    expect(stub.saveConfig).not.toHaveBeenCalled();
+    expect(stub.setConfig).not.toHaveBeenCalled();
+    expect(command).not.toHaveBeenCalled();
+    await render(<FirstRunTour key="reopen" />);
+    expect(tour()).toBeNull();
+    expect(stub.setTourCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not repeat after closing the window on the first update card", async () => {
+    const stub = installLauncher({ tourCompleted: true });
+    stub.config.tourVersion = "0.7";
+    await render(<FirstRunTour />);
+    expect(tour()?.dataset.tourKind).toBe("update");
+    expect(stub.config.tourVersion).toBe("0.8");
+    await render(<FirstRunTour key="new-window" />);
+    expect(tour()).toBeNull();
+    expect(stub.setTourCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a failed acknowledgement on Skip without reopening the card", async () => {
+    const stub = installLauncher({ tourCompleted: true });
+    stub.config.tourVersion = "0.7";
+    vi.mocked(stub.setTourCompleted).mockRejectedValueOnce(new Error("write failed"));
+    await render(<FirstRunTour />);
+    await click(tourButton("Skip"));
+    expect(stub.config.tourVersion).toBe("0.8");
+    expect(tour()).toBeNull();
+    expect(stub.setTourCompleted).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for the native activity snapshot and ignores late idle results", async () => {
+    state.desktop = true;
+    const stub = installLauncher({ tourCompleted: true });
+    stub.config.tourVersion = "0.7";
+    let complete!: (value: unknown) => void;
+    vi.mocked(command).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    await render(<FirstRunTour />);
+    expect(tour()).toBeNull();
+    await render(<FirstRunTour deferUpdate />);
+    await act(async () => { complete({ download: "idle" }); });
+    expect(tour()).toBeNull();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(command)
+        .mockResolvedValueOnce({ download: "installing" })
+        .mockResolvedValueOnce({ download: "idle", busy: "update.gameRunning" })
+        .mockResolvedValueOnce({ download: "idle" });
+      await render(<FirstRunTour />);
+      expect(tour()).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(tour()).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(tour()?.dataset.tourKind).toBe("update");
+      await click(tourButton("Next"));
+      await pressKey("Escape");
+      expect(stub.config.tourVersion).toBe("0.8");
+      expect(tour()).toBeNull();
+      expect(document.activeElement).toBe(main);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps manual setup and factory reset on the five original steps", async () => {
+    const stub = installLauncher({ tourCompleted: true });
+    stub.config.tourVersion = "0.7";
+    await render(<FirstRunTour />);
+    await click(tourButton("Skip"));
+    await render(<FirstRunTour reopen />);
+    expect(tour()?.dataset.tourTotal).toBe("5");
+    await click(tourButton("Skip"));
+    stub.config = { ...defaults };
+    await render(<FirstRunTour />);
+    expect(tour()?.dataset.tourKind).toBe("setup");
+  });
+});
+
 describe("FirstRunTour", () => {
   it("appears after the first successful bootstrap until completed", async () => {
     const stub = installLauncher({ bootstrapped: false, tourCompleted: false });
@@ -233,7 +345,7 @@ describe("FirstRunTour", () => {
     expect(tour()?.textContent).toContain("Step 1 of 5");
     expect(tour()?.getAttribute("data-tour-total")).toBe("5");
 
-    stub.config = { ...stub.config, tourCompleted: true };
+    stub.config = { ...stub.config, tourCompleted: true, tourVersion: "0.8" };
     await render(createElement(FirstRunTour));
     expect(tour()).toBeNull();
   });

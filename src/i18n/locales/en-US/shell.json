@@ -115,6 +115,27 @@
     "unsaved": "Your choices are not saved yet.",
     "leaveUnsaved": "Continue without saving",
     "showAgain": "Open welcome setup",
+    "update": {
+      "finish": "Done",
+      "streaming": "Streaming replies in Lumen",
+      "progress": "Launch progress",
+      "highlights": {
+        "title": "What’s new in Voxelight 0.8",
+        "body": "Your settings are unchanged.",
+        "short": "Highlights",
+        "quickPlay": "Jump straight back into a recent world or server.",
+        "lumen": "Start reading as Lumen writes its reply.",
+        "launch": "Follow each step and see where a launch stopped if it fails."
+      },
+      "start": {
+        "title": "Quick Play from Home",
+        "body": "Select an instance, open Quick Play and choose a recent world or server.",
+        "short": "Get started",
+        "example": "Launch progress example",
+        "prompt": "Try asking Lumen “Why does the launcher check files?”",
+        "shortcut": "After setup, open Lumen with"
+      }
+    },
     "oobe": {
       "welcome": {
         "title": "Make Voxelight your own",

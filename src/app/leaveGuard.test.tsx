@@ -296,7 +296,7 @@ async function press(init: KeyboardEventInit) {
 }
 
 function installShellLauncher() {
-  const config: Config = { ...defaults, tourCompleted: true };
+  const config: Config = { ...defaults, tourCompleted: true, tourVersion: "0.8" };
   const launcher = {
     bootstrapped: true,
     bootstrapFailed: false,

@@ -58,7 +58,7 @@ export async function installLauncherFixture(
     resourceManifestUnavailable?: boolean;
     resourceGameVersions?: string[];
     firstInstanceName?: string;
-    language?: "en-US" | "zh-CN";
+    language?: import("../../src/i18n").SupportedLocale;
     /** Installed versions exposed through bootstrap for Home's Java label, multiplayer and discover; the library lists instances only. */
     versionDirectoryCount?: number;
     defaultModel?: "classic" | "slim";
@@ -75,8 +75,9 @@ export async function installLauncherFixture(
     launchStartingMs?: number;
     manualLaunchCompletion?: boolean;
     settingsOperationLocked?: boolean;
-    /** Defaults to true so the first-run tour never covers unrelated specs. */
+    /** Omit both tour fields for a current profile. Explicit true alone models 0.7. */
     tourCompleted?: boolean;
+    tourVersion?: string;
     /** A configured home image path; the fixture answers with a 1×1 PNG. */
     customBackground?: string;
     backgroundWorld?: boolean;
@@ -233,6 +234,7 @@ export async function installLauncherFixture(
       updateSource: "auto",
       updateChannel: "stable",
       tourCompleted: options.tourCompleted ?? true,
+      tourVersion: options.tourVersion ?? (options.tourCompleted === undefined ? "0.8" : undefined),
       assistantProvider: options.assistant?.provider ?? "openai",
       assistantBaseUrl: options.assistant?.baseUrl ?? "",
       assistantModel: options.assistant?.model ?? "",
@@ -812,6 +814,7 @@ export async function installLauncherFixture(
       __appearanceFixtures: {
         skins,
         calls,
+        emit,
         releaseSettingsOperation: () => { settingsOperationLocked = false; },
         exitGame: (code: number | null = 0, notice?: unknown) => {
           const games = [...runningGames.values()];
@@ -1176,15 +1179,17 @@ export async function installLauncherFixture(
             const appearance = args?.preserveAppearance === true
               ? Object.fromEntries(appearanceKeys.map((key) => [key, config[key]]))
               : {};
-            const tourCompleted = config.tourCompleted;
+            const { tourCompleted, tourVersion } = config;
             mergeSettings(args?.config as typeof config);
             Object.assign(config, appearance);
-            // Like the backend, a whole-config save never changes this flag.
-            config.tourCompleted = tourCompleted;
+            // Like the backend, only the tour command can acknowledge a release.
+            Object.assign(config, { tourCompleted, tourVersion });
             return structuredClone(config);
           }
           if (name === "set_tour_completed") {
             config.tourCompleted = args?.completed === true;
+            if (!config.tourCompleted) config.tourVersion = undefined;
+            else if (!config.tourVersion || /^0\.7(?:[.+-]|$)/.test(config.tourVersion)) config.tourVersion = "0.8";
             return structuredClone(config);
           }
           if (name === "mark_patched_lwjgl_notice_shown") {
@@ -1231,6 +1236,7 @@ export async function installLauncherFixture(
               updateSource: "auto",
               updateChannel: "auto",
               tourCompleted: false,
+              tourVersion: undefined,
               assistantProvider: "openai",
               assistantBaseUrl: "",
               assistantModel: "",

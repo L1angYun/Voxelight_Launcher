@@ -151,7 +151,9 @@ beforeEach(() => {
     if (name === "reserve_launch_task") return "reserved-fixture-task";
     if (name === "launch_game") return { gameId: "owned-fixture", pid: 12345 };
     if (name === "save_config") return args?.config as Config;
-    if (name === "set_tour_completed") return { ...bootstrap.config, tourCompleted: Boolean(args?.completed) };
+    if (name === "set_tour_completed") return {
+      ...bootstrap.config, tourCompleted: Boolean(args?.completed), tourVersion: args?.completed ? "0.8" : undefined,
+    };
     if (name === "cancel_download_task" || name === "set_download_paused") return { revision: 0, tasks: [] };
     return null;
   });
@@ -921,6 +923,41 @@ describe("launcher controller", () => {
     expect(commandMock).toHaveBeenCalledWith("save_config", { config: next });
     expect(current.config.effects).toBe("lite");
     expect(current.data.config.effects).toBe("lite");
+  });
+
+  it.each(["save_config", "set_tour_completed"])("Aurora preserves both writes when %s returns last", async (late) => {
+    bootstrap.config = { ...defaults, tourCompleted: true, tourVersion: "0.7" };
+    await render();
+    const normal = commandMock.getMockImplementation()!;
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === late) await delayed;
+      return normal(name, args);
+    });
+    await act(async () => {
+      const settings = current.saveConfig({ ...current.config, downloadSource: "bmclapi" });
+      const tour = current.setTourCompleted(true);
+      await (late === "save_config" ? tour : settings);
+      release();
+      await Promise.all([settings, tour]);
+    });
+    for (const snapshot of [current.config, current.data.config]) {
+      expect(snapshot).toMatchObject({ tourCompleted: true, tourVersion: "0.8", downloadSource: "bmclapi" });
+    }
+  });
+
+  it("Aurora waits for the running game snapshot without replacing a newer event", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let resolve!: (games: RunningGame[]) => void;
+    const initial = new Promise<RunningGame[]>((done) => { resolve = done; });
+    commandMock.mockImplementation(async (name, args) => name === "list_running_games" ? initial : normal(name, args));
+    await render();
+    expect(current.loadingGames).toBe(true);
+    act(() => listeners.get("launcher://games")?.([{ gameId: "Aurora", versionId: "1.21.1" }]));
+    expect(current.loadingGames).toBe(false);
+    await act(async () => { resolve([]); });
+    expect(current.running[0]?.gameId).toBe("Aurora");
   });
 
   it("records the tour flag without a whole-config save and keeps an appearance preview", async () => {

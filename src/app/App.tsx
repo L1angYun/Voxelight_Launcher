@@ -208,7 +208,7 @@ function AppShellContent() {
   const recentCompletionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastCompletionPulseAtRef = useRef(-Infinity);
   const completionTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
-  const { bootstrapped, bootstrapFailed, data, reload, refresh, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
+  const { bootstrapped, bootstrapFailed, data, reload, refresh, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, busy, preparing, progress, running, loadingGames, gamePid } = useLauncher();
   useRetriedTaskRefresh(downloadTaskList, downloadTasks?.loading ?? true, refresh);
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
@@ -754,6 +754,8 @@ function AppShellContent() {
           />
           <FirstRunTour
             reopen={tourRequested}
+            deferUpdate={!homeCommitted || page !== "home" || scenicActive || modalPresent || lumen.open || paletteOpen || shortcuts.helpOpen
+              || Boolean(busy || loadingGames || downloadTasks.loading || downloadTasks.activeCount) || world.phase !== "idle"}
             onDismissed={() => setTourRequested(false)}
             onSetUpLumen={openAssistantSettings}
             onInstallVersion={() => setCreateRequested(true)}

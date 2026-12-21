@@ -115,6 +115,27 @@
     "unsaved": "Tus elecciones aún no se han guardado.",
     "leaveUnsaved": "Continuar sin guardar",
     "showAgain": "Abrir configuración inicial",
+    "update": {
+      "finish": "Listo",
+      "streaming": "Respuestas en tiempo real de Lumen",
+      "progress": "Progreso del inicio",
+      "highlights": {
+        "title": "Novedades de Voxelight 0.8",
+        "body": "Tus ajustes se mantienen intactos.",
+        "short": "Novedades",
+        "quickPlay": "Vuelve directamente a un mundo o servidor reciente.",
+        "lumen": "Lee la respuesta mientras Lumen la escribe.",
+        "launch": "Sigue cada paso y descubre en cuál se detuvo el inicio si falla."
+      },
+      "start": {
+        "title": "Juego rápido desde Inicio",
+        "body": "Elige una instancia, abre Juego rápido y selecciona un mundo o servidor reciente.",
+        "short": "Primeros pasos",
+        "example": "Ejemplo de progreso del inicio",
+        "prompt": "Prueba a preguntarle a Lumen «¿Por qué se comprueban los archivos al iniciar?»",
+        "shortcut": "Tras configurarlo, abre Lumen con"
+      }
+    },
     "oobe": {
       "welcome": {
         "title": "Personaliza Voxelight",

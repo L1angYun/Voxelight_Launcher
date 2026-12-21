@@ -267,6 +267,7 @@ beforeEach(() => {
     worldScene: "horizon",
     customBackground: null,
     tourCompleted: true,
+    tourVersion: "0.8",
     gameDirectory: "C:\\OldGame",
     gameFolders: [
       { path: "C:\\OldGame", label: "Old game", active: true },
@@ -298,7 +299,7 @@ beforeEach(() => {
       return structuredClone(fixture.config);
     }
     if (name === "set_tour_completed") {
-      fixture.config = { ...fixture.config, tourCompleted: args?.completed === true };
+      fixture.config = { ...fixture.config, tourCompleted: args?.completed === true, tourVersion: args?.completed ? "0.8" : undefined };
       return structuredClone(fixture.config);
     }
     if (name === "set_active_game_folder") {

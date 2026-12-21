@@ -128,11 +128,17 @@ fn validate_default_skin(skin: &str) -> Result<(), String> {
     }
 }
 
-/// Records that the first-run tour was finished or skipped. It changes only
-/// that flag, so it is never refused while an install holds the operation
-/// lock, and a whole-config save cannot undo it.
+/// Both tours acknowledge the same content release, even on beta builds.
+/// Keep this independent of the install lock and of any Settings draft.
 pub(crate) fn set_tour_completed_inner(state: &LauncherState, completed: bool) -> Result<Config, String> {
     state.update(|data| {
+        // Replaying setup after a downgrade must not replace a newer acknowledgement.
+        let seen = data.config.tour_version.as_deref().unwrap_or("0.7");
+        if !completed {
+            data.config.tour_version = None;
+        } else if !data.config.tour_completed || seen.split(['.', '-', '+']).take(2).eq(["0", "7"]) {
+            data.config.tour_version = Some("0.8".into());
+        }
         data.config.tour_completed = completed;
         Ok(data.config.clone())
     })
@@ -549,6 +555,7 @@ fn save_config_candidate(
         // Only set_tour_completed changes this: a Settings page opened before
         // the tour ended, or an imported preset, must not bring it back.
         config.tour_completed = data.config.tour_completed;
+        config.tour_version.clone_from(&data.config.tour_version);
         // Only the UI that displayed the first-use notice can acknowledge it.
         config.patched_lwjgl_notice_shown = data.config.patched_lwjgl_notice_shown;
         let previous = approved_against.unwrap_or(&data.config);
@@ -4725,6 +4732,24 @@ mod scoped_settings_save_tests {
         assert!(save_config_inner(&state, stale).unwrap().tour_completed);
         assert!(state.snapshot().unwrap().config.tour_completed);
         assert!(!set_tour_completed_inner(&state, false).unwrap().tour_completed, "the flag can be cleared on purpose");
+    }
+
+    #[test]
+    fn aurora_settings_cannot_consume_or_restore_an_update_tour() {
+        let (_root, state) = owned_profile();
+        state.update(|data| {
+            data.config.tour_completed = true;
+            data.config.tour_version = Some("0.7".into());
+            Ok(())
+        }).unwrap();
+        let stale = state.snapshot().unwrap().config;
+        let mut imported = stale.clone();
+        imported.tour_version = Some("0.8".into());
+        assert_eq!(save_config_inner(&state, imported).unwrap().tour_version.as_deref(), Some("0.7"));
+        let done = set_tour_completed_inner(&state, true).unwrap();
+        assert_eq!(done.tour_version.as_deref(), Some("0.8"));
+        assert_eq!(save_config_inner(&state, stale).unwrap().tour_version, done.tour_version);
+        assert_eq!(set_tour_completed_inner(&state, false).unwrap().tour_version, None);
     }
 
     #[test]

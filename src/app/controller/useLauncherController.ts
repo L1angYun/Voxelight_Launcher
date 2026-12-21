@@ -143,6 +143,7 @@ export function useLauncherController(): LauncherContextValue {
   const instancesRef = useRef<Instance[]>([]);
   const accountsRef = useRef(data.accounts);
   const [running, setRunningGames] = useState<RunningGame[]>([]);
+  const [loadingGames, setLoadingGames] = useState(true);
   const [lastGameIds, setLastGameIds] = useState(() => new Map<string, string>());
   const [preparing, setPreparing] = useState<{ instanceId?: string; graphicsRetry: boolean } | null>(null);
   const [failedLaunch, setFailedLaunch] = useState<LauncherContextValue["failedLaunch"]>();
@@ -375,12 +376,18 @@ export function useLauncherController(): LauncherContextValue {
     trackOperation("settings.save", async () => {
       // Normalize like bootstrap does, so a saved snapshot and the drafts built
       // from it agree on fields an older backend leaves out (memoryMode).
+      const before = canonicalConfig.current;
       const value = withConfigDefaults(options && "appearancePatch" in options
         ? await command<Config>("save_appearance_config", { patch: options.appearancePatch })
         : await command<Config>("save_config", { config: next, ...options }));
       // A read initiated before this durable save cannot publish a stale snapshot.
       ++configRevision.current;
       const previous = canonicalConfig.current;
+      // A settings response can arrive after the dedicated tour write.
+      if (before.tourVersion !== previous.tourVersion || before.tourCompleted !== previous.tourCompleted) {
+        value.tourCompleted = previous.tourCompleted;
+        value.tourVersion = previous.tourVersion;
+      }
       canonicalConfig.current = value;
       setData((current) => ({ ...current, config: value }));
       setConfigValue((current) => {
@@ -392,21 +399,21 @@ export function useLauncherController(): LauncherContextValue {
     }), [trackOperation]);
 
   const setTourCompleted = useCallback(async (completed: boolean) => {
-    const value = await command<Config>("set_tour_completed", { completed });
-    // A read initiated before this durable save cannot publish a stale snapshot.
+    const { tourCompleted, tourVersion } = await command<Config>("set_tour_completed", { completed });
+    // A late tour response must not undo a concurrent save or a local preview.
     ++configRevision.current;
-    const previous = canonicalConfig.current;
-    canonicalConfig.current = value;
-    setData((current) => ({ ...current, config: value }));
-    // Keep an unsaved appearance preview on top of the saved config; the tour
-    // command only owns this one flag.
-    setConfigValue((current) => ({ ...value, ...configChanges(previous, current) }));
-    return value;
+    const tour = { tourCompleted, tourVersion };
+    const saved = { ...canonicalConfig.current, ...tour };
+    canonicalConfig.current = saved;
+    setData((current) => ({ ...current, config: saved }));
+    setConfigValue((current) => ({ ...current, ...tour }));
+    return saved;
   }, []);
 
-  // Like the tour flag: the command owns this one flag, so a preview stays.
+  // This flag may also be acknowledged while a tour write is in flight.
   const markPatchedLwjglNoticeShown = useCallback(async () => {
-    const value = await command<Config>("mark_patched_lwjgl_notice_shown");
+    const { patchedLwjglNoticeShown } = await command<Config>("mark_patched_lwjgl_notice_shown");
+    const value = { ...canonicalConfig.current, patchedLwjglNoticeShown };
     ++configRevision.current;
     const previous = canonicalConfig.current;
     canonicalConfig.current = value;
@@ -666,15 +673,19 @@ export function useLauncherController(): LauncherContextValue {
         const normalized = normalizeError(error);
         if (normalized.code !== "desktop.required") showNotice("versions.unavailable", "error", {}, normalized);
       });
+    let gamesReceived = false;
     void command<RunningGame[]>("list_running_games")
-      .then(publishGames)
-      .catch(() => {});
+      .then((games) => { if (active && !gamesReceived) publishGames(games); })
+      .catch(() => {})
+      .finally(() => { if (active) setLoadingGames(false); });
     const disposers = [
       events("launcher://accounts-changed", () => {
         if (active) void refresh();
       }),
       events<RunningGame[]>("launcher://games", (games) => {
         if (!active) return;
+        gamesReceived = true;
+        setLoadingGames(false);
         publishGames(games);
         // Only games that started after the player's request call a restart off.
         const first = firstAttempt.current;
@@ -816,6 +827,7 @@ export function useLauncherController(): LauncherContextValue {
     selectedVersionId,
     selectedRunningGame,
     running,
+    loadingGames,
     lastGameId: (versionId, instanceId) => lastGameIds.get(gameLogKey(versionId, instanceId)),
     preparing: preparing !== null,
     preparingInstanceId: preparing?.instanceId,

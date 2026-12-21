@@ -35,6 +35,7 @@ import {
 import { useLauncher } from "./controller/LauncherProvider";
 import { assistantShortcut } from "./useShortcuts";
 import { SetupProgress } from "./SetupProgress";
+import { UpdateHighlights, UpdateStart, UpdateTourGate, updateSteps, updateTourDue } from "./UpdateTour";
 import "./tour.css";
 
 const oobeSteps = (["welcome", "account", "environment", "lumen", "ready"] as const).map((id) => ({
@@ -93,11 +94,13 @@ function focusCoveredLayer() {
 
 export function FirstRunTour({
   reopen = false,
+  deferUpdate = false,
   onDismissed,
   onSetUpLumen,
   onInstallVersion,
 }: {
   reopen?: boolean;
+  deferUpdate?: boolean;
   onDismissed?: () => void;
   onSetUpLumen?: () => void;
   /** Leads on to installing a first version once the setup is saved. */
@@ -149,7 +152,17 @@ export function FirstRunTour({
   const otherPatchRef = useRef<Partial<Config>>({});
   const prevTourCompleted = useRef(config.tourCompleted);
   const bodyId = useId();
-  const tourOpen = bootstrapped && !dismissed && (reopen || !config.tourCompleted);
+  // Keep the selected steps through the exit animation, even if the write has returned.
+  const [update, setUpdate] = useState(false);
+  const updateRecorded = useRef(false);
+  const startUpdate = useCallback(() => {
+    updateRecorded.current = false;
+    setStepState(0);
+    setUpdate(true);
+  }, []);
+  const due = updateTourDue(config);
+  const steps = update ? updateSteps : oobeSteps;
+  const tourOpen = bootstrapped && !dismissed && (reopen || !config.tourCompleted || update);
   const visible = tourOpen && introStage === "off";
   const presenting = visible || (present && introStage === "off");
   useOverlayGlass(cardRef, "sheet", presenting);
@@ -175,8 +188,8 @@ export function FirstRunTour({
     focusCoveredLayer();
     return afterOverlayExit(card, () => setPresent(false), tier === "none" ? 0 : undefined);
   }, [tier, visible]);
-  const current = oobeSteps[step];
-  const last = step === oobeSteps.length - 1;
+  const current = steps[step];
+  const last = step === steps.length - 1;
   const isLumen = current.id === "lumen";
   const accounts = data?.accounts ?? [];
   const hasMicrosoftAccount = accounts.some((account) => account.type === "microsoft");
@@ -189,6 +202,23 @@ export function FirstRunTour({
     otherPatchRef.current = {};
   }, [setConfig]);
 
+  const acknowledge = useCallback(async () => {
+    if (update && updateRecorded.current) return;
+    if (update) updateRecorded.current = true;
+    try {
+      await setTourCompleted(true);
+    } catch {
+      // Retry on dismissal, but never trap the player here on a failed write.
+      updateRecorded.current = false;
+    }
+  }, [setTourCompleted, update]);
+
+  // Closing the window while reading the update also counts as seeing it.
+  // Initial setup still waits for an explicit skip or a successful finish.
+  useEffect(() => {
+    if (update && visible) void acknowledge();
+  }, [acknowledge, update, visible]);
+
   const skip = useCallback((after?: () => void) => {
     if (closing.current) return;
     closing.current = true;
@@ -197,16 +227,8 @@ export function FirstRunTour({
     setDismissed(true);
     onDismissed?.();
     after?.();
-    try {
-      // A narrow command: it cannot be refused by a running install and it
-      // leaves an unsaved appearance preview alone.
-      void setTourCompleted(true).catch(() => {
-        // A failed save must not trap the user in the tour this session.
-      });
-    } catch {
-      // A synchronous save failure also leaves the tour closed for this session.
-    }
-  }, [onDismissed, revertPreview, setTourCompleted]);
+    void acknowledge();
+  }, [acknowledge, onDismissed, revertPreview]);
 
   const finish = useCallback(async (after?: () => void) => {
     if (closing.current) return;
@@ -239,12 +261,8 @@ export function FirstRunTour({
     setDismissed(true);
     onDismissed?.();
     after?.();
-    try {
-      void setTourCompleted(true).catch(() => {});
-    } catch {
-      // Leave closed for this session.
-    }
-  }, [i18n, onDismissed, saveConfig, setTourCompleted]);
+    void acknowledge();
+  }, [acknowledge, i18n, onDismissed, saveConfig]);
 
   const skipRef = useRef(skip);
   skipRef.current = skip;
@@ -357,12 +375,16 @@ export function FirstRunTour({
   }, []);
 
   useLayoutEffect(() => {
-    if (reopen) setDismissed(false);
+    if (reopen) {
+      setUpdate(false);
+      setDismissed(false);
+    }
   }, [reopen]);
 
   // Re-open OOBE immediately when factory reset sets tourCompleted back to false.
   useLayoutEffect(() => {
     if (prevTourCompleted.current && !config.tourCompleted) {
+      setUpdate(false);
       setDismissed(false);
     }
     prevTourCompleted.current = config.tourCompleted;
@@ -391,10 +413,10 @@ export function FirstRunTour({
   }, [tourOpen]);
 
   useEffect(() => {
-    if (visible && step === 2 && javaList === null && desktop) {
+    if (visible && current.id === "environment" && javaList === null && desktop) {
       void probeEnvironment();
     }
-  }, [visible, step, javaList, probeEnvironment]);
+  }, [visible, current.id, javaList, probeEnvironment]);
 
   useLayoutEffect(() => {
     if (!visible) return;
@@ -441,9 +463,8 @@ export function FirstRunTour({
       if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        // The last step owns an appearance choice that Skip can no longer
-        // discard: Esc finishes nothing, and the footer's primary is the way out.
-        if (step < oobeSteps.length - 1) skipRef.current();
+        // Only the final setup step owns choices Escape must not discard.
+        if (update || !last) skipRef.current();
         return;
       }
       if (event.key !== "Tab") return;
@@ -487,9 +508,13 @@ export function FirstRunTour({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visible, step]);
+  }, [visible, update, last]);
 
-  if (!presenting) return null;
+  if (!presenting) {
+    return bootstrapped && !dismissed && !reopen && due && !deferUpdate && introStage === "off"
+      ? <UpdateTourGate onReady={startUpdate} />
+      : null;
+  }
 
   const gb = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 });
   const highestJava = javaList && javaList.length > 0
@@ -553,6 +578,12 @@ export function FirstRunTour({
           : candidate ? "" : t("shell:tour.oobe.environment.proxyDirect");
   const noVersions = (data?.instances.length ?? 0) === 0;
   const lumenKeys = assistantShortcut(t);
+  const finishLabel = update ? "shell:tour.update.finish" : unsaved ? "common:actions.retry" : "shell:tour.finish";
+  const advance = () => {
+    if (!last) setStep(step + 1);
+    else if (update) skip();
+    else void finish(unsaved?.after);
+  };
 
   return (
     <div className="vx-tour" data-present={visible} inert={!visible || undefined} aria-hidden={!visible || undefined}>
@@ -562,17 +593,18 @@ export function FirstRunTour({
         data-present={visible}
         role="dialog"
         aria-modal="true"
-        aria-label={t("shell:tour.title")}
+        aria-label={t(update ? "shell:tour.update.highlights.title" : "shell:tour.title")}
         aria-describedby={bodyId}
         tabIndex={-1}
         data-motion-tier={tier}
+        data-tour-kind={update ? "update" : "setup"}
         data-tour-step={step + 1}
-        data-tour-total={oobeSteps.length}
+        data-tour-total={steps.length}
       >
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {t("shell:tour.announcement", {
             current: step + 1,
-            total: oobeSteps.length,
+            total: steps.length,
             title: t(current.titleKey),
             body: t(current.bodyKey),
           })}
@@ -580,13 +612,13 @@ export function FirstRunTour({
 
         <div className="vx-tour__head">
           <SetupProgress
-            steps={oobeSteps.map((item) => ({ id: item.id, label: t(item.shortKey) }))}
+            steps={steps.map((item) => ({ id: item.id, label: t(item.shortKey) }))}
             current={step}
             reached={reached}
-            label={t("shell:tour.step", { current: step + 1, total: oobeSteps.length })}
+            label={t("shell:tour.step", { current: step + 1, total: steps.length })}
             onSelect={(index) => { if (!finishing) setStep(index); }}
           />
-          {last ? null : <Button variant="ghost" size="sm" onClick={() => skip()}>{t("shell:tour.skip")}</Button>}
+          {last && !update ? null : <Button variant="ghost" size="sm" onClick={() => skip()}>{t("shell:tour.skip")}</Button>}
         </div>
 
         <div className="vx-tour__scroll" key={current.id} data-direction={direction}>
@@ -595,7 +627,10 @@ export function FirstRunTour({
           <p className="vx-tour__body" id={bodyId}>{t(current.bodyKey)}</p>
         </div>
 
-        {step === 0 ? (
+        {current.id === "highlights" ? <UpdateHighlights /> : null}
+        {current.id === "start" ? <UpdateStart /> : null}
+
+        {current.id === "welcome" ? (
           <div className="vx-oobe__stack vx-arrive">
             <div
               className="vx-oobe__field"
@@ -693,7 +728,7 @@ export function FirstRunTour({
           </div>
         ) : null}
 
-        {step === 1 ? (
+        {current.id === "account" ? (
           <div className="vx-oobe__stack vx-arrive">
             <section className="vx-oobe__panel" aria-labelledby={`${bodyId}-players`}>
               <h3 className="vx-oobe__label" id={`${bodyId}-players`}>{t("shell:tour.oobe.account.existing")}</h3>
@@ -758,7 +793,7 @@ export function FirstRunTour({
           </div>
         ) : null}
 
-        {step === 2 ? (
+        {current.id === "environment" ? (
           <div className="vx-oobe__stack vx-arrive">
             <div className="vx-oobe__field">
               <span className="vx-oobe__label">{t("settings:fields.downloadSource")}</span>
@@ -970,13 +1005,8 @@ export function FirstRunTour({
           <Button variant="ghost" disabled={step === 0 || finishing} onClick={goBack}>
             {t("shell:tour.back")}
           </Button>
-          <Button
-            ref={nextRef}
-            variant="primary"
-            loading={finishing}
-            onClick={last ? () => void finish(unsaved?.after) : () => setStep(step + 1)}
-          >
-            {!last ? t("shell:tour.next") : unsaved ? t("common:actions.retry") : t("shell:tour.finish")}
+          <Button ref={nextRef} variant="primary" loading={finishing} onClick={advance}>
+            {t(last ? finishLabel : "shell:tour.next")}
           </Button>
         </div>
       </div>

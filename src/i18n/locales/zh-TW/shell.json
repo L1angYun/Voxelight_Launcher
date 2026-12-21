@@ -114,6 +114,27 @@
     "unsaved": "你的選擇尚未儲存。",
     "leaveUnsaved": "不儲存，繼續",
     "showAgain": "重新開啟首次引導",
+    "update": {
+      "finish": "完成",
+      "streaming": "Lumen 串流回覆",
+      "progress": "啟動進度",
+      "highlights": {
+        "title": "Voxelight 0.8 新功能",
+        "body": "這次更新保留了你的設定。",
+        "short": "新功能",
+        "quickPlay": "直接回到最近玩過的世界或伺服器。",
+        "lumen": "回覆會逐步顯示，還沒寫完就能開始閱讀。",
+        "launch": "查看啟動進度，發生錯誤時也能看到停在哪一步。"
+      },
+      "start": {
+        "title": "從首頁快速遊玩",
+        "body": "選好實例，開啟「快速遊玩」，再選擇最近的世界或伺服器。",
+        "short": "開始遊玩",
+        "example": "啟動進度範例",
+        "prompt": "試著問 Lumen「啟動時為什麼要檢查檔案？」",
+        "shortcut": "設定完成後，按以下快速鍵開啟 Lumen"
+      }
+    },
     "oobe": {
       "welcome": {
         "title": "打造你的 Voxelight 空間",
