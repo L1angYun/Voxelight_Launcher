@@ -1,8 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDownToLine, Check, Download, Info, Package, Plus } from "lucide-react";
+import { ArrowDownToLine, Check, Download, Info, ListChecks, ListPlus, Package, Plus, Star } from "lucide-react";
 import type { ResourceProject } from "../../lib/launcher";
-import { Button } from "../../components/ui/Button";
+import { Button, IconButton } from "../../components/ui/Button";
 import { CardGlow } from "../../components/ui/CardGlow";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
@@ -25,7 +25,7 @@ export function ProjectArt({ iconUrl, className }: { iconUrl: string | null; cla
   );
 }
 
-export function ProjectCard({ project, targetName, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, landed = false, waiting = false, onOpen, onInstall }: {
+export function ProjectCard({ project, targetName, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, landed = false, waiting = false, queued, onQueue, favorite, onFavorite, onOpen, onInstall }: {
   project: ResourceProject;
   targetName: string;
   /** The resolved game version of the install target; drives the compatibility mark. */
@@ -45,6 +45,10 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
   landed?: boolean;
   /** Another project's is, and only one runs at a time. */
   waiting?: boolean;
+  queued?: boolean;
+  onQueue?: (origin: HTMLElement) => void;
+  favorite?: boolean;
+  onFavorite?: () => void;
   onOpen: () => void;
   onInstall: () => void;
 }) {
@@ -96,7 +100,7 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
       ? { variant: "secondary" as const, icon: <Package size={ICON.sm} />, label: t("discover:newInstance"), aria: t("discover:newInstanceNamed", { name: project.title }), disabled: installing }
       : { variant: "secondary" as const, icon: <Download size={ICON.sm} />, label: t("discover:install"), aria: t("discover:installTarget.installInto", { name: targetName }), disabled: installing };
   return (
-    <article className={cn("vx-project-card", selected && "is-selected")} data-project-id={project.project_id} data-visual-owner="lattice" data-card-glow-host="" tabIndex={-1} aria-labelledby={titleId} aria-busy={installing || undefined} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={(event) => { if (event.target === event.currentTarget) setFocused(true); }} onBlur={(event) => { if (event.target === event.currentTarget) setFocused(false); }} onClick={(event) => {
+    <article className={cn("vx-project-card", selected && "is-selected")} data-project-id={project.project_id} data-queued={queued || undefined} data-visual-owner="lattice" data-card-glow-host="" tabIndex={-1} aria-labelledby={titleId} aria-busy={installing || undefined} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={(event) => { if (event.target === event.currentTarget) setFocused(true); }} onBlur={(event) => { if (event.target === event.currentTarget) setFocused(false); }} onClick={(event) => {
       // The Details button's ::after stretches over the whole card. This
       // fallback keeps the card clickable without layout hit-testing too.
       if ((event.target as Element).closest("button, a, input, select, textarea, [role='button']")) return;
@@ -124,6 +128,15 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
             disabled={action.disabled || held} title={held ? t("discover:installWaiting") : undefined} onClick={onInstall}>{action.label}</Button>
           <Button ref={detailsRef} variant="ghost" size="sm" className="vx-project-card__details" icon={<Info size={ICON.sm} />} aria-current={selected || undefined} onClick={onOpen}>{t("discover:details")}</Button>
         </div>
+        {onQueue || onFavorite ? <div className="vx-project-tools">
+          {onFavorite ? <IconButton size="sm" icon={<Star fill={favorite ? "currentColor" : "none"} />}
+            aria-pressed={Boolean(favorite)} label={t(favorite ? "discover:queue.unstar" : "discover:queue.star", { name: project.title })}
+            onClick={onFavorite} /> : null}
+          {onQueue && !isModpack && !added ? <IconButton size="sm" className="vx-queue-toggle"
+            icon={queued ? <ListChecks /> : <ListPlus />} aria-pressed={Boolean(queued)} disabled={installing || held}
+            label={t(queued ? "discover:queue.remove" : "discover:queue.add", { name: project.title })}
+            onClick={event => onQueue(event.currentTarget)} /> : null}
+        </div> : null}
         {installing ? <LatticeProgress variant="compact" className="vx-project-card__progress" completed={0} total={0} status="unknown" label={t("discover:installing")} /> : null}
       </div>
     </article>

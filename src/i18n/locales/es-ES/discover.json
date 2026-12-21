@@ -151,7 +151,32 @@
       "manifestUnavailable": "El manifiesto de versiones del juego no está disponible temporalmente, así que no se puede sugerir una instancia nueva."
     }
   },
+  "queue": {
+    "title": "Cola de instalación",
+    "count": "Selección ({{count}})",
+    "add": "Añadir {{name}} a la cola",
+    "remove": "Quitar {{name}} de la cola",
+    "expand": "Expandir cola",
+    "clear": "Vaciar cola",
+    "choose": "Primero elige una instancia en «Instalar en».",
+    "review": "Confirmar instalación",
+    "checking": "Comprobando compatibilidad y dependencias…",
+    "summary": "Se pueden instalar {{ready}} de {{total}} con {{dependencies}} dependencias directas.",
+    "requires": "Requiere {{names}}",
+    "disclosure": "Solo se muestran las dependencias directas de los archivos elegidos. La instalación resuelve todas las dependencias. Los elementos que no pasen la comprobación quedarán en la cola.",
+    "unverified": "No se pudieron verificar el archivo y la instancia. Vuelve a comprobarlos.",
+    "conflict": "Incompatible con {{names}}. Quita uno de los proyectos de la cola.",
+    "partial": "Completados: {{done}}. En cola: {{left}}.",
+    "cancelled": "Se ha detenido la instalación. Completados: {{done}}. En cola: {{left}}.",
+    "star": "Añadir {{name}} a favoritos",
+    "unstar": "Quitar {{name}} de favoritos",
+    "favorites": "Favoritos",
+    "noFavorites": "No hay favoritos aquí",
+    "favoritesHint": "Marca proyectos con una estrella para verlos por fuente y tipo mientras exploras.",
+    "browse": "Ver todos los proyectos"
+  },
   "notice": {
+    "queueInstalled": "Cola completada. Proyectos procesados: {{count}}.",
     "resourceInstalled": "Recurso instalado.",
     "resourceInstalledWithDependencies": "Recurso instalado ({{count}} dependencias obligatorias verificadas; cambios en recursos: {{changed}}).",
     "resourceInstalledWithDependencies_one": "Recurso instalado ({{count}} dependencia obligatoria verificada; cambios en recursos: {{changed}}).",

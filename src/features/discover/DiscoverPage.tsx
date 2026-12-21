@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Box, Folder, Layers3, Lock, Package, Sparkles } from "lucide-react";
+import { ArrowLeft, Box, Folder, Layers3, Lock, Package, Sparkles, Star } from "lucide-react";
 import { command, type Instance } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useOverture } from "../../visual/overture/OvertureProvider";
@@ -28,6 +28,8 @@ import { useMotionTier } from "../../design/useMotionTier";
 import { useToast } from "../../components/ui/ToastProvider";
 import { formatNumber } from "../../i18n/format";
 import { errorText, loaderDisplayName } from "../../lib/formatters";
+import { QueueDock, type Flight } from "./QueueDock";
+import { queueItem } from "./installQueue";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
@@ -37,6 +39,7 @@ import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import type { ResourceContext } from "./types";
 import { modLoader, type FittableInstance } from "./versionFits";
 import "./discover.css";
+import "./queue.css";
 
 const resourceTypes = ["modpack", "mod", "resourcepack", "shader"] as const;
 const resourceIcons = { mod: Box, resourcepack: Layers3, shader: Sparkles, modpack: Package };
@@ -104,7 +107,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const [creating, setCreating] = useState(false);
   const [curseforgeConfigured, setCurseforgeConfigured] = useState<boolean | undefined>(undefined);
   const discover = useDiscover({
-    boundInstance,
+    boundInstance, boundInstanceId,
     instances: fittableInstances,
     onNotice: (code, params) => {
       notify({ message: t("discover:notice." + code, params), kind: "success" });
@@ -125,6 +128,9 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     matchInstance, setMatchInstance, gameVersion, setGameVersion, setLoader, clearFilters,
     installingKey, isLanded, isInstalled,
   } = discover;
+  const { queue, favoritesOnly, setFavoritesOnly, saved, favorite } = discover;
+  const flight = useRef<Flight | undefined>(undefined);
+  const queued = new Set(queue.items.map(item => item.key));
   const resultsRef = useRef<HTMLElement>(null);
   useCardGlowContainer(resultsRef, tier === "full");
   useEffect(() => {
@@ -163,13 +169,17 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const vanillaTarget = resourceType === "mod" && context != null && !modLoader(context.loader);
   // Matching a vanilla instance can find no mods at all: the empty state says
   // why and how to go on, instead of "nothing found" beside a loader notice.
-  const vanillaEmpty = vanillaTarget && (matchInstance || Boolean(boundInstance)) && !loading && !error && resources.length === 0;
-  const headingActions = (vanillaTarget && !vanillaEmpty) || chips.length ? (
+  const vanillaEmpty = !favoritesOnly && vanillaTarget && (matchInstance || Boolean(boundInstance)) && !loading && !error && resources.length === 0;
+  const headingActions = (
     <div className="vx-discover-heading__actions">
       {vanillaTarget && !vanillaEmpty ? <Notice className="vx-discover-vanilla" tone="info" live="off">{t("discover:vanillaNotice")}</Notice> : null}
       {chips.length ? <SectionPanel selectionKey={loader} className="vx-discover-heading__chips">{chips.map(chip => <Chip key={chip} label={chip} />)}</SectionPanel> : null}
+      <Button variant="ghost" size="sm" aria-pressed={favoritesOnly} className="vx-queue-favorites"
+        icon={<Star fill={favoritesOnly ? "currentColor" : "none"} />} onClick={() => setFavoritesOnly(!favoritesOnly)}>
+        {t("discover:queue.favorites")}{saved?.length ? " " + saved.length : ""}
+      </Button>
     </div>
-  ) : undefined;
+  );
   const availableTypes = boundInstance ? resourceTypes.filter(value => value !== "modpack") : resourceTypes;
   const trimmedQuery = query.trim();
 
@@ -352,7 +362,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             </section>
           </Collapse>
         </Rail>
-        <section ref={resultsRef} className="vx-discover-results" id="discover-results" role="tabpanel" aria-labelledby={"discover-type-" + resourceType}>
+        <section ref={resultsRef} data-has-queue={queue.items.length > 0 || undefined} className="vx-discover-results" id="discover-results" role="tabpanel" aria-labelledby={"discover-type-" + resourceType}>
           <SectionHeading className="vx-discover-heading" as="h2" title={t("discover:type." + resourceType)}
             count={countText || undefined} actions={headingActions} />
           <Collapse open={Boolean(error)}>
@@ -371,7 +381,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             action={boundInstance ? undefined : <div className="vx-action-row">
               <Button variant="secondary" size="sm" onClick={() => setMatchInstance(false)}>{t("discover:vanillaEmpty.browseAll")}</Button>
             </div>} /> : null}
-          {!vanillaEmpty && !loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
+          {favoritesOnly && !loading && !error && !resources.length ? <EmptyState graphic="blueprint"
+            title={t("discover:queue.noFavorites")} description={t("discover:queue.favoritesHint")}
+            action={<Button size="sm" onClick={() => setFavoritesOnly(false)}>{t("discover:queue.browse")}</Button>} /> : null}
+          {!favoritesOnly && !vanillaEmpty && !loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
             title={trimmedQuery ? t("discover:noResultsFor", { query: trimmedQuery }) : t("discover:noResults")}
             description={trimmedQuery ? t("discover:noResultsDescriptionQuery") : t("discover:noResultsDescription")}
             action={<div className="vx-action-row">
@@ -391,9 +404,19 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               {resources.map((project) => {
                 const key = `${source}:${project.project_id}`;
                 const added = Boolean(boundInstance) && isInstalled(project);
+                const entry = queueItem(project, source, resourceType);
                 return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
                   selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key} landed={isLanded(project)}
                   waiting={installingKey !== undefined && installingKey !== key}
+                  favorite={saved?.some(item => item.project_id === project.project_id)} onFavorite={() => favorite(project)}
+                  queued={queued.has(key)} onQueue={!entry ? undefined : button => {
+                    if (queue.busy || !discover.canUseProject(project)) return;
+                    if (!queue.instance) { notify({ message: t("discover:queue.choose"), kind: "info" }); return; }
+                    const art = button.closest("article")?.querySelector<HTMLElement>(".vx-project-card__art");
+                    flight.current = tier === "full" && art && !queued.has(key)
+                      ? { key, art, rect: art.getBoundingClientRect() } : undefined;
+                    queue.toggle(entry);
+                  }}
                   onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
               })}
             </SectionPanel>
@@ -430,6 +453,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         source={displayedModpack?.source}
         open={createOpen} onOpenChange={(open) => { if (!open) { closeModpack(); setCreating(false); } }}
         onInstalled={installedWithOverture} onDownloads={onDownloads} />
+      <QueueDock queue={queue} flight={flight} />
     </PageShell>
   );
 }

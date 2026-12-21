@@ -151,7 +151,32 @@
       "manifestUnavailable": "The game version manifest is temporarily unavailable, so a new instance cannot be suggested."
     }
   },
+  "queue": {
+    "title": "Install queue",
+    "count": "Selected ({{count}})",
+    "add": "Add {{name}} to queue",
+    "remove": "Remove {{name}} from queue",
+    "expand": "Expand queue",
+    "clear": "Clear queue",
+    "choose": "Choose a target instance first.",
+    "review": "Review installation",
+    "checking": "Checking compatibility and dependencies…",
+    "summary": "{{ready}} of {{total}} ready to install with {{dependencies}} direct dependencies.",
+    "requires": "Requires {{names}}",
+    "disclosure": "Only direct requirements of the selected files are shown. Each install resolves all dependencies. Items that fail checks stay in the queue.",
+    "unverified": "Could not verify the file and target instance. Check again.",
+    "conflict": "Conflicts with {{names}}. Remove one of the projects from the queue.",
+    "partial": "Completed {{done}} with {{left}} left in the queue.",
+    "cancelled": "Stopped after completing {{done}} with {{left}} left in the queue.",
+    "star": "Star {{name}}",
+    "unstar": "Unstar {{name}}",
+    "favorites": "Favorites",
+    "noFavorites": "No favorites here",
+    "favoritesHint": "Star projects to see them here by source and type while browsing.",
+    "browse": "Show all projects"
+  },
   "notice": {
+    "queueInstalled": "Queue complete. Projects processed: {{count}}.",
     "resourceInstalled": "Resource installed.",
     "resourceInstalledWithDependencies_one": "Resource installed ({{count}} required dependency verified, {{changed}} added or updated).",
     "resourceInstalledWithDependencies_other": "Resource installed ({{count}} required dependencies verified, {{changed}} added or updated).",

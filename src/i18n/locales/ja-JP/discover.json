@@ -149,7 +149,32 @@
       "manifestUnavailable": "ゲームバージョン一覧を一時的に取得できないため、新しいインスタンスを提案できません。"
     }
   },
+  "queue": {
+    "title": "インストールキュー",
+    "count": "{{count}} 件選択中",
+    "add": "{{name}} をキューに追加",
+    "remove": "{{name}} をキューから削除",
+    "expand": "キューを展開",
+    "clear": "キューを空にする",
+    "choose": "先にインストール先のインスタンスを選択してください。",
+    "review": "一括インストールの確認",
+    "checking": "互換性と依存関係を確認中…",
+    "summary": "{{total}} 件中 {{ready}} 件をインストールできます。直接の依存関係は {{dependencies}} 件です。",
+    "requires": "{{names}} が必要です",
+    "disclosure": "選択したファイルの直接の依存関係を表示しています。インストール時にすべての依存関係を解決します。確認に失敗した項目はキューに残ります。",
+    "unverified": "ファイルと対象インスタンスを確認できません。もう一度確認してください。",
+    "conflict": "{{names}} と競合します。どちらか一方をキューから削除してください。",
+    "partial": "{{done}} 件完了しました。残りは {{left}} 件です。",
+    "cancelled": "停止しました。{{done}} 件完了、残りは {{left}} 件です。",
+    "star": "{{name}} をお気に入りに追加",
+    "unstar": "{{name}} をお気に入りから削除",
+    "favorites": "お気に入り",
+    "noFavorites": "お気に入りはありません",
+    "favoritesHint": "閲覧中に星を付けたプロジェクトを配布元と種類ごとに表示します。",
+    "browse": "すべて表示"
+  },
   "notice": {
+    "queueInstalled": "キューの処理が完了しました（{{count}} 件）。",
     "resourceInstalled": "リソースをインストールしました。",
     "resourceInstalledWithDependencies": "リソースをインストールしました（前提リソース {{count}} 件を確認、{{changed}} 件を追加または更新）。",
     "resourceAlreadyInstalled": "このリソースと前提リソースはすでに選択中のバージョンです。",

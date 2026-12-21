@@ -48,6 +48,8 @@ export interface TargetRow {
   compatible: boolean;
   reason?: "vanilla" | "loaderMismatch" | "gameVersionMismatch" | "running" | "metadataMissing" | null;
   resourceVersionId?: string | null;
+  /** Direct requirements and conflicts for this target's selected file. */
+  dependencies?: ResourceDependency[];
 }
 export interface NewInstanceSuggestion {
   loader: Loader;

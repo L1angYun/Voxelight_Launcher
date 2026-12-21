@@ -149,7 +149,32 @@
       "manifestUnavailable": "暫時無法取得遊戲版本清單，無法建議新實例。"
     }
   },
+  "queue": {
+    "title": "安裝佇列",
+    "count": "已選 {{count}} 項",
+    "add": "將 {{name}} 加入佇列",
+    "remove": "從佇列移除 {{name}}",
+    "expand": "展開佇列",
+    "clear": "清空佇列",
+    "choose": "請先在「安裝到」選擇一個實例。",
+    "review": "確認批次安裝",
+    "checking": "正在檢查相容性與前置項目…",
+    "summary": "可安裝 {{ready}} / {{total}} 項，共有 {{dependencies}} 項直接前置。",
+    "requires": "需要 {{names}}",
+    "disclosure": "這裡只列出預計安裝檔案的直接前置。安裝時會逐項解析完整相依性，未通過檢查的項目會留在佇列中。",
+    "unverified": "無法確認檔案和目標實例，請重新檢查。",
+    "conflict": "與 {{names}} 衝突。請先從佇列移除其中一項。",
+    "partial": "已完成 {{done}} 項，佇列還剩 {{left}} 項。",
+    "cancelled": "已停止。已完成 {{done}} 項，保留 {{left}} 項。",
+    "star": "收藏 {{name}}",
+    "unstar": "取消收藏 {{name}}",
+    "favorites": "收藏",
+    "noFavorites": "這裡尚無收藏",
+    "favoritesHint": "為專案加星後，即可在本次瀏覽中依來源和類型查看。",
+    "browse": "返回所有專案"
+  },
   "notice": {
+    "queueInstalled": "安裝佇列已完成，共 {{count}} 項。",
     "resourceInstalled": "資源已安裝。",
     "resourceInstalledWithDependencies": "資源已安裝（已驗證 {{count}} 個必要前置，新增或更新 {{changed}} 個資源）。",
     "resourceAlreadyInstalled": "資源及其必要前置已是選定版本。",

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useInstallQueue } from "./useInstallQueue";
 import { MOTION } from "../../design/motion";
 import { command, type Instance, type ResourceProject } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
@@ -90,6 +91,9 @@ function pageHasMore(page: SearchPage, offset: number, limit: number): boolean {
   return next - offset >= limit;
 }
 
+// Single-project flows use a positive generation counter.
+const QUEUE_FLOW_ID = -1;
+
 interface InstallRequest {
   flowId: number;
   reservation: Promise<string>;
@@ -110,6 +114,7 @@ interface DiscoverOptions {
   onFeedback?: (feedback: DiscoverFeedback) => void;
   /** Browsing one instance's Content tab: the target is fixed and matching is locked. */
   boundInstance?: Instance;
+  boundInstanceId?: string;
   /** The instances a CurseForge project can go to while its file is not chosen yet. */
   instances?: readonly FittableInstance[];
 }
@@ -140,6 +145,8 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   // A bound instance names its own version profile; otherwise the picker's version wins.
   const targetVersionId = boundInstance ? boundInstance.versionId : selectedVersionId;
   const [source, updateSource] = useState<ResourceSource>("modrinth");
+  const [favorites, setFavorites] = useState<Record<string, ResourceProject[]>>({});
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [resourceType, updateResourceType] = useState<DiscoverType>("mod");
   const [query, setQuery] = useState("");
   const [search, updateSearch] = useState("");
@@ -191,7 +198,17 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const filterKey = bound ? "bound" : matchInstance ? "match" : `${gameVersion}\u0000${loader}`;
   const revision = useInstanceProfileRevision();
   const selectionKey = JSON.stringify([targetVersionId, targetInstanceId, targetInstance?.loader, targetInstance?.loaderVersion, revision]);
-  const contextKey = JSON.stringify([source, resourceType, search, sort, selectionKey, filterKey]);
+  const shelf = source + ":" + resourceType;
+  const saved = favorites[shelf];
+  const contextKey = JSON.stringify([source, resourceType, search, sort, selectionKey, filterKey, favoritesOnly]);
+  function favorite(project: ResourceProject) {
+    if (!canUseProject(project)) return;
+    setFavorites(previous => {
+      const list = previous[shelf] ?? [];
+      const others = list.filter(item => item.project_id !== project.project_id);
+      return { ...previous, [shelf]: others.length < list.length ? others : [project, ...list] };
+    });
+  }
   const latestContext = useRef(contextKey);
   latestContext.current = contextKey;
   const blocked = useRef(true);
@@ -302,6 +319,12 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       const searchGameVersion = bound || matchInstance ? value?.gameVersion ?? "" : gameVersion;
       const selectedLoader = bound || matchInstance ? value?.loader ?? "vanilla" : loader;
       const searchLoader = selectedLoader.toLowerCase();
+      if (favoritesOnly) {
+        const needle = search.toLowerCase();
+        const items = (saved ?? []).filter(item => [item.title, item.author, item.slug].some(value => value?.toLowerCase().includes(needle)));
+        setResult({ key: contextKey, source, items, total: items.length, hasMore: false, context: value });
+        return;
+      }
       const page = await fetchSearchPage({
         source, query: search, resourceType, sort, offset: 0, limit: SEARCH_PAGE_SIZE,
         gameVersion: searchGameVersion || undefined,
@@ -320,7 +343,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       if (current()) { blocked.current = false; setRequestState(current => ({ ...current, pending: false })); }
     });
     return () => { ++searchGeneration.current; ++pageGeneration.current; };
-  }, [bound, closeProject, contextKey, gameVersion, loader, matchInstance, resourceType, retryNonce, search, selectionKey, sort, source, targetInstanceId, targetVersionId]);
+  }, [bound, closeProject, contextKey, favoritesOnly, favoritesOnly ? saved : undefined, gameVersion, loader, matchInstance, resourceType, retryNonce, search, selectionKey, sort, source, targetInstanceId, targetVersionId]);
 
   const loadMore = useCallback(async () => {
     if (loading || loadingMoreRef.current) return;
@@ -477,7 +500,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     setTargetFlow({ ...next, requiredDependencies: required });
   }
 
-  function reserveInstall(flow: ResourceTargetFlow, target: ResourceTaskTarget) {
+  function reserveInstall(flow: Pick<ResourceTargetFlow, "id" | "source" | "project" | "resourceType">, target: ResourceTaskTarget) {
     const request: InstallRequest = {
       flowId: flow.id,
       reservation: Promise.resolve().then(() => command<string>("reserve_resource_task", {
@@ -517,20 +540,62 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     }
   }
 
+  async function dispatchInstall(
+    request: InstallRequest, source: ResourceSource, projectId: string, kind: DiscoverType,
+    destination: Extract<ResourceTaskTarget, { mode: "existing" }>, current?: () => boolean,
+  ) {
+    const taskId = await reservedId(request);
+    if (current && !current()) {
+      await command("cancel_download_task", { taskId });
+      throw { code: "download.cancelled" };
+    }
+    const { mode: _mode, ...target } = destination;
+    return command<ResourceInstallResult | null>(source === "modrinth" ? "install_resource" : "install_curseforge_resource", {
+      projectId, ...target, resourceType: kind, taskId,
+    });
+  }
+
+  const queue = useInstallQueue({
+    instance: callbacks.boundInstanceId ? boundInstance : targetInstance,
+    bound, revision, installingKey, busy: Boolean(installingKey || targetFlow?.open || modpack),
+    onError: cause => reportFeedback({ error: normalizeError(cause), kind: "error" }),
+    onSuccess: count => reportNotice("queueInstalled", { count }),
+    cancel: () => cancelInstall(QUEUE_FLOW_ID),
+    install: async (item, target, pin, current) => {
+      if (activeInstall.current || !current()) throw { code: "download.cancelled" };
+      const destination = { mode: "existing" as const, ...target, ...pin };
+      const request = reserveInstall({ ...item, id: QUEUE_FLOW_ID }, destination);
+      setInstallingKey(item.key);
+      try {
+        const result = await dispatchInstall(request, item.source, item.project.project_id, item.resourceType, destination, current);
+        setInstalled(previous => new Set(previous).add(installedKey(item.project, item.source, target.instanceId)));
+        if (!result?.alreadyInstalled) setLandedKey(landingKey(item.project, item.source, target.instanceId, target.versionId));
+      } catch (cause) {
+        const error = normalizeError(cause);
+        releaseUnclaimed(request, error);
+        throw error;
+      } finally {
+        if (activeInstall.current === request) activeInstall.current = undefined;
+        setInstallingKey(undefined);
+      }
+    },
+  });
+
   async function executeInstall(flow: ResourceTargetFlow, row: TargetRow) {
     if (activeInstall.current) return;
     const pin = filePin(flow);
-    const request = reserveInstall(flow, { mode: "existing", versionId: row.versionId, instanceId: row.instanceId ?? undefined, ...pin });
+    const destination = { mode: "existing" as const, versionId: row.versionId, instanceId: row.instanceId ?? undefined, ...pin };
+    const request = reserveInstall(flow, destination);
     const flowContext = latestContext.current;
     const installScope = targetInstanceId ?? "";
     setInstallingKey(`${flow.source}:${flow.project.project_id}`);
     setTargetFlow(current => current?.id === flow.id ? { ...flow, taskId: undefined, open: current.open && current.status !== "resolving", status: "installing" } : current);
     await run("resource.install", async () => {
       try {
-        const taskId = await reservedId(request);
-        const installedResource = await command<ResourceInstallResult | null>(flow.source === "modrinth" ? "install_resource" : "install_curseforge_resource", {
-          projectId: flow.project.project_id, versionId: row.versionId, instanceId: row.instanceId ?? undefined, resourceType: flow.resourceType, taskId, ...pin,
-        });
+        const installedResource = await dispatchInstall(request, flow.source, flow.project.project_id, flow.resourceType, destination);
+        if (row.instanceId === targetInstanceId && row.versionId === targetVersionId) {
+          queue.remove(flow.source + ":" + flow.project.project_id);
+        }
         // Another instance picked while this downloaded stays picked.
         if (flow.selectionKept()) {
           if (row.instanceId) selectInstance(row.instanceId); else selectVersion(row.versionId);
@@ -686,7 +751,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
    *  has read the launcher's data and settled the selection by now. */
   function completed() { reportNotice("instanceInstalled"); }
 
-  return { source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
+  return { queue, canUseProject, saved, favorite, favoritesOnly, setFavoritesOnly, source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
     sort, setSort, matchInstance, setMatchInstance, gameVersion, setGameVersion: setGameVersionFilter,
     loader, setLoader: setLoaderFilter, clearFilters,
     resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,

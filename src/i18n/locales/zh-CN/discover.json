@@ -149,7 +149,32 @@
       "manifestUnavailable": "暂时无法获取游戏版本清单，无法建议新实例。"
     }
   },
+  "queue": {
+    "title": "安装队列",
+    "count": "已选 {{count}} 项",
+    "add": "将 {{name}} 加入队列",
+    "remove": "从队列移除 {{name}}",
+    "expand": "展开队列",
+    "clear": "清空队列",
+    "choose": "请先在“安装到”中选择一个实例。",
+    "review": "确认批量安装",
+    "checking": "正在检查兼容性和前置…",
+    "summary": "可安装 {{ready}} / {{total}} 项，共有 {{dependencies}} 项直接前置。",
+    "requires": "需要 {{names}}",
+    "disclosure": "这里只列出拟装文件的直接前置。安装时会逐项解析完整依赖，未通过检查的项目会留在队列中。",
+    "unverified": "无法确认文件和目标实例，请重新检查。",
+    "conflict": "与 {{names}} 冲突。请先从队列移除其中一项。",
+    "partial": "已完成 {{done}} 项，队列中还剩 {{left}} 项。",
+    "cancelled": "已停止。已完成 {{done}} 项，保留 {{left}} 项。",
+    "star": "收藏 {{name}}",
+    "unstar": "取消收藏 {{name}}",
+    "favorites": "收藏",
+    "noFavorites": "此处暂无收藏",
+    "favoritesHint": "给项目加星后，可在本次浏览中按来源和类型查看。",
+    "browse": "返回全部项目"
+  },
   "notice": {
+    "queueInstalled": "安装队列已完成，共 {{count}} 项。",
     "resourceInstalled": "资源已安装。",
     "resourceInstalledWithDependencies": "资源已安装（已校验 {{count}} 个必需前置，新增或更新 {{changed}} 个资源）。",
     "resourceAlreadyInstalled": "资源及其必需前置已是选定版本。",
