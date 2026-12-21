@@ -170,7 +170,7 @@
     "cancelled": "Stopped after completing {{done}} with {{left}} left in the queue.",
     "star": "Star {{name}}",
     "unstar": "Unstar {{name}}",
-    "favorites": "Favorites",
+    "favorites": "Session favorites",
     "noFavorites": "No favorites here",
     "favoritesHint": "Star projects to see them here by source and type while browsing.",
     "browse": "Show all projects"

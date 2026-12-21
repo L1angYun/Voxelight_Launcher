@@ -170,7 +170,7 @@
     "cancelled": "Se ha detenido la instalación. Completados: {{done}}. En cola: {{left}}.",
     "star": "Añadir {{name}} a favoritos",
     "unstar": "Quitar {{name}} de favoritos",
-    "favorites": "Favoritos",
+    "favorites": "Favoritos de sesión",
     "noFavorites": "No hay favoritos aquí",
     "favoritesHint": "Marca proyectos con una estrella para verlos por fuente y tipo mientras exploras.",
     "browse": "Ver todos los proyectos"

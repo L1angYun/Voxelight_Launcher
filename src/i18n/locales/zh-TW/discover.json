@@ -168,7 +168,7 @@
     "cancelled": "已停止。已完成 {{done}} 項，保留 {{left}} 項。",
     "star": "收藏 {{name}}",
     "unstar": "取消收藏 {{name}}",
-    "favorites": "收藏",
+    "favorites": "暫存收藏",
     "noFavorites": "這裡尚無收藏",
     "favoritesHint": "為專案加星後，即可在本次瀏覽中依來源和類型查看。",
     "browse": "返回所有專案"

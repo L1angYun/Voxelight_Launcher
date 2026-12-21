@@ -168,7 +168,7 @@
     "cancelled": "停止しました。{{done}} 件完了、残りは {{left}} 件です。",
     "star": "{{name}} をお気に入りに追加",
     "unstar": "{{name}} をお気に入りから削除",
-    "favorites": "お気に入り",
+    "favorites": "一時お気に入り",
     "noFavorites": "お気に入りはありません",
     "favoritesHint": "閲覧中に星を付けたプロジェクトを配布元と種類ごとに表示します。",
     "browse": "すべて表示"

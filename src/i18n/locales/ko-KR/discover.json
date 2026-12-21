@@ -168,7 +168,7 @@
     "cancelled": "중지했습니다. {{done}}개 완료, 대기열에 {{left}}개 남음.",
     "star": "{{name}} 즐겨찾기에 추가",
     "unstar": "{{name}} 즐겨찾기에서 삭제",
-    "favorites": "즐겨찾기",
+    "favorites": "임시 즐겨찾기",
     "noFavorites": "즐겨찾기가 없습니다",
     "favoritesHint": "이번 탐색에서 별표를 표시한 프로젝트를 출처와 유형별로 볼 수 있습니다.",
     "browse": "모든 프로젝트 보기"
