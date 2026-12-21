@@ -104,6 +104,13 @@ impl Channel {
     pub(crate) const fn includes_prerelease(self) -> bool {
         matches!(self, Self::Beta)
     }
+
+    fn highest_seen(self, stable: Option<SemVer>, beta: Option<SemVer>) -> Option<SemVer> {
+        match self {
+            Self::Stable => stable,
+            Self::Beta => stable.max(beta),
+        }
+    }
 }
 
 /// The fixed, space-free installer asset name used on both release pages.
@@ -303,10 +310,18 @@ async fn finish_check(
     transport: &dyn Transport,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<UpdateView, String> {
-    let config = state.snapshot()?.config;
-    let preference = Preference::parse(&config.update_source).ok_or("更新来源无效")?;
-    let channel = Channel::effective(&config.update_channel).ok_or("更新通道无效")?;
-    let answer = checker::check_channel(transport, preference, channel, &service.rate_limit, now).await?;
+    // This snapshot only guides how long Auto waits. Recheck the watermark before offering anything.
+    let (preference, channel, seen) = {
+        let snap = state.snapshot()?;
+        let preference = Preference::parse(&snap.config.update_source).ok_or("更新来源无效")?;
+        let channel = Channel::effective(&snap.config.update_channel).ok_or("更新通道无效")?;
+        let seen = channel.highest_seen(
+            snap.update_highest_seen.as_deref().and_then(parse_semver),
+            snap.update_highest_seen_beta.as_deref().and_then(parse_semver),
+        );
+        (preference, channel, seen)
+    };
+    let answer = checker::check_channel(transport, preference, channel, seen, &service.rate_limit, now).await?;
     // The watermark and the offer must belong to the same check.
     let mut check = service.check.lock().map_err(|_| "更新状态异常")?;
     if check.run != run {
@@ -337,10 +352,7 @@ async fn finish_check(
     };
     let seen_stable = snap.update_highest_seen.as_deref().and_then(parse_semver);
     let seen_beta = snap.update_highest_seen_beta.as_deref().and_then(parse_semver);
-    let seen = match channel {
-        Channel::Stable => seen_stable,
-        Channel::Beta => seen_stable.into_iter().chain(seen_beta).max(),
-    };
+    let seen = channel.highest_seen(seen_stable, seen_beta);
     let offer = checker::classify_semver(&release, current_semver(), seen);
     // Only a release that can be installed moves the watermark: one whose
     // installer never appears must not hide the lower versions that have one.

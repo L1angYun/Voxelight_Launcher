@@ -1,7 +1,7 @@
 //! The update check (ported from HSRUnlocker `UpdateChecker.cs`): GitHub API
 //! first with a tag-bound update.json fallback when rate limited, the Gitee
-//! release list with its "latest release" link behind it, and in Auto mode both at once with a one-second window for
-//! the second answer. Same version with different installer bytes is an error.
+//! release list with its "latest release" link behind it, and both at once in Auto mode.
+//! Same version with different installer bytes is an error.
 use super::manifest::{
     parse_release_for_channel, pick_gitee_release_for_channel, pick_github_release, strict_json, Release, SemVer,
 };
@@ -196,6 +196,9 @@ async fn read_gitee_latest(transport: &dyn Transport, channel: Channel) -> Resul
     if channel == Channel::Stable && version.is_prerelease() {
         return Err("最新发布是测试版，无法确认最新正式版".into());
     }
+    if channel.includes_prerelease() && !version.is_prerelease() {
+        return Err("最新发布是正式版，无法确认最新测试版".into());
+    }
     if channel.includes_prerelease() && version < super::current_semver() {
         return Err("最新发布早于当前版本，无法确认最新测试版".into());
     }
@@ -268,15 +271,16 @@ pub(crate) async fn check(
     limit: &RateLimit,
     now: DateTime<Utc>,
 ) -> Result<Answer, String> {
-    check_channel(transport, preference, Channel::Stable, limit, now).await
+    check_channel(transport, preference, Channel::Stable, None, limit, now).await
 }
 
-/// Runs the check for `channel`. In Auto mode both sources start at once; once
-/// one finds a release, the other gets at most one more second.
+/// In Auto mode a credible first release gives the other source one more second.
+/// A lower answer leaves the other source its original deadline.
 pub(crate) async fn check_channel(
     transport: &dyn Transport,
     preference: Preference,
     channel: Channel,
+    highest_seen: Option<SemVer>,
     limit: &RateLimit,
     now: DateTime<Utc>,
 ) -> Result<Answer, String> {
@@ -291,7 +295,14 @@ pub(crate) async fn check_channel(
                 Either::Left((first, other)) => (first, Either::Left(other)),
                 Either::Right((first, other)) => (first, Either::Right(other)),
             };
-            let second = if matches!(first, Ok(Answer::Release(_))) {
+            // A fresh Beta installation may not have recorded its running version yet.
+            let floor = match channel {
+                Channel::Beta => highest_seen.max(Some(super::current_semver())),
+                Channel::Stable => highest_seen,
+            };
+            let can_finish_early = matches!(&first, Ok(Answer::Release(release))
+                if floor.is_none_or(|minimum| release.version >= minimum));
+            let second = if can_finish_early {
                 tokio::time::timeout(SECOND_ANSWER_WINDOW, other).await.ok()
             } else {
                 Some(other.await)

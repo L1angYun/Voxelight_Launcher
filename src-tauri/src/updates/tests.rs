@@ -192,7 +192,7 @@ fn only_release_lists_allow_four_mib_of_metadata() {
             Preference::GitHub => vec![(API_RELEASES, padded(json!([newer_release()]), size))],
             _ => vec![(GITEE_RELEASES, padded(gitee_list(tag), size)), (&manifest, ok(newer_release()))],
         };
-        run(check_channel(&Fake::with(routes), source, Channel::Beta, &RateLimit::default(), chrono::Utc::now()))
+        run(check_channel(&Fake::with(routes), source, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()))
     };
     let limit = 4 * 1024 * 1024;
     let github = check_list(Preference::GitHub, limit);
@@ -224,7 +224,7 @@ fn gitee_tag_page(tag: &str) -> String {
 fn a_limited_gitee_api_falls_back_to_the_latest_release_link() {
     for (code, channel, tag) in [
         (403, Channel::Beta, "v99.0.0-rc.1"),
-        (429, Channel::Beta, "v99.0.0"),
+        (429, Channel::Beta, "v99.0.0-beta.2"),
         (403, Channel::Stable, "v99.0.0"),
     ] {
         let manifest = gitee_manifest_url(tag);
@@ -233,11 +233,45 @@ fn a_limited_gitee_api_falls_back_to_the_latest_release_link() {
             (GITEE_LATEST_PAGE, moved(&gitee_tag_page(tag))),
             (&manifest, ok(release_json(tag, SHA, 10))),
         ]);
-        let answer = run(check_channel(&fake, Preference::Gitee, channel, &RateLimit::default(), chrono::Utc::now()));
+        let answer = run(check_channel(&fake, Preference::Gitee, channel, None, &RateLimit::default(), chrono::Utc::now()));
         let Ok(Answer::Release(release)) = answer else { panic!("{code} {tag}: {answer:?}") };
         assert_eq!((release.version, release.source), (parse_semver(tag).unwrap(), Source::Gitee));
         assert_eq!(release.package.unwrap().sha256, SHA);
         assert_eq!(fake.urls(), [GITEE_RELEASES, GITEE_LATEST_PAGE, manifest.as_str()]);
+    }
+}
+
+#[test]
+fn aurora_beta_cannot_confirm_a_stable_tag_from_a_limited_gitee_latest_link() {
+    // Even a newer stable tag cannot attest to the newest pre-release.
+    let tag = "v98.0.0";
+    let fake = Fake::with(vec![
+        (GITEE_RELEASES, status(429)),
+        (GITEE_LATEST_PAGE, moved(&gitee_tag_page(tag))),
+    ]);
+    let result = run(check_channel(&fake, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
+    assert_eq!(check_error(result.unwrap_err()).code, "update.rateLimited");
+    fake.done();
+}
+
+#[test]
+fn aurora_beta_keeps_a_stable_release_confirmed_by_the_full_mirror_list() {
+    let tag = "v98.0.0";
+    let manifest = gitee_manifest_url(tag);
+    for preference in [Preference::Gitee, Preference::Auto] {
+        let mut routes = vec![
+            (GITEE_RELEASES, ok(gitee_list(tag))),
+            (manifest.as_str(), ok(release_json(tag, SHA, 10))),
+        ];
+        if preference == Preference::Auto {
+            routes.push((API_RELEASES, status(503)));
+        }
+        let fake = Fake::with(routes);
+        let answer = run(check_channel(&fake, preference, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
+        let Ok(Answer::Release(release)) = answer else { panic!("{answer:?}") };
+        assert_eq!(release.tag, tag);
+        assert!(release.package.is_some());
+        fake.done();
     }
 }
 
@@ -254,7 +288,7 @@ fn the_gitee_fallback_follows_only_this_repositorys_release_tags() {
     ] {
         // The fake panics on a request it does not know, so nothing follows the link.
         let fake = Fake::with(vec![(GITEE_RELEASES, status(403)), (GITEE_LATEST_PAGE, moved(target))]);
-        let error = run(check_channel(&fake, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+        let error = run(check_channel(&fake, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
         assert_eq!(check_error(error).code, "update.rateLimited", "{target}");
         fake.done();
     }
@@ -283,7 +317,7 @@ fn the_gitee_fallback_never_calls_an_unclear_answer_up_to_date() {
         (Channel::Beta, status(403)),
     ] {
         let fake = Fake::with(vec![(GITEE_RELEASES, status(403)), (GITEE_LATEST_PAGE, page)]);
-        let error = run(check_channel(&fake, Preference::Gitee, channel, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+        let error = run(check_channel(&fake, Preference::Gitee, channel, None, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
         assert_eq!(check_error(error).code, "update.rateLimited");
         fake.done();
     }
@@ -317,9 +351,13 @@ fn the_real_latest_release_link_stands_in_for_a_limited_api() {
         api: Fake::with(vec![(GITEE_RELEASES, status(403))]),
         real: HttpTransport::new(&state).unwrap(),
     };
-    let answer = run(check_channel(&transport, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now()));
+    let answer = run(check_channel(&transport, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
     drop(state);
     let _ = std::fs::remove_dir_all(&directory);
+    // A stable latest link cannot confirm the Beta channel, even on the live mirror.
+    if matches!(&answer, Err(error) if error.ends_with("最新发布是正式版，无法确认最新测试版")) {
+        return;
+    }
     let Ok(Answer::Release(release)) = answer else { panic!("{answer:?}") };
     println!("{:?} from {:?}", release.version, release.source);
     assert!(release.version >= current_semver());
@@ -331,7 +369,7 @@ fn the_real_latest_release_link_stands_in_for_a_limited_api() {
 fn other_gitee_failures_do_not_use_the_fallback() {
     for code in [404, 500, 502] {
         let fake = Fake::with(vec![(GITEE_RELEASES, status(code))]);
-        let error = run(check_channel(&fake, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+        let error = run(check_channel(&fake, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
         assert_eq!(check_error(error).code, "update.checkFailed", "{code}");
     }
 }
@@ -573,7 +611,7 @@ fn beta_rate_limited_never_reads_the_stable_fallback() {
     let fake = Fake::with(vec![(API_RELEASES, limited)]);
     let limit = RateLimit::default();
     let now = chrono::Utc::now();
-    let error = run(check_channel(&fake, Preference::GitHub, Channel::Beta, &limit, now)).err().unwrap();
+    let error = run(check_channel(&fake, Preference::GitHub, Channel::Beta, None, &limit, now)).err().unwrap();
     assert!(error.starts_with(checker::QUOTA_EXHAUSTED), "{error}");
     assert!(error.contains("Beta"), "the detail names the channel: {error}");
     assert_eq!(fake.urls(), [API_RELEASES], "the fallback manifest is never requested");
@@ -583,7 +621,7 @@ fn beta_rate_limited_never_reads_the_stable_fallback() {
 
     // The cooldown set by that answer also fails as rate limited without contacting GitHub.
     let quiet = Fake::default();
-    let again = run(check_channel(&quiet, Preference::GitHub, Channel::Beta, &limit, now)).err().unwrap();
+    let again = run(check_channel(&quiet, Preference::GitHub, Channel::Beta, None, &limit, now)).err().unwrap();
     assert!(again.starts_with(checker::QUOTA_EXHAUSTED), "{again}");
     assert!(quiet.urls().is_empty(), "the active cooldown needs no request: {:?}", quiet.urls());
 }
@@ -682,7 +720,7 @@ fn no_stable_release_is_cached_without_an_offer_or_a_watermark() {
     }
 
     let beta = Fake::with(vec![(API_RELEASES, status(404))]);
-    let error = run(check_channel(&beta, Preference::GitHub, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+    let error = run(check_channel(&beta, Preference::GitHub, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
     assert!(error.contains("HTTP 404"));
     for reply in [status(404), ok(json!({})), ok(json!([{"tag_name": "v1.0.0", "prerelease": false, "assets": []}]))] {
         let fake = Fake::with(vec![(GITEE_RELEASES, reply)]);
@@ -715,6 +753,51 @@ fn auto_prefers_a_release_over_no_stable_release_and_both_over_errors() {
     assert_eq!(check(both(status(500), empty())), ("noStableRelease", Source::Gitee));
     assert_eq!(check(both(status(404), empty())).0, "noStableRelease");
     assert_eq!(state.snapshot().unwrap().update_highest_seen.as_deref(), Some("99.0.0"));
+}
+
+#[test]
+fn aurora_auto_waits_for_a_known_beta_when_the_fast_mirror_is_below_the_watermark() {
+    let (_dir, state) = preference_fixture("github");
+    let service = UpdateService::default();
+    let now = chrono::Utc::now();
+    let beta = "v99.0.0-beta.2";
+    let stable = "v98.0.0";
+    let github = || ok(json!([release_json(beta, SHA, 10)]));
+    set_preferences_with(&state, &service, true, "github", Some("beta")).unwrap();
+    let first = Fake::with(vec![(API_RELEASES, github())]);
+    let known = run(check_with(&state, &service, &first, now)).unwrap();
+    assert_eq!((known.status, known.latest_version.as_str()), ("newer", "99.0.0-beta.2"));
+
+    set_preferences_with(&state, &service, true, "auto", None).unwrap();
+    let sources = |answer| Fake::with(vec![
+        (API_RELEASES, answer),
+        (GITEE_RELEASES, ok(gitee_list(stable))),
+        (&gitee_manifest_url(stable), ok(release_json(stable, SHA, 10))),
+    ]);
+    let slow = sources(delayed(github(), 1400));
+    assert_eq!(run(check_with(&state, &service, &slow, now)).unwrap(), known);
+    slow.done();
+
+    let unavailable = sources(status(503));
+    let stale = run(check_with(&state, &service, &unavailable, now)).unwrap();
+    assert_eq!((stale.status, stale.latest_version.as_str()), ("stale", "98.0.0"));
+    unavailable.done();
+    assert!(service.check.lock().unwrap().offered.is_none());
+    assert_eq!(state.snapshot().unwrap().update_highest_seen_beta.as_deref(), Some("99.0.0-beta.2"));
+}
+
+#[test]
+fn aurora_auto_waits_when_the_first_beta_answer_predates_the_running_build() {
+    let beta = "v99.0.0-beta.2";
+    let fake = Fake::with(vec![
+        (API_RELEASES, ok(json!([release_json("v0.7.4", SHA, 10)]))),
+        (GITEE_RELEASES, delayed(ok(gitee_list(beta)), 1400)),
+        (&gitee_manifest_url(beta), ok(release_json(beta, SHA, 10))),
+    ]);
+    let answer = run(check_channel(&fake, Preference::Auto, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
+    let Ok(Answer::Release(release)) = answer else { panic!("{answer:?}") };
+    assert_eq!(release.tag, beta);
+    fake.done();
 }
 
 #[test]
@@ -1832,7 +1915,7 @@ fn beta_channel_supports_semver_prerelease_checks_downloads_and_separate_waterma
         (GITEE_RELEASES, ok(gitee_mixed)),
         (&gitee_manifest_url("v99.0.0-beta.2"), ok(beta_json)),
     ]);
-    let Answer::Release(gitee_rel) = run(check_channel(&fake_gitee_beta, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap() else {
+    let Answer::Release(gitee_rel) = run(check_channel(&fake_gitee_beta, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now())).unwrap() else {
         panic!("expected a release");
     };
     assert_eq!(gitee_rel.tag, "v99.0.0-beta.2");
