@@ -112,9 +112,13 @@ describe("Aurora streaming display", () => {
     expect(host.querySelector("[data-answer-preview]")?.hasAttribute("inert")).toBe(true);
 
     await append("Aurora **pending");
+    const pending = host.querySelector("strong");
+    expect(pending?.textContent).toBe("pending");
+    await append("Aurora **pending*");
+    expect(host.querySelector(".vx-markdown")?.textContent).toBe("Aurora pending");
     await append("Aurora **pending**");
-    expect(highlights.size).toBe(0);
-    expect(host.querySelector("strong")?.textContent).toBe("pending");
+    expect(host.querySelector("strong")).toBe(pending);
+    expect(fragment()).not.toContain("*");
     await append("**Aurora");
     await append("**Aurora** is ready");
     expect(fragment()).toBe(" is ready");

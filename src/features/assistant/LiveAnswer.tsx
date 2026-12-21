@@ -79,7 +79,7 @@ export function LiveAnswer({ answer, transcript, atLatest }: {
       <span className="vx-assistant-avatar"><LumenMark activity="writing" /></span>
       <div className="vx-assistant-message__content" ref={content}>
         <span className="vx-assistant-message__role">{t("shell:assistant.roleAssistant")}</span>
-        <MarkdownText text={text} headingLevel={2} lineBreaks
+        <MarkdownText text={text} headingLevel={2} lineBreaks streaming
           className="vx-assistant-message__body vx-assistant-message__body--markdown" />
       </div>
     </article>

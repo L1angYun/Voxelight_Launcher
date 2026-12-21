@@ -28,6 +28,16 @@ async function render(text: string, headingLevel?: 1 | 2 | 3 | 4 | 5 | 6, lineBr
 }
 
 describe("MarkdownText", () => {
+  it("previews an unfinished bold span only at the live edge and keeps final text literal", async () => {
+    const text = "Aurora **earlier\n\n- **now";
+    await act(async () => root.render(createElement(MarkdownText, { text, streaming: true })));
+    expect(container.querySelector("p")?.textContent).toBe("Aurora **earlier");
+    expect(container.querySelector("li strong")?.textContent).toBe("now");
+    await render(text);
+    expect(container.querySelector("li")?.textContent).toBe("**now");
+    expect(container.querySelector("strong")).toBeNull();
+  });
+
   it("renders headings one level below the host and keeps seven hashes as text", async () => {
     await render("# Major\n\nIntro paragraph.\n\n## Minor\n\n### Patch\n\n####### Literal", 3);
     expect(container.querySelector("h4")?.textContent).toBe("Major");

@@ -6,6 +6,7 @@ type StreamWindow = Window & {
   __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
   __VX_EMIT__: (name: string, value: unknown) => void;
   previewAnswer?: () => void;
+  closeBold?: () => void;
   finishAnswer?: () => void;
 };
 
@@ -29,7 +30,10 @@ for (const reduced of [false, true]) {
           const { sessionId } = args.request as { sessionId: string };
           await new Promise<void>(resolve => {
             w.previewAnswer = () => w.__VX_EMIT__("lumen://answer", {
-              sessionId, streamId: args.streamId, seq: 1, text,
+              sessionId, streamId: args.streamId, seq: 1, text: "**Aurora",
+            });
+            w.closeBold = () => w.__VX_EMIT__("lumen://answer", {
+              sessionId, streamId: args.streamId, seq: 2, text,
             });
             w.finishAnswer = resolve;
           });
@@ -77,7 +81,23 @@ for (const reduced of [false, true]) {
     expect(await box.getAttribute("data-trips")).toBe(reduced ? null : "out");
     await expect(box.locator(".vx-assistant-flight")).toHaveCount(0);
     await expect(dialog.locator("[data-answer-preview] .vx-lumen-mark")).toBeVisible();
-    const top = await preview.evaluate(node => node.getBoundingClientRect().top);
+    const before = await preview.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const pen = getComputedStyle(node.closest("p")!, "::after");
+      return {
+        x: rect.x, width: rect.width, top: rect.top,
+        glow: getComputedStyle(node).getPropertyValue("--ink-glow").trim(),
+        trail: pen.backgroundImage.includes("radial-gradient"),
+      };
+    });
+    expect(before.trail).toBe(!reduced);
+    expect(Boolean(before.glow)).toBe(!reduced);
+    await page.evaluate(() => (window as unknown as StreamWindow).closeBold!());
+    await expect(dialog.locator("[data-answer-preview] .vx-markdown")).toHaveText("Aurora is ready.");
+    const after = await preview.boundingBox();
+    expect(after?.x).toBeCloseTo(before.x);
+    expect(after?.width).toBeCloseTo(before.width);
+    const top = before.top;
     await page.evaluate(() => (window as unknown as StreamWindow).finishAnswer!());
     await expect(preview).toHaveCount(0);
     await expect(dialog.locator(".vx-assistant-message--assistant")).toHaveCount(1);

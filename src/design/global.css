@@ -1,27 +1,3 @@
-@property --last-ink {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 100%;
-}
-
-@property --tail-ink {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 100%;
-}
-
-@property --middle-ink {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 100%;
-}
-
-@property --reveal-ink {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 100%;
-}
-
 @layer tokens, base, primitives, features, overrides;
 @layer base {
 
@@ -139,20 +115,6 @@ a { color: var(--accent-ink); text-underline-offset: 3px; }
 ::-webkit-scrollbar-thumb { border-radius: var(--radius-sm); background: color-mix(in oklab, var(--text-tertiary) 55%, transparent); }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
-  :root:is([data-motion-tier="full"], [data-motion-tier="fade"]) *::highlight(vx-text-reveal) {
-    color: color-mix(in srgb, var(--reveal-color, var(--text-primary)) var(--reveal-ink), transparent);
-  }
-  :root:is([data-motion-tier="full"], [data-motion-tier="fade"]) *::highlight(vx-text-last) {
-    color: color-mix(in srgb, var(--reveal-color, var(--text-primary)) var(--last-ink), transparent);
-  }
-  :root:is([data-motion-tier="full"], [data-motion-tier="fade"]) *::highlight(vx-text-tail) {
-    color: color-mix(in srgb, var(--reveal-color, var(--text-primary)) var(--tail-ink), transparent);
-  }
-  :root:is([data-motion-tier="full"], [data-motion-tier="fade"]) *::highlight(vx-text-middle) {
-    color: color-mix(in srgb, var(--reveal-color, var(--text-primary)) var(--middle-ink), transparent);
-  }
-}
 ::selection { background: var(--accent-soft); color: var(--text-primary); }
 .sr-only {
   position: absolute;

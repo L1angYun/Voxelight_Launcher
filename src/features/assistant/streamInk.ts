@@ -2,6 +2,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { MOTION, type MotionTier } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
+import "../../design/text-reveal.css";
 
 // The latest three 140 ms batches may still be developing. The fourth
 // slot accommodates the last unscheduled fragment of the final answer.
@@ -49,7 +50,7 @@ export function createInkTrail() {
         batches.unshift({ from: offset, to: visible.length, start: now });
       }
       batches = batches.filter(batch => now - batch.start < ms).slice(0, slots.length - 1);
-      return paint(body, batches, ms, now, tier === "full");
+      return paint(body, batches, ms, now, tier === "full" && visible.length > offset);
     },
     handoff(): InkHandoff {
       return { batches, length: visible.length, at: performance.now(), suffix: visible.slice(-32) };
@@ -91,8 +92,11 @@ function paint(body: HTMLElement, batches: Batch[], ms: number, now: number, fol
       const rects = block ? range.getClientRects() : undefined;
       const last = rects?.[rects.length - 1];
       if (block && last && last.width > 0) {
+        // Catch up at the leading edge of a burst, without sweeping
+        // the whole paragraph if the provider delivers a screenful.
+        const travel = Math.min(last.width, last.height * 6);
         const glide = block.animate(
-          [{ translate: `-${last.width}px` }, { translate: "0px" }],
+          [{ translate: `-${travel}px` }, { translate: "0px" }],
           { pseudoElement: "::after", easing: "linear", duration: MOTION.duration.content * 1000 },
         );
         cleanups.push(() => glide.cancel());

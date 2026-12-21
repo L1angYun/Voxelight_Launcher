@@ -1233,6 +1233,10 @@
       animation: vx-lumen-writing var(--duration-world) var(--ease-symmetric) infinite;
     }
 
+    & :is([data-answer-preview], [data-streamed]) .vx-markdown {
+      --ink-edge: var(--accent-ink);
+      --ink-glow: var(--accent-indicator);
+    }
     /* A miniature of Lumen's four arms sits outside the text flow. Keep it
        by the name while the last block owns a horizontal scroll area. */
     & [data-answer-preview] :is(
@@ -1244,25 +1248,31 @@
       content: "";
       position: absolute;
       pointer-events: none;
-      inline-size: var(--icon-xs);
-      block-size: var(--icon-xs);
-      margin-inline-start: var(--space-1);
-      margin-block-start: calc((1lh - var(--icon-xs)) / 2);
-      border-radius: var(--radius-pill);
+      /* Keep the tip one space beyond the new text. The three loose
+         pixels ride above and below the baseline without taking space. */
+      inline-size: calc(var(--space-6) + var(--space-2));
+      block-size: var(--icon-md);
+      margin-inline-start: calc(var(--space-3) - var(--space-6));
+      margin-block-start: calc((1lh - var(--icon-md)) / 2);
+      transform-origin: 80% center;
       --arm: linear-gradient(var(--accent-ink) 0 0);
+      --wake: linear-gradient(var(--accent-border) 0 0);
       --pixel: var(--space-half) var(--space-half) no-repeat;
       background:
-        var(--arm) center / var(--space-1) var(--space-1) no-repeat,
-        var(--arm) top / var(--pixel), var(--arm) right / var(--pixel),
-        var(--arm) bottom / var(--pixel), var(--arm) left / var(--pixel);
-      box-shadow: var(--shadow-accent-glow);
+        var(--arm) right calc(var(--space-2) - var(--space-half)) center / var(--space-1) var(--space-1) no-repeat,
+        var(--arm) 82% top / var(--pixel), var(--arm) right center / var(--pixel),
+        var(--arm) 82% bottom / var(--pixel), var(--arm) 64% center / var(--pixel),
+        var(--wake) 50% 10% / var(--pixel), var(--wake) 28% bottom / var(--pixel),
+        var(--wake) 5% 20% / var(--pixel),
+        radial-gradient(circle closest-side at 80% 50%, var(--accent-wash), transparent),
+        linear-gradient(to right, transparent, var(--accent-wash)) left center / 75% var(--space-half) no-repeat;
       animation: vx-lumen-spark var(--duration-world) var(--ease-symmetric) infinite;
     }
   }
 }
 @keyframes vx-lumen-spark {
-  0%, 100% { opacity: var(--opacity-decor-strong); }
-  50% { opacity: 1; }
+  0%, 100% { opacity: var(--opacity-decor-strong); scale: .86; }
+  50% { opacity: 1; scale: 1.08; }
 }
 @keyframes vx-lumen-orbit { to { offset-distance: 100%; } }
 @keyframes vx-lumen-writing {

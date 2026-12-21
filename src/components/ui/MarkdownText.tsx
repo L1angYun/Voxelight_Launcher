@@ -26,6 +26,8 @@ export interface MarkdownTextProps {
    * Chat replies need it; release notes wrap lines that belong together.
    */
   lineBreaks?: boolean;
+  /** Anticipate closing marks only in the unfinished block of a live preview. */
+  streaming?: boolean;
   className?: string;
 }
 
@@ -85,7 +87,7 @@ function emphasisEnd(text: string, from: number): number {
   return -1;
 }
 
-function parseInline(text: string): InlineNode[] {
+function parseInline(text: string, streaming = false): InlineNode[] {
   const nodes: InlineNode[] = [];
   let buffer = "";
   const flush = () => {
@@ -117,6 +119,17 @@ function parseInline(text: string): InlineNode[] {
       // In a closing run of three or more stars, bold closes on the last two, so
       // ***both*** and **bold *em*** keep their inner emphasis.
       while (end !== -1 && text[end + 2] === "*") end += 1;
+      // Opening stars would otherwise move the whole line twice. If
+      // just one closing star has arrived, hold it for the next packet.
+      if (streaming && end === -1 && !SPACE.test(text[at + 2] ?? "")) {
+        const rest = text.slice(at + 2);
+        if (!rest.includes("\n")) {
+          const content = rest.endsWith("*") ? rest.slice(0, -1) : rest;
+          flush();
+          if (content) nodes.push({ kind: "strong", children: parseInline(content) });
+          break;
+        }
+      }
       if (end > at + 2) {
         flush();
         nodes.push({ kind: "strong", children: parseInline(text.slice(at + 2, end)) });
@@ -439,55 +452,57 @@ function renderInline(nodes: InlineNode[], prefix: string): ReactNode[] {
   });
 }
 
-function renderList(list: MarkdownList, prefix: string, key?: string): ReactNode {
+function renderList(list: MarkdownList, prefix: string, streaming: boolean): ReactNode {
   const items = list.items.map((item, index) => {
+    const last = streaming && index === list.items.length - 1;
     const itemKey = `${prefix}-${index}`;
     return (
       <li key={itemKey}>
-        {renderInline(parseInline(item.text), itemKey)}
-        {item.children ? renderList(item.children, `${itemKey}-nested`) : null}
+        {renderInline(parseInline(item.text, last && !item.children), itemKey)}
+        {item.children ? renderList(item.children, `${itemKey}-nested`, last) : null}
       </li>
     );
   });
   return list.ordered
-    ? <ol key={key} start={list.start === 1 ? undefined : list.start}>{items}</ol>
-    : <ul key={key}>{items}</ul>;
+    ? <ol key={prefix} start={list.start === 1 ? undefined : list.start}>{items}</ol>
+    : <ul key={prefix}>{items}</ul>;
 }
 
 function alignStyle(align: Align) {
   return align ? { textAlign: align } : undefined;
 }
 
-export function MarkdownText({ ref, text, headingLevel = 2, lineBreaks = false, className }: MarkdownTextProps) {
+export function MarkdownText({ ref, text, headingLevel = 2, lineBreaks = false, streaming = false, className }: MarkdownTextProps) {
   const blocks = useMemo(() => parseBlocks(text, lineBreaks), [text, lineBreaks]);
   const shallowest = Math.min(7, ...blocks.map((block) => block.kind === "heading" ? block.depth : 7));
   return (
     <div ref={ref} className={cn("vx-markdown", className)}>
       {blocks.map((block, index) => {
         const key = `block-${index}`;
+        const last = streaming && index === blocks.length - 1;
         switch (block.kind) {
           case "heading": {
             const depth = Math.min(6, headingLevel + 1 + block.depth - shallowest);
             return createElement(
               `h${depth}`,
               { key },
-              renderInline(parseInline(block.text), key),
+              renderInline(parseInline(block.text, last), key),
             );
           }
           case "paragraph":
-            return <p key={key}>{renderInline(parseInline(block.text), key)}</p>;
+            return <p key={key}>{renderInline(parseInline(block.text, last), key)}</p>;
           case "quote":
             return (
               <blockquote key={key}>
                 {block.paragraphs.map((paragraph, paragraphIndex) => (
                   <p key={`${key}-${paragraphIndex}`}>
-                    {renderInline(parseInline(paragraph), `${key}-${paragraphIndex}`)}
+                    {renderInline(parseInline(paragraph, last && paragraphIndex === block.paragraphs.length - 1), `${key}-${paragraphIndex}`)}
                   </p>
                 ))}
               </blockquote>
             );
           case "list":
-            return renderList(block.list, key, key);
+            return renderList(block.list, key, last);
           case "table":
             return (
               // A wide table scrolls inside its own frame; the keyboard can reach it.

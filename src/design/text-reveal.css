@@ -1,0 +1,58 @@
+@property --last-ink {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 100%;
+}
+
+@property --tail-ink {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 100%;
+}
+
+@property --middle-ink {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 100%;
+}
+
+@property --reveal-ink {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 100%;
+}
+
+@layer primitives {
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  /* Each batch shares a single clock for opacity, tint and halo. The tint
+     recedes in the second half. With no accent supplied this is a plain fade. */
+  :root:is([data-motion-tier="full"], [data-motion-tier="fade"]) .vx-markdown *::highlight(vx-text-reveal) {
+    color: color-mix(in srgb, color-mix(in srgb,
+      var(--ink-edge, var(--reveal-color, var(--text-primary))) min(100%, 200% - 2 * var(--reveal-ink)),
+      var(--reveal-color, var(--text-primary))) var(--reveal-ink), transparent);
+    text-shadow: 0 0 var(--space-2) color-mix(in srgb, var(--ink-glow, transparent)
+      min(var(--reveal-ink), 100% - var(--reveal-ink)), transparent);
+  }
+  :root:is([data-motion-tier="full"], [data-motion-tier="fade"]) .vx-markdown *::highlight(vx-text-last) {
+    color: color-mix(in srgb, color-mix(in srgb,
+      var(--ink-edge, var(--reveal-color, var(--text-primary))) min(100%, 200% - 2 * var(--last-ink)),
+      var(--reveal-color, var(--text-primary))) var(--last-ink), transparent);
+    text-shadow: 0 0 var(--space-2) color-mix(in srgb, var(--ink-glow, transparent)
+      min(var(--last-ink), 100% - var(--last-ink)), transparent);
+  }
+  :root:is([data-motion-tier="full"], [data-motion-tier="fade"]) .vx-markdown *::highlight(vx-text-tail) {
+    color: color-mix(in srgb, color-mix(in srgb,
+      var(--ink-edge, var(--reveal-color, var(--text-primary))) min(100%, 200% - 2 * var(--tail-ink)),
+      var(--reveal-color, var(--text-primary))) var(--tail-ink), transparent);
+    text-shadow: 0 0 var(--space-2) color-mix(in srgb, var(--ink-glow, transparent)
+      min(var(--tail-ink), 100% - var(--tail-ink)), transparent);
+  }
+  :root:is([data-motion-tier="full"], [data-motion-tier="fade"]) .vx-markdown *::highlight(vx-text-middle) {
+    color: color-mix(in srgb, color-mix(in srgb,
+      var(--ink-edge, var(--reveal-color, var(--text-primary))) min(100%, 200% - 2 * var(--middle-ink)),
+      var(--reveal-color, var(--text-primary))) var(--middle-ink), transparent);
+    text-shadow: 0 0 var(--space-2) color-mix(in srgb, var(--ink-glow, transparent)
+      min(var(--middle-ink), 100% - var(--middle-ink)), transparent);
+  }
+}
+}
