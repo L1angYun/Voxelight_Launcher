@@ -33,7 +33,7 @@
   </tr>
 </table>
 
-下载 `VoxelightLauncher-<版本>-x64-setup.exe`。两边的文件完全相同，都附有 `SHA256SUMS.txt` 校验清单。
+下载 `VoxelightLauncher-<版本>-x64-setup.exe`。Gitee 保留最近 10 个版本（含预发布版）的安装包和校验清单。所有历史版本和配套源码包都可在 GitHub 下载。
 
 - **无需管理员权限。** 安装器只为当前用户安装（默认 `%LOCALAPPDATA%\Voxelight Launcher`），界面与启动器风格一致，跟随 Windows 的浅色/深色主题与强调色。
 - **开箱即用。** 官方发布版已内置 Microsoft Client ID 与 CurseForge API Key，登录 Microsoft 账号、使用 CurseForge 都无需额外配置。
