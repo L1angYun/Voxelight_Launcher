@@ -1,6 +1,6 @@
 import { command, type ResourceProject } from "../../lib/launcher";
 import { normalizeError, type LauncherError } from "../../lib/errors";
-import type { DiscoverType, ResourceDependency, ResourceProjectDetails, ResourceSource, ResourceTargetPlan, ResourceVersionPage } from "./types";
+import type { DiscoverType, ResourceDependency, ResourceProjectDetails, ResourceSource, ResourceTargetPlan, ResourceVersionPage, TargetRow } from "./types";
 
 export interface QueueItem {
   key: string;
@@ -18,7 +18,8 @@ export interface CheckedItem {
   blockedBy?: string[];
   selectedVersionId?: string;
   pin?: FilePin;
-  problem?: string;
+  problem?: "queue.unverified" | "queue.conflict" | "noCompatibleVersion" | "installTarget.manual.title"
+    | NonNullable<TargetRow["reason"]>;
   error?: LauncherError;
 }
 
@@ -73,7 +74,7 @@ async function inspect(item: QueueItem, target: QueueTarget, current: () => bool
       return { ...row, problem: "queue.unverified" };
     }
     if (plan.manualOnly || plan.manualDownload) return { ...row, problem: "installTarget.manual.title" };
-    if (!dest.compatible) return { ...row, problem: dest.reason ? "installTarget.reason." + dest.reason : "noCompatibleVersion" };
+    if (!dest.compatible) return { ...row, problem: dest.reason ?? "noCompatibleVersion" };
     if (!dest.resourceVersionId?.trim() || (fileId && dest.resourceVersionId !== String(fileId))) {
       return { ...row, problem: "queue.unverified" };
     }

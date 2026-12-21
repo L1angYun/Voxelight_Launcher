@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ChevronUp, Download, Layers3, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import type { CheckedItem } from "./installQueue";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
@@ -14,6 +16,18 @@ import { ProjectArt } from "./ProjectCard";
 import type { InstallQueue } from "./useInstallQueue";
 
 export interface Flight { key: string; art: HTMLElement; rect: DOMRect }
+
+function queueIssue({ error, problem, blockedBy }: CheckedItem, t: TFunction) {
+  if (error) return errorText(error.code, t, error.params);
+  switch (problem) {
+    case undefined: return "";
+    case "queue.conflict": return t("discover:queue.conflict", { names: blockedBy?.join(", ") });
+    case "queue.unverified": return t("discover:queue.unverified");
+    case "noCompatibleVersion": return t("discover:noCompatibleVersion");
+    case "installTarget.manual.title": return t("discover:installTarget.manual.title");
+    default: return t("discover:installTarget.reason." + problem);
+  }
+}
 
 function useIconFlight(flight: RefObject<Flight | undefined>, queue: InstallQueue) {
   const root = useRef<HTMLDivElement>(null);
@@ -91,9 +105,9 @@ function QueueReview({ queue }: { queue: InstallQueue }) {
         : installing ? t("discover:installing") + " " + (review.rows.find(row => row.item.key === queue.installingKey)?.item.project.title ?? "")
           : t("discover:queue.summary", { ready, total: review.rows.length, dependencies: required.size })}</p>
       <div className="vx-queue-review__list">
-        {review.rows.map(({ item, required, problem, error, selectedVersionId, blockedBy }) => {
-          const issue = error ? errorText(error.code, t, error.params)
-            : problem ? t("discover:" + problem, { names: blockedBy?.join(", ") }) : "";
+        {review.rows.map(row => {
+          const { item, required, selectedVersionId } = row;
+          const issue = queueIssue(row, t);
           const source = item.source === "modrinth" ? "Modrinth" : "CurseForge";
           return <div className="vx-queue-review__row" key={item.key}>
             <ProjectArt className="vx-queue-icon" iconUrl={item.project.icon_url} />
