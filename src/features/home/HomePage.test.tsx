@@ -492,7 +492,8 @@ describe("HomePage stage", () => {
       bytesCompleted: 37, bytesTotal: 100, message: "fixture progress", versionId: "1.21.1",
     };
     await render();
-    expect(container.textContent).toContain("37%");
+    expect(container.textContent).toContain("27%");
+    expect(container.textContent).toContain("37 B / 100 B");
     const cancel = container.querySelector<HTMLButtonElement>('[data-launch-action="preparing"]')!;
     expect(cancel.disabled).toBe(false);
     expect(cancel.getAttribute("aria-disabled")).toBe("true");
@@ -557,6 +558,10 @@ describe("HomePage stage", () => {
     mockLauncher.progress = { ...mockLauncher.progress, completed: 10, total: 10 };
     await render();
     expect(surface.dataset.surfaceState).toBe("track");
+    expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("40%");
+    expect(container.querySelector('[aria-current="step"]')?.getAttribute("data-launch-step")).toBe("files");
+    mockLauncher.progress = { ...mockLauncher.progress, stage: "complete" };
+    await render();
     expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("100%");
     await act(async () => vi.advanceTimersByTime(400));
     await act(async () => vi.advanceTimersByTime(300));

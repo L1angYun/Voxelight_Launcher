@@ -96,10 +96,10 @@ const wrap = () => container.querySelector<HTMLElement>(".vx-launch-console__lau
 const surface = () => container.querySelector<HTMLElement>(".vx-launch-console__launch")!;
 
 describe("launch console progress figure", () => {
-  it.each(["zh-CN", "en-US", "ru-RU"] as const)("keeps the %s percent figure as one plain UI figure and hides the pill percentage for unknown totals", async (locale) => {
+  it.each(["zh-CN", "en-US", "ru-RU"] as const)("keeps the %s launch figure stable when the file count becomes unknown", async (locale) => {
     await renderConsole(locale, { preparing: true, progress: progress(37, 100) });
     const figure = () => container.querySelector<HTMLElement>(".vx-launch-console__progress-text");
-    expect(figure()?.textContent).toMatch(/37/);
+    expect(figure()?.textContent).toMatch(/27/);
     // The capsule uses the UI face with tabular numerals; there is no second,
     // per-glyph readout in the pill.
     expect(figure()?.dataset.matrix).toBeUndefined();
@@ -112,13 +112,13 @@ describe("launch console progress figure", () => {
     // The capsule's progressbar is a lattice field over the whole capsule, not
     // a single dotted line (owner, 2026-12-10).
     const field = container.querySelector<HTMLElement>('.vx-launch-console__field[role="progressbar"]');
-    expect(field?.getAttribute("aria-valuenow")).toBe("37");
+    expect(field?.getAttribute("aria-valuenow")).toBe("27");
     expect(container.querySelector(".vx-launch-console__lattice, .vx-lattice-progress")).toBeNull();
     expect(container.querySelector(".vx-launch-console__dots-track")).toBeNull();
     expect(surface().style.getPropertyValue("--launch-dot-fill")).toBe("");
 
     await renderConsole(locale, { preparing: true, progress: progress(5, 0) });
-    expect(figure()).toBeNull();
+    expect(figure()?.textContent).toMatch(/27/);
     expect(container.querySelector(".vx-launch-console__status-text")?.textContent).toMatch(/5/);
   });
 
@@ -129,12 +129,12 @@ describe("launch console progress figure", () => {
     expect(figure.color).toBe("var(--text-primary)");
   });
 
-  it("derives starting at 100% or complete, picks one matching metric, and formats elapsed times", async () => {
+  it("waits for the launch completion event, picks one matching metric, and formats elapsed times", async () => {
     const i18n = createLauncherI18n("zh-CN", "zh-CN");
     await i18n.initPromise;
     expect(deriveConsolePhase({ preparing: false, running: false, progress: null })).toBe("idle");
     expect(deriveConsolePhase({ preparing: true, running: false, progress: progress(3, 10) })).toBe("preparing");
-    expect(deriveConsolePhase({ preparing: true, running: false, progress: progress(10, 10) })).toBe("starting");
+    expect(deriveConsolePhase({ preparing: true, running: false, progress: progress(10, 10) })).toBe("preparing");
     expect(deriveConsolePhase({ preparing: true, running: false, progress: { ...progress(2, 10), stage: "complete" } })).toBe("starting");
     expect(deriveConsolePhase({ preparing: false, running: true, progress: progress(10, 10) })).toBe("running");
     expect(deriveConsolePhase({ preparing: true, running: true, progress: progress(3, 10) })).toBe("preparing");
@@ -222,10 +222,10 @@ describe("launch console progress figure", () => {
     await renderConsole("en-US", { preparing: true, progress: progress(2, 10) });
     expect(container.querySelector(".vx-launch-console__ignition")).not.toBeNull();
     expect(wrap().getAttribute("style")).toBeNull();
-    expect(surface().style.getPropertyValue("--launch-progress")).toBe("0.2");
-    expect(declarations(".vx-launch-console__ignition").animation).toBe("vx-launch-ignition var(--duration-slow) var(--ease-out) both");
+    expect(Number(surface().style.getPropertyValue("--launch-progress"))).toBeCloseTo(.24);
+    expect(declarations(".vx-launch-console__ignition").animation).toBe("vx-launch-ignition var(--duration-ambient) var(--ease-symmetric) both");
 
-    const checkpoints = [1, 25, 50, 119, 120, 200, 239, 240, 260];
+    const checkpoints = [1, 25, 50, 119, 120, 200, 239, 240, 260, 320, 440, 520];
     let elapsed = 0;
     for (const ms of checkpoints) {
       await act(async () => vi.advanceTimersByTime(ms - elapsed));
@@ -235,11 +235,16 @@ describe("launch console progress figure", () => {
       const visible = [...container.querySelectorAll<HTMLElement>("[data-launch-content]")]
         .filter((el) => el.dataset.visibility === "visible");
       expect(visible.length, `at ${ms}ms`).toBeLessThanOrEqual(1);
-      if (ms < MOTION.launch.igniteMs) {
-        expect(container.querySelector(".vx-launch-console__ignition"), `at ${ms}ms`).not.toBeNull();
-      }
+      // A late frame must not let a wall-clock timer cut off the effect.
+      expect(container.querySelector(".vx-launch-console__tint--accent.vx-launch-console__ignition"), `at ${ms}ms`).not.toBeNull();
       expect(wrap().getAttribute("style")).toBeNull();
     }
+    await act(async () => {
+      const tint = container.querySelector(".vx-launch-console__ignition")!;
+      for (const type of ["animationend", "webkitAnimationEnd"]) {
+        tint.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: "vx-launch-ignition" }));
+      }
+    });
     expect(container.querySelector(".vx-launch-console__ignition")).toBeNull();
     expect(layer("preparing")?.getAttribute("data-visibility")).toBe("visible");
     expect(edge.inAtMs).toBe(120);

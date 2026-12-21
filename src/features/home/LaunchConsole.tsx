@@ -23,7 +23,8 @@ import { capsuleAccentShares } from "../../design/accent";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
-import { LaunchSteps, launchStep } from "./LaunchSteps";
+import { LaunchSteps } from "./LaunchSteps";
+import { launchStep, measureLaunch, type LaunchProgress } from "../../lib/launchProgress";
 import {
   deriveConsolePhase,
   finalizeProgress,
@@ -101,89 +102,50 @@ function FadeSwap({
   children: ReactNode;
   "data-launch-percent"?: boolean;
 }) {
-  const [state, setState] = useState<{ key: string; previous: ReactNode; entered: boolean }>({
-    key: swapKey,
-    previous: null,
-    entered: true,
-  });
-  const previousChildren = useRef<ReactNode>(children);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const clear = () => {
-    while (timers.current.length) clearTimeout(timers.current.pop()!);
-  };
-  useLayoutEffect(() => {
-    if (state.key === swapKey) previousChildren.current = children;
-  });
-  useLayoutEffect(() => {
-    if (state.key === swapKey) return;
-    const previous = previousChildren.current;
-    previousChildren.current = children;
-    clear();
-    if (outMs <= 0 && inMs <= 0) {
-      setState({ key: swapKey, previous: null, entered: true });
-      return;
-    }
-    setState({ key: swapKey, previous, entered: false });
-    timers.current.push(setTimeout(() => {
-      setState(current => current.key === swapKey ? { ...current, entered: true } : current);
-    }, 0));
-    timers.current.push(setTimeout(() => {
-      setState(current => current.key === swapKey && current.previous !== null
-        ? { ...current, previous: null }
-        : current);
-    }, outMs));
-    // state.key is the value from the render that detected the new key.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [swapKey, outMs, inMs]);
-  useEffect(() => clear, []);
-
+  const last = useRef({ key: swapKey, value: children });
+  const [leaving, setLeaving] = useState<typeof last.current | null>(null);
+  const changed = last.current.key !== swapKey;
+  const outgoing = changed ? last.current : leaving;
+  const previous = outMs > 0 ? outgoing : null;
   const hasValue = (value: ReactNode) => value !== null && value !== undefined && value !== "";
-  if (state.key !== swapKey) {
-    // The layout effect above swaps state before paint; keep the old value
-    // mounted for this transient render.
-    if (!hasValue(previousChildren.current)) return null;
-    return (
-      <Tag className={className} style={{ ...style, position: "relative" }} {...rest}>
-        <span data-launch-stage-layer={stageLabel ? "in" : undefined} style={{ display: "block" }}>
-          {previousChildren.current}
-        </span>
-      </Tag>
-    );
-  }
   const hasCurrent = hasValue(children);
-  const hasPrevious = hasValue(state.previous);
-  if (!hasCurrent && !hasPrevious) return null;
-  const transitioning = hasPrevious || !state.entered;
-  if (!transitioning) {
+
+  useLayoutEffect(() => {
+    if (last.current.key !== swapKey) setLeaving(outMs > 0 ? last.current : null);
+    last.current = { key: swapKey, value: children };
+  });
+  useLayoutEffect(() => {
+    if (!previous) return;
+    const timer = setTimeout(() => setLeaving(null), outMs);
+    return () => clearTimeout(timer);
+  }, [previous, outMs]);
+
+  if (!hasCurrent && !hasValue(previous?.value)) return null;
+  if (!stageLabel) {
     return (
-      <Tag className={className} style={style} {...rest}>
-        {children}
+      <Tag className={className} style={{ ...style, opacity: hasCurrent ? 1 : 0,
+        transition: `opacity ${hasCurrent ? inMs : outMs}ms ${cubicCss(MOTION.ease)}` }} {...rest}>
+        {hasCurrent ? children : previous?.value}
       </Tag>
     );
   }
-  const incomingStyle: CSSProperties = {
-    display: "block",
-    opacity: state.entered ? 1 : 0,
-    transition: `opacity ${inMs}ms ${cubicCss(MOTION.ease)} ${inAtMs}ms`,
-  };
-  const outgoingStyle: CSSProperties = {
-    position: hasCurrent ? "absolute" : "relative",
-    inset: hasCurrent ? 0 : undefined,
-    display: "block",
-    pointerEvents: "none",
-    opacity: state.entered ? 0 : 1,
-    transition: `opacity ${outMs}ms ${cubicCss(MOTION.easeExit)}`,
-  };
   return (
-    <Tag className={className} style={{ ...style, position: "relative" }} {...rest}>
-      {hasCurrent ? (
-        <span data-launch-stage-layer={stageLabel ? "in" : undefined} style={incomingStyle} data-entered={state.entered ? "true" : "false"}>
+    <Tag className={className} style={previous ? { ...style, position: "relative" } : style} {...rest}>
+      {/* Keep the incoming node after the exit so the fade can finish. */}
+      {hasCurrent && (
+        <span key={swapKey} data-launch-stage-layer="in"
+          style={{ display: "block", transition: `opacity ${inMs}ms ${cubicCss(MOTION.ease)} ${inAtMs}ms` }}>
           {children}
         </span>
-      ) : null}
-      {hasPrevious ? (
-        <span data-launch-stage-layer={stageLabel ? "out" : undefined} aria-hidden="true" style={outgoingStyle}>
-          {state.previous}
+      )}
+      {previous && hasValue(previous.value) ? (
+        <span key={previous.key} data-launch-stage-layer="out" aria-hidden="true"
+          style={{
+            position: hasCurrent ? "absolute" : "relative", inset: hasCurrent ? 0 : undefined,
+            display: "block", pointerEvents: "none", opacity: 0,
+            transition: `opacity ${outMs}ms ${cubicCss(MOTION.easeExit)}`,
+          }}>
+          {previous.value}
         </span>
       ) : null}
     </Tag>
@@ -253,7 +215,7 @@ export function LaunchConsole({
   preparing: boolean;
   startingAgain?: boolean;
   running: boolean;
-  progress: Progress | null;
+  progress: LaunchProgress | null;
   meta?: ReactNode;
   picker?: ReactNode;
   account?: ReactNode;
@@ -285,28 +247,13 @@ export function LaunchConsole({
   const [hold, setHold] = useState<StagePresentation | null>(null);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdMs = stageFinishHoldMs(tier);
-  const targetSnapshot = readProgressSnapshot(progress);
-  const holdSource = !hold && holdMs > 0
-    ? shouldHoldFinishedStage(lastVisualRef.current, targetView)
-      ? {
-          phase: lastVisualRef.current.phase,
-          stageKey: lastVisualRef.current.stageKey,
-          progress: finalizeProgress(lastVisualRef.current.progress!),
-        }
-      : consolePhase === "starting"
-        && lastVisualRef.current.phase === "preparing"
-        && progress !== null
-        && progress.stage !== "complete"
-        && targetSnapshot.knownTotal
-        && (targetSnapshot.percent ?? 0) >= 1
-        ? {
-            phase: "preparing" as const,
-            stageKey: stageKeyFor("preparing", progress),
-            progress: finalizeProgress(progress),
-          }
-        : null
+  const holdCandidate = !hold && holdMs > 0 && shouldHoldFinishedStage(lastVisualRef.current, targetView)
+    ? {
+        phase: lastVisualRef.current.phase,
+        stageKey: lastVisualRef.current.stageKey,
+        progress: finalizeProgress(lastVisualRef.current.progress!),
+      }
     : null;
-  const holdCandidate = holdSource;
   const effectiveHold = hold ?? holdCandidate;
   const visualPhase = effectiveHold ? effectiveHold.phase : consolePhase;
   const visualProgress = effectiveHold ? effectiveHold.progress : progress;
@@ -345,7 +292,6 @@ export function LaunchConsole({
   const lastPhaseRef = useRef<ConsolePhase>(consolePhase);
   const previousNodeRef = useRef<ReactNode>(null);
   const previousFillRef = useRef(0);
-  const lastProgressRef = useRef<Progress | null>(null);
   // Whether this launch has shown figures of its own under the button yet.
   const launchFiguresRef = useRef(false);
   const visualStageKeyRef = useRef(visualStageKey);
@@ -361,7 +307,6 @@ export function LaunchConsole({
   const swapTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const swapAnimationsRef = useRef<Animation[]>([]);
   const swapGenerationRef = useRef(0);
-  const ignitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const timingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function clearTimers(timers: ReturnType<typeof setTimeout>[]) {
@@ -380,13 +325,6 @@ export function LaunchConsole({
     swapAnimationsRef.current = [];
   }
 
-  function clearIgnitionTimer() {
-    if (ignitionTimerRef.current !== null) {
-      clearTimeout(ignitionTimerRef.current);
-      ignitionTimerRef.current = null;
-    }
-  }
-
   function clearTimingTimer() {
     if (timingTimerRef.current !== null) {
       clearTimeout(timingTimerRef.current);
@@ -403,7 +341,6 @@ export function LaunchConsole({
 
   useEffect(() => () => {
     clearSwap();
-    clearIgnitionTimer();
     clearTimingTimer();
     clearHoldTimer();
   }, []);
@@ -416,8 +353,7 @@ export function LaunchConsole({
     : surfaceEdgeRef.current;
   if (lastPhaseRef.current !== visualPhase) surfaceEdgeRef.current = renderEdge;
 
-  // A preparing stage that showed a percentage finishes at 100% and holds
-  // briefly before the next stage's label, line and phase replace it.
+  // Only a confirmed startup can hold a completed track on the way out.
   useLayoutEffect(() => {
     if (hold) {
       if (targetViewRef.current.phase === "idle"
@@ -461,16 +397,12 @@ export function LaunchConsole({
     surfaceEdgeRef.current = edge;
     clearSwap();
     clearTimingTimer();
-    clearIgnitionTimer();
-    setIgnitionActive(false);
+    // A quick Preparing -> Starting is still the same ignition.
+    if (tier !== "full" || visualPhase === "idle" || visualPhase === "running") setIgnitionActive(false);
     swapGenerationRef.current += 1;
     const generation = swapGenerationRef.current;
     const live = () => generation === swapGenerationRef.current;
     if (!edge) return;
-    if (previous === "idle" && (visualPhase === "preparing" || visualPhase === "starting")) {
-      lastProgressRef.current = null;
-    }
-
     if (tier === "none") {
       setExitingLayer(null);
       setActiveLayer({ id: ++layerSeqRef.current, phase: visualPhase });
@@ -510,15 +442,7 @@ export function LaunchConsole({
       && typeof window.matchMedia === "function"
       && (window.matchMedia("(prefers-reduced-motion: reduce)").matches
         || window.matchMedia("(forced-colors: active)").matches);
-    if (useIgnition && !suppressIgnition) {
-      setIgnitionActive(true);
-      ignitionTimerRef.current = setTimeout(() => {
-        ignitionTimerRef.current = null;
-        setIgnitionActive(false);
-      }, MOTION.launch.igniteMs);
-    } else {
-      setIgnitionActive(false);
-    }
+    setIgnitionActive(useIgnition && !suppressIgnition);
 
     const previousId = activeLayer.id;
     const nextLayer: ContentLayer = { id: ++layerSeqRef.current, phase: visualPhase };
@@ -549,7 +473,7 @@ export function LaunchConsole({
     };
 
     if (supportsWaapi()) {
-      swapFrameRef.current = requestAnimationFrame((time) => {
+      swapFrameRef.current = requestAnimationFrame(() => {
         swapFrameRef.current = null;
         const host = actionsRef.current;
         if (!host || !live()) return;
@@ -563,8 +487,10 @@ export function LaunchConsole({
           [{ opacity: 1 }, { opacity: 0 }],
           { duration: edge.outMs, easing: cubicCss(MOTION.easeExit), fill: "forwards" },
         );
-        if (enter) { try { enter.startTime = time; } catch { /* read-only in some engines */ } swapAnimationsRef.current.push(enter); }
-        if (leave) { try { leave.startTime = time; } catch { /* read-only in some engines */ } swapAnimationsRef.current.push(leave); }
+        // Both start at the next paint. The rAF timestamp may predate an
+        // expensive first preparation frame by the entire exit duration.
+        if (enter) swapAnimationsRef.current.push(enter);
+        if (leave) swapAnimationsRef.current.push(leave);
         swapTimersRef.current.push(setTimeout(finishEnter, Math.max(edge.inAtMs, edge.outMs, edge.statusOutMs)));
         // Unmount the outgoing layer on its own animation clock, not a parallel
         // timer that a stall can outrun.
@@ -621,11 +547,25 @@ export function LaunchConsole({
 
   // Progress snapshot + <= 10 Hz throttling for the compact field.
   const snapshot = readProgressSnapshot(visualProgress);
-  const rawProgress = visualPhase === "starting" ? 1 : snapshot.knownTotal && snapshot.percent !== null ? snapshot.percent : 0;
+  const reached = useRef<LaunchProgress | null>(null);
+  const previous = reached.current;
+  const reading = preparing && progress
+    ? progress.launch ?? measureLaunch(progress, checkAccount, previous?.taskId === progress.taskId ? previous.launch : undefined)
+    : preparing ? previous?.launch : undefined;
+  const launchComplete = !!effectiveHold || visualPhase === "starting";
+  const rawProgress = launchComplete ? 1 : reading?.fraction ?? 0;
+  useLayoutEffect(() => {
+    if (!preparing) reached.current = null;
+    else if (progress) reached.current = { ...progress, launch: reading };
+  }, [progress, preparing, reading]);
   const [throttledProgress, setThrottledProgress] = useState(rawProgress);
   const lastProgressEmitRef = useRef(0);
   useEffect(() => {
-    if (!preparing) return;
+    if (!preparing) {
+      lastProgressEmitRef.current = 0;
+      setThrottledProgress(0);
+      return;
+    }
     if (rawProgress <= 0 || rawProgress >= 1) {
       setThrottledProgress(rawProgress);
       lastProgressEmitRef.current = performance.now();
@@ -645,7 +585,7 @@ export function LaunchConsole({
     return () => clearTimeout(timer);
   }, [preparing, rawProgress]);
 
-  const fillScale = effectiveHold || visualPhase === "starting" ? 1 : snapshot.knownTotal ? throttledProgress : 0;
+  const fillScale = launchComplete ? 1 : Math.min(rawProgress, throttledProgress);
 
   // FX6: the frontier bloom flares once on each progress step (Full tier only).
   useEffect(() => {
@@ -709,26 +649,26 @@ export function LaunchConsole({
     void action();
   };
 
-  const progressText = snapshot.percent !== null
-    ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(snapshot.percent)
+  const progressText = rawProgress > 0
+    ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(rawProgress)
     : "";
   const stageKey = visualStageKey;
   const failedStep = visualPhase === "idle" && !busy && !blockedReason ? launchStep(failedStage) : undefined;
   const currentStep = failedStep ?? (visualPhase === "preparing" || visualPhase === "starting"
-    ? launchStep(visualStageKey) : undefined);
+    ? (visualPhase === "starting" ? "starting" : reading?.step ?? "metadata") : undefined);
   const stage = visualPhase === "starting"
     ? t("home:stages.starting")
     : i18n.exists(`home:stages.${stageKey}`)
       ? t(`home:stages.${stageKey}`)
       : t("home:preparing");
   const stageSwapKey = `${locale}:${visualPhase}:${visualStageKey}`;
-  const stagePercent = visualPhase === "preparing" && snapshot.knownTotal ? progressText : null;
+  const stagePercent = visualPhase === "preparing" ? progressText : null;
   const stageEdge = resolveLaunchEdge("preparing", "starting", tier)!;
 
   // Screen-reader milestone announcements (one live region for the whole flow).
   const [announcement, setAnnouncement] = useState("");
   const lastAnnouncement = useRef<{ stage: string; bucket: number; language?: string } | null>(null);
-  const bucket = snapshot.percent === null ? -1 : Math.floor(snapshot.percent * 4) * 25;
+  const bucket = Math.floor(rawProgress * 4) * 25;
   useEffect(() => {
     if (!preparing) { lastAnnouncement.current = null; setAnnouncement(""); return; }
     const previous = lastAnnouncement.current;
@@ -775,10 +715,6 @@ export function LaunchConsole({
     ? visualProgress
     : statusFrozenProgress ?? lastStatusOwnerRef.current.progress;
   const preparingMetric = formatLaunchStatusMetric(statusProgress, locale, t);
-  if ((visualPhase === "preparing" || visualPhase === "starting") && visualProgress) {
-    lastProgressRef.current = visualProgress;
-  }
-  // The line still says what it said before the press.
   const lineKept = statusPhase === "preparing" && statusStageKey === KEPT_LINE;
   if (visualPhase === "idle") launchFiguresRef.current = false;
   else if (preparingMetric && !lineKept) launchFiguresRef.current = true;
@@ -891,7 +827,7 @@ export function LaunchConsole({
           <LoaderCircle className="spin vx-launch-console__spinner" size={16} aria-hidden="true" />
           <FadeSwap
             swapKey={stageSwapKey}
-            outMs={stageEdge.outMs}
+            outMs={activeVisibility === "hidden" ? 0 : stageEdge.outMs}
             inAtMs={stageEdge.inAtMs}
             inMs={stageEdge.inMs}
             className="vx-launch-console__stage"
@@ -909,7 +845,7 @@ export function LaunchConsole({
             onClick={(event) => activate(event, !cancelReady || performance.now() < cancelAvailableAt.current, onCancel)}
           />
           <FadeSwap
-            swapKey={stageSwapKey}
+            swapKey={stagePercent ? "percent" : "none"}
             outMs={stageEdge.outMs}
             inAtMs={stageEdge.inAtMs}
             inMs={stageEdge.inMs}
@@ -971,15 +907,12 @@ export function LaunchConsole({
   const fillVisible = preparing || exitingPreparing;
   const latticeVisible = preparing || exitingPreparing;
   const latticeStarting = visualPhase === "starting" || exitingLayer?.phase === "starting";
-  const latticeProgress = visualPhase === "preparing" || visualPhase === "starting"
-    ? visualProgress
-    : lastProgressRef.current;
-  const latticeSnapshot = readProgressSnapshot(latticeProgress);
   const transition = tintTransition(renderEdge);
-  const latticeDeterminate = latticeStarting || latticeSnapshot.knownTotal;
-  const latticePercent = latticeStarting ? 100 : Math.round((latticeSnapshot.percent ?? 0) * 100);
+  const fraction = latticeStarting ? 1 : retainedFill ?? rawProgress;
+  const latticeDeterminate = fraction > 0 || snapshot.knownTotal;
+  const latticePercent = Math.round(fraction * 100);
   const wrapStyle = {
-    "--launch-progress": String(latticeStarting ? 1 : latticeSnapshot.percent ?? 0),
+    "--launch-progress": String(fraction),
     "--launch-fill": String(retainedFill ?? fillScale),
   } as CSSProperties;
   const layerStyle = (visible: boolean): CSSProperties => ({ opacity: visible ? 1 : 0, transition });
@@ -1030,7 +963,7 @@ export function LaunchConsole({
       <span className="sr-only" role="status" aria-atomic="true" data-launch-announcement>{announcement}</span>
       {meta || currentStep ? (
         <div className="vx-launch-console__meta">
-          {currentStep ? <LaunchSteps current={currentStep} failed={!!failedStep} checkAccount={checkAccount} /> : meta}
+          {currentStep ? <LaunchSteps current={currentStep} failed={!!failedStep} checkAccount={reading?.checkAccount ?? checkAccount} /> : meta}
         </div>
       ) : null}
       {picker ? <div className="vx-launch-console__picker" data-no-world-interaction>{picker}</div> : null}
@@ -1067,7 +1000,13 @@ export function LaunchConsole({
           onKeyUp={launchJelly.handlers.onKeyUp}
         >
           <GlassSurface variant="control" className="vx-launch-console__launch" data-surface-state={surfaceState} style={wrapStyle}>
-            <span className="vx-launch-console__tint vx-launch-console__tint--accent" style={accentStyle} />
+            <span
+              className={`vx-launch-console__tint vx-launch-console__tint--accent${ignitionActive ? " vx-launch-console__ignition" : ""}`}
+              style={accentStyle}
+              onAnimationEnd={event => {
+                if (event.animationName === "vx-launch-ignition") setIgnitionActive(false);
+              }}
+            />
             <span className="vx-launch-console__tint vx-launch-console__tint--track" style={trackStyle} />
             <span className="vx-launch-console__tint vx-launch-console__tint--running" style={runningStyle} />
             <span className="vx-launch-console__tint vx-launch-console__tint--legacy" style={legacyStyle} />
@@ -1090,8 +1029,6 @@ export function LaunchConsole({
             ) : null}
             {latticeVisible && latticeDeterminate && !latticeStarting
               ? <span ref={frontierRef} className="vx-launch-console__edge" aria-hidden="true" /> : null}
-            {ignitionActive ? <div className="vx-launch-console__ignition" aria-hidden="true"
-              style={{ background: launchTint }} /> : null}
           </GlassSurface>
           {renderedLayers.map(({ layer, node, exiting }) => (
             <div
@@ -1100,6 +1037,7 @@ export function LaunchConsole({
               className="vx-launch-console__content"
               data-launch-content={layer.phase}
               data-visibility={exiting ? "exiting" : activeVisibility}
+              style={supportsWaapi() ? { transition: "none", opacity: exiting ? 1 : undefined } : undefined}
               inert={exiting || undefined}
               aria-hidden={exiting || undefined}
             >

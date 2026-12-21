@@ -507,6 +507,13 @@ describe("launcher controller", () => {
       expect(current.progress?.completed).toBe(50);
       await act(async () => emit(51));
       expect(current.progress?.completed).toBe(51);
+      // A different total can revise the batch, never the launch meter.
+      const reached = current.progress?.launch?.fraction;
+      expect(reached).toBeGreaterThan(0);
+      await act(async () => emit(5));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(current.progress?.completed).toBe(5);
+      expect(current.progress?.launch?.fraction).toBe(reached);
       // A pending trailing update is discarded when the launch ends.
       await act(async () => emit(52));
       await act(async () => { finish({ gameId: "owned-fixture", pid: 12345 }); await launching; });

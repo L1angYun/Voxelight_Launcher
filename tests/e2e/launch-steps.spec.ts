@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
 
-function emitStep(page: Page, stage: string, fail = false) {
-  return page.evaluate(([value, failed]) => {
-    const fixture = window as unknown as { __fixtureLaunchStep(stage: string, fail: boolean): void };
-    fixture.__fixtureLaunchStep(value, failed);
-  }, [stage, fail] as const);
+function emitStep(page: Page, stage: string, fail = false, fraction?: number) {
+  return page.evaluate(([value, failed, ratio]) => {
+    const fixture = window as unknown as { __fixtureLaunchStep(stage: string, fail: boolean, fraction?: number): void };
+    fixture.__fixtureLaunchStep(value, failed, ratio);
+  }, [stage, fail, fraction] as const);
 }
 
 for (const effects of ["full", "lite"] as const) {
@@ -23,13 +23,24 @@ for (const effects of ["full", "lite"] as const) {
     const positions = () => steps.locator("svg").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x));
     await expect(active).toHaveAttribute("data-launch-step", "files");
     await expect(steps).toHaveCount(6);
+    const meter = dock.locator('.vx-launch-console__field[role="progressbar"]');
+    await expect(meter).toHaveAttribute("aria-valuenow", "28");
+    // Completing one batch is not a handoff to the game. The same launch
+    // also keeps its reading when the next batch has no total.
+    await emitStep(page, "assets", false, 1);
+    await expect(meter).toHaveAttribute("aria-valuenow", "40");
+    await expect(meter).toHaveAttribute("data-phase", "active");
+    await expect(page.locator(".vx-launch-lights")).toHaveCount(0);
+    await emitStep(page, "libraries");
+    await expect(meter).toHaveAttribute("aria-valuenow", "40");
     const initial = await positions();
     await expect(dock.locator(".vx-launch-steps__label [data-hidden]")).toHaveCount(5);
     const action = dock.locator(".vx-launch-console__actions");
     const initialTop = await action.evaluate(node => (node as HTMLElement).offsetTop);
-    for (const [stage, label] of [["java-check", "java"], ["natives", "environment"], ["account-check", "account"]]) {
+    for (const [stage, label, percent] of [["java-check", "java", "40"], ["natives", "environment", "60"], ["account-check", "account", "80"]]) {
       await emitStep(page, stage);
       await expect(active).toHaveAttribute("data-launch-step", label);
+      await expect(meter).toHaveAttribute("aria-valuenow", percent);
       await expect.poll(positions).toEqual(initial);
       expect(await action.evaluate(node => (node as HTMLElement).offsetTop)).toBe(initialTop);
     }

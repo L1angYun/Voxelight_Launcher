@@ -1,5 +1,6 @@
 import { Boxes, CircleX, Coffee, FileSearch, FolderDown, Play, UserRoundCheck } from "lucide-react";
 import type { CSSProperties } from "react";
+import { launchRoute } from "../../lib/launchProgress";
 import { useTranslation } from "react-i18next";
 
 const icons = {
@@ -12,27 +13,6 @@ const icons = {
 };
 
 type Step = keyof typeof icons;
-const route = Object.keys(icons) as Step[];
-
-// Follow the launch task, never the percentage of an individual file.
-export function launchStep(stage?: string): Step | undefined {
-  switch (stage) {
-    case "metadata": return "metadata";
-    case "assets":
-    case "libraries":
-    case "verify":
-    case "install":
-    case "download": return "files";
-    case "java-check":
-    case "java-runtime":
-    case "java": return "java";
-    case "natives": return "environment";
-    case "account-check": return "account";
-    case "complete":
-    case "starting": return "starting";
-    default: return undefined;
-  }
-}
 
 export function LaunchSteps({ current, failed, checkAccount }: {
   current: Step;
@@ -40,7 +20,7 @@ export function LaunchSteps({ current, failed, checkAccount }: {
   checkAccount: boolean;
 }) {
   const { t } = useTranslation();
-  const steps = checkAccount || current === "account" ? route : route.filter(step => step !== "account");
+  const steps = launchRoute(checkAccount || current === "account");
   const index = steps.indexOf(current);
   const labels = steps.map(step => t(`home:launchSteps.${step}`));
   return (

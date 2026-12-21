@@ -105,6 +105,10 @@ it("triggers ignition beneath the label on idle -> preparing without leaking wor
   await tap(container.querySelector('.vx-launch-console__content:not([inert]) .vx-launch-console__preparing')!);
   expect(renderer.press).not.toHaveBeenCalled();
   expect(renderer.shock).not.toHaveBeenCalled();
-  await act(async () => { vi.advanceTimersByTime(300); });
+  await act(async () => {
+    for (const type of ["animationend", "webkitAnimationEnd"]) {
+      ignition!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: "vx-launch-ignition" }));
+    }
+  });
   expect(container.querySelector('.vx-launch-console__ignition')).toBeNull();
 });

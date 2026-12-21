@@ -164,7 +164,7 @@ test("world intro: the first launch press skips the intro and keeps the real lau
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 1000 });
   await expect(page.locator(".vx-global-scene")).toHaveAttribute("data-world-phase", "idle");
   await page.mouse.up();
-  await expect(page.locator(".vx-launch-console__progress-text")).toHaveText("37%");
+  await expect(page.locator(".vx-launch-console__progress-text")).toHaveText("27%");
   await expect(page.locator(".vx-global-scene")).toHaveAttribute("data-world-phase", "preparing");
   expect((await introProbe(page)).presses.some(press => press.launch && press.state === "on")).toBe(true);
   await page.getByRole("button", { name: "取消准备", exact: true }).click();
@@ -413,7 +413,7 @@ for (const mode of ["system reduced motion", "high contrast"] as const) {
   });
 }
 
-test("launch state: home preparation follows real 37% progress and cancellation restores idle", async ({ page }) => {
+test("launch state: home preparation maps 37% file progress to 27% overall and cancellation restores idle", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -422,9 +422,9 @@ test("launch state: home preparation follows real 37% progress and cancellation 
   const scene = page.locator(".vx-global-scene");
   await expect(scene).toHaveAttribute("data-world-phase", "idle");
   await page.getByRole("button", { name: "启动游戏", exact: true }).click();
-  await expect(page.getByText("37%", { exact: true })).toBeVisible();
+  await expect(page.getByText("27%", { exact: true })).toBeVisible();
   const progress = page.locator(".vx-launch-console__progress-text");
-  await expect(progress).toHaveText("37%");
+  await expect(progress).toHaveText("27%");
   const typography = await progress.evaluate(element => {
     const style = getComputedStyle(element);
     const probe = document.createElement("span");
@@ -475,7 +475,7 @@ test("launch state: success fills the world, keeps a calm moving world, and Stop
   await expect(scene).toHaveAttribute("data-world-front", "0");
   const idle = await withWorldView(page, capture => capture(testInfo.outputPath("launch-idle.png")));
   await page.getByRole("button", { name: "启动游戏", exact: true }).click();
-  await expect(page.getByText("37%", { exact: true })).toBeVisible();
+  await expect(page.getByText("27%", { exact: true })).toBeVisible();
   await expect(scene).toHaveAttribute("data-world-phase", "preparing");
   await expect.poll(async () => Number(await scene.getAttribute("data-world-front"))).toBeGreaterThan(0);
   await expect(scene).toHaveAttribute("data-world-phase", "running");

@@ -1,3 +1,4 @@
+import type { LaunchProgress } from "../../lib/launchProgress";
 import type {
   Account,
   AppearancePatch,
@@ -43,7 +44,7 @@ export interface LauncherContextValue {
   preparingInstanceId?: string;
   /** The last preparation error survives progress cleanup until the next attempt. */
   failedLaunch?: { instanceId: string; stage: string };
-  progress: Progress | null;
+  progress: LaunchProgress | null;
   resourceProgress: Progress | null;
   logs: LogEntry[];
   busy: string;

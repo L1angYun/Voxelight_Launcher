@@ -1645,10 +1645,11 @@ export async function installLauncherFixture(
             if (manualLaunchCompletion) {
               Object.defineProperty(window, "__fixtureLaunchStep", {
                 configurable: true,
-                value: (stage: string, fail: boolean) => {
+                value: (stage: string, fail: boolean, fraction?: number) => {
                   emit("launcher://progress", {
                     taskId, operation: "launch", versionId: reservation.versionId, stage,
-                    completed: 0, total: 0, bytesCompleted: 0, bytesTotal: 0, message: "",
+                    completed: Math.round((fraction ?? 0) * 100), total: fraction === undefined ? 0 : 100,
+                    bytesCompleted: 0, bytesTotal: 0, message: "",
                   });
                   if (fail) failFixtureLaunch();
                 },

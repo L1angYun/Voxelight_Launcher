@@ -56,7 +56,7 @@ export function resolveLaunchEdge(
 
   const preparing = (phase: ConsolePhase) => phase === "preparing" || phase === "starting";
   if (preparing(previous) && preparing(next)) {
-    return edge("stage", { surfaceMs: 0, surfaceDelayMs: 0, outMs: 120, inAtMs: 80, inMs: 200, statusOutMs: 120 });
+    return edge("stage", { surfaceMs: 0, surfaceDelayMs: 0, outMs: 120, inAtMs: 120, inMs: 200, statusOutMs: 120 });
   }
   if (previous === "idle" && preparing(next)) {
     return edge("launch", { surfaceMs: 360, surfaceDelayMs: 0, outMs: 120, inAtMs: 120, inMs: 200, statusOutMs: 120 });
@@ -143,18 +143,15 @@ export function finalizeProgress(progress: Progress): Progress {
   };
 }
 
-/**
- * A preparing stage that showed a percentage keeps its 100% beat before the
- * next stage replaces it. Cancelling to idle is not a completed stage.
- */
+/** Only a confirmed handoff can finish the whole launch. File, Java and
+ * sign-in events can each have their own totals, or no total at all. */
 export function shouldHoldFinishedStage(
   previous: StagePresentation,
   next: StagePresentation,
 ): boolean {
   if (previous.phase !== "preparing" || !previous.progress) return false;
   if (!readProgressSnapshot(previous.progress).knownTotal) return false;
-  if (next.phase === "idle") return false;
-  return previous.phase !== next.phase || previous.stageKey !== next.stageKey;
+  return next.phase === "starting" || next.phase === "running";
 }
 
 /** How long the finished 100% stage stays before the next label enters. */
@@ -179,11 +176,7 @@ export function deriveConsolePhase({
   // preparation (and its 250 ms cancel guard) is still the real action. This
   // also keeps focus on the cancel until the hand-off to running is complete.
   if (preparing) {
-    const snapshot = readProgressSnapshot(progress);
-    if (progress?.stage === "complete" || (snapshot.percent !== null && snapshot.percent >= 1)) {
-      return "starting";
-    }
-    return "preparing";
+    return progress?.stage === "complete" || progress?.stage === "starting" ? "starting" : "preparing";
   }
   if (running) return "running";
   return "idle";

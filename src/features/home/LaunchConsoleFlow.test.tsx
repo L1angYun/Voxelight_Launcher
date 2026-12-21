@@ -111,17 +111,37 @@ describe("launch stage completion", () => {
     await renderConsole({ preparing: true, progress: progress("download", 4, 10, 512, 1024) });
     await renderConsole({ preparing: true, progress: progress("assets", 1, 10, 0, 0) });
     expect(stageLabel()).toContain("Downloading files");
-    expect(percent()).toBe("100%");
-    expect(statusText()).toBe("1 KiB / 1 KiB");
+    expect(percent()).toBe("30%");
+    expect(statusText()).toBe("512 B / 1 KiB");
 
-    await act(async () => vi.advanceTimersByTime(500));
+    await act(async () => vi.advanceTimersByTime(90));
     expect(container.querySelector('[data-launch-stage-layer="in"]')?.textContent).toContain("Preparing assets");
     expect(statusLine().dataset.visibility).toBe("hidden");
-    expect(statusText()).toBe("1 KiB / 1 KiB");
+    expect(statusText()).toBe("512 B / 1 KiB");
     await act(async () => vi.advanceTimersByTime(500));
     expect(stageLabel()).toBe("Preparing assets");
     expect(statusLine().dataset.visibility).toBe("visible");
     expect(statusText()).toBe("1 / 10 files");
+  });
+
+  it("keeps one Aurora launch moving forward across batches and resets for the next launch", async () => {
+    vi.useFakeTimers();
+    const steps = [
+      ["metadata", 0, 0, 0], ["download", 4, 10, 28], ["download", 1, 20, 28],
+      ["assets", 10, 10, 40], ["java-check", 0, 0, 40], ["java-runtime", 4, 10, 48],
+      ["natives", 0, 0, 60], ["account-check", 0, 0, 80], ["complete", 1, 1, 100],
+    ] as const;
+    for (const [stage, done, total, expected] of steps) {
+      await renderConsole({ preparing: true, progress: progress(stage, done, total) });
+      await act(async () => vi.advanceTimersByTime(600));
+      expect(Number(field().getAttribute("aria-valuenow")), stage).toBe(expected);
+      expect(field().dataset.phase === "starting", stage).toBe(stage === "complete");
+      if (expected && expected < 100) expect(percent()).toBe(`${expected}%`);
+    }
+    await renderConsole({ preparing: false });
+    await act(async () => vi.advanceTimersByTime(700));
+    await renderConsole({ preparing: true, progress: progress("download", 1, 10) });
+    expect(field().getAttribute("aria-valuenow")).toBe("22");
   });
 
   it("zeroes the hold and crossfade in the none motion tier", async () => {

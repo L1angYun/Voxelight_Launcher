@@ -342,7 +342,8 @@
   text-align: end;
   font: var(--type-caption-strong);
   font-variant-numeric: tabular-nums;
-  color: var(--accent-ink);
+  /* The moving background can wash out small accent-coloured text. */
+  color: var(--text-primary);
 }
 .vx-launch-steps__label > span {
   grid-area: 1 / 1;
@@ -567,6 +568,8 @@
    the capsule's upper and lower rim, lit up to the frontier, with a slow light
    that sweeps through them while the download runs. The band behind the stage
    and percent labels carries the smooth fill alone. */
+/* With no measurements yet, the spinner shows activity. Filling the whole
+   field here would make the first real event look like a backwards step. */
 .vx-launch-console__field {
   position: absolute;
   inset: 0;
@@ -608,26 +611,17 @@
   background-color: var(--accent-wash);
   animation: vx-launch-sweep calc(var(--duration-slow) * 3) linear infinite;
 }
-/* An unknown total lights the whole field faintly and lets the light run
-   through it, so a stalled or sizeless step still reads as working. */
-.vx-launch-console__field[data-phase="unknown"] {
-  --launch-fill: 1;
-  background-color: var(--accent-soft);
-}
-/* Ignition: the lit capsule gathers into a bead at its start, where the fill
-   then grows from, instead of cutting to the dark track. */
+/* The idle tint itself shrinks. A second copy would double its colour and
+   reveal a full-width fading tint behind the moving edge. */
 .vx-launch-console__ignition {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: var(--radius-pill);
-  pointer-events: none;
+  z-index: 2;
+  transition: none !important;
   will-change: clip-path, opacity;
-  animation: vx-launch-ignition var(--duration-slow) var(--ease-out) both;
+  animation: vx-launch-ignition var(--duration-ambient) var(--ease-symmetric) both;
 }
 @keyframes vx-launch-ignition {
   from { clip-path: inset(0 0 0 0 round var(--radius-pill)); opacity: 1; }
-  62% { clip-path: inset(0 calc(100% - var(--home-capsule-h)) 0 0 round var(--radius-pill)); opacity: 1; }
+  74% { clip-path: inset(0 calc(100% - var(--home-capsule-h)) 0 0 round var(--radius-pill)); opacity: var(--opacity-decor-strong); }
   to { clip-path: inset(0 calc(100% - var(--home-capsule-h)) 0 0 round var(--radius-pill)); opacity: 0; }
 }
 .vx-launch-console__content {
@@ -687,6 +681,11 @@
   white-space: nowrap;
   font: var(--type-body-strong);
   color: var(--text-primary);
+}
+/* A new stage enters on its own clock, including when another event
+   interrupts it before it has fully appeared. */
+@starting-style {
+  .vx-launch-console__stage [data-launch-stage-layer="in"] { opacity: 0; }
 }
 .vx-launch-console__progress-text {
   flex: 0 1 auto;

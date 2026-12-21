@@ -342,7 +342,7 @@ test("round6 preparation and running states expose real progress and their actio
   await installLauncherFixture(page, { launchDelay: 3000 });
   await page.goto("/");
   await page.getByRole("button", { name: "启动游戏", exact: true }).click();
-  await expect(page.getByText("37%", { exact: true })).toBeVisible();
+  await expect(page.getByText("27%", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "取消准备", exact: true })).toBeInViewport({ ratio: 1 });
   await capture(page, "after-preparing-1050");
   await expect(page.getByRole("button", { name: "停止", exact: true })).toBeInViewport({ ratio: 1 });
