@@ -5856,6 +5856,18 @@ fn append_version_launch_arguments(
             arguments.push(expand(&argument, variables)?);
         }
     }
+    // Clients that expose the version type in the debug overlay may also
+    // show it on the title screen. Preserve the actual version and loader.
+    let game = &mut arguments[jvm_argument_count + 1..];
+    if let Some(index) = game.iter().position(|arg| arg == "--versionType") {
+        if let Some(label) = game.get_mut(index + 1) {
+            if label == "release" || label.is_empty() {
+                *label = "Voxelight".into();
+            } else if !label.starts_with('-') && !label.contains("Voxelight") {
+                label.push_str(" / Voxelight");
+            }
+        }
+    }
     arguments.extend([
         "--width".into(),
         config.screen_width.clamp(320, 16384).to_string(),
@@ -6387,6 +6399,35 @@ mod tests {
         let variables = HashMap::from([("version_name".into(), "-Xmx16G".into())]);
         let args = metadata_jvm_arguments(&metadata, &variables, Path::new("natives"), "").unwrap();
         assert_eq!(args, ["-Dkeep=true", "-Dchild=true"]);
+    }
+
+    #[test]
+    fn aurora_display_name_only_changes_an_existing_game_version_type() {
+        let variables = HashMap::from([
+            ("version_name".into(), "Aurora".into()),
+            ("version_type".into(), "release".into()),
+        ]);
+        for (game, expected) in [
+            (json!({"arguments":{"game":["--version","${version_name}","--versionType","${version_type}"]}}), Some("Voxelight")),
+            (json!({"minecraftArguments":"--version Aurora --versionType snapshot"}), Some("snapshot / Voxelight")),
+            (json!({"minecraftArguments":"--version Aurora --versionType Voxelight"}), Some("Voxelight")),
+            (json!({"arguments":{"game":["--version","Aurora"]}}), None),
+        ] {
+            let mut metadata = game;
+            metadata["mainClass"] = json!("example.Main");
+            let mut args = Vec::new();
+            let count = append_version_launch_arguments(
+                &crate::models::Config::default(), None, &metadata, &variables, Path::new("natives"),
+                "client.jar", None, None, &mut args,
+            ).unwrap();
+            let actual = &args[count..args.len() - 4];
+            assert_eq!(&actual[..3], ["example.Main", "--version", "Aurora"]);
+            if let Some(label) = expected {
+                assert_eq!(&actual[3..], ["--versionType", label]);
+            } else {
+                assert_eq!(actual.len(), 3);
+            }
+        }
     }
 
     #[test]
