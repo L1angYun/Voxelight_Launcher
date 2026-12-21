@@ -193,6 +193,25 @@ function floatUniformPrecision(source: string, name: string, stageDefault: strin
 }
 
 describe("WebGL renderer boundary", () => {
+  it("Aurora carries the cloud fade across the sky and slopes without a precipitation pass", () => {
+    const t = mount({ float: true });
+    const r = t.renderer!;
+    r.resize(1440, 930, 1);
+    const home = { ...frame(), page: "home" as const };
+    r.draw(home, .04, "clear");
+    expect(t.uniforms.get("uCloudCover")).toBe(0);
+    r.draw(home, .04, "clouds");
+    const cover = t.uniforms.get("uCloudCover")!;
+    expect(cover).toBeGreaterThan(0);
+    expect(cover).toBeLessThan(1);
+    expect(cover).toBe(t.uniforms.get("uCloud"));
+    expect(t.uniforms.get("uCloudClock")).toBeGreaterThan(0);
+    expect(t.voxelDraws.some(draw => draw.uniforms.has("uSnow"))).toBe(false);
+    r.draw(home, .04, "clear");
+    expect(t.uniforms.get("uCloudCover")).toBeLessThan(cover);
+    r.dispose();
+  });
+
   it("Aurora draws the weather with the current terrain and releases the pass on dispose", () => {
     const t = mount({ float: true });
     const r = t.renderer!;

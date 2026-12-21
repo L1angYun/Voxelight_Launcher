@@ -19,6 +19,7 @@ function darkOnly(vertex: string) {
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
   return (vertex.slice(0, start) + vertex.slice(end))
+    .replace("uniform float uCloud;\n", "") // only the light branch needs the extra field
     .replace("out float vAlpha, vHot, vSoft;", "out float vAlpha, vHot;")
     .replace(/\/\/ A stable per-point value[^\n]*\nfloat gridHash\(ivec2 v\) \{[\s\S]*?\n\}\n/, "")
     .replace("\n    vSoft = 0.;", "");

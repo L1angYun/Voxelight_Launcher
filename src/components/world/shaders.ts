@@ -35,7 +35,7 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uPrev;
-uniform float uCloud, uT, uProfile, uFront, uRingAmp, uBand, uPtrOn, uDecay, uN, uSpan;
+uniform float uCloud, uCloudClock, uT, uProfile, uFront, uRingAmp, uBand, uPtrOn, uDecay, uN, uSpan;
 uniform vec2 uPtr, uOrigin, uOffset, uSunXZ;
 ${NOISE}
 float H(vec2 p) {
@@ -68,9 +68,9 @@ void main() {
   float heat = max(max(0., texture(uPrev, vUv).a * uDecay - 2. / 255.), max(pulse * .72, ember));
   float encoded = floor(clamp(h / 40., 0., 1.) * 65535.);
   float cloud = .42 + .58 * smoothstep(.36, .58, fbm(p * .022 + vec2(-uT * .022, uT * .008) + 4.));
-  // A broken moving shadow crosses the distant slopes, not the sky or UI.
+  // The cast shadow drifts in the same direction and on the same clock as the sky.
   float ridge = mix(1.-smoothstep(-84.,-38.,p.y),smoothstep(4.,18.,h),uProfile);
-  float shade = sin(p.x*.105+p.y*.066-uT*.43+cloud*2.);
+  float shade = sin(p.x*.105+p.y*.066-uCloudClock*.22+cloud*2.);
   cloud *= 1.-.62*ridge*uCloud*smoothstep(-.25,.62,shade);
   cloud *= mix(.5, 1., smoothstep(-34., 26., p.x));
   o = vec4(floor(encoded / 256.) / 255., mod(encoded, 256.) / 255., (1. - shadow) * cloud, heat);
@@ -201,6 +201,7 @@ uniform vec2 uOffset, uCssSize;
 uniform float uN, uS, uSpan, uDpr, uFogD, uRunDim, uFront, uPointGain, uHome, uLight;
 // The intro's landing ring (0 for the launch frontier): the band's points swell and brighten.
 uniform float uRingGlow;
+uniform float uCloud;
 ${CRYSTAL_GLSL}
 out float vAlpha, vHot, vSoft;
 float decH(vec4 fx) { return (fx.r * 255. * 256. + fx.g * 255.) / 65535. * 40.; }
@@ -264,6 +265,8 @@ void main() {
     float targetCss = mix(mix(1.5, 1., distT) * (1. + .4 * crest), 3.5, 1. - crisp);
     float snappedPx = mix(max(1., floor(targetCss * uDpr + .5)), targetCss * uDpr, 1. - crisp);
     float lightAlpha = mix(hazeInk, dotInk, crisp) * shade * uRunDim * uPointGain;
+    // Dark ink on paper grows denser where the same field dims bright points.
+    lightAlpha *= 1. + uCloud * far * (1. - flying) * (.48 - .73 * f.b);
     // FX-12 glyph dots: both tones are the same pixel-snapped dot (like the icon's equal cells)
     // and differ only in ink and tint; the dots shrink as the glyph fades in and out.
     float glyphMix = smoothstep(.02, .12, P.w);
@@ -448,6 +451,21 @@ out vec4 o;
 uniform vec3 uHaze, uInk, uPoint;
 uniform float uHorizon, uDots, uDotPitch, uDotR, uCanvasH, uLight;
 uniform vec4 uQuietBand;
+uniform float uCloudCover, uCloudClock, uAspect;
+
+// A low shelf, two raised terraces and a detached wisp. Translate the
+// whole silhouette at subpixel speed so its steps never pop between cells.
+float shelf(vec2 p, vec2 halfSize) {
+  vec2 d = abs(p) - halfSize;
+  return 1. - smoothstep(-.13, .13, max(d.x, d.y));
+}
+float bank(vec2 p) {
+  float a = shelf(p, vec2(12., .85));
+  a = max(a, shelf(p - vec2(-1., 1.3), vec2(8., 1.)));
+  a = max(a, shelf(p - vec2(-3., 2.7), vec2(3.5, 1.1)));
+  a = max(a, shelf(p - vec2(8., .94), vec2(1.8, .64)));
+  return max(a, shelf(p - vec2(15.4, -.47), vec2(1.7, .38)));
+}
 void main() {
   float t = smoothstep(0., .5, vUv.y - uHorizon);
   float fogT = pow(t, .55);
@@ -474,6 +492,36 @@ void main() {
   }
   float d = dotMask * .2 * uDots * quiet * smoothstep(0., .2, vUv.y - .38);
   vec3 premul = c * a;
+  // Only the upper sky. Keep the pose controls, toolbar and text clear.
+  // Both layers reuse the sky pass, including in the solid world.
+  if (uCloudCover > 0. && vUv.y > .59 && vUv.y < .93) {
+    vec2 sky = (vUv - vec2(.5, .75)) * vec2(uAspect, 1.) * 64.;
+    vec2 nearP = vec2(mod(sky.x + 63. - uCloudClock * 1.65, 72.) - 36., sky.y);
+    vec2 farP = vec2(mod(sky.x + 22. - uCloudClock * .72, 51.) - 25.5, sky.y + 4.7) * 1.42;
+    // Offset and mirror every second formation, retaining a seamless wrap.
+    float second = mod(floor((sky.x + 63. - uCloudClock * 1.65) / 72.), 2.);
+    nearP *= mix(vec2(1.), vec2(-1.15, 1.4), second);
+    nearP.y += second * 1.65;
+    farP.x *= -1.;
+    float nearCloud = bank(nearP);
+    float farCloud = bank(farP);
+    float gap = smoothstep(.075, .185, abs(vUv.x - .62));
+    float veil = uCloudCover * quiet * gap * smoothstep(.59, .68, vUv.y) * (1. - smoothstep(.82, .92, vUv.y));
+    // The bright top breaks into the same stipple as the slopes. When
+    // rendered on paper, keep the stronger ink on the underside instead.
+    float crown = smoothstep(-.65, 2.5, nearP.y);
+    float light = mix(crown, 1. - crown, uLight);
+    float mass = nearCloud * (.12 + .125 * light) + farCloud * .095;
+    float cell = max(4., pitch * .31);
+    vec2 inCell = mod(p, cell) - cell * .5;
+    float stipple = 1. - smoothstep(.10, .25, length(inCell) / cell);
+    float grain = mix(1., .52 + 1.85 * stipple, min(1., uDots));
+    float cloudInk = veil * (mass * grain + .048 * smoothstep(.62, .79, vUv.y));
+    vec3 lining = mix(uPoint, uInk, .32);
+    vec3 tint = mix(uPoint, lining, (1. - light) * nearCloud);
+    premul = mix(premul, tint, cloudInk);
+    a += cloudInk * (1. - a);
+  }
   float outA = clamp(a + d * (1. - a), 0., 1.);
   vec3 outRgb = mix(premul + uPoint * d, premul * (1. - d) + uPoint * d, uLight);
   o = vec4(outRgb, outA);

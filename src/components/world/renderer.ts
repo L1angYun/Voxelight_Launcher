@@ -657,6 +657,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     fullscreen(c.terrain, to.framebuffer, f.grid, f.grid);
     bind(c.terrain, "uPrev", from.texture);
     scalar(c.terrain, "uCloud", weather.cloud);
+    scalar(c.terrain, "uCloudClock", weather.time);
     scalar(c.terrain, "uT", terrainTime); scalar(c.terrain, "uProfile", frame.profile);
     scalar(c.terrain, "uFront", animated ? ring : 0); scalar(c.terrain, "uRingAmp", animated ? frame.ringAmp : 0);
     scalar(c.terrain, "uBand", band); scalar(c.terrain, "uPtrOn", pointerStrength);
@@ -684,6 +685,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       : [0, 0, 0, 0] as const;
     vector3(c.sky, "uHaze", haze); vector3(c.sky, "uInk", active.ink); vector3(c.sky, "uPoint", active.point);
     scalar(c.sky, "uHorizon", frame.horizon); scalar(c.sky, "uDots", lat * frame.runDim);
+    scalar(c.sky, "uCloudCover", weather.cloud);
+    scalar(c.sky, "uCloudClock", weather.time);
+    scalar(c.sky, "uAspect", aspect);
     scalar(c.sky, "uDotPitch", dotPitch); scalar(c.sky, "uDotR", dotRadius);
     vector4(c.sky, "uQuietBand", quiet);
     scalar(c.sky, "uCanvasH", s.height); scalar(c.sky, "uLight", Number(active.light));
@@ -731,6 +735,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       vector3(points, "uPoint", active.point); vector3(points, "uAccent", active.accent);
       vector3(points, "uAmbient", active.ambient ?? active.haze);
       scalar(points, "uLight", Number(active.light));
+      scalar(points, "uCloud", weather.cloud);
       scalar(points, "uPaperInk", frame.paperInk); scalar(points, "uFront", ring);
       scalar(points, "uRingGlow", Number.isFinite(frame.ringGlow) ? frame.ringGlow : 0);
       crystalUniforms(points, frame, lat, origin, band, edge); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
