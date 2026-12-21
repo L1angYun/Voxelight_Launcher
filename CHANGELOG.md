@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Queue several projects in Discover.** Pick mods, shaders and resource packs from Modrinth and CurseForge for one instance. Review compatible files, direct requirements and conflicts between selected projects, then confirm once. Finished items leave the queue so you can retry the rest.
+- **A short introduction to 0.8.** If you finished the previous setup, the launcher shows what changed and how to use Quick Play. You can skip it. Earlier releases, including the first 0.8 beta, only recorded whether setup was complete, so those profiles also see the introduction once.
 - **Weather on Home.** Cloud shadows drift across the ridges. Choose clear skies, light rain or snow in Settings under Appearance. Rain splashes on the terrain, and snow drifts in the wind. Weather pauses during launch and stays off in Lite, with reduced motion or with a custom background.
 - **Quick Play on Home.** Open a recent world or start the game with a saved server from the current instance. Hover over a row or reach it with the keyboard to preview it. Worlds must match the game version and support direct launch. Servers appear after you start the game with them from Multiplayer.
 - **Lumen shows replies as they arrive.** With a streaming chat service, you can start reading before the answer is complete. Lumen waits for complete tool calls before acting. Services that return a single response still show the answer all at once.
