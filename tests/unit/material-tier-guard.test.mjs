@@ -28,6 +28,8 @@ const GLASS_OWNERS = new Set([
   "src/features/home/HomePage.tsx:vx-home__account-glass",
   "src/features/home/HomePage.tsx:vx-home__folder",
   "src/features/home/HomeHotbar.tsx:vx-home-hotbar__bar",
+  // Discover has one floating install bar. Project rows and tiles stay outside the lens tier.
+  "src/features/discover/QueueDock.tsx:vx-queue-surface",
   "src/components/ui/AnchoredListbox.tsx:{className}",
   "src/components/ui/AnchoredListbox.tsx:vx-listbox-surface",
   // Lumen's model field suggests the service's models in the same listbox surface.
@@ -48,6 +50,19 @@ const GLASS_TRIGGERS = new Set();
 test("GlassSurface is only used by chrome-tier owners", () => {
   const found = source.flatMap(({ path, rel }) => glassSurfaceOwners(rel, read(path)));
   assert.deepEqual(found.filter((owner) => !GLASS_OWNERS.has(owner)), []);
+});
+
+test("the Aurora install queue owns one fixed bar, independent of the number of projects", () => {
+  const rel = "src/features/discover/QueueDock.tsx";
+  const text = read(join(root, rel));
+  assert.deepEqual(glassSurfaceOwners(rel, text), [rel + ":vx-queue-surface"]);
+  assert.match(text, /<GlassSurface\b[^>]*variant="bar"[^>]*role="region"/);
+  const rules = parse(read(join(root, "src/features/discover/queue.css")));
+  let fixed = false;
+  rules.walkRules(".vx-queue-anchor", rule => {
+    rule.walkDecls("position", decl => { if (decl.value === "fixed") fixed = true; });
+  });
+  assert.ok(fixed);
 });
 
 test("only home chrome selectors opt their trigger into glass", () => {
