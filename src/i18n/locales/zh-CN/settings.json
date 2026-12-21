@@ -166,6 +166,7 @@
     "language": "界面语言",
     "effects": "特效级别",
     "worldScene": "世界场景",
+    "worldWeather": "天气",
     "worldMaterial": "世界材质",
     "accentSource": "强调色来源",
     "accentColor": "自定义强调色",
@@ -197,6 +198,13 @@
   "worldScene": {
     "horizon": "地平线",
     "massif": "山体"
+  },
+  "worldWeather": {
+    "clear": "晴朗",
+    "clouds": "云影",
+    "rain": "细雨",
+    "snow": "飘雪",
+    "hint": "开启完整效果和动态效果后，在未使用自定义背景的首页显示。"
   },
   "worldMaterial": {
     "lattice": "点阵",

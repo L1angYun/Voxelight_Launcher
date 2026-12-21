@@ -118,6 +118,7 @@ export const settingsIndex: readonly SettingsEntry[] = [
   { section: "appearance", labelKey: "settings:background.drift", target: "appearance-background-drift" },
   { section: "appearance", labelKey: "settings:background.world", target: "appearance-background-world" },
   { section: "appearance", labelKey: "settings:fields.worldScene", keywords: [keyword.scene], target: "appearance-world-scene" },
+  { section: "appearance", labelKey: "settings:fields.worldWeather", keywords: ["settings:worldWeather.clouds", "settings:worldWeather.rain", "settings:worldWeather.snow"], target: "appearance-world-weather" },
   { section: "appearance", labelKey: "settings:fields.worldMaterial", keywords: [keyword.particles], target: "appearance-world-material" },
   { section: "appearance", labelKey: "settings:worldPreview.replayIntro", target: "appearance-replay-intro", fallbackTarget: "appearance-world-scene" },
   { section: "appearance", labelKey: "settings:fields.accentSource", target: "appearance-accent-source",

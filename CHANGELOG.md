@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Weather on Home.** Cloud shadows drift across the ridges. Choose clear skies, light rain or snow in Settings under Appearance. Rain splashes on the terrain, and snow drifts in the wind. Weather pauses during launch and stays off in Lite, with reduced motion or with a custom background.
 - **Quick Play on Home.** Open a recent world or start the game with a saved server from the current instance. Hover over a row or reach it with the keyboard to preview it. Worlds must match the game version and support direct launch. Servers appear after you start the game with them from Multiplayer.
 - **Lumen shows replies as they arrive.** With a streaming chat service, you can start reading before the answer is complete. Lumen waits for complete tool calls before acting. Services that return a single response still show the answer all at once.
 - **Home shows each step of a game launch.** Follow version checks, files, Java, the game environment, sign-in and startup above the instance picker. Offline accounts skip sign-in. If preparation fails, the failed step stays visible with a suggestion for what to check. Cancelling returns to the usual instance details.

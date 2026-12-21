@@ -14,7 +14,7 @@ import { createWorldRenderer, type RGB, type WorldPalette, type WorldRenderer } 
 import { worldPaletteFromColourSample, type WorldTokens } from "./world/paletteBlend";
 import { schedulePsoPrewarm } from "./world/psoPrewarm";
 import { createFrameBudget, nextTier, selectTier, type Tier } from "./world/qualityTier";
-import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId } from "./world/types";
+import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId, WorldWeather } from "./world/types";
 import { isBlankHover, isBlankPress } from "./world/pointerTarget";
 import { publishWorldAvailability, publishWorldPaused } from "./world/worldAvailability";
 import {
@@ -63,6 +63,7 @@ const STARTUP_HOLD_MAX_MS = 500;
 export interface WorldSceneProps {
   phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial;
   station?: WorldStation;
+  weather?: WorldWeather;
   className?: string; paused?: boolean; effects?: EffectsLevel; reducedMotion?: boolean;
   /** A chosen background image is shown; the cold intro stays off over it. */
   customBackground?: boolean;
@@ -1400,7 +1401,10 @@ export function WorldScene(props: WorldSceneProps) {
       try {
         const floatSupport = renderer.capabilities.floatTargets;
         if (paletteDirty || paletteFinalPending || colourBlending()) syncPalette();
-        const result = renderer.draw(frame, dt);
+        const input = current.current;
+        const weather = input.phase === "idle" && !input.customBackground && !introPending && introT0 === null
+          ? input.weather : "clear";
+        const result = renderer.draw(frame, dt, weather);
         if (renderer.frontMax) director.setFrontMax(renderer.frontMax);
         lastDraw = now;
         if (lost) return;
@@ -1945,7 +1949,7 @@ export function WorldScene(props: WorldSceneProps) {
       renderer?.dispose();
     };
   }, []);
-  useEffect(() => runtime.current?.update(), [props.phase, props.fraction, props.starting, props.page, props.station, props.scene, props.material, props.paused, props.customBackground, props.effects, props.reducedMotion, props.homeCommitted, props.scenic]);
+  useEffect(() => runtime.current?.update(), [props.phase, props.fraction, props.starting, props.page, props.station, props.scene, props.material, props.weather, props.paused, props.customBackground, props.effects, props.reducedMotion, props.homeCommitted, props.scenic]);
   // Settings and the tour hide "Replay intro" while the scene is paused, since
   // replayIntro() ignores requests then.
   useEffect(() => publishWorldPaused(Boolean(props.paused)), [props.paused]);

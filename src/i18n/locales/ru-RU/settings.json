@@ -169,6 +169,7 @@
     "language": "Язык",
     "effects": "Уровень эффектов",
     "worldScene": "Сцена мира",
+    "worldWeather": "Погода",
     "worldMaterial": "Материал мира",
     "accentSource": "Источник акцента",
     "accentColor": "Акцентный цвет",
@@ -200,6 +201,13 @@
   "worldScene": {
     "horizon": "Горизонт",
     "massif": "Массив"
+  },
+  "worldWeather": {
+    "clear": "Ясно",
+    "clouds": "Тени облаков",
+    "rain": "Лёгкий дождь",
+    "snow": "Снег",
+    "hint": "Видна на главной странице без своего фона при полных эффектах и включённой анимации."
   },
   "worldMaterial": {
     "lattice": "Решётка",

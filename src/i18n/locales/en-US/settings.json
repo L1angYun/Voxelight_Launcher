@@ -167,6 +167,7 @@
     "language": "Language",
     "effects": "Effects level",
     "worldScene": "World scene",
+    "worldWeather": "Weather",
     "worldMaterial": "World material",
     "accentSource": "Accent source",
     "accentColor": "Accent color",
@@ -198,6 +199,13 @@
   "worldScene": {
     "horizon": "Horizon",
     "massif": "Massif"
+  },
+  "worldWeather": {
+    "clear": "Clear",
+    "clouds": "Cloud shadows",
+    "rain": "Light rain",
+    "snow": "Snow",
+    "hint": "Visible on Home with Full effects and motion enabled, without a custom background."
   },
   "worldMaterial": {
     "lattice": "Lattice",

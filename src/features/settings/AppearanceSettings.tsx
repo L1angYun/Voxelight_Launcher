@@ -55,6 +55,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
   const availability = useWorldAvailability();
   const worldPaused = useWorldPaused();
   const materialNoticeId = useId();
+  const weatherNoticeId = useId();
   const materialNotice = availability === "lite" ? t("settings:worldMaterial.liteUnloaded")
     : availability === "css" ? t("settings:worldMaterial.cssFallback")
     : availability === "solid-only" && config.worldMaterial === "lattice" ? t("settings:worldMaterial.solidFallback") : "";
@@ -338,6 +339,22 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                 { value: "massif", label: t("settings:worldScene.massif") },
               ]}
             />
+          </label>
+          <label data-settings-target="appearance-world-weather">
+            {t("settings:fields.worldWeather")}
+            <Select
+              aria-label={t("settings:fields.worldWeather")}
+              aria-describedby={weatherNoticeId}
+              value={config.worldWeather ?? "clouds"}
+              onChange={(v) => onChange({ ...config, worldWeather: v as Config["worldWeather"] })}
+              options={[
+                { value: "clear", label: t("settings:worldWeather.clear") },
+                { value: "clouds", label: t("settings:worldWeather.clouds") },
+                { value: "rain", label: t("settings:worldWeather.rain") },
+                { value: "snow", label: t("settings:worldWeather.snow") },
+              ]}
+            />
+            <small id={weatherNoticeId}>{t("settings:worldWeather.hint")}</small>
           </label>
           <label data-settings-target="appearance-world-material">
             {t("settings:fields.worldMaterial")}

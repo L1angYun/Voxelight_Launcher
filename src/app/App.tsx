@@ -633,6 +633,7 @@ function AppShellContent() {
           station={page}
           scene={config.worldScene}
           material={config.worldMaterial}
+          weather={config.worldWeather ?? "clouds"}
           effects={effects}
           reducedMotion={reducedMotion || highContrast}
           starting={world.starting}

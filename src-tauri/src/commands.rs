@@ -203,6 +203,7 @@ pub struct AppearancePatch {
     effects: Option<String>,
     world_scene: Option<String>,
     world_material: Option<String>,
+    world_weather: Option<String>,
     accent_source: Option<String>,
     accent_color: Option<String>,
     sound_enabled: Option<bool>,
@@ -222,6 +223,7 @@ impl AppearancePatch {
             && self.effects.is_none()
             && self.world_scene.is_none()
             && self.world_material.is_none()
+            && self.world_weather.is_none()
             && self.accent_source.is_none()
             && self.accent_color.is_none()
             && self.sound_enabled.is_none()
@@ -246,6 +248,9 @@ impl AppearancePatch {
         }
         if let Some(value) = self.world_scene.as_ref() {
             config.world_scene.clone_from(value);
+        }
+        if let Some(value) = self.world_weather.as_ref() {
+            config.world_weather.clone_from(value);
         }
         if let Some(value) = self.world_material.as_ref() {
             config.world_material.clone_from(value);
@@ -290,6 +295,9 @@ impl AppearancePatch {
         validate_visual_preferences(&values)?;
         if !["horizon", "massif"].contains(&values.world_scene.as_str()) {
             return Err("不支持的世界场景".into());
+        }
+        if !["clear", "clouds", "rain", "snow"].contains(&values.world_weather.as_str()) {
+            return Err("不支持的世界天气".into());
         }
         if !["lattice", "solid"].contains(&values.world_material.as_str()) {
             return Err("不支持的世界材质".into());
@@ -336,6 +344,7 @@ fn keep_saved_appearance(config: &mut Config, saved: &Config) {
     config.effects.clone_from(&saved.effects);
     config.world_scene.clone_from(&saved.world_scene);
     config.world_material.clone_from(&saved.world_material);
+    config.world_weather.clone_from(&saved.world_weather);
     config.accent_source.clone_from(&saved.accent_source);
     config.accent_color.clone_from(&saved.accent_color);
     config.sound_enabled = saved.sound_enabled;
@@ -4821,6 +4830,22 @@ mod scoped_settings_save_tests {
         );
         state.control.set_limit(128);
         (root, state)
+    }
+
+    #[test]
+    fn aurora_weather_survives_stale_settings_and_rejects_unknown_modes() {
+        let (_root, state) = owned_profile();
+        let stale = state.snapshot().unwrap().config;
+        assert_eq!(stale.world_weather, "clouds");
+        let patch = |value: &str| serde_json::from_value(json!({"worldWeather": value})).unwrap();
+        for mode in ["clear", "clouds", "rain", "snow"] {
+            let saved = save_appearance_config_inner(&state, patch(mode)).unwrap();
+            assert_eq!(saved.world_weather, mode);
+        }
+        assert!(save_appearance_config_inner(&state, patch("other")).is_err());
+        assert_eq!(state.snapshot().unwrap().config.world_weather, "snow");
+        let saved = save_approved_config_with_scope(&state, stale, None, true).unwrap();
+        assert_eq!(saved.world_weather, "snow");
     }
 
     #[test]

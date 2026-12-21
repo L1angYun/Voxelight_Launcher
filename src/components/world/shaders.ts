@@ -35,7 +35,7 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uPrev;
-uniform float uT, uProfile, uFront, uRingAmp, uBand, uPtrOn, uDecay, uN, uSpan;
+uniform float uCloud, uT, uProfile, uFront, uRingAmp, uBand, uPtrOn, uDecay, uN, uSpan;
 uniform vec2 uPtr, uOrigin, uOffset, uSunXZ;
 ${NOISE}
 float H(vec2 p) {
@@ -68,6 +68,10 @@ void main() {
   float heat = max(max(0., texture(uPrev, vUv).a * uDecay - 2. / 255.), max(pulse * .72, ember));
   float encoded = floor(clamp(h / 40., 0., 1.) * 65535.);
   float cloud = .42 + .58 * smoothstep(.36, .58, fbm(p * .022 + vec2(-uT * .022, uT * .008) + 4.));
+  // A broken moving shadow crosses the distant slopes, not the sky or UI.
+  float ridge = mix(1.-smoothstep(-84.,-38.,p.y),smoothstep(4.,18.,h),uProfile);
+  float shade = sin(p.x*.105+p.y*.066-uT*.43+cloud*2.);
+  cloud *= 1.-.62*ridge*uCloud*smoothstep(-.25,.62,shade);
   cloud *= mix(.5, 1., smoothstep(-34., 26., p.x));
   o = vec4(floor(encoded / 256.) / 255., mod(encoded, 256.) / 255., (1. - shadow) * cloud, heat);
 }`;

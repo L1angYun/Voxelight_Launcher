@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { WorldMaterial, WorldSceneId } from "../../src/components/world/types";
+import type { WorldMaterial, WorldSceneId, WorldWeather } from "../../src/components/world/types";
 import { appearanceFields, type Instance, type ResourceProject } from "../../src/lib/launcher";
 import type { DownloadTask } from "../../src/features/downloads/useDownloadTasks";
 import type { LocalResource } from "../../src/features/library/types";
@@ -66,6 +66,7 @@ export async function installLauncherFixture(
     effects?: "lite" | "full";
     worldScene?: WorldSceneId;
     worldMaterial?: WorldMaterial;
+    worldWeather?: WorldWeather;
     stress?: boolean;
     /** Seeds this many completed download rows (no active tasks). */
     completedDownloads?: number;
@@ -216,6 +217,7 @@ export async function installLauncherFixture(
       effects: options.effects ?? "full",
       worldScene: options.worldScene ?? "horizon",
       worldMaterial: options.worldMaterial ?? "lattice",
+      worldWeather: options.worldWeather ?? "clouds",
       accentSource: "system",
       soundEnabled: false,
       customBackground: options.customBackground ?? null,
@@ -1213,6 +1215,7 @@ export async function installLauncherFixture(
               effects: "full",
               worldScene: "horizon",
               worldMaterial: "lattice",
+              worldWeather: "clouds",
               accentSource: "system",
               soundEnabled: false,
               customBackground: null,

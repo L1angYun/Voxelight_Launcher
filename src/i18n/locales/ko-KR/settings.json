@@ -166,6 +166,7 @@
     "language": "언어",
     "effects": "효과 수준",
     "worldScene": "월드 장면",
+    "worldWeather": "날씨",
     "worldMaterial": "월드 재질",
     "accentSource": "강조 색상 소스",
     "accentColor": "강조 색상",
@@ -197,6 +198,13 @@
   "worldScene": {
     "horizon": "수평선",
     "massif": "산괴"
+  },
+  "worldWeather": {
+    "clear": "맑음",
+    "clouds": "구름 그림자",
+    "rain": "가랑비",
+    "snow": "눈",
+    "hint": "전체 효과와 애니메이션을 켜면 사용자 지정 배경이 없는 홈에 표시됩니다."
   },
   "worldMaterial": {
     "lattice": "격자",

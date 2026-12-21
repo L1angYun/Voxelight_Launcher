@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { WorldMaterial, WorldSceneId } from "../components/world/types";
+import type { WorldMaterial, WorldSceneId, WorldWeather } from "../components/world/types";
 import { DEFAULT_ACCENT } from "../design/accent";
 import { LauncherError, normalizeError } from "./errors";
 
@@ -75,6 +75,7 @@ export interface Config {
   effects: EffectsLevel;
   worldScene: WorldSceneId;
   worldMaterial: WorldMaterial;
+  worldWeather?: WorldWeather;
   accentSource: AccentSource;
   soundEnabled: boolean;
   customBackground?: string | null;
@@ -104,7 +105,7 @@ export interface Config {
 }
 type AppearanceField = typeof appearanceFields[number];
 export const appearanceFields = [
-  "theme", "language", "effects", "worldScene", "worldMaterial",
+  "theme", "language", "effects", "worldScene", "worldMaterial", "worldWeather",
   "accentSource", "accentColor", "soundEnabled", "defaultSkin",
   "ambientLightEnabled", "ambientLightIntensity", "backgroundBlur",
   "backgroundDim", "backgroundDrift", "backgroundWorld",
@@ -439,6 +440,7 @@ export const defaults: Config = {
   effects: "full",
   worldScene: "horizon",
   worldMaterial: "lattice",
+  worldWeather: "clouds",
   accentSource: "system",
   soundEnabled: false,
   customBackground: null,

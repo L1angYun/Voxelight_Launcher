@@ -166,6 +166,7 @@
     "language": "介面語言",
     "effects": "特效等級",
     "worldScene": "世界場景",
+    "worldWeather": "天氣",
     "worldMaterial": "世界材質",
     "accentSource": "強調色來源",
     "accentColor": "自訂強調色",
@@ -197,6 +198,13 @@
   "worldScene": {
     "horizon": "地平線",
     "massif": "山體"
+  },
+  "worldWeather": {
+    "clear": "晴朗",
+    "clouds": "雲影",
+    "rain": "細雨",
+    "snow": "飄雪",
+    "hint": "開啟完整效果和動態效果後，在未使用自訂背景的首頁顯示。"
   },
   "worldMaterial": {
     "lattice": "點陣",

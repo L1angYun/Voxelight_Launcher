@@ -167,6 +167,7 @@
     "language": "Idioma",
     "effects": "Nivel de efectos",
     "worldScene": "Escena del mundo",
+    "worldWeather": "Tiempo",
     "worldMaterial": "Material del mundo",
     "accentSource": "Origen del acento",
     "accentColor": "Color de acento",
@@ -198,6 +199,13 @@
   "worldScene": {
     "horizon": "Horizonte",
     "massif": "Macizo"
+  },
+  "worldWeather": {
+    "clear": "Despejado",
+    "clouds": "Sombras de nubes",
+    "rain": "Lluvia ligera",
+    "snow": "Nieve",
+    "hint": "Se muestra en Inicio con efectos completos y movimiento activado, sin fondo personalizado."
   },
   "worldMaterial": {
     "lattice": "Retícula",

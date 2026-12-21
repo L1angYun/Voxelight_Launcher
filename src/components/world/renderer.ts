@@ -2,7 +2,8 @@
 import { MOTION } from "../../design/motion";
 import { ISLAND_TOP_Y, dollyEye, groundHit, makeCamera, projectPoint, type Camera, type Vec3 } from "./camera";
 import type { Tier } from "./qualityTier";
-import type { WorldMaterial, RGB, WorldPalette } from "./types";
+import { Weather, WEATHER_FRAGMENT, WEATHER_VERTEX } from "./weather";
+import type { WorldWeather, WorldMaterial, RGB, WorldPalette } from "./types";
 export type { RGB, WorldPalette } from "./types";
 import { createWorldPaletteBlender } from "./paletteBlend";
 import type { WorldFrame } from "./worldDirector";
@@ -42,7 +43,7 @@ export interface WorldRenderer {
   shock(ndc: [number, number]): void;
   /** The page header's calm zone, in CSS px of the host; dots there stay <=35%. */
   setQuietBand(rect: QuietBand | null): void;
-  draw(frame: WorldFrame, dtSeconds: number): WorldDrawMetrics;
+  draw(frame: WorldFrame, dtSeconds: number, weather?: WorldWeather): WorldDrawMetrics;
   /** Nonblocking completion check; never submits another frame. */
   pollFrameComplete(): boolean;
   /**
@@ -90,6 +91,7 @@ interface BloomResources {
 }
 interface CoreResources {
   scope: ResourceScope; empty: WebGLVertexArrayObject; cubes: WebGLVertexArrayObject;
+  weather?: Program | null;
   terrain: Program; voxel: Program; sky: Program; threshold: Program; blur: Program; composite: Program;
 }
 const SPAN = 160;
@@ -570,11 +572,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     if (!p.initialized) { pass(true); p.initialized = true; }
     pass(false);
   }
-  function drawPasses(frame: WorldFrame, dt: number) {
+  const weather = new Weather();
+  function drawPasses(frame: WorldFrame, dt: number, mode: WorldWeather) {
     let pointsSubmitted = false;
     const c = core!, f = field!, s = surface!;
     const animated = tier.kind === "animated";
     terrainTime += animated ? dt * frame.timeScale : 0;
+    weather.step(frame.page === "home" ? mode : "clear", dt, animated);
     const aspect = cssWidth / cssHeight;
     // The intro's camera push moves only the drawing camera. The island is seated
     // with the settled Home camera, so it stays put in world space and comes closer
@@ -652,6 +656,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
 
     fullscreen(c.terrain, to.framebuffer, f.grid, f.grid);
     bind(c.terrain, "uPrev", from.texture);
+    scalar(c.terrain, "uCloud", weather.cloud);
     scalar(c.terrain, "uT", terrainTime); scalar(c.terrain, "uProfile", frame.profile);
     scalar(c.terrain, "uFront", animated ? ring : 0); scalar(c.terrain, "uRingAmp", animated ? frame.ringAmp : 0);
     scalar(c.terrain, "uBand", band); scalar(c.terrain, "uPtrOn", pointerStrength);
@@ -733,6 +738,42 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       gl.disable(gl.BLEND); gl.depthMask(true);
     }
 
+    if (weather.rain || weather.snow) {
+      // Clear weather and the static tiers never allocate this program. A
+      // driver refusing it must not take the world or the launch effect down.
+      if (c.weather === undefined) {
+        try { c.weather = program(c.scope, WEATHER_VERTEX, WEATHER_FRAGMENT); }
+        catch { c.weather = null; }
+      }
+      const p = c.weather;
+      if (p) {
+        gl.useProgram(p.program);
+        gl.bindVertexArray(c.cubes);
+        gl.enable(gl.CULL_FACE);
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        bind(p, "uField", to.texture);
+        gl.uniformMatrix4fv(uniform(p, "uVP"), false, camera.viewProj);
+        vector2(p, "uOffset", OFFSET);
+        scalar(p, "uN", f.grid); scalar(p, "uSpan", SPAN);
+        scalar(p, "uTime", weather.time); scalar(p, "uLat", lat);
+        scalar(p, "uLight", Number(active.light));
+        vector3(p, "uEye", frame.eye); vector3(p, "uInk", active.ink);
+        vector3(p, "uAccent", active.accent); vector3(p, "uPoint", active.point);
+        const count = f.grid <= 110 ? 350 : 760;
+        if (weather.rain) {
+          scalar(p, "uSnow", 0); scalar(p, "uGain", weather.rain);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count * 3);
+        }
+        if (weather.snow) {
+          scalar(p, "uSnow", 1); scalar(p, "uGain", weather.snow);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
+        }
+        gl.disable(gl.BLEND); gl.depthMask(true);
+      }
+    }
+
     if (s.multisampled) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.drawFramebuffer); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, s.scene.framebuffer);
       gl.blitFramebuffer(0, 0, s.width, s.height, 0, 0, s.width, s.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -796,7 +837,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     shock(ndc) {
       if (particleMaterialAllowed() && !lost && !terminal && !disposed) pendingShock = [...ndc];
     },
-    draw(frame, dtSeconds) {
+    draw(frame, dtSeconds, mode = "clear") {
       if (lost || terminal || disposed || !core || !field || !surface || tier.kind === "css") return { cpuMs: 0, gpuMs: null, submitted: false, pointsSubmitted: false };
       const started = performance.now();
       let gpuMs: number | null = null, query: WebGLQuery | null = null;
@@ -822,7 +863,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
         const dt = pendingSimulationDt; pendingSimulationDt = 0;
         hasDrawnPalette = true;
         paletteBlender.advance(dt, tier.kind === "animated");
-        pointsSubmitted = drawPasses(frame, dt);
+        pointsSubmitted = drawPasses(frame, dt, mode);
         if (query && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); pendingQueries.push(query); query = null; }
         frameFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
         if (!frameFence) throw new Error("World GPU fence allocation failed");

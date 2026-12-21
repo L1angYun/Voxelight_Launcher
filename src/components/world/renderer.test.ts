@@ -193,6 +193,26 @@ function floatUniformPrecision(source: string, name: string, stageDefault: strin
 }
 
 describe("WebGL renderer boundary", () => {
+  it("Aurora draws the weather with the current terrain and releases the pass on dispose", () => {
+    const t = mount({ float: true });
+    const r = t.renderer!;
+    const home = { ...frame(), lat: 0 };
+    const weather = () => t.voxelDraws.filter(draw => draw.uniforms.has("uSnow"));
+    r.draw(home, .04, "clouds");
+    expect(weather()).toHaveLength(0);
+    r.draw(home, .04, "rain");
+    expect(weather().at(-1)?.uniforms.get("uSnow")).toBe(0);
+    expect(weather().at(-1)?.vertex).toContain("texelFetch(uField");
+    r.draw(home, .04, "snow");
+    expect(weather().at(-1)?.uniforms.get("uSnow")).toBe(1);
+    r.setTier({ kind: "static", grid: 110, particleSide: 0, dprCap: 1, forceSolid: true });
+    t.voxelDraws.length = 0;
+    r.draw(home, .04, "rain");
+    expect(weather()).toHaveLength(0);
+    r.dispose();
+    expect(t.live.size).toBe(0);
+  });
+
   it("closes solid terrain skirts with nine cells while retaining the lattice three-cell depth", () => {
     const t = mount({ float: true }); const renderer = t.renderer!;
     try {
