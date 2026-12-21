@@ -147,7 +147,7 @@
 .vx-queue-dock[data-expanded=true] .vx-queue-label { grid-column: 1 / 3; }
 .vx-queue-dock[data-expanded=true] .vx-queue-tile { width: calc(var(--control-two-line) + var(--control-md)); padding-inline: var(--space-1); }
 .vx-queue-dock[data-motion=full][data-expanded=true] .vx-queue-tile > :is(span,svg) {
-  transition: opacity var(--duration-enter) var(--ease-out);
+  transition: opacity var(--duration-normal) var(--ease-out);
 }
 @starting-style {
   .vx-queue-dock[data-motion=full][data-expanded=true] .vx-queue-tile > :is(span,svg) { opacity: 0; }
