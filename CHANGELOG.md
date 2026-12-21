@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-21
+
+This stable update improves crash diagnosis, keeps launch progress moving forward and fixes scrolling in the update window.
+
 ### Fixed
 
 - **Crash diagnosis keeps the exception chain.** Lumen can read a complete redacted report when it fits and request more pages of longer reports and logs. Listing OpenGL in the system details no longer turns a mod failure into a graphics diagnosis.

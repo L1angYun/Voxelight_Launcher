@@ -1,6 +1,6 @@
 {
   "project": "Voxelight Launcher",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "packages": [
     {
       "name": "@asamuzakjp/css-color",
