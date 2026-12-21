@@ -37,6 +37,12 @@
   --deck-width: calc(2 * var(--control-two-line));
   --deck-height: calc(var(--control-md) + var(--lh-caption) + var(--space-1) + 2 * var(--space-3) + 2 * var(--space-2));
 }
+.vx-queue-probe {
+  visibility: hidden;
+  pointer-events: none;
+}
+/* Match an expanded title without rendering a second copy of its text. */
+.vx-queue-probe .vx-queue-tile > span { block-size: var(--lh-caption); }
 .vx-queue-surface {
   --vx-glass-radius: var(--radius-lg);
   --vx-glass-tint: .78;

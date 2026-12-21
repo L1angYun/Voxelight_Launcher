@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ChevronUp, Download, Layers3, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -14,8 +14,7 @@ import { errorText } from "../../lib/formatters";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { ProjectArt } from "./ProjectCard";
 import type { InstallQueue } from "./useInstallQueue";
-
-export interface Flight { key: string; art: HTMLElement; rect: DOMRect }
+import type { useQueueFlight } from "./useQueueFlight";
 
 function queueIssue({ error, problem, blockedBy }: CheckedItem, t: TFunction) {
   if (error) return errorText(error.code, t, error.params);
@@ -27,53 +26,6 @@ function queueIssue({ error, problem, blockedBy }: CheckedItem, t: TFunction) {
     case "installTarget.manual.title": return t("discover:installTarget.manual.title");
     default: return t("discover:installTarget.reason." + problem);
   }
-}
-
-function useIconFlight(flight: RefObject<Flight | undefined>, queue: InstallQueue) {
-  const root = useRef<HTMLDivElement>(null);
-  const active = useRef(new Map<string, () => void>());
-  const { tier } = useMotionTier();
-  useLayoutEffect(() => {
-    const running = active.current;
-    return () => { for (const stop of running.values()) stop(); };
-  }, [tier]);
-  useLayoutEffect(() => {
-    for (const [key, stop] of active.current) {
-      if (!queue.items.some(item => item.key === key)) stop();
-    }
-    const request = flight.current;
-    flight.current = undefined;
-    if (!request || tier !== "full" || !request.rect.width || !request.art.animate) return;
-    const { key, art, rect } = request;
-    const tile = [...(root.current?.querySelectorAll<HTMLElement>("[data-tile]") ?? [])]
-      .find(element => element.dataset.tile === key);
-    if (!tile) return;
-    if (tile.parentElement) tile.parentElement.scrollLeft = 0;
-    const end = (tile.querySelector(".vx-queue-icon") ?? tile).getBoundingClientRect();
-    const clone = art.cloneNode(true) as HTMLElement;
-    clone.classList.add("vx-queue-flight");
-    Object.assign(clone.style, { left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px" });
-    document.body.append(clone);
-    const x = end.left + end.width / 2 - rect.left - rect.width / 2;
-    const y = end.top + end.height / 2 - rect.top - rect.height / 2;
-    const scale = end.width / rect.width;
-    const duration = MOTION.flightMs;
-    const path = clone.animate([
-      { transform: "translate(0,0) scale(1)", opacity: 1 },
-      { transform: `translate(${x * .55}px,${y * .42 - 32}px) scale(1.06) rotate(-7deg)`, offset: .46 },
-      { transform: `translate(${x}px,${y}px) scale(${scale})`, opacity: 1 },
-    ], { duration, easing: `cubic-bezier(${MOTION.easeInOut})` });
-    const arrive = tile.animate([{ opacity: 0 }, { opacity: 0, offset: .82 }, { opacity: 1 }], { duration });
-    const stop = () => {
-      clone.remove();
-      path.cancel();
-      arrive.cancel();
-      active.current.delete(key);
-    };
-    active.current.set(key, stop);
-    path.onfinish = stop;
-  }, [flight, queue.items, tier]);
-  return root;
 }
 
 function QueueReview({ queue }: { queue: InstallQueue }) {
@@ -127,15 +79,20 @@ function QueueReview({ queue }: { queue: InstallQueue }) {
   </Dialog>;
 }
 
-export function QueueDock({ queue, flight }: { queue: InstallQueue; flight: RefObject<Flight | undefined> }) {
+export function QueueDock({ queue, flight }: { queue: InstallQueue; flight: ReturnType<typeof useQueueFlight> }) {
   const { t } = useTranslation();
   const { tier } = useMotionTier();
   const [expanded, setExpanded] = useState(false);
-  const root = useIconFlight(flight, queue);
+  const root = useRef<HTMLDivElement>(null);
+  const deck = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const full = tier === "full";
   const count = queue.items.length;
-  const shown = [...queue.items].reverse().slice(0, expanded ? undefined : 4);
+  const incoming = flight.landed.length < count;
+  useLayoutEffect(() => {
+    if (incoming && deck.current) deck.current.scrollLeft = 0;
+  }, [incoming, count, flight.landed.length]);
+  const shown = [...flight.landed].reverse().slice(0, expanded ? undefined : 4);
   const duration = motionDuration(tier, "slow");
   useLayoutEffect(() => { if (!count) setExpanded(false); }, [count]);
   return <>
@@ -145,13 +102,19 @@ export function QueueDock({ queue, flight }: { queue: InstallQueue; flight: RefO
           transition={{ duration: motionDuration(tier, "enter") }} className="vx-queue-dock" data-expanded={expanded} data-motion={tier}
           onKeyDown={event => { if (event.key === "Escape" && expanded) { setExpanded(false); toggle.current?.focus(); } }}>
           <GlassSurface variant="bar" overlayRim className="vx-queue-surface" role="region" aria-label={t("discover:queue.title")}>
-            <motion.div className="vx-queue-deck" key={tier === "fade" && expanded ? "open" : "stack"}
+            {/* Measure the next slot with the real deck rules without shifting landed icons. */}
+            {incoming ? <div className="vx-queue-deck vx-queue-probe" inert aria-hidden="true">
+              <div className="vx-queue-tile"><div ref={flight.target} className="vx-queue-icon" /><span /></div>
+              {shown.slice(0, expanded ? undefined : 3).map(item =>
+                <div className="vx-queue-tile" key={item.key}><div className="vx-queue-icon" /></div>)}
+            </div> : null}
+            <motion.div ref={deck} className="vx-queue-deck" key={tier === "fade" && expanded ? "open" : "stack"}
               initial={tier === "fade" ? { opacity: 0 } : false}
               animate={{ opacity: 1 }} transition={{ duration: motionDuration(tier, "content") }}>
               <AnimatePresence initial={false} mode="popLayout">
                 {shown.map((item, index) => <motion.button key={item.key} type="button"
                   className="vx-queue-tile" data-tile={item.key} layout={full ? "position" : false}
-                  initial={{ opacity: 0 }} animate={{ opacity: 1, rotate: expanded ? 0 : [4, -5, 4, -7][index] }}
+                  initial={full ? false : { opacity: 0 }} animate={{ opacity: 1, rotate: expanded ? 0 : [4, -5, 4, -7][index] }}
                   exit={{ opacity: 0, scale: full ? .84 : 1 }}
                   transition={{ duration, ease: MOTION.ease, rotate: { duration: full ? duration : 0 } }}
                   tabIndex={expanded ? 0 : -1} disabled={queue.busy}

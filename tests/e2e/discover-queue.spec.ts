@@ -94,6 +94,59 @@ const calls = (page: Page, name: string) => page.evaluate(name =>
 const review = (page: Page) => page.getByRole("dialog", { name: "确认批量安装" });
 const confirm = (page: Page, count: number) => review(page).getByRole("button", { name: `安装 ${count} 个项目` }).click();
 
+test("Aurora confirms selection immediately but adds icons to the stack only on landing", async ({ page }) => {
+  await openAurora(page);
+  const dock = page.locator(".vx-queue-dock");
+  const flight = page.locator(".vx-queue-flight");
+  async function hold(id: number) {
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const path = document.querySelector(".vx-queue-flight")?.getAnimations()[0];
+        if (!path) return;
+        observer.disconnect();
+        path.pause();
+        path.currentTime = Number(path.effect!.getTiming().duration) / 2;
+      });
+      observer.observe(document.body, { childList: true });
+    });
+    await add(page, id);
+    await expect(flight).toHaveCount(1);
+  }
+  async function land(count: number) {
+    const center = await flight.evaluate(async el => {
+      const path = el.getAnimations()[0];
+      path.currentTime = Number(path.effect!.getTiming().duration) - 1;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const a = el.getBoundingClientRect();
+      path.play();
+      return [a.x + a.width / 2, a.y + a.height / 2];
+    });
+    await expect(flight).toHaveCount(0);
+    await expect(dock.getByText(`已选 ${count} 项`)).toBeVisible();
+    const delta = await dock.locator("[data-tile] .vx-queue-icon").first().evaluate((el, [x, y]) => {
+      const b = el.getBoundingClientRect();
+      return Math.hypot(x - b.x - b.width / 2, y - b.y - b.height / 2);
+    }, center);
+    expect(delta).toBeLessThan(1);
+  }
+  await hold(101);
+  await expect(dock.getByText("已选 1 项")).toBeVisible();
+  await expect(dock.locator("[data-tile]")).toHaveCount(0);
+  await land(1);
+  const first = dock.locator("[data-tile]");
+  const position = await first.boundingBox();
+  await hold(102);
+  await expect(first).toHaveCount(1);
+  await expect(dock.getByText("已选 2 项")).toBeVisible();
+  await expect(dock.locator('[title^="Aurora Lights"]')).toHaveCount(0);
+  expect(await first.boundingBox()).toEqual(position);
+  await land(2);
+  await hold(103);
+  await add(page, 103);
+  await expect(flight).toHaveCount(0);
+  await expect(dock.getByText("已选 2 项")).toBeVisible();
+});
+
 for (const mode of ["full", "lite", "reduced"] as const) {
   test("Aurora deck " + mode, async ({ page }, info) => {
     if (mode === "reduced") await page.emulateMedia({ reducedMotion: "reduce" });
@@ -118,7 +171,6 @@ for (const mode of ["full", "lite", "reduced"] as const) {
     });
     for (const id of [101, 102, 103]) await add(page, id);
     const dock = page.locator(".vx-queue-dock");
-    await expect(dock.getByText("已选 3 项")).toBeVisible();
     if (mode === "full") {
       const airborne = page.locator(".vx-queue-flight");
       await expect(airborne).toHaveCount(1);
@@ -126,6 +178,7 @@ for (const mode of ["full", "lite", "reduced"] as const) {
       await airborne.evaluate(node => node.getAnimations()[0].play());
     }
     await expect(page.locator(".vx-queue-flight")).toHaveCount(0);
+    await expect(dock.getByText("已选 3 项")).toBeVisible();
     await page.mouse.move(8, 90);
     await page.waitForTimeout(300);
     expect(await page.evaluate(() => (window as unknown as { auroraMotion: { flights: number } }).auroraMotion.flights)).toBe(mode === "full" ? 3 : 0);

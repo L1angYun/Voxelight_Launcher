@@ -28,7 +28,8 @@ import { useMotionTier } from "../../design/useMotionTier";
 import { useToast } from "../../components/ui/ToastProvider";
 import { formatNumber } from "../../i18n/format";
 import { errorText, loaderDisplayName } from "../../lib/formatters";
-import { QueueDock, type Flight } from "./QueueDock";
+import { QueueDock } from "./QueueDock";
+import { useQueueFlight } from "./useQueueFlight";
 import { queueItem } from "./installQueue";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
@@ -129,7 +130,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     installingKey, isLanded, isInstalled,
   } = discover;
   const { queue, favoritesOnly, setFavoritesOnly, saved, favorite } = discover;
-  const flight = useRef<Flight | undefined>(undefined);
+  const flight = useQueueFlight(queue, tier === "full");
   const queued = new Set(queue.items.map(item => item.key));
   const resultsRef = useRef<HTMLElement>(null);
   useCardGlowContainer(resultsRef, tier === "full");
@@ -413,8 +414,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                     if (queue.busy || !discover.canUseProject(project)) return;
                     if (!queue.instance) { notify({ message: t("discover:queue.choose"), kind: "info" }); return; }
                     const art = button.closest("article")?.querySelector<HTMLElement>(".vx-project-card__art");
-                    flight.current = tier === "full" && art && !queued.has(key)
-                      ? { key, art, rect: art.getBoundingClientRect() } : undefined;
+                    if (art && !queued.has(key)) flight.start(key, art);
                     queue.toggle(entry);
                   }}
                   onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
