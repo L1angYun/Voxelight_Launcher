@@ -137,6 +137,29 @@ fn gitee_manifest_url(tag: &str) -> String {
 }
 
 #[test]
+fn aurora_beta_never_offers_a_patch_for_an_older_minor_release() {
+    let running = parse_semver("0.8.0-beta.1").unwrap();
+    for setting in ["auto", "beta", "stable"] {
+        let channel = Channel::for_version(setting, running).unwrap();
+        assert_eq!(channel.includes_prerelease(), setting != "stable");
+        for source in [Source::GitHub, Source::Gitee] {
+            let release = |tag| parse_release_for_channel(&release_json(tag, SHA, 10), source, None, channel);
+            let older = release("v0.7.4").unwrap();
+            assert_eq!(classify_semver(&older, running, None), Offer::Current);
+            assert_eq!(classify_semver(&older, running, Some(running)), Offer::Stale);
+            assert_eq!(classify_semver(&older, parse_semver("0.7.3").unwrap(), None), Offer::Newer);
+            let next = release("v0.8.0-beta.2");
+            if setting == "stable" {
+                assert!(next.is_err());
+            } else {
+                assert_eq!(classify_semver(&next.unwrap(), running, None), Offer::Newer);
+            }
+            assert_eq!(classify_semver(&release("v0.8.0").unwrap(), running, None), Offer::Newer);
+        }
+    }
+}
+
+#[test]
 fn version_parser_accepts_only_stable_three_part_versions() {
     assert_eq!(parse_version("0.7.0"), Some((0, 7, 0)));
     assert_eq!(parse_version("v10.0.12"), Some((10, 0, 12)));
