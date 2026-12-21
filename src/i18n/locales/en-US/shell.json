@@ -360,6 +360,7 @@
     "game.stopBusy": "A stop request for this game is already in progress.",
     "operation.busy": "Wait for the current installation or launch preparation to finish, then try again.",
     "game.stopFailed": "Voxelight could not confirm that the game stopped. Check the game window before starting another session.",
+    "launch.quickPlayUnavailable": "This world can’t be opened directly. Launch the game normally and check the world in Singleplayer.",
     "launch.gameRecordFailed": "Voxelight stopped the game because it couldn’t save the game process details. Check your free disk space and write permissions, then launch the game again.",
     "launch.classpathSeparator": "Java cannot start the game from a folder whose path contains a semicolon (;). Rename or move this folder, then start again: {{path}}",
     "java.requires64Bit": "The game requires 64-bit Java. Choose a 64-bit Java runtime or clear the Java path to select one automatically.",

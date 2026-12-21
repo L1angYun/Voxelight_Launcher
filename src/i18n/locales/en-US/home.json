@@ -1,4 +1,11 @@
 {
+  "quickPlay": {
+    "title": "Quick Play",
+    "world": "World",
+    "server": "Server",
+    "empty": "No recent games here yet. Open a world in a supported version or launch a saved server from Multiplayer with this instance.",
+    "failed": "Couldn’t read some recent games."
+  },
   "title": "Play",
   "emptyTitle": "No instances yet",
   "emptyBody": "Create one to start playing, or bring over what you already have.",

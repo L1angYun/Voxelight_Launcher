@@ -178,14 +178,18 @@ pub(crate) fn client_version(profile: &Value, client: &Path) -> Option<String> {
     if !is_complete(profile) {
         return None;
     }
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(client).ok()?).ok()?;
-    let mut bytes = Vec::new();
-    archive.by_name("version.json").ok()?.take(64 * 1024).read_to_end(&mut bytes).ok()?;
-    let version: Value = serde_json::from_slice(&bytes).ok()?;
+    let version = read_client_version(std::fs::File::open(client).ok()?)?;
     version["id"]
         .as_str()
         .filter(|version| validate_id(version).is_ok())
         .map(str::to_owned)
+}
+
+pub(crate) fn read_client_version(file: std::fs::File) -> Option<Value> {
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let mut bytes = Vec::new();
+    archive.by_name("version.json").ok()?.take(64 * 1024).read_to_end(&mut bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// The Minecraft version in the complete version folder `id`, also when only

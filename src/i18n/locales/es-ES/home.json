@@ -1,4 +1,11 @@
 {
+  "quickPlay": {
+    "title": "Juego rápido",
+    "world": "Mundo",
+    "server": "Servidor",
+    "empty": "Aún no hay partidas recientes. Abre un mundo en una versión compatible o inicia un servidor guardado desde Multijugador con esta instancia.",
+    "failed": "No se han podido leer algunas partidas recientes."
+  },
   "title": "Jugar",
   "emptyTitle": "Aún no hay instancias",
   "emptyBody": "Crea una instancia para empezar a jugar o importa una que ya tengas.",

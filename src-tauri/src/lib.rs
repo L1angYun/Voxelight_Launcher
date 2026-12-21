@@ -443,6 +443,7 @@ pub fn run() {
             minecraft::install_java,
             content::get_default_skin,
             content::list_worlds,
+            content::list_quick_play_worlds,
             content::backup_world,
             content::import_world,
             content::list_world_datapacks,

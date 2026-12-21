@@ -359,6 +359,7 @@
     "game.stopBusy": "此遊戲正在處理結束請求。",
     "operation.busy": "請等待目前的安裝或啟動準備完成後再試。",
     "game.stopFailed": "無法確認遊戲是否已結束。請先檢查遊戲視窗，再重新啟動遊戲。",
+    "launch.quickPlayUnavailable": "無法直接進入這個世界。請正常啟動遊戲，在單人遊戲中查看該存檔。",
     "launch.gameRecordFailed": "Voxelight 無法儲存遊戲處理程序的資訊，已停止遊戲。請檢查磁碟剩餘空間和寫入權限，然後重新啟動遊戲。",
     "launch.classpathSeparator": "路徑裡有分號（;）時，Java 無法啟動遊戲。請重新命名或移動這個資料夾後再啟動：{{path}}",
     "java.requires64Bit": "遊戲需要 64 位元 Java。請改用 64 位元 Java，或清空 Java 路徑以自動選擇。",

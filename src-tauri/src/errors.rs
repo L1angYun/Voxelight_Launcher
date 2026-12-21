@@ -153,6 +153,7 @@ pub(crate) const INSTANCE_RECYCLE_FAILED_PREFIX: &str = "instance.recycleFailed:
 pub(crate) const INSTANCE_RECYCLE_UNAVAILABLE_PREFIX: &str = "instance.recycleUnavailable:";
 /// Followed by the stable reason code of an unlaunchable version folder.
 pub(crate) const INSTANCE_LAUNCH_BLOCKED_PREFIX: &str = "instance.launchBlocked:";
+pub(crate) const QUICK_PLAY_UNAVAILABLE: &str = "该存档暂时无法快速游玩，请刷新后重试";
 pub(crate) const GAME_RECORD_FAILED_PREFIX: &str = "无法保存游戏进程记录：";
 pub(crate) const JAVA_HEAP_32BIT_PREFIX: &str = "32 位 Java 的最大内存上限为 ";
 pub(crate) const GAME_JAVA_64BIT_PREFIX: &str = "游戏需要 64 位 Java";
@@ -348,6 +349,9 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         return AppError::new("instance.deleteDependants")
             .with_param("instances", names.join("、"))
             .with_detail(detail);
+    }
+    if detail == QUICK_PLAY_UNAVAILABLE {
+        return AppError::new("launch.quickPlayUnavailable");
     }
     if detail.starts_with(GAME_RECORD_FAILED_PREFIX) {
         return AppError::new("launch.gameRecordFailed").with_detail(detail);
@@ -1001,6 +1005,12 @@ mod tests {
         assert_eq!(error.params["version"], "21.1.9");
         assert_eq!(error.params["game"], "1.21.1");
         assert_eq!(error.detail.as_deref(), Some("下载服务返回错误：HTTP status client error (404 Not Found)"));
+    }
+
+    #[test]
+    fn quick_play_failure_has_a_localizable_launch_error() {
+        let error = expected(super::QUICK_PLAY_UNAVAILABLE);
+        assert_eq!(error.code, "launch.quickPlayUnavailable");
     }
 
     #[test]

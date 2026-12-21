@@ -1844,7 +1844,7 @@ export async function installLauncherFixture(
           // These concrete query fixtures deliberately represent empty records.
           if ([
             "list_launcher_sources", "list_modpack_versions", "list_resource_update_history",
-            "list_screenshots", "list_servers", "list_worlds", "list_world_datapacks", "read_managed_server_logs",
+            "list_screenshots", "list_servers", "list_worlds", "list_quick_play_worlds", "list_world_datapacks", "read_managed_server_logs",
           ].includes(name)) return [];
           throw new Error(`Unhandled launcher fixture IPC: ${name}`);
         },

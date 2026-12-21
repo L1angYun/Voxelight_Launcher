@@ -115,6 +115,7 @@ commands.allow = [
   "read_game_log",
   "export_diagnostics",
   "list_worlds",
+  "list_quick_play_worlds",
   "backup_world",
   "import_world",
   "list_world_datapacks",

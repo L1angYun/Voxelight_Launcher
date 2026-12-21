@@ -185,6 +185,7 @@ export function LaunchConsole({
   instance,
   runningGame,
   onLaunch,
+  quickPlay,
   onStop,
   onCancel,
   onOpenLogs,
@@ -208,6 +209,7 @@ export function LaunchConsole({
   failedStage?: string;
   checkAccount?: boolean;
   onLaunch: () => Promise<void>;
+  quickPlay?: ReactNode;
   onStop: () => Promise<void>;
   onCancel: () => Promise<void>;
   onOpenLogs?: () => void;
@@ -1063,6 +1065,10 @@ export function LaunchConsole({
           ) : (
             <span className="vx-launch-console__status-text">{liveStatus.text}</span>
           )}
+          {quickPlay && <Collapse open={statusVisible && statusPhase === "idle" && visualPhase === "idle"
+            && !liveStatus.role && !preparing && !running && !isBlocked}>
+            {quickPlay}
+          </Collapse>}
           {(exitedCode || failedStep === "starting") && onOpenLogs && visualPhase === "idle" ? (
             <button type="button" className="vx-launch-console__status-link" onClick={onOpenLogs}>
               {t("home:logs")}

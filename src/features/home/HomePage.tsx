@@ -33,6 +33,7 @@ import { patchedLwjglFailure } from "../lwjgl/patchedLwjglNotice";
 import { SizeGlide } from "../../components/ui/SizeGlide";
 import { LaunchLights } from "./LaunchLights";
 import { LaunchConsole } from "./LaunchConsole";
+import { QuickPlay, type QuickPlayTarget } from "./QuickPlay";
 import { HomeHotbar } from "./HomeHotbar";
 import { HomeAnimationSelector } from "./HomeAnimationSelector";
 import { MOTION } from "../../design/motion";
@@ -130,6 +131,7 @@ export function HomePage({
     selectInstance,
     watchSelection,
     launch,
+    launchMultiplayer,
     stop,
     cancelPreparation,
     run,
@@ -452,12 +454,15 @@ export function HomePage({
     });
   }
 
-  async function beginLaunch() {
+  async function beginLaunch(destination?: QuickPlayTarget) {
+    if (destination && currentInstance?.id !== destination.instanceId) return;
     if (crashNotice) closeCrash();
     interruptWorldGlyph();
     setLaunchRequested(true);
     try {
-      await launch();
+      if (destination?.kind === "server") await launchMultiplayer(destination.instanceId, destination.address);
+      else if (destination?.kind === "world") await launch(destination.instanceId, destination);
+      else await launch();
     } finally {
       setLaunchRequested(false);
     }
@@ -787,6 +792,12 @@ export function HomePage({
                     instance={currentInstance}
                     runningGame={selectedRunningGame}
                     onLaunch={beginLaunch}
+                    quickPlay={<QuickPlay
+                      key={JSON.stringify([currentInstance.id, currentInstance.versionId, currentInstance.gameDirectory,
+                        currentInstance.gameFolder, config.gameDirectory, config.versionIsolation])}
+                      instance={currentInstance}
+                      onPlay={beginLaunch}
+                    />}
                     onStop={stop}
                     onCancel={cancelPreparation}
                     onOpenLogs={onOpenInstance ? openLogs : undefined}

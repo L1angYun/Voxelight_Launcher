@@ -1,3 +1,4 @@
+import { rememberServer } from "../../lib/quickPlay";
 import { measureLaunch, type LaunchProgress } from "../../lib/launchProgress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -59,6 +60,7 @@ interface LaunchTarget {
   instanceId?: string;
   accountId: string;
   serverAddress?: string;
+  worldFolder?: string;
 }
 
 // launch_game reads the saved settings again. Do not silently retry with a
@@ -552,6 +554,9 @@ export function useLauncherController(): LauncherContextValue {
     if (result) {
       // A game can end before its launch reports back; its exit notice stays then.
       if (!recentlyExitedGames.current.includes(result.gameId)) {
+        if (target.serverAddress && instanceId && !request.cancelRequested) {
+          void rememberServer(instanceId, target.serverAddress);
+        }
         setLastLaunched({ ...result, instanceId });
         const name = resolveGameName(result.gameId, instanceId, versionId);
         runningGameTargets.current.set(result.gameId, { ...runningGameTargets.current.get(result.gameId), name, instanceId });
@@ -571,7 +576,7 @@ export function useLauncherController(): LauncherContextValue {
     return true;
   }, [config.gameDirectory, config.gameFolders, showNotice]);
 
-  const launch = useCallback(async (instanceId?: string) => {
+  const launch = useCallback(async (instanceId?: string, world?: { folderName: string; snapshot: string }) => {
     const targetId = instanceId ?? selectedInstanceId;
     const target = data.instances.find((instance) => instance.id === targetId);
     if (driveMissing(target)) return;
@@ -587,7 +592,10 @@ export function useLauncherController(): LauncherContextValue {
       showNotice("instance.required", "error");
       return;
     }
-    await startLaunch({ versionId: target.versionId, instanceId: target.id, accountId: activeAccount.id });
+    await startLaunch({
+      versionId: target.versionId, instanceId: target.id, accountId: activeAccount.id,
+      ...(world ? { worldFolder: world.folderName, worldSnapshot: world.snapshot } : {}),
+    });
   }, [activeAccount, data.instances, driveMissing, selectedInstanceId, showNotice, startLaunch]);
 
   const stop = useCallback(async (instanceId?: string) => {

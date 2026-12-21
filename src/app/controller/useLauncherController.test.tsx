@@ -558,6 +558,15 @@ describe("launcher controller", () => {
     expect(current.preparing).toBe(false);
   });
 
+  it("launches the Aurora save in the exact instance using the usual reservation", async () => {
+    await render();
+    await act(async () => current.launch("fixture-world", { folderName: "Aurora Hills", snapshot: "aurora-save" }));
+    expect(commandMock).toHaveBeenCalledWith("launch_game", {
+      versionId: "1.21.1", instanceId: "fixture-world", accountId: "fixture-classic",
+      worldFolder: "Aurora Hills", worldSnapshot: "aurora-save", taskId: "reserved-fixture-task",
+    });
+  });
+
   it("passes a direct multiplayer address to the native launch boundary", async () => {
     await render();
     await act(async () => current.launchMultiplayer("fixture-world", "play.example.invalid:25565"));

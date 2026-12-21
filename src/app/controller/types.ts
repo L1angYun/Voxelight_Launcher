@@ -76,7 +76,7 @@ export interface LauncherContextValue {
   selectVersion(id: string): void;
   /** Call before long work; the returned check is true while nobody picked something else. */
   watchSelection(): () => boolean;
-  launch(instanceId?: string): Promise<void>;
+  launch(instanceId?: string, world?: { folderName: string; snapshot: string }): Promise<void>;
   /** Joins a server with exactly this instance (the one whose server list was shown). */
   launchMultiplayer(instanceId: string, serverAddress: string): Promise<void>;
   /** Stops this instance's game, or without one the selected instance's (else the last launched) game. */

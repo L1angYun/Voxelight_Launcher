@@ -42,6 +42,13 @@ pub struct World {
     pub error: Option<String>,
     pub warning: Option<String>,
 }
+#[derive(Serialize)]
+pub struct QuickPlayWorld {
+    #[serde(flatten)]
+    pub world: World,
+    pub snapshot: String,
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldBackup {
@@ -140,6 +147,12 @@ struct LevelData {
 struct LevelVersion {
     #[serde(rename = "Name")]
     name: Option<String>,
+    #[serde(rename = "Id")]
+    id: Option<i32>,
+    #[serde(rename = "Series")]
+    series: Option<String>,
+    #[serde(rename = "Snapshot")]
+    snapshot: Option<i8>,
 }
 
 // fastnbt also descends into ignored fields and assumes TAG_End is never a list element.
@@ -226,13 +239,30 @@ fn check_level_nbt(mut input: &[u8]) -> Option<()> {
     Some(())
 }
 
-fn read_level(path: &Path) -> Result<LevelData, String> {
+fn level_bytes(path: &Path) -> Result<Vec<u8>, String> {
     instances::checked_absolute(path)?;
-    let compressed = fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if compressed > MAX_NBT_BYTES as u64 {
+    let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() || crate::resources::linked(&metadata) {
+        return Err("世界目录缺少 level.dat".into());
+    }
+    if metadata.len() > MAX_NBT_BYTES as u64 {
         return Err("level.dat 超出 16 MiB 限制".into());
     }
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_NBT_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_NBT_BYTES {
+        return Err("level.dat 超出 16 MiB 限制".into());
+    }
+    Ok(bytes)
+}
+
+fn read_level(path: &Path) -> Result<LevelData, String> {
+    parse_level(level_bytes(path)?)
+}
+
+fn parse_level(bytes: Vec<u8>) -> Result<LevelData, String> {
     let data = if bytes.starts_with(&[31, 139]) {
         let mut output = Vec::new();
         flate2::read::GzDecoder::new(&bytes[..])
@@ -530,11 +560,7 @@ fn tree_size(root: &Path) -> Result<u64, String> {
     Ok(total)
 }
 
-fn world_info(root: &Path, folder: &str) -> Result<World, String> {
-    validate_id(folder)?;
-    if !root.is_dir() {
-        return Err("存档目录不存在".into());
-    }
+fn world_metadata(folder: &str, level: Result<LevelData, String>) -> World {
     let mut world = World {
         folder_name: folder.into(),
         name: folder.into(),
@@ -548,7 +574,7 @@ fn world_info(root: &Path, folder: &str) -> Result<World, String> {
         error: None,
         warning: None,
     };
-    match read_level(&safe_join(root, "level.dat")?) {
+    match level {
         Ok(data) => {
             if !data.name.is_empty() {
                 world.name = data.name;
@@ -570,6 +596,15 @@ fn world_info(root: &Path, folder: &str) -> Result<World, String> {
         }
         Err(error) => world.error = Some(error),
     }
+    world
+}
+
+fn world_info(root: &Path, folder: &str) -> Result<World, String> {
+    validate_id(folder)?;
+    if !root.is_dir() {
+        return Err("存档目录不存在".into());
+    }
+    let mut world = world_metadata(folder, read_level(&safe_join(root, "level.dat")?));
     match tree_size(root) {
         Ok(size) => world.size_bytes = size,
         Err(error) => {
@@ -578,6 +613,42 @@ fn world_info(root: &Path, folder: &str) -> Result<World, String> {
     }
     world.icon_data_url = png_data(&safe_join(root, "icon.png")?, 512 * 1024).ok();
     Ok(world)
+}
+
+pub(crate) fn quick_play_level(saves: &Path, folder: &str) -> Option<Vec<u8>> {
+    validate_id(folder).ok()?;
+    if folder.trim() != folder || folder.starts_with(['-', '@']) || folder.starts_with(".world-import-") {
+        return None;
+    }
+    let path = safe_join(saves, folder).ok()?;
+    let level = safe_join(&path, "level.dat").ok()?;
+    level_bytes(&level).ok()
+}
+
+pub(crate) fn quick_play_world(
+    saves: &Path, folder: &str, base: &str, expected_data_version: Option<i32>,
+) -> Option<(World, [u8; 32])> {
+    let bytes = quick_play_level(saves, folder)?;
+    let digest = Sha256::digest(&bytes).into();
+    let data = parse_level(bytes).ok()?;
+    let version = data.version.as_ref()?;
+    let data_version = data.data_version?;
+    if !(1..=chrono::Utc::now().timestamp_millis()).contains(&data.last_played?)
+        || version.name.as_deref() != Some(base)
+        || version.snapshot.unwrap_or(0) != 0
+        || version.series.as_deref().is_some_and(|series| series != "main")
+        || data_version <= 0
+        || version.id.is_some_and(|id| id != data_version)
+        || expected_data_version.is_some_and(|id| id != data_version)
+    {
+        return None;
+    }
+    Some((world_metadata(folder, Ok(data)), digest))
+}
+
+pub(crate) fn quick_play_icon(saves: &Path, folder: &str) -> Option<String> {
+    let world = safe_join(saves, folder).ok()?;
+    png_data(&safe_join(&world, "icon.png").ok()?, 512 * 1024).ok()
 }
 
 fn content_entry_name(entry: &fs::DirEntry) -> Option<String> {
@@ -648,6 +719,21 @@ pub(crate) async fn toggle_world_datapack_for_state(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_quick_play_worlds(
+    state: State<'_, Arc<LauncherState>>,
+    version_id: String,
+    instance_id: Option<String>,
+) -> AppResult<Vec<QuickPlayWorld>> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        minecraft::quick_play::list(&state, &version_id, instance_id.as_deref())
+    })
+    .await
+    .map_err(|e| expected(e.to_string()))?
+    .map_err(expected)
 }
 
 #[tauri::command]

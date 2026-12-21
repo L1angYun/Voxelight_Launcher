@@ -21,6 +21,7 @@ pub(crate) use crate::process_output::next_process_line;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
 mod lwjgl;
+pub(crate) mod quick_play;
 
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
@@ -1082,7 +1083,7 @@ fn scan_versions_at_root_with_manifests(
         let resolved = resolve_local_chain_owned(root, &id, data_dir, &manifests, owned_profiles);
         let (metadata, has_client, reason, reason_code, java_major, loader, loader_version, effective_loader) = match resolved {
             Ok(resolution) => {
-                let LocalResolution { metadata, loader, loader_version, effective_loader } = resolution;
+                let LocalResolution { metadata, loader, loader_version, effective_loader, .. } = resolution;
                 let client_id = metadata["_launcherClientId"].as_str().unwrap_or(&id).to_owned();
                 let installed = safe_join(root, &format!("versions/{client_id}/{client_id}.jar"))
                     .is_ok_and(|p| p.is_file());
@@ -1370,6 +1371,7 @@ impl From<&str> for LocalResolveError {
 
 struct LocalResolution {
     metadata: Value,
+    unverified_official: bool,
     loader: String,
     loader_version: String,
     effective_loader: Option<(String, String, bool)>,
@@ -1403,6 +1405,7 @@ fn resolve_local_chain_owned(
     let mut own_loader = None;
     let mut has_parent = false;
     let mut first = true;
+    let mut unverified_official = false;
     loop {
         validate_id(&current)?;
         if chain.len() >= 16 || !visited.insert(current.clone()) {
@@ -1450,6 +1453,9 @@ fn resolve_local_chain_owned(
                 chain.push(verified);
                 break;
             }
+            // Scanning can describe a broken official profile. A shortcut
+            // must not rely on its unverified features.
+            unverified_official = listed_in_manifest;
         }
         let metadata = match local {
             Some(metadata) => metadata,
@@ -1539,7 +1545,7 @@ fn resolve_local_chain_owned(
     } else {
         None
     };
-    Ok(LocalResolution { metadata, loader, loader_version, effective_loader })
+    Ok(LocalResolution { metadata, unverified_official, loader, loader_version, effective_loader })
 }
 
 fn local_profile_matches(profile: &Value, root: &Path, folder: &str) -> bool {
@@ -1954,6 +1960,10 @@ fn known_loader_profile(state: &LauncherState, id: &str) -> Result<bool, String>
 }
 
 pub fn rules_allow(rules: Option<&Value>) -> bool {
+    rules_allow_feature(rules, None)
+}
+
+fn rules_allow_feature(rules: Option<&Value>, enabled: Option<&str>) -> bool {
     let Some(rules) = rules.and_then(Value::as_array) else {
         return true;
     };
@@ -1979,10 +1989,9 @@ pub fn rules_allow(rules: Option<&Value>) -> bool {
             }
         }
         if let Some(features) = rule["features"].as_object() {
-            // Demo, quick-play and custom-resolution features are deliberately disabled.
             if features
-                .values()
-                .any(|wanted| wanted.as_bool() != Some(false))
+                .iter()
+                .any(|(name, wanted)| wanted.as_bool() != Some(enabled == Some(name.as_str())))
             {
                 continue;
             }
@@ -5600,6 +5609,8 @@ pub async fn launch(
     instance_id: Option<String>,
     account_id: Option<String>,
     server_address: Option<String>,
+    world_folder: Option<String>,
+    world_snapshot: Option<String>,
     graphics_retry: bool,
 ) -> Result<LaunchResult, String> {
     let shared = state.clone();
@@ -5620,6 +5631,8 @@ pub async fn launch(
                 instance_id,
                 account_id,
                 server_address,
+                world_folder,
+                world_snapshot,
                 graphics_retry,
                 snapshot,
             )
@@ -5816,7 +5829,7 @@ fn append_version_launch_arguments(
     natives: &Path,
     classpath: &str,
     authlib: Option<(&Path, &str)>,
-    server_address: Option<&str>,
+    target: Option<&quick_play::Target>,
     arguments: &mut Vec<String>,
 ) -> Result<usize, String> {
     arguments.extend(metadata_jvm_arguments(
@@ -5849,8 +5862,8 @@ fn append_version_launch_arguments(
         "--height".into(),
         config.screen_height.clamp(240, 16384).to_string(),
     ]);
-    if let Some(address) = server_address {
-        append_direct_connect(arguments, metadata, address)?;
+    if let Some(target) = target {
+        target.append(arguments, jvm_argument_count + 1, metadata, variables)?;
     }
     Ok(jvm_argument_count)
 }
@@ -5900,6 +5913,8 @@ async fn launch_prepared(
     instance_id: Option<String>,
     account_id: Option<String>,
     server_address: Option<String>,
+    world_folder: Option<String>,
+    world_snapshot: Option<String>,
     graphics_retry: bool,
     snapshot: Persisted,
 ) -> Result<LaunchResult, String> {
@@ -5914,9 +5929,6 @@ async fn launch_prepared(
         })
         .ok_or("请先添加并选择一个账号")?
         .clone();
-    if let Some(address) = server_address.as_deref() {
-        server_parts(address)?;
-    }
     let instance = target_instance(&snapshot, &id, instance_id.as_deref())?;
     let mut config = snapshot.config.clone();
     if let Some(instance) = instance {
@@ -5947,9 +5959,15 @@ async fn launch_prepared(
     let custom = custom_jvm_arguments(&config.jvm_arguments)?;
     let managed_proxy_args = launch_proxy_args(&config, instance, &custom)?;
     let game_dir = game_directory(&config, &id, instance)?;
+    let target = quick_play::resolve(
+        &state, &snapshot, &id, instance, &game_dir, server_address, world_folder, world_snapshot,
+    )?;
     let (metadata, java, loader, completion) =
         prepare_launch_install_and_java(&state, Some(&app), &id, &config, instance, &identity_url)
             .await?;
+    if let Some(target) = &target {
+        target.verify_client(&metadata, &root, &id)?;
+    }
     progress_optional(Some(&app), &state, &id, "natives", 0, 0, 0, 0, "准备原生库和游戏运行环境");
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
     let mut launch_scratch = crate::process_output::LaunchScratch::create(&game_dir)?;
@@ -6082,7 +6100,7 @@ async fn launch_prepared(
         &natives,
         &classpath,
         authlib,
-        server_address.as_deref(),
+        target.as_ref(),
         &mut arguments,
     )?;
     let mut command = tokio::process::Command::new(to_process_path(Path::new(&java.path))?);
@@ -6138,6 +6156,9 @@ async fn launch_prepared(
             }
             if graphics_retry && app.get_webview_window("main").is_none() {
                 return Err(crate::downloads::CANCELLED.into());
+            }
+            if let Some(target) = &target {
+                target.recheck()?;
             }
             claim()?;
             lwjgl::append_game(

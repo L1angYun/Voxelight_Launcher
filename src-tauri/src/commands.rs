@@ -3307,6 +3307,8 @@ pub(crate) async fn launch_instance_for_state(
         Some(instance.id),
         Some(account.id),
         server_address,
+        None,
+        None,
         false,
     )
     .await
@@ -3516,6 +3518,8 @@ pub async fn launch_game(
     instance_id: Option<String>,
     account_id: Option<String>,
     server_address: Option<String>,
+    world_folder: Option<String>,
+    world_snapshot: Option<String>,
     graphics_retry: Option<bool>,
     request_id: Option<String>,
 ) -> AppResult<LaunchResult> {
@@ -3531,6 +3535,8 @@ pub async fn launch_game(
                 instance_id,
                 account_id,
                 server_address,
+                world_folder,
+                world_snapshot,
                 graphics_retry.unwrap_or(false),
             )
             .await
@@ -3632,6 +3638,8 @@ mod tests {
             Shared<'static>,
             String,
             String,
+            Option<String>,
+            Option<String>,
             Option<String>,
             Option<String>,
             Option<String>,
