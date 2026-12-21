@@ -14,10 +14,13 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
     }).__TAURI_INTERNALS__;
     const original = api.invoke;
     const sessions: string[] = [];
-    Object.assign(window, { sessions });
+    Object.assign(window, { sessions, statusReads: 0 });
     api.invoke = async (name, args) => {
       const data = await original(name, args);
-      if (name === "get_assistant_status" && data) Object.assign(data, { canDelegate: true });
+      if (name === "get_assistant_status" && data) {
+        (window as unknown as { statusReads: number }).statusReads++;
+        Object.assign(data, { canDelegate: true });
+      }
       if (name === "assistant_chat" && data) {
         const request = args!.request as { sessionId: string; prompt: string };
         sessions.push(request.sessionId);
@@ -50,6 +53,8 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
   expect(await ids()).toEqual([]);
   await field.press("Enter");
   await expect.poll(ids).toHaveLength(1);
+  const statusReads = () => page.evaluate(() => (window as unknown as { statusReads: number }).statusReads);
+  const opened = await statusReads();
   await add.click();
   await expect(field).toBeFocused();
   await expect(field).toHaveValue("");
@@ -58,6 +63,7 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
   await expect(close).toBeDisabled();
   await tabs.last().click();
   await expect(field).toHaveValue("第二个草稿");
+  expect(await statusReads()).toBe(opened);
   await page.evaluate(() => (window as unknown as { finishAurora(): void }).finishAurora());
   await expect(tabs.first().getByRole("img")).toHaveCount(0);
   await expect(current.locator(".vx-assistant-child")).toHaveCount(0);

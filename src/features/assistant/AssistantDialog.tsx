@@ -265,6 +265,12 @@ export function AssistantDialog(props: AssistantDialogProps) {
   const { t } = useTranslation();
   const { open, onOpenChange } = props;
   const deck = useConversations(open, props.wakeRequest);
+  // Read the shared service once when the dialog opens. Moving between
+  // conversations must not refetch it and invalidate every Lumen consumer.
+  const { managed, refreshStatus } = useLumen();
+  useEffect(() => {
+    if (open && managed) void refreshStatus();
+  }, [open, managed, refreshStatus]);
   const activeTranscript = useRef<HTMLDivElement>(null);
   const [profileSlot, setProfileSlot] = useState<HTMLDivElement | null>(null);
   const { maximized, sheetMaximized, dialogRef, toggleMaximized } = useAssistantGlide(open, activeTranscript);
@@ -537,10 +543,8 @@ function AssistantConversation({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    if (managed) void refreshStatus();
-    else void loadLocalStatus();
-  }, [open, managed, refreshStatus, loadLocalStatus]);
+    if (open && !managed) void loadLocalStatus();
+  }, [open, managed, loadLocalStatus]);
 
   // Keep the approval card mounted for its exit so the transcript grows
   // smoothly instead of jumping; reduced motion zeroes the CSS duration.
