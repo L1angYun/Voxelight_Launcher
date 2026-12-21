@@ -6,6 +6,7 @@ mod compact;
 mod connection;
 mod controls;
 mod delegation;
+mod diagnostics;
 pub(crate) mod profiles;
 pub(crate) mod session;
 mod replay;
@@ -536,7 +537,8 @@ mod tests {
             let report = tools::execute_tool(
                 &ctx, "diagnose_instance", &json!({"instanceId":"inst-1"}), tools::PermissionTier::ReadOnly, false,
             ).await.unwrap();
-            assert_eq!(report["excerptTruncated"], true);
+            assert_eq!(report["excerptTruncated"], false);
+            assert!(report["excerpt"].as_str().unwrap().contains(&"x".repeat(9000)));
             assert_eq!(report["patchedLwjgl"], patch);
             let log = tools::execute_tool(
                 &ctx, "read_instance_log", &json!({"instanceId":"inst-1","maxLines":1}), tools::PermissionTier::ReadOnly, false,

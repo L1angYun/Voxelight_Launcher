@@ -1147,6 +1147,7 @@ pub struct Diagnosis {
     kind: DiagnosisKind,
     pub log_path: Option<String>,
     pub excerpt: String,
+    pub excerpt_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patched_lwjgl: Option<PatchedLwjgl>,
 }
@@ -1155,7 +1156,9 @@ fn classify(text: &str) -> DiagnosisKind {
     if text.is_empty() {
         return DiagnosisKind::Empty;
     }
-    let lower = text.to_ascii_lowercase();
+    // Hardware and runtime inventory can name a working OpenGL backend
+    // after an unrelated exception. Only classify the failure section.
+    let lower = text.split("-- System Details --").next().unwrap_or_default().to_ascii_lowercase();
     if lower.contains("outofmemoryerror") || lower.contains("could not reserve enough space") {
         DiagnosisKind::Memory
     } else if lower.contains("unsupportedclassversionerror") || lower.contains("class file version")
@@ -1164,9 +1167,18 @@ fn classify(text: &str) -> DiagnosisKind {
     } else if lower.contains("modresolutionexception")
         || lower.contains("missing mandatory dependencies")
         || lower.contains("incompatible mods")
+        || lower.contains("entrypointexception:")
+        || lower.contains("could not execute entrypoint stage")
+        || lower.contains("modloadingexception:")
+        || lower.contains("mod loading has failed")
     {
         DiagnosisKind::Mods
-    } else if lower.contains("glfw error") || lower.contains("opengl") && lower.contains("failed") {
+    } else if lower.lines().any(|line| {
+        line.contains("glfw error")
+            || line.contains("opengl") && (line.contains("failed to create")
+                || line.contains("failed to initialize") || line.contains("opengl failed")
+                || line.contains("does not support opengl"))
+    }) {
         DiagnosisKind::Graphics
     } else if lower.contains("accessexception")
         || lower.contains("access is denied")
@@ -1550,12 +1562,18 @@ pub(crate) fn diagnose_instance_inner(
         }
     }
     let path = candidates.into_iter().max_by_key(|(time, _)| *time).map(|(_, path)| path).or(latest);
-    let text = if let Some(path) = &path {
+    let (text, excerpt_truncated) = if let Some(path) = &path {
         let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
-        read_tail_lines(&mut file, size, DIAGNOSTIC_TAIL_BYTES).map_err(|e| e.to_string())?
+        let report = path.extension().is_some_and(|ext| ext == "txt");
+        let text = if report && size > DIAGNOSTIC_TAIL_BYTES {
+            read_large_report(&mut file, size)
+        } else {
+            read_tail_lines(&mut file, size, DIAGNOSTIC_TAIL_BYTES)
+        };
+        (text.map_err(|e| e.to_string())?, size > DIAGNOSTIC_TAIL_BYTES)
     } else {
-        String::new()
+        (String::new(), false)
     };
     // Classify the game text alone. Add the disclosure after tail selection
     // so a long crash report, or a crash before the first log, cannot hide it.
@@ -1571,10 +1589,23 @@ pub(crate) fn diagnose_instance_inner(
         kind: classify(&text),
         log_path: path.map(|p| p.to_string_lossy().into_owned()),
         excerpt,
+        excerpt_truncated,
         patched_lwjgl,
     })
 }
 const DIAGNOSTIC_TAIL_BYTES: u64 = 256 * 1024;
+
+// A crash report starts with its description and stack trace. Leave some
+// room for the end of the report, dropping incomplete records at both cuts
+// before redaction. Use the same decoding as the regular log reader.
+fn read_large_report(file: &mut std::fs::File, size: u64) -> io::Result<String> {
+    let tail = DIAGNOSTIC_TAIL_BYTES / 4;
+    let mut head = read_tail_lines(file, DIAGNOSTIC_TAIL_BYTES - tail, DIAGNOSTIC_TAIL_BYTES)?;
+    head.truncate(head.rfind('\n').map_or(0, |i| i + 1));
+    head.push_str("[...]\n");
+    head.push_str(&read_tail_lines(file, size, tail)?);
+    Ok(head)
+}
 
 /// Read at most `max_bytes` from the end of a file of `size` bytes. When that
 /// window starts in the middle of a line, the fragment is dropped: it is not a
@@ -3579,6 +3610,31 @@ mod tests {
             assert!(!masked.contains(ID));
             assert!(masked.contains("[已隐藏]"));
         }
+    }
+
+    #[test]
+    fn aurora_diagnosis_keeps_the_report_header_and_drops_partial_records() {
+        let head = "Description: Aurora\nCaused by: example.Failure\n";
+        let text = format!("{head}{}\nEND", "unfinished".repeat(32_000));
+        let fixture = GameLogFixture::new(None);
+        let dir = fixture.game.join("crash-reports");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("crash.txt"), text).unwrap();
+        let report = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        assert!(report.excerpt_truncated);
+        assert_eq!(report.excerpt, format!("{head}[...]\nEND"));
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn aurora_diagnosis_distinguishes_failure_from_inventory() {
+        let inventory = "\n-- System Details --\nBackend API: OpenGL 4.6\n";
+        let failure = "Description: Failed to initialize Aurora";
+        assert_eq!(classify(&format!("{failure}{inventory}")), DiagnosisKind::Unknown);
+        assert_eq!(classify(&format!("{failure}\nnet.fabricmc.loader.api.EntrypointException: Aurora\nCaused by: java.lang.ClassNotFoundException: example.Integration{inventory}")), DiagnosisKind::Mods);
+        assert_eq!(classify("Failed to load texture\nOpenGL 4.6"), DiagnosisKind::Unknown);
+        assert_eq!(classify("Failed to create OpenGL context"), DiagnosisKind::Graphics);
+        assert_eq!(classify("GLFW error 65542: OpenGL unavailable"), DiagnosisKind::Graphics);
     }
 
     #[test]

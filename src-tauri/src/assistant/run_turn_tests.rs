@@ -2729,6 +2729,98 @@ fn a_later_round_limit_keeps_completed_write_traces() {
 }
 
 #[test]
+fn aurora_diagnosis_sends_the_whole_redacted_report_to_the_provider() {
+    let id = cid("report");
+    let calls = openai_calls(&[(id, "diagnose_instance", json!({"instanceId":"inst-1"}))]);
+    let mock = MockProvider::openai(vec![calls, openai_text("Aurora")]);
+    let (root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let reports = root.path().join("game/instances/inst-1/crash-reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    let report = format!("Description: Failed to initialize Aurora\nnet.fabricmc.loader.api.EntrypointException: example\nCaused by: java.lang.ClassNotFoundException: example.Integration\n{}-- System Details --\nOpenGL 4.6\naccess_token=fixture_private_value\nDONE", "Aurora\n".repeat(3700));
+    std::fs::write(reports.join("crash.txt"), &report).unwrap();
+    block_on(run_turn(&ctx, user_turn("Diagnose Aurora"))).unwrap();
+    let data = tool_result_data(&mock.requests()[1], id);
+    assert_eq!(data["kind"], "mods");
+    assert!(data.get("logPath").is_none());
+    assert!(data["excerpt"].as_str().is_some_and(|s| s == crate::processes::redact(&report)));
+    assert!(!data.to_string().contains("fixture_private_value"));
+    assert_ne!(data["excerptTruncated"], true);
+}
+
+#[test]
+fn aurora_diagnosis_uses_room_in_a_long_turn_and_shares_with_readers() {
+    let log_id = cid("log");
+    let report_id = cid("report");
+    let one = openai_calls(&[(log_id, "read_instance_log", json!({"instanceId":"inst-1"}))]);
+    let mut calls = vec![(report_id, "diagnose_instance", json!({"instanceId":"inst-1"}))];
+    for _ in 0..8 {
+        calls.push((cid("list"), "list_instances", json!({})));
+    }
+    let mock = MockProvider::openai(vec![one, openai_calls(&calls), openai_text("Aurora")]);
+    let (root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let instance = root.path().join("game/instances/inst-1");
+    let log = (0..650).map(|n| format!("[09:00] [main/INFO]: Aurora {n}\n")).collect::<String>();
+    std::fs::write(instance.join("logs/latest.log"), log).unwrap();
+    let reports = instance.join("crash-reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    let report = format!("Description: Failed to initialize Aurora\n{}END", "Aurora\n".repeat(3800));
+    std::fs::write(reports.join("crash.txt"), &report).unwrap();
+    block_on(run_turn(&ctx, user_turn("Check Aurora"))).unwrap();
+    let requests = mock.requests();
+    let log = tool_result_data(&requests[1], log_id);
+    assert_eq!(log["returnedLines"], 650);
+    assert_eq!(log["truncated"], false);
+    let data = tool_result_data(&requests[2], report_id);
+    assert_eq!(data["excerpt"].as_str().map(str::len), Some(report.len()));
+}
+
+#[test]
+fn aurora_diagnosis_pages_preserve_every_redacted_character_and_record() {
+    let budget = output_budget(16);
+    let text = "Aurora\n😀\t\"\\世界".repeat(950);
+    let mut joined = String::new();
+    let mut pos = 0;
+    loop {
+        let rest: String = text.chars().skip(pos).collect();
+        let out = bounded_output(json!({"kind":"mods","excerpt":rest,"startChar":pos}), budget);
+        assert!(embedded_bytes(&out) <= budget);
+        let data: Value = serde_json::from_str(&out).unwrap();
+        joined.push_str(data["excerpt"].as_str().unwrap());
+        let Some(next) = data["nextStartChar"].as_u64() else { break };
+        assert!(next as usize > pos);
+        pos = next as usize;
+    }
+    assert_eq!(joined, text);
+
+    let lines: Vec<_> = (0..350).map(|i| json!({"message":format!("Aurora {i} 世界")})).collect();
+    let out = bounded_output(json!({"hasLog":true,"lines":lines,"returnedLines":350,"nextBeforeLine":0}), budget);
+    assert!(embedded_bytes(&out) <= budget);
+    let data: Value = serde_json::from_str(&out).unwrap();
+    let first = data["nextBeforeLine"].as_u64().unwrap() as usize;
+    assert!(first > 0 && first < 350);
+    assert_eq!(data["lines"], json!(&lines[first..]));
+    assert_eq!(data["returnedLines"], 350 - first);
+    let out = bounded_output(json!({"hasLog":true,"lines":[{"message":text}],"returnedLines":1,"nextBeforeLine":2}), budget);
+    let data: Value = serde_json::from_str(&out).unwrap();
+    let skip = data["nextBeforeChar"].as_u64().unwrap() as usize;
+    assert_eq!(data["nextBeforeLine"], 3);
+    assert_eq!(data["lines"][0]["message"], text.chars().skip(skip).collect::<String>());
+}
+
+#[test]
+fn aurora_diagnosis_keeps_deep_causes_in_a_tight_budget() {
+    let budget = output_budget(16);
+    let log = format!("Description: Failed to initialize Aurora\n{}Caused by: java.lang.ClassNotFoundException: example.Integration\n{}-- System Details --\nOpenGL 4.6", "中\"\\\n".repeat(4100), "xxx\n".repeat(9000));
+    let output = bounded_output(json!({"kind":"mods", "excerpt":log}), budget);
+    assert!(embedded_bytes(&output) <= budget);
+    let kept: Value = serde_json::from_str(&output).unwrap();
+    let excerpt = kept["excerpt"].as_str().unwrap();
+    assert!(excerpt.contains("Description: Failed to initialize Aurora"));
+    assert!(excerpt.contains("Caused by: java.lang.ClassNotFoundException: example.Integration"));
+    assert_eq!(kept["excerptTruncated"], true);
+}
+
+#[test]
 fn oversized_diagnosis_keeps_the_cause_patch_and_newest_log_lines() {
     let budget = output_budget(6);
     let patch = json!({"version":"3.3.3","sha256":"verified","persisted":true});
