@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0-beta.2] - 2026-12-21
+
 ### Added
 
 - **Queue several projects in Discover.** Pick mods, shaders and resource packs from Modrinth and CurseForge for one instance. Review compatible files, direct requirements and conflicts between selected projects, then confirm once. Finished items leave the queue so you can retry the rest.
