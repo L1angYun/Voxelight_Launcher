@@ -16,10 +16,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- **Lumen’s star follows the conversation.** In Full effects, the star unfolds as Lumen opens. Lights circle the input while you wait and fade when the first words appear.
+- **Lumen’s star follows the conversation.** In Full effects, the star unfolds as Lumen opens, flies to the first reply and returns when you clear the conversation. Lights circle the input while you wait and fade when the first words appear.
 - **A light travels from the launch steps to the gate.** In Full effects, the light follows the current step and arcs from the last icon to the island. The gate builds up from the ground in your accent colour and closes smoothly. The distant hills flip higher again when you switch instances.
 - **Home effects follow the world material.** In Full effects, a pulse travels to the next launch step. Distant hills and the launch gate keep their dots in the lattice world and their blocks in the solid world. When you leave the game, a few warm sparks settle on the island. The northern lights follow your accent colour.
 - **Shortcut help and backups keep the focus on the action.** The F1 light wave follows the edges and keycaps, leaving the text clear. Lighter copies rise behind the world icon during a backup.
+
+### Fixed
+
+- **Game launch progress stays on track.** The button, steps and background now follow the whole launch. Finishing a batch of files no longer reads as 100% or opens the gate early. File and byte counts still appear below the button. Its colour draws in smoothly on click, and stage labels finish fading before the next one appears.
 
 ## [0.8.0-beta.1] - 2026-12-20
 
