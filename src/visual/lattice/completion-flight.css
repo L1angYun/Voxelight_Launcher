@@ -38,17 +38,18 @@
 }
 
 .vx-completion-flight__trail {
+  --flight-time: calc(var(--duration-slow) + var(--duration-normal));
   opacity: 0;
 }
 
 .vx-completion-flight__trail--1 {
-  animation: vx-completion-flight-trail-1 calc(var(--duration-slow) + var(--duration-normal)) var(--ease-out) forwards;
-  animation-delay: var(--flight-trail-delay, 0s);
+  animation: vx-completion-flight-trail-1 var(--flight-time) var(--ease-out) forwards;
+  animation-delay: calc(var(--flight-time) / 10);
 }
 
 .vx-completion-flight__trail--2 {
-  animation: vx-completion-flight-trail-2 calc(var(--duration-slow) + var(--duration-normal)) var(--ease-out) forwards;
-  animation-delay: var(--flight-trail-delay, 0s);
+  animation: vx-completion-flight-trail-2 var(--flight-time) var(--ease-out) forwards;
+  animation-delay: calc(var(--flight-time) / 5);
 }
 
 @keyframes vx-completion-flight-arc {

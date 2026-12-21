@@ -471,7 +471,7 @@ export function ambientPeakComposite(
       color: palette[index],
     };
   });
-  let brightest = { color: theme === "light" ? "#f3f1eb" : "#07080b", luminance: -1 };
+  let brightest = { color: INK[theme], luminance: -1 };
   for (const [ax, ay] of anchors) {
     const sample = compositeAt(theme, INK[theme], fields, ax * width, ay * height);
     if (sample.luminance > brightest.luminance) brightest = sample;

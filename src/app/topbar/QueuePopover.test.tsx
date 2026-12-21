@@ -279,6 +279,21 @@ describe("QueuePopover", () => {
     expect(dialog()!.textContent).not.toContain("oldest");
   });
 
+  it("omits Aurora content checks from the initial queue snapshot while the model loads", async () => {
+    downloadsState.model = model([], [], { loading: true });
+    await render([
+      task("checking", "running", { kind: "resource-check" }),
+      task("checked", "completed", { kind: "resource-check" }),
+      task("unavailable", "failed", { kind: "resource-check" }),
+      task("Aurora", "running", { kind: "resource" }),
+      task("installed", "completed"),
+    ]);
+    expect([...dialog()!.querySelectorAll<HTMLElement>("[data-queue-task]")].map(row => row.dataset.queueTask)).toEqual(["Aurora"]);
+    expect(dialog()!.querySelector(".vx-queue-popup__attention-row")).toBeNull();
+    expect(dialog()!.querySelectorAll(".vx-queue-popup__done-row")).toHaveLength(1);
+    expect(dialog()!.querySelector(".vx-queue-popup__done-row")?.textContent).toContain("installed");
+  });
+
   it("orders the indicator's snapshot like the model while its own copy loads", async () => {
     downloadsState.model = model([], [], { tasks: [], loading: true });
     const history = [

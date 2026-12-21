@@ -49,11 +49,21 @@
   .vx-glass-provider { --vx-panel-frost: 76%; }
   :root[data-theme="light"] .vx-glass-provider { --vx-panel-frost: 70%; }
   .vx-app-body:has(> .vx-app-background[data-visible="true"]) { --vx-panel-frost: 90%; }
-  /* Keep the long instance workspace legible without masking a calm photo.
-     Use the denser fallback during a crossfade or if sampling was unavailable. */
+  /* Long lists share one lighter tint. A wallpaper needs the sampled tint,
+     or the denser fallback while the photograph is changing. */
+  .vx-glass-provider {
+    --vx-list-frost: 52%;
+    --vx-list-sheen: linear-gradient(155deg, var(--layer-inner), transparent 46%);
+  }
+  .vx-app-body:has(> .vx-app-background[data-visible="true"], > .vx-app-background > .vx-app-background__outgoing) {
+    --vx-list-frost: var(--vx-panel-frost);
+  }
+  .vx-app-body:has(> .vx-app-background[data-visible="true"]):not(:has(> .vx-app-background > .vx-app-background__outgoing)) {
+    --vx-list-frost: var(--vx-photo-panel-frost, 90%);
+  }
   .vx-app-body:has(> .vx-app-background[data-visible="true"]):not(:has(> .vx-app-background > .vx-app-background__outgoing)) .vx-detail-workspace {
-    --vx-panel-frost: var(--vx-photo-panel-frost, 90%);
-    --glass-sheen: linear-gradient(155deg, var(--layer-inner), transparent 46%);
+    --vx-panel-frost: var(--vx-list-frost);
+    --glass-sheen: var(--vx-list-sheen);
   }
 }
 }

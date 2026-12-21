@@ -29,6 +29,11 @@
   min-width: 0;
 }
 
+:root[data-theme="light"][data-inner-material="layered"] .vx-downloads-stack > :is(.vx-downloads-active, .vx-downloads-history) {
+  --vx-panel-frost: var(--vx-list-frost);
+  --glass-sheen: var(--vx-list-sheen);
+}
+
 .vx-downloads-error,
 .vx-downloads-notice {
   margin-block-end: var(--gap-group);

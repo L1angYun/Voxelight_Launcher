@@ -217,6 +217,74 @@ describe("download task center", () => {
     expect(article("old").dataset.status).toBe("completed");
   });
 
+  it("keeps Aurora content checks out of the badge, progress and history across snapshots", async () => {
+    const checks = ["queued", "running", "paused", "completed", "failed", "interrupted", "cancelled"].map(status =>
+      task({ id: `check-${status}`, kind: "resource-check", status, completed: 2, total: 3, networkBytes: 100 }));
+    currentTasks = checks;
+    await render();
+    expect(latestModel.tasks).toEqual([]);
+    expect(latestModel.activeCount).toBe(0);
+    expect(latestModel.history).toEqual([]);
+    expect(container.textContent).toContain("Nothing is downloading");
+    expect(queryButton(container, "Clear history")).toBeNull();
+    expect(queryButton(container, "Retry failed")).toBeNull();
+
+    const download = task({ id: "Aurora", kind: "resource", networkBytes: 100 });
+    const launch = task({ id: "launch", kind: "launch", status: "queued" });
+    currentTasks = [...checks, download, launch];
+    await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+    expect(latestModel.activeCount).toBe(2);
+    expect(latestModel.active).toEqual([download, launch]);
+    expect(latestModel.history).toEqual([]);
+    expect(container.querySelector(".vx-downloads-attention")).toBeNull();
+    currentTasks = currentTasks.map(item => ({ ...item, networkBytes: 300, updatedAt: "2026-01-01T00:00:01Z" }));
+    await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+    expect(latestModel.rates).toEqual({ Aurora: 200 });
+    await act(async () => button(container, "Pause all").click());
+    expect(commandMock).toHaveBeenCalledWith("set_download_paused", { taskId: "Aurora", paused: true });
+    expect(commandMock.mock.calls.filter(([name]) => name === "set_download_paused")).toHaveLength(1);
+    expect(latestModel.tasks.map(item => item.id)).toEqual(["Aurora", "launch"]);
+  });
+
+  it("counts only Aurora downloads when filtering history, retrying and clearing", async () => {
+    currentTasks = [
+      task({ id: "check-failed", kind: "resource-check", status: "failed" }),
+      task({ id: "check-done", kind: "resource-check", status: "completed" }),
+      task({ id: "check-cancelled", kind: "resource-check", status: "cancelled" }),
+      task({ id: "Aurora", kind: "resource", status: "completed" }),
+      task({ id: "failed", status: "failed", retryable: true }),
+      task({ id: "unsupported", status: "failed" }),
+      task({ id: "interrupted", status: "interrupted" }),
+    ];
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "retry_failed_downloads") return { ids: ["retry"], skipped: 2 };
+      if (name === "clear_download_history") {
+        currentTasks = currentTasks.filter(item => item.status === "interrupted");
+        listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks });
+        return { tasks: 6, bytes: 2048 };
+      }
+      return normal(name, args);
+    });
+    await render();
+    expect(container.querySelector('[aria-label="4 in history"]')).not.toBeNull();
+    expect(container.querySelectorAll("[data-attention-task-id]")).toHaveLength(3);
+    const history = container.querySelector<HTMLElement>(".vx-downloads-history")!;
+    const rows = () => [...history.querySelectorAll<HTMLElement>("[data-task-id]")].map(row => row.dataset.taskId);
+    await act(async () => button(history, "Failed").click());
+    expect(rows()).toEqual(["failed", "unsupported"]);
+    await act(async () => button(history, "Completed").click());
+    expect(rows()).toEqual(["Aurora"]);
+    await act(async () => button(container, "Retry failed").click());
+    expect(container.textContent).toContain("Queued 1 task; 1 skipped.");
+    await act(async () => button(history, "Clear history").click());
+    expect(confirmMock.mock.calls[0][0]).toBe("Clear 3 downloads from the history? Downloaded files stay.");
+    expect(container.textContent).toContain("Removed 3 entries");
+    expect(container.textContent).toContain("2 KiB");
+    expect(latestModel.history.map(item => item.id)).toEqual(["interrupted"]);
+    expect(queryButton(history, "Clear history")).toBeNull();
+  });
+
   it("hides empty character-preview rows while keeping real history rows", async () => {
     currentTasks = [
       task({ id: "server-01", kind: "server-install", target: "1.21.1", stage: "server-jar", label: "安装服务端 绿洲" }),

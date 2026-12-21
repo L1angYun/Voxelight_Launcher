@@ -24,11 +24,10 @@
   .vx-command-palette .vx-command-palette__list { gap: 0; }
 }
 
-/* Flex only while open: a closed native dialog must keep the UA display:none. */
-.vx-command-palette[open] {
-  display: flex;
-  flex-direction: column;
-}
+/* Native dialogs keep display:flex for the exit transition after losing [open].
+   Keep the column layout for those frames and let the browser hide the dialog. */
+.vx-command-palette { flex-direction: column; }
+.vx-command-palette[open] { display: flex; }
 
 /* The palette's own top edge is the 48px P27 band, then the search field.
    The dialog title and description stay in the accessibility tree but do not
@@ -263,11 +262,9 @@
 }
 
 /* Keep the action row on the dialog's bottom edge when a long locale wraps
-   the key list; only the groups scroll. Flex applies only while open. */
-.vx-shortcuts-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
+   the key list. Only the groups scroll, including during dismissal. */
+.vx-shortcuts-dialog { flex-direction: column; }
+.vx-shortcuts-dialog[open] { display: flex; }
 
 .vx-shortcuts-dialog .vx-dialog__header { flex: none; }
 

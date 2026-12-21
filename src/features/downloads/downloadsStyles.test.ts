@@ -86,6 +86,18 @@ describe("downloads stylesheet", () => {
     expect(selectors.some(selector => /\.vx-downloads-empty::after/.test(selector))).toBe(false);
   });
 
+  it("uses the shared panel frost for both Aurora lists and keeps photo contrast protection", () => {
+    const panels = declarationMap(':root[data-theme="light"][data-inner-material="layered"] .vx-downloads-stack > :is(.vx-downloads-active, .vx-downloads-history)');
+    expect(panels.get("--vx-panel-frost")).toBe("var(--vx-list-frost)");
+    expect(panels.get("--glass-sheen")).toBe("var(--vx-list-sheen)");
+    // The shared material alone enables blur in full glass and restores opaque fallbacks.
+    expect(panels.has("background")).toBe(false);
+    expect(css).not.toContain("backdrop-filter");
+    const material = readFileSync("src/design/panel-material.css", "utf8");
+    expect(material).toContain("--vx-list-frost: var(--vx-photo-panel-frost, 90%)");
+    expect(material).toContain("--vx-list-frost: var(--vx-panel-frost)");
+  });
+
   it("keeps the active row on the shared well surface and gives it the 144 px spec height", () => {
     const page = declarationMap(".vx-downloads-page");
     expect(page.get("--downloads-row-height")).toBe("144px");

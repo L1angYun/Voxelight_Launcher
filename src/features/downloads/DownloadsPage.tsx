@@ -30,6 +30,7 @@ import {
   registeredLabel,
 } from "./TaskList";
 import {
+  isClearableDownload,
   taskActions,
   visibleDownloadTasks,
   type DownloadTask,
@@ -52,8 +53,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
     active: modelActive, history: modelHistory, rates, busyTaskId, bulkBusy, loading, error,
     act, retryFailed, clearUnfinished, refresh,
   } = model;
-  // Defense in depth: a snapshot from an older backend may still carry empty
-  // character-preview rows. They never render, count, filter or clear.
+  // Apply the same visibility rule to raw snapshots before counting or filtering.
   const active = visibleDownloadTasks(modelActive);
   const history = visibleDownloadTasks(modelHistory);
   const visibleTasks = visibleDownloadTasks(model.tasks);
@@ -73,7 +73,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
   const failedCount = history.filter(task => task.status === "failed").length;
   const retryableFailed = history.filter(task => task.status === "failed" && task.retryable).length;
   // Clearing the history removes every finished row; paused and interrupted rows can resume and stay.
-  const clearable = history.filter(task => task.status === "completed" || task.status === "failed" || task.status === "cancelled").length;
+  const clearable = history.filter(isClearableDownload).length;
   const runningTasks = active.filter(task => task.status === "running");
   const totalRate = runningTasks.reduce((sum, task) => {
     const rate = rates[task.id];

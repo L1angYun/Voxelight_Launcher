@@ -73,17 +73,19 @@ function count(value: unknown): number | null {
 }
 
 /** The command returns ids; tolerate a plain id list too. */
-function retryFailedResult(value: unknown, candidates: number): RetryFailedResult {
+function retryFailedResult(value: unknown, candidates: number, hiddenFailures: number): RetryFailedResult {
   if (Array.isArray(value)) {
     return { ids: strings(value), queued: value.length, skipped: Math.max(0, candidates - value.length) };
   }
   const record = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
   const ids = strings(record.ids).length ? strings(record.ids) : strings(record.queuedIds);
   const queued = count(record.queued) ?? ids.length;
+  const skipped = count(record.skipped);
   return {
     ids,
     queued,
-    skipped: count(record.skipped) ?? Math.max(0, candidates - queued),
+    // The scheduler counts every failed check as an unsupported retry.
+    skipped: Math.max(0, skipped === null ? candidates - queued : skipped - hiddenFailures),
   };
 }
 
@@ -101,12 +103,21 @@ function clearUnfinishedResult(value: unknown): ClearUnfinishedResult {
 const liveStatuses = new Set(["queued", "running", "paused"]);
 const activeOrder: Record<string, number> = { running: 0, queued: 1, paused: 2 };
 
-/**
- * Character previews are passive and never belong in download history. The
- * backend migrates old empty `default-skin` rows away and stops writing new
- * ones; this keeps an older in-flight snapshot from briefly showing them too.
- * A row that recorded files is kept, so real history is never hidden.
- */
+// Content checks share the scheduler but report results and errors in the instance.
+// Keep older character previews only if they recorded actual files.
+function isVisibleDownload(task: DownloadTask): boolean {
+  return task.kind !== "resource-check"
+    && !(task.kind === "default-skin" && task.completed === 0 && task.total === 0);
+}
+
+export function visibleDownloadTasks(tasks: readonly DownloadTask[]): DownloadTask[] {
+  return tasks.filter(isVisibleDownload);
+}
+
+export function isClearableDownload(task: DownloadTask): boolean {
+  return task.status === "completed" || task.status === "failed" || task.status === "cancelled";
+}
+
 /**
  * Splits tasks into the active list (running, then queued, then paused) and the
  * history, both newest first. Every view of the tasks uses this one order, so a
@@ -116,6 +127,7 @@ export function groupDownloadTasks(tasks: readonly DownloadTask[]): { active: Do
   const active: DownloadTask[] = [], history: DownloadTask[] = [];
   const updated = new Map<string, number>();
   for (const task of tasks) {
+    if (!isVisibleDownload(task)) continue;
     (liveStatuses.has(task.status) ? active : history).push(task);
     updated.set(task.id, Date.parse(task.updatedAt) || 0);
   }
@@ -123,10 +135,6 @@ export function groupDownloadTasks(tasks: readonly DownloadTask[]): { active: Do
   active.sort((a, b) => (activeOrder[a.status] ?? 3) - (activeOrder[b.status] ?? 3) || newest(a, b));
   history.sort(newest);
   return { active, history };
-}
-
-export function visibleDownloadTasks(tasks: DownloadTask[]): DownloadTask[] {
-  return tasks.filter(task => !(task.kind === "default-skin" && task.completed === 0 && task.total === 0));
 }
 
 export function taskActions(status: string, retryable = false): DownloadTaskAction[] {
@@ -147,6 +155,7 @@ export function useDownloadTasks(): DownloadTasksModel {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<LauncherError | null>(null);
   const previousTasks = useRef<DownloadTask[]>([]);
+  const hiddenFailures = useRef(0);
   const mounted = useRef(false);
   const lifecycle = useRef(0);
   const appliedRevision = useRef(-1);
@@ -158,6 +167,7 @@ export function useDownloadTasks(): DownloadTasksModel {
     if (!mounted.current || revision <= appliedRevision.current) return;
     appliedRevision.current = revision;
     const visible = visibleDownloadTasks(next);
+    hiddenFailures.current = next.filter(task => task.status === "failed" && !isVisibleDownload(task)).length;
     const previous = new Map(previousTasks.current.map((task) => [task.id, task]));
     const nextRates: Record<string, number> = {};
     for (const task of visible) {
@@ -250,11 +260,13 @@ export function useDownloadTasks(): DownloadTasksModel {
     if (!mounted.current || busy.current) return null;
     const session = lifecycle.current;
     const candidates = previousTasks.current.filter(task => task.status === "failed" && task.retryable).length;
+    if (!candidates) return null;
+    const skippedChecks = hiddenFailures.current;
     busy.current = true;
     setBulkBusy(true);
     setError(null);
     try {
-      const result = retryFailedResult(await command<unknown>("retry_failed_downloads"), candidates);
+      const result = retryFailedResult(await command<unknown>("retry_failed_downloads"), candidates, skippedChecks);
       if (lifecycle.current === session) await refresh();
       return result;
     } catch (cause) {
@@ -271,13 +283,17 @@ export function useDownloadTasks(): DownloadTasksModel {
   const clearUnfinished = useCallback(async (): Promise<ClearUnfinishedResult | null> => {
     if (!mounted.current || busy.current) return null;
     const session = lifecycle.current;
+    const clearable = previousTasks.current.filter(isClearableDownload).length;
+    if (!clearable) return null;
     busy.current = true;
     setBulkBusy(true);
     setError(null);
     try {
+      // Clearing covers the whole journal, including hidden checks. The event
+      // removing those rows may arrive before the command returns.
       const result = clearUnfinishedResult(await command<unknown>("clear_download_history"));
       if (lifecycle.current === session) await refresh();
-      return result;
+      return { ...result, tasks: Math.min(result.tasks, clearable) };
     } catch (cause) {
       if (lifecycle.current === session) setError(normalizeError(cause));
       return null;

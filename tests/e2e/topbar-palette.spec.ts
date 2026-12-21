@@ -139,6 +139,31 @@ test("Shortcut Help is 720 wide, focuses its heading and lists the new groups", 
   await expect(help).not.toBeVisible();
 });
 
+test("Aurora keeps shortcut help and the palette in one column through Escape", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { language: "zh-CN", effects: "full" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  for (const [key, selector] of [["F1", ".vx-shortcuts-dialog"], ["Control+k", ".vx-command-palette"]]) {
+    await page.keyboard.press(key);
+    const dialog = page.locator("dialog" + selector);
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveCSS("transform", "none");
+    // Inspect the first closing frame. A hidden-dialog assertion misses the reflow.
+    await dialog.evaluate(el => {
+      const observer = new MutationObserver(() => {
+        if (el.hasAttribute("open")) return;
+        observer.disconnect();
+        el.dataset.exitDirection = getComputedStyle(el).flexDirection;
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ["open"] });
+    });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveAttribute("data-exit-direction", "column");
+    await expect(dialog).toBeHidden();
+  }
+});
+
 async function openShortcutSonar(page: Page, effects: "full" | "lite" = "full") {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { language: "en-US", effects });

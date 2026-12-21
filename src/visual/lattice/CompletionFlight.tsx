@@ -292,7 +292,6 @@ export function CompletionFlight({
         >
           <span
             className="vx-completion-flight__trail vx-completion-flight__trail--2"
-            style={{ "--flight-trail-delay": "84ms" } as CSSProperties}
           >
             <svg width="6" height="6" viewBox="0 0 6 6" aria-hidden="true">
               <rect x="1.5" y="1.5" width="3" height="3" rx="0.5" fill="currentColor" />
@@ -300,7 +299,6 @@ export function CompletionFlight({
           </span>
           <span
             className="vx-completion-flight__trail vx-completion-flight__trail--1"
-            style={{ "--flight-trail-delay": "42ms" } as CSSProperties}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
               {ECHO_CELLS.map(([x, y], index) => (
