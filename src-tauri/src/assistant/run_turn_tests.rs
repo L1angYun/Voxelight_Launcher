@@ -2748,6 +2748,33 @@ fn aurora_diagnosis_sends_the_whole_redacted_report_to_the_provider() {
 }
 
 #[test]
+fn aurora_diagnosis_uses_room_in_a_long_turn_and_shares_with_readers() {
+    let log_id = cid("log");
+    let report_id = cid("report");
+    let one = openai_calls(&[(log_id, "read_instance_log", json!({"instanceId":"inst-1"}))]);
+    let mut calls = vec![(report_id, "diagnose_instance", json!({"instanceId":"inst-1"}))];
+    for _ in 0..8 {
+        calls.push((cid("list"), "list_instances", json!({})));
+    }
+    let mock = MockProvider::openai(vec![one, openai_calls(&calls), openai_text("Aurora")]);
+    let (root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let instance = root.path().join("game/instances/inst-1");
+    let log = (0..650).map(|n| format!("[09:00] [main/INFO]: Aurora {n}\n")).collect::<String>();
+    std::fs::write(instance.join("logs/latest.log"), log).unwrap();
+    let reports = instance.join("crash-reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    let report = format!("Description: Failed to initialize Aurora\n{}END", "Aurora\n".repeat(3800));
+    std::fs::write(reports.join("crash.txt"), &report).unwrap();
+    block_on(run_turn(&ctx, user_turn("Check Aurora"))).unwrap();
+    let requests = mock.requests();
+    let log = tool_result_data(&requests[1], log_id);
+    assert_eq!(log["returnedLines"], 650);
+    assert_eq!(log["truncated"], false);
+    let data = tool_result_data(&requests[2], report_id);
+    assert_eq!(data["excerpt"].as_str().map(str::len), Some(report.len()));
+}
+
+#[test]
 fn aurora_diagnosis_pages_preserve_every_redacted_character_and_record() {
     let budget = output_budget(16);
     let text = "Aurora\n😀\t\"\\世界".repeat(950);
