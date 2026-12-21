@@ -12,8 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **Switch conversations in Lumen.** Keep up to three conversations open during a launcher session. Each keeps its own draft, replies, approvals and diagnostic context. Different instances get separate crash checks. A trail of dots leads from the plus button to the welcome star in a new conversation.
-- **Give a subagent a task.** On supported services, ask Lumen to choose a task or suggest an environment check, a content inventory or crash triage. Edit the draft before sending. When Lumen calls a read-only subagent, its findings appear under the corresponding step.
-- **Change the weather from Home.** Choose a clear sky, clouds, rain or snow over the animated world, including when using a custom wallpaper. Two layers of clouds drift across the sky and cast moving shadows on the hills.
+- **Lumen can share the work.** On supported services, Lumen can ask a read-only subagent to investigate part of your question. Ask in your own words. When a subagent runs, you can see its progress and expand its findings in the conversation.
+- **Change the weather from Home.** Choose a clear sky, clouds, rain or snow over the animated world, including over a custom wallpaper. A gust carries cloud shadows across the hills as rain gives way to snow. Switch again mid-transition and the weather changes course from where it is.
 
 ### Fixed
 
@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Icons land once in the Discover queue.** The count changes immediately. Each icon joins the stack only after flying in from its project, even when adding several in quick succession.
 - **Content checks stay with the instance.** Checking for updates no longer fills the download history, shows a zero-file download or adds to the toolbar count. The download panels use a lighter frost with the same protection for text over photos.
 - **Content keeps its columns.** Selecting Mods while the first file scan was still running could stack every field on a separate line. The list now stays aligned and the file drop hint fades in and out without flashing the whole window.
-- **Lumen reveals replies gradually.** New text fades in as earlier words finish appearing. The last part of the answer continues the same transition when streaming ends. Reduced motion skips the effect.
+- **Lumen reveals replies gradually.** A trail of pixels follows new text as it fades from your accent colour to the regular text colour. Bold text holds its position as the closing marks arrive. The final words finish fading in when the reply ends. Reduced motion skips the effect.
 - **Diagnostics stay with the right launch.** Lumen ignores old entries in an appended game log, detects when the log has moved between pages and waits for an explicit end to a diagnosis before offering a repair.
 - **Quick Play stays on target.** Keyboard and pointer selection agree, hidden server addresses stay hidden, and a repaired private client can be used if the public file is unreadable. Home identifies a different instance being prepared and keeps Quick Play available after a failed start.
 - **Shortcut Help and search close smoothly.** Pressing Escape keeps the content in one column until the panel has faded away.
