@@ -48,6 +48,13 @@ for (const reduced of [false, true]) {
         && a.animationName === animationName && a.playState === "running"), name);
     await expect(dialog.locator(".vx-lumen-star")).toBeVisible();
     await expect.poll(() => running("vx-lumen-ripple")).toBe(!reduced);
+    const box = dialog.locator(".vx-assistant-transcript-box");
+    await box.evaluate(el => {
+      const node = el as HTMLElement;
+      new MutationObserver(() => {
+        if (node.dataset.starFlight) node.dataset.trips = (node.dataset.trips ?? "") + node.dataset.starFlight;
+      }).observe(node, { attributes: true, attributeFilter: ["data-star-flight"] });
+    });
     const input = dialog.locator("textarea");
     await input.fill("Is Aurora ready?");
     await input.press("Enter");
@@ -67,6 +74,9 @@ for (const reduced of [false, true]) {
         .filter(a => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime))
         .map(a => a.finished));
     });
+    expect(await box.getAttribute("data-trips")).toBe(reduced ? null : "out");
+    await expect(box.locator(".vx-assistant-flight")).toHaveCount(0);
+    await expect(dialog.locator("[data-answer-preview] .vx-lumen-mark")).toBeVisible();
     const top = await preview.evaluate(node => node.getBoundingClientRect().top);
     await page.evaluate(() => (window as unknown as StreamWindow).finishAnswer!());
     await expect(preview).toHaveCount(0);
@@ -74,5 +84,9 @@ for (const reduced of [false, true]) {
     await expect(dialog.locator(".vx-assistant-traces")).toBeVisible();
     await expect(body).toBeVisible();
     expect(Math.abs(await body.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThanOrEqual(1);
+    await dialog.locator(".vx-assistant-composer__actions button").first().click();
+    await expect(box.locator(".vx-assistant-empty .vx-lumen-star")).toBeVisible();
+    expect(await box.getAttribute("data-trips")).toBe(reduced ? null : "outback");
+    await expect(box.locator(".vx-assistant-flight")).toHaveCount(0);
   });
 }

@@ -38,6 +38,7 @@ import type {
 import { serviceWords } from "./serviceWords";
 import { ChildReport } from "./ChildReport";
 import { mapTraceStatus, visibleSummary } from "./traceSteps";
+import { useLumenFlight } from "./useLumenFlight";
 import { useAssistantGlide } from "./useAssistantGlide";
 import { CUSTOM_PRESET, presetFor } from "../settings/assistantPresets";
 import { createLiveAnswer, LiveAnswer } from "./LiveAnswer";
@@ -305,6 +306,7 @@ export function AssistantDialog({
   // When the conversation last finished a turn; Rust times it out from there.
   const lastTurnAtRef = useRef(0);
   const { maximized, sheetMaximized, dialogRef, toggleMaximized } = useAssistantGlide(open, transcriptRef);
+  const captureStar = useLumenFlight(transcriptRef, open, entries.length === 0, maximized);
   const wakeIdRef = useRef<string | null>(null);
   const afterWakeRef = useRef<{ id: string; useAuto?: boolean } | undefined>(undefined);
   const childWatchRef = useRef<{ sessionId: string; watch: Promise<ChildWatch | null> } | null>(null);
@@ -735,6 +737,7 @@ export function AssistantDialog({
     const continues = !options.wake && afterWakeRef.current
       ? [{ id: `wake-${nextUser.id}`, role: "wake" as const }] : [];
     const nextEntries = [...currentEntries, ...continues, nextUser];
+    if (!options.wake && !currentEntries.length) captureStar();
     entriesRef.current = nextEntries;
     setEntries(nextEntries);
     // A wake prompt is the launcher's: what the user had typed stays.
@@ -742,7 +745,7 @@ export function AssistantDialog({
     atLatestRef.current = true;
     setAtLatest(true);
     await runTurn({ kind: options.wake ? "wake" : "prompt", prompt: content });
-  }, [runTurn, startSession, switching, expireIdleConversation]);
+  }, [runTurn, startSession, switching, expireIdleConversation, captureStar]);
 
   useEffect(() => {
     if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
@@ -1365,7 +1368,7 @@ export function AssistantDialog({
               icon={<Trash2 size={ICON.sm} />}
               // While a reply is being written, Clear is how to stop it.
               disabled={locked || (!busy && entries.length === 0 && pendingApprovals.length === 0)}
-              onClick={() => startSession(true)}
+              onClick={() => { captureStar(); startSession(true); }}
             >
               {t("shell:assistant.clear")}
             </Button>

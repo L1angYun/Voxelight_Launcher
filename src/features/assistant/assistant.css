@@ -268,6 +268,22 @@
   min-height: var(--space-8);
 }
 
+/* The travelling star bridges the welcome mark and the first answer.
+   The destination keeps its layout while the star is on the way. */
+.vx-assistant-flight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+  transform-origin: center;
+}
+.vx-assistant-flight rect { animation: none; }
+.vx-assistant-transcript-box[data-star-flight="out"] .vx-assistant-avatar .vx-lumen-mark,
+.vx-assistant-transcript-box[data-star-flight="back"] .vx-assistant-empty .vx-lumen-star {
+  visibility: hidden;
+}
+
 /* The reading well: the shared sunken surface, one scroll area, padding 16. */
 .vx-assistant-transcript {
   display: flex;
@@ -684,7 +700,11 @@
   justify-self: start;
   color: var(--text-secondary);
   font: var(--type-meta);
-  animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
+  animation: vx-assistant-wait-in var(--duration-normal) var(--ease-out) backwards;
+}
+
+@keyframes vx-assistant-wait-in {
+  from { opacity: 0; }
 }
 
 .vx-assistant-thinking__dots {

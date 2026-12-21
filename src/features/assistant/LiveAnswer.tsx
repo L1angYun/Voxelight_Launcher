@@ -41,7 +41,7 @@ export function LiveAnswer({ answer, transcript, atLatest }: {
   if (!text) return null;
   return (
     <article className="vx-assistant-message vx-assistant-message--assistant" data-answer-preview="" inert aria-hidden="true">
-      <span className="vx-assistant-avatar"><LumenMark /></span>
+      <span className="vx-assistant-avatar"><LumenMark activity="writing" /></span>
       <div className="vx-assistant-message__content">
         <span className="vx-assistant-message__role">{t("shell:assistant.roleAssistant")}</span>
         <MarkdownText text={text} headingLevel={2} lineBreaks
