@@ -17,11 +17,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A short introduction to 0.8.** If you finished the previous setup, the launcher shows what changed and how to use Quick Play. You can skip it. Earlier releases, including the first 0.8 beta, only recorded whether setup was complete, so those profiles also see the introduction once.
 - **Weather on Home.** Cloud shadows drift across the ridges. Choose clear skies, light rain or snow in Settings under Appearance. Rain splashes on the terrain, and snow drifts in the wind. Weather pauses during launch and stays off in Lite, with reduced motion or with a custom background.
 - **Quick Play on Home.** Open a recent world or start the game with a saved server from the current instance. Hover over a row or reach it with the keyboard to preview it. Worlds must match the game version and support direct launch. Servers appear after you start the game with them from Multiplayer.
+- **Ask Lumen to help with a crash.** For a diagnosed mod, Java or memory issue on the selected instance, Help me fix it drafts a request you can edit. You decide whether to send it. Automatic diagnosis stays read-only.
+- **Voxelight in the debug overlay.** Game versions that display the version type can now show Voxelight on F3. The game version and loader keep their names.
 - **Lumen shows replies as they arrive.** With a streaming chat service, you can start reading before the answer is complete. Lumen waits for complete tool calls before acting. Services that return a single response still show the answer all at once.
 - **Home shows each step of a game launch.** Follow version checks, files, Java, the game environment, sign-in and startup above the instance picker. Offline accounts skip sign-in. If preparation fails, the failed step stays visible with a suggestion for what to check. Cancelling returns to the usual instance details.
 
 ### Changed
 
+- **Backups are on the instance overview.** Open Backup and restore next to the other instance actions. Pick a backup by local time, size and version, then confirm the restore. The list identifies automatic backups made before a loader change.
 - **Lumen’s star follows the conversation.** In Full effects, the star unfolds as Lumen opens, flies to the first reply and returns when you clear the conversation. Lights circle the input while you wait and fade when the first words appear.
 - **A light travels from the launch steps to the gate.** In Full effects, the light follows the current step and arcs from the last icon to the island. The gate builds up from the ground in your accent colour and closes smoothly. The distant hills flip higher again when you switch instances.
 - **Home effects follow the world material.** In Full effects, a pulse travels to the next launch step. Distant hills and the launch gate keep their dots in the lattice world and their blocks in the solid world. When you leave the game, a few warm sparks settle on the island. The northern lights follow your accent colour.
@@ -29,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Crash diagnosis keeps the exception chain.** Lumen receives the full redacted report when it fits. For larger reports it gets the beginning, likely causes and ending, and can request more pages of the report or log. A working OpenGL backend in the system details no longer turns an unrelated mod failure into a graphics diagnosis.
 - **Game launch progress stays on track.** The button, steps and background now follow the whole launch. Finishing a batch of files no longer reads as 100% or opens the gate early. File and byte counts still appear below the button. Its colour draws in smoothly on click, and stage labels finish fading before the next one appears.
 
 ## [0.8.0-beta.1] - 2026-12-20
