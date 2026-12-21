@@ -277,6 +277,8 @@ export interface AssistantTurnResponse {
   /** A fresh chat may use this wake ID once via afterWake. This can be true
    * even with assistant.replyTruncated. Partial answers carry a cutoff marker. */
   wakeContextAvailable?: boolean;
+  /** Only a confirmed, actionable diagnosis from a wake turn supplies this ID. */
+  repairInstanceId?: string;
   steps: ReasoningView[];
   reply: string;
   traces: ToolTraceItem[];

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Send, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Send, Sparkles, Trash2, Wrench, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
   assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
@@ -10,6 +10,7 @@ import { composing } from "../../lib/composition";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import { Badge } from "../../components/ui/Badge";
 import { Button, IconButton } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
 import { Dialog } from "../../components/ui/Dialog";
 import { LumenMark, LumenStar } from "../../components/ui/LumenStar";
 import { MarkdownText } from "../../components/ui/MarkdownText";
@@ -52,6 +53,7 @@ interface TranscriptEntry extends ChatMessage {
   /** The model stopped at its length limit; what it wrote is shown with this note. */
   cutOff?: LauncherError;
   streamed?: boolean;
+  repairable?: boolean;
 }
 
 /** Keep the text at its preview position when the final tool and reasoning rows arrive. */
@@ -73,9 +75,23 @@ type TranscriptItem =
   | { id: string; role: "auto" }
   | { id: string; role: "condensed"; recap: string };
 type ChildWatch = Awaited<ReturnType<typeof listenAssistantChildren>>;
+interface RepairTarget {
+  instanceId: string;
+  service: string;
+  permission: "controlled" | "fullAccess";
+}
+
+interface RepairOffer {
+  target: RepairTarget;
+  entryId: string;
+  wakeId: string;
+  expires: number;
+  draft?: string;
+}
+
 /** An explicit Auto retry changes this conversation only. */
 type Retryable =
-  | { kind: "prompt"; prompt: string; useAuto?: boolean }
+  | { kind: "prompt"; prompt: string; useAuto?: boolean; suggested?: boolean }
   | { kind: "wake"; prompt: string; useAuto?: boolean }
   | { kind: "retry"; request: AssistantAnswerRetry };
 type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
@@ -248,7 +264,7 @@ export function AssistantDialog({
   onConsumeWake?: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const { managed, status: contextStatus, refreshStatus, profileSwitchGuard } = useLumen();
+  const { managed, status: contextStatus, refreshStatus, profileSwitchGuard, writableInstanceId } = useLumen();
   const [readinessTick, setReadinessTick] = useState(0);
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
   const [changingDefault, setSwitching] = useState(false);
@@ -256,6 +272,7 @@ export function AssistantDialog({
   const status = managed ? contextStatus : localStatus;
   const [entries, setEntries] = useState<TranscriptItem[]>([]);
   const [input, setInput] = useState("");
+  const [repair, setRepair] = useState<RepairOffer | null>(null);
   const [busy, setBusy] = useState(false);
   const [answerPhase, setAnswerPhase] = useState<"waiting" | "writing" | null>(null);
   const liveAnswer = useRef<ReturnType<typeof createLiveAnswer> | null>(null);
@@ -311,6 +328,27 @@ export function AssistantDialog({
   const afterWakeRef = useRef<{ id: string; useAuto?: boolean } | undefined>(undefined);
   const childWatchRef = useRef<{ sessionId: string; watch: Promise<ChildWatch | null> } | null>(null);
 
+  // A switch away and back must not revive a diagnosis, even if its reply was still in flight.
+  const permission = status?.permission ?? "readOnly";
+  const repairTarget = useMemo<RepairTarget | undefined>(() =>
+    writableInstanceId && service && status?.ready && (permission === "controlled" || permission === "fullAccess")
+      ? { instanceId: writableInstanceId, service, permission } : undefined,
+  [writableInstanceId, service, status?.ready, permission]);
+  const currentRepair = repair && repair.target === repairTarget && repair.wakeId === afterWakeRef.current?.id
+    && repair.entryId === entries.at(-1)?.id && !input && !error && !switching && !pendingApprovals.length
+    ? repair : null;
+  // An untouched suggestion belongs to this wake only. Typing takes ownership of the draft.
+  const message = currentRepair?.draft ?? input;
+  useEffect(() => {
+    if (!repair) return;
+    if (!currentRepair) {
+      setRepair(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setRepair(null), Math.max(0, repair.expires - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [currentRepair, repair]);
+
   const stopChildWatch = useCallback(() => {
     const current = childWatchRef.current;
     childWatchRef.current = null;
@@ -342,6 +380,7 @@ export function AssistantDialog({
     const wake = wakeIdRef.current;
     wakeIdRef.current = null;
     afterWakeRef.current = undefined;
+    setRepair(null);
     if (wake) void cancelAssistantSession(wake).catch(() => {});
     const previous = sessionIdRef.current;
     sessionIdRef.current = null;
@@ -535,7 +574,7 @@ export function AssistantDialog({
     }
   }, [onMutated]);
 
-  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: boolean) => {
+  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: boolean, target?: RepairTarget) => {
     if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
       refreshNeededRef.current = true;
     }
@@ -554,6 +593,11 @@ export function AssistantDialog({
       setEntries(entriesRef.current);
     }
     if (assistantText || response.traces.length > 0 || response.steps?.length) {
+      const repairable = Boolean(target && target.instanceId === response.repairInstanceId
+        && assistantText && !failure && !response.sessionEnded && response.wakeContextAvailable === true
+        && response.sessionId && response.sessionId === afterWakeRef.current?.id && !response.handle && !response.pendingApprovals.length
+        && response.traces.every(trace => trace.tier === "readOnly" && trace.status === "executed"
+          && (!trace.child || trace.child.state === "completed")));
       const entry: TranscriptEntry = {
         id: `assistant-${Date.now()}-${entriesRef.current.length}`,
         role: "assistant",
@@ -561,8 +605,11 @@ export function AssistantDialog({
         traces: response.traces,
         sessionId: response.sessionEnded ? undefined : response.sessionId,
         steps: response.steps,
-        cutOff, streamed,
+        cutOff, streamed, repairable,
       };
+      if (target && repairable) {
+        setRepair({ target, entryId: entry.id, wakeId: response.sessionId, expires: Date.now() + CONVERSATION_IDLE_MS });
+      }
       entriesRef.current = [...entriesRef.current, entry];
       setEntries(entriesRef.current);
     }
@@ -585,10 +632,11 @@ export function AssistantDialog({
     if (failure && !cutOff) setError(failure);
   }, [refreshChanges, startSession, status?.profileId]);
 
-  const runTurn = useCallback(async (action: TurnAction) => {
+  const runTurn = useCallback(async (action: TurnAction, crash?: { requestId: number; target: RepairTarget }) => {
     if (switching || inFlightRef.current || !status?.ready) return;
     const generation = generationRef.current;
     inFlightRef.current = true;
+    setRepair(null);
     lastRequestRef.current = null;
     setError(null);
     setBusy(true);
@@ -673,7 +721,8 @@ export function AssistantDialog({
       watch?.reconcile(response);
       if (generation === generationRef.current) setChildLive(null);
       endPreview();
-      await applyResponse(response, generation, Boolean(live.read()));
+      const target = action.kind === "wake" && crash?.requestId === handledWakeId.current ? crash.target : undefined;
+      await applyResponse(response, generation, Boolean(live.read()), target);
     } catch (cause) {
       endPreview();
       // A cancelled or lost reply can hide a committed write. Refresh after
@@ -696,8 +745,8 @@ export function AssistantDialog({
         lastRequestRef.current = { ...action, useAuto: true };
       } else if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
         startSession(false, "fresh");
-        if (action.kind === "prompt" && failure.code === "assistant.invalidSession") {
-          // Let the user restate the question across the conversation boundary.
+        if (action.kind === "prompt" && !action.suggested && failure.code === "assistant.invalidSession") {
+          // Only restore the player's own words. A suggested repair needs its original diagnosis.
           setInput((draft) => draft ? `${action.prompt}\n\n${draft}` : action.prompt);
         }
         if (managed) void refreshStatus();
@@ -705,7 +754,7 @@ export function AssistantDialog({
       } else {
         // The session already switched to Auto before the provider request.
         lastRequestRef.current = action.kind === "prompt" && action.useAuto && sessionIdRef.current
-          ? { kind: "prompt", prompt: action.prompt }
+          ? { ...action, useAuto: false }
           : action;
       }
       setError(failure);
@@ -722,7 +771,7 @@ export function AssistantDialog({
     }
   }, [applyResponse, status, switching, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren]);
 
-  const sendPrompt = useCallback(async (rawPrompt: string, options: { wake?: boolean } = {}) => {
+  const sendPrompt = useCallback(async (rawPrompt: string, wake?: LumenWakeRequest) => {
     const content = rawPrompt.trim();
     if (!content || switching || inFlightRef.current) return;
     if (lastRequestRef.current?.kind === "retry") startSession(false, "fresh");
@@ -731,33 +780,42 @@ export function AssistantDialog({
     const nextUser: TranscriptEntry = {
       id: `user-${Date.now()}-${currentEntries.length}`,
       role: "user",
-      content,
+      // The diagnostic request identifies the instance to the tool, not to the transcript.
+      content: wake?.crashInstanceId ? t("shell:assistant.wake.diagnose") : content,
     };
     // The first question after a diagnosis carries it; a line says so.
-    const continues = !options.wake && afterWakeRef.current
+    const continues = !wake && afterWakeRef.current
       ? [{ id: `wake-${nextUser.id}`, role: "wake" as const }] : [];
     const nextEntries = [...currentEntries, ...continues, nextUser];
-    if (!options.wake && !currentEntries.length) captureStar();
+    if (!wake && !currentEntries.length) captureStar();
     entriesRef.current = nextEntries;
     setEntries(nextEntries);
     // A wake prompt is the launcher's: what the user had typed stays.
-    if (!options.wake) setInput("");
+    if (!wake) setInput("");
     atLatestRef.current = true;
     setAtLatest(true);
-    await runTurn({ kind: options.wake ? "wake" : "prompt", prompt: content });
-  }, [runTurn, startSession, switching, expireIdleConversation, captureStar]);
+    if (wake) {
+      // This evidence belongs to one automatic request, never to a retry or another wake.
+      const crash = repairTarget && wake.crashInstanceId === repairTarget.instanceId && !input
+        ? { target: repairTarget, requestId: wake.id } : undefined;
+      await runTurn({ kind: "wake", prompt: content }, crash);
+    } else {
+      await runTurn({ kind: "prompt", prompt: content, suggested: Boolean(currentRepair?.draft) });
+    }
+  }, [runTurn, startSession, switching, expireIdleConversation, captureStar, repairTarget, currentRepair, input, t]);
 
   useEffect(() => {
     if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
     if (!status?.ready) return;
     handledWakeId.current = wakeRequest.id;
+    setRepair(null);
     setWakeReason(wakeRequest.reason ?? null);
     onConsumeWake?.();
     if (wakeRequest.prompt) {
       if (wakeRequest.autoSend && !busy && pendingApprovals.length === 0) {
         // A prompt the launcher sends by itself runs as a read-only wake turn.
-        void sendPrompt(wakeRequest.prompt, { wake: true });
-      } else {
+        void sendPrompt(wakeRequest.prompt, wakeRequest);
+      } else if (!wakeRequest.crashInstanceId) {
         const prompt = wakeRequest.prompt;
         setInput((draft) => (draft.trim() ? `${draft}\n\n${prompt}` : prompt));
       }
@@ -804,17 +862,32 @@ export function AssistantDialog({
     }
   }
 
+  function prepareRepair() {
+    const field = textareaRef.current;
+    if (!currentRepair || !field || field.value || field.disabled || inFlightRef.current
+      || currentRepair.expires <= Date.now() || afterWakeRef.current?.id !== currentRepair.wakeId) return;
+    setRepair({ ...currentRepair, draft: t("shell:assistant.wake.repairPrompt") });
+    field.focus();
+  }
+
+  function sendMessage() {
+    if (busy || pendingApprovals.length > 0 || !status?.ready) return;
+    if (currentRepair?.draft && (currentRepair.expires <= Date.now() || afterWakeRef.current?.id !== currentRepair.wakeId)) {
+      setRepair(null);
+      return;
+    }
+    void sendPrompt(message);
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (busy || pendingApprovals.length > 0 || !status?.ready) return;
-    void sendPrompt(input);
+    sendMessage();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey && !composing(event.nativeEvent)) {
       event.preventDefault();
-      if (busy || pendingApprovals.length > 0 || !status?.ready) return;
-      void sendPrompt(input);
+      sendMessage();
     }
   }
 
@@ -943,7 +1016,6 @@ export function AssistantDialog({
   } as const;
 
   const ready = Boolean(status?.ready);
-  const permission = status?.permission ?? "readOnly";
   const provider = status?.provider ?? "openai";
   // A known service is named; any other address keeps its API format.
   const servicePreset = status ? presetFor(provider, status.baseUrl) : CUSTOM_PRESET;
@@ -1145,6 +1217,13 @@ export function AssistantDialog({
                     />
                   ) : null}
                   {entry.streamed ? null : <MessageText entry={entry} />}
+                  {entry.repairable ? (
+                    <Collapse className="vx-assistant-repair" open={currentRepair?.entryId === entry.id && !currentRepair.draft && !busy}>
+                      <Button variant="ghost" size="sm" icon={<Wrench size={ICON.sm} />} onClick={prepareRepair}>
+                        {t("shell:assistant.wake.repair")}
+                      </Button>
+                    </Collapse>
+                  ) : null}
                   {entry.cutOff ? (
                     <span className="vx-assistant-message__role">{errorMessage(entry.cutOff)}</span>
                   ) : null}
@@ -1356,9 +1435,12 @@ export function AssistantDialog({
                 ? t("shell:assistant.inputPlaceholder")
                 : t("shell:assistant.inputUnconfiguredPlaceholder")
             }
-            value={input}
+            value={message}
             disabled={busy || locked}
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => {
+              setRepair(null);
+              setInput(event.target.value);
+            }}
             onKeyDown={handleKeyDown}
           />
           <div className="vx-assistant-composer__actions">
@@ -1379,7 +1461,7 @@ export function AssistantDialog({
               variant={sendVariant}
               icon={<Send size={ICON.sm} />}
               loading={busy}
-              disabled={!input.trim() || switching || locked || !status?.ready}
+              disabled={!message.trim() || switching || locked || !status?.ready}
             >
               {t("shell:assistant.send")}
             </Button>

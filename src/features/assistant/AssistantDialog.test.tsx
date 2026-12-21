@@ -85,7 +85,7 @@ async function renderDialog(props: {
   onOpenChange?: (open: boolean) => void;
   onConfigure?: () => void;
   onMutated?: () => Promise<void>;
-  wakeRequest?: { id: number; reason?: string; prompt?: string; autoSend?: boolean } | null;
+  wakeRequest?: lumen.LumenWakeRequest | null;
   onConsumeWake?: () => void;
   locale?: string;
   open?: boolean;
@@ -140,12 +140,16 @@ async function askStarter(index = 0) {
 
 const sessionMeta = { steps: [], sessionId: "session", turnId: "turn", profileLabel: "Lumen" };
 
-async function askTyped(prompt: string) {
+async function typeMessage(prompt: string) {
   const field = document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, prompt);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+async function askTyped(prompt: string) {
+  await typeMessage(prompt);
   await act(async () => sendButton().click());
 }
 
@@ -578,6 +582,173 @@ describe("AssistantDialog", () => {
     });
     const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
     const transcript = () => document.querySelector(".vx-assistant-transcript")?.textContent;
+
+    describe("Aurora crash repair", () => {
+      const crash = { id: 9, crashInstanceId: "aurora-id", autoSend: true, prompt: 'Check instanceId "aurora-id"' };
+      const diagnosis = {
+        ...answer("Aurora needs a dependency."), sessionId: "wake", repairInstanceId: "aurora-id", wakeContextAvailable: true,
+      };
+      const field = () => document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")!;
+      const repair = () => document.querySelector<HTMLButtonElement>(".vx-assistant-message--assistant .vx-assistant-repair button");
+      function setup(response: Partial<AssistantTurnResponse> = {}) {
+        const context: lumen.LumenContextValue = {
+          managed: true, configured: true, proactive: true, open: true, status: statusFixture(),
+          writableInstanceId: "aurora-id", wakeRequest: null, refreshStatus: vi.fn(async () => null),
+          openLumen: vi.fn(), closeLumen: vi.fn(), consumeWakeRequest: vi.fn(),
+        };
+        const spy = vi.spyOn(lumen, "useLumen").mockReturnValue(context);
+        onTestFinished(() => spy.mockRestore());
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "open_assistant_session") return args?.wake ? "wake" : "chat";
+          if (name === "assistant_wake") return { ...diagnosis, ...response };
+          if (name === "assistant_chat") return { ...diagnosis, sessionId: "chat" };
+          return null;
+        });
+        return (patch: Partial<lumen.LumenContextValue>) => spy.mockReturnValue({ ...context, ...patch });
+      }
+
+      it("offers a draft only, then sends the player's edit as a single wake follow-up", async () => {
+        setup();
+        await renderDialog({ wakeRequest: crash });
+        expect(repair()?.textContent).toBe("Help me fix this");
+        expect(transcript()).not.toContain("aurora-id");
+        expect(document.activeElement).not.toBe(repair());
+        expect(field().value).toBe("");
+        const calls = commandMock.mock.calls.length;
+        await act(async () => repair()!.click());
+        expect(commandMock.mock.calls).toHaveLength(calls);
+        expect(document.activeElement).toBe(field());
+        expect(repair()).toBeNull();
+        const draft = field().value;
+        expect(draft).toContain("instance that crashed");
+        expect(draft).toContain("smallest fix");
+        expect(draft).toContain("Don’t start the game or duplicate backups");
+        expect(draft).not.toContain("aurora-id");
+        await askTyped(draft + " Ask me first.");
+        expect(requests()).toEqual([{ sessionId: "chat", afterWake: "wake", prompt: draft + " Ask me first." }]);
+        expect(repair()).toBeNull();
+      });
+
+      it.each([
+        ["missing hint", { repairInstanceId: undefined }],
+        ["different instance", { repairInstanceId: "other" }],
+        ["wrong session", { sessionId: "other" }],
+        ["missing context", { wakeContextAvailable: false }],
+        ["ended session", { sessionEnded: true }],
+        ["empty reply", { reply: " " }],
+        ["cutoff", { error: { code: "assistant.replyTruncated", params: {} } }],
+        ["pending handle", { handle: "pending" }],
+        ["pending approval", { pendingApprovals: [{
+          id: "a", name: "update_instance_notes", reason: "controlled", description: "", details: [], unresolved: false, arguments: {},
+        }] }],
+        ["failed trace", { traces: [{
+          id: "c", name: "diagnose_instance", arguments: {}, tier: "readOnly", status: "error", summary: "Failed",
+        }] }],
+      ] satisfies [string, Partial<AssistantTurnResponse>][])("withholds the action on %s", async (_, patch) => {
+        setup(patch);
+        await renderDialog({ wakeRequest: crash });
+        expect(repair()).toBeNull();
+        expect(requests()).toEqual([]);
+      });
+
+      it("ignores prompt text and hints on ordinary chat, help wakes and mismatched crashes", async () => {
+        setup();
+        await renderDialog();
+        await askTyped(crash.prompt);
+        expect(repair()).toBeNull();
+        await renderDialog({ wakeRequest: { ...crash, crashInstanceId: undefined } });
+        expect(repair()).toBeNull();
+        await renderDialog({ wakeRequest: { ...crash, id: 10, crashInstanceId: "other" } });
+        expect(repair()).toBeNull();
+      });
+
+      it("does not overwrite an earlier draft or restore an action after manual input", async () => {
+        setup();
+        await renderDialog();
+        await typeMessage("  My draft  ");
+        await renderDialog({ wakeRequest: crash });
+        expect(field().value).toBe("  My draft  ");
+        expect(repair()).toBeNull();
+        await typeMessage("");
+        expect(repair()).toBeNull();
+        await renderDialog({ wakeRequest: { ...crash, id: 10 } });
+        expect(repair()).not.toBeNull();
+        await typeMessage(" ");
+        await typeMessage("");
+        expect(repair()).toBeNull();
+        expect(requests()).toEqual([]);
+      });
+
+      it("does not revive a late answer after changing instances and returning", async () => {
+        const change = setup();
+        let resolve!: (reply: AssistantTurnResponse) => void;
+        const pending = new Promise<AssistantTurnResponse>(done => { resolve = done; });
+        commandMock.mockResolvedValueOnce("wake").mockReturnValueOnce(pending);
+        await renderDialog({ wakeRequest: crash });
+        change({ writableInstanceId: "another" });
+        await renderDialog();
+        change({});
+        await renderDialog();
+        await act(async () => resolve(diagnosis));
+        expect(transcript()).toContain(diagnosis.reply);
+        expect(repair()).toBeNull();
+      });
+
+      it.each([
+        ["permission", { status: statusFixture({ permission: "readOnly" }) }],
+        ["profile", { status: statusFixture({ revision: 8 }) }],
+        ["selection", { writableInstanceId: "another" }],
+        ["missing instance", { writableInstanceId: undefined }],
+      ] satisfies [string, Partial<lumen.LumenContextValue>][])("drops the unchanged suggestion on %s changes", async (_, patch) => {
+        const change = setup();
+        await renderDialog({ wakeRequest: crash });
+        await act(async () => repair()!.click());
+        change(patch);
+        await renderDialog();
+        expect(field().value).toBe("");
+        change({});
+        await renderDialog();
+        expect(repair()).toBeNull();
+        expect(sendButton().disabled).toBe(true);
+        expect(requests()).toEqual([]);
+      });
+
+      it("clears a suggestion with the conversation but preserves typed drafts", async () => {
+        setup();
+        await renderDialog({ wakeRequest: crash });
+        await act(async () => repair()!.click());
+        await act(async () => buttonByText("Clear").click());
+        expect(field().value).toBe("");
+        await renderDialog({ wakeRequest: { ...crash, id: 10 } });
+        await act(async () => repair()!.click());
+        await typeMessage("My own text");
+        await act(async () => buttonByText("Clear").click());
+        expect(field().value).toBe("My own text");
+        expect(requests()).toEqual([]);
+      });
+
+      it("does not put an unchanged suggestion back into a new chat after the wake expires", async () => {
+        setup();
+        await renderDialog({ wakeRequest: crash });
+        await act(async () => repair()!.click());
+        commandMock.mockResolvedValueOnce("chat").mockRejectedValueOnce(new LauncherError("assistant.invalidSession"));
+        await act(async () => sendButton().click());
+        expect(requests()).toEqual([{ sessionId: "chat", afterWake: "wake", prompt: expect.stringContaining("smallest fix") }]);
+        expect(repair()).toBeNull();
+        expect(field().value).toBe("");
+      });
+
+      it("cannot send an expired suggestion into an unrelated fresh chat", async () => {
+        setup();
+        await renderDialog({ wakeRequest: crash });
+        await act(async () => repair()!.click());
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30 * 60_000);
+        onTestFinished(() => clock.mockRestore());
+        await act(async () => sendButton().click());
+        expect(requests()).toEqual([]);
+        expect(field().value).toBe("");
+      });
+    });
 
     it("shows Aurora before the command settles, then commits only the final answer", async () => {
       let finish!: (v: AssistantTurnResponse) => void;

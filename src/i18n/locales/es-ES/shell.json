@@ -710,6 +710,9 @@
     "clear": "Limpiar",
     "send": "Enviar",
     "wake": {
+      "diagnose": "Averigua por qué se cerró el juego y sugiere una solución.",
+      "repair": "Ayúdame a solucionarlo",
+      "repairPrompt": "Revisa de nuevo el estado actual de la instancia que falló. Haz el cambio mínimo para corregir solo el problema confirmado en este diagnóstico. No inicies el juego ni dupliques copias de seguridad.",
       "crashReason": "Lumen se activó automáticamente: {{target}} se cerró de forma anómala (código de salida {{code}}).",
       "crashPrompt": "«{{target}}» acaba de cerrarse inesperadamente (código de salida {{code}}). Analiza los registros de fallos y los errores recientes, explica la causa más probable y sugiere la solución más segura.",
       "knownCause": {

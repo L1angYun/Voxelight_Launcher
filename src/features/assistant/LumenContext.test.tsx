@@ -216,6 +216,17 @@ describe("LumenContext", () => {
     expect(latest.wakeRequest?.prompt).toBe("shell:assistant.wake.crashPrompt: Minecraft");
   });
 
+  it("Aurora carries the crash ID separately even if the active folder no longer lists it", async () => {
+    launcherState.instances = [{ id: "other", name: "Aurora" }];
+    commandMock.mockResolvedValue(readyStatus);
+    await mountProvider();
+    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Aurora", instanceId: "original" } });
+    expect(latest.wakeRequest).toMatchObject({ autoSend: true, crashInstanceId: "original" });
+    expect(latest.writableInstanceId).toBeUndefined();
+    await publishNotice({ kind: "error", code: "game.exited", params: { code: 1 } });
+    expect(latest.wakeRequest?.crashInstanceId).toBeUndefined();
+  });
+
   it("uses the exit notice ID after the active game folder changes", async () => {
     launcherState.instances = [{ id: "version-other", name: "Pack" }];
     commandMock.mockResolvedValue(readyStatus);

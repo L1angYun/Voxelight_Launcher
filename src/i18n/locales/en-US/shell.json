@@ -709,6 +709,9 @@
     "clear": "Clear",
     "send": "Send",
     "wake": {
+      "diagnose": "Find out why the game crashed and suggest a fix.",
+      "repair": "Help me fix this",
+      "repairPrompt": "Recheck the current state of the instance that crashed. Make only the smallest fix for the issue confirmed in this diagnosis. Don’t start the game or duplicate backups.",
       "crashReason": "Lumen woke automatically: {{target}} exited abnormally (exit code {{code}}).",
       "crashPrompt": "{{target}} just exited abnormally with exit code {{code}}. Please diagnose the crash logs and recent errors, explain the likely root cause, and suggest the safest fix.",
       "knownCause": {

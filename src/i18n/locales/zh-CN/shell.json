@@ -706,6 +706,9 @@
     "clear": "清空",
     "send": "发送",
     "wake": {
+      "diagnose": "请查明这次崩溃的原因，并给出修复建议。",
+      "repair": "帮我修复",
+      "repairPrompt": "请先复核刚才崩溃的实例现状，只对本次诊断已确认的问题做最小修复。不要启动游戏或重复备份。",
       "crashReason": "Lumen 已自动唤醒：{{target}} 异常退出（退出码 {{code}}）。",
       "crashPrompt": "{{target}} 刚刚异常退出（退出码 {{code}}）。请帮我检查崩溃诊断与最新日志，分析最可能的原因并给出最稳妥的修复建议。",
       "knownCause": {

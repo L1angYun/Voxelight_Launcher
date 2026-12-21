@@ -23,6 +23,8 @@ export interface LumenWakeRequest {
   reason?: string;
   prompt?: string;
   autoSend?: boolean;
+  /** From the exit notice, never inferred from the prompt or current selection. */
+  crashInstanceId?: string;
 }
 
 export interface LumenContextValue {
@@ -32,6 +34,8 @@ export interface LumenContextValue {
   configured: boolean;
   proactive: boolean;
   status: AssistantStatus | null;
+  /** The selected instance, only while the saved and active write permissions agree. */
+  writableInstanceId?: string;
   open: boolean;
   wakeRequest: LumenWakeRequest | null;
   /** Settings owns the credential and its leave prompt, even when chat initiates a switch. */
@@ -69,7 +73,7 @@ function withKnownCause(prompt: string, hint: unknown, patchedLwjgl: unknown, t:
 
 export function LumenProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { bootstrapped, config, notice, data } = useLauncher();
+  const { bootstrapped, config, notice, data, selectedInstance } = useLauncher();
   const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [wakeRequest, setWakeRequest] = useState<LumenWakeRequest | null>(null);
@@ -122,6 +126,12 @@ export function LumenProvider({ children }: { children: ReactNode }) {
 
   const configured = Boolean(status?.ready);
   const proactive = Boolean(status?.ready && status?.proactive);
+  const profiles = config.assistant;
+  const currentService = !profiles || (profiles.defaultProfileId === status?.profileId
+    && profiles.profiles.some((profile) => profile.id === status.profileId && profile.revision === status.revision));
+  const writableInstanceId = currentService && status?.ready && status.permission === config.assistantPermission
+    && (status.permission === "controlled" || status.permission === "fullAccess")
+    ? selectedInstance?.id : undefined;
 
   const openLumen = useCallback(
     (request?: Omit<LumenWakeRequest, "id">) => {
@@ -156,10 +166,12 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     const code = typeof exitCode === "number" ? exitCode : "—";
     if (document.querySelector("dialog[open], .vx-tour[data-present='true']")) return;
     const instance = data.instances.find((item) => item.id === instanceId);
+    const crashInstanceId = typeof instanceId === "string" ? instanceId : undefined;
     const target = instance?.name ?? (typeof name === "string" ? name : "Minecraft");
     openLumen({
       reason: t("shell:assistant.wake.crashReason", { target, code }),
-      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(typeof instanceId === "string" ? instanceId : null), code }), hint, patchedLwjgl, t),
+      crashInstanceId,
+      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(crashInstanceId), code }), hint, patchedLwjgl, t),
       autoSend: true,
     });
   }, [notice, configured, proactive, data.instances, openLumen, t]);
@@ -170,6 +182,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
       configured,
       proactive,
       status,
+      writableInstanceId,
       open: configured && open,
       wakeRequest,
       profileSwitchGuard,
@@ -178,7 +191,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
       closeLumen,
       consumeWakeRequest,
     }),
-    [configured, proactive, status, open, wakeRequest, refreshStatus, openLumen, closeLumen, consumeWakeRequest],
+    [configured, proactive, status, writableInstanceId, open, wakeRequest, refreshStatus, openLumen, closeLumen, consumeWakeRequest],
   );
 
   return <LumenContext.Provider value={value}>{children}</LumenContext.Provider>;

@@ -376,6 +376,14 @@
   min-width: 0;
 }
 
+/* Let the gap leave with the suggestion inside the message grid. */
+.vx-assistant-repair { margin-block-start: calc(-1 * var(--space-2)); }
+.vx-assistant-repair .vx-collapse__body {
+  padding-block-start: var(--space-2);
+  animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
+}
+.vx-assistant-repair .vx-button { color: var(--text-secondary); }
+
 .vx-assistant-avatar {
   display: grid;
   flex: none;
