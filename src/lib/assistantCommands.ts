@@ -94,14 +94,62 @@ export const openAssistantSession = (
 ) => command<string>("open_assistant_session", {
   profileId: id, revision, ...(options.wake && { wake: true }), ...(options.useAuto && { useAuto: true }),
 });
-export const assistantChat = ({ sessionId, prompt, afterWake, useAuto }: AssistantTurnRequest) =>
-  command<AssistantTurnResponse>("assistant_chat", { request: { sessionId, prompt, ...(afterWake && { afterWake }), ...(useAuto && { useAuto }) } });
-export const resumeAssistantTurn = ({ sessionId, handle, approved, denied }: AssistantTurnResume) =>
-  command<AssistantTurnResponse>("resume_assistant_turn", { request: { sessionId, handle, approved, denied } });
-export const retryAssistantAnswer = ({ sessionId, handle }: AssistantAnswerRetry) =>
-  command<AssistantTurnResponse>("retry_assistant_answer", { request: { sessionId, handle } });
-export const assistantWake = ({ sessionId, prompt }: Omit<AssistantTurnRequest, "afterWake">) =>
-  command<AssistantTurnResponse>("assistant_wake", { request: { sessionId, prompt } });
+export interface AnswerPreview {
+  signal: AbortSignal;
+  show: (text: string) => void;
+}
+
+interface AnswerSnapshot {
+  sessionId: string;
+  streamId: string;
+  seq: number;
+  text: string;
+}
+
+/** A preview is disposable. Only the command result may enter conversation history. */
+async function turn(
+  invoke: (args: { request: Record<string, unknown>; streamId?: string }) => Promise<AssistantTurnResponse>,
+  request: { sessionId: string } & Record<string, unknown>, preview?: AnswerPreview,
+): Promise<AssistantTurnResponse> {
+  if (!preview) return invoke({ request });
+  const streamId = crypto.randomUUID();
+  const { signal, show } = preview;
+  let sequence = 0;
+  let closed = false;
+  const unlisten = await listen<AnswerSnapshot>("lumen://answer", ({ payload }) => {
+    if (closed || signal.aborted || payload?.sessionId !== request.sessionId || payload.streamId !== streamId
+      || !Number.isSafeInteger(payload.seq) || payload.seq <= sequence || typeof payload.text !== "string") return;
+    sequence = payload.seq;
+    show(payload.text);
+  }).catch(() => null);
+  function close() {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener("abort", close);
+    unlisten?.();
+  }
+  try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", close, { once: true });
+    // A window that could not subscribe can still request a regular answer.
+    return await invoke({ request, ...(unlisten && { streamId }) });
+  } finally {
+    close();
+  }
+}
+
+export const assistantChat = ({ sessionId, prompt, afterWake, useAuto }: AssistantTurnRequest, preview?: AnswerPreview) =>
+  turn(args => command<AssistantTurnResponse>("assistant_chat", args),
+    { sessionId, prompt, ...(afterWake && { afterWake }), ...(useAuto && { useAuto }) }, preview);
+export const resumeAssistantTurn = ({ sessionId, handle, approved, denied }: AssistantTurnResume, preview?: AnswerPreview) =>
+  turn(args => command<AssistantTurnResponse>("resume_assistant_turn", args),
+    { sessionId, handle, approved, denied }, preview);
+export const retryAssistantAnswer = ({ sessionId, handle }: AssistantAnswerRetry, preview?: AnswerPreview) =>
+  turn(args => command<AssistantTurnResponse>("retry_assistant_answer", args),
+    { sessionId, handle }, preview);
+export const assistantWake = ({ sessionId, prompt }: Omit<AssistantTurnRequest, "afterWake">, preview?: AnswerPreview) =>
+  turn(args => command<AssistantTurnResponse>("assistant_wake", args),
+    { sessionId, prompt }, preview);
 export const cancelAssistantSession = (sessionId: string) =>
   command<void>("cancel_assistant_session", { sessionId });
 

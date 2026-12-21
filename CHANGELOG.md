@@ -11,10 +11,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Lumen shows replies as they arrive.** With a streaming chat service, you can start reading before the answer is complete. Lumen waits for complete tool calls before acting. Services that return a single response still show the answer all at once.
 - **Home shows each step of a game launch.** Follow version checks, files, Java, the game environment, sign-in and startup above the instance picker. Offline accounts skip sign-in. If preparation fails, the failed step stays visible with a suggestion for what to check. Cancelling returns to the usual instance details.
 
 ### Changed
 
+- **Lumen’s star follows the conversation.** In Full effects, the star unfolds as Lumen opens. Lights circle the input while you wait and fade when the first words appear.
+- **A light travels from the launch steps to the gate.** In Full effects, the light follows the current step and arcs from the last icon to the island. The gate builds up from the ground in your accent colour and closes smoothly. The distant hills flip higher again when you switch instances.
 - **Home effects follow the world material.** In Full effects, a pulse travels to the next launch step. Distant hills and the launch gate keep their dots in the lattice world and their blocks in the solid world. When you leave the game, a few warm sparks settle on the island. The northern lights follow your accent colour.
 - **Shortcut help and backups keep the focus on the action.** The F1 light wave follows the edges and keycaps, leaving the text clear. Lighter copies rise behind the world icon during a backup.
 

@@ -348,7 +348,12 @@ pub fn cancel_assistant_session(
     state.lumen.cancel(window.label(), &session_id).map_err(expected)
 }
 
-async fn dispatch(window: tauri::WebviewWindow, input: session::Input, request_id: Option<String>) -> AppResult<session::Reply> {
+async fn dispatch(
+    window: tauri::WebviewWindow,
+    input: session::Input,
+    request_id: Option<String>,
+    stream_id: Option<String>,
+) -> AppResult<session::Reply> {
     use tauri::Manager;
     let state = window.state::<Arc<LauncherState>>();
     let shared = state.inner().clone();
@@ -365,29 +370,49 @@ async fn dispatch(window: tauri::WebviewWindow, input: session::Input, request_i
                 mcp_session: None,
                 turn: None,
             };
-            shared.lumen.run(window.label(), &ctx, input).await.map_err(expected)
+            shared.lumen.run_with_stream(window.label(), &ctx, input, stream_id).await.map_err(expected)
         })
         .await
 }
 
 #[tauri::command]
-pub async fn assistant_chat(window: tauri::WebviewWindow, request: session::Start, request_id: Option<String>) -> AppResult<session::Reply> {
-    dispatch(window, session::Input::Start(request), request_id).await
+pub async fn assistant_chat(
+    window: tauri::WebviewWindow,
+    request: session::Start,
+    request_id: Option<String>,
+    stream_id: Option<String>,
+) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Start(request), request_id, stream_id).await
 }
 
 #[tauri::command]
-pub async fn resume_assistant_turn(window: tauri::WebviewWindow, request: session::Resume, request_id: Option<String>) -> AppResult<session::Reply> {
-    dispatch(window, session::Input::Resume(request), request_id).await
+pub async fn resume_assistant_turn(
+    window: tauri::WebviewWindow,
+    request: session::Resume,
+    request_id: Option<String>,
+    stream_id: Option<String>,
+) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Resume(request), request_id, stream_id).await
 }
 
 #[tauri::command]
-pub async fn retry_assistant_answer(window: tauri::WebviewWindow, request: session::Retry, request_id: Option<String>) -> AppResult<session::Reply> {
-    dispatch(window, session::Input::Retry(request), request_id).await
+pub async fn retry_assistant_answer(
+    window: tauri::WebviewWindow,
+    request: session::Retry,
+    request_id: Option<String>,
+    stream_id: Option<String>,
+) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Retry(request), request_id, stream_id).await
 }
 
 #[tauri::command]
-pub async fn assistant_wake(window: tauri::WebviewWindow, request: session::Start, request_id: Option<String>) -> AppResult<session::Reply> {
-    dispatch(window, session::Input::Wake(request), request_id).await
+pub async fn assistant_wake(
+    window: tauri::WebviewWindow,
+    request: session::Start,
+    request_id: Option<String>,
+    stream_id: Option<String>,
+) -> AppResult<session::Reply> {
+    dispatch(window, session::Input::Wake(request), request_id, stream_id).await
 }
 
 #[cfg(test)]

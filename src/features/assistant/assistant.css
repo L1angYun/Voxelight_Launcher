@@ -1001,6 +1001,7 @@
 /* One field holds the text and its actions, so Send sits where the eye
    ends a message; the field takes the focus ring for the text inside it. */
 .vx-assistant-composer__field {
+  position: relative;
   display: grid;
   gap: var(--space-1);
   padding: var(--space-2);
@@ -1051,6 +1052,52 @@
 }
 
 /* --arrive-rise is 0 in the fade tier, which keeps only the fades. */
+/* Final text replaces its preview without a second entrance. */
+.vx-assistant-message[data-streamed] { animation: none; }
+.vx-assistant-message[data-answer-preview] { animation: none; }
+.vx-assistant-composer__signal { display: none; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root[data-motion-tier="full"] {
+    & .vx-assistant-composer__signal {
+      display: block;
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity var(--duration-normal) var(--ease-out);
+    }
+    & .vx-assistant-composer__signal i {
+      --lag: calc(var(--delay-stagger) * var(--dot) / 3);
+    }
+    & .vx-assistant-composer__signal i::before,
+    & .vx-assistant-composer__signal i::after {
+      content: "";
+      position: absolute;
+      inline-size: var(--space-1);
+      block-size: var(--space-1);
+      background: currentColor;
+      offset-path: inset(0 round var(--radius-lg));
+      animation: vx-lumen-orbit calc(var(--duration-world) * 2) linear var(--lag) infinite paused;
+    }
+    & .vx-assistant-composer__signal i:nth-child(1) { --dot: 0; color: var(--accent-ink); }
+    & .vx-assistant-composer__signal i:nth-child(2) { --dot: 1; color: var(--accent-indicator); }
+    & .vx-assistant-composer__signal i:nth-child(3) { --dot: 2; color: var(--accent-border); }
+    & .vx-assistant-composer__signal i:nth-child(4) { --dot: 3; color: var(--accent-soft); }
+    & .vx-assistant-composer__signal i::after { animation-delay: calc(var(--lag) - var(--duration-world)); }
+    & [data-answer-phase="waiting"] .vx-assistant-composer__signal {
+      opacity: 1;
+      & i::before, & i::after { animation-play-state: running; }
+    }
+    & [data-answer-preview] .vx-assistant-avatar {
+      animation: vx-lumen-writing var(--duration-world) var(--ease-symmetric) infinite;
+    }
+  }
+}
+@keyframes vx-lumen-orbit { to { offset-distance: 100%; } }
+@keyframes vx-lumen-writing {
+  50% { box-shadow: var(--shadow-accent-glow); background-color: var(--accent-wash); }
+}
+
 @keyframes vx-assistant-message-in {
   from { opacity: 0; translate: 0 calc(var(--arrive-rise) / 2); }
 }

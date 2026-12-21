@@ -44,6 +44,8 @@ async function freezeAt(page: Page, fraction: number) {
       const target = (animation.effect as KeyframeEffect | null)?.target as Element | undefined;
       if (!target?.closest("dialog")) continue;
       const end = Number(animation.effect!.getComputedTiming().endTime ?? 0);
+      // The welcome star keeps rippling independently of the layout.
+      if (!Number.isFinite(end)) continue;
       animation.pause();
       animation.currentTime = end * value;
     }
@@ -72,12 +74,13 @@ async function checkSeams(page: Page, dialog: Locator) {
     await page.evaluate(() => {
       for (const animation of document.getAnimations()) {
         const target = (animation.effect as KeyframeEffect | null)?.target as Element | undefined;
-        if (target?.closest("dialog")) animation.play();
+        if (target?.closest("dialog") && Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.play();
       }
     });
     await expect.poll(() => page.locator(".vx-assistant-dialog").evaluate((node, wantMax) => {
       const isMax = node.classList.contains("vx-assistant-dialog--maximized");
-      const running = node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length;
+      const running = node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running"
+        && !(animation instanceof CSSAnimation && animation.animationName === "vx-lumen-ripple")).length;
       return isMax === wantMax && !node.hasAttribute("data-gliding") && running === 0;
     }, maximized), { timeout: 5000 }).toBe(true);
     const landed = await seamRects(page);
@@ -100,7 +103,8 @@ test("Lumen widens its transcript and composer on large displays", async ({ page
   await expect(dialog).toBeVisible();
   // The baseline is the column once the dialog has no transition left running.
   const settled = () => expect.poll(() => page.locator(".vx-assistant-dialog").evaluate((node) =>
-    node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length), { timeout: 10_000 }).toBe(0);
+    node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running"
+        && !(animation instanceof CSSAnimation && animation.animationName === "vx-lumen-ripple")).length), { timeout: 10_000 }).toBe(0);
   await settled();
   const widths = () => dialog.evaluate(node =>
     [".vx-assistant-transcript-box", ".vx-assistant-composer"].map(selector =>
@@ -149,7 +153,8 @@ test("Lumen's maximize and restore seams match both layouts", async ({ page }) =
   const dialog = page.getByRole("dialog", { name: "Lumen" });
   await expect(dialog).toBeVisible();
   const settled = () => expect.poll(() => page.locator(".vx-assistant-dialog").evaluate((node) =>
-    node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length), { timeout: 10_000 }).toBe(0);
+    node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running"
+        && !(animation instanceof CSSAnimation && animation.animationName === "vx-lumen-ripple")).length), { timeout: 10_000 }).toBe(0);
   await settled();
 
   await checkSeams(page, dialog);

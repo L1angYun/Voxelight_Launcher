@@ -337,6 +337,8 @@
   --delay-stagger: calc(var(--duration-exit) / 2);
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-exit: cubic-bezier(.4, 0, 1, 1);
+  /* MOTION.easeInOut for light that starts and settles at rest. */
+  --ease-symmetric: cubic-bezier(.45, 0, .55, 1);
   /* 层级与不透明度 */
   --z-chrome: 10;
   --z-popover: 60;

@@ -221,6 +221,7 @@
 }
 @starting-style { .vx-launch-steps { opacity: 0; } }
 .vx-launch-steps ol {
+  position: relative;
   display: flex;
   align-items: center;
   flex: 1;
@@ -259,6 +260,24 @@
 /* Only the incoming link carries a signal. Its key is the phase, so a
    new byte count cannot start the pulse again or leave old trails. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  /* One light follows the active node, even when a step is skipped or
+     a new update arrives in the middle of the previous glide. */
+  .vx-home[data-motion-tier="full"] .vx-launch-steps ol:has([data-state="active"])::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    width: var(--space-1);
+    height: var(--space-1);
+    background: var(--accent-indicator);
+    box-shadow: var(--shadow-accent-glow);
+    left: calc((100% - var(--icon-md)) * var(--step-position) + var(--icon-md) / 2);
+    top: calc(100% + var(--space-1));
+    translate: -50% 0;
+    transition: left var(--duration-slow) var(--ease-world);
+  }
+  .vx-home:has(.vx-gate__flight[d]) .vx-launch-steps ol::after {
+    animation: vx-step-depart var(--duration-fast) var(--ease-out) var(--duration-slow) forwards;
+  }
   .vx-home[data-motion-tier="full"] .vx-launch-steps__node::before {
     content: "";
     position: absolute;
@@ -299,6 +318,7 @@
     }
   }
 }
+@keyframes vx-step-depart { to { opacity: 0; } }
 @keyframes vx-step-travel {
   from { transform: translateX(-50%) scaleX(0); opacity: 0; }
   32% { opacity: 1; }

@@ -57,6 +57,39 @@ test("Aurora keeps the feet planted through the gate, handoff and clean return",
   await expect(art).toHaveCount(0);
 });
 
+test("Aurora carries the accent from the last step to the foot of the solid gate", async ({ page }) => {
+  await openHome(page, { worldMaterial: "solid", launchProgress: [.3] });
+  await page.locator("[data-launch-primary]").click();
+  const last = page.locator('[data-launch-step="starting"]');
+  await expect(last).toBeVisible();
+  await page.evaluate(() => (window as unknown as {
+    __fixtureLaunchStep(stage: string, failed: boolean): void;
+  }).__fixtureLaunchStep("complete", false));
+  const gate = page.locator(".vx-launch-lights");
+  await expect(gate.locator("defs [data-gate-material]")).toHaveAttribute("data-gate-material", "solid");
+  await expect(last).toHaveAttribute("aria-current", "step");
+  const path = gate.locator(".vx-gate__flight[d]");
+  await expect(path).toHaveCount(1);
+  const route = await path.evaluate(el => {
+    const curve = el as SVGPathElement;
+    const start = curve.getPointAtLength(0);
+    const end = curve.getPointAtLength(curve.getTotalLength());
+    const sample = document.createElement("span");
+    sample.style.color = "var(--accent-ink)";
+    document.body.append(sample);
+    const accent = getComputedStyle(sample).color;
+    sample.remove();
+    return { start: start.x, end: [end.x, end.y], stroke: getComputedStyle(curve).stroke, accent };
+  });
+  expect(route.start).toBeLessThan(0);
+  expect(route.end[0]).toBeCloseTo(94, 0);
+  expect(route.end[1]).toBeCloseTo(413, 0);
+  expect(route.stroke).toBe(route.accent);
+  await finishLaunch(page);
+  await expect(gate).toHaveAttribute("data-moment", "handoff");
+  await expect(path).toHaveCount(1);
+});
+
 test("Aurora closes the gate on cancellation without a successful handoff", async ({ page }) => {
   await openHome(page);
   const art = page.locator(".vx-launch-lights");

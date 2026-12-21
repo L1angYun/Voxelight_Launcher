@@ -1,4 +1,5 @@
 import { Boxes, CircleX, Coffee, FileSearch, FolderDown, Play, UserRoundCheck } from "lucide-react";
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
 const icons = {
@@ -44,7 +45,7 @@ export function LaunchSteps({ current, failed, checkAccount }: {
   const labels = steps.map(step => t(`home:launchSteps.${step}`));
   return (
     <div className="vx-launch-steps">
-      <ol aria-label={t("home:progress")}>
+      <ol aria-label={t("home:progress")} style={{ "--step-position": index / (steps.length - 1) } as CSSProperties}>
         {steps.map((step, i) => {
           const active = step === current;
           const state = active ? (failed ? "failed" : "active") : i < index ? "past" : "pending";

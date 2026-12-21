@@ -368,7 +368,7 @@ void main() {
     vec3 cell = aPos * side;
     cell.xy = roll * cell.xy / (abs(cs) + abs(sn));
     float arc = 4. * turn * (1. - turn);
-    p = vec3(c.x, h + pitch * mix(1.1, 1.5, uLat) * arc * weight - .5 * side * cr, c.y) + cell;
+    p = vec3(c.x, h + pitch * 1.85 * arc * weight - .5 * side * cr, c.y) + cell;
     vN.xy = roll * aNor.xy;
     if (abs(aNor.x) > .5) vL.x = aPos.y;
     vCr = 1.;

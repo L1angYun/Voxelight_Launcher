@@ -21,18 +21,24 @@ const MARK = [
 ];
 
 /** Lumen's mark where an icon goes (the top bar). It takes the current colour. */
-export function LumenMark({ className, width = 16, height = 16 }: { className?: string; width?: number | string; height?: number | string }) {
+export function LumenMark({ className, width = 16, height = 16, activity }: {
+  className?: string;
+  width?: number | string;
+  height?: number | string;
+  activity?: "waiting" | "writing" | null;
+}) {
   return (
-    <svg className={cn("vx-lumen-mark", className)} width={width} height={height} viewBox="0 0 20 20" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
+    <svg className={cn("vx-lumen-mark", className)} data-activity={activity ?? undefined} width={width} height={height} viewBox="0 0 20 20" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
       {MARK.map(({ x, y, size }) => (
         <rect key={`${x},${y}`} data-core={x === 0 && y === 0 || undefined}
+          style={{ "--vx-star-step": Math.abs(x) + Math.abs(y) } as CSSProperties}
           x={10 + x * 4 - size / 2} y={10 + y * 4 - size / 2} width={size} height={size} />
       ))}
     </svg>
   );
 }
 
-/** Lumen's mark over an empty conversation; its light spreads from the middle once. */
+/** Lumen's mark over an empty conversation; its dots settle into a slow ripple. */
 export function LumenStar({ className }: { className?: string }) {
   return (
     <svg className={cn("vx-lumen-star", className)} viewBox="0 0 80 80" shapeRendering="crispEdges" aria-hidden="true" focusable="false">

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import { expect, test } from "@playwright/test";
+import { installLauncherFixture } from "./fixtures";
+
+type StreamWindow = Window & {
+  __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+  __VX_EMIT__: (name: string, value: unknown) => void;
+  previewAnswer?: () => void;
+  finishAnswer?: () => void;
+};
+
+for (const reduced of [false, true]) {
+  test(`Aurora keeps the streamed answer in place with ${reduced ? "reduced" : "full"} motion`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+    await installLauncherFixture(page, {
+      language: "en-US", effects: "full", firstInstanceName: "Aurora",
+      assistant: { model: "Aurora", baseUrl: "http://127.0.0.1:11434/v1" },
+    });
+    // Hold the command open until the preview has been read and measured.
+    await page.addInitScript(() => {
+      const w = window as unknown as StreamWindow;
+      const api = w.__TAURI_INTERNALS__;
+      const invoke = api.invoke;
+      api.invoke = async (name, args) => {
+        const result = await invoke(name, args);
+        if (name === "assistant_chat" && args?.streamId) {
+          const text = "**Aurora** is ready.";
+          const { sessionId } = args.request as { sessionId: string };
+          await new Promise<void>(resolve => {
+            w.previewAnswer = () => w.__VX_EMIT__("lumen://answer", {
+              sessionId, streamId: args.streamId, seq: 1, text,
+            });
+            w.finishAnswer = resolve;
+          });
+          (result as { reply: string }).reply = text;
+        }
+        return result;
+      };
+    });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await page.locator("[data-launch-primary]").focus();
+    await page.keyboard.press("Control+Shift+K");
+    const dialog = page.getByRole("dialog", { name: "Lumen" });
+    const running = (name: string) => dialog.evaluate((node, animationName) =>
+      node.getAnimations({ subtree: true }).some(a => a instanceof CSSAnimation
+        && a.animationName === animationName && a.playState === "running"), name);
+    await expect(dialog.locator(".vx-lumen-star")).toBeVisible();
+    await expect.poll(() => running("vx-lumen-ripple")).toBe(!reduced);
+    const input = dialog.locator("textarea");
+    await input.fill("Is Aurora ready?");
+    await input.press("Enter");
+    await page.waitForFunction(() => Boolean((window as unknown as StreamWindow).previewAnswer));
+    await expect(dialog.locator(".vx-assistant-thinking")).toBeVisible();
+    await expect.poll(() => running("vx-lumen-orbit")).toBe(!reduced);
+    await page.evaluate(() => (window as unknown as StreamWindow).previewAnswer!());
+    const body = dialog.locator("[data-streamed] strong").filter({ hasText: /^Aurora$/ });
+    const preview = dialog.locator("[data-answer-preview] strong");
+    await expect(preview).toHaveText("Aurora");
+    await expect(dialog.locator(".vx-assistant-thinking")).toHaveCount(0);
+    await expect.poll(() => running("vx-lumen-orbit")).toBe(false);
+    await expect.poll(() => running("vx-lumen-writing")).toBe(!reduced);
+    await dialog.evaluate(async node => {
+      await document.fonts.ready;
+      await Promise.allSettled(node.getAnimations({ subtree: true })
+        .filter(a => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime))
+        .map(a => a.finished));
+    });
+    const top = await preview.evaluate(node => node.getBoundingClientRect().top);
+    await page.evaluate(() => (window as unknown as StreamWindow).finishAnswer!());
+    await expect(preview).toHaveCount(0);
+    await expect(dialog.locator(".vx-assistant-message--assistant")).toHaveCount(1);
+    await expect(dialog.locator(".vx-assistant-traces")).toBeVisible();
+    await expect(body).toBeVisible();
+    expect(Math.abs(await body.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThanOrEqual(1);
+  });
+}

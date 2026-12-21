@@ -499,7 +499,18 @@ impl Sessions {
         Ok(id)
     }
 
+    #[cfg(test)]
     pub async fn run(&self, owner: &str, ctx: &ToolContext, input: Input) -> Result<Reply, String> {
+        self.run_with_stream(owner, ctx, input, None).await
+    }
+
+    pub(super) async fn run_with_stream(
+        &self,
+        owner: &str,
+        ctx: &ToolContext,
+        input: Input,
+        stream_id: Option<String>,
+    ) -> Result<Reply, String> {
         let wake = matches!(&input, Input::Wake(_));
         let id = match &input {
             Input::Start(r) => r.session_id.clone(),
@@ -585,7 +596,7 @@ impl Sessions {
         ctx.turn = Some(turn.signal.clone());
         let first_step = turn.steps.len();
         let wake_prompt = wake.then(|| request.messages[0].content.trim().to_owned());
-        let result = llm::run_in_session(&ctx, request, &mut turn, &registry).await;
+        let result = llm::run_with_stream(&ctx, request, &mut turn, &registry, stream_id).await;
         let current = turn.snapshot.check(&ctx.state);
         let mut slots = self.lock();
         let now = self.now();

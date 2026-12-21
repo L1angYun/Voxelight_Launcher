@@ -40,6 +40,7 @@ import { ChildReport } from "./ChildReport";
 import { mapTraceStatus, visibleSummary } from "./traceSteps";
 import { useAssistantGlide } from "./useAssistantGlide";
 import { CUSTOM_PRESET, presetFor } from "../settings/assistantPresets";
+import { createLiveAnswer, LiveAnswer } from "./LiveAnswer";
 import "./assistant.css";
 
 interface TranscriptEntry extends ChatMessage {
@@ -49,6 +50,16 @@ interface TranscriptEntry extends ChatMessage {
   sessionId?: string;
   /** The model stopped at its length limit; what it wrote is shown with this note. */
   cutOff?: LauncherError;
+  streamed?: boolean;
+}
+
+/** Keep the text at its preview position when the final tool and reasoning rows arrive. */
+function MessageText({ entry }: { entry: TranscriptEntry }) {
+  if (!entry.content) return null;
+  return entry.role === "assistant" ? (
+    <MarkdownText text={entry.content} headingLevel={2} lineBreaks
+      className="vx-assistant-message__body vx-assistant-message__body--markdown" />
+  ) : <p className="vx-assistant-message__body">{entry.content}</p>;
 }
 
 /** Why a conversation ended: another service, a fresh start (the dialog
@@ -245,6 +256,8 @@ export function AssistantDialog({
   const [entries, setEntries] = useState<TranscriptItem[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [answerPhase, setAnswerPhase] = useState<"waiting" | "writing" | null>(null);
+  const liveAnswer = useRef<ReturnType<typeof createLiveAnswer> | null>(null);
   const [requestError, setError] = useState<LauncherError | null>(null);
   const [refreshError, setRefreshError] = useState<LauncherError | null>(null);
   const error = requestError ?? refreshError;
@@ -319,6 +332,9 @@ export function AssistantDialog({
 
   const invalidateSession = useCallback(() => {
     stopChildWatch();
+    liveAnswer.current?.stop();
+    liveAnswer.current = null;
+    setAnswerPhase(null);
     generationRef.current += 1;
     inFlightRef.current = false;
     const wake = wakeIdRef.current;
@@ -517,7 +533,7 @@ export function AssistantDialog({
     }
   }, [onMutated]);
 
-  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number) => {
+  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: boolean) => {
     if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
       refreshNeededRef.current = true;
     }
@@ -543,7 +559,7 @@ export function AssistantDialog({
         traces: response.traces,
         sessionId: response.sessionEnded ? undefined : response.sessionId,
         steps: response.steps,
-        cutOff,
+        cutOff, streamed,
       };
       entriesRef.current = [...entriesRef.current, entry];
       setEntries(entriesRef.current);
@@ -574,6 +590,23 @@ export function AssistantDialog({
     lastRequestRef.current = null;
     setError(null);
     setBusy(true);
+    const live = createLiveAnswer();
+    liveAnswer.current = live;
+    setAnswerPhase("waiting");
+    const preview = {
+      signal: live.signal,
+      show(text: string) {
+        if (live.signal.aborted || liveAnswer.current !== live) return;
+        if (Boolean(text) !== Boolean(live.read())) setAnswerPhase(text ? "writing" : "waiting");
+        live.show(text);
+      },
+    };
+    function endPreview() {
+      live.stop();
+      if (liveAnswer.current !== live) return;
+      liveAnswer.current = null;
+      setAnswerPhase(null);
+    }
     let writePossible = false;
     let watch: ChildWatch | null = null;
     try {
@@ -592,7 +625,7 @@ export function AssistantDialog({
           return;
         }
         wakeIdRef.current = sessionId;
-        response = await assistantWake({ sessionId, prompt: action.prompt });
+        response = await assistantWake({ sessionId, prompt: action.prompt }, preview);
         if (mountedRef.current && generation === generationRef.current && response.wakeContextAvailable) {
           // The next question starts from the diagnosis, never a previously
           // active chat. Rust owns and consumes the two plain strings.
@@ -608,10 +641,10 @@ export function AssistantDialog({
         setAllowedIds(new Set());
         writePossible = true;
         watch = await watchChildren(action.request.sessionId);
-        response = await resumeAssistantTurn(action.request);
+        response = await resumeAssistantTurn(action.request, preview);
       } else if (action.kind === "retry") {
         watch = await watchChildren(action.request.sessionId);
-        response = await retryAssistantAnswer(action.request);
+        response = await retryAssistantAnswer(action.request, preview);
       } else {
         const useAuto = action.useAuto || afterWakeRef.current?.useAuto;
         const sessionId = sessionIdRef.current
@@ -632,13 +665,15 @@ export function AssistantDialog({
         writePossible = status.permission !== "readOnly";
         const afterWake = afterWakeRef.current?.id;
         afterWakeRef.current = undefined;
-        response = await assistantChat({ sessionId, prompt: action.prompt, afterWake, useAuto: action.useAuto });
+        response = await assistantChat({ sessionId, prompt: action.prompt, afterWake, useAuto: action.useAuto }, preview);
       }
       // The reply's traces are the record; progress of this turn ends here.
       watch?.reconcile(response);
       if (generation === generationRef.current) setChildLive(null);
-      await applyResponse(response, generation);
+      endPreview();
+      await applyResponse(response, generation, Boolean(live.read()));
     } catch (cause) {
+      endPreview();
       // A cancelled or lost reply can hide a committed write. Refresh after
       // the worker settles, even if its conversation has already closed.
       if (writePossible) {
@@ -673,6 +708,7 @@ export function AssistantDialog({
       }
       setError(failure);
     } finally {
+      endPreview();
       if (generation === generationRef.current) {
         inFlightRef.current = false;
         lastTurnAtRef.current = Date.now();
@@ -951,7 +987,7 @@ export function AssistantDialog({
       description={headerMeta}
       closeLabel={t("common:a11y.closeDialog")}
       className={sheetMaximized ? "vx-assistant-dialog vx-assistant-dialog--maximized" : "vx-assistant-dialog"}
-      titleIcon={<LumenMark width={20} height={20} />}
+      titleIcon={<LumenMark width={20} height={20} activity={answerPhase} />}
       headerActions={<>
         {switcher && status ? (
           <Select
@@ -976,7 +1012,7 @@ export function AssistantDialog({
         />
       </>}
     >
-      <div className="vx-assistant-shell" data-testid="assistant-dialog-body">
+      <div className="vx-assistant-shell" data-testid="assistant-dialog-body" data-answer-phase={answerPhase ?? undefined}>
         <div className="vx-assistant-bar">
           <span className="vx-assistant-status" data-ready={ready ? "true" : "false"}>
             <StatusMark state={status ? (ready ? "ok" : "warning") : "busy"} size="sm" />
@@ -1064,6 +1100,7 @@ export function AssistantDialog({
               ) : (
                 <article
                   key={entry.id}
+                  data-streamed={entry.streamed || undefined}
                   className={`vx-assistant-message vx-assistant-message--${entry.role}`}
                 >
                   {entry.role === "user" ? null : (
@@ -1076,6 +1113,7 @@ export function AssistantDialog({
                       ? t("shell:assistant.roleUser")
                       : t("shell:assistant.roleAssistant")}
                   </span>
+                  {entry.streamed ? <MessageText entry={entry} /> : null}
                   {entry.role === "assistant" && entry.steps?.length ? (
                     // A closed conversation takes its reasoning text with it.
                     <ReasoningRow key={entry.sessionId ?? "closed"} steps={entry.steps} sessionId={entry.sessionId} />
@@ -1103,13 +1141,7 @@ export function AssistantDialog({
                       summaryClassName="vx-assistant-trace__summary"
                     />
                   ) : null}
-                  {/* Models answer in Markdown; the player's own words stay exactly as typed. */}
-                  {entry.content && entry.role === "assistant" ? (
-                    <MarkdownText text={entry.content} headingLevel={2} lineBreaks
-                      className="vx-assistant-message__body vx-assistant-message__body--markdown" />
-                  ) : entry.content ? (
-                    <p className="vx-assistant-message__body">{entry.content}</p>
-                  ) : null}
+                  {entry.streamed ? null : <MessageText entry={entry} />}
                   {entry.cutOff ? (
                     <span className="vx-assistant-message__role">{errorMessage(entry.cutOff)}</span>
                   ) : null}
@@ -1118,9 +1150,11 @@ export function AssistantDialog({
               ))
             )}
 
-            {busy ? (
+            {answerPhase === "writing" && liveAnswer.current ? (
+              <LiveAnswer answer={liveAnswer.current} transcript={transcriptRef} atLatest={atLatestRef} />
+            ) : answerPhase === "waiting" ? (
               <div className="vx-assistant-thinking" role="status">
-                <span className="vx-assistant-avatar" aria-hidden="true"><LumenMark width={16} height={16} /></span>
+                <span className="vx-assistant-avatar" aria-hidden="true"><LumenMark activity="waiting" /></span>
                 <span className="vx-assistant-thinking__dots" aria-hidden="true"><i /><i /><i /></span>
                 <span>{t("shell:assistant.thinking")}</span>
                 {childLive ? (
@@ -1308,6 +1342,7 @@ export function AssistantDialog({
             </p>
           ) : null}
           <div className="vx-assistant-composer__field" data-disabled={busy || locked || undefined}>
+          <span className="vx-assistant-composer__signal" aria-hidden="true"><i /><i /><i /><i /></span>
           <textarea
             ref={textareaRef}
             data-dialog-autofocus=""

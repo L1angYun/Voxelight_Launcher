@@ -349,7 +349,7 @@ describe("AssistantDialog", () => {
 
     await act(async () => buttonByText("Approve and run").click());
     expect(commandMock).toHaveBeenLastCalledWith("resume_assistant_turn", {
-      request: { sessionId: "session", handle: "approve", approved: ["call_write_1"], denied: [] },
+      streamId: expect.any(String), request: { sessionId: "session", handle: "approve", approved: ["call_write_1"], denied: [] },
     });
     expect(document.body.textContent).toContain("Updated notes for Fabric Test.");
     expect(onMutated).toHaveBeenCalledTimes(1);
@@ -383,7 +383,7 @@ describe("AssistantDialog", () => {
     });
     expect(document.querySelector('[data-testid="lumen-wake-banner"]')?.textContent).toContain("exit code 1");
     expect(onConsumeWake).toHaveBeenCalledTimes(1);
-    expect(commandMock).toHaveBeenCalledWith("assistant_wake", { request: { sessionId: "wake", prompt: "Diagnose the crash for Modded 1.21" } });
+    expect(commandMock).toHaveBeenCalledWith("assistant_wake", { streamId: expect.any(String), request: { sessionId: "wake", prompt: "Diagnose the crash for Modded 1.21" } });
     expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, wake: true });
     expect(document.body.textContent).toContain("Crash caused by missing Fabric API dependency.");
   });
@@ -521,7 +521,7 @@ describe("AssistantDialog", () => {
 
     await act(async () => buttonByText("Run selected").click());
     expect(commandMock).toHaveBeenLastCalledWith("resume_assistant_turn", {
-      request: { sessionId: "session", handle: "approve", approved: ["c_save"], denied: ["c_install", "c_loader"] },
+      streamId: expect.any(String), request: { sessionId: "session", handle: "approve", approved: ["c_save"], denied: ["c_install", "c_loader"] },
     });
     expect(document.body.textContent).toContain("Saved the server only.");
   });
@@ -559,13 +559,13 @@ describe("AssistantDialog", () => {
     expect(textarea.value).toBe("Look at my crash");
     await act(async () => sendButton().click());
     expect(commandMock).toHaveBeenCalledWith("assistant_chat", {
-      request: { sessionId: "session", prompt: "Look at my crash" },
+      streamId: expect.any(String), request: { sessionId: "session", prompt: "Look at my crash" },
     });
     expect(document.body.textContent).toContain("Lumen already made several changes for this message");
 
     await act(async () => buttonByText("Deny all").click());
     expect(commandMock).toHaveBeenLastCalledWith("resume_assistant_turn", {
-      request: { sessionId: "session", handle: "approve", approved: [], denied: ["a", "b"] },
+      streamId: expect.any(String), request: { sessionId: "session", handle: "approve", approved: [], denied: ["a", "b"] },
     });
     const lastRequest = (commandMock.mock.lastCall?.[1] as { request: Record<string, unknown> }).request;
     expect(lastRequest).not.toHaveProperty("wake");
@@ -578,6 +578,55 @@ describe("AssistantDialog", () => {
     });
     const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
     const transcript = () => document.querySelector(".vx-assistant-transcript")?.textContent;
+
+    it("shows Aurora before the command settles, then commits only the final answer", async () => {
+      let finish!: (v: AssistantTurnResponse) => void;
+      const pending = new Promise<AssistantTurnResponse>(resolve => { finish = resolve; });
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session").mockReturnValueOnce(pending);
+      await renderDialog();
+      await askStarter();
+      const streamId = commandMock.mock.calls.find(([name]) => name === "assistant_chat")?.[1]?.streamId;
+      expect(streamId).toEqual(expect.any(String));
+      const send = (seq: number, text: string, override = {}) => act(async () => {
+        tauriEvents.emit("lumen://answer", { sessionId: "session", streamId, seq, text, ...override });
+      });
+      await send(1, "**Aurora**");
+      const preview = () => document.querySelector("[data-answer-preview]");
+      expect(preview()?.querySelector("strong")?.textContent).toBe("Aurora");
+      await send(3, "**Aurora** 正在生成");
+      await send(2, "late");
+      await send(4, "another session", { sessionId: "other" });
+      await send(5, "another request", { streamId: "other" });
+      expect(preview()?.textContent).toContain("Aurora 正在生成");
+      await send(6, "");
+      expect(preview()).toBeNull();
+      await send(7, "Aurora 最终");
+      await act(async () => finish(answer("Aurora 最终回复", [
+        { id: "c", name: "list_instances", arguments: {}, tier: "readOnly", status: "executed", summary: "" },
+      ])));
+      expect(preview()).toBeNull();
+      expect(document.querySelectorAll(".vx-assistant-message--assistant")).toHaveLength(1);
+      expect(transcript()).toContain("Aurora 最终回复");
+      const body = document.querySelector("[data-streamed] .vx-assistant-message__body");
+      expect(body?.nextElementSibling?.classList.contains("vx-assistant-traces")).toBe(true);
+      expect(tauriEvents.count("lumen://answer")).toBe(0);
+    });
+
+    it("drops the Aurora preview and listener immediately when Clear stops a turn", async () => {
+      let finish!: (v: AssistantTurnResponse) => void;
+      const pending = new Promise<AssistantTurnResponse>(resolve => { finish = resolve; });
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce("session").mockReturnValueOnce(pending);
+      await renderDialog();
+      await askStarter();
+      const streamId = commandMock.mock.calls.find(([name]) => name === "assistant_chat")?.[1]?.streamId;
+      const emit = () => tauriEvents.emit("lumen://answer", { sessionId: "session", streamId, seq: 1, text: "Aurora" });
+      await act(async () => emit());
+      expect(transcript()).toContain("Aurora");
+      await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-composer__actions button")!.click());
+      expect(tauriEvents.count("lumen://answer")).toBe(0);
+      await act(async () => { emit(); finish(answer("Aurora ended")); });
+      expect(transcript()).not.toContain("Aurora");
+    });
 
     it("reads the reply's Markdown and shows the player's own words as typed", async () => {
       commandMock.mockImplementation(async (name) => {
@@ -888,7 +937,7 @@ describe("AssistantDialog", () => {
           { profileId: "p", revision: 7, wake: true, useAuto: true },
           { profileId: "p", revision: 7, wake: true, useAuto: true },
         ]);
-      expect(commandMock).toHaveBeenCalledWith("assistant_wake", { request: { sessionId: "wake-2", prompt: "Diagnose this crash" } });
+      expect(commandMock).toHaveBeenCalledWith("assistant_wake", { streamId: expect.any(String), request: { sessionId: "wake-2", prompt: "Diagnose this crash" } });
       expect(requests()).toEqual([]);
       expect(transcript()?.split("Diagnose this crash")).toHaveLength(2);
       expect(transcript()).toContain("Missing dependency");
@@ -1492,7 +1541,9 @@ describe("AssistantDialog", () => {
     expect(document.body.textContent).toContain("Retried successfully.");
     const requests = commandMock.mock.calls.filter(([name]) => name === "assistant_chat");
     expect(requests).toHaveLength(2);
-    expect(requests[1][1]).toEqual(requests[0][1]);
+    expect(requests[1][1]?.request).toEqual(requests[0][1]?.request);
+    expect(requests[1][1]?.streamId).toEqual(expect.any(String));
+    expect(requests[1][1]?.streamId).not.toEqual(requests[0][1]?.streamId);
     expect([...document.querySelectorAll(".vx-assistant-message__body")].map((node) => node.textContent))
       .toEqual(["Summarize my instances and installed versions.", "Retried successfully."]);
   });
@@ -1576,7 +1627,7 @@ describe("AssistantDialog", () => {
       await approve();
       expect(document.querySelector('[role="alert"]')?.textContent).toContain(message);
       await retry();
-      expect(requests()[2]).toEqual(["retry_assistant_answer", { request: { sessionId: "session", handle: answered } }]);
+      expect(requests()[2]).toEqual(["retry_assistant_answer", { streamId: expect.any(String), request: { sessionId: "session", handle: answered } }]);
       expect(document.querySelector(".vx-assistant-transcript")?.textContent).toContain("Saved.");
     });
 
@@ -1595,7 +1646,7 @@ describe("AssistantDialog", () => {
       expect(document.querySelector('[data-testid="lumen-approval"][data-present="true"]')).toBeNull();
       expect(document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")?.disabled).toBe(false);
       await retry();
-      expect(requests()[2]).toEqual(["retry_assistant_answer", { request: { sessionId: "session", handle: answered } }]);
+      expect(requests()[2]).toEqual(["retry_assistant_answer", { streamId: expect.any(String), request: { sessionId: "session", handle: answered } }]);
       expect(onMutated).not.toHaveBeenCalled();
     });
 
@@ -1617,8 +1668,8 @@ describe("AssistantDialog", () => {
       commandMock.mockResolvedValueOnce(turn({ reply: "The notes are saved." }));
       await retry();
       expect(requests().slice(2)).toEqual([
-        ["retry_assistant_answer", { request: { sessionId: "session", handle: answered } }],
-        ["retry_assistant_answer", { request: { sessionId: "session", handle: "answer-again" } }],
+        ["retry_assistant_answer", { streamId: expect.any(String), request: { sessionId: "session", handle: answered } }],
+        ["retry_assistant_answer", { streamId: expect.any(String), request: { sessionId: "session", handle: "answer-again" } }],
       ]);
       expect(document.querySelector(".vx-assistant-error")).toBeNull();
       expect(document.querySelector(".vx-assistant-transcript")?.textContent).toContain("The notes are saved.");
@@ -1680,7 +1731,7 @@ describe("AssistantDialog", () => {
         .mockResolvedValueOnce(turn({ sessionId: "another", reply: "New answer" }));
       await askTyped("New prompt");
       expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "session" });
-      expect(requests()[1]).toEqual(["assistant_chat", { request: { sessionId: "another", prompt: "New prompt" } }]);
+      expect(requests()[1]).toEqual(["assistant_chat", { streamId: expect.any(String), request: { sessionId: "another", prompt: "New prompt" } }]);
       expect(document.querySelector(".vx-assistant-error")).toBeNull();
     });
 

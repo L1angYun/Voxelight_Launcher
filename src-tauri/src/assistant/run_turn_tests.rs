@@ -2111,7 +2111,7 @@ fn an_unsolicited_call_cannot_be_accepted_with_tools_unavailable() {
         let result = send_provider_request(
             &client, &snapshot, &url, None,
             &chat_payload(&snapshot.profile, &[json!({"role":"user","content":"Look"})], &[], None, &json!({}), false),
-            &[], None, &json!({}), true, false,
+            &[], None, &json!({}), true, false, None,
         ).await;
         assert_eq!(result.err().as_deref(), Some("assistant.invalidReplay"));
     });

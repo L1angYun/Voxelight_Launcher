@@ -472,7 +472,7 @@ fn extract_tags(
 
 // A fenced example inside the block must not turn the remaining reasoning
 // into an answer. A second unclosed opening tag is ambiguous, so fail closed.
-fn closing_tag(raw: &str) -> Option<usize> {
+pub(super) fn closing_tag(raw: &str) -> Option<usize> {
     let mut fence: Option<(u8, usize)> = None;
     let mut offset = 0;
     for line in raw.split_inclusive('\n') {

@@ -8,15 +8,32 @@
   color: var(--accent-ink);
   fill: var(--gate-core);
   pointer-events: none;
-  transform-origin: 50% 90%;
+  transform-origin: 50% 100%;
 }
-.vx-gate__block { animation: vx-gate-assemble var(--duration-normal) var(--ease-out) backwards; }
-.vx-gate__rim { animation: vx-gate-trace var(--duration-ambient) var(--ease-out) backwards; }
-.vx-gate__halo { animation: vx-gate-light var(--duration-ambient) var(--ease-out) both; }
-.vx-gate__spark { animation: vx-gate-inward var(--duration-sweep) linear both; }
-.vx-launch-lights[data-moment="cancel"] { animation: vx-gate-withdraw var(--duration-normal) var(--ease-out) both; }
+.vx-launch-lights:has(.vx-gate__flight[d]) {
+  overflow: visible;
+  --gate-lead: calc(var(--duration-slow) + var(--duration-sweep));
+}
+.vx-gate__flight[d] {
+  stroke-dasharray: .08 1.1;
+  filter: drop-shadow(0 0 var(--space-1) var(--accent-indicator));
+  animation: vx-gate-flight var(--duration-ambient) var(--ease-symmetric) var(--duration-slow) both;
+}
+@keyframes vx-gate-flight {
+  from { opacity: 0; stroke-dashoffset: .08; }
+  16%, 84% { opacity: 1; }
+  to { opacity: 0; stroke-dashoffset: -1; }
+}
+.vx-gate__block { animation: vx-gate-assemble var(--duration-sweep) var(--ease-world) backwards; }
+.vx-gate__rim { animation: vx-gate-trace var(--duration-ambient) var(--ease-symmetric) calc(var(--gate-lead, 0s) + var(--duration-exit)) backwards; }
+.vx-gate__halo {
+  transform-origin: 50% 96%;
+  animation: vx-gate-light calc(var(--duration-ambient) + var(--duration-normal)) var(--ease-symmetric) var(--gate-lead, 0s) both;
+}
+.vx-gate__spark { animation: vx-gate-inward calc(var(--duration-sweep) + var(--duration-normal)) var(--ease-symmetric) both; }
+.vx-launch-lights[data-moment="cancel"] { animation: vx-gate-withdraw var(--duration-sweep) var(--ease-symmetric) both; }
 .vx-launch-lights[data-moment="handoff"] {
-  animation: vx-gate-close calc(var(--duration-ambient) + var(--duration-normal)) var(--ease-exit) both;
+  animation: vx-gate-close calc(var(--duration-ambient) * 2) var(--ease-symmetric) var(--gate-lead, 0s) both;
 }
 .vx-launch-lights[data-moment="return"] {
   color: var(--camp-flame);
@@ -29,21 +46,31 @@
 .vx-camp__fire { animation: vx-camp-kindle var(--duration-slow) var(--ease-out) var(--duration-spring-enter) both; }
 
 @keyframes vx-gate-assemble {
-  from { opacity: 0; transform: translate(0, 2%); }
+  from { opacity: 0; transform: translate(-5%, 7%); }
   to { opacity: 1; transform: translate(0, 0); }
 }
-@keyframes vx-gate-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes vx-gate-light { from { opacity: 0; } to { opacity: var(--opacity-decor-strong); } }
-@keyframes vx-gate-inward {
-  0% { opacity: 0; transform: translate(-46%, 8%); }
-  32% { opacity: 1; transform: translate(-37%, -5%); }
-  74% { opacity: 1; transform: translate(-20%, -12%); }
-  100% { opacity: 0; transform: translate(0, 0); }
+@keyframes vx-gate-trace {
+  from { opacity: 0; stroke-dashoffset: 1; }
+  24% { opacity: var(--opacity-decor-strong); }
+  to { stroke-dashoffset: 0; }
 }
-@keyframes vx-gate-withdraw { to { opacity: 0; transform: translateY(4%) scale(.92); } }
+@keyframes vx-gate-light {
+  from { opacity: 0; transform: scale(.82, .93); }
+  to { opacity: var(--opacity-decor-strong); transform: scale(1); }
+}
+@keyframes vx-gate-inward {
+  from { opacity: 0; transform: translate(-45%, 12%); }
+  28% { opacity: 1; }
+  58% { transform: translate(-26%, -10%); }
+  75% { opacity: 1; }
+  to { opacity: 0; transform: translate(0, -2%); }
+}
+@keyframes vx-gate-withdraw { to { opacity: 0; transform: scale(.78, .9); } }
 @keyframes vx-gate-close {
-  0%, 48% { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(.93, .98); }
+  /* A fast handoff can arrive before the last pair of blocks appears. */
+  0%, 38% { opacity: 1; transform: scale(1); }
+  62% { opacity: var(--opacity-decor-strong); }
+  to { opacity: 0; transform: scale(.54, .94); }
 }
 @keyframes vx-camp-fall {
   0% { opacity: 0; transform: translate(-20%, -49%); }

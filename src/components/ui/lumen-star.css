@@ -16,6 +16,66 @@
 .vx-lumen-mark { display: block; flex: none; }
 .vx-lumen-mark rect { fill: currentColor; }
 @keyframes vx-lumen-star-in { from { opacity: 0; } }
+/* Bring the outer points home a little later than the core. The next
+   wave starts at the centre while the arms are still settling. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root[data-motion-tier="full"] {
+    & .vx-lumen-star {
+      overflow: visible;
+      transition: rotate var(--duration-ambient) var(--ease-world);
+    }
+    & .vx-lumen-star:hover { rotate: 90deg; }
+    & .vx-lumen-star rect {
+      transform-origin: center;
+      transform-box: view-box;
+      animation:
+        vx-lumen-form calc(var(--duration-ambient) + var(--duration-slow)) var(--ease-world)
+          calc(var(--delay-stagger) * var(--vx-star-step)) backwards,
+        vx-lumen-ripple calc(var(--duration-world) * 3) var(--ease-symmetric)
+          calc(var(--duration-ambient) + var(--duration-exit) * var(--vx-star-step)) infinite;
+    }
+    & .vx-lumen-mark {
+      overflow: visible;
+      transition: rotate var(--duration-ambient) var(--ease-world);
+    }
+    & .vx-topbar__lumen:is(:hover, :focus-visible) .vx-lumen-mark { rotate: 90deg; }
+    & .vx-lumen-mark[data-activity] rect {
+      transform-origin: center;
+      transform-box: view-box;
+      animation: vx-lumen-charge var(--duration-world) var(--ease-symmetric)
+        calc(var(--duration-exit) * var(--vx-star-step)) infinite;
+    }
+    & .vx-lumen-mark[data-activity="writing"] rect {
+      animation: vx-lumen-release var(--duration-ambient) var(--ease-out)
+        calc(var(--delay-stagger) * var(--vx-star-step)) backwards;
+    }
+    & .vx-topbar__lumen:is(:hover, :focus-visible) rect {
+      transform-origin: center;
+      animation: vx-lumen-release var(--duration-ambient) var(--ease-out)
+        calc(var(--delay-stagger) * var(--vx-star-step)) backwards;
+    }
+  }
+}
+@keyframes vx-lumen-form {
+  from { opacity: 0; transform: rotate(-54deg) scale(.18); }
+  65% { opacity: 1; transform: rotate(4deg) scale(1.12); }
+  to { transform: none; }
+}
+@keyframes vx-lumen-ripple {
+  0%, 52%, 100% { scale: 1; rotate: 0deg; }
+  14% { scale: .84; rotate: -6deg; }
+  30% { scale: 1.17; rotate: 5deg; }
+}
+@keyframes vx-lumen-charge {
+  0%, 100% { transform: none; }
+  28% { transform: rotate(-18deg) scale(.64); }
+  65% { transform: rotate(12deg) scale(1.23); }
+}
+@keyframes vx-lumen-release {
+  from { transform: rotate(-36deg) scale(.64); }
+  55% { transform: rotate(6deg) scale(1.28); }
+  to { transform: none; }
+}
 @media (max-height: 740px) {
   .vx-lumen-star { inline-size: var(--glyph-lg); block-size: var(--glyph-lg); }
 }

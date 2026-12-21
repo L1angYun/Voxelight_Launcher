@@ -14,6 +14,35 @@ const arch = [
   [110, 93], [110, 65], [138, 65], [166, 65], [194, 65],
 ];
 
+// Take the origin once, in the island's own coordinates. The path ends at
+// the foot of the gate and moves with it as the camera settles. A quick
+// handoff can arrive without a visible step strip, so the gate also stands alone.
+function GateFlight() {
+  const path = useRef<SVGPathElement>(null);
+  useLayoutEffect(() => {
+    const node = path.current;
+    const home = node?.closest(".vx-home");
+    const step = home?.querySelector('[data-launch-step="starting"] .vx-launch-steps__node');
+    const dock = step?.closest("[data-home-dock]");
+    const matrix = node?.getScreenCTM();
+    if (!node || !step || !dock || !matrix) return;
+    const inverse = matrix.inverse();
+    const icon = step.getBoundingClientRect();
+    const edge = dock.getBoundingClientRect().right;
+    const { x, y } = new DOMPoint(icon.left + icon.width / 2, icon.bottom + icon.height * .375).matrixTransform(inverse);
+    const bend = new DOMPoint(edge, icon.bottom).matrixTransform(inverse).x;
+    // Stay in the gap below the caption until clear of the glass.
+    if (![x, y, bend].every(Number.isFinite) || bend >= 82) return;
+    const lift = Math.min(116, (94 - bend) / 3);
+    node.setAttribute("d", `M${x} ${y}H${bend}C${bend + lift} ${y} ${94 - lift} ${413 - lift} 94 413`);
+  }, []);
+  return (
+    <g fill="none" stroke="currentColor" strokeLinecap="square">
+      <path ref={path} className="vx-gate__flight" pathLength="1" strokeWidth="4" />
+    </g>
+  );
+}
+
 function Gate({ id, opening, lattice }: { id: string; opening: boolean; lattice: boolean }) {
   return (
     <>
@@ -37,6 +66,7 @@ function Gate({ id, opening, lattice }: { id: string; opening: boolean; lattice:
           <path d="M9 9h6v6H9z" fill="var(--gate-core)" />
         </g>
       </defs>
+      <GateFlight />
       <g className="vx-gate__halo" fill={"url(#" + id + ")"}>
         <ellipse cx="108" cy="265" rx="38" ry="185" />
         <ellipse cx="332" cy="265" rx="38" ry="185" />
@@ -48,7 +78,7 @@ function Gate({ id, opening, lattice }: { id: string; opening: boolean; lattice:
           {arch.map(([x, y], i) => (
             <g key={i} transform={`translate(${x} ${y})`}>
               <use className="vx-gate__block" href={"#" + id + (i % 5 === 0 ? "-lamp" : "-block")}
-                style={{ animationDelay: `calc(var(--duration-slow) * ${i} / ${arch.length})` }} />
+                style={{ animationDelay: `calc(var(--gate-lead, 0s) + var(--duration-sweep) * ${i} / ${arch.length})` }} />
             </g>
           ))}
           <path className="vx-gate__rim" d="M116 422V126h28V98h76" fill="none"
@@ -56,7 +86,7 @@ function Gate({ id, opening, lattice }: { id: string; opening: boolean; lattice:
           {opening && [0, 1, 2, 3, 4].map(i => (
             <g key={i} transform={`translate(220 ${175 + 35 * i}) scale(${1 - .08 * i} 1)`}>
               <path className="vx-gate__spark" d="M-3 -3h6v6h-6z"
-                style={{ animationDelay: `calc(var(--duration-fast) * ${i} / 4)` }} />
+                style={{ animationDelay: `calc(var(--gate-lead, 0s) + var(--duration-fast) * ${i} / 4)` }} />
             </g>
           ))}
         </g>

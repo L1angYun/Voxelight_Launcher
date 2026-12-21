@@ -19,6 +19,9 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+#[path = "stream.rs"]
+mod stream;
+
 pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -801,32 +804,6 @@ fn transport_failure(error: reqwest::Error, api_key: Option<&str>) -> AssistantF
     AssistantFailure::provider(None, message)
 }
 
-async fn read_provider_body(
-    mut response: reqwest::Response,
-    api_key: Option<&str>,
-) -> Result<Vec<u8>, AssistantFailure> {
-    let status = response.status().as_u16();
-    let too_large = || AssistantFailure::provider(Some(status), "response exceeds 4 MiB limit".into());
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_RESPONSE_BYTES as u64)
-    {
-        return Err(too_large());
-    }
-    let mut raw_bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| transport_failure(error, api_key))?
-    {
-        if raw_bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-            return Err(too_large());
-        }
-        raw_bytes.extend_from_slice(&chunk);
-    }
-    Ok(raw_bytes)
-}
-
 pub(super) fn authenticate(
     mut request:reqwest::RequestBuilder, provider:&str, api_key:Option<&str>,
 )->Result<reqwest::RequestBuilder,AssistantFailure> {
@@ -862,7 +839,7 @@ pub(super) async fn send_json(
     api_key: Option<&str>,
     initial: Option<(&super::profiles::Snapshot,&Value)>,
 ) -> Result<(u16, Value), AssistantFailure> {
-    send_json_inner(request, provider, api_key, initial, false).await
+    send_json_inner(request, provider, api_key, initial, false, None).await
 }
 
 async fn send_json_inner(
@@ -871,11 +848,15 @@ async fn send_json_inner(
     api_key: Option<&str>,
     initial: Option<(&super::profiles::Snapshot, &Value)>,
     chat: bool,
+    answer: Option<&mut stream::Answer>,
 ) -> Result<(u16, Value), AssistantFailure> {
     let request=authenticate(request,provider,api_key)?;
     let response = request.send().await.map_err(|error| transport_failure(error, api_key))?;
     let status = response.status();
-    let bytes = read_provider_body(response, api_key).await?;
+    let bytes = match stream::read_response(response, provider, api_key, answer).await? {
+        stream::Body::Buffered(bytes) => bytes,
+        stream::Body::Events(body) => return Ok((status.as_u16(), body)),
+    };
     if !status.is_success() {
         let error_body = || serde_json::from_slice(&bytes)
             .unwrap_or_else(|_| json!({"message": String::from_utf8_lossy(&bytes)}));
@@ -898,17 +879,30 @@ async fn send_json_inner(
     }
     let body: Value = serde_json::from_slice(&bytes)
         .map_err(|_| AssistantFailure::provider(Some(status.as_u16()), "invalid JSON".into()))?;
-    if !body["error"].is_null() || body["type"] == "error"
-        || body["base_resp"]["status_code"].as_i64().is_some_and(|code|code!=0)
+    check_provider_body(&body, status.as_u16(), chat)?;
+    Ok((status.as_u16(), body))
+}
+
+fn check_provider_body(body: &Value, status: u16, chat: bool) -> Result<(), AssistantFailure> {
+    if !body["error"].is_null()
+        || body["type"] == "error"
+        || body["base_resp"]["status_code"]
+            .as_i64()
+            .is_some_and(|code| code != 0)
     {
-        if chat && explicit_overflow(&body) {
+        if chat && explicit_overflow(body) {
             return Err(AssistantFailure {
-                kind: CONTEXT_OVERFLOW.into(), status: Some(status.as_u16()), message: String::new(),
+                kind: CONTEXT_OVERFLOW.into(),
+                status: Some(status),
+                message: String::new(),
             });
         }
-        return Err(AssistantFailure::provider(Some(status.as_u16()), "provider error".into()));
+        return Err(AssistantFailure::provider(
+            Some(status),
+            "provider error".into(),
+        ));
     }
-    Ok((status.as_u16(), body))
+    Ok(())
 }
 
 pub(super) fn parse_chat_response(provider: &str, body: &Value) -> Result<ProviderTurn, String> {
@@ -944,38 +938,79 @@ async fn send_provider_request(
     payload: &Value,
     specs: &[ToolSpec],
     upstream: Option<&str>,
-    patch:&Value,
-    initial:bool,
-    answer_only:bool,
+    patch: &Value,
+    initial: bool,
+    answer_only: bool,
+    answer: Option<&mut stream::Answer>,
 ) -> Result<(ProviderTurn, super::replay::ReasoningRecord, Option<String>), String> {
-    let profile=&snapshot.profile;
-    let provider=profile.route.style();
+    let profile = &snapshot.profile;
+    let provider = profile.route.style();
     let request = client.post(url.clone()).json(payload);
-    let (status, parsed) = send_json_inner(request,provider,api_key,initial.then_some((snapshot,patch)),true)
-        .await.map_err(|failure| if failure.kind=="unsupportedEffort" {
-            "assistant.unsupportedEffort".to_owned()
-        } else if failure.kind == CONTEXT_OVERFLOW {
-            CONTEXT_OVERFLOW.to_owned()
-        } else {failure.chat_error()})?;
-    if (provider=="anthropic" && parsed["content"].is_null())
-        || (provider=="openai" && parsed["choices"][0]["message"].is_null()) {
-        return Err(AssistantFailure::provider(Some(status),"missing message".into()).chat_error());
-    }
-    let pin=super::replay::upstream(profile,&parsed,upstream,api_key)?;
-    let envelope=super::replay::capture(profile,&parsed,api_key)?;
-    let mut turn = parse_chat_response(provider, envelope.body()).map_err(|detail| match detail.as_str() {
-        ASSISTANT_REPLY_TRUNCATED | ASSISTANT_EMPTY_REPLY | ASSISTANT_TEXT_TOOL_CALL => detail,
-        _ => AssistantFailure::provider(Some(status), detail).chat_error(),
+    let streaming = answer.is_some();
+    let (status, parsed) = send_json_inner(
+        request,
+        provider,
+        api_key,
+        initial.then_some((snapshot, patch)),
+        true,
+        answer,
+    )
+    .await
+    .map_err(|failure| match failure.kind.as_str() {
+        "unsupportedEffort" => "assistant.unsupportedEffort".to_owned(),
+        CONTEXT_OVERFLOW | ASSISTANT_REPLY_TRUNCATED => failure.kind,
+        _ => failure.chat_error(),
     })?;
+    parse_provider_turn(
+        profile,
+        &parsed,
+        status,
+        api_key,
+        upstream,
+        !answer_only && !specs.is_empty(),
+        streaming,
+    )
+}
+
+// JSON fallbacks and reassembled events must pass the same replay and tool gates.
+fn parse_provider_turn(
+    profile: &super::profiles::ModelProfile,
+    parsed: &Value,
+    status: u16,
+    api_key: Option<&str>,
+    upstream: Option<&str>,
+    tools_allowed: bool,
+    streaming: bool,
+) -> Result<(ProviderTurn, super::replay::ReasoningRecord, Option<String>), String> {
+    let provider = profile.route.style();
+    if (provider == "anthropic" && parsed["content"].is_null())
+        || (provider == "openai" && parsed["choices"][0]["message"].is_null())
+    {
+        return Err(
+            AssistantFailure::provider(Some(status), "missing message".into()).chat_error(),
+        );
+    }
+    let pin = super::replay::upstream(profile, parsed, upstream, api_key)?;
+    let envelope = super::replay::capture(profile, parsed, api_key)?;
+    let mut turn =
+        parse_chat_response(provider, envelope.body()).map_err(|detail| match detail.as_str() {
+            ASSISTANT_REPLY_TRUNCATED | ASSISTANT_EMPTY_REPLY | ASSISTANT_TEXT_TOOL_CALL => detail,
+            _ => AssistantFailure::provider(Some(status), detail).chat_error(),
+        })?;
+    if streaming {
+        stream::validate_answer(&mut turn, api_key)?;
+    }
     // A reply that asks for a tool cannot close the turn. Reject it before
     // changing the retained prefix, even when it also contains answer text.
-    if (answer_only || specs.is_empty()) && !turn.tool_calls.is_empty() {
+    if !tools_allowed && !turn.tool_calls.is_empty() {
         return Err("assistant.invalidReplay".into());
     }
-    let (message,record)=envelope.into_parts();
-    turn.assistant_message=message;
-    if turn.assistant_message.to_string().len() > MAX_RESPONSE_BYTES {return Err(CONTINUATION_LIMIT.into());}
-    Ok((turn,record,pin))
+    let (message, record) = envelope.into_parts();
+    turn.assistant_message = message;
+    if turn.assistant_message.to_string().len() > MAX_RESPONSE_BYTES {
+        return Err(CONTINUATION_LIMIT.into());
+    }
+    Ok((turn, record, pin))
 }
 
 fn validate_chat_history(messages: &[ChatMessage]) -> Result<Vec<Value>, String> {
@@ -1186,12 +1221,26 @@ pub async fn run_turn(ctx: &ToolContext, request: AssistantTurnRequest) -> Resul
     run_in_session(ctx, request, &mut turn, approval::issued()).await
 }
 
+#[cfg(test)]
 pub(super) async fn run_in_session(
     ctx: &ToolContext,
     request: AssistantTurnRequest,
     session: &mut super::session::Conversation,
     registry: &approval::ApprovalRegistry,
 ) -> Result<AssistantTurnResponse, String> {
+    run_with_stream(ctx, request, session, registry, None).await
+}
+
+pub(super) async fn run_with_stream(
+    ctx: &ToolContext,
+    request: AssistantTurnRequest,
+    session: &mut super::session::Conversation,
+    registry: &approval::ApprovalRegistry,
+    stream_id: Option<String>,
+) -> Result<AssistantTurnResponse, String> {
+    // Only this admitted root owns the event sink. Probes and delegated requests
+    // use send_json directly, even when they run on the same task.
+    let mut answer = stream_id.map(|id| stream::Answer::for_turn(ctx, session, id));
     let mut deadline = session.deadline;
     // Tool admission reads the deadline from the signal (tools::before_write).
     session.signal.set_deadline(deadline);
@@ -1383,7 +1432,10 @@ pub(super) async fn run_in_session(
         {
             specs.push(super::delegation::spec());
         }
-        let template = chat_payload(&snapshot.profile, &[], &specs, session.upstream.as_deref(), &patch, summary_only);
+        let mut template = chat_payload(&snapshot.profile, &[], &specs, session.upstream.as_deref(), &patch, summary_only);
+        if answer.is_some() {
+            template["stream"] = json!(true);
+        }
         let phase = match recovery.take() {
             Some(previous_bytes) => Phase::Recover { previous_bytes },
             None => Phase::Send,
@@ -1403,11 +1455,17 @@ pub(super) async fn run_in_session(
             &patch,
             initial && round==0 && !summary_only,
             summary_only,
+            answer.as_mut(),
         );
         let response = session.signal.until_cancelled(before_deadline(deadline, request)).await?
             .and_then(|result| result);
         snapshot.check(&ctx.state)?;
         session.calls = calls_used;
+        if let Some(answer) = &mut answer {
+            if !matches!(&response, Ok((turn, _, _)) if turn.tool_calls.is_empty()) {
+                answer.publish("");
+            }
+        }
         let turn = match response {
             Err(error) if error == CONTEXT_OVERFLOW => {
                 recovery = Some(payload.to_string().len());
@@ -1466,8 +1524,10 @@ pub(super) async fn run_in_session(
             provider_messages.push(turn.assistant_message);
             if !compact::fit(session, &mut provider_messages, &mut closed_len, &template, Phase::Finish) {
                 session.steps.pop();
+                if let Some(answer) = &mut answer { answer.publish(""); }
                 return session_limit(session, model, provider, traces, consumed_approval_ids);
             }
+            if let Some(answer) = &mut answer { answer.publish(&turn.text); }
             session.ledger.close(&provider_messages[closed_len..]);
             session.history = provider_messages;
             return Ok(AssistantTurnResponse {
