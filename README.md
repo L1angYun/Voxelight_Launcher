@@ -33,7 +33,7 @@
   </tr>
 </table>
 
-Download `VoxelightLauncher-<version>-x64-setup.exe`. Both sites carry the same files and a `SHA256SUMS.txt` checksum list.
+Download `VoxelightLauncher-<version>-x64-setup.exe`. Gitee mirrors installers and checksums for the ten most recent releases, including previews. GitHub keeps every release and its source package.
 
 - **No administrator rights.** Voxelight Setup installs for the current user only (by default in `%LOCALAPPDATA%\Voxelight Launcher`). Its window matches the launcher and follows your Windows light or dark mode and accent color.
 - **Works out of the box.** Official releases include a Microsoft Client ID and a CurseForge API key, so Microsoft sign-in and CurseForge work right away.

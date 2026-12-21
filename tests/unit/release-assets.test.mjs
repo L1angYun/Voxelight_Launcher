@@ -170,6 +170,7 @@ test("stages exactly four files with the reviewed bytes and leaves the inputs un
     assert.equal(file.sha256, sha256(bytes));
   }
   assert.deepEqual(result.uploadOrder.at(-1), "update.json", "update.json must be uploaded last");
+  assert.deepEqual(result.giteeUploadOrder, [installerName(VERSION), "SHA256SUMS.txt", "update.json"]);
   assert.deepEqual(result.uploadOrder.slice(0, 3).sort(), [installerName(VERSION), sourceName(VERSION), "SHA256SUMS.txt"].sort());
 });
 

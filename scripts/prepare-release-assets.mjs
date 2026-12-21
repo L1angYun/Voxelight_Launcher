@@ -14,8 +14,7 @@
 // replacing anything, writes SHA256SUMS.txt (LF) and confirms that exactly those
 // four files were staged. A failed attempt removes whatever it wrote.
 //
-// Upload identical files to the GitHub and Gitee release of the same tag: the
-// installer, the source ZIP and SHA256SUMS.txt first, update.json last.
+// Only GitHub carries the source package. Upload update.json last on both sites.
 //
 // Usage: node scripts/prepare-release-assets.mjs --version <x.y.z>
 //          --installer <dir>/VoxelightLauncher-<x.y.z>-x64-setup.exe
@@ -286,7 +285,7 @@ function readInput(input, limit) {
 /**
  * Validates every input before creating the output, then stages the reviewed
  * bytes (exactly those that were hashed and checked) and re-reads each staged
- * file. Returns the four staged files and the upload order.
+ * file. Returns the four staged files and both upload orders.
  */
 export function prepare({ version, installer, source, out, prerelease = false }) {
   const valid = typeof version === "string" && (STABLE.test(version) || (prerelease && PRERELEASE.test(version)));
@@ -359,6 +358,7 @@ export function prepare({ version, installer, source, out, prerelease = false })
     output,
     files,
     uploadOrder: [installerName(version), sourceName(version), "SHA256SUMS.txt", "update.json"],
+    giteeUploadOrder: [installerName(version), "SHA256SUMS.txt", "update.json"],
   };
 }
 
@@ -377,7 +377,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       prerelease: process.argv.includes("--prerelease"),
     });
     for (const file of result.files) console.log(`${file.sha256}  ${file.size}  ${file.path}`);
-    console.log(`Upload the same files to the GitHub and Gitee release v${result.version}, in this order: ${result.uploadOrder.join(", ")}.`);
+    console.log(`Upload to GitHub v${result.version} in order: ${result.uploadOrder.join(", ")}.`);
+    console.log(`Upload to Gitee v${result.version} in order: ${result.giteeUploadOrder.join(", ")}.`);
   } catch (error) {
     console.error(`prepare-release-assets: ${error.message}`);
     process.exit(1);
