@@ -430,6 +430,37 @@ fn replay_includes_both_tool_steps_and_the_final_answer_after_a_denial() {
 }
 
 #[test]
+fn aurora_diagnosis_offers_only_an_actionable_unambiguous_wake_followup() {
+    for (permission, report, eligible) in [
+        ("fullAccess", "ModResolutionException: Aurora", true),
+        ("controlled", "UnsupportedClassVersionError", true),
+        ("readOnly", "ModResolutionException", false),
+        ("fullAccess", "Failed\n-- System Details --\nOpenGL", false),
+    ] {
+        let mock = MockProvider::openai(vec![
+            openai_calls(&[(cid("report"), "diagnose_instance", json!({"instanceId":"inst-1"}))]),
+            openai_text("Aurora"),
+        ]);
+        let (root, ctx) = fixture("openai", mock.port, permission);
+        let dir = root.path().join("game/instances/inst-1/crash-reports");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("crash.txt"), report).unwrap();
+        let store = Sessions::default();
+        let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+        let session_id = store.open_with("main", snapshot, true, false).unwrap();
+        let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false });
+        let reply = block_on(store.run("main", &ctx, wake)).unwrap();
+        assert!(reply.wake_context_available);
+        let serialized = serde_json::to_value(reply).unwrap();
+        assert_eq!(serialized.get("repairInstanceId").and_then(Value::as_str), eligible.then_some("inst-1"));
+    }
+    let signal = Signal { diagnoses: Mutex::new(Some(HashMap::new())), ..Signal::default() };
+    signal.record_diagnosis("first".into(), true);
+    signal.record_diagnosis("second".into(), false);
+    assert!(signal.repair_target().is_none());
+}
+
+#[test]
 fn wake_sessions_are_cancellable_isolated_and_publish_one_read_only_turn() {
     let mut body = openai_text("diagnosis");
     body["choices"][0]["message"]["reasoning"] = json!("detail");

@@ -73,6 +73,8 @@ pub struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     condensed: Option<super::compact::Condensed>,
     wake_context_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repair_instance_id: Option<String>,
     turn_id: String,
     turn_generation: u64,
     profile_label: String,
@@ -94,6 +96,8 @@ pub(crate) struct Signal {
     // even when the deadline prevents any further action.
     pub(super) write_admitted: AtomicBool,
     publication: Mutex<()>,
+    // Successful local classifications only. Model text never supplies a repair target.
+    diagnoses: Mutex<Option<HashMap<String, bool>>>,
     pub(super) reservations: super::tools::TurnReservations,
     // Only a running worker or blocking scan should extend the slot lifetime.
     pub(super) permit: std::sync::Weak<tokio::sync::OwnedSemaphorePermit>,
@@ -103,6 +107,19 @@ pub(crate) struct Signal {
 }
 
 impl Signal {
+    pub(super) fn record_diagnosis(&self, id: String, actionable: bool) {
+        if let Some(active) = self.diagnoses.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            active.insert(id, actionable);
+        }
+    }
+
+    fn repair_target(&self) -> Option<String> {
+        let diagnoses = self.diagnoses.lock().unwrap_or_else(|p| p.into_inner());
+        let diagnoses = diagnoses.as_ref()?;
+        if diagnoses.len() != 1 { return None; }
+        diagnoses.iter().find_map(|(id, actionable)| actionable.then(|| id.clone()))
+    }
+
     pub fn stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
@@ -478,6 +495,7 @@ impl Sessions {
         conversation.owner = owner.to_owned();
         conversation.session_id = id.clone();
         conversation.signal = Arc::new(Signal {
+            diagnoses: Mutex::new(wake.then(HashMap::new)),
             permit: Arc::downgrade(&permit),
             ..Signal::default()
         });
@@ -597,6 +615,7 @@ impl Sessions {
         let first_step = turn.steps.len();
         let wake_prompt = wake.then(|| request.messages[0].content.trim().to_owned());
         let result = llm::run_with_stream(&ctx, request, &mut turn, &registry, stream_id).await;
+        let can_repair = wake && llm::live_permission(&ctx) != PermissionTier::ReadOnly;
         let current = turn.snapshot.check(&ctx.state);
         let mut slots = self.lock();
         let now = self.now();
@@ -641,6 +660,14 @@ impl Sessions {
             session_id: id.clone(),
             condensed: turn.ledger.take_notice(),
             wake_context_available: slot.diagnosis.is_some(),
+            repair_instance_id: if can_repair && slot.diagnosis.is_some() && answer.error.is_none()
+                && answer.pending_approvals.is_empty()
+                && answer.traces.iter().any(|trace| trace.name == "diagnose_instance" && trace.status == "executed")
+            {
+                turn.signal.repair_target()
+            } else {
+                None
+            },
             // Only a committed prefix or a pending handle can carry a chat
             // forward. A visible truncated answer commits, a local error does not.
             session_ended: if wake {

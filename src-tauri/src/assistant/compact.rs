@@ -206,7 +206,7 @@ pub(super) fn fit(
     };
     // Count every sibling, even for Messages where all results share one
     // message on the wire. A continuation still stores them individually.
-    let results = pending * (llm::output_budget(pending) + 2048);
+    let results = if pending == 0 { 0 } else { llm::MAX_MESSAGE_BYTES + pending * 1024 };
     let reserve = answer.saturating_add(results + results.div_ceil(8));
     // Removing a short group may cost less than adding its quoted recap.
     // Require a strict reduction of the complete serialized request.

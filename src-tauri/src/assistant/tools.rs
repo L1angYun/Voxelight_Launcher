@@ -365,13 +365,15 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "read_instance_log",
-            description: "Read the redacted tail of logs/latest.log for a registered instance.",
+            description: "Read the redacted latest.log for this instance. Omit maxLines for all available records. If truncated, pass nextBeforeLine as beforeLine and nextBeforeChar (if present) as beforeChar to read earlier records. Stop at zero.",
             tier: ToolTier::ReadOnly,
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "instanceId": { "type": "string" },
-                    "maxLines": { "type": "integer", "minimum": 1, "maximum": 200 }
+                    "maxLines": { "type": "integer", "minimum": 1, "maximum": 5001 },
+                    "beforeLine": { "type": "integer", "minimum": 1 },
+                    "beforeChar": { "type": "integer", "minimum": 1 }
                 },
                 "required": ["instanceId"],
                 "additionalProperties": false
@@ -379,11 +381,14 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "diagnose_instance",
-            description: "Run Voxelight's crash and log classifier on a registered instance and return the redacted excerpt.",
+            description: "Read the redacted crash report or latest log and a classifier hint. Inspect Description and the exception chain. When excerptTruncated, pass nextStartChar as startChar for contiguous pages. sourceTruncated means some file content is outside the local window.",
             tier: ToolTier::ReadOnly,
             input_schema: json!({
                 "type": "object",
-                "properties": { "instanceId": { "type": "string" } },
+                "properties": {
+                    "instanceId": { "type": "string" },
+                    "startChar": { "type": "integer", "minimum": 0 }
+                },
                 "required": ["instanceId"],
                 "additionalProperties": false
             }),
@@ -593,7 +598,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "change_instance_loader",
-            description: "Change the mod loader of an existing stopped instance (vanilla, fabric, quilt, forge, neoforge). When the loader or its version changes, the launcher first makes an automatic backup of the instance; only the two newest automatic loader-switch backups of an instance are kept, and older ones are deleted. Worlds, configs and mod files stay in the instance folder, but mods built for another loader may stop working, and worlds opened with a different loader can permanently lose blocks, items, entities and inventories added by mods. OptiFine cannot be installed this way: the user imports its installer JAR in the launcher window.",
+            description: "Change the mod loader of an existing stopped instance (vanilla, fabric, quilt, forge, neoforge). When the loader or its version changes, the launcher first makes an automatic backup of the instance; only the two newest automatic loader-switch backups of an instance are kept, and older ones are deleted. Do not create a second manual backup unless the player explicitly requests one. Worlds, configs and mod files stay in the instance folder, but mods built for another loader may stop working, and worlds opened with a different loader can permanently lose blocks, items, entities and inventories added by mods. OptiFine cannot be installed this way: the user imports its installer JAR in the launcher window.",
             tier: ToolTier::Controlled,
             input_schema: json!({
                 "type": "object",
@@ -1325,7 +1330,15 @@ pub fn execute_tool<'a>(
 ) -> std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<Value, ToolExecError>> + Send + 'a>,
 > {
-    execute_tool_with_retries(ctx, name, arguments, permission, explicitly_approved, None)
+    Box::pin(async move {
+        let value = execute_tool_with_retries(ctx, name, arguments, permission, explicitly_approved, None).await?;
+        // The standalone tool bridge has no provider turn to bound the result.
+        if matches!(name, "diagnose_instance" | "read_instance_log") {
+            let text = super::llm::bounded_output(value, super::llm::output_budget(1));
+            return serde_json::from_str(&text).map_err(|e| ToolExecError::Failed(e.to_string()));
+        }
+        Ok(value)
+    })
 }
 
 pub(super) fn execute_tool_with_retries<'a>(
@@ -1606,11 +1619,9 @@ async fn run_tool(
         }
         "read_instance_log" => {
             let instance_id = require_string(args, "instanceId")?;
-            let max_lines = args
-                .get("maxLines")
-                .and_then(Value::as_u64)
-                .unwrap_or(80)
-                .clamp(1, 200) as usize;
+            let max_lines = optional_u32(args, "maxLines")?.unwrap_or(u32::MAX).max(1) as usize;
+            let before = optional_u32(args, "beforeLine")?;
+            let before_char = optional_u32(args, "beforeChar")?;
             let instance = registered_instance(&ctx.state, &instance_id)?;
             let state = ctx.state.clone();
             let version_id = instance.version_id.clone();
@@ -1622,35 +1633,25 @@ async fn run_tool(
             .map_err(|error| ToolExecError::Failed(format!("Log read failed: {error}")))?
             .map_err(ToolExecError::Failed)?;
             let total = log.lines.len();
-            let start = total.saturating_sub(max_lines);
-            const MAX_LOG_CHARS: usize = 16_000;
-            let mut budget = MAX_LOG_CHARS;
-            let mut char_truncated = false;
-            let mut selected_rev = Vec::new();
-            for line in log.lines[start..].iter().rev() {
-                let len = line.message.chars().count();
-                if len <= budget {
-                    budget -= len;
-                    selected_rev.push(line.clone());
-                } else {
-                    char_truncated = true;
-                    if selected_rev.is_empty() && budget > 0 {
-                        let mut trimmed = line.clone();
-                        let chars: Vec<char> = trimmed.message.chars().collect();
-                        trimmed.message = chars[chars.len().saturating_sub(budget)..].iter().collect();
-                        selected_rev.push(trimmed);
-                    }
-                    break;
+            let end = before.map_or(total, |line| (line as usize).min(total));
+            let start = end.saturating_sub(max_lines);
+            let mut lines = log.lines;
+            lines.truncate(end);
+            if let (Some(limit), Some(record)) = (before_char, lines.last_mut()) {
+                if let Some((pos, _)) = record.message.char_indices().nth(limit as usize) {
+                    record.message.truncate(pos);
                 }
             }
-            selected_rev.reverse();
+            let selected = lines.split_off(start);
             let mut result = json!({
                 "instanceId": instance_id,
                 "hasLog": log.path.is_some(),
                 "totalLines": total,
-                "returnedLines": selected_rev.len(),
-                "truncated": log.truncated || start > 0 || char_truncated,
-                "lines": selected_rev,
+                "returnedLines": selected.len(),
+                "sourceTruncated": log.truncated,
+                "truncated": log.truncated || start > 0 || end < total || before_char.is_some(),
+                "nextBeforeLine": start,
+                "lines": selected,
             });
             if let Some(build) = log.patched_lwjgl {
                 result["patchedLwjgl"] = json!(build);
@@ -1669,15 +1670,24 @@ async fn run_tool(
             .await
             .map_err(|error| ToolExecError::Failed(format!("Diagnosis failed: {error}")))?
             .map_err(ToolExecError::Failed)?;
+            let start = optional_u32(args, "startChar")?;
             let mut value = serde_json::to_value(&diagnosis)
                 .map_err(|error| ToolExecError::Failed(error.to_string()))?;
-            if let Some(excerpt) = value.get("excerpt").and_then(Value::as_str) {
-                let chars: Vec<char> = excerpt.chars().collect();
-                if chars.len() > 8000 {
-                    let tail: String = chars[chars.len() - 8000..].iter().collect();
-                    value["excerpt"] = Value::String(tail);
-                    value["excerptTruncated"] = Value::Bool(true);
-                }
+            // Only the local diagnostic UI needs the absolute file path.
+            value.as_object_mut().unwrap().remove("logPath");
+            value["source"] = json!(match diagnosis.log_path.as_deref() {
+                Some(path) if path.ends_with(".txt") => "crash-report",
+                Some(_) => "latest.log",
+                None => "none",
+            });
+            value["sourceTruncated"] = json!(diagnosis.excerpt_truncated);
+            if let Some(start) = start {
+                value["startChar"] = json!(start);
+                value["excerpt"] = Value::String(diagnosis.excerpt.chars().skip(start as usize).collect());
+                value["excerptTruncated"] = json!(start > 0 || diagnosis.excerpt_truncated);
+            }
+            if let Some(signal) = &ctx.turn {
+                signal.record_diagnosis(instance.id, diagnosis.has_repair_target());
             }
             Ok(value)
         }
