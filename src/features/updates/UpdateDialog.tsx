@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { ErrorBanner } from "../../components/ui/ErrorSurface";
 import { MarkdownText } from "../../components/ui/MarkdownText";
+import { SizeGlide } from "../../components/ui/SizeGlide";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import { formatBytes } from "../../i18n/format";
 import { localizedErrorParams } from "../../lib/errorReasons";
@@ -100,47 +101,51 @@ export function UpdateDialog({
       onOpenChange={(next) => { if (!next) close(); }}
       title={t("settings:updates.dialog.title", { version: view.latestVersion })}
       className="vx-update-dialog"
+      glide={false}
       footer={footer}
     >
-      <div className="vx-update-dialog__meta">
-        <div className="vx-update-dialog__versions">
-          <p>{t("settings:updates.dialog.versions", {
-            current: view.currentVersion,
-            latest: view.latestVersion,
-          })}</p>
-          {view.prerelease ? <span className="vx-update-dialog__badge">{t("settings:updates.dialog.prerelease")}</span> : null}
+      {/* Only the status area glides. The notes take the space left on each frame. */}
+      <SizeGlide contentClassName="vx-update-dialog__details">
+        <div className="vx-update-dialog__meta">
+          <div className="vx-update-dialog__versions">
+            <p>{t("settings:updates.dialog.versions", {
+              current: view.currentVersion,
+              latest: view.latestVersion,
+            })}</p>
+            {view.prerelease ? <span className="vx-update-dialog__badge">{t("settings:updates.dialog.prerelease")}</span> : null}
+          </div>
+          {installerSize ? (
+            <p className="vx-update-dialog__size">{t("settings:updates.dialog.size", { size: installerSize })}</p>
+          ) : null}
         </div>
-        {installerSize ? (
-          <p className="vx-update-dialog__size">{t("settings:updates.dialog.size", { size: installerSize })}</p>
+
+        {installing ? (
+          <div className="vx-update-dialog__progress">
+            <LatticeProgress
+              completed={Math.round(progress * 100)}
+              total={100}
+              unit="items"
+              status={status.key === "preparing" ? "unknown" : "active"}
+              label={t("settings:updates.progress")}
+            />
+            <p className="vx-update-dialog__status" role="status">{progressText}</p>
+          </div>
         ) : null}
-      </div>
 
-      {installing ? (
-        <div className="vx-update-dialog__progress">
-          <LatticeProgress
-            completed={Math.round(progress * 100)}
-            total={100}
-            unit="items"
-            status={status.key === "preparing" ? "unknown" : "active"}
-            label={t("settings:updates.progress")}
+        {failure ? (
+          <ErrorBanner
+            message={failureText()}
+            actions={canRetry ? (
+              <Button size="sm" onClick={() => void install()}>{t("settings:updates.retryInstall")}</Button>
+            ) : undefined}
           />
-          <p className="vx-update-dialog__status" role="status">{progressText}</p>
-        </div>
-      ) : null}
+        ) : null}
 
-      {failure ? (
-        <ErrorBanner
-          message={failureText()}
-          actions={canRetry ? (
-            <Button size="sm" onClick={() => void install()}>{t("settings:updates.retryInstall")}</Button>
-          ) : undefined}
-        />
-      ) : null}
-
-      {!installing && status.key === "cancelled" ? (
-        <p className="vx-update-dialog__status" role="status">{t("settings:updates.status.cancelled")}</p>
-      ) : null}
-      {openFailed ? <p className="vx-update-dialog__error" role="alert">{t("settings:updates.openFailed")}</p> : null}
+        {!installing && status.key === "cancelled" ? (
+          <p className="vx-update-dialog__status" role="status">{t("settings:updates.status.cancelled")}</p>
+        ) : null}
+        {openFailed ? <p className="vx-update-dialog__error" role="alert">{t("settings:updates.openFailed")}</p> : null}
+      </SizeGlide>
 
       {view.notes ? (
         <div className="vx-update-dialog__notes">
