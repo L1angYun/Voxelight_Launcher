@@ -122,6 +122,7 @@
     "deleteFiles":  "인스턴스 폴더 삭제",
     "deleteConfirm":  "\"{{name}}\" 및 해당 버전 폴더를 삭제할까요? 안의 월드, 모드, 설정도 제거됩니다.",
     "backups":  "백업 및 복원",
+    "backupBeforeSwitch":  "로더 변경 전 자동 백업",
     "backupFor":  "“{{name}}”의 백업 시간은 현지 시간으로 표시됩니다.",
     "backupWhileRunning":  "백업을 만들거나 복원하려면 게임을 종료하세요.",
     "backupShared":  "이 인스턴스는 공유 폴더를 사용합니다. 백업을 만들거나 복원하려면 전용 게임 폴더로 전환하세요.",

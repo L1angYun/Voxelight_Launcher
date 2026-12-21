@@ -32,6 +32,7 @@ async function openAurora(page: Page, sample: typeof samples[number]) {
         requests.push(name);
         const backups = ["12:19:36", "12:18:27", "08:04:15"].map((time, index) => ({
           id: "aurora-" + index, instanceId: "fixture-world", versionId: "fabric-loader-0.16.9-1.21.1",
+          loaderSwitch: index === 1,
           size: (184 - index * 7) * 1024 * 1024, createdAt: "2026-10-25T" + time + "Z", path: "Aurora-" + index + ".zip",
         }));
         return { backups, warnings: [], recovery: null };
@@ -112,6 +113,8 @@ test("Aurora restores only after an explicit choice and confirmation", async ({ 
   await expect(page.locator('[data-value="aurora-0"]')).toContainText("12:19:36");
   const second = page.locator('[data-value="aurora-1"]');
   await expect(second).toContainText("12:18:27");
+  await expect(second).toContainText("更换加载器前自动备份");
+  await expect(page.locator('[data-value="aurora-0"]')).not.toContainText("更换加载器前自动备份");
   await expect(second).toContainText(/177\s*MiB/);
   await page.waitForTimeout(300);
   await page.screenshot({ path: info.outputPath("after-backups.png") });

@@ -122,6 +122,7 @@
     "deleteFiles":  "Delete instance folder",
     "deleteConfirm":  "Delete “{{name}}” and its version folder? The worlds, mods and configs inside it are removed too.",
     "backups":  "Backups and restore",
+    "backupBeforeSwitch":  "Automatic backup before loader change",
     "backupFor":  "Backup times for “{{name}}” are shown in local time.",
     "backupWhileRunning":  "Stop the game before creating or restoring a backup.",
     "backupShared":  "This instance uses a shared directory. Switch to a dedicated game directory to create or restore backups.",

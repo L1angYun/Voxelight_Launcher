@@ -122,6 +122,7 @@
     "deleteFiles":  "Eliminar carpeta de la instancia",
     "deleteConfirm":  "¿Eliminar «{{name}}» y su carpeta de versión? Los mundos, mods y ajustes que contiene también se eliminarán.",
     "backups":  "Copias de seguridad y restauración",
+    "backupBeforeSwitch":  "Copia automática antes de cambiar el cargador",
     "backupFor":  "Las copias de «{{name}}» se muestran en hora local.",
     "backupWhileRunning":  "Detén el juego antes de crear o restaurar una copia de seguridad.",
     "backupShared":  "Esta instancia usa una carpeta compartida. Cambia a una carpeta de juego independiente para crear o restaurar copias de seguridad.",

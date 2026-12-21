@@ -122,6 +122,7 @@
     "deleteFiles":  "删除实例文件夹",
     "deleteConfirm":  "删除“{{name}}”及其版本文件夹？其中的世界、模组和配置也会被移除。",
     "backups":  "备份与恢复",
+    "backupBeforeSwitch":  "更换加载器前自动备份",
     "backupFor":  "“{{name}}”的备份时间按本地时间显示。",
     "backupWhileRunning":  "停止游戏后才能创建或恢复备份。",
     "backupShared":  "此实例使用共享目录。切换到独立游戏目录后才能创建或恢复备份。",

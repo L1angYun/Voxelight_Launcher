@@ -87,7 +87,7 @@ function backupTime(value: string, locale: string) {
   return value ? formatDate(value, locale, { timeStyle: "medium", timeZone: undefined }) : "—";
 }
 
-function backupOptions(backups: InstanceBackup[], instanceId: string, locale: string) {
+function backupOptions(backups: InstanceBackup[], instanceId: string, locale: string, beforeSwitch: string) {
   const choices = backups.filter(item => item.instanceId === instanceId && item.id)
     .map(item => ({ item, label: backupTime(item.createdAt, locale) }));
   const times = new Map<string, number>();
@@ -97,6 +97,7 @@ function backupOptions(backups: InstanceBackup[], instanceId: string, locale: st
     label,
     metadata: [
       sizeText(item.size, locale),
+      item.loaderSwitch ? beforeSwitch : undefined,
       (times.get(label) ?? 0) > 1 ? item.id : undefined,
       item.versionId,
     ].filter(Boolean).join(" / "),
@@ -318,8 +319,9 @@ export function InstanceDetailPage({
     });
   };
 
-  const choices = useMemo(() => backupOptions(backup.backups, instance.id, i18n.language),
-    [backup.backups, instance.id, i18n.language]);
+  const beforeSwitch = t("library:backupBeforeSwitch");
+  const choices = useMemo(() => backupOptions(backup.backups, instance.id, i18n.language, beforeSwitch),
+    [backup.backups, instance.id, i18n.language, beforeSwitch]);
   const chosenBackup = choices.find(item => item.value === selectedBackup);
   const backupRestriction = running || runningGame ? t("library:backupWhileRunning")
     : instance.kind === "version" && instance.isolated === false ? t("library:backupShared") : "";

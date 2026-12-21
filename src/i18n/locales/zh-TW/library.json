@@ -122,6 +122,7 @@
     "deleteFiles":  "刪除實例資料夾",
     "deleteConfirm":  "刪除「{{name}}」及其版本資料夾？其中的世界、模組和設定也會被移除。",
     "backups":  "備份與還原",
+    "backupBeforeSwitch":  "更換載入器前自動備份",
     "backupFor":  "「{{name}}」的備份時間以本地時間顯示。",
     "backupWhileRunning":  "停止遊戲後才能建立或還原備份。",
     "backupShared":  "此實例使用共用目錄。切換到獨立遊戲目錄後才能建立或還原備份。",

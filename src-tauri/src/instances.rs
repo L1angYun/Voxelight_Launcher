@@ -65,6 +65,8 @@ pub struct InstanceBackup {
     pub created_at: String,
     pub path: String,
     pub size: u64,
+    #[serde(default)]
+    pub loader_switch: bool,
 }
 
 /// A recorded loader switch. `backup_id` names the backup taken before it, or
@@ -3839,6 +3841,7 @@ fn write_backup(
     )?;
     Ok(InstanceBackup {
         id,
+        loader_switch,
         instance_id: value.id.clone(),
         version_id: value.version_id.clone(),
         created_at: created,
@@ -4266,6 +4269,7 @@ fn backup_entry(path: &Path, id: &str, length: u64, archive: &BackupManifest) ->
         id: id.into(),
         instance_id: archive.instance.id.clone(),
         version_id: archive.instance.version_id.clone(),
+        loader_switch: archive.loader_switch,
         created_at: archive.created_at.clone(),
         path: path.to_string_lossy().into_owned(),
         size: length,
@@ -8534,6 +8538,8 @@ mod backup_recovery_tests {
         assert_eq!(current(&state, &registered.id).version_id, "fabric-loader-0.16.9-1.21.1");
         let manifest = read_backup(Path::new(&backup.path)).unwrap();
         assert!(manifest.loader_switch, "marked as an automatic pre-switch backup");
+        assert!(backup.loader_switch);
+        assert!(backup_entry(Path::new(&backup.path), &backup.id, backup.size, &manifest).loader_switch);
         assert_eq!(manifest.instance.version_id, "fabric-loader-0.16.9-1.21.1");
         assert_eq!(manifest.instance.loader, "fabric");
         for file in ["saves/world/level.dat", "mods/create.jar"] {

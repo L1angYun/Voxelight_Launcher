@@ -98,6 +98,7 @@ export interface Preview {
 }
 export interface InstanceBackup {
   id: string;
+  loaderSwitch?: boolean;
   instanceId: string;
   versionId: string;
   createdAt: string;
