@@ -1,3 +1,4 @@
+import type { LaunchProgress } from "../../lib/launchProgress";
 import type {
   Account,
   AppearancePatch,
@@ -41,7 +42,7 @@ export interface LauncherContextValue {
   startingAgain?: boolean;
   /** The instance whose launch is being prepared, whatever is selected meanwhile. */
   preparingInstanceId?: string;
-  progress: Progress | null;
+  progress: LaunchProgress | null;
   resourceProgress: Progress | null;
   logs: LogEntry[];
   busy: string;

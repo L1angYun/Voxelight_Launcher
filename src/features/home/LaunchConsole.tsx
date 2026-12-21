@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { measureLaunch, type LaunchProgress } from "../../lib/launchProgress";
 import type { Instance, Progress, RunningGame } from "../../lib/launcher";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Collapse } from "../../components/ui/Collapse";
@@ -230,6 +231,7 @@ export function LaunchConsole({
   startingAgain,
   running,
   progress,
+  checkAccount = true,
   meta,
   picker,
   account,
@@ -248,7 +250,8 @@ export function LaunchConsole({
   preparing: boolean;
   startingAgain?: boolean;
   running: boolean;
-  progress: Progress | null;
+  progress: LaunchProgress | null;
+  checkAccount?: boolean;
   meta?: ReactNode;
   picker?: ReactNode;
   account?: ReactNode;
@@ -280,29 +283,14 @@ export function LaunchConsole({
   const [hold, setHold] = useState<StagePresentation | null>(null);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdMs = stageFinishHoldMs(tier);
-  const targetSnapshot = readProgressSnapshot(progress);
-  const holdSource = !hold && holdMs > 0
-    ? shouldHoldFinishedStage(lastVisualRef.current, targetView)
-      ? {
-          phase: lastVisualRef.current.phase,
-          stageKey: lastVisualRef.current.stageKey,
-          progress: finalizeProgress(lastVisualRef.current.progress!),
-        }
-      : consolePhase === "starting"
-        && lastVisualRef.current.phase === "preparing"
-        && progress !== null
-        && progress.stage !== "complete"
-        && targetSnapshot.knownTotal
-        && (targetSnapshot.percent ?? 0) >= 1
-        ? {
-            phase: "preparing" as const,
-            stageKey: stageKeyFor("preparing", progress),
-            progress: finalizeProgress(progress),
-          }
-        : null
+  const holdCandidate = !hold && holdMs > 0 && shouldHoldFinishedStage(lastVisualRef.current, targetView)
+    ? {
+        phase: lastVisualRef.current.phase,
+        stageKey: lastVisualRef.current.stageKey,
+        progress: finalizeProgress(lastVisualRef.current.progress!),
+      }
     : null;
-  const holdCandidate = holdSource;
-  const effectiveHold = hold ?? holdCandidate;
+  const effectiveHold = hold && shouldHoldFinishedStage(hold, targetView) ? hold : holdCandidate;
   const visualPhase = effectiveHold ? effectiveHold.phase : consolePhase;
   const visualProgress = effectiveHold ? effectiveHold.progress : progress;
   const visualStageKey = effectiveHold ? effectiveHold.stageKey : targetView.stageKey;
@@ -340,7 +328,6 @@ export function LaunchConsole({
   const lastPhaseRef = useRef<ConsolePhase>(consolePhase);
   const previousNodeRef = useRef<ReactNode>(null);
   const previousFillRef = useRef(0);
-  const lastProgressRef = useRef<Progress | null>(null);
   // Whether this launch has shown figures of its own under the button yet.
   const launchFiguresRef = useRef(false);
   const visualStageKeyRef = useRef(visualStageKey);
@@ -411,12 +398,10 @@ export function LaunchConsole({
     : surfaceEdgeRef.current;
   if (lastPhaseRef.current !== visualPhase) surfaceEdgeRef.current = renderEdge;
 
-  // A preparing stage that showed a percentage finishes at 100% and holds
-  // briefly before the next stage's label, line and phase replace it.
+  // Keep the final 100% beat only at the game handoff.
   useLayoutEffect(() => {
     if (hold) {
-      if (targetViewRef.current.phase === "idle"
-        || (targetViewRef.current.phase === hold.phase && targetViewRef.current.stageKey === hold.stageKey)) {
+      if (!effectiveHold) {
         clearHoldTimer();
         setHold(null);
         lastVisualRef.current = targetViewRef.current;
@@ -462,10 +447,6 @@ export function LaunchConsole({
     const generation = swapGenerationRef.current;
     const live = () => generation === swapGenerationRef.current;
     if (!edge) return;
-    if (previous === "idle" && (visualPhase === "preparing" || visualPhase === "starting")) {
-      lastProgressRef.current = null;
-    }
-
     if (tier === "none") {
       setExitingLayer(null);
       setActiveLayer({ id: ++layerSeqRef.current, phase: visualPhase });
@@ -616,11 +597,24 @@ export function LaunchConsole({
 
   // Progress snapshot + <= 10 Hz throttling for the compact field.
   const snapshot = readProgressSnapshot(visualProgress);
-  const rawProgress = visualPhase === "starting" ? 1 : snapshot.knownTotal && snapshot.percent !== null ? snapshot.percent : 0;
+  const reached = useRef<LaunchProgress | null>(null);
+  const previous = reached.current;
+  const reading = preparing && progress
+    ? progress.launch ?? measureLaunch(progress, checkAccount, previous?.taskId === progress.taskId ? previous.launch : undefined)
+    : undefined;
+  const launchComplete = !!effectiveHold || visualPhase === "starting";
+  const rawProgress = launchComplete ? 1 : reading?.fraction ?? 0;
+  useLayoutEffect(() => {
+    reached.current = preparing && progress ? { ...progress, launch: reading } : null;
+  }, [progress, preparing, reading]);
   const [throttledProgress, setThrottledProgress] = useState(rawProgress);
   const lastProgressEmitRef = useRef(0);
   useEffect(() => {
-    if (!preparing) return;
+    if (!preparing) {
+      lastProgressEmitRef.current = 0;
+      setThrottledProgress(0);
+      return;
+    }
     if (rawProgress <= 0 || rawProgress >= 1) {
       setThrottledProgress(rawProgress);
       lastProgressEmitRef.current = performance.now();
@@ -640,7 +634,7 @@ export function LaunchConsole({
     return () => clearTimeout(timer);
   }, [preparing, rawProgress]);
 
-  const fillScale = effectiveHold || visualPhase === "starting" ? 1 : snapshot.knownTotal ? throttledProgress : 0;
+  const fillScale = launchComplete ? 1 : Math.min(rawProgress, throttledProgress);
 
   // FX6: the frontier bloom flares once on each progress step (Full tier only).
   useEffect(() => {
@@ -704,8 +698,8 @@ export function LaunchConsole({
     void action();
   };
 
-  const progressText = snapshot.percent !== null
-    ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(snapshot.percent)
+  const progressText = rawProgress > 0
+    ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(rawProgress)
     : "";
   const stageKey = visualStageKey;
   const stage = visualPhase === "starting"
@@ -714,13 +708,13 @@ export function LaunchConsole({
       ? t(`home:stages.${stageKey}`)
       : t("home:preparing");
   const stageSwapKey = `${locale}:${visualPhase}:${visualStageKey}`;
-  const stagePercent = visualPhase === "preparing" && snapshot.knownTotal ? progressText : null;
+  const stagePercent = visualPhase === "preparing" ? progressText : null;
   const stageEdge = resolveLaunchEdge("preparing", "starting", tier)!;
 
   // Screen-reader milestone announcements (one live region for the whole flow).
   const [announcement, setAnnouncement] = useState("");
   const lastAnnouncement = useRef<{ stage: string; bucket: number; language?: string } | null>(null);
-  const bucket = snapshot.percent === null ? -1 : Math.floor(snapshot.percent * 4) * 25;
+  const bucket = Math.floor(rawProgress * 4) * 25;
   useEffect(() => {
     if (!preparing) { lastAnnouncement.current = null; setAnnouncement(""); return; }
     const previous = lastAnnouncement.current;
@@ -767,10 +761,6 @@ export function LaunchConsole({
     ? visualProgress
     : statusFrozenProgress ?? lastStatusOwnerRef.current.progress;
   const preparingMetric = formatLaunchStatusMetric(statusProgress, locale, t);
-  if ((visualPhase === "preparing" || visualPhase === "starting") && visualProgress) {
-    lastProgressRef.current = visualProgress;
-  }
-  // The line still says what it said before the press.
   const lineKept = statusPhase === "preparing" && statusStageKey === KEPT_LINE;
   if (visualPhase === "idle") launchFiguresRef.current = false;
   else if (preparingMetric && !lineKept) launchFiguresRef.current = true;
@@ -898,7 +888,7 @@ export function LaunchConsole({
             onClick={(event) => activate(event, !cancelReady || performance.now() < cancelAvailableAt.current, onCancel)}
           />
           <FadeSwap
-            swapKey={stageSwapKey}
+            swapKey={stagePercent ? "percent" : "none"}
             outMs={stageEdge.outMs}
             inAtMs={stageEdge.inAtMs}
             inMs={stageEdge.inMs}
@@ -959,17 +949,15 @@ export function LaunchConsole({
   const exitingPreparing = exitingLayer?.phase === "preparing" || exitingLayer?.phase === "starting";
   const fillVisible = preparing || exitingPreparing;
   const latticeVisible = preparing || exitingPreparing;
-  const latticeStarting = visualPhase === "starting" || exitingLayer?.phase === "starting";
-  const latticeProgress = visualPhase === "preparing" || visualPhase === "starting"
-    ? visualProgress
-    : lastProgressRef.current;
-  const latticeSnapshot = readProgressSnapshot(latticeProgress);
+  const latticeStarting = visualPhase === "starting" || (!preparing && exitingLayer?.phase === "starting");
   const transition = tintTransition(renderEdge);
-  const latticeDeterminate = latticeStarting || latticeSnapshot.knownTotal;
-  const latticePercent = latticeStarting ? 100 : Math.round((latticeSnapshot.percent ?? 0) * 100);
+  const outgoingFill = preparing ? null : retainedFill;
+  const fraction = latticeStarting ? 1 : outgoingFill ?? rawProgress;
+  const latticeDeterminate = fraction > 0 || snapshot.knownTotal;
+  const latticePercent = Math.round(fraction * 100);
   const wrapStyle = {
-    "--launch-progress": String(latticeStarting ? 1 : latticeSnapshot.percent ?? 0),
-    "--launch-fill": String(retainedFill ?? fillScale),
+    "--launch-progress": String(fraction),
+    "--launch-fill": String(outgoingFill ?? fillScale),
   } as CSSProperties;
   const layerStyle = (visible: boolean): CSSProperties => ({ opacity: visible ? 1 : 0, transition });
   const accentStyle: CSSProperties = {

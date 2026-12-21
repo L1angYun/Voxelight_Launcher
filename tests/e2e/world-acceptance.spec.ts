@@ -384,7 +384,7 @@ const targets: ContrastTarget[] = [
 
 const previewSourceTarget: ContrastTarget = { name: "preview source", selector: ".vx-home__preview-source", minimum: 4.5 };
 
-interface FixtureControl { progress(fraction: number): void; completeLaunch(): void }
+interface FixtureControl { progress(stage: string, fraction: number): void; completeLaunch(): void }
 type ControlledWindow = Window & { __worldAcceptanceFixture?: FixtureControl; __completeFixtureLaunch?: () => void };
 
 /** Control transport completion and emit the same progress event the real controller consumes. */
@@ -421,11 +421,11 @@ async function installControlledLaunch(page: Page) {
         if (!finish) throw new Error("Manual launch completion was not configured");
         finish();
       },
-      progress(fraction) {
+      progress(stage, fraction) {
         const completed = Math.round(fraction * 100);
         const callback = callbacks.get(progressHandler);
         if (!callback) throw new Error("Launcher progress listener has not registered");
-        callback({ event: "launcher://progress", id: 1, payload: { taskId: launchTaskId, versionId: "1.21.1", operation: "launch", stage: "assets",
+        callback({ event: "launcher://progress", id: 1, payload: { taskId: launchTaskId, versionId: "1.21.1", operation: "launch", stage,
           completed, total: 100, bytesCompleted: completed, bytesTotal: 100, message: `Acceptance progress ${completed}%` } });
       },
     };
@@ -564,7 +564,7 @@ for (const theme of ["dark", "light"] as const) for (const [width, height] of [[
     const scene = page.locator(".vx-global-scene");
     await page.getByRole("button", { name: "启动游戏", exact: true }).click();
     await expect(scene).toHaveAttribute("data-world-phase", "preparing");
-    await expect(page.getByText("37%", { exact: true })).toBeVisible();
+    await expect(page.getByText("27%", { exact: true })).toBeVisible();
     await expect(page.locator(".vx-launch-console__content[data-launch-content='preparing']")).toHaveCSS("opacity", "1");
     await expect(page.locator(".vx-launch-console__status-line[data-visibility='visible']")).toHaveCSS("opacity", "1");
     await expect.poll(async () => {
@@ -572,17 +572,17 @@ for (const theme of ["dark", "light"] as const) for (const [width, height] of [[
       const frontMax = Number(await scene.getAttribute("data-world-front-max"));
       return frontMax > 0 && front > 0 && front < frontMax;
     }, { timeout: 30_000 }).toBe(true);
-    reports["front-37"] = await captureState(page, directory, "front-37");
-    let previousFront = Number(reports["front-37"].before.front);
-    for (const [fraction, percent, minRatio] of [[.7, "70%", .7], [.95, "95%", .9]] as const) {
-      await page.evaluate(fraction => (window as ControlledWindow).__worldAcceptanceFixture!.progress(fraction), fraction);
+    reports["front-27"] = await captureState(page, directory, "front-27");
+    let previousFront = Number(reports["front-27"].before.front);
+    for (const [stage, local, percent, minRatio] of [["natives", .5, "70%", .7], ["account-check", .75, "95%", .9]] as const) {
+      await page.evaluate(({ stage, local }) => (window as ControlledWindow).__worldAcceptanceFixture!.progress(stage, local), { stage, local });
       await expect(page.getByText(percent, { exact: true })).toBeVisible();
       await expect.poll(async () => {
         const front = Number(await scene.getAttribute("data-world-front"));
         const frontMax = Number(await scene.getAttribute("data-world-front-max"));
         return frontMax > 0 && front >= frontMax * minRatio && front >= previousFront;
       }, { timeout: 30_000 }).toBe(true);
-      const state = `front-${Math.round(fraction * 100)}`;
+      const state = `front-${Number.parseInt(percent, 10)}`;
       reports[state] = await captureState(page, directory, state);
       expect(reports[state].before.phase).toBe("preparing");
       previousFront = Number(reports[state].before.front);

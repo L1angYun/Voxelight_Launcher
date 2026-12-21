@@ -461,7 +461,8 @@ describe("HomePage stage", () => {
       bytesCompleted: 37, bytesTotal: 100, message: "fixture progress", versionId: "1.21.1",
     };
     await render();
-    expect(container.textContent).toContain("37%");
+    expect(container.textContent).toContain("27%");
+    expect(container.textContent).toContain("37 B / 100 B");
     const cancel = container.querySelector<HTMLButtonElement>('[data-launch-action="preparing"]')!;
     expect(cancel.disabled).toBe(false);
     expect(cancel.getAttribute("aria-disabled")).toBe("true");
@@ -526,6 +527,9 @@ describe("HomePage stage", () => {
     mockLauncher.progress = { ...mockLauncher.progress, completed: 10, total: 10 };
     await render();
     expect(surface.dataset.surfaceState).toBe("track");
+    expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("40%");
+    mockLauncher.progress = { ...mockLauncher.progress, stage: "complete" };
+    await render();
     expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("100%");
     await act(async () => vi.advanceTimersByTime(400));
     await act(async () => vi.advanceTimersByTime(300));
@@ -1247,6 +1251,29 @@ describe("HomePage stage", () => {
       window.removeEventListener(WORLD_GLYPH_EVENT, onGlyph);
       window.removeEventListener(WORLD_GLYPH_INTERRUPT_EVENT, onInterrupt);
     }
+  });
+
+  it("Aurora never borrows launch progress from another instance of the same version", async () => {
+    mockReducedMotion = true;
+    const first = mockLauncher.selectedInstance!;
+    const second = instance("aurora", "Aurora", { versionId: first.versionId });
+    mockLauncher.data.instances.push(second);
+    mockLauncher.preparing = true;
+    mockLauncher.preparingInstanceId = first.id;
+    mockLauncher.progress = {
+      taskId: "aurora-1", operation: "launch", stage: "assets", completed: 1, total: 10,
+      bytesCompleted: 0, bytesTotal: 0, message: "", versionId: first.versionId,
+      launch: { step: "java", checkAccount: true, fraction: .52 },
+    };
+    const value = () => container.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow");
+    await render();
+    expect(value()).toBe("52");
+    mockLauncher.selectedInstance = second;
+    await render();
+    expect(value()).toBeNull();
+    mockLauncher.selectedInstance = first;
+    await render();
+    expect(value()).toBe("52");
   });
 
   it("keeps the platform busy label out of a completed or unrelated transfer", async () => {

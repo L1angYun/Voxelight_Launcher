@@ -109,7 +109,7 @@ test("world context loss keeps launcher usable and restores rendering or a CSS f
   await page.screenshot({ path: testInfo.outputPath("world-context-lost.png") });
   await page.getByRole("button", { name: "启动游戏", exact: true }).click();
   await expect(page.getByRole("button", { name: "取消准备", exact: true })).toBeEnabled();
-  await expect(page.getByText("37%", { exact: true })).toBeVisible();
+  await expect(page.getByText("27%", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "停止", exact: true })).toBeEnabled({ timeout: 8000 });
   await page.getByRole("button", { name: "停止", exact: true }).click();
   await expect(page.getByRole("button", { name: "启动游戏", exact: true })).toBeEnabled();

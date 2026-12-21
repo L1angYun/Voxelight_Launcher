@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { formatBytes, formatNumber } from "../../i18n/format";
 import { resolveLocale } from "../../i18n";
 import type { Progress } from "../../lib/launcher";
+import type { LaunchProgress } from "../../lib/launchProgress";
 import { MOTION, type MotionTier } from "../../design/motion";
 
 export type ConsolePhase = "idle" | "preparing" | "starting" | "running";
@@ -143,18 +144,15 @@ export function finalizeProgress(progress: Progress): Progress {
   };
 }
 
-/**
- * A preparing stage that showed a percentage keeps its 100% beat before the
- * next stage replaces it. Cancelling to idle is not a completed stage.
- */
+/** Only a confirmed handoff can finish the whole launch. File, Java and
+ * sign-in events can each have their own totals, or no total at all. */
 export function shouldHoldFinishedStage(
   previous: StagePresentation,
   next: StagePresentation,
 ): boolean {
   if (previous.phase !== "preparing" || !previous.progress) return false;
   if (!readProgressSnapshot(previous.progress).knownTotal) return false;
-  if (next.phase === "idle") return false;
-  return previous.phase !== next.phase || previous.stageKey !== next.stageKey;
+  return next.phase === "running" || (next.phase === "starting" && next.progress?.taskId === previous.progress.taskId);
 }
 
 /** How long the finished 100% stage stays before the next label enters. */
@@ -172,18 +170,15 @@ export function deriveConsolePhase({
 }: {
   preparing: boolean;
   running: boolean;
-  progress: Progress | null;
+  progress: LaunchProgress | null;
 }): ConsolePhase {
   // A launch that is still preparing owns the console even after the game
   // reports that it started: the launch call has not returned yet, so the
   // preparation (and its 250 ms cancel guard) is still the real action. This
   // also keeps focus on the cancel until the hand-off to running is complete.
   if (preparing) {
-    const snapshot = readProgressSnapshot(progress);
-    if (progress?.stage === "complete" || (snapshot.percent !== null && snapshot.percent >= 1)) {
-      return "starting";
-    }
-    return "preparing";
+    return progress?.launch?.step === "starting" || progress?.stage === "complete" || progress?.stage === "starting"
+      ? "starting" : "preparing";
   }
   if (running) return "running";
   return "idle";

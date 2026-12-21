@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { describe, expect, it } from "vitest";
 import type { Progress, RunningGame } from "../../lib/launcher";
+import { measureLaunch } from "../../lib/launchProgress";
 import { defaults } from "../../lib/launcher";
 import { deriveWorldState } from "./deriveWorldState";
 
@@ -35,13 +36,13 @@ describe("world status from launcher state", () => {
   it("prefers byte totals over item totals", () => {
     expect(derive({ bytesCompleted: 25, bytesTotal: 100, completed: 9, total: 10 }))
       .toEqual({ phase: "preparing", fraction: .25, starting: false });
-    expect(derive({ bytesCompleted: 0, bytesTotal: 100, completed: 9, total: 10 }).fraction).toBe(0);
+    expect(derive({ bytesCompleted: 0, bytesTotal: 100, completed: 9, total: 10 }).fraction).toBe(.2);
     expect(derive({ completed: 1, total: 4 }).fraction).toBe(.25);
   });
 
-  it("marks starting at the same complete/100% boundary the console uses", () => {
-    expect(derive({ completed: 10, total: 10 }).starting).toBe(true);
-    expect(derive({ bytesCompleted: 425, bytesTotal: 425, completed: 2, total: 10 }).starting).toBe(true);
+  it("keeps the world preparing until the actual game handoff", () => {
+    expect(derive({ completed: 10, total: 10 }).starting).toBe(false);
+    expect(derive({ bytesCompleted: 425, bytesTotal: 425, completed: 2, total: 10 }).starting).toBe(false);
     expect(derive({ stage: "complete", completed: 2, total: 10 }).starting).toBe(true);
     expect(derive({ completed: 9, total: 10 }).starting).toBe(false);
     expect(derive({ bytesCompleted: 0, bytesTotal: 100 }).starting).toBe(false);
@@ -49,26 +50,36 @@ describe("world status from launcher state", () => {
     expect(deriveWorldState({ preparing: true, progress: null, running: [] }).starting).toBe(false);
   });
 
-  it("reports unknown totals honestly rather than inventing progress", () => {
+  it("uses the file step when batch totals are unknown", () => {
     expect(deriveWorldState({ preparing: true, progress: null, running: [] }))
       .toEqual({ phase: "preparing", fraction: null, starting: false });
-    expect(derive().fraction).toBeNull();
+    expect(derive().fraction).toBe(.2);
     for (const invalid of [NaN, Infinity, -Infinity, -1, 0]) {
-      expect(derive({ bytesTotal: invalid, total: invalid }).fraction).toBeNull();
+      expect(derive({ bytesTotal: invalid, total: invalid }).fraction).toBe(.2);
     }
   });
 
-  it("clamps finite progress to the unit interval", () => {
-    expect(derive({ completed: 5, total: 4 }).fraction).toBe(1);
-    expect(derive({ bytesCompleted: 500, bytesTotal: 100 }).fraction).toBe(1);
-    expect(derive({ bytesCompleted: -5, bytesTotal: 100 }).fraction).toBe(0);
-    expect(derive({ completed: -2, total: 4 }).fraction).toBe(0);
+  it("keeps Aurora on the offline route through a late file event", () => {
+    const java = measureLaunch(progress({ stage: "java-check" }), false);
+    expect(java.fraction).toBe(.5);
+    const late = progress({ stage: "assets", completed: 1, total: 8 });
+    const launch = measureLaunch(late, false, java);
+    expect(launch.step).toBe("java");
+    expect(deriveWorldState({ preparing: true, progress: { ...late, launch }, running: [] }).fraction).toBe(.5);
+    expect(measureLaunch(progress({ stage: "natives" }), false, launch).fraction).toBe(.75);
+  });
+
+  it("clamps file progress to its own interval", () => {
+    expect(derive({ completed: 5, total: 4 }).fraction).toBe(.4);
+    expect(derive({ bytesCompleted: 500, bytesTotal: 100 }).fraction).toBe(.4);
+    expect(derive({ bytesCompleted: -5, bytesTotal: 100 }).fraction).toBe(.2);
+    expect(derive({ completed: -2, total: 4 }).fraction).toBe(.2);
   });
 
   it("rejects nonfinite counters and falls back to valid item progress", () => {
     for (const invalid of [NaN, Infinity, -Infinity]) {
       expect(derive({ bytesCompleted: invalid, bytesTotal: 100, completed: 1, total: 4 }).fraction).toBe(.25);
-      expect(derive({ completed: invalid, total: 4 }).fraction).toBeNull();
+      expect(derive({ completed: invalid, total: 4 }).fraction).toBe(.2);
     }
   });
 
@@ -81,9 +92,9 @@ describe("world status from launcher state", () => {
 
   it("stays pure so a new preparation does not inherit a previous fraction", () => {
     const input = Object.freeze({ preparing: true, progress: Object.freeze(progress({ completed: 8, total: 10 })), running: Object.freeze([]) });
-    expect(deriveWorldState(input).fraction).toBe(.8);
+    expect(deriveWorldState(input).fraction).toBe(.36);
     expect(deriveWorldState({ preparing: false, progress: null, running: [] }).phase).toBe("idle");
-    expect(derive({ completed: 1, total: 10 }).fraction).toBe(.1);
-    expect(deriveWorldState(input).fraction).toBe(.8);
+    expect(derive({ completed: 1, total: 10 }).fraction).toBeCloseTo(.22);
+    expect(deriveWorldState(input).fraction).toBe(.36);
   });
 });

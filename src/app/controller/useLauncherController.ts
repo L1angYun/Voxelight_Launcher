@@ -17,6 +17,7 @@ import {
   type RunningGame,
   type VersionManifest,
 } from "../../lib/launcher";
+import { measureLaunch, type LaunchProgress } from "../../lib/launchProgress";
 import type { DownloadTaskSnapshot } from "../../features/downloads/useDownloadTasks";
 import { normalizeError } from "../../lib/errors";
 import { sameGameFolderPath } from "../../lib/gameFolders";
@@ -28,6 +29,7 @@ const previewFields = [...appearanceFields, "customBackground"] as const;
 const PROGRESS_COALESCE_MS = 100;
 
 interface LaunchRequest {
+  checkAccount: boolean;
   target: LaunchTarget;
   graphicsRetry: boolean;
   settings: string;
@@ -137,14 +139,15 @@ export function useLauncherController(): LauncherContextValue {
   // The latest instance list, so a selection made right after `await reload()`
   // (from a callback created before it) still resolves the new instance.
   const instancesRef = useRef<Instance[]>([]);
+  const accountsRef = useRef(data.accounts);
   const [running, setRunningGames] = useState<RunningGame[]>([]);
   const [lastGameIds, setLastGameIds] = useState(() => new Map<string, string>());
   const [preparing, setPreparing] = useState<{ instanceId?: string; graphicsRetry: boolean } | null>(null);
-  const [progress, setProgress] = useState<Progress | null>(null);
+  const [progress, setProgress] = useState<LaunchProgress | null>(null);
   const [resourceProgress, setResourceProgress] = useState<Progress | null>(null);
-  const progressShownRef = useRef<Progress | null>(null);
+  const progressShownRef = useRef<LaunchProgress | null>(null);
   const progressPublishedAt = useRef(-Infinity);
-  const pendingProgress = useRef<{ event: Progress; request: LaunchRequest } | null>(null);
+  const pendingProgress = useRef<{ event: LaunchProgress; request: LaunchRequest } | null>(null);
   const progressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const launchRequest = useRef<LaunchRequest>(undefined);
   // Only the latest player request owns a retry. Lists of games can also
@@ -173,8 +176,11 @@ export function useLauncherController(): LauncherContextValue {
     pendingProgress.current = null;
   }, []);
 
-  const publishProgress = useCallback((event: Progress, request: LaunchRequest) => {
+  const publishProgress = useCallback((raw: Progress, request: LaunchRequest) => {
     const shown = progressShownRef.current;
+    // Keep the high-water mark even if Home unmounts or a burst is coalesced.
+    const last = pendingProgress.current?.event ?? shown;
+    const event = { ...raw, launch: measureLaunch(raw, request.checkAccount, last?.launch) };
     const stageChanged = !shown || shown.stage !== event.stage || shown.operation !== event.operation;
     const now = performance.now();
     const since = now - progressPublishedAt.current;
@@ -316,6 +322,7 @@ export function useLauncherController(): LauncherContextValue {
     } while (revision !== configRevision.current);
     const normalizedConfig = withConfigDefaults(result.config);
     instancesRef.current = result.instances;
+    accountsRef.current = result.accounts;
     setData({ ...result, config: normalizedConfig });
     recheckInstanceGameVersions();
     publishConfig(normalizedConfig);
@@ -468,6 +475,7 @@ export function useLauncherController(): LauncherContextValue {
     const { versionId, instanceId } = target;
     const graphicsRetry = restart !== undefined;
     const request: LaunchRequest = {
+      checkAccount: accountsRef.current.find(account => account.id === target.accountId)?.type !== "offline",
       target, graphicsRetry, settings: settingsFor(target), observedTasks: new Set(),
       since: restart?.after.since ?? Date.now(),
       gamesBefore: restart?.after.gamesBefore ?? new Set(runningGameTargets.current.keys()),

@@ -449,6 +449,55 @@ describe("launcher controller", () => {
     expect(current.progress).toBeNull();
   });
 
+  it.each(["cancel", "fail"])("Aurora clears a launch after %s and ignores its late events on retry", async outcome => {
+    bootstrap.instances.push(instanceFixture("aurora", "1.21.1"));
+    bootstrap.accounts[0].type = "offline";
+    const normal = commandMock.getMockImplementation()!;
+    let attempt = 0;
+    let fail!: (cause: unknown) => void;
+    let finish!: (result: unknown) => void;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "reserve_launch_task") return "aurora-" + ++attempt;
+      if (name === "launch_game") return new Promise((resolve, reject) => { fail = reject; finish = resolve; });
+      return normal(name, args);
+    });
+    await render();
+    const send = (taskId: string, stage: string, operation = "launch") => listeners.get("launcher://progress")?.({
+      taskId, stage, operation, versionId: "1.21.1", completed: 0, total: 0, bytesCompleted: 0, bytesTotal: 0, message: "",
+    });
+    let launching!: Promise<void>;
+    await act(async () => { launching = current.launch("fixture-world"); });
+    await act(async () => send("aurora-1", "natives"));
+    expect(current.progress?.launch).toMatchObject({ checkAccount: false, fraction: .75 });
+    await act(async () => send("aurora-1", "complete", "resource"));
+    expect(current.resourceProgress?.stage).toBe("complete");
+    expect(current.resourceProgress).not.toHaveProperty("launch");
+    expect(current.progress?.launch?.fraction).toBe(.75);
+    if (outcome === "cancel") {
+      await act(async () => current.cancelPreparation());
+      await act(async () => send("aurora-1", "complete"));
+      expect(current.progress?.launch?.fraction).toBe(.75);
+    }
+    await act(async () => {
+      fail(new LauncherError(outcome === "cancel" ? "download.cancelled" : "instance.running"));
+      await launching;
+    });
+    expect(current.preparing).toBe(false);
+    expect(current.progress).toBeNull();
+    const target = outcome === "cancel" ? "aurora" : "fixture-world";
+    await act(async () => current.selectInstance(target));
+    await act(async () => { launching = current.launch(); });
+    expect(current.preparingInstanceId).toBe(target);
+    await act(async () => send("aurora-1", "complete"));
+    expect(current.progress).toBeNull();
+    await act(async () => send("aurora-2", "metadata"));
+    expect(current.progress?.launch?.fraction).toBeNull();
+    await act(async () => send("aurora-2", "assets"));
+    expect(current.progress?.launch?.fraction).toBe(.25);
+    await act(async () => { finish({ gameId: "aurora", pid: 12345 }); await launching; });
+    expect(current.progress).toBeNull();
+  });
+
   it("coalesces a burst of launch progress while delivering the latest reading", async () => {
     const normal = commandMock.getMockImplementation()!;
     let finish!: (result: { gameId: string; pid: number }) => void;
@@ -475,6 +524,11 @@ describe("launcher controller", () => {
       expect(current.progress?.completed).toBe(50);
       await act(async () => emit(51));
       expect(current.progress?.completed).toBe(51);
+      // Keep the largest reading even when the burst ends on a smaller batch.
+      await act(async () => { emit(90); emit(5); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(current.progress?.completed).toBe(5);
+      expect(current.progress?.launch?.fraction).toBeCloseTo(.38);
       // A pending trailing update is discarded when the launch ends.
       await act(async () => emit(52));
       await act(async () => { finish({ gameId: "owned-fixture", pid: 12345 }); await launching; });
@@ -1002,6 +1056,30 @@ describe("launcher controller", () => {
         return normal(name, args);
       });
       await render();
+    });
+
+    it("Aurora starts the automatic retry without the completed attempt's reading", async () => {
+      const normal = commandMock.getMockImplementation()!;
+      let finish!: (result: unknown) => void;
+      commandMock.mockImplementation((name, args) => name === "launch_game"
+        ? new Promise(resolve => { finish = resolve; }) : normal(name, args));
+      const emit = (taskId: string, stage: string) => listeners.get("launcher://progress")?.({
+        taskId, operation: "launch", stage, versionId: game.versionId, message: "",
+        total: 0, completed: 0, bytesTotal: 0, bytesCompleted: 0,
+      });
+      await act(async () => { void current.launch(); });
+      await act(async () => emit("task-1", "complete"));
+      expect(current.progress?.launch?.fraction).toBe(1);
+      await act(async () => finish(game));
+      await exit();
+      expect(current.startingAgain).toBe(true);
+      expect(current.progress).toBeNull();
+      await act(async () => emit("task-1", "starting"));
+      expect(current.progress).toBeNull();
+      await act(async () => emit("task-2", "assets"));
+      expect(current.progress?.launch?.fraction).toBe(.2);
+      await act(async () => finish({ gameId: "game-2", pid: 2 }));
+      expect(current.progress).toBeNull();
     });
 
     it("reuses the original account and server exactly once, then shows the existing crash notice", async () => {

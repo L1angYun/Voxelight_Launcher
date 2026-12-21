@@ -8,7 +8,7 @@ test("new home keeps launch, preparation, cancellation and the minimum viewport 
   await expect(page.locator(".vx-home__console-name")).toBeInViewport();
   await expect(page.getByRole("button", { name: "启动游戏", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "启动游戏", exact: true }).click();
-  await expect(page.getByText("37%", { exact: true }).first()).toBeVisible({ timeout: 8000 });
+  await expect(page.getByText("27%", { exact: true }).first()).toBeVisible({ timeout: 8000 });
   await page.getByRole("button", { name: "取消准备", exact: true }).click();
   const calls = await page.evaluate(() => (window as unknown as { __appearanceFixtures: { calls: { name: string }[] } }).__appearanceFixtures.calls);
   expect(calls.some((call) => call.name === "cancel_download_task")).toBe(true);
