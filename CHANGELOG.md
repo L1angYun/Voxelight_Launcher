@@ -9,6 +9,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Switch conversations in Lumen.** Keep up to three conversations open during a launcher session. Each keeps its own draft, replies, approvals and diagnostic context. Read-only crash checks for different instances open separately.
+- **Request a second look.** On supported services, add a request for a read-only subagent to review installed versions or memory. Review the draft before sending. When Lumen calls the subagent, its findings appear under the step that requested them.
+- **Change the weather from Home.** Choose a clear sky, clouds, rain or snow over the animated world, including when using a custom wallpaper.
+
+### Fixed
+
+- **Beta checks wait for a better answer.** If the first source reports an older version than one already seen, the other source gets its full timeout. A stable release on Gitee's latest link alone cannot confirm that the Beta channel is up to date.
+- **Icons land once in the Discover queue.** The count changes immediately. Each icon joins the stack only after flying in from its project, even when adding several in quick succession.
+- **Content checks stay with the instance.** Checking for updates no longer fills the download history, shows a zero-file download or adds to the toolbar count. The download panels use a lighter frost with the same protection for text over photos.
+- **Lumen reveals replies in short phrases.** Only new text fades in. Earlier lines stay steady, and reduced motion skips the effect.
+- **Diagnostics stay with the right launch.** Lumen ignores old entries in an appended game log, detects when the log has moved between pages and waits for an explicit end to a diagnosis before offering a repair.
+- **Quick Play stays on target.** Keyboard and pointer selection agree, hidden server addresses stay hidden, and a repaired private client can be used if the public file is unreadable. Home identifies a different instance being prepared and keeps Quick Play available after a failed start.
+- **Shortcut Help and search close smoothly.** Pressing Escape keeps the content in one column until the panel has faded away.
+
 ## [0.8.0-beta.2] - 2026-12-21
 
 ### Added
