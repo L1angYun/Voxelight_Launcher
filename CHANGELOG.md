@@ -15,7 +15,7 @@ This stable update improves crash diagnosis, keeps launch progress moving forwar
 
 ### Fixed
 
-- **Crash diagnosis keeps the exception chain.** Lumen can read a complete redacted report when it fits and request more pages of longer reports and logs. Listing OpenGL in the system details no longer turns a mod failure into a graphics diagnosis.
+- **Crash diagnosis keeps the exception chain.** Lumen can read a complete redacted report when it fits and request more pages of longer reports and logs. Listing OpenGL in the system details no longer turns a mod failure into a graphics diagnosis. When a game appends to the previous log, diagnosis and the log viewer skip entries from the previous launch.
 - **Launch progress stays on track.** The percentage follows the whole launch as file counters reset. A new attempt starts fresh.
 - **The update dialog has one scrollbar.** Long release notes fit below the download progress, with the Cancel button still in view.
 
