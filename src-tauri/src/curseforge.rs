@@ -4717,6 +4717,9 @@ mod tests {
         // A pinned CurseForge file that declares required dependencies still
         // offers new-instance creation (never gated by the removed can_create_pinned).
         assert_eq!(file.dependencies[0].relation_type, 3);
+        let deps = pinned_metadata(&file, ResourceKind::Mod).dependencies;
+        assert_eq!(deps[0].kind, "required");
+        assert_eq!(deps[0].project_id, file.dependencies[0].mod_id.to_string());
         let manifest = vec![("1.21.1".into(), "release".into())];
         let plan = pinned_target_plan(
             "456",

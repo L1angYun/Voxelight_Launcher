@@ -11337,6 +11337,23 @@ mod c8_wiring {
     }
 
     #[test]
+    fn aurora_modrinth_file_keeps_direct_requirements_and_conflicts() {
+        let mut entry = modrinth_paging_version(1);
+        entry["dependencies"] = serde_json::json!([
+            {"project_id":"core", "dependency_type":"required", "file_name":"core.jar"},
+            {"project_id":"core", "dependency_type":"required"},
+            {"project_id":"legacy", "dependency_type":"incompatible"}
+        ]);
+        let version: Version = serde_json::from_value(entry).unwrap();
+        let deps = version_lite(&version).dependencies;
+        assert_eq!(deps.len(), 2);
+        assert_eq!(deps[0].name.as_deref(), Some("core.jar"));
+        assert_eq!(deps[0].kind, "required");
+        assert_eq!(deps[1].project_id, "legacy");
+        assert_eq!(deps[1].kind, "incompatible");
+    }
+
+    #[test]
     fn discover_modrinth_versions_page_continues_after_the_details_cap() {
         let (_folder, state) = discover_fixture();
         let versions: Vec<_> = (1..=35).map(modrinth_paging_version).collect();
