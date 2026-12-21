@@ -59,6 +59,7 @@ async function render(row: Instance = instance) {
         instance: row,
         onChanged: vi.fn(async () => {}),
         onRequestBackup: vi.fn(),
+        onOpenBackups: vi.fn(),
         onOpenSettings: vi.fn(),
       })))));
 }
@@ -93,11 +94,23 @@ describe("instance overview", () => {
     expect(container.querySelectorAll(".vx-well")).toHaveLength(2);
     expect(container.querySelector(".vx-well .vx-panel")).toBeNull();
     expect(container.querySelector(".vx-well .vx-card")).toBeNull();
-    // Seven facts, and the last eight weeks for an instance that was played in them.
-    expect(container.querySelectorAll(".vx-facts > div")).toHaveLength(8);
+    // Four facts plus the last eight weeks for a recently played instance.
+    expect(container.querySelectorAll(".vx-facts > div")).toHaveLength(5);
     expect(container.querySelector(".vx-facts > div")?.getAttribute("style")).toBeNull();
     expect(container.querySelectorAll(".vx-preflight__item")).toHaveLength(4);
-    expect(container.querySelector(".vx-overview__operations")?.querySelectorAll(".vx-action-row .vx-button")).toHaveLength(3);
+    expect(container.querySelector(".vx-overview__operations")?.querySelectorAll(".vx-action-row .vx-button")).toHaveLength(4);
+  });
+
+  it("Aurora keeps runtime details in preflight and backup access among peer actions", async () => {
+    await render({ ...instance, name: "Aurora", kind: "version", isolated: false });
+    const facts = container.querySelector(".vx-facts")!;
+    expect(facts.textContent).toContain("Shared");
+    expect(facts.textContent).not.toMatch(/Java|Memory/);
+    const labels = [...container.querySelectorAll(".vx-preflight__label")].map(item => item.textContent);
+    expect(labels.filter(label => label === "Memory" || label === "Java")).toHaveLength(2);
+    const peers = container.querySelectorAll(".vx-overview__operations .vx-button--secondary");
+    expect(peers).toHaveLength(4);
+    expect([...peers].filter(button => button.textContent === "Backups and restore")).toHaveLength(1);
   });
 
   it("shows a Fix action only for a failing preflight check", async () => {

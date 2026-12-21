@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Download, FolderOpen } from "lucide-react";
+import { Archive, Copy, Download, FolderOpen } from "lucide-react";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command, type Instance } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
@@ -16,11 +16,10 @@ import {
   type PreflightItem,
 } from "../../components/ui/PreflightChecklist";
 import { ICON } from "../../design/icons";
-import { GameVersion } from "../../lib/useInstanceGameVersion";
 import { formatDate } from "../../i18n/format";
 import { useInstanceWork } from "./useInstanceWork";
 import { ModpackUpdate } from "./ModpackUpdate";
-import { formatPlaytime, loaderText } from "./utils";
+import { formatPlaytime } from "./utils";
 import "../../components/ui/spec-nameplate.css";
 
 interface SharePreview {
@@ -34,16 +33,18 @@ function folderLabel(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
-/** The left column is one facts well; the right column is readiness, modpack and operations. */
+/** Version and loader stay in the header. Runtime details belong to preflight. */
 export function InstanceOverview({
   instance,
   onChanged,
+  onOpenBackups,
   onRequestBackup,
   onBackupsChanged,
   onOpenSettings,
 }: {
   instance: Instance;
   onChanged: () => Promise<void>;
+  onOpenBackups: () => void;
   onRequestBackup?: (instanceId: string, message: string) => void;
   /** Reads the backup list again after a modpack update wrote or restored one. */
   onBackupsChanged?: () => Promise<void>;
@@ -176,101 +177,93 @@ export function InstanceOverview({
     });
   };
 
+  const isolation = instance.kind === "managed" || instance.kind === "" ? true : instance.isolated;
   const recentSeconds = derivePlayWeeks(instance.playDays).recentSeconds;
   return (
     <div className="vx-overview vx-overview-ledger">
-      <div className="vx-overview__left">
-        <section className="vx-well vx-overview__facts" aria-label={t("library:workspace.facts")}>
-          <dl className="vx-facts">
-            <div>
-              <dt>{t("library:version")}</dt>
-              <dd><GameVersion instance={instance} /></dd>
-            </div>
-            <div>
-              <dt>{t("library:loader")}</dt>
-              <dd>{loaderText(instance, t)}</dd>
-            </div>
-            <div>
-              <dt>{t("library:workspace.gameFolder")}</dt>
-              <dd>
-                <button type="button" className="vx-detail-link vx-path" title={folder} onClick={openGameFolder}>
-                  {folderLabel(folder)}
-                </button>
+      <section className="vx-well vx-overview__facts" aria-label={t("library:workspace.facts")}>
+        <h2>{t("library:workspace.facts")}</h2>
+        <dl className="vx-facts">
+          <div>
+            <dt>{t("library:workspace.gameFolder")}</dt>
+            <dd>
+              <button type="button" className="vx-detail-link vx-path" title={folder} onClick={openGameFolder}>
+                {folderLabel(folder)}
+              </button>
+            </dd>
+          </div>
+          <div>
+            <dt>{t("library:directoryMode")}</dt>
+            <dd>{isolation == null ? "—" : t(isolation ? "library:directoryIsolated" : "library:directoryShared")}</dd>
+          </div>
+          <div>
+            <dt>{t("library:lastPlayed")}</dt>
+            <dd>{instance.lastPlayed ? formatDate(instance.lastPlayed, i18n.language) : t("library:neverPlayed")}</dd>
+          </div>
+          <div>
+            <dt>{t("library:playtime")}</dt>
+            <dd>{formatPlaytime(instance.totalPlayTime, t)}</dd>
+          </div>
+          {recentSeconds > 0 ? (
+            <div className="vx-overview__recent">
+              <dt>{t("library:weeks.caption")}</dt>
+              <dd>{formatPlaytime(recentSeconds, t)}</dd>
+              <dd className="vx-overview__weeks">
+                <PlayWeeks key={instance.id} playDays={instance.playDays} byWeek />
               </dd>
             </div>
-            <div>
-              <dt>{t("library:preflight.memory")}</dt>
-              <dd>{memoryText}</dd>
-            </div>
-            <div>
-              <dt>{t("library:preflight.java")}</dt>
-              <dd className="vx-path" title={javaText}>{javaText}</dd>
-            </div>
-            <div>
-              <dt>{t("library:lastPlayed")}</dt>
-              <dd>{instance.lastPlayed ? formatDate(instance.lastPlayed, i18n.language) : t("library:neverPlayed")}</dd>
-            </div>
-            <div>
-              <dt>{t("library:playtime")}</dt>
-              <dd>{formatPlaytime(instance.totalPlayTime, t)}</dd>
-            </div>
-            {/* A fact like the others, with its chart in the second column. */}
-            {recentSeconds > 0 ? (
-              <div className="vx-overview__recent">
-                <dt>{t("library:weeks.caption")}</dt>
-                <dd>{formatPlaytime(recentSeconds, t)}</dd>
-                <dd className="vx-overview__weeks">
-                  <PlayWeeks key={instance.id} playDays={instance.playDays} byWeek />
-                </dd>
-              </div>
-            ) : null}
-          </dl>
-        </section>
-      </div>
+          ) : null}
+        </dl>
+      </section>
 
-      <div className="vx-overview__right">
-        <section className="vx-well vx-overview__preflight">
-          <PreflightChecklist
-            title={t("library:preflight.title")}
-            items={items.map((item) => item.id === "java" || item.id === "memory"
-              ? { ...item, fixLabel: t("library:workspace.fix"), onFix: onOpenSettings }
-              : item)}
-          />
-        </section>
-
-        <ModpackUpdate
-          key={instance.id}
-          instance={instance}
-          onChanged={onChanged}
-          onBackupsChanged={onBackupsChanged ?? (async () => {})}
-          onRecoveryFault={onRequestBackup}
+      <section className="vx-well vx-overview__preflight">
+        <PreflightChecklist
+          title={t("library:preflight.title")}
+          items={items.map((item) => item.id === "java" || item.id === "memory"
+            ? { ...item, fixLabel: t("library:workspace.fix"), onFix: onOpenSettings }
+            : item)}
         />
+      </section>
 
-        <div className="vx-overview__rule" role="separator" />
-
-        <section className="vx-detail-section vx-overview__operations vx-overview-operations" aria-label={t("library:workspace.operations")}>
+      <section className="vx-detail-section vx-overview__operations vx-overview-operations" aria-label={t("library:workspace.operations")}>
+        <div className="vx-overview__commands">
           <h2>{t("library:workspace.operations")}</h2>
           <div className="vx-action-row">
-            <Button variant="secondary" icon={<Download size={ICON.md} />} onClick={() => setExportOpen(true)}>
-              {t("library:workspace.export")}
-            </Button>
-            <Button variant="secondary" icon={<Copy size={ICON.md} />} disabled={copy.busy} onClick={duplicate}>
-              {t("library:copyInstance")}
-            </Button>
-            <Button variant="secondary" icon={<FolderOpen size={ICON.md} />} onClick={openInstanceFolder}>
-              {t("library:openFolder")}
-            </Button>
+            <div className="vx-overview__pair">
+              <Button variant="secondary" icon={<FolderOpen size={ICON.md} />} onClick={openInstanceFolder}>
+                {t("library:openFolder")}
+              </Button>
+              <Button variant="secondary" icon={<Copy size={ICON.md} />} disabled={copy.busy} onClick={duplicate}>
+                {t("library:copyInstance")}
+              </Button>
+            </div>
+            <div className="vx-overview__pair">
+              <Button variant="secondary" icon={<Archive size={ICON.md} />} aria-haspopup="dialog" onClick={onOpenBackups}>
+                {t("library:backups")}
+              </Button>
+              <Button variant="secondary" icon={<Download size={ICON.md} />} aria-haspopup="dialog" onClick={() => setExportOpen(true)}>
+                {t("library:workspace.export")}
+              </Button>
+            </div>
             {instance.kind === "managed" ? (
               <Button variant="secondary" onClick={() => void convert()}>
                 {t("library:convertInstance")}
               </Button>
             ) : null}
           </div>
-          <Collapse open={Boolean(notice)}>
-            {notice ? <Notice tone="success" live="status">{t(`library:notice.${notice}`)}</Notice> : null}
-          </Collapse>
-        </section>
-      </div>
+        </div>
+        <Collapse open={Boolean(notice)}>
+          {notice ? <Notice tone="success" live="status">{t(`library:notice.${notice}`)}</Notice> : null}
+        </Collapse>
+      </section>
+
+      <ModpackUpdate
+        key={instance.id}
+        instance={instance}
+        onChanged={onChanged}
+        onBackupsChanged={onBackupsChanged ?? (async () => {})}
+        onRecoveryFault={onRequestBackup}
+      />
 
       <Dialog
         open={exportOpen}

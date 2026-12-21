@@ -1156,9 +1156,11 @@ export function useInstanceBackups(instanceId: string) {
   }, [instanceId]);
   useEffect(() => {
     shown.current = instanceId;
+    // Listing reads archive manifests. Wait for an explicit dialog request.
     setSnapshot({ backups: [], warnings: [], recovery: null });
-    void refresh();
+    setBusy(false);
+    setError("");
     return () => { generation.current++; };
-  }, [instanceId, refresh]);
+  }, [instanceId]);
   return { ...snapshot, busy, error, refresh };
 }

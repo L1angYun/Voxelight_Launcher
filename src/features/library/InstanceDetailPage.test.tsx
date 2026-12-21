@@ -205,6 +205,33 @@ describe("instance workspace frame", () => {
     expect(container.querySelector(".vx-detail-workspace.vx-size-glide")).toBeNull();
   });
 
+  it("Aurora lists backups only on demand and ignores a late answer for another instance", async () => {
+    const pending = holdCommand("list_instance_backups");
+    await render();
+    const open = () => [...container.querySelectorAll<HTMLButtonElement>(".vx-overview__operations button")]
+      .find(button => button.textContent === "Backups and restore")!;
+    expect(pending).toHaveLength(0);
+    await act(async () => open().click());
+    expect(pending).toHaveLength(1);
+    expect(dialogButton("Restore backup").disabled).toBe(true);
+    await render("drawer", false, second);
+    expect(pending).toHaveLength(1);
+    await act(async () => open().click());
+    expect(pending).toHaveLength(2);
+    await act(async () => pending[1]({ backups: [], warnings: [], recovery: null }));
+    await act(async () => pending[0]({ backups: [], warnings: [{ fileName: "Aurora-stale.zip", reason: "invalid" }], recovery: null }));
+    expect(document.querySelector("dialog[open]")?.textContent).not.toContain("Aurora-stale.zip");
+    expect(commandMock).not.toHaveBeenCalledWith("backup_instance", expect.anything());
+  });
+
+  it.each(["running", "shared"])("Aurora allows inspection but prevents writes for a %s instance", async state => {
+    await render("drawer", false, { ...instance, name: "Aurora", isolated: state !== "shared" }, { running: state === "running" });
+    await openMore("Backups and restore");
+    expect(dialogButton("Create backup").disabled).toBe(true);
+    expect(dialogButton("Restore backup").disabled).toBe(true);
+    expect(document.querySelector("dialog[open]")?.textContent).toContain(state === "running" ? "Stop the game" : "dedicated game directory");
+  });
+
   it("opens the backup dialog from More and offers one primary delete action", async () => {
     await render();
     const more = container.querySelector<HTMLButtonElement>(".vx-detail-header .vx-menu__trigger")!;

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Archive,
@@ -47,7 +47,7 @@ import type {
   RecoverInstanceRestoreResult,
   RestoreInstanceBackupResult,
 } from "./types";
-import { errorText, formatPlaytime, loaderText, sizeText } from "./utils";
+import { errorText, loaderText, sizeText } from "./utils";
 import { useInstanceWork } from "./useInstanceWork";
 import { useInstanceBackups } from "./useInstanceContent";
 import { RecoveryPaths, recoveryPathsOf, restoreFailureText } from "./restoreRecovery";
@@ -79,6 +79,28 @@ export interface InstanceDetailPageProps {
    * of the card hidden behind it.
    */
   sharedIdentity?: boolean;
+}
+
+// Archive timestamps are UTC instants. Match the user's local clock in the
+// list, the confirmation and the recovery receipt, including seconds.
+function backupTime(value: string, locale: string) {
+  return value ? formatDate(value, locale, { timeStyle: "medium", timeZone: undefined }) : "—";
+}
+
+function backupOptions(backups: InstanceBackup[], instanceId: string, locale: string) {
+  const choices = backups.filter(item => item.instanceId === instanceId && item.id)
+    .map(item => ({ item, label: backupTime(item.createdAt, locale) }));
+  const times = new Map<string, number>();
+  for (const { label } of choices) times.set(label, (times.get(label) ?? 0) + 1);
+  return choices.map(({ item, label }) => ({
+    value: item.id,
+    label,
+    metadata: [
+      sizeText(item.size, locale),
+      (times.get(label) ?? 0) > 1 ? item.id : undefined,
+      item.versionId,
+    ].filter(Boolean).join(" / "),
+  }));
 }
 
 // Deliver a completed operation to the current view, including after expansion.
@@ -158,14 +180,15 @@ export function InstanceDetailPage({
     shownId.current = instance.id;
     const read = (replaced: boolean) => {
       if (replaced) setDirectoryRevision((revision) => revision + 1);
-      return backup.refresh();
+      if (backupOpen) return backup.refresh();
+      return Promise.resolve();
     };
     backupReaders.set(instance.id, read);
     return () => {
       shownId.current = null;
       if (backupReaders.get(instance.id) === read) backupReaders.delete(instance.id);
     };
-  }, [instance.id, backup.refresh]);
+  }, [instance.id, backup.refresh, backupOpen]);
   const stillShown = () => shownId.current === instance.id;
   // Settings and Overview can change the loader, isolation or instance kind; none of those
   // may reuse an update check from the folder they replaced.
@@ -179,6 +202,7 @@ export function InstanceDetailPage({
     await backupReaders.get(instance.id)?.(replaced);
   };
   const openBackups = () => {
+    setSelectedBackup("");
     void backup.refresh();
     setBackupOpen(true);
   };
@@ -294,12 +318,29 @@ export function InstanceDetailPage({
     });
   };
 
-  const createBackup = () =>
+  const choices = useMemo(() => backupOptions(backup.backups, instance.id, i18n.language),
+    [backup.backups, instance.id, i18n.language]);
+  const chosenBackup = choices.find(item => item.value === selectedBackup);
+  const backupRestriction = running || runningGame ? t("library:backupWhileRunning")
+    : instance.kind === "version" && instance.isolated === false ? t("library:backupShared") : "";
+  const blocked = Boolean(backupRestriction || backup.busy || backupPending || backup.error);
+  const canWrite = backupOpen && !blocked && !backup.recovery;
+  // The drawer can change targets or receive a new running state while a
+  // confirmation is open. An approval belongs only to the displayed snapshot.
+  const backupGuard = useRef({ canWrite, chosenBackup, recovery: backup.recovery });
+  backupGuard.current = { canWrite, chosenBackup, recovery: backupOpen && !blocked ? backup.recovery : null };
+
+  const createBackup = () => {
+    if (!canWrite) return;
     void runBackupWork("instance.backup", async () => {
       await command("backup_instance", { instanceId: instance.id });
-      if (stillShown()) setBackupFeedback({ text: t("library:notice.backupCreated") });
+      if (stillShown()) {
+        setSelectedBackup("");
+        setBackupFeedback({ text: t("library:notice.backupCreated") });
+      }
       await refreshBackups();
     });
+  };
 
   const reportRestoreFailure = (error: unknown) => {
     if (!stillShown()) throw error;
@@ -311,21 +352,22 @@ export function InstanceDetailPage({
     });
   };
 
-  const chosenBackup = backup.backups.find((item) => item.id === selectedBackup);
   const restore = async () => {
-    if (!chosenBackup || backup.recovery || backupPending || !await confirm(
+    if (!canWrite || !chosenBackup || !await confirm(
       t("library:backupRestoreConfirm", {
         name: instance.name,
-        date: formatDate(chosenBackup.createdAt, i18n.language),
+        date: chosenBackup.label + " (" + chosenBackup.metadata + ")",
       }),
       { tone: "danger" },
     )) return;
+    if (!stillShown() || !backupGuard.current.canWrite || chosenBackup !== backupGuard.current.chosenBackup) return;
     void runBackupWork("instance.restore", async () => {
+      setSelectedBackup("");
       setBackupFeedback(null);
       try {
         const result = await command<RestoreInstanceBackupResult>("restore_instance_backup", {
           instanceId: instance.id,
-          backupId: chosenBackup.id,
+          backupId: chosenBackup.value,
         });
         if (stillShown()) setBackupFeedback({
           text: t("library:notice.backupRestored"),
@@ -343,9 +385,10 @@ export function InstanceDetailPage({
   };
 
   const recover = async () => {
-    if (!backup.recovery || backupPending) return;
+    if (!backup.recovery || blocked) return;
     const packUpdate = backup.recovery.kind === "packUpdate";
     if (!await confirm(t(packUpdate ? "library:modpackUpdate.recoverConfirm" : "library:backupRecoverConfirm", { name: instance.name }))) return;
+    if (!stillShown() || backupGuard.current.recovery !== backup.recovery) return;
     void runBackupWork("instance.restore", async () => {
       setBackupFeedback(null);
       try {
@@ -448,7 +491,6 @@ export function InstanceDetailPage({
               <GameVersion instance={instance} />
               <span>{loaderText(instance, t)}</span>
               <Chip className="vx-detail-header__folder" label={<><FolderOpen size={ICON.xs} aria-hidden="true" />{folderLabel(folder)}</>} title={folder} />
-              <span>{formatPlaytime(instance.totalPlayTime, t)}</span>
             </p>
           </div>
         </div>
@@ -476,8 +518,9 @@ export function InstanceDetailPage({
                 <InstanceOverview
                   instance={instance}
                   onChanged={instanceChanged}
+                  onOpenBackups={openBackups}
                   onRequestBackup={(id, message) => {
-                    if (shownId.current === id) setBackupOpen(true);
+                    if (shownId.current === id) openBackups();
                     else notify({
                       kind: "warning",
                       message: t("shell:queuePopover.taskStatus", { name: instance.name, status: message }),
@@ -535,18 +578,24 @@ export function InstanceDetailPage({
         open={backupOpen}
         onOpenChange={(open) => { if (!open) setBackupOpen(false); }}
         title={t("library:backups")}
+        description={t("library:backupFor", { name: instance.name })}
         className="vx-detail-backup-dialog"
         footer={
           <>
             <Button variant="ghost" onClick={() => setBackupOpen(false)}>{t("common:actions.close")}</Button>
-            <Button variant="secondary" disabled={backupPending} aria-busy={backupPending || undefined} onClick={createBackup}>{t("library:createBackup")}</Button>
-            <Button variant="primary" disabled={!chosenBackup || Boolean(backup.recovery) || backupPending} onClick={() => void restore()}>
+            <Button variant="secondary" disabled={!canWrite} aria-busy={backupPending || undefined} onClick={createBackup}>{t("library:createBackup")}</Button>
+            <Button variant="secondary" disabled={!chosenBackup || !canWrite} onClick={() => void restore()}>
               {t("library:restoreBackup")}
             </Button>
           </>
         }
       >
-        {backup.error ? <Notice tone="danger">{errorText(backup.error, t)}</Notice> : null}
+        {backupRestriction ? <Notice tone="warning" live="off">{backupRestriction}</Notice> : null}
+        {backup.error ? (
+          <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={openBackups}>{t("common:actions.retry")}</Button>}>
+            {errorText(backup.error, t)}
+          </Notice>
+        ) : null}
         {backup.warnings.length ? (
           <Notice tone="warning">
             <p>{t("library:backupWarnings")}</p>
@@ -557,7 +606,7 @@ export function InstanceDetailPage({
         ) : null}
         {backup.recovery ? (
           <Notice tone="warning" live="off" actions={
-            <Button variant="secondary" onClick={recover} disabled={backup.busy || backupPending}>
+            <Button variant="secondary" onClick={recover} disabled={blocked}>
               {t(backup.recovery.kind === "packUpdate" ? "library:modpackUpdate.recover" : "library:backupRecover")}
             </Button>
           }>
@@ -573,27 +622,21 @@ export function InstanceDetailPage({
               <p className="vx-path">{t("library:backupPreservedPath", { path: backupFeedback.preservedDirectory })}</p>
             ) : null}
             {backupFeedback.previousBackup ? (
-              <p>{t("library:backupPreviousDate", { date: formatDate(backupFeedback.previousBackup.createdAt, i18n.language) })}</p>
+              <p>{t("library:backupPreviousDate", { date: backupTime(backupFeedback.previousBackup.createdAt, i18n.language) })}</p>
             ) : null}
           </Notice>
         ) : null}
-        {backup.backups.length ? (
-          <Select
-            aria-label={t("library:backupToRestore")}
-            value={selectedBackup}
-            onChange={setSelectedBackup}
-            options={[
-              { value: "", label: backup.busy ? t("common:status.loading") : t("library:selectBackup") },
-              ...backup.backups.map((item) => ({
-                value: item.id,
-                label: formatDate(item.createdAt, i18n.language),
-                metadata: sizeText(item.size, i18n.language),
-              })),
-            ]}
-          />
-        ) : (
-          <p className="vx-detail-muted">{backup.busy ? t("common:status.loading") : t("library:workspace.noBackups")}</p>
-        )}
+        {backup.busy ? <p className="vx-detail-muted" role="status">{t("common:status.loading")}</p>
+          : backup.error ? null : choices.length ? (
+            <Select
+              aria-label={t("library:backupToRestore")}
+              value={selectedBackup}
+              onChange={setSelectedBackup}
+              showSelectedMetadata
+              disabled={backupPending}
+              options={[{ value: "", label: t("library:selectBackup") }, ...choices]}
+            />
+          ) : <p className="vx-detail-muted">{t("library:workspace.noBackups")}</p>}
       </Dialog>
 
       <Dialog

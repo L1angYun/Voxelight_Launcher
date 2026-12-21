@@ -1063,9 +1063,39 @@ describe("library and instance details", () => {
 
   it("formats a long playtime once, in hours and minutes, in the overview", async () => {
     const played = { ...instance, totalPlayTime: 46800 };
-    await render(createElement(InstanceOverview, { instance: played, onChanged: vi.fn(async () => {}) }));
+    await render(createElement(InstanceOverview, { instance: played, onOpenBackups: vi.fn(), onChanged: vi.fn(async () => {}) }));
     expect(container.textContent).toContain("13 小时 0 分");
     expect(container.textContent).not.toContain("780 分钟");
+  });
+
+  it("Aurora distinguishes same-second backups and rechecks running state after confirmation", async () => {
+    const archive = { instanceId: instance.id, versionId: instance.versionId, createdAt: "2026-10-25T12:19:36Z", size: 8192 };
+    const backups = [
+      { ...archive, id: "Aurora-first" }, { ...archive, id: "Aurora-second" },
+      { ...archive, id: "Aurora-other", instanceId: "Aurora-another-instance" },
+    ];
+    commandMock.mockImplementation(async name => name === "list_instance_backups" ? { backups, warnings: [], recovery: null } : null);
+    let approve!: (choice: boolean) => void;
+    confirmMock.mockImplementationOnce(() => new Promise<boolean>(resolve => { approve = resolve; }));
+    const show = (running: boolean) => render(createElement(InstanceDetailPage, {
+      instance, running, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn(),
+    }));
+    await show(false);
+    await clickManageMenu("备份与恢复");
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="选择要恢复的备份"]')!;
+    giveBackupSelectBounds(trigger);
+    await act(async () => trigger.click());
+    const option = (id: string) => document.querySelector<HTMLElement>(`[role="option"][data-value="${id}"]`);
+    expect(option("Aurora-other")).toBeNull();
+    expect(option("Aurora-first")?.textContent).toContain("Aurora-first");
+    await act(async () => option("Aurora-second")!.click());
+    const restore = [...container.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(item => item.textContent === "恢复备份")!;
+    await act(async () => restore.click());
+    expect(confirmMock.mock.calls[0][0]).toContain("Aurora-second");
+    await show(true);
+    expect(restore.disabled).toBe(true);
+    await act(async () => approve(true));
+    expect(commandMock.mock.calls.some(([name]) => name === "restore_instance_backup")).toBe(false);
   });
 
   it("keeps valid backups visible, confirms restore, and exposes the recovery copy", async () => {
@@ -1128,7 +1158,8 @@ describe("library and instance details", () => {
       expect(clickText("全部更新（1）")).toBeUndefined();
       expect(clickText("已是最新，再次检查").disabled).toBe(false);
       expect(commandMock.mock.calls.filter(([name]) => name === "check_resource_updates")).toHaveLength(9);
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_instance_backups")).toHaveLength(3);
+      // Opening the dialog and completing the restore each refresh once.
+      expect(commandMock.mock.calls.filter(([name]) => name === "list_instance_backups")).toHaveLength(2);
     } finally {
       confirm.mockRestore();
     }
@@ -1220,7 +1251,7 @@ describe("library and instance details", () => {
       if (name === "export_modrinth_modpack") return { path: outputPath, warnings: [] };
       return null;
     });
-    await render(createElement(InstanceOverview, { instance, onChanged: vi.fn(async () => {}) }));
+    await render(createElement(InstanceOverview, { instance, onOpenBackups: vi.fn(), onChanged: vi.fn(async () => {}) }));
     const control = (scope: ParentNode, text: string) => [...scope.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === text)!;
     const preview = control(container, "导出 Modrinth 整合包");
     const configs = [...container.querySelectorAll<HTMLLabelElement>("label")].find(label => label.textContent?.includes("配置与脚本"))!;

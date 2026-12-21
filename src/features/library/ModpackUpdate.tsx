@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Info } from "lucide-react";
+import { ICON } from "../../design/icons";
 import { command, type Instance } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
 import { Button } from "../../components/ui/Button";
@@ -214,8 +216,9 @@ export function ModpackUpdate({
         <p className="vx-modpack__hint">{t("library:modpackUpdate.previousKept")} <span className="vx-path">{keptDirectory}</span></p>
       ) : null}
       {check && !check.managed ? (
-        <p className="vx-modpack__line vx-modpack__hint" title={t(unmanagedReasonKey[check.reason ?? "invalidLock"])}>
-          {t("library:workspace.modpackNotManaged")}
+        <p className="vx-modpack__line vx-modpack__hint" title={check.reason ? t(unmanagedReasonKey[check.reason]) : undefined}>
+          <Info size={ICON.sm} aria-hidden="true" />
+          <span>{t("library:workspace.modpackNotManaged")}</span>
         </p>
       ) : null}
       {check?.managed ? (
