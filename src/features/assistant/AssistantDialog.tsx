@@ -631,14 +631,20 @@ function AssistantConversation({
     setAtLatest(true);
   }, []);
 
-  function handleTranscriptScroll() {
+  const handleTranscriptScroll = useCallback(() => {
     const el = transcriptRef.current;
-    if (!el || !open || !el.clientHeight) return;
+    if (!el || !el.clientHeight) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const next = distance <= 24;
     atLatestRef.current = next;
     setAtLatest(next);
-  }
+  }, []);
+
+  // A tab switch can commit before the browser delivers the last scroll
+  // event. Sample the outgoing pane while it still has its layout.
+  useLayoutEffect(() => {
+    if (!active) handleTranscriptScroll();
+  }, [active, handleTranscriptScroll]);
 
   /** Reads again what Lumen changed. What is still unread stays marked for the next try. */
   const refreshChanges = useCallback(async () => {

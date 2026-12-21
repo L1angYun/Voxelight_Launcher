@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { MOTION, type MotionTier } from "../../design/motion";
 import { createLiveAnswer, LiveAnswer } from "./LiveAnswer";
+import { useFinalInk } from "./streamInk";
 
 let tier: MotionTier = "full";
 vi.mock("../../design/useMotionTier", () => ({ useMotionTier: () => ({ tier }) }));
@@ -123,6 +124,25 @@ describe("Aurora streaming display", () => {
     await append("**Aurora** is ready");
     expect(fragment()).toBe(" is ready");
     await append("Aurora **pending**");
+    // A busy renderer may commit the final DOM after the preview's
+    // animation has expired. Only the unseen suffix should start then.
+    const handedOff = performance.now();
+    const handoff = answer.ink.handoff();
+    function Final() {
+      return createElement("div", { ref: useFinalInk(handoff) }, "Aurora pending complete");
+    }
+    const clock = vi.spyOn(performance, "now").mockReturnValue(handedOff + 1000);
+    try {
+      await act(async () => root.render(createElement(Final)));
+      expect(fragment()).toBe(" complete");
+      await act(async () => root.render(null));
+      clock.mockReturnValue(handedOff + 2000);
+      await act(async () => root.render(createElement(Final)));
+      expect(highlights.size).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
+
     tier = "fade";
     await act(async () => root.render(view()));
     await append("Aurora **pending** now");

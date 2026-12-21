@@ -69,6 +69,7 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
   await page.evaluate(() => (window as unknown as { finishAurora(): void }).finishAurora());
   await expect(tabs.first().getByRole("img")).toHaveCount(0);
   await expect(current.locator(".vx-assistant-child")).toHaveCount(0);
+  await expect(field).toBeVisible();
   await field.press("Enter");
   await expect(current).toContainText("收到另一条消息");
   await tabs.first().click();
@@ -82,9 +83,12 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
   const fact = child.locator(".vx-assistant-child__fact");
   await expect(fact).toBeInViewport({ ratio: 0.95, timeout: 2000 });
   const transcript = current.getByRole("log");
-  await transcript.evaluate(el => { el.scrollTop = 0; });
   await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(25);
-  await tabs.last().click();
+  // Switch before the next frame can deliver the scroll event.
+  await transcript.evaluate(el => {
+    el.scrollTop = 0;
+    el.closest("dialog")!.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click();
+  });
   await expect(field).toHaveValue("");
   await tabs.first().click();
   await expect(child.getByRole("button")).toHaveAttribute("aria-expanded", "true");

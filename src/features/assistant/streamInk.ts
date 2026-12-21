@@ -16,7 +16,6 @@ type Batch = { from: number; to: number; start: number };
 export interface InkHandoff {
   batches: Batch[];
   length: number;
-  at: number;
   suffix: string;
 }
 
@@ -53,7 +52,7 @@ export function createInkTrail() {
       return paint(body, batches, ms, now, tier === "full" && visible.length > offset);
     },
     handoff(): InkHandoff {
-      return { batches, length: visible.length, at: performance.now(), suffix: visible.slice(-32) };
+      return { batches, length: visible.length, suffix: visible.slice(-32) };
     },
   };
 }
@@ -118,6 +117,11 @@ function paint(body: HTMLElement, batches: Batch[], ms: number, now: number, fol
   return () => cleanups.forEach(cleanup => cleanup());
 }
 
+// A long render can use up the whole fade before React commits the
+// final DOM. Start only the unseen tail on that commit. Remember its
+// clock across remounts without retaining a conversation after closure.
+const firstPaint = new WeakMap<InkHandoff, number>();
+
 // The final Markdown replaces the inert preview. Finish the current fades
 // there without delaying the actual reply, even when the last packet is big.
 export function useFinalInk(handoff: InkHandoff | undefined) {
@@ -125,12 +129,14 @@ export function useFinalInk(handoff: InkHandoff | undefined) {
   const { tier } = useMotionTier();
   useLayoutEffect(() => {
     const body = ref.current;
-    if (!handoff || !body || tier === "none") return;
+    if (!handoff || !body) return;
     const now = performance.now();
+    const at = firstPaint.get(handoff) ?? now;
+    firstPaint.set(handoff, at);
     const ms = duration(tier);
-    if (now - handoff.at >= ms) return;
+    if (now - at >= ms) return;
     const final = body.textContent ?? "";
-    const { length, suffix, batches, at } = handoff;
+    const { length, suffix, batches } = handoff;
     if (final.length < length || final.slice(length - suffix.length, length) !== suffix) return;
     const rest = { from: length, to: final.length, start: at };
     return paint(body, final.length > length ? [rest, ...batches] : batches, ms, now);
