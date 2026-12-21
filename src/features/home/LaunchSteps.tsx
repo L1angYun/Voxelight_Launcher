@@ -52,7 +52,8 @@ export function LaunchSteps({ current, failed, checkAccount }: {
           return (
             <li key={step} data-launch-step={step} data-state={state}
               aria-current={active ? "step" : undefined} title={labels[i]}>
-              <Icon aria-hidden="true" />
+              {i > 0 && <span className="vx-launch-steps__link" aria-hidden="true" />}
+              <span className="vx-launch-steps__node" aria-hidden="true"><Icon /></span>
               <span className="sr-only">{labels[i]}</span>
             </li>
           );

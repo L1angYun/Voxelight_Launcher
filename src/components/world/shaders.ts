@@ -362,13 +362,13 @@ void main() {
     float angle = -uFlip.w * 3.14159265 * turn;
     float cs = cos(angle), sn = sin(angle);
     mat2 roll = mat2(cs, sn, -sn, cs);
-    // Keep the rotating diagonal inside its cell. Lattice ridges briefly
-    // acquire real faces without disturbing the particle simulation.
-    float side = pitch * mix(.56, .95, m) * reveal;
+    // A lattice ridge turns as individual points. Leave sky between them
+    // even at the crest, where the solid terrain still has full faces.
+    float side = pitch * mix(.56, .95, m) * reveal * mix(1., .36, uLat);
     vec3 cell = aPos * side;
     cell.xy = roll * cell.xy / (abs(cs) + abs(sn));
     float arc = 4. * turn * (1. - turn);
-    p = vec3(c.x, h + pitch * 1.85 * arc * weight - .5 * side * cr, c.y) + cell;
+    p = vec3(c.x, h + pitch * mix(1.1, 1.5, uLat) * arc * weight - .5 * side * cr, c.y) + cell;
     vN.xy = roll * aNor.xy;
     if (abs(aNor.x) > .5) vL.x = aPos.y;
     vCr = 1.;
@@ -426,10 +426,10 @@ void main() {
   if (vTurn.x > 0.) {
     // A cool leading face, accent at the crest, then a warm trailing face.
     float crest = 1. - abs(2. * vTurn.y - 1.);
-    vec3 enamel = mix(mix(uCold, uWarm, vTurn.y), uAccent, .34 + .58 * crest);
+    vec3 enamel = mix(mix(uCold, uWarm, vTurn.y), uAccent, .12 + .48 * crest);
     enamel *= .68 + .46 * sideLight + .18 * max(vN.y, 0.);
     float rim = topEdge * max(vN.y, 0.) * .24;
-    col = mix(col, mix(enamel, mix(uPoint, uInk, uLight), rim), vTurn.x * mix(.94, .72, uLight));
+    col = mix(col, mix(enamel, mix(uPoint, uInk, uLight), rim), vTurn.x * mix(.62, .46, uLight));
   }
   vec3 hazeOut = mix(uHaze, fogCol, uLight);
   float fog = (1. - exp(-pow(length(vW - uEye) / uFogD, 2.4))) * mix(.96, .88, uLight);

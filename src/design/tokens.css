@@ -108,9 +108,9 @@
   --optical-warm: #c5a68b;
   /* Launch gate and return embers follow the world palette and accent. */
   --gate-core: color-mix(in oklab, var(--accent-indicator) 32%, var(--text-primary));
-  /* Emissive colours stay warm even when light-mode text turns dark. */
-  --camp-flame: #ff843c;
-  --camp-core: #ffe79c;
+  /* Returning sparks inherit the island light and a trace of the selected accent. */
+  --camp-flame: color-mix(in oklab, var(--optical-warm) 88%, var(--accent-ink));
+  --camp-core: color-mix(in oklab, var(--optical-warm) 38%, var(--gate-core));
   --ambient-opacity: .90;
   /* Reading pages (all but Home): the dark light adds by screen. The window
      chrome and floating nav keep all of it; below them a veil of this

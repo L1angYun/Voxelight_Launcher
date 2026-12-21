@@ -69,7 +69,12 @@
 
 @media (prefers-reduced-motion: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
   :root[data-motion-tier="full"] .vx-shortcuts-dialog[open] {
-    & .vx-shortcut-help__sonar { display: block; }
+    & .vx-shortcut-help__sonar {
+      display: block;
+      /* Catch the frame and keycaps, leaving the reading area undisturbed. */
+      mask-image: linear-gradient(to left, currentColor, transparent 28%),
+        linear-gradient(to right, currentColor, transparent 12%);
+    }
 
     &[data-shortcut-sonar] {
       --vx-sonar-travel: calc(var(--duration-sweep) * 2);
@@ -83,7 +88,7 @@
       aspect-ratio: 1;
       translate: -50% -50%;
       background: radial-gradient(circle closest-side,
-        transparent 86%, var(--accent-soft) 95%, var(--accent-wash) 99%, transparent);
+        transparent 91%, var(--accent-soft) 98%, transparent);
       opacity: 0;
       animation: vx-shortcut-sonar var(--vx-sonar-travel) linear 1;
     }
@@ -103,8 +108,8 @@
 }
 @keyframes vx-shortcut-sonar-key {
   25% {
-    border-color: var(--accent-indicator);
-    box-shadow: var(--edge-light), inset 0 -1px 0 var(--accent-border), var(--shadow-accent-glow);
+    border-color: var(--accent-border);
+    box-shadow: var(--edge-light), inset 0 -1px 0 var(--accent-indicator), var(--shadow-accent-glow);
     animation-timing-function: var(--ease-out);
   }
 }

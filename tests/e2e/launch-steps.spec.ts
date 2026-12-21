@@ -49,3 +49,38 @@ for (const effects of ["full", "lite"] as const) {
     })).toBe(true);
   });
 }
+
+for (const mode of ["full", "lite", "reduced"] as const) {
+  test(`Aurora passes the light only to the current stage in ${mode} mode`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: mode === "reduced" ? "reduce" : "no-preference" });
+    await installLauncherFixture(page, {
+      firstInstanceName: "Aurora", effects: mode === "lite" ? "lite" : "full",
+      launchProgress: [.4], manualLaunchCompletion: true,
+    });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    // Freeze only the decorative signal. Read its state without racing a short animation.
+    await page.addStyleTag({ content: ".vx-launch-steps *::before, .vx-launch-steps *::after { animation-play-state: paused !important; }" });
+    await page.locator("[data-launch-primary]").click();
+    const rail = page.locator(".vx-launch-steps");
+    const signals = () => rail.evaluate(row => row.getAnimations({ subtree: true })
+      .filter((item): item is CSSAnimation => item instanceof CSSAnimation && item.animationName.startsWith("vx-step-"))
+      .map(item => [(item.effect as KeyframeEffect).target?.closest("li")?.dataset.launchStep, item.animationName]));
+    await expect(rail.locator('[aria-current="step"]')).toHaveAttribute("data-launch-step", "files");
+    const check = async (step: string) => {
+      const light = await signals();
+      if (mode === "full") {
+        expect(light.map(pair => pair[1])).toContain("vx-step-travel");
+        expect(light.map(pair => pair[1])).toContain("vx-step-sparks");
+        expect(light.every(([owner]) => owner === step)).toBe(true);
+      } else expect(light).toEqual([]);
+    };
+    await check("files");
+    await emitStep(page, "java-check");
+    await expect(rail.locator('[aria-current="step"]')).toHaveAttribute("data-launch-step", "java");
+    await check("java");
+    await emitStep(page, "account-check", true);
+    await expect(rail.locator('li[data-state="failed"]')).toHaveAttribute("data-launch-step", "account");
+    expect(await signals()).toEqual([]);
+  });
+}

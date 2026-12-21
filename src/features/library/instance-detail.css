@@ -210,9 +210,11 @@
     position: absolute;
     inset: 0;
     transform: translate(var(--space-half), calc(-1 * var(--space-1)));
-    box-shadow: var(--shadow-1);
+    box-shadow: var(--edge-light);
+    opacity: var(--opacity-decor-strong);
   }
   .vx-world-row__copies .vx-world-row__icon:first-child {
+    opacity: var(--opacity-decor);
     transform: translate(calc(var(--space-1) + var(--space-half)), calc(-1 * var(--space-2))) scale(.9375);
   }
   .vx-world-row__copies .vx-world-row__icon::after {
@@ -223,7 +225,10 @@
     background: var(--accent-soft);
     box-shadow: inset 0 0 0 1px var(--accent-border), var(--edge-light);
   }
-  .vx-world-row__copies .vx-world-row__icon:first-child::after { background: var(--accent-wash); }
+  .vx-world-row__copies .vx-world-row__icon:first-child::after {
+    background: var(--accent-soft);
+    box-shadow: var(--edge-light), inset 0 0 0 1px var(--accent-indicator);
+  }
   .vx-world-row__copies + .vx-world-row__icon { box-shadow: var(--edge-chip-raised); }
 
   @keyframes vx-world-copy-lift {
@@ -233,7 +238,7 @@
     to { transform: none; opacity: 0; }
   }
   :root[data-motion-tier="full"] .vx-world-row__copies .vx-world-row__icon {
-    animation: vx-world-copy-lift var(--duration-slow) var(--ease-spring-enter) backwards;
+    animation: vx-world-copy-lift var(--duration-spring-enter) var(--ease-out) backwards;
   }
   :root[data-motion-tier="full"] .vx-world-row__copies[data-folding] .vx-world-row__icon {
     animation: vx-world-copy-fold var(--duration-normal) var(--ease-out) both;

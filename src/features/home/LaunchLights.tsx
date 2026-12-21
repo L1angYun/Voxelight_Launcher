@@ -18,22 +18,28 @@ function Gate({ id, opening, lattice }: { id: string; opening: boolean; lattice:
   return (
     <>
       <defs>
-        <g id={id + "-block"}>
-          <path d="M0 0h24v24H0z" fill="var(--world-ink)" />
-          <path d="M0 0h24v24H0z" fill="var(--accent-ink)" opacity=".38" />
-          <path d="M0 0l5 -5h24l-5 5z" fill="var(--accent-ink)" />
-          <path d="M24 0l5 -5v24l-5 5z" fill="var(--gate-core)" opacity=".8" />
-          {lattice && <path d="M10 10h4v4h-4z" />}
+        <g id={id + "-block"} data-gate-material={lattice ? "lattice" : "solid"}>
+          {lattice ? (
+            <path d="M2 2H25 M2 9H25 M2 16H25 M2 23H25" stroke="currentColor"
+              strokeWidth="2.5" strokeDasharray="2.5 4.5" fill="none" />
+          ) : (
+            <>
+              <path d="M0 0h24v24H0z" fill="var(--world-ink)" opacity=".56" />
+              <path d="M0 0l5 -5h24l-5 5z" fill="var(--gate-core)" opacity=".68" />
+              <path d="M24 0l5 -5v24l-5 5z" fill="currentColor" opacity=".56" />
+              <path d="M0 0h24v24H0z" fill="var(--accent-soft)" stroke="var(--accent-border)" />
+            </>
+          )}
         </g>
         <g id={id + "-lamp"}>
           <use href={"#" + id + "-block"} />
-          <path d="M0 0h24v24H0z" fill="var(--accent-ink)" />
-          <path d="M0 0h24v3H0zM9 9h6v6H9z" />
-          <circle cx="12" cy="12" r="34" fill={"url(#" + id + ")"} opacity=".6" />
+          <circle cx="12" cy="12" r="30" fill={"url(#" + id + ")"} />
+          <path d="M9 9h6v6H9z" fill="var(--gate-core)" />
         </g>
       </defs>
       <g className="vx-gate__halo" fill={"url(#" + id + ")"}>
-        <ellipse cx="220" cy="245" rx="202" ry="235" />
+        <ellipse cx="108" cy="265" rx="38" ry="185" />
+        <ellipse cx="332" cy="265" rx="38" ry="185" />
         <ellipse cx="220" cy="417" rx="172" ry="22" />
         <ellipse cx="220" cy="105" rx="100" ry="50" />
       </g>
@@ -46,7 +52,7 @@ function Gate({ id, opening, lattice }: { id: string; opening: boolean; lattice:
             </g>
           ))}
           <path className="vx-gate__rim" d="M116 422V126h28V98h76" fill="none"
-            stroke="var(--gate-core)" strokeWidth="2" pathLength="1" strokeDasharray="1" />
+            stroke="var(--gate-core)" opacity=".72" strokeWidth={lattice ? 1 : 1.5} pathLength="1" strokeDasharray="1" />
           {opening && [0, 1, 2, 3, 4].map(i => (
             <g key={i} transform={`translate(220 ${175 + 35 * i}) scale(${1 - .08 * i} 1)`}>
               <path className="vx-gate__spark" d="M-3 -3h6v6h-6z"
@@ -59,7 +65,7 @@ function Gate({ id, opening, lattice }: { id: string; opening: boolean; lattice:
   );
 }
 
-function Campfire({ id }: { id: string }) {
+function Campfire({ id, lattice }: { id: string; lattice: boolean }) {
   return (
     <g transform="translate(346 421)">
       {[0, 1, 2, 3, 4, 5, 6].map(i => (
@@ -69,11 +75,17 @@ function Campfire({ id }: { id: string }) {
         </g>
       ))}
       <g className="vx-camp__fire">
-        <ellipse cy="-23" rx="75" ry="80" opacity=".65" fill={"url(#" + id + ")"} />
-        <ellipse cy="3" rx="76" ry="16" fill={"url(#" + id + ")"} />
-        <path fill="var(--optical-warm)" d="M-29 -5l34 -5 23 6 -34 6zM-25 0l19 6 31 -5v6l-31 5 -19 -6z" />
-        <path fill="var(--camp-flame)" d="M-19 -4v-19h7v-18h6v9h6v-26h6v14h6v17h6v23z" />
-        <path fill="var(--camp-core)" d="M-9 -3v-16h6v-12h6v10h6v18z" />
+        <ellipse cy="-15" rx="48" ry="42" opacity=".62" fill={"url(#" + id + ")"} />
+        <ellipse cy="1" rx="64" ry="10" fill={"url(#" + id + ")"} />
+        {[-1, 0, 1].map(column => (
+          <g key={column} data-ember="" transform={`translate(${column * 13} ${column === 0 ? -18 : -6})`}>
+            <path d="M-5 0h10v10h-10Z" fill="var(--camp-flame)" />
+            <path d="M-5 0l3 -3h10L5 0z" fill="var(--camp-core)" />
+            <path d="M5 0l3 -3v10L5 10z" fill="var(--optical-warm)" />
+            <path d="M-1 -8v-19" fill="none" stroke="var(--camp-core)" strokeWidth={lattice ? 2 : 3}
+              strokeDasharray={lattice ? "2 5" : "4 8"} opacity=".8" />
+          </g>
+        ))}
       </g>
     </g>
   );
@@ -121,6 +133,7 @@ export function LaunchLights({ instanceId, requested }: { instanceId: string; re
 
   if (!moment) return null;
   const returning = moment === "return";
+  const lattice = config.worldMaterial === "lattice";
   return (
     <svg aria-hidden="true" focusable="false" className="vx-launch-lights" data-moment={moment}
       viewBox="0 0 440 440" preserveAspectRatio="xMidYMax meet"
@@ -131,8 +144,8 @@ export function LaunchLights({ instanceId, requested }: { instanceId: string; re
           <stop offset="1" stopColor="currentColor" stopOpacity="0" />
         </radialGradient>
       </defs>
-      {returning ? <Campfire id={id} /> :
-        <Gate id={id} opening={moment === "handoff"} lattice={config.worldMaterial === "lattice"} />}
+      {returning ? <Campfire id={id} lattice={lattice} /> :
+        <Gate id={id} opening={moment === "handoff"} lattice={lattice} />}
     </svg>
   );
 }

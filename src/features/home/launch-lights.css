@@ -21,13 +21,15 @@
 .vx-launch-lights[data-moment="return"] {
   color: var(--camp-flame);
   fill: var(--camp-core);
-  animation: vx-camp-fade calc(var(--duration-ambient) + var(--duration-spring-enter)) var(--ease-out) both;
+  animation: vx-camp-fade var(--duration-world) var(--ease-out) both;
 }
+/* Light the paper beneath the darker embers. */
+[data-theme="light"] .vx-launch-lights[data-moment="return"] { color: var(--world-ink); }
 .vx-camp__ember { animation: vx-camp-fall var(--duration-sweep) linear both; }
 .vx-camp__fire { animation: vx-camp-kindle var(--duration-slow) var(--ease-out) var(--duration-spring-enter) both; }
 
 @keyframes vx-gate-assemble {
-  from { opacity: 0; transform: translate(-4%, 4%); }
+  from { opacity: 0; transform: translate(0, 2%); }
   to { opacity: 1; transform: translate(0, 0); }
 }
 @keyframes vx-gate-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
@@ -41,7 +43,7 @@
 @keyframes vx-gate-withdraw { to { opacity: 0; transform: translateY(4%) scale(.92); } }
 @keyframes vx-gate-close {
   0%, 48% { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(.55, .88); }
+  to { opacity: 0; transform: scale(.93, .98); }
 }
 @keyframes vx-camp-fall {
   0% { opacity: 0; transform: translate(-20%, -49%); }
@@ -50,7 +52,7 @@
   100% { opacity: 0; transform: translate(0, -4%); }
 }
 @keyframes vx-camp-kindle {
-  from { opacity: 0; transform: scale(.4, .1); }
+  from { opacity: 0; transform: scale(.8, .65); }
   to { opacity: 1; transform: scale(1); }
 }
 @keyframes vx-camp-fade { 0%, 74% { opacity: 1; } to { opacity: 0; } }

@@ -236,19 +236,85 @@
   transition: color var(--duration-fast) var(--ease-out);
 }
 .vx-launch-steps li + li { flex: 1; }
-.vx-launch-steps li + li::before {
-  content: "";
+.vx-launch-steps__link {
+  position: relative;
   flex: 1;
   height: var(--space-half);
+}
+.vx-launch-steps__link::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   border-radius: var(--radius-pill);
   background: currentColor;
   opacity: var(--opacity-decor);
   transition: opacity var(--duration-fast) var(--ease-out);
 }
-.vx-launch-steps li[data-state="pending"]::before { opacity: var(--opacity-decor-faint); }
+.vx-launch-steps li[data-state="pending"] .vx-launch-steps__link::before { opacity: var(--opacity-decor-faint); }
 .vx-launch-steps li:is([data-state="active"], [data-state="past"]) { color: var(--accent-ink); }
 .vx-launch-steps [data-state="failed"] { color: var(--danger); }
-.vx-launch-steps svg { width: var(--icon-md); height: var(--icon-md); flex: none; }
+.vx-launch-steps__node { position: relative; display: flex; flex: none; }
+.vx-launch-steps svg { width: var(--icon-md); height: var(--icon-md); }
+
+/* Only the incoming link carries a signal. Its key is the phase, so a
+   new byte count cannot start the pulse again or leave old trails. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .vx-home[data-motion-tier="full"] .vx-launch-steps__node::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--space-1));
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-border), var(--shadow-accent-glow);
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
+  .vx-home[data-motion-tier="full"] .vx-launch-steps li[data-state="active"] {
+    & .vx-launch-steps__link::after {
+      content: "";
+      position: absolute;
+      inset: calc(-1 * var(--space-half)) 0;
+      background:
+        linear-gradient(currentColor 0 0) right center / var(--space-1) var(--space-1) no-repeat,
+        linear-gradient(to right, transparent, var(--accent-indicator)) center / 100% var(--space-half) no-repeat;
+      opacity: 0;
+      animation: vx-step-travel var(--duration-slow) var(--ease-out) forwards;
+    }
+    & .vx-launch-steps__node::before {
+      opacity: 1;
+      transition: none;
+      animation: vx-step-light var(--duration-sweep) var(--ease-out) var(--duration-fast) backwards;
+    }
+    & .vx-launch-steps__node::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      --step-pixel: linear-gradient(currentColor 0 0);
+      background-image: var(--step-pixel), var(--step-pixel), var(--step-pixel), var(--step-pixel);
+      background-position: left top, right top, right bottom, left bottom;
+      background-size: var(--space-half) var(--space-half);
+      background-repeat: no-repeat;
+      opacity: 0;
+      animation: vx-step-sparks var(--duration-sweep) var(--ease-out) var(--duration-normal) forwards;
+    }
+  }
+}
+@keyframes vx-step-travel {
+  from { transform: translateX(-50%) scaleX(0); opacity: 0; }
+  32% { opacity: 1; }
+  72% { transform: translateX(0) scaleX(1); opacity: 1; }
+  to { transform: translateX(50%) scaleX(0); opacity: 0; }
+}
+@keyframes vx-step-light {
+  from { opacity: 0; transform: scale(.8); }
+  42% { opacity: 1; transform: scale(1.12); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes vx-step-sparks {
+  from { opacity: 0; transform: scale(.9); }
+  24% { opacity: 1; }
+  to { opacity: 0; transform: scale(1.9); }
+}
 /* Stack translated captions in one cell. The widest sets the width once. */
 .vx-launch-steps__label {
   display: grid;

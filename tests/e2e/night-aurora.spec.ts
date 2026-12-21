@@ -23,6 +23,10 @@ test("Aurora stays behind the scenic world and leaves with Escape", async ({ pag
   const lights = page.locator(".vx-night-aurora");
   await expect(lights).toHaveAttribute("aria-hidden", "true");
   await expect(lights).toHaveCSS("pointer-events", "none");
+  const veil = await lights.locator("linearGradient").first().locator("stop").evaluateAll(stops =>
+    stops.map(stop => stop.getAttribute("stop-color")));
+  expect(veil).toContain("var(--accent-ink)");
+  expect(veil).not.toContain("var(--success)");
   await expect(page.locator(".vx-night-aurora + .vx-global-scene")).toHaveCount(1);
   await page.keyboard.press("F1");
   await expect(lights).toHaveCount(0);

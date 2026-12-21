@@ -11,8 +11,8 @@ function curtain(offset: number) {
     const t = i / 144;
     const phase = 10 * t + offset;
     const fold = Math.sin(phase + 1.45 * Math.sin(phase * .73));
-    const bottom = 156 + 44 * fold + 20 * Math.cos(phase * 1.8);
-    const height = 116 + 40 * Math.sin(phase * 2) + 18 * Math.cos(i * 2.4);
+    const bottom = 144 + 32 * fold + 14 * Math.cos(phase * 1.8);
+    const height = 94 + 26 * Math.sin(phase * 2) + 10 * Math.cos(i * 2.4);
     return <rect key={i} x={i * 10 - 120} y={Math.round(bottom - height)} width="10.2" height={height}
       opacity={(1 - .37 * Math.cos(i * 1.42)) * .64 * Math.sin(Math.PI * t)} />;
   });
@@ -34,24 +34,24 @@ export const NightAurora = memo(function NightAurora({ intensity }: { intensity:
         <defs>
           <linearGradient id={id + "-veil"} x1="0" x2="0" y1="0" y2="1">
             <stop stopColor="var(--optical-cold)" stopOpacity="0" />
-            <stop offset=".48" stopColor="var(--info)" stopOpacity=".32" />
-            <stop offset=".87" stopColor="var(--success)" />
-            <stop offset="1" stopColor="var(--success)" stopOpacity="0" />
+            <stop offset=".48" stopColor="var(--optical-cold)" stopOpacity=".24" />
+            <stop offset=".87" stopColor="var(--accent-ink)" stopOpacity=".68" />
+            <stop offset="1" stopColor="var(--accent-ink)" stopOpacity="0" />
           </linearGradient>
           <linearGradient id={id + "-trail"}>
-            <stop stopColor="var(--text-primary)" />
-            <stop offset="1" stopColor="var(--info)" stopOpacity="0" />
+            <stop stopColor="var(--gate-core)" />
+            <stop offset="1" stopColor="var(--accent-ink)" stopOpacity="0" />
           </linearGradient>
           <radialGradient id={id + "-glow"}>
-            <stop stopColor="var(--info)" />
-            <stop offset="1" stopColor="var(--info)" stopOpacity="0" />
+            <stop stopColor="var(--accent-ink)" />
+            <stop offset="1" stopColor="var(--accent-ink)" stopOpacity="0" />
           </radialGradient>
         </defs>
         <g fill={"url(#" + id + "-veil)"}>
           <g className="vx-night-aurora__far">{far}</g>
           <g className="vx-night-aurora__near">{near}</g>
         </g>
-        <path className="vx-night-aurora__star" d="M938 6l86 -40 -84 43z" fill={"url(#" + id + "-trail)"} />
+        <path className="vx-night-aurora__star" d="M938 6h4v4h-4z M948 2h3v3h-3z M958 -3h3v3h-3z M968 -8h2v2h-2z" fill={"url(#" + id + "-trail)"} />
         <ellipse className="vx-night-aurora__glow" cx="610" cy="192" rx="300" ry="112" fill={"url(#" + id + "-glow)"} />
       </svg>
     </motion.div>

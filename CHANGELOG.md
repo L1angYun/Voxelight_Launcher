@@ -13,6 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Home shows each step of a game launch.** Follow version checks, files, Java, the game environment, sign-in and startup above the instance picker. Offline accounts skip sign-in. If preparation fails, the failed step stays visible with a suggestion for what to check. Cancelling returns to the usual instance details.
 
+### Changed
+
+- **Home effects follow the world material.** In Full effects, a pulse travels to the next launch step. Distant hills and the launch gate keep their dots in the lattice world and their blocks in the solid world. When you leave the game, a few warm sparks settle on the island. The northern lights follow your accent colour.
+- **Shortcut help and backups keep the focus on the action.** The F1 light wave follows the edges and keycaps, leaving the text clear. Lighter copies rise behind the world icon during a backup.
+
 ## [0.8.0-beta.1] - 2026-12-20
 
 The first 0.8.0 beta adds motion to Home, world backups and shortcut help. Choose the Beta update channel to try it.

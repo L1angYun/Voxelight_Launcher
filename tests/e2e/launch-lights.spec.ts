@@ -3,7 +3,7 @@ import { installLauncherFixture } from "./fixtures";
 
 async function openHome(page: Page, options: Parameters<typeof installLauncherFixture>[1] = {}) {
   await installLauncherFixture(page, {
-    firstInstanceName: "Aurora", effects: "full", launchProgress: [1],
+    firstInstanceName: "Aurora", effects: "full", worldMaterial: "lattice", launchProgress: [1],
     manualLaunchCompletion: true, ...options,
   });
   await page.goto("/");
@@ -24,6 +24,8 @@ test("Aurora keeps the feet planted through the gate, handoff and clean return",
   await page.locator("[data-launch-primary]").click();
   await expect(art).toHaveAttribute("data-moment", "gate");
   await expect(art).toHaveCSS("pointer-events", "none");
+  await expect(art.locator("defs [data-gate-material]")).toHaveAttribute("data-gate-material", "lattice");
+  await expect(art.locator("defs [data-gate-material] path[stroke-dasharray]")).toHaveCount(1);
   await expect(art).toHaveAttribute("aria-hidden", "true");
   // Launch moves the camera. Compare all three projections in the same frame,
   // including when the island moves between button press and gate assembly.
@@ -44,6 +46,7 @@ test("Aurora keeps the feet planted through the gate, handoff and clean return",
   await expect(art).toHaveCount(0);
   await exitGame(page, 0);
   await expect(art).toHaveAttribute("data-moment", "return");
+  await expect(art.locator(".vx-camp__fire [data-ember]")).toHaveCount(3);
   await expect.poll(projectionError).toBeLessThan(1);
   await art.evaluate(node => node.getAnimations().forEach(animation => animation.finish()));
   await expect(art).toHaveCount(0);
