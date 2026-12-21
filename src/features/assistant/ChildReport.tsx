@@ -56,7 +56,9 @@ export function ChildReport({ child, toolLabel, transcript }: {
     <section className="vx-assistant-child" data-state={child.state} data-open={open ? "true" : "false"}
       aria-label={t("shell:assistant.child.label")}>
       <div className="vx-assistant-child__head">
-        <span className="vx-assistant-child__tag">{t("shell:assistant.child.label")}</span>
+        <span className="vx-assistant-child__tag">
+          {child.role ? t(`shell:assistant.threads.${child.role}`) : t("shell:assistant.child.label")}
+        </span>
         <span className="vx-assistant-child__state" data-tone={STATE_TONE[child.state]}>
           {t(`shell:assistant.child.states.${child.state}`)}
         </span>

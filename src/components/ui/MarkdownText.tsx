@@ -1,4 +1,4 @@
-import { createElement, useMemo, useState, type ReactNode } from "react";
+import { createElement, useMemo, useState, type ReactNode, type Ref } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { cn } from "../../lib/utils";
 import "./markdown-text.css";
@@ -13,6 +13,7 @@ import "./markdown-text.css";
  * http(s) links. Anything else is shown literally.
  */
 export interface MarkdownTextProps {
+  ref?: Ref<HTMLDivElement>;
   text: string;
   /**
    * The heading level of the surface that hosts this text. The shallowest
@@ -457,11 +458,11 @@ function alignStyle(align: Align) {
   return align ? { textAlign: align } : undefined;
 }
 
-export function MarkdownText({ text, headingLevel = 2, lineBreaks = false, className }: MarkdownTextProps) {
+export function MarkdownText({ ref, text, headingLevel = 2, lineBreaks = false, className }: MarkdownTextProps) {
   const blocks = useMemo(() => parseBlocks(text, lineBreaks), [text, lineBreaks]);
   const shallowest = Math.min(7, ...blocks.map((block) => block.kind === "heading" ? block.depth : 7));
   return (
-    <div className={cn("vx-markdown", className)}>
+    <div ref={ref} className={cn("vx-markdown", className)}>
       {blocks.map((block, index) => {
         const key = `block-${index}`;
         switch (block.kind) {

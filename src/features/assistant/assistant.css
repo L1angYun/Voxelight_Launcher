@@ -182,6 +182,26 @@
   overflow: hidden;
 }
 
+/* A new conversation grows out of its add button, above the moving tabs. */
+.vx-thread-birth {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+.vx-thread-birth > :is(svg, i) {
+  position: absolute;
+  inset: 0 auto auto 0;
+  will-change: transform;
+}
+.vx-thread-birth > i {
+  width: var(--space-2);
+  height: var(--space-2);
+  background: var(--accent-ink);
+  box-shadow: var(--shadow-accent-glow);
+}
+.vx-assistant-empty[data-arriving] .vx-lumen-star { visibility: hidden; }
 
 .vx-threads__profile:empty { display: none; }
 .vx-threads__stage {
@@ -258,16 +278,16 @@
 }
 
 /* The fork becomes a check as the review request reaches the draft. */
-.vx-threads__review[data-added] { color: var(--accent-ink); }
+.vx-threads__delegate--added { color: var(--accent-ink); }
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-motion-tier="full"] .vx-threads__review[data-added] .vx-button__icon {
-    animation: vx-review-request var(--duration-slow) var(--ease-out) both;
+  :root[data-motion-tier="full"] .vx-threads__delegate--added .vx-button__icon {
+    animation: vx-delegate-request var(--duration-slow) var(--ease-out) both;
   }
   :root[data-motion-tier="full"] .vx-assistant-child__details {
     animation: vx-assistant-message-in var(--duration-slow) var(--ease-out) backwards;
   }
 }
-@keyframes vx-review-request {
+@keyframes vx-delegate-request {
   from { transform: rotate(-32deg) scale(.7); }
   60% { transform: translateY(calc(-1 * var(--space-1))) scale(1.24); }
   to { transform: none; }
@@ -1181,10 +1201,10 @@
 }
 
 [data-answer-preview] :is(.vx-assistant-message__role, .vx-markdown) { position: relative; }
-[data-answer-preview] .vx-markdown { --reveal-color: var(--text-primary); }
-[data-answer-preview] .vx-markdown blockquote { --reveal-color: var(--text-secondary); }
-[data-answer-preview] .vx-markdown :is(strong, code) { --reveal-color: var(--text-primary); }
-[data-answer-preview] .vx-markdown a { --reveal-color: var(--accent-ink); }
+:is([data-answer-preview], [data-streamed]) .vx-markdown { --reveal-color: var(--text-primary); }
+:is([data-answer-preview], [data-streamed]) .vx-markdown blockquote { --reveal-color: var(--text-secondary); }
+:is([data-answer-preview], [data-streamed]) .vx-markdown :is(strong, code) { --reveal-color: var(--text-primary); }
+:is([data-answer-preview], [data-streamed]) .vx-markdown a { --reveal-color: var(--accent-ink); }
 
 .vx-assistant-composer__signal { display: none; }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {

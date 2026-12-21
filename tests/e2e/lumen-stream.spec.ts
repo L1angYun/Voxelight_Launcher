@@ -90,3 +90,49 @@ for (const reduced of [false, true]) {
     await expect(box.locator(".vx-assistant-flight")).toHaveCount(0);
   });
 }
+
+test("Aurora carries the last preview into a larger final reply without replaying the entire answer", async ({ page }) => {
+  await installLauncherFixture(page, {
+    language: "en-US", effects: "full", firstInstanceName: "Aurora",
+    assistant: { model: "Aurora", baseUrl: "http://127.0.0.1:11434/v1" },
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as StreamWindow;
+    const api = w.__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    api.invoke = async (name, args) => {
+      const result = await invoke(name, args);
+      if (name === "assistant_chat" && args?.streamId) {
+        const text = "Aurora 已完成检查。";
+        const { sessionId } = args.request as { sessionId: string };
+        await new Promise<void>(resolve => {
+          w.previewAnswer = () => w.__VX_EMIT__("lumen://answer", { sessionId, streamId: args.streamId, seq: 1, text });
+          w.finishAnswer = resolve;
+        });
+        (result as { reply: string }).reply = text + "\n\n" + "仅补上最后的这一段。".repeat(20);
+      }
+      return result;
+    };
+  });
+  await page.goto("/");
+  await page.locator("main").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+Shift+K");
+  const field = page.locator("dialog.vx-assistant-dialog textarea");
+  await field.fill("Aurora");
+  await field.press("Enter");
+  await page.waitForFunction(() => Boolean((window as unknown as StreamWindow).previewAnswer));
+  await page.evaluate(() => (window as unknown as StreamWindow).previewAnswer!());
+  await expect(page.locator("[data-answer-preview] .vx-markdown")).toHaveText("Aurora 已完成检查。");
+  const tail = await page.evaluate(() => new Promise<string>(resolve => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector("[data-streamed] .vx-markdown")) return;
+      observer.disconnect();
+      const ink = CSS.highlights.get("vx-text-reveal");
+      resolve(ink ? Array.from(ink, range => range.toString()).join("") : "");
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    (window as unknown as StreamWindow).finishAnswer!();
+  }));
+  expect(tail).toBe("仅补上最后的这一段。".repeat(20));
+  await expect.poll(() => page.evaluate(() => CSS.highlights.size)).toBe(0);
+});

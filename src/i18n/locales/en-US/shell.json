@@ -771,9 +771,16 @@
       "limit": "Up to 3 conversations can be open at once",
       "held": "Close an idle conversation to start the new crash diagnosis.",
       "working": "Replying",
-      "review": "Ask a subagent",
-      "reviewHint": "Add a review request to your draft. Once sent, Lumen decides whether to call a read-only subagent.",
-      "reviewPrompt": "Ask a subagent to independently check the relevant installed versions or memory usage. Use the findings in your answer and say if no subagent ran."
+      "delegate": "Subagent",
+      "delegateHint": "Add a task to your draft. Once sent, Lumen decides whether to call a read-only subagent.",
+      "auto": "Choose automatically",
+      "autoPrompt": "Delegate a self-contained part of this investigation to a subagent and summarize the evidence and advice. Say if none ran.",
+      "environment": "Environment",
+      "environmentPrompt": "Ask a subagent to analyze installed versions and memory allocation and suggest any adjustments.",
+      "inventory": "Content inventory",
+      "inventoryPrompt": "Ask a subagent to inventory this instance’s mods and resources and flag possible compatibility issues.",
+      "troubleshooting": "Crash triage",
+      "troubleshootingPrompt": "Ask a subagent to check this instance’s crash classification and suggest what to investigate next based on the available evidence."
     },
     "child": {
       "label": "Sub-agent",

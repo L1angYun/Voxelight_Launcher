@@ -767,9 +767,16 @@
       "limit": "最多同时打开 3 个对话",
       "held": "关闭一个空闲对话后，即可开始新的崩溃诊断。",
       "working": "正在回复",
-      "review": "子代理复核",
-      "reviewHint": "将复核请求填入草稿，发送后由 Lumen 决定是否调用只读子代理。",
-      "reviewPrompt": "请用子代理独立核对相关的已安装版本或内存情况，再结合结果回答。如果没有实际调用，请说明。"
+      "delegate": "子代理",
+      "delegateHint": "选择任务并加入草稿。发送后由 Lumen 决定是否调用只读子代理。",
+      "auto": "自动分工",
+      "autoPrompt": "请让子代理承担适合独立调查的部分，汇总证据和建议。如果没有调用，请说明。",
+      "environment": "环境分析",
+      "environmentPrompt": "请让子代理分析已安装的版本和内存分配，指出需要调整的地方。",
+      "inventory": "内容清点",
+      "inventoryPrompt": "请让子代理清点当前实例的模组和资源，列出可能的兼容问题。",
+      "troubleshooting": "崩溃排查",
+      "troubleshootingPrompt": "请让子代理查看当前实例的崩溃分类，结合现有证据给出下一步排查建议。"
     },
     "child": {
       "label": "子代理",

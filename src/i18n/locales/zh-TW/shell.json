@@ -767,9 +767,16 @@
       "limit": "最多同時開啟 3 個對話",
       "held": "關閉一個閒置對話後，即可開始新的當機診斷。",
       "working": "正在回覆",
-      "review": "子代理複核",
-      "reviewHint": "將複核請求填入草稿，傳送後由 Lumen 決定是否呼叫唯讀子代理。",
-      "reviewPrompt": "請讓子代理獨立核對相關的已安裝版本或記憶體狀況，再根據結果回答。若未實際呼叫，請說明。"
+      "delegate": "子代理",
+      "delegateHint": "選擇任務加入草稿。送出後由 Lumen 決定是否呼叫唯讀子代理。",
+      "auto": "自動分工",
+      "autoPrompt": "請讓子代理處理適合獨立調查的部分，彙整證據和建議。若未呼叫，請說明。",
+      "environment": "環境分析",
+      "environmentPrompt": "請讓子代理分析已安裝的版本和記憶體配置，指出需要調整之處。",
+      "inventory": "內容清點",
+      "inventoryPrompt": "請讓子代理清點目前實例的模組和資源，列出可能的相容性問題。",
+      "troubleshooting": "當機排查",
+      "troubleshootingPrompt": "請讓子代理查看目前實例的當機分類，根據現有證據建議下一步檢查。"
     },
     "child": {
       "label": "子代理",

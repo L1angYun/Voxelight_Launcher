@@ -175,6 +175,7 @@ export interface AssistantChildProgress {
 
 export interface AssistantChildTrace {
   id: string;
+  role?: "environment" | "inventory" | "troubleshooting";
   task: string;
   state: AssistantChildState;
   facts: { source: string; value: string }[];

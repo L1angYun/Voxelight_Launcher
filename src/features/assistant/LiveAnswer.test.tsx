@@ -96,17 +96,29 @@ describe("Aurora streaming display", () => {
     const more = first + " and `code`\n\n| One | Two |\n|---|---|\n| A | B |\n\n~~~ts\nconst n = 1;";
     await append(more);
     expect(fragment()).toBe(" and codeOneTwoABconst n = 1;");
+    // The previous ink must not snap fully opaque with the next update.
+    const fading = () => Array.from(highlights.values(), ranges => Array.from(ranges, range => range.toString()).join("")).join("");
+    expect(fading()).toContain("Aurora 🌌");
+    await append(more + " // Aurora");
+    expect(fragment()).toBe(" // Aurora");
+    expect(fading()).toContain("const n = 1;");
+    await append(more + " // Aurora!");
+    expect(fading()).not.toContain("Aurora 🌌");
     expect(host.querySelector("strong")).toBe(strong);
     expect(host.scrollTop).toBe(12);
-    expect(host.querySelector("pre code")?.textContent).toBe("const n = 1;");
+    expect(host.querySelector("pre code")?.textContent).toBe("const n = 1; // Aurora!");
     expect(host.querySelectorAll("td")).toHaveLength(2);
-    expect(host.querySelector(".vx-markdown")?.textContent).toBe("Aurora 🌌 and codeOneTwoABconst n = 1;");
+    expect(host.querySelector(".vx-markdown")?.textContent).toBe("Aurora 🌌 and codeOneTwoABconst n = 1; // Aurora!");
     expect(host.querySelector("[data-answer-preview]")?.hasAttribute("inert")).toBe(true);
 
     await append("Aurora **pending");
     await append("Aurora **pending**");
     expect(highlights.size).toBe(0);
     expect(host.querySelector("strong")?.textContent).toBe("pending");
+    await append("**Aurora");
+    await append("**Aurora** is ready");
+    expect(fragment()).toBe(" is ready");
+    await append("Aurora **pending**");
     tier = "fade";
     await act(async () => root.render(view()));
     await append("Aurora **pending** now");

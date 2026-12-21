@@ -3,7 +3,7 @@ import { MoreHorizontal } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { AnchoredPopup, useAnchoredPopup } from "./AnchoredListbox";
-import { IconButton } from "./Button";
+import { Button } from "./Button";
 import { focusBesideTrigger } from "./focusOrder";
 import "./menu.css";
 
@@ -31,8 +31,8 @@ function menuItems(menu: HTMLElement | null) {
   return [...menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []];
 }
 
-export function MenuButton({ label, title, size = "sm", className, popupClassName, surfaceClassName, minimumWidth = 168, children }: {
-  label: string; title?: string; size?: "sm" | "md"; className?: string; popupClassName?: string;
+export function MenuButton({ label, labelIcon, disabled, title, size = "sm", className, popupClassName, surfaceClassName, minimumWidth = 168, children }: {
+  label: string; labelIcon?: ReactNode; disabled?: boolean; title?: string; size?: "sm" | "md"; className?: string; popupClassName?: string;
   surfaceClassName?: string; minimumWidth?: number; children: ReactNode;
 }) {
   const id = useId();
@@ -86,8 +86,8 @@ export function MenuButton({ label, title, size = "sm", className, popupClassNam
   }
 
   return <>
-    <IconButton ref={trigger} className={cn("vx-menu__trigger", className)} size={size} variant="ghost"
-      label={label} title={title ?? label} icon={<MoreHorizontal />} aria-haspopup="menu"
+    <Button ref={trigger} className={cn("vx-menu__trigger", !labelIcon && "vx-button--icon", className)} size={size} variant="ghost"
+      aria-label={label} disabled={disabled} title={title ?? label} icon={labelIcon ?? <MoreHorizontal />} aria-haspopup="menu"
       aria-expanded={open} aria-controls={open ? id : undefined}
       onPointerEnter={() => popup.prewarm()} onFocus={() => popup.prewarm()}
       onClick={() => open ? close() : openMenu()}
@@ -100,7 +100,9 @@ export function MenuButton({ label, title, size = "sm", className, popupClassNam
           event.preventDefault();
           openMenu(event.key === "ArrowUp");
         }
-      }} />
+      }}>
+      {labelIcon ? label : <span className="sr-only">{label}</span>}
+    </Button>
     <AnchoredPopup popup={popup} className={cn("vx-menu-popover", popupClassName)}>
       <GlassSurface variant="menu" className={surfaceClass}>
         <div id={id} ref={element => { scrollRef.current = element; }} role="menu" aria-label={label}

@@ -3,9 +3,11 @@ import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { useMotionTier } from "../../design/useMotionTier";
 import { MOTION, motionDuration } from "../../design/motion";
+import { DelegationMenu } from "./DelegationMenu";
+import { useNewConversationFlight } from "./useNewConversationFlight";
 import { ConversationTabs, useConversations, type ThreadSummary } from "./ConversationDeck";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Plus, GitFork, Send, Sparkles, Trash2, Wrench, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Plus, Send, Sparkles, Trash2, Wrench, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import {
   assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
@@ -47,6 +49,7 @@ import { mapTraceStatus, visibleSummary } from "./traceSteps";
 import { useLumenFlight } from "./useLumenFlight";
 import { useAssistantGlide } from "./useAssistantGlide";
 import { CUSTOM_PRESET, presetFor } from "../settings/assistantPresets";
+import { useFinalInk, type InkHandoff } from "./streamInk";
 import { createLiveAnswer, LiveAnswer } from "./LiveAnswer";
 import "./assistant.css";
 
@@ -57,15 +60,16 @@ interface TranscriptEntry extends ChatMessage {
   sessionId?: string;
   /** The model stopped at its length limit; what it wrote is shown with this note. */
   cutOff?: LauncherError;
-  streamed?: boolean;
+  streamed?: InkHandoff;
   repairable?: boolean;
 }
 
 /** Keep the text at its preview position when the final tool and reasoning rows arrive. */
 function MessageText({ entry }: { entry: TranscriptEntry }) {
+  const ink = useFinalInk(entry.streamed);
   if (!entry.content) return null;
   return entry.role === "assistant" ? (
-    <MarkdownText text={entry.content} headingLevel={2} lineBreaks
+    <MarkdownText ref={ink} text={entry.content} headingLevel={2} lineBreaks
       className="vx-assistant-message__body vx-assistant-message__body--markdown" />
   ) : <p className="vx-assistant-message__body">{entry.content}</p>;
 }
@@ -274,6 +278,7 @@ export function AssistantDialog(props: AssistantDialogProps) {
   const activeTranscript = useRef<HTMLDivElement>(null);
   const [profileSlot, setProfileSlot] = useState<HTMLDivElement | null>(null);
   const { maximized, sheetMaximized, dialogRef, toggleMaximized } = useAssistantGlide(open, activeTranscript);
+  const flyFrom = useNewConversationFlight(dialogRef, deck.selected, open, maximized);
   return (
     <Dialog
       open={open}
@@ -304,7 +309,7 @@ export function AssistantDialog(props: AssistantDialogProps) {
         <div className="vx-threads__profile" ref={setProfileSlot} />
         <IconButton label={t("shell:assistant.threads.new")} icon={<Plus />}
           title={t(deck.full ? "shell:assistant.threads.limit" : "shell:assistant.threads.new")}
-          disabled={deck.full || deck.switching} onClick={deck.add} />
+          disabled={deck.full || deck.switching} onClick={event => { flyFrom(event.currentTarget); deck.add(); }} />
         <IconButton
           label={maximized ? t("common:actions.restore") : t("common:actions.maximize")}
           icon={maximized ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
@@ -648,7 +653,7 @@ function AssistantConversation({
     }
   }, [onMutated]);
 
-  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: boolean, target?: RepairTarget) => {
+  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: InkHandoff | undefined, target?: RepairTarget) => {
     if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
       refreshNeededRef.current = true;
     }
@@ -795,7 +800,7 @@ function AssistantConversation({
       if (generation === generationRef.current) setChildLive(null);
       endPreview();
       const target = action.kind === "wake" && crash?.requestId === handledWakeId.current ? crash.target : undefined;
-      await applyResponse(response, generation, Boolean(live.read()), target);
+      await applyResponse(response, generation, live.read() ? live.ink.handoff() : undefined, target);
     } catch (cause) {
       endPreview();
       // A cancelled or lost reply can hide a committed write. Refresh after
@@ -1116,7 +1121,6 @@ function AssistantConversation({
 
   const titleEntry = entries.find(item => item.role === "user");
   const title = titleEntry?.role === "user" ? Array.from(titleEntry.content.trim().split("\n", 1)[0]).slice(0, 36).join("") : "";
-  const reviewAdded = input.includes(t("shell:assistant.threads.reviewPrompt"));
   const occupied = Boolean(entries.length || input || busy || locked);
   // Applying a tool result can outlive the last streamed fragment.
   const phase = answerPhase ?? (busy ? "waiting" : null);
@@ -1135,12 +1139,6 @@ function AssistantConversation({
   // A tab keeps its scroll offset, text selection and expanded steps while
   // parked to the same side as its label. Only the selected pane accepts input.
   const offset = tier === "full" ? (beforeSelected ? "-4%" : "4%") : "0%";
-  const requestReview = () => {
-    const request = t("shell:assistant.threads.reviewPrompt");
-    setRepair(null);
-    setInput(draft => draft.trim() ? draft + "\n\n" + request : request);
-    textareaRef.current?.focus();
-  };
   return <>
     {active && profileSlot && switcher && status ? createPortal(
           <Select
@@ -1252,7 +1250,7 @@ function AssistantConversation({
               ) : (
                 <article
                   key={entry.id}
-                  data-streamed={entry.streamed || undefined}
+                  data-streamed={entry.streamed ? true : undefined}
                   className={`vx-assistant-message vx-assistant-message--${entry.role}`}
                 >
                   {entry.role === "user" ? null : (
@@ -1532,13 +1530,20 @@ function AssistantConversation({
               {t("shell:assistant.clear")}
             </Button>
             {status?.canDelegate && ready ? (
-              <Button className="vx-threads__review" size="sm" variant="ghost" data-added={reviewAdded || undefined}
-                icon={reviewAdded ? <Check size={ICON.sm} /> : <GitFork size={ICON.sm} />}
-                title={t("shell:assistant.threads.reviewHint")}
-                disabled={busy || locked || switching || reviewAdded}
-                onClick={requestReview}>
-                {t("shell:assistant.threads.review")}
-              </Button>
+              <DelegationMenu draft={message} disabled={busy || locked || switching}
+                onChange={draft => {
+                  setRepair(null);
+                  setInput(draft);
+                  const field = textareaRef.current;
+                  field?.focus();
+                  // The editable request may start below the two-line field.
+                  requestAnimationFrame(() => {
+                    if (field && document.activeElement === field && field.value === draft) {
+                      field.setSelectionRange(draft.length, draft.length);
+                      field.scrollTop = field.scrollHeight;
+                    }
+                  });
+                }} />
             ) : null}
             <span className="vx-assistant-composer__hint" aria-hidden="true">{t("shell:assistant.sendHint")}</span>
             <Button
