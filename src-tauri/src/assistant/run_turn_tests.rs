@@ -2817,6 +2817,23 @@ fn aurora_log_window_rejects_stale_line_and_character_offsets() {
 }
 
 #[test]
+fn aurora_diagnosis_requires_the_original_window_even_for_page_zero() {
+    let (root, ctx) = fixture("openai", 1, "readOnly");
+    let path = root.path().join("game/instances/inst-1/logs/latest.log");
+    let read = |args: Value| block_on(tools::execute_tool(
+        &ctx, "diagnose_instance", &args, PermissionTier::ReadOnly, false,
+    ));
+    std::fs::write(&path, "Aurora first launch").unwrap();
+    let first = read(json!({"instanceId":"inst-1"})).unwrap();
+    assert!(first["windowId"].is_string());
+    assert!(read(json!({"instanceId":"inst-1","startChar":0})).is_err());
+    let cursor = json!({"instanceId":"inst-1","startChar":0,"windowId":first["windowId"]});
+    assert_eq!(read(cursor.clone()).unwrap()["excerpt"], first["excerpt"]);
+    std::fs::write(&path, "Aurora other launch").unwrap();
+    assert!(read(cursor).unwrap_err().message().contains("窗口已变化"));
+}
+
+#[test]
 fn aurora_diagnosis_pages_preserve_every_redacted_character_and_record() {
     let budget = output_budget(16);
     let text = "Aurora\n😀\t\"\\世界".repeat(950);
@@ -2824,9 +2841,10 @@ fn aurora_diagnosis_pages_preserve_every_redacted_character_and_record() {
     let mut pos = 0;
     loop {
         let rest: String = text.chars().skip(pos).collect();
-        let out = bounded_output(json!({"kind":"mods","excerpt":rest,"startChar":pos}), budget);
+        let out = bounded_output(json!({"kind":"mods","excerpt":rest,"startChar":pos,"windowId":"Aurora"}), budget);
         assert!(embedded_bytes(&out) <= budget);
         let data: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(data["windowId"], "Aurora");
         joined.push_str(data["excerpt"].as_str().unwrap());
         let Some(next) = data["nextStartChar"].as_u64() else { break };
         assert!(next as usize > pos);

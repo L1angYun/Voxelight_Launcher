@@ -382,12 +382,13 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "diagnose_instance",
-            description: "Read the redacted crash report or latest log and a classifier hint. Inspect Description and the exception chain. When excerptTruncated, pass nextStartChar as startChar for contiguous pages. sourceTruncated means some file content is outside the local window.",
+            description: "Read the redacted crash report or latest log and a classifier hint. Inspect Description and the exception chain. When nextStartChar is present (including zero), pass it as startChar with windowId. If the window changed, discard prior pages and restart without a cursor. sourceTruncated means some file content is outside the local window.",
             tier: ToolTier::ReadOnly,
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "instanceId": { "type": "string" },
+                    "windowId": { "type": "string" },
                     "startChar": { "type": "integer", "minimum": 0 }
                 },
                 "required": ["instanceId"],
@@ -1692,6 +1693,10 @@ async fn run_tool(
             .await?
             .map_err(ToolExecError::Failed)?;
             let start = optional_u32(args, "startChar")?;
+            let expected = optional_string(args, "windowId")?;
+            if start.is_some() && expected.is_none() {
+                return Err(ToolExecError::Failed("诊断续页缺少 windowId，请重新读取。".into()));
+            }
             let mut value = serde_json::to_value(&diagnosis)
                 .map_err(|error| ToolExecError::Failed(error.to_string()))?;
             // Only the local diagnostic UI needs the absolute file path.
@@ -1702,11 +1707,8 @@ async fn run_tool(
                 None => "none",
             });
             value["sourceTruncated"] = json!(diagnosis.excerpt_truncated);
-            if let Some(start) = start {
-                value["startChar"] = json!(start);
-                value["excerpt"] = Value::String(diagnosis.excerpt.chars().skip(start as usize).collect());
-                value["excerptTruncated"] = json!(start > 0 || diagnosis.excerpt_truncated);
-            }
+            super::diagnostics::report_page(&mut value, &instance_id, start, expected.as_deref())
+                .map_err(ToolExecError::Failed)?;
             if let Some(signal) = &ctx.turn {
                 signal.record_diagnosis(instance.id, diagnosis.has_repair_target());
             }

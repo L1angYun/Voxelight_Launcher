@@ -888,6 +888,7 @@ fn aurora_child_models_receive_independent_inventory_and_classifier_evidence() {
             json!(["inst-1"])
         );
         assert!(schema["properties"].get("startChar").is_none());
+        assert!(schema["properties"].get("windowId").is_none());
         assert!(!sent[index].to_string().contains("parent-only"));
     }
     let inventory = result(&sent[2], "mods");
@@ -965,7 +966,7 @@ fn aurora_child_blocks_other_instances_and_unoffered_tools_before_dispatch() {
             (
                 "page",
                 TROUBLESHOOT,
-                json!({"instanceId":"inst-1","startChar":0}),
+                json!({"instanceId":"inst-1","startChar":0,"windowId":"Aurora"}),
             ),
             ("log", "read_instance_log", json!({"instanceId":"inst-1"})),
             ("nested", DELEGATE, task()),

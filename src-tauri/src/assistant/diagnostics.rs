@@ -70,6 +70,29 @@ fn evidence(text: &str, budget: usize) -> String {
     format!("{head}{GAP}{}{GAP}{tail}", causes.join("\n"))
 }
 
+pub(super) fn report_page(
+    value: &mut Value,
+    instance_id: &str,
+    start: Option<u32>,
+    expected: Option<&str>,
+) -> Result<(), String> {
+    // Bind the cursor to the complete redacted window before slicing or budgeting.
+    let bytes = serde_json::to_vec(&(instance_id, &*value)).map_err(|e| e.to_string())?;
+    let window = crate::instances::sha256_bytes(&bytes);
+    if expected.is_some_and(|id| id != window) {
+        return Err("诊断窗口已变化，请丢弃旧分页并重新读取。".into());
+    }
+    value["windowId"] = json!(window);
+    if let Some(start) = start {
+        value["startChar"] = json!(start);
+        if let Value::String(text) = &mut value["excerpt"] {
+            *text = text.chars().skip(start as usize).collect();
+        }
+        value["excerptTruncated"] = json!(start > 0 || value["sourceTruncated"] == true);
+    }
+    Ok(())
+}
+
 /// A normal request returns the entire report if it fits, otherwise a view
 /// of the fault and a cursor. Explicit pages are contiguous and lossless.
 pub(super) fn report(mut value: Value, budget: usize, original: usize) -> Option<String> {
