@@ -1747,6 +1747,7 @@ async fn run_tool(
                 instance.version_id,
                 Some(instance.id),
                 resource_type.clone(),
+                crate::resources::CheckOwner::Assistant(ctx.turn.as_ref().map(|turn| &turn.reservations)),
             )
             .await
             .map_err(|error| ToolExecError::Failed(error.detail.unwrap_or(error.code)))?;

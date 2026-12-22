@@ -358,6 +358,7 @@ pub fn run() {
             resources::toggle_resource,
             resources::delete_local_resources,
             resources::check_resource_updates,
+            resources::cancel_resource_checks,
             resources::update_resource,
             resources::list_resource_update_history,
             resources::rollback_resource_update,

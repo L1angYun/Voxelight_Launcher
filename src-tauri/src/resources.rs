@@ -2888,6 +2888,27 @@ fn count_resource_files(directory: &Path, kind: ResourceKind) -> usize {
         .count()
 }
 
+pub(crate) enum CheckOwner<'a> {
+    Library,
+    Assistant(Option<&'a crate::downloads::TurnReservations>),
+}
+
+fn check_target(version: &str, instance: Option<&str>) -> String {
+    match instance {
+        Some(id) => format!("instance:{id}"),
+        None => format!("version:{version}"),
+    }
+}
+
+#[tauri::command]
+pub fn cancel_resource_checks(
+    state: tauri::State<'_, Arc<LauncherState>>,
+    version_id: String,
+    instance_id: Option<String>,
+) {
+    state.control.cancel_resource_checks(&check_target(&version_id, instance_id.as_deref()));
+}
+
 #[tauri::command]
 pub async fn check_resource_updates(
     state: tauri::State<'_, Arc<LauncherState>>,
@@ -2899,7 +2920,7 @@ pub async fn check_resource_updates(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
-            check_resource_updates_for_state(&state, version_id, instance_id, resource_type)
+            check_resource_updates_for_state(&state, version_id, instance_id, resource_type, CheckOwner::Library)
                 .await
                 .map(|(check, _)| check)
         })
@@ -2913,13 +2934,24 @@ pub(crate) async fn check_resource_updates_for_state(
     version_id: String,
     instance_id: Option<String>,
     resource_type: String,
+    owner: CheckOwner<'_>,
 ) -> AppResult<(ResourceUpdateCheck, usize)> {
     let kind = ResourceKind::parse(&resource_type)?;
-    let _operation = state.operation.lock().await;
-    let task = state
-        .control
-        .begin("resource-check", &version_id, "检查资源更新")?;
-    let result: AppResult<(ResourceUpdateCheck, usize)> = async {
+    // Register all three kinds before they queue behind the same operation lock.
+    let target = match owner {
+        CheckOwner::Library => check_target(&version_id, instance_id.as_deref()),
+        CheckOwner::Assistant(_) => "lumen".into(),
+    };
+    let task = state.control.enqueue("resource-check", &target, "检查资源更新")?;
+    if let CheckOwner::Assistant(Some(turn)) = owner {
+        turn.track(&state.control, &task, None);
+    }
+    let _operation = state.control.wait_for_turn(&state.operation, &task).await.map_err(expected)?;
+    if !state.control.activate(&task) {
+        state.control.cancel(&task);
+        return Err(expected(CANCELLED));
+    }
+    let result: AppResult<(ResourceUpdateCheck, usize)> = state.control.during_cancellable_io(async {
         let target = resource_target(state, &version_id, instance_id.as_deref(), kind)?;
         let checked_files = count_resource_files(&target.directory, kind);
         let (mut updates, identified, modrinth_error) = resource_transactions::updates(
@@ -2947,15 +2979,8 @@ pub(crate) async fn check_resource_updates_for_state(
         let (curseforge, curseforge_skipped, curseforge_incomplete, curseforge_error) = curseforge_part(curseforge)?;
         updates.extend(curseforge);
         Ok((ResourceUpdateCheck { updates, curseforge_skipped, curseforge_incomplete, curseforge_error, modrinth_error }, checked_files))
-    }
-    .await;
-    state.control.finish(
-        &task,
-        result
-            .as_ref()
-            .err()
-            .map(|error| error.detail.as_deref().unwrap_or(&error.code)),
-    );
+    }).await.unwrap_or_else(|error| Err(expected(error)));
+    state.control.finish(&task, result.as_ref().err().map(|error| error.code.as_str()));
     result
 }
 
@@ -4699,6 +4724,43 @@ mod tests {
             drop(state);
             cleanup_fixture(root);
         });
+    }
+
+    #[test]
+    fn aurora_all_resource_checks_are_cancellable_before_the_operation_lock() {
+        let (root, state) = resource_fixture();
+        tauri::async_runtime::block_on(async {
+            let _guard = state.operation.lock().await;
+            let check = |kind: &str| check_resource_updates_for_state(
+                &state, "1.21".into(), Some("Aurora".into()), kind.to_owned(), CheckOwner::Library,
+            );
+            let mut pending = std::pin::pin!(futures_util::future::join_all(
+                ["mod", "resourcepack", "shader"].map(check)
+            ));
+            assert!(futures_util::poll!(&mut pending).is_pending());
+            assert_eq!(state.control.list().len(), 3);
+            let active = state.control.begin("resource-check", "instance:Aurora", "Aurora").unwrap();
+            let mut running = std::pin::pin!(state.control.during_cancellable_io(std::future::pending::<()>()));
+            assert!(futures_util::poll!(&mut running).is_pending());
+            let turn = crate::downloads::TurnReservations::default();
+            let mut assistant = std::pin::pin!(check_resource_updates_for_state(
+                &state, "1.21".into(), Some("Aurora".into()), "mod".into(), CheckOwner::Assistant(Some(&turn)),
+            ));
+            assert!(futures_util::poll!(&mut assistant).is_pending());
+            state.control.cancel_resource_checks(&check_target("1.21", Some("Aurora-2")));
+            assert_eq!(state.control.list().len(), 5);
+            assert!(futures_util::poll!(&mut running).is_pending());
+            state.control.cancel_resource_checks(&check_target("1.21", Some("Aurora")));
+            assert_eq!(running.await.unwrap_err(), CANCELLED);
+            assert!(state.control.finish(&active, Some(CANCELLED)));
+            assert!(futures_util::poll!(&mut assistant).is_pending());
+            turn.cancel();
+            assert!(assistant.await.is_err());
+            assert!(pending.await.iter().all(Result::is_err));
+            assert!(state.control.list().is_empty());
+        });
+        drop(state);
+        cleanup_fixture(root);
     }
 
     fn resource_fixture() -> (PathBuf, Arc<LauncherState>) {

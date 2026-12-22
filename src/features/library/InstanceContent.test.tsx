@@ -1040,6 +1040,17 @@ describe("instance content workspace", () => {
     expect(checks).toBe(6);
   });
 
+  it("cancels Aurora checks on instance change and unmount", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "check_resource_updates"
+      ? new Promise(() => {}) : normal(name, args));
+    await render("en-US", "Aurora");
+    await render("en-US", "Aurora-2");
+    expect(calls("cancel_resource_checks").map(([, args]) => args?.instanceId)).toEqual(["Aurora"]);
+    await act(async () => root.render(null));
+    expect(calls("cancel_resource_checks").map(([, args]) => args?.instanceId)).toEqual(["Aurora", "Aurora-2"]);
+  });
+
   it("keeps row controls usable while the automatic update check is in flight", async () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
@@ -1063,6 +1074,7 @@ describe("instance content workspace", () => {
       for (let i = 0; i < 24; i += 1) await Promise.resolve();
     });
     expect(calls("toggle_resource")).toHaveLength(1);
+    expect(calls("cancel_resource_checks")).toHaveLength(1);
     await act(async () => {
       finish();
       for (let i = 0; i < 12; i += 1) await Promise.resolve();

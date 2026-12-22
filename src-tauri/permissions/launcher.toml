@@ -164,6 +164,7 @@ commands.allow = [
   "toggle_resource",
   "delete_local_resources",
   "check_resource_updates",
+  "cancel_resource_checks",
   "update_resource",
   "list_resource_update_history",
   "rollback_resource_update",

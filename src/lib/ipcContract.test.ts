@@ -52,6 +52,7 @@ describe("Tauri IPC registration contract", () => {
     const expected = [
       "read_local_mod_icon",
       "check_resource_updates",
+      "cancel_resource_checks",
       "update_resource",
       "list_resource_update_history",
       "recover_resource_update",

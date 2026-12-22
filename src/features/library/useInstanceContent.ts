@@ -606,6 +606,13 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
   const shown = useRef(0);
   const currentSignature = useRef("");
   const checkGeneration = useRef(0);
+  const checking = useRef(false);
+  const cancelChecks = useCallback(() => {
+    checkGeneration.current += 1;
+    if (!checking.current) return;
+    checking.current = false;
+    void command("cancel_resource_checks", { versionId, instanceId }).catch(() => {});
+  }, [versionId, instanceId]);
 
   // A write owns its follow-up scan too. A previous instance may still be finishing a batch.
   // A read-only update check yields to it: its late answer is ignored.
@@ -614,7 +621,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     const request = Symbol();
     owner.current = request;
     const current = () => owner.current === request;
-    checkGeneration.current += 1;
+    cancelChecks();
     setCheckingUpdates(false);
     setBusy(action);
     setError(null);
@@ -632,7 +639,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
         setBusy("");
       }
     }
-  }, [versionId]);
+  }, [cancelChecks, versionId]);
 
   const loadAll = useCallback(async (current: () => boolean) => {
     try {
@@ -679,6 +686,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
     setUpdatesIncomplete(false);
+    checking.current = true;
     setCheckingUpdates(true);
     setError(null);
     setReadError(null);
@@ -709,11 +717,19 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
         curseforgeSkipped: nextSkipped, curseforgeFailed: nextFailed, updatesIncomplete: nextIncomplete,
       });
     } catch (cause) {
-      if (current()) setError({ cause: normalizeError(cause), action: "updates" });
+      if (!current()) return;
+      const error = normalizeError(cause);
+      if (error.code !== "download.cancelled") setError({ cause: error, action: "updates" });
+      // Promise.all can reject while the other kinds are still waiting.
+      cancelChecks();
+      setCheckingUpdates(false);
     } finally {
-      if (current()) setCheckingUpdates(false);
+      if (current()) {
+        checking.current = false;
+        setCheckingUpdates(false);
+      }
     }
-  }, [cacheScope, instanceId, versionId]);
+  }, [cacheScope, cancelChecks, instanceId, versionId]);
   const checkUpdates = useCallback((options?: { reveal?: boolean }) =>
     checkUpdatesFor(options?.reveal !== false), [checkUpdatesFor]);
 
@@ -745,8 +761,8 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
       if (autoCheckBlockedRef.current || isOffline()) return;
       await checkUpdatesFor(false);
     })();
-    return () => { cancelled = true; checkGeneration.current += 1; owner.current = null; shown.current += 1; };
-  }, [cacheScope, checkUpdatesFor, instanceId, refresh, versionId]);
+    return () => { cancelled = true; cancelChecks(); owner.current = null; shown.current += 1; };
+  }, [cacheScope, cancelChecks, checkUpdatesFor, instanceId, refresh, versionId]);
 
   // Nothing is busy while the question is open. The answer counts only for the instance it was asked about.
   const ask = useCallback<typeof confirm>(async (message, details) => {

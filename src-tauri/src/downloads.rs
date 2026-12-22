@@ -801,7 +801,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
             check_at_spawn: false,
         },
     );
-    if state.jobs.len() > 200 {
+    if state.jobs.iter().filter(|job| job.kind != "resource-check").count() > 200 {
         if let Some(index) = state.jobs.iter().position(|job| !state.live.contains_key(&job.id)) {
             let evicted = state.jobs.remove(index);
             for child in state.jobs.iter_mut().filter(|job| job.retried_from.as_ref() == Some(&evicted.id)) {
@@ -868,10 +868,8 @@ impl DownloadControl {
             let bytes = fs::read(&path)?;
             match serde_json::from_slice::<Vec<DownloadJob>>(&bytes) {
                 Ok(mut jobs) => {
-                    // One-time clean-up of the empty character-preview rows an
-                    // older build left in the journal. Only rows with no files
-                    // are removed; every other history entry is left untouched.
-                    jobs.retain(|job| !is_empty_preview_task(job));
+                    // Checks never resume after restart, even if the last journal saw one running.
+                    jobs.retain(|job| job.kind != "resource-check" && !is_empty_preview_task(job));
                     // Older journals recorded only the child link, which history cleanup may remove.
                     let retried: std::collections::HashSet<_> = jobs.iter().filter_map(|job| job.retried_from.clone()).collect();
                     for job in &mut jobs {
@@ -932,6 +930,11 @@ impl DownloadControl {
         let (out, snapshot) = {
             let mut state = self.scheduler.lock().ok()?;
             let out = edit(&mut state)?;
+            // Checks have no retry payload or owned parts. Discard them at every terminal transition.
+            if immediate_save {
+                let Scheduler { jobs, live, .. } = &mut *state;
+                jobs.retain(|job| job.kind != "resource-check" || live.contains_key(&job.id));
+            }
             // The active task only changes here, under the scheduler lock.
             self.connections.set_owner(state.active.as_deref());
             state.revision += 1;
@@ -1080,8 +1083,7 @@ impl DownloadControl {
         Ok(id)
     }
 
-    #[cfg(test)]
-    pub fn enqueue(&self, kind: &str, target: &str, label: &str) -> Result<String, String> {
+    pub(crate) fn enqueue(&self, kind: &str, target: &str, label: &str) -> Result<String, String> {
         self.create_job(kind, target, label, None, None, false)
     }
 
@@ -1653,6 +1655,18 @@ impl DownloadControl {
             job.updated_at = chrono::Utc::now().to_rfc3339();
             Some(())
         });
+    }
+
+    pub(crate) fn cancel_resource_checks(&self, target: &str) {
+        // Signal the whole group under one lock so no waiter can activate between cancellations.
+        let Ok(state) = self.scheduler.lock() else { return };
+        for job in &state.jobs {
+            if job.kind == "resource-check" && job.target == target {
+                if let Some(task) = state.live.get(&job.id) {
+                    TurnReservations::interrupt(&task.signal);
+                }
+            }
+        }
     }
 
     pub fn cancel(&self, id: &str) {
@@ -3437,6 +3451,35 @@ mod tests {
         assert!(paused_owned.file(store.root(), "part").is_file(), "the paused task resumes this part");
         assert!(unrecorded.file(store.root(), "part").is_file(), "a part without a record may be the paused task's");
         control.finish(&paused, Some(CANCELLED));
+    }
+
+    #[test]
+    fn aurora_checks_never_displace_download_history() {
+        let rows: Vec<_> = (0..200).map(|i| row(&format!("aurora-{i}"), "install", "1.21", "failed")).collect();
+        let journal = Journal::new(serde_json::json!(rows));
+        let control = journal.load();
+        for error in [None, Some("Aurora"), Some(CANCELLED)] {
+            let id = control.begin("resource-check", "Aurora", "Aurora").unwrap();
+            assert_eq!(control.list().len(), 201);
+            if error == Some(CANCELLED) { control.cancel(&id); }
+            control.finish(&id, error);
+            assert_eq!(control.list().len(), 200);
+            assert!(control.list().iter().all(|job| job.kind == "install"));
+        }
+        let queued = control.enqueue("resource-check", "Aurora", "Aurora").unwrap();
+        control.cancel(&queued);
+        assert!(control.list().iter().all(|job| job.kind == "install"));
+    }
+
+    #[test]
+    fn aurora_removes_old_and_interrupted_checks_on_load() {
+        let journal = Journal::new(serde_json::json!([
+            row("a", "resource-check", "Aurora", "failed"),
+            row("b", "resource-check", "Aurora", "completed"),
+            row("c", "resource-check", "Aurora", "running"),
+            row("d", "install", "Aurora", "failed"),
+        ]));
+        assert_eq!(journal.load().list().len(), 1);
     }
 
     #[test]
