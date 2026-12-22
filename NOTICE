@@ -5,7 +5,7 @@ This program is free software: you can redistribute it and/or modify it under th
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the full LICENSE file for the governing terms.
 
-The project's original source code, geometric icon and WorldScene artwork are provided under GPL-3.0-only. Third-party libraries, component source and external resources retain their own licenses; see THIRD_PARTY_NOTICES.md and the licenses directory. Those notices are preserved and are not replaced by this file.
+The project's original source code, geometric icon, sound effects and WorldScene artwork are provided under GPL-3.0-only. Third-party libraries, component source and external resources retain their own licenses; see THIRD_PARTY_NOTICES.md and the licenses directory. Those notices are preserved and are not replaced by this file.
 
 Steve and Alex are default preview characters, not bundled GPL artwork. Their textures are read at runtime from an official, hash-verified Minecraft client when a default character is shown. They are not claimed as original project assets or relicensed under GPLv3.
 
