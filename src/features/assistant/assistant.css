@@ -275,8 +275,10 @@
   font: var(--type-meta);
   color: var(--text-secondary);
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
-.vx-threads__tab:hover { background: var(--fill-hover); }
+/* The marker slides over a picked tab: a hover plate under it would show its edge. */
+.vx-threads__tab:not([aria-selected="true"]):hover { background: var(--fill-hover); }
 .vx-threads__tab:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 .vx-threads__tab[aria-selected="true"] { color: var(--accent-ink); }
 .vx-threads__tab > svg { flex: none; width: var(--icon-sm); height: var(--icon-sm); }
@@ -300,6 +302,7 @@
 }
 
 .vx-assistant-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -402,6 +405,35 @@
 .vx-assistant-transcript-box[data-star-flight="back"] .vx-assistant-empty .vx-lumen-star {
   visibility: hidden;
 }
+
+/* What the transcript showed before it started or was cleared, on its way out. */
+.vx-assistant-leaving {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  pointer-events: none;
+}
+.vx-assistant-leaving > .vx-assistant-leaving__item {
+  position: absolute;
+  margin: 0;
+  max-inline-size: none;
+}
+.vx-assistant-leaving .vx-lumen-star { visibility: hidden; }
+/* A sent message on its way from the composer to its bubble. */
+.vx-assistant-message.vx-assistant-sent {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 2;
+  margin: 0;
+  max-inline-size: none;
+  pointer-events: none;
+  will-change: transform;
+}
+/* These are copies: nothing in them makes its entrance again. */
+.vx-assistant-leaving.vx-assistant-leaving *,
+.vx-assistant-message.vx-assistant-sent { animation: none; }
 
 /* The reading well: the shared sunken surface, one scroll area, padding 16. */
 .vx-assistant-transcript {
@@ -689,6 +721,10 @@
   animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
 }
 
+/* The report's rows keep their own width; its details need the whole line, or the
+   ones on their way out would wrap to nothing. */
+.vx-assistant-child > .vx-collapse { justify-self: stretch; }
+
 .vx-assistant-child__head {
   display: inline-flex;
   flex-wrap: wrap;
@@ -774,11 +810,16 @@
 }
 
 /* While a sub-agent works, Lumen's busy line says what it checks. */
+/* Two lines share one cell, so the next one dissolves in over the last. */
+.vx-assistant-thinking__lines { display: inline-grid; min-width: 0; }
 .vx-assistant-thinking__child {
+  grid-area: 1 / 1;
   min-width: 0;
   color: var(--text-secondary);
   animation: vx-assistant-message-in var(--duration-normal) var(--ease-out) backwards;
 }
+.vx-assistant-thinking__child[data-leaving] { animation: vx-assistant-line-out var(--duration-exit) var(--ease-exit) both; }
+@keyframes vx-assistant-line-out { to { opacity: 0; } }
 
 .vx-assistant-thinking__child::before {
   content: "";
@@ -887,21 +928,32 @@
   border: 1px solid var(--warning-border);
   border-radius: var(--radius-md);
   background: var(--surface-overlay);
-  animation: vx-assistant-approval-in var(--duration-fast) var(--ease-out);
+  interpolate-size: allow-keywords;
   transition:
-    max-height var(--duration-exit) var(--ease-exit),
-    opacity var(--duration-exit) var(--ease-exit),
-    padding-block var(--duration-exit) var(--ease-exit),
-    border-block-width var(--duration-exit) var(--ease-exit);
+    height var(--duration-normal) var(--ease-out),
+    margin-block var(--duration-normal) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out),
+    padding-block var(--duration-normal) var(--ease-out),
+    border-block-width var(--duration-normal) var(--ease-out);
 }
 
-/* Approval exit: collapse the card's space and fade it so the transcript does
-   not jump when the decision resolves. */
+/* The card opens and closes its own space, the gap above it included, so the
+   transcript glides instead of jumping when Lumen asks and when you decide. */
 .vx-assistant-approval[data-present="false"] {
-  max-height: 0;
+  height: 0;
+  margin-block-start: calc(-1 * var(--space-2));
   padding-block: 0;
   border-block-width: 0;
   opacity: 0;
+}
+@starting-style {
+  .vx-assistant-approval {
+    height: 0;
+    margin-block-start: calc(-1 * var(--space-2));
+    padding-block: 0;
+    border-block-width: 0;
+    opacity: 0;
+  }
 }
 
 .vx-assistant-approval h3 {
@@ -1130,15 +1182,24 @@
   margin: 0;
   color: var(--text-secondary);
   font: var(--type-meta);
-  animation: vx-assistant-lock-in var(--duration-fast) var(--ease-out);
   transition:
-    block-size var(--duration-exit) var(--ease-exit),
-    opacity var(--duration-exit) var(--ease-exit);
+    block-size var(--duration-normal) var(--ease-out),
+    margin-block-end var(--duration-normal) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
 }
 
+/* It opens and closes together with the approval card, its gap included. */
 .vx-assistant-locked[data-present="false"] {
   block-size: 0;
+  margin-block-end: calc(-1 * var(--space-2));
   opacity: 0;
+}
+@starting-style {
+  .vx-assistant-locked {
+    block-size: 0;
+    margin-block-end: calc(-1 * var(--space-2));
+    opacity: 0;
+  }
 }
 
 .vx-assistant-locked svg {
@@ -1177,6 +1238,9 @@
   font: var(--type-body);
   resize: none;
 }
+
+.vx-assistant-composer textarea::placeholder { transition: opacity var(--duration-fast) var(--ease-out); }
+.vx-assistant-composer textarea[data-sending]::placeholder { opacity: 0; transition: none; }
 
 .vx-assistant-composer textarea:focus-visible {
   box-shadow: none;
@@ -1304,16 +1368,6 @@
 @keyframes vx-assistant-dot {
   0%, 70%, 100% { opacity: var(--opacity-decor-faint); translate: 0 0; }
   35% { opacity: 1; translate: 0 calc(var(--arrive-rise) / -6); }
-}
-
-@keyframes vx-assistant-approval-in {
-  from { opacity: var(--opacity-decor-strong); }
-  to { opacity: 1; }
-}
-
-@keyframes vx-assistant-lock-in {
-  from { opacity: var(--opacity-decor-strong); }
-  to { opacity: 1; }
 }
 
 @keyframes vx-assistant-error-in {

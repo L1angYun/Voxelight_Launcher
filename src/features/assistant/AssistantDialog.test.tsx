@@ -1360,7 +1360,7 @@ describe("AssistantDialog", () => {
       const progress = (patch: Record<string, unknown>) => act(async () => tauriEvents.emit("lumen://child", {
         sessionId: "session", turnGeneration: 1, childId: "c1", seq: 1, state: "running", elapsedMs: 200, ...patch,
       }));
-      const live = () => document.querySelector(".vx-assistant-thinking__child")?.textContent ?? null;
+      const live = () => document.querySelector(".vx-assistant-thinking__child:not([data-leaving])")?.textContent ?? null;
       const report = {
         id: "c1",
         task: "Check <b>installed</b> versions and free memory",

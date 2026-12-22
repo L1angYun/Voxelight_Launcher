@@ -71,9 +71,9 @@ describe("Aurora streaming display", () => {
     vi.stubGlobal("Highlight", Set);
     const host = document.createElement("div");
     const root = createRoot(host);
-    host.scrollTop = 12;
+    const follow = vi.fn();
     const answer = createLiveAnswer(vi.fn());
-    const view = () => createElement(LiveAnswer, { answer, transcript: { current: host }, atLatest: { current: false } });
+    const view = () => createElement(LiveAnswer, { answer, follow });
     const animate = vi.fn(() => ({ cancel: vi.fn() }));
     const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
     Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
@@ -106,7 +106,7 @@ describe("Aurora streaming display", () => {
     await append(more + " // Aurora!");
     expect(fading()).not.toContain("Aurora 🌌");
     expect(host.querySelector("strong")).toBe(strong);
-    expect(host.scrollTop).toBe(12);
+    expect(follow).toHaveBeenCalledTimes(4);
     expect(host.querySelector("pre code")?.textContent).toBe("const n = 1; // Aurora!");
     expect(host.querySelectorAll("td")).toHaveLength(2);
     expect(host.querySelector(".vx-markdown")?.textContent).toBe("Aurora 🌌 and codeOneTwoABconst n = 1; // Aurora!");

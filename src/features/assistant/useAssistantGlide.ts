@@ -350,7 +350,7 @@ export function useAssistantGlide(open: boolean, transcriptRef: RefObject<HTMLDi
   const glideAnimationsRef = useRef<Animation[]>([]);
   const glideSourceRef = useRef<GlideLayout | null>(null);
   const glideTargetRef = useRef<"maximize" | "restore" | null>(null);
-  const glideTimingRef = useRef({ duration: 0, easing: `cubic-bezier(${MOTION.ease.join(", ")})` });
+  const glideTimingRef = useRef({ duration: 0, easing: `cubic-bezier(${MOTION.easeTravel.join(", ")})` });
   const glideTokenRef = useRef(0);
   const glideNormalScrollRef = useRef<number | null>(null);
 
@@ -370,8 +370,8 @@ export function useAssistantGlide(open: boolean, transcriptRef: RefObject<HTMLDi
       const wasSheetMax = sheetMaximized;
       cancelGlide();
       const style = getComputedStyle(dialog);
-      const duration = readGlideTime(style.getPropertyValue("--duration-slow"));
-      const easing = style.getPropertyValue("--ease-out").trim() || `cubic-bezier(${MOTION.ease.join(", ")})`;
+      const duration = readGlideTime(style.getPropertyValue("--duration-slow")) > 0 ? MOTION.glide.maxSeconds * 1000 : 0;
+      const easing = `cubic-bezier(${MOTION.easeTravel.join(", ")})`;
       if (duration <= 0 || typeof Element === "undefined" || typeof Element.prototype.animate !== "function") {
         glideSourceRef.current = readGlideLayout(dialog);
         setMaximized(next);

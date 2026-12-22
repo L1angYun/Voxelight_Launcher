@@ -45,6 +45,19 @@
 :root:is([data-motion-tier="fade"], [data-motion-tier="none"]) .vx-overlay-motion {
   --overlay-tucked: none;
 }
+/* When the glass is a child of the dialog box, the glass fades itself. Opacity
+   on the box around it would cut its frost off from the world behind, which
+   then shows sharp through the window until the fade is over. */
+.vx-dialog--sheet.vx-overlay-motion { opacity: 1; }
+.vx-dialog--sheet > .vx-dialog__surface {
+  opacity: 0;
+  transition: opacity var(--duration-overlay) var(--ease-overlay);
+}
+.vx-dialog--sheet[open] > .vx-dialog__surface { opacity: 1; }
+@starting-style {
+  .vx-dialog--sheet.vx-overlay-motion[open] { opacity: 1; }
+  .vx-dialog--sheet[open] > .vx-dialog__surface { opacity: 0; }
+}
 .vx-dialog {
   width: min(var(--dialog-width), calc(100vw - var(--space-6)));
   max-height: min(760px, calc(100vh - var(--space-7)));

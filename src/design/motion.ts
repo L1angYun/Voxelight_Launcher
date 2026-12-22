@@ -76,6 +76,9 @@ export const MOTION = {
   ease: [.23, 1, .32, 1] as const,
   easeExit: [.4, 0, 1, 1] as const,
   easeInOut: [.45, 0, .55, 1] as const,
+  // Something that crosses a large part of the window (Lumen's sheet to and from full size,
+  // a sent message) gathers speed first, so the eye can follow it, then settles.
+  easeTravel: [.4, 0, .2, 1] as const,
   // Page changes have depth: the old page recedes a little as it leaves and the
   // new one lands from just in front, on top of the sideways slide.
   page: { enterOffset: 10, exitOffset: 6, enterScale: 1.012, exitScale: .985 },

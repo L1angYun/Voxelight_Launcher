@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { LumenMark } from "../../components/ui/LumenStar";
 import { MarkdownText } from "../../components/ui/MarkdownText";
@@ -52,10 +52,9 @@ export function createLiveAnswer(onWriting: (writing: boolean) => void) {
   };
 }
 
-export function LiveAnswer({ answer, transcript, atLatest }: {
+export function LiveAnswer({ answer, follow }: {
   answer: ReturnType<typeof createLiveAnswer>;
-  transcript: RefObject<HTMLDivElement | null>;
-  atLatest: RefObject<boolean>;
+  follow: () => void;
 }) {
   const { t } = useTranslation();
   const text = useSyncExternalStore(answer.subscribe, answer.read);
@@ -68,9 +67,8 @@ export function LiveAnswer({ answer, transcript, atLatest }: {
   }, [answer, text, tier]);
 
   useLayoutEffect(() => {
-    const el = transcript.current;
-    if (el && atLatest.current) el.scrollTop = el.scrollHeight;
-  }, [text, transcript, atLatest]);
+    follow();
+  }, [text, follow]);
 
   // Keep provisional links inert and announce only the authoritative reply.
   if (!text) return null;

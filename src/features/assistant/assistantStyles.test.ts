@@ -52,13 +52,13 @@ describe("assistant stylesheet", () => {
     expect(css).toMatch(/\.vx-assistant-approval__list \{ [^}]*flex: 1 1 auto; [^}]*min-height: 0; [^}]*overflow-y: auto;/);
     expect(css).toMatch(/\.vx-assistant-approval > \.vx-action-row \{ flex: none; padding-top: var\(--space-2\); border-top: var\(--rule\); \}/);
     expect(css).toMatch(/\.vx-assistant-composer \{ [^}]*flex: none;/);
-    expect(css).toMatch(/\.vx-assistant-approval\[data-present="false"\] \{ max-height: 0; padding-block: 0; border-block-width: 0; opacity: 0; \}/);
+    expect(css).toMatch(/\.vx-assistant-approval\[data-present="false"\] \{ height: 0; margin-block-start: calc\(-1 \* var\(--space-2\)\); padding-block: 0; border-block-width: 0; opacity: 0; \}/);
   });
 
   it("explains the locked composer in a 32 line above the textarea", () => {
     expect(css).toMatch(/\.vx-assistant-locked \{ [^}]*align-items: center; [^}]*block-size: var\(--control-sm\);/);
     expect(css).toMatch(/\.vx-assistant-locked \{ [^}]*color: var\(--text-secondary\); [^}]*font: var\(--type-meta\);/);
-    expect(css).toMatch(/\.vx-assistant-locked\[data-present="false"\] \{ block-size: 0; opacity: 0; \}/);
+    expect(css).toMatch(/\.vx-assistant-locked\[data-present="false"\] \{ block-size: 0; margin-block-end: calc\(-1 \* var\(--space-2\)\); opacity: 0; \}/);
     expect(css).toMatch(/\.vx-assistant-composer textarea \{ [^}]*resize: none;/);
     expect(css).toMatch(/\.vx-assistant-composer textarea \{ [^}]*max-height: calc\(var\(--lh-body\) \* 4 \+ var\(--space-2\)\);/);
   });
@@ -72,8 +72,6 @@ describe("assistant stylesheet", () => {
   it("settles new chat content with an opacity-only entrance", () => {
     for (const name of [
       "vx-assistant-message-in",
-      "vx-assistant-approval-in",
-      "vx-assistant-lock-in",
       "vx-assistant-error-in",
     ]) {
       const block = new RegExp(`@keyframes\\s+${name}\\s*\\{(.*?)\\}\\s*\\}`).exec(css)?.[1] ?? "";

@@ -432,6 +432,7 @@ test("Lumen switches conversations directly in lite and reduced motion", async (
   await add.click();
   await expect(tabs).toHaveCount(2);
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.effects)).toBe("lite");
+  await waitForSwitchSettle(page);
   const lite = await sampleSwitch(page, 0);
   expect(lite.animations).toEqual([]);
   for (const frame of lite.frames.filter((item) => item.t >= lite.clickedAt - 1)) {

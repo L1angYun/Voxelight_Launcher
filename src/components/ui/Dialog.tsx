@@ -229,7 +229,7 @@ export function Dialog({
     <SelectionProjectionContext.Provider value={false}>
     <dialog
       ref={ref}
-      className={cn("vx-dialog vx-overlay-motion", !surfaceClassName && "vx-overlay-surface", className)}
+      className={cn("vx-dialog vx-overlay-motion", surfaceClassName ? "vx-dialog--sheet" : "vx-overlay-surface", className)}
       style={{
         "--vx-sheet-min-tint": Math.min(sheet.tint.dark[0], sheet.tint.light[0]),
         "--vx-sheet-blur": sheet.blur,

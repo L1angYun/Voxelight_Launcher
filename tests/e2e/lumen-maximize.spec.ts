@@ -17,7 +17,7 @@ async function seamRects(page: Page): Promise<SeamRects> {
       const r = el.getBoundingClientRect();
       return { x: r.x, y: r.y, width: r.width, height: r.height };
     };
-    const messages = document.querySelectorAll(".vx-assistant-message");
+    const messages = document.querySelectorAll(".vx-assistant-transcript .vx-assistant-message");
     return {
       welcome: box(document.querySelector(".vx-assistant-empty")),
       lastMessage: box(messages[messages.length - 1] ?? null),

@@ -49,7 +49,10 @@ import { serviceWords } from "./serviceWords";
 import { ChildReport } from "./ChildReport";
 import { mapTraceStatus, visibleSummary } from "./traceSteps";
 import { useLumenFlight } from "./useLumenFlight";
+import { ChildLine } from "./ChildLine";
 import { useAssistantGlide } from "./useAssistantGlide";
+import { useFollowLatest } from "./useFollowLatest";
+import { useSentMessage } from "./useSentMessage";
 import { CUSTOM_PRESET, presetFor } from "../settings/assistantPresets";
 import { useFinalInk, type InkHandoff } from "./streamInk";
 import { createLiveAnswer, LiveAnswer } from "./LiveAnswer";
@@ -397,7 +400,6 @@ function AssistantConversation({
   const [allowedIds, setAllowedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [approvalHandle, setApprovalHandle] = useState<string | null>(null);
   const [wakeReason, setWakeReason] = useState<string | null>(null);
-  const [atLatest, setAtLatest] = useState(true);
   const [approvalSnapshot, setApprovalSnapshot] = useState<PendingToolCall[] | null>(null);
   const [approvalClosing, setApprovalClosing] = useState(false);
   /** What a sub-agent is doing now, from Rust's progress events; the reply's trace replaces it. */
@@ -407,7 +409,6 @@ function AssistantConversation({
   const prevPendingRef = useRef<PendingToolCall[]>([]);
   const entriesRef = useRef<TranscriptItem[]>(entries);
   entriesRef.current = entries;
-  const atLatestRef = useRef(true);
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const handledWakeId = useRef<number>(0);
@@ -418,6 +419,7 @@ function AssistantConversation({
   const statusFailedRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const layerAnimations = useRef<Animation[]>([]);
@@ -441,6 +443,8 @@ function AssistantConversation({
   // When the conversation last finished a turn; Rust times it out from there.
   const lastTurnAtRef = useRef(0);
   const captureStar = useLumenFlight(transcriptRef, open, entries.length === 0, maximized);
+  const { atLatest, follow, jump, toLatest, settle } = useFollowLatest(transcriptRef);
+  const captureSent = useSentMessage({ shell: shellRef, transcript: transcriptRef, field: textareaRef, entries, open: open && active });
   const wakeIdRef = useRef<string | null>(null);
   const afterWakeRef = useRef<{ id: string; useAuto?: boolean } | undefined>(undefined);
   const childWatchRef = useRef<{ sessionId: string; watch: Promise<ChildWatch | null> } | null>(null);
@@ -602,7 +606,7 @@ function AssistantConversation({
         approvalTimer.current = undefined;
         setApprovalSnapshot(null);
         setApprovalClosing(false);
-      }, 90);
+      }, MOTION.duration.enter * 1000);
     }
   }, [pendingApprovals]);
 
@@ -611,10 +615,11 @@ function AssistantConversation({
   }, []);
 
   useLayoutEffect(() => {
-    if (!open || !atLatestRef.current) return;
-    const el = transcriptRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [entries.length, pendingApprovals.length, busy, error, open]);
+    if (open) jump();
+  }, [open, jump]);
+  useLayoutEffect(() => {
+    if (open) follow();
+  }, [entries.length, pendingApprovals.length, busy, error, open, follow]);
 
   useEffect(() => {
     const wasBusy = prevBusyRef.current;
@@ -655,27 +660,11 @@ function AssistantConversation({
     return cause.detail || t("common:errors.internalUnexpected");
   }
 
-  const scrollToLatest = useCallback(() => {
-    const el = transcriptRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-    atLatestRef.current = true;
-    setAtLatest(true);
-  }, []);
-
-  const handleTranscriptScroll = useCallback(() => {
-    const el = transcriptRef.current;
-    if (!el || !el.clientHeight) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const next = distance <= 24;
-    atLatestRef.current = next;
-    setAtLatest(next);
-  }, []);
-
   // A tab switch can commit before the browser delivers the last scroll
   // event. Sample the outgoing pane while it still has its layout.
   useLayoutEffect(() => {
-    if (!active) handleTranscriptScroll();
-  }, [active, handleTranscriptScroll]);
+    if (!active) settle();
+  }, [active, settle]);
 
   /** Reads again what Lumen changed. What is still unread stays marked for the next try. */
   const refreshChanges = useCallback(async () => {
@@ -904,13 +893,15 @@ function AssistantConversation({
     const continues = !wake && afterWakeRef.current
       ? [{ id: `wake-${nextUser.id}`, role: "wake" as const }] : [];
     const nextEntries = [...currentEntries, ...continues, nextUser];
-    if (!wake && !currentEntries.length) captureStar();
+    if (!wake) {
+      if (!currentEntries.length) captureStar();
+      captureSent(true);
+    }
     entriesRef.current = nextEntries;
     setEntries(nextEntries);
     // A wake prompt is the launcher's: what the user had typed stays.
     if (!wake) setInput("");
-    atLatestRef.current = true;
-    setAtLatest(true);
+    toLatest();
     if (wake) {
       // This evidence belongs to one automatic request, never to a retry or another wake.
       const crash = repairTarget && wake.crashInstanceId === repairTarget.instanceId && !input
@@ -919,7 +910,7 @@ function AssistantConversation({
     } else {
       await runTurn({ kind: "prompt", prompt: content, suggested: Boolean(currentRepair?.draft) });
     }
-  }, [runTurn, startSession, switching, expireIdleConversation, captureStar, repairTarget, currentRepair, input, t]);
+  }, [runTurn, startSession, switching, expireIdleConversation, captureStar, captureSent, toLatest, repairTarget, currentRepair, input, t]);
 
   useEffect(() => {
     if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
@@ -1227,7 +1218,7 @@ function AssistantConversation({
       profileSlot) : null}
     <div className="vx-threads__slot" inert={!active} aria-hidden={!active} data-switch={visual}
       style={{ "--vx-switch-direction": direction, "--vx-switch-offset": `${SWITCH_OFFSET_PX}px` } as CSSProperties}>
-      <div className="vx-assistant-shell" data-testid="assistant-dialog-body" data-answer-phase={answerPhase ?? undefined}>
+      <div ref={shellRef} className="vx-assistant-shell" data-testid="assistant-dialog-body" data-answer-phase={answerPhase ?? undefined}>
         <div ref={paneRef} className="vx-threads__pane">
         <div className="vx-assistant-bar">
           <span className="vx-assistant-status" data-ready={ready ? "true" : "false"}>
@@ -1266,7 +1257,7 @@ function AssistantConversation({
             data-focus-mode="inset"
             aria-label={t("shell:assistant.transcript")}
             aria-live="polite"
-            onScroll={handleTranscriptScroll}
+            onScroll={settle}
           >
             <div className="vx-assistant-transcript-content">
             {entries.length === 0 ? (
@@ -1374,18 +1365,15 @@ function AssistantConversation({
             )}
 
             {answerPhase === "writing" && liveAnswer.current ? (
-              <LiveAnswer answer={liveAnswer.current} transcript={transcriptRef} atLatest={atLatestRef} />
+              <LiveAnswer answer={liveAnswer.current} follow={follow} />
             ) : answerPhase === "waiting" ? (
               <div className="vx-assistant-thinking" role="status">
                 <span className="vx-assistant-avatar" aria-hidden="true"><LumenMark activity="waiting" /></span>
                 <span className="vx-assistant-thinking__dots" aria-hidden="true"><i /><i /><i /></span>
                 <span>{t("shell:assistant.thinking")}</span>
-                {childLive ? (
-                  <span key={`${childLive.childId}-${childLive.toolLabel ?? childLive.state}`} className="vx-assistant-thinking__child">
-                    {childLive.toolLabel ? t("shell:assistant.child.checking", { tool: toolLabel(childLive.toolLabel) })
-                      : t(childLive.state === "queued" ? "shell:assistant.child.starting" : "shell:assistant.child.working")}
-                  </span>
-                ) : null}
+                <ChildLine text={!childLive ? null
+                  : childLive.toolLabel ? t("shell:assistant.child.checking", { tool: toolLabel(childLive.toolLabel) })
+                    : t(childLive.state === "queued" ? "shell:assistant.child.starting" : "shell:assistant.child.working")} />
               </div>
             ) : null}
 
@@ -1415,7 +1403,7 @@ function AssistantConversation({
             data-visible={!atLatest && entries.length > 0 ? "true" : undefined}
             tabIndex={!atLatest && entries.length > 0 ? 0 : -1}
             aria-hidden={!atLatest && entries.length > 0 ? undefined : true}
-            onClick={scrollToLatest}
+            onClick={toLatest}
           >
             {t("shell:assistant.jumpToLatest")}
           </Button>
@@ -1427,7 +1415,7 @@ function AssistantConversation({
             role="region"
             aria-labelledby={`${approvalBaseId}-heading`}
             data-testid="lumen-approval"
-            data-present={approvalClosing ? "false" : "true"}
+            data-present={locked ? "true" : "false"}
           >
             <h3 id={`${approvalBaseId}-heading`} ref={approvalHeadingRef} tabIndex={-1}>
               {t("shell:assistant.approvalTitle")}
@@ -1555,7 +1543,7 @@ function AssistantConversation({
         </div>
 
         <form className="vx-assistant-composer" data-dialog-actions onSubmit={handleSubmit}>
-          {locked || approvalClosing ? (
+          {shownApprovals.length > 0 ? (
             <p
               className="vx-assistant-locked"
               id={lockedHintId}
@@ -1593,7 +1581,7 @@ function AssistantConversation({
               icon={<Trash2 size={ICON.sm} />}
               // While a reply is being written, Clear is how to stop it.
               disabled={locked || (!busy && entries.length === 0 && pendingApprovals.length === 0)}
-              onClick={() => { captureStar(); startSession(true); }}
+              onClick={() => { captureStar(); captureSent(false); startSession(true); }}
             >
               {t("shell:assistant.clear")}
             </Button>
