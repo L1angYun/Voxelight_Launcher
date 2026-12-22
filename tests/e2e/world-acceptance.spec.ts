@@ -151,13 +151,19 @@ appearanceTest.describe("terrain breathing highlight safety", () => {
   }
 });
 
+/** Clouds and the weather menu lie over the sky that the light ridge is measured against. */
+async function bareSky(page: Page) {
+  await page.addStyleTag({ content: ".vx-home-weather { visibility: hidden !important; }" });
+}
+
 appearanceTest.describe("review A appearance budgets", () => {
   for (const theme of ["dark", "light"] as const) for (const width of [1280, 1050]) {
     appearanceTest(`${theme} ${width}: home lower-world coverage stays within its visual budget`, async ({ page }, info) => {
       if (theme === "light") appearanceTest.setTimeout(150000);
       await page.setViewportSize({ width, height: 720 });
-      await installLauncherFixture(page, { theme });
+      await installLauncherFixture(page, { theme, ...(theme === "light" && { worldWeather: "clear" }) });
       await page.goto("/");
+      if (theme === "light") await bareSky(page);
       await expectWorldAppearance(page, theme, "horizon");
       const sample = await captureAppearanceSeries(page, info.outputPath("appearance"), {
         background: theme === "dark" ? [7, 8, 11] : [243, 241, 235],
@@ -232,8 +238,9 @@ appearanceTest.describe("light horizon at its least-contrast terrain phase", () 
       appearanceTest.setTimeout(150000);
       await page.setViewportSize({ width, height: 720 });
       await pinTerrainTime(page, phase);
-      await installLauncherFixture(page, { theme: "light", effects: "full", worldScene: "horizon", worldMaterial: "lattice" });
+      await installLauncherFixture(page, { theme: "light", effects: "full", worldScene: "horizon", worldMaterial: "lattice", worldWeather: "clear" });
       await page.goto("/");
+      await bareSky(page);
       await expectWorldAppearance(page, "light", "horizon");
       const world = await captureAppearanceSeries(page, info.outputPath("terrain-phase"), {
         background: [243, 241, 235], stability: "fixed",
@@ -295,8 +302,9 @@ appearanceTest.describe("round 2 anchored island acceptance", () => {
       const lightHorizon = theme === "light" && scene === "horizon";
       appearanceTest.setTimeout(lightHorizon ? 150000 : 90000);
       await page.setViewportSize({ width, height });
-      await installLauncherFixture(page, { theme, effects: "full", worldScene: scene, worldMaterial: "lattice" });
+      await installLauncherFixture(page, { theme, effects: "full", worldScene: scene, worldMaterial: "lattice", ...(lightHorizon && { worldWeather: "clear" }) });
       await page.goto("/");
+      if (lightHorizon) await bareSky(page);
       await expectWorldAppearance(page, theme, scene);
       // The live island is still assembling in the first seconds of terrain time: its ROI coverage
       // climbs from 0.84 (uT 2) through 0.86 (uT 4) to >=0.9 (uT 9.7), and where the first sample lands
