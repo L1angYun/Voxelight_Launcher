@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Switch conversations in Lumen.** Keep up to three conversations open during a launcher session. Each keeps its own draft, replies, approvals and diagnostic context. Different instances get separate crash checks. A trail of dots leads from the plus button to the welcome star in a new conversation.
 - **Lumen can share the work.** On supported services, Lumen can ask a read-only subagent to investigate part of your question. Ask in your own words. When a subagent runs, you can see its progress and expand its findings in the conversation.
 - **Change the weather from Home.** Choose a clear sky, clouds, rain or snow over the animated world, including over a custom wallpaper. A gust carries cloud shadows across the hills as rain gives way to snow. Switch again mid-transition and the weather changes course from where it is.
-- **New sound effects.** Eight short sounds replace the single tone. They mark a game starting, returning or failing, a finished install, first run and a reply from Lumen, in time with what happens on screen. Sound stays off until you turn it on under Settings, Appearance.
+- **New sound effects.** Eight short sounds replace the single tone. They mark a game starting, returning or failing, a finished install, a change of scenery on the home page and a reply from Lumen, in time with what happens on screen. Sound stays off until you turn it on under Settings, Appearance.
 
 ### Changed
 
