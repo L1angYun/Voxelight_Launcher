@@ -830,7 +830,9 @@ function AssistantConversation({
         lastRequestRef.current = { ...action, useAuto: true };
       } else if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
         startSession(false, "fresh");
-        if (action.kind === "prompt" && !action.suggested && failure.code === "assistant.invalidSession") {
+        // The new conversation never saw the message, so it returns to the composer.
+        if (action.kind === "prompt" && !action.suggested
+          && (failure.code === "assistant.invalidSession" || failure.code === "assistant.invalidReplay")) {
           // Only restore the player's own words. A suggested repair needs its original diagnosis.
           setInput((draft) => draft ? `${action.prompt}\n\n${draft}` : action.prompt);
         }
