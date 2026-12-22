@@ -938,8 +938,10 @@
 }
 
 /* The card opens and closes its own space, the gap above it included, so the
-   transcript glides instead of jumping when Lumen asks and when you decide. */
+   transcript glides instead of jumping when Lumen asks and when you decide.
+   Closing gathers speed: the decision's own work can swallow the first frames. */
 .vx-assistant-approval[data-present="false"] {
+  transition-timing-function: var(--ease-symmetric);
   height: 0;
   margin-block-start: calc(-1 * var(--space-2));
   padding-block: 0;
@@ -1190,6 +1192,7 @@
 
 /* It opens and closes together with the approval card, its gap included. */
 .vx-assistant-locked[data-present="false"] {
+  transition-timing-function: var(--ease-symmetric);
   block-size: 0;
   margin-block-end: calc(-1 * var(--space-2));
   opacity: 0;

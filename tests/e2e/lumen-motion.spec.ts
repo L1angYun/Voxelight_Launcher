@@ -219,6 +219,15 @@ test("Lumen develops a reply that arrives in one piece", async ({ page }) => {
   expect(reply.at(-1)!.share).toBe(0);
 });
 
+/** A size passes through the middle and takes its time, however many frames a busy machine draws. */
+function glides(frames: Sample[], key: string, full: number, name: string) {
+  const between = frames.filter((frame) => frame[key] > full * 0.03 && frame[key] < full * 0.97);
+  expect(between.length, `${name} has sizes in between`).toBeGreaterThan(0);
+  const before = frames[Math.max(0, frames.indexOf(between[0]) - 1)];
+  const after = frames[frames.indexOf(between.at(-1)!) + 1];
+  expect(after.t - before.t, `${name} takes its time`).toBeGreaterThan(80);
+}
+
 test("Lumen's approval card opens its own space and keeps the latest message in view", async ({ page }) => {
   await start(page);
   await page.evaluate(async () => {
@@ -248,9 +257,9 @@ test("Lumen's approval card opens its own space and keeps the latest message in 
   for (const [name, frames] of [["open", opened], ["close", closed]] as const) {
     const full = Math.max(...frames.map((frame) => frame.card));
     expect(full, name).toBeGreaterThan(100);
-    expect(frames.filter((frame) => frame.card > 4 && frame.card < full - 4).length, `${name}: the card has sizes in between`).toBeGreaterThan(3);
+    glides(frames, "card", full, `${name}: the card`);
     const line = Math.max(...frames.map((frame) => frame.lock));
-    expect(frames.filter((frame) => frame.lock > 1 && frame.lock < line - 1).length, `${name}: the line under it too`).toBeGreaterThan(3);
+    glides(frames, "lock", line, `${name}: the line under it`);
     expect(Math.max(...frames.map((frame) => frame.above)), `${name}: a sent message stays inside the transcript`).toBeLessThan(4);
     expect(Math.max(...frames.map((frame) => frame.jump)), `${name}: no way back is offered`).toBe(0);
     expect(frames.at(-1)!.rest, `${name}: still at the end`).toBeLessThan(2);
