@@ -212,14 +212,30 @@
   isolation: isolate;
 }
 .vx-threads__slot { display: contents; }
+.vx-threads__slot[data-switch="hidden"] .vx-assistant-shell { visibility: hidden; opacity: 0; }
+.vx-threads__slot[data-switch="pending"] .vx-assistant-shell { opacity: 0; }
 .vx-threads__pane {
-  grid-area: 1 / 1;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
+  gap: var(--space-2);
   min-height: 0;
   min-width: 0;
 }
-.vx-threads__slot[inert] .vx-threads__pane { pointer-events: none; }
+.vx-threads__composer {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.vx-threads__slot[data-switch="pending"] :is(.vx-threads__pane, .vx-threads__composer) {
+  opacity: 0;
+  transform: translateX(calc(var(--vx-switch-direction) * var(--vx-switch-offset)));
+}
+.vx-threads__slot[data-switch="hidden"] :is(.vx-threads__pane, .vx-threads__composer) {
+  opacity: 0;
+  transform: none;
+}
+.vx-threads__slot[inert] .vx-assistant-shell { pointer-events: none; }
 .vx-threads {
   margin-inline: auto;
   flex: none;
@@ -295,7 +311,9 @@
      context strip. The normal sheet still caps this at the dialog width. */
   width: 100%;
   max-width: var(--content-max);
-  align-self: center;
+  grid-area: 1 / 1;
+  align-self: stretch;
+  justify-self: center;
 }
 
 /* 32 px context strip: readiness on the left, one badge per context fact and

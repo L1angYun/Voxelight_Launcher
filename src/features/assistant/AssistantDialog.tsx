@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { motion } from "motion/react";
 import { useMotionTier } from "../../design/useMotionTier";
-import { MOTION, motionDuration } from "../../design/motion";
+import { MOTION } from "../../design/motion";
 import { useNewConversationFlight } from "./useNewConversationFlight";
-import { ConversationTabs, useConversations, type ThreadSummary } from "./ConversationDeck";
+import {
+  ConversationTabs, useConversations, useConversationSwitch, conversationVisual,
+  type ConversationVisual, type ThreadSummary,
+} from "./ConversationDeck";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Plus, Send, Sparkles, Trash2, Wrench, X } from "lucide-react";
 import { command } from "../../lib/launcher";
@@ -108,6 +110,26 @@ type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
 /** Rust lets a conversation go 30 minutes after its last turn. A minute less
     here, so a message is never sent into one that is just expiring. */
 const CONVERSATION_IDLE_MS = 29 * 60 * 1000;
+
+const SWITCH_OFFSET_PX = MOTION.conversation.offsetPx;
+const SWITCH_OUT_MS = MOTION.duration.exit * 1000;
+const SWITCH_IN_MS = MOTION.launch.inMs;
+const SWITCH_EASE = `cubic-bezier(${MOTION.ease.join(",")})`;
+const SWITCH_EASE_EXIT = `cubic-bezier(${MOTION.easeExit.join(",")})`;
+
+function readLayerStart(element: HTMLElement) {
+  const style = getComputedStyle(element);
+  const opacity = Number.parseFloat(style.opacity);
+  let x = 0;
+  if (style.transform && style.transform !== "none") {
+    const match = /^matrix(3d)?\((.+)\)$/.exec(style.transform);
+    if (match) {
+      const values = match[2].split(",").map(Number);
+      x = match[1] ? values[12] : values[4];
+    }
+  }
+  return { opacity: Number.isFinite(opacity) ? opacity : 1, x };
+}
 
 const CONTEXT_PAGES = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"] as const;
 type ContextPage = (typeof CONTEXT_PAGES)[number];
@@ -269,6 +291,7 @@ export function AssistantDialog(props: AssistantDialogProps) {
   const { t } = useTranslation();
   const { open, onOpenChange } = props;
   const deck = useConversations(open, props.wakeRequest);
+  const deckSwitch = useConversationSwitch(deck.selected, deck.threads);
   // Read the shared service once when the dialog opens. Moving between
   // conversations must not refetch it and invalidate every Lumen consumer.
   const { managed, refreshStatus } = useLumen();
@@ -322,9 +345,11 @@ export function AssistantDialog(props: AssistantDialogProps) {
       <div className="vx-threads__stage">
         {deck.threads.map(item => {
           const active = item.id === deck.selected;
+          const visual = conversationVisual(deckSwitch, item.id);
           return <AssistantConversation key={item.id} {...props}
             open={open && active} wakeRequest={active ? deck.wake : null}
-            active={active} beforeSelected={item.id < deck.selected} threadId={item.id} report={deck.report} maximized={maximized}
+            active={active} visual={visual} direction={deckSwitch.direction} threadId={item.id}
+            report={deck.report} maximized={maximized}
             activeTranscript={activeTranscript} profileSlot={profileSlot}
             blockProfileChange={deck.blockProfileChange} />;
         })}
@@ -335,7 +360,8 @@ export function AssistantDialog(props: AssistantDialogProps) {
 
 interface ConversationProps extends AssistantDialogProps {
   active: boolean;
-  beforeSelected: boolean;
+  visual: ConversationVisual;
+  direction: 1 | -1;
   threadId: number;
   maximized: boolean;
   activeTranscript: React.RefObject<HTMLDivElement | null>;
@@ -348,7 +374,7 @@ interface ConversationProps extends AssistantDialogProps {
 // and cancellation. The outer window survives switches and owns the glide.
 function AssistantConversation({
   open, onOpenChange, onConfigure, onMutated, wakeRequest, onConsumeWake, profiles = [],
-  active, beforeSelected, threadId, report, maximized, activeTranscript, profileSlot, blockProfileChange,
+  active, visual, direction, threadId, report, maximized, activeTranscript, profileSlot, blockProfileChange,
 }: ConversationProps) {
   const { tier } = useMotionTier();
   const { t, i18n } = useTranslation();
@@ -392,6 +418,10 @@ function AssistantConversation({
   const statusFailedRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const layerAnimations = useRef<Animation[]>([]);
+  const previousVisual = useRef<ConversationVisual>(visual);
   const approvalHeadingRef = useRef<HTMLHeadingElement>(null);
   const approvalBaseId = useId();
   const lockedHintId = useId();
@@ -1144,10 +1174,41 @@ function AssistantConversation({
     if (bornHere.current) textareaRef.current?.focus({ preventScroll: true });
     bornHere.current = false;
   }, []);
-  const transition = { duration: motionDuration(tier, "slow"), ease: MOTION.ease };
-  // A tab keeps its scroll offset, text selection and expanded steps while
-  // parked to the same side as its label. Only the selected pane accepts input.
-  const offset = tier === "full" ? (beforeSelected ? "-4%" : "4%") : "0%";
+  useLayoutEffect(() => {
+    const layers = [paneRef.current, composerRef.current]
+      .filter((element): element is HTMLDivElement => element !== null);
+    const previous = previousVisual.current;
+    previousVisual.current = visual;
+    const starts = layers.map(element => ({ element, ...readLayerStart(element) }));
+    for (const animation of layerAnimations.current) animation.cancel();
+    layerAnimations.current = [];
+    if (tier !== "full" || layers.length !== 2) return;
+    if (visual !== "out" && visual !== "in") return;
+    if (!layers.every(element => typeof element.animate === "function")) return;
+    const animate = (element: HTMLElement, from: { opacity: number; x: number },
+      to: { opacity: number; x: number }, duration: number, easing: string) =>
+      element.animate([
+        { opacity: from.opacity, transform: `translateX(${from.x.toFixed(2)}px)` },
+        { opacity: to.opacity, transform: `translateX(${to.x.toFixed(2)}px)` },
+      ], { duration, easing, fill: "both" });
+    for (const { element, opacity, x } of starts) {
+      if (visual === "out") {
+        layerAnimations.current.push(animate(element, { opacity, x },
+          { opacity: 0, x: -direction * SWITCH_OFFSET_PX }, SWITCH_OUT_MS, SWITCH_EASE_EXIT));
+        continue;
+      }
+      const reversing = previous === "out" || previous === "in";
+      const from = reversing && opacity > 0.001
+        ? { opacity, x }
+        : { opacity: 0, x: direction * SWITCH_OFFSET_PX };
+      layerAnimations.current.push(animate(element, from,
+        { opacity: 1, x: 0 }, SWITCH_IN_MS, SWITCH_EASE));
+    }
+  }, [visual, direction, tier]);
+  useEffect(() => () => {
+    for (const animation of layerAnimations.current) animation.cancel();
+    layerAnimations.current = [];
+  }, []);
   return <>
     {active && profileSlot && switcher && status ? createPortal(
           <Select
@@ -1164,14 +1225,10 @@ function AssistantConversation({
             })}
           />,
       profileSlot) : null}
-    <div className="vx-threads__slot" inert={!active} aria-hidden={!active}>
-      <motion.div className="vx-threads__pane"
-        initial={threadId === 1 ? false : { opacity: 0, x: offset }}
-        animate={active
-          ? { opacity: 1, x: "0%", visibility: "visible" }
-          : { opacity: 0, x: offset, transitionEnd: { visibility: "hidden" } }}
-        transition={transition}>
+    <div className="vx-threads__slot" inert={!active} aria-hidden={!active} data-switch={visual}
+      style={{ "--vx-switch-direction": direction, "--vx-switch-offset": `${SWITCH_OFFSET_PX}px` } as CSSProperties}>
       <div className="vx-assistant-shell" data-testid="assistant-dialog-body" data-answer-phase={answerPhase ?? undefined}>
+        <div ref={paneRef} className="vx-threads__pane">
         <div className="vx-assistant-bar">
           <span className="vx-assistant-status" data-ready={ready ? "true" : "false"}>
             <StatusMark state={status ? (ready ? "ok" : "warning") : "busy"} size="sm" />
@@ -1495,6 +1552,7 @@ function AssistantConversation({
             )}
           </section>
         ) : null}
+        </div>
 
         <form className="vx-assistant-composer" data-dialog-actions onSubmit={handleSubmit}>
           {locked || approvalClosing ? (
@@ -1509,6 +1567,7 @@ function AssistantConversation({
           ) : null}
           <div className="vx-assistant-composer__field" data-disabled={busy || locked || undefined}>
           <span className="vx-assistant-composer__signal" aria-hidden="true"><i /><i /><i /><i /></span>
+          <div ref={composerRef} className="vx-threads__composer">
           <textarea
             ref={textareaRef}
             data-dialog-autofocus={active ? "" : undefined}
@@ -1551,9 +1610,9 @@ function AssistantConversation({
             </Button>
           </div>
           </div>
+          </div>
         </form>
       </div>
-      </motion.div>
     </div>
   </>;
 }

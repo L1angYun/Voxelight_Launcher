@@ -12,6 +12,76 @@ import { useMotionTier } from "../../design/useMotionTier";
 // while the new session consumes the old read-only diagnosis.
 const MAX_THREADS = 3;
 
+export type ConversationVisual = "active" | "pending" | "out" | "in" | "hidden";
+
+export interface ConversationSwitch {
+  kind: "idle" | "out" | "in";
+  from: number | null;
+  to: number;
+  direction: 1 | -1;
+  token: number;
+}
+
+function switchDirection(threads: readonly { id: number }[], from: number, to: number): 1 | -1 {
+  const before = threads.findIndex(item => item.id === from);
+  const after = threads.findIndex(item => item.id === to);
+  if (before >= 0 && after >= 0 && before !== after) return after > before ? 1 : -1;
+  return to > from ? 1 : -1;
+}
+
+/** One sequential handover per tab switch: the old content leaves fully before the new one enters. */
+export function useConversationSwitch(selected: number, threads: readonly { id: number }[]) {
+  const { tier } = useMotionTier();
+  const [transition, setTransition] = useState<ConversationSwitch>(() => ({
+    kind: "idle", from: null, to: selected, direction: 1, token: 0,
+  }));
+  let current = transition;
+  if (selected !== transition.to) {
+    const direction = switchDirection(threads, transition.to, selected);
+    const visible = transition.kind === "out" ? transition.from : transition.to;
+    const exists = (id: number | null) => id !== null && threads.some(item => item.id === id);
+    const token = transition.token + 1;
+    if (tier !== "full") {
+      current = { kind: "idle", from: null, to: selected, direction, token };
+    } else if (visible !== null && visible !== selected && exists(visible)) {
+      current = { kind: "out", from: visible, to: selected, direction, token };
+    } else {
+      current = { kind: "in", from: exists(transition.from) ? transition.from : null, to: selected, direction, token };
+    }
+  } else if (tier !== "full" && transition.kind !== "idle") {
+    current = { kind: "idle", from: null, to: selected, direction: transition.direction, token: transition.token + 1 };
+  }
+  useLayoutEffect(() => {
+    if (current === transition) return;
+    setTransition(current);
+  }, [current, transition]);
+  useLayoutEffect(() => {
+    if (current.kind === "idle" || tier !== "full") return;
+    const token = current.token;
+    const kind = current.kind;
+    const timer = window.setTimeout(() => {
+      setTransition(previous => {
+        if (previous.token !== token || previous.kind !== kind) return previous;
+        return kind === "out"
+          ? { ...previous, kind: "in" }
+          : { ...previous, kind: "idle", from: null };
+      });
+    }, kind === "out" ? MOTION.duration.exit * 1000 : MOTION.launch.inMs);
+    return () => window.clearTimeout(timer);
+  }, [current.kind, current.token, tier]);
+  return current;
+}
+
+export function conversationVisual(transition: ConversationSwitch, id: number): ConversationVisual {
+  if (id === transition.to) {
+    if (transition.kind === "out") return "pending";
+    if (transition.kind === "in") return "in";
+    return "active";
+  }
+  if (transition.kind === "out" && id === transition.from) return "out";
+  return "hidden";
+}
+
 export interface ThreadSummary {
   title: string;
   service: string;

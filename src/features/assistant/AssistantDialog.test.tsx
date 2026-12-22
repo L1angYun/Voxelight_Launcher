@@ -2045,10 +2045,12 @@ describe("AssistantDialog", () => {
     const box = document.querySelector<HTMLElement>(".vx-assistant-transcript-box")!;
     const transcript = document.querySelector<HTMLElement>(".vx-assistant-transcript")!;
     const form = document.querySelector<HTMLElement>(".vx-assistant-composer")!;
+    const pane = document.querySelector<HTMLElement>(".vx-threads__pane")!;
     expect(card.closest(".vx-assistant-transcript")).toBeNull();
     expect(card.previousElementSibling).toBe(box);
     expect(box.contains(transcript)).toBe(true);
-    expect(form.previousElementSibling).toBe(card);
+    expect(pane.lastElementChild).toBe(card);
+    expect(form.previousElementSibling).toBe(pane);
     expect(buttonByText("Approve and run").closest('[data-testid="lumen-approval"]')).toBe(card);
 
     const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message for Lumen"]')!;

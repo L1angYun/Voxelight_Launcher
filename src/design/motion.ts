@@ -56,6 +56,9 @@ export const MOTION = {
     leadMs: 600, travelMs: 260, rowMs: 100, closeMs: 900, litMs: 1240, hurry: 2.2,
     releaseMs: 1500, fallMs: 520, sparkMs: 400, fireMs: 4200, douseMs: 900,
   },
+  // Conversation tabs hand over in two separate beats: the old content yields away, then
+  // the new content arrives from its side over this short distance.
+  conversation: { offsetPx: 14 },
   // A box whose content changes size glides to the new size on MOTION.ease: duration.enter
   // for a change of referencePx, growing with the square root of the distance, never
   // shorter than duration.content nor longer than maxSeconds. Replaced content dissolves
