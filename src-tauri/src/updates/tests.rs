@@ -1133,7 +1133,7 @@ fn a_verified_download_is_committed_and_held_against_writers() {
     let mut staged = fetch(&fake, &package, Preference::Auto, &root).unwrap();
     assert_eq!(std::fs::read(&staged.installer).unwrap(), BYTES);
     assert_eq!(staged.installer.file_name().unwrap(), "VoxelightLauncher-0.7.0-x64-setup.exe");
-    assert_eq!(std::fs::read_dir(&staged.directory).unwrap().count(), 1, "only the committed installer remains");
+    assert_eq!(crate::parts::file_count(&staged.directory), 1, "only the committed installer remains");
     let name = staged.directory.file_name().unwrap().to_string_lossy().into_owned();
     assert!(name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()), "{name}");
     #[cfg(windows)]

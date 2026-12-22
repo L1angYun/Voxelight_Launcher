@@ -2766,7 +2766,7 @@ mod tests {
         let reason = error.params["reason"].as_str().unwrap();
         assert!(!reason.is_empty());
         assert!(!reason.contains(SOURCE_UNAVAILABLE_PREFIX), "{reason}");
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(&root), 1);
         cleanup(&root);
     }
 

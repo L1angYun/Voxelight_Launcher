@@ -870,7 +870,7 @@ mod tests {
             };
             assert_eq!(save_server_inner(&target, entry, None, None).unwrap_err().detail.as_deref(), Some(error));
             assert!(fs::read(&target.path).unwrap() == original);
-            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+            assert_eq!(crate::parts::file_count(directory.path()), 1);
         }
 
         // Incompressible data at the raw limit exceeds the stored limit after gzip framing.
@@ -886,7 +886,7 @@ mod tests {
         let before = fs::read(&target.path).unwrap();
         assert_eq!(write_servers(&target, &file).unwrap_err(), "服务器列表文件过大");
         assert!(fs::read(&target.path).unwrap() == before);
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(directory.path()), 1);
     }
 
     fn assert_servers_file_limit(gzip: bool, expected_error: &str) {
@@ -943,7 +943,7 @@ mod tests {
             fs::read(&target.path).unwrap() == original,
             "original bytes were changed"
         );
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(directory.path()), 1);
     }
 
     #[test]
@@ -1072,7 +1072,7 @@ mod tests {
         );
         assert_eq!(fs::read(&a.path).unwrap(), bytes);
         assert_eq!(fs::read(&b.path).unwrap(), bytes);
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
+        assert_eq!(crate::parts::file_count(&directory), 2);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1115,7 +1115,7 @@ mod tests {
                 .code,
             "server.snapshotChanged"
         );
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(&directory), 1);
         assert_eq!(fs::read(&target.path).unwrap(), changed);
 
         let edited =
@@ -1141,7 +1141,7 @@ mod tests {
                 .len(),
             2
         );
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 4);
+        assert_eq!(crate::parts::file_count(&directory), 4);
         fs::remove_dir_all(directory).unwrap();
     }
 

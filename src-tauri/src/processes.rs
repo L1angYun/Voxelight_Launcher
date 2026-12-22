@@ -3188,7 +3188,7 @@ mod tests {
         assert!(saved.checkpoint.unwrap() >= checkpoint + 20);
         assert_eq!(saved.name, fixture.instance.name);
         assert_eq!(state.snapshot().unwrap().instances[0].total_play_time, 0);
-        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(path.parent().unwrap()), 1);
     }
 
     #[cfg(windows)]

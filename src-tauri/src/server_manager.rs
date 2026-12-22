@@ -2525,7 +2525,7 @@ mod tests {
             }
             assert_eq!(save_settings(&dir, &value).unwrap_err(), "无法替换服务端配置");
             assert_eq!(existing_properties(&dir).unwrap().as_deref(), text);
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1 + usize::from(text.is_some()));
+            assert_eq!(crate::parts::file_count(&dir), 1 + usize::from(text.is_some()));
         }
         fs::remove_dir(json).unwrap();
         save_settings(&dir, &value).unwrap();
@@ -2620,7 +2620,7 @@ mod tests {
             assert!(save_eula(&dir, &value).is_err());
             assert_eq!(fs::read_to_string(&path).ok().as_deref(), text);
             assert!(!eula_file_accepted(&dir));
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1 + usize::from(text.is_some()));
+            assert_eq!(crate::parts::file_count(&dir), 1 + usize::from(text.is_some()));
         }
         fs::remove_dir(json).unwrap();
         save_eula(&dir, &value).unwrap();

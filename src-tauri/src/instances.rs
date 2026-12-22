@@ -5592,7 +5592,7 @@ mod backup_recovery_tests {
         let saved = save_instance_changes(&state, &record, vec![], Some(source.clone())).unwrap();
         fs::write(state.data_dir.join("state.json"), b"{}").unwrap();
         assert!(save_instance_changes(&state, &saved, vec![], Some(source.clone())).is_err());
-        assert_eq!(fs::read_dir(state.data_dir.join("instance-icons")).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(state.data_dir.join("instance-icons")), 1);
         assert!(Path::new(saved.icon_path.as_ref().unwrap()).is_file() && source.is_file());
     }
 
@@ -5774,7 +5774,7 @@ mod backup_recovery_tests {
                     }
                     assert!(!output_parent.exists());
                     assert!(!fixture.state.data_dir.join("instance-backups").exists());
-                    let siblings = fs::read_dir(fixture.game.parent().unwrap()).unwrap().count();
+                    let siblings = crate::parts::file_count(fixture.game.parent().unwrap());
                     assert_eq!(siblings, 1, "no clone directory or temporary copy");
                     assert_eq!(fs::read(original).unwrap(), b"user bytes");
                 })
@@ -6276,7 +6276,7 @@ mod backup_recovery_tests {
         });
         crate::modpacks::cleanup_stale_pack_staging(&state);
         let preserve = PathBuf::from(result.previous_directory.unwrap());
-        assert_eq!(fs::read_dir(preserve.join("mods")).unwrap().count(), 0);
+        assert_eq!(crate::parts::file_count(preserve.join("mods")), 0);
         assert_eq!(
             fs::read(preserve.join("fixture")).unwrap(),
             b"user edits after backup"
@@ -8504,7 +8504,7 @@ mod backup_recovery_tests {
             let result = backup_inner(&state, &registered);
             assert_eq!(result.unwrap_err(), "备份清单过大");
             let folder = backup_folder(&state, &registered.id).unwrap();
-            assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+            assert_eq!(crate::parts::file_count(folder), 0);
         });
     }
 
@@ -9859,7 +9859,7 @@ mod backup_recovery_tests {
             serde_json::from_slice(&std::fs::read(target.join("Legacy Pack.json")).unwrap()).unwrap();
         assert_eq!(profile["id"], "Legacy Pack");
         assert_eq!(profile["inheritsFrom"], "1.21.1");
-        let backups = std::fs::read_dir(state.data_dir.join("instance-backups/managed")).unwrap().count();
+        let backups = crate::parts::file_count(state.data_dir.join("instance-backups/managed"));
         assert_eq!(backups, 1, "a backup was written before the conversion");
         assert!(read_conversion_journal(&state, "managed").unwrap().is_none());
         assert_eq!(state.snapshot().unwrap().instances.len(), 1);

@@ -6546,7 +6546,7 @@ mod tests {
         fs::write(&source, b"changed!").unwrap();
         assert!(materialize_legacy_assets(&metadata, &root, &game).is_err());
         assert!(fs::read(&resource).unwrap().is_empty());
-        assert_eq!(fs::read_dir(&resources).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(&resources), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -6910,7 +6910,7 @@ mod tests {
             let natives = root.join("owned-native-destination");
             let error = extract_natives(&metadata, root, &natives).unwrap_err();
             assert!(error.contains(expected), "{case}: {error}");
-            assert_eq!(fs::read_dir(&natives).unwrap().count(), 0, "{case}");
+            assert_eq!(crate::parts::file_count(&natives), 0, "{case}");
             assert!(!root.join("owned-outside-marker.dll").exists(), "{case}");
         }
     }
@@ -7656,7 +7656,7 @@ mod tests {
                 let resolved = official_metadata_with_resolver(&state, "source-test", &root, "official", &resolver).await.unwrap();
                 assert_eq!(resolved["arguments"]["game"], json!(["--demo"]));
                 assert_eq!(fs::read(&path).unwrap(), custom);
-                assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+                assert_eq!(crate::parts::file_count(path.parent().unwrap()), 1);
                 assert_eq!(
                     fs::read(verified_profile_path(&state.data_dir, "source-test").unwrap()).unwrap(),
                     canonical
@@ -9296,7 +9296,7 @@ mod tests {
             assert_eq!(localized.code, "version.offlineUnverified");
             assert_eq!(localized.params["id"], "1.21.1");
             assert_eq!(fs::read(&path).unwrap(), local_bytes);
-            assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+            assert_eq!(crate::parts::file_count(path.parent().unwrap()), 1);
 
             // Offline with a cached manifest listing 1.21.1, but no verified profile copy yet ->
             // still version.offlineUnverified.
@@ -9511,7 +9511,7 @@ mod tests {
             let outcome = resolve_metadata_resolved(&state, "source-test", &root, "official", &resolver).await;
             assert!(outcome.unwrap_err().contains("SHA-1"));
             assert_eq!(fs::read(&path).unwrap(), damaged);
-            assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+            assert_eq!(crate::parts::file_count(path.parent().unwrap()), 1);
             assert_eq!(server.requests().len(), 2);
             drop(resolver);
             drop(server);

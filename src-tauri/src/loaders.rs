@@ -3558,9 +3558,9 @@ mod tests {
         ));
         assert!(result.is_err());
         assert_eq!(fs::read(&patched).unwrap(), b"old");
-        assert_eq!(fs::read_dir(patched.parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(patched.parent().unwrap()), 1);
         let wrapper = launchwrapper_library_path(&game, "2.3").unwrap();
-        assert_eq!(fs::read_dir(wrapper.parent().unwrap()).unwrap().count(), 0);
+        assert_eq!(crate::parts::file_count(wrapper.parent().unwrap()), 0);
         drop(state);
         fs::remove_dir_all(root).unwrap();
     }
@@ -4102,7 +4102,7 @@ mod tests {
         assert_eq!(info.edition, "HD_U_I7");
         assert_eq!(fs::read(&target).unwrap(), fs::read(&picked).unwrap());
         assert_eq!(
-            fs::read_dir(&staged_dir).unwrap().count(),
+            crate::parts::file_count(&staged_dir),
             1,
             "the .jar-suffixed temporary file is gone after the rename"
         );
@@ -4110,7 +4110,7 @@ mod tests {
         // Staging again replaces the copy rather than failing on it.
         let (again, _) = stage_optifine_installer(&staged_dir, file_name, &picked).unwrap();
         assert_eq!(again, target);
-        assert_eq!(fs::read_dir(&staged_dir).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(&staged_dir), 1);
 
         // A file that is not an OptiFine installer leaves no temporary file.
         let other = root.join("downloads/OptiFine_1.20.4_HD_U_I8.jar");
@@ -4121,7 +4121,7 @@ mod tests {
         }
         let error = stage_optifine_installer(&staged_dir, "OptiFine_1.20.4_HD_U_I8.jar", &other).unwrap_err();
         assert_eq!(error, OPTIFINE_INVALID);
-        assert_eq!(fs::read_dir(&staged_dir).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(&staged_dir), 1);
 
         fs::remove_dir_all(&root).unwrap();
     }

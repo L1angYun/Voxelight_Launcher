@@ -1876,6 +1876,15 @@ pub(crate) fn scanner_copy(name: &str) -> bool {
     })
 }
 
+/// How many entries a folder holds, a scanner's copies left out.
+#[cfg(test)]
+pub(crate) fn file_count(folder: impl AsRef<Path>) -> usize {
+    fs::read_dir(folder)
+        .unwrap()
+        .filter(|entry| !scanner_copy(&entry.as_ref().unwrap().file_name().to_string_lossy()))
+        .count()
+}
+
 #[cfg(test)]
 #[path = "parts-tests.rs"]
 mod tests;

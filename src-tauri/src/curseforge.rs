@@ -3461,7 +3461,7 @@ mod tests {
             assert!(CHANGE_REPLACEMENT.take().is_none());
             assert!(result.is_err(), "changed replacement committed");
             assert_eq!(fs::read(directory.join(&current.name)).unwrap(), b"old");
-            assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+            assert_eq!(crate::parts::file_count(&directory), 1);
         }
     }
 

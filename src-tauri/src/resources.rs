@@ -4099,9 +4099,9 @@ mod tests {
         drop(locked);
         assert_eq!(fs::read(directory.join("alpha.jar")).unwrap(), b"first");
         assert_eq!(fs::read(directory.join("beta.jar")).unwrap(), b"locked");
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
+        assert_eq!(crate::parts::file_count(&directory), 2);
         u2_delete(&fixture, ResourceKind::Mod, &names).unwrap();
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+        assert_eq!(crate::parts::file_count(&directory), 0);
     }
 
     fn c10_batch(directory: &Path, names: &[&str]) -> (Vec<(PathBuf, ResourceKind)>, Vec<String>) {
@@ -4140,7 +4140,7 @@ mod tests {
         crate::modpacks::cleanup_stale_pack_staging(&fixture.state);
         assert_eq!(fs::read(directory.join("A.jar")).unwrap(), b"first", "the uncommitted deletion is put back");
         assert_eq!(fs::read(directory.join("B.jar")).unwrap(), b"second");
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 2, "the stage is gone");
+        assert_eq!(crate::parts::file_count(&directory), 2, "the stage is gone");
     }
 
     fn interrupted_delete_stage(directory: &Path) -> PathBuf {
@@ -4253,7 +4253,7 @@ mod tests {
             crate::instances::publish_archive_file(from, to)
         })
         .unwrap();
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+        assert_eq!(crate::parts::file_count(&directory), 0);
     }
 
     #[cfg(windows)]
@@ -4281,7 +4281,7 @@ mod tests {
         assert!(!directory.join("B.jar").exists());
         crate::modpacks::cleanup_stale_pack_staging(&fixture.state);
         assert!(!directory.join("B.jar").exists(), "a committed deletion is not undone");
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 0, "the stage is reclaimed");
+        assert_eq!(crate::parts::file_count(&directory), 0, "the stage is reclaimed");
     }
 
     #[test]
@@ -5592,7 +5592,7 @@ mod tests {
         assert_eq!(job.id, task);
         assert_eq!(job.stage, "resource-download");
         assert_eq!((job.bytes_completed, job.bytes_total), (6, 6));
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(&directory), 1);
         drop(state);
         cleanup_fixture(root.clone());
         (address.port(), root)

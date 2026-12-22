@@ -305,7 +305,7 @@ mod tests {
             let shard = fs::read_to_string(path.join(format!("launcher-current.{n}.log"))).unwrap();
             assert_eq!(shard, format!("record {:02}\n", 11 - n));
         }
-        assert_eq!(fs::read_dir(&path).unwrap().count(), 5);
+        assert_eq!(crate::parts::file_count(&path), 5);
         assert_eq!(
             fs::read_to_string(path.join("launcher-2026-11-01.log")).unwrap(),
             "existing history"

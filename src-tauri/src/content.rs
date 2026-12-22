@@ -3409,14 +3409,14 @@ mod tests {
         });
         assert_eq!(cancelled.unwrap_err(), crate::downloads::CANCELLED);
         state.control.finish(&id, Some(crate::downloads::CANCELLED));
-        assert_eq!(fs::read_dir(&fixture.game).unwrap().count(), 0);
+        assert_eq!(crate::parts::file_count(&fixture.game), 0);
 
         let conflict = import(&target, &|_| {
             fs::write(&target, b"existing").unwrap();
         });
         assert_eq!(conflict.unwrap_err(), "exists");
         assert_eq!(fs::read(&target).unwrap(), b"existing");
-        assert_eq!(fs::read_dir(&fixture.game).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(&fixture.game), 1);
 
         let id = state.control.begin("local-resource-import", "World", "Import").unwrap();
         let published = fixture.game.join("published.jar");
@@ -3442,7 +3442,7 @@ mod tests {
         });
         let result = import_world_datapacks_in_root(&fixture.state, &fixture.game, "World", paths.into());
         assert_eq!(result.unwrap_err(), DATAPACK_INVALID);
-        assert_eq!(fs::read_dir(world.join("datapacks")).unwrap().count(), 0);
+        assert_eq!(crate::parts::file_count(world.join("datapacks")), 0);
     }
 
     #[test]

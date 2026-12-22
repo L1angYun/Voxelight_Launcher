@@ -692,7 +692,7 @@ mod tests {
         });
         assert_eq!(failure.unwrap_err().kind(), ErrorKind::Other);
         assert!(!path.exists());
-        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        assert_eq!(crate::parts::file_count(root.path()), 0);
         write_new_export(&path, |file| file.write_all(b"complete")).unwrap();
         let existing = write_new_export(&path, |file| file.write_all(b"replacement"));
         assert_eq!(existing.unwrap_err().kind(), ErrorKind::AlreadyExists);
@@ -710,7 +710,7 @@ mod tests {
         });
         assert_eq!(result.unwrap_err().kind(), ErrorKind::AlreadyExists);
         assert_eq!(fs::read(path).unwrap(), b"other");
-        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        assert_eq!(crate::parts::file_count(root.path()), 1);
     }
 
     #[test]
