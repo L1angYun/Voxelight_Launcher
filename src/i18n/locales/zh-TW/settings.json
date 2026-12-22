@@ -234,7 +234,7 @@
       "yanyuhui": "燕羽灰"
     }
   },
-  "soundDescription": "預設關閉，僅用於少數重要過場。",
+  "soundDescription": "預設關閉。遊戲啟動、返回和出錯時，安裝完成時，以及 Lumen 回覆時會響。",
   "background": {
     "title": "背景與環境光",
     "description": "在所有頁面底層疊加柔和環境光，也可選擇本機 PNG、JPEG 或 WebP 圖片作為全頁背景，內容區域會保持穩定對比度。",

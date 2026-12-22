@@ -9,6 +9,7 @@ import { deriveAmbientPalette } from "../../design/ambient";
 import { withAlpha } from "../../design/color";
 import { useDaylightAmbient } from "../../design/useDaylightAmbient";
 import { command, type Config } from "../../lib/launcher";
+import { playSound } from "../../lib/sounds";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { Button } from "../../components/ui/Button";
 import { Range } from "../../components/ui/Range";
@@ -195,7 +196,10 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
             />
           </label>
           <label className="vx-settings-check" data-settings-target="appearance-sound">
-            <input type="checkbox" aria-label={t("settings:fields.sound")} checked={config.soundEnabled} onChange={(event) => onChange({ ...config, soundEnabled: event.target.checked })} />
+            <input type="checkbox" aria-label={t("settings:fields.sound")} checked={config.soundEnabled} onChange={(event) => {
+              if (event.target.checked) playSound("welcome", { preview: true });
+              onChange({ ...config, soundEnabled: event.target.checked });
+            }} />
             <span>{t("settings:fields.sound")}<small>{t("settings:soundDescription")}</small></span>
           </label>
         </div>

@@ -3,6 +3,7 @@ import { I18nextProvider } from "react-i18next";
 import { MotionConfig } from "motion/react";
 import { useMotionTier } from "../design/useMotionTier";
 import { command, desktop, events, type SystemAppearance } from "../lib/launcher";
+import { playSound } from "../lib/sounds";
 import { createLauncherI18n } from "../i18n";
 import { LauncherProvider, useLauncher } from "./controller/LauncherProvider";
 import { AppearanceProvider, defaultSystemAppearance, useAppearance } from "./AppearanceProvider";
@@ -79,12 +80,21 @@ export function useCursorHalo(effects: string, reducedMotion: boolean, highContr
   }, [effects, reducedMotion, highContrast]);
 }
 
+/** One low sound for a launch that failed and for a game that crashed, on any page. */
+function useFailureSound() {
+  const { notice, failedLaunch } = useLauncher();
+  const crash = notice?.kind === "error" && (notice.code === "game.crashed" || notice.code === "game.exited") ? notice : null;
+  useEffect(() => { if (failedLaunch) playSound("failed"); }, [failedLaunch]);
+  useEffect(() => { if (crash) playSound("failed"); }, [crash]);
+}
+
 function VisualProviders({ children }: { children?: ReactNode }) {
   const { config } = useLauncher();
   const { effects, reducedMotion, reducedTransparency, highContrast, systemLocale } = useAppearance();
   const { tier } = useMotionTier();
   useCursorHalo(effects, reducedMotion, highContrast);
   useIconTips();
+  useFailureSound();
   const pseudoLocale = import.meta.env.DEV && new URLSearchParams(window.location.search).has("stress-locale");
   const i18n = useMemo(
     () => createLauncherI18n(config.language, systemLocale, pseudoLocale),

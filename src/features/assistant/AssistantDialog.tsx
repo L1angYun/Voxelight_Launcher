@@ -8,6 +8,7 @@ import { ConversationTabs, useConversations, type ThreadSummary } from "./Conver
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Plus, Send, Sparkles, Trash2, Wrench, X } from "lucide-react";
 import { command } from "../../lib/launcher";
+import { playSound } from "../../lib/sounds";
 import {
   assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
   resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile,
@@ -704,6 +705,7 @@ function AssistantConversation({
       await refreshChanges();
       return;
     }
+    if (!failure || cutOff) playSound("reply");
     setPendingApprovals(response.pendingApprovals);
     setAllowedIds(new Set());
     setApprovalHandle(response.pendingApprovals.length ? response.handle : null);

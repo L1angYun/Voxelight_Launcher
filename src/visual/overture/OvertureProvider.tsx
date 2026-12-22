@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { playOvertureTone } from "./audio";
+import { playSound, setSoundEnabled, type SoundName } from "../../lib/sounds";
 import { OVERTURE_STAGE_MS, OVERTURE_STATIC_MS } from "./motion";
 import "./overture.css";
 
@@ -8,7 +8,15 @@ export interface OvertureEvent {
   id: string;
   kind: OvertureKind;
   targetId?: string;
+  /** The sound waits for its beat on screen. */
+  soundDelayMs?: number;
 }
+
+const OVERTURE_SOUND: Record<OvertureKind, SoundName> = {
+  "first-run": "welcome",
+  "instance-installed": "installed",
+  "game-launched": "launch",
+};
 
 interface OvertureContextValue {
   current: OvertureEvent | null;
@@ -35,6 +43,8 @@ export function OvertureProvider({
   const played = useRef(new Set<string>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => setSoundEnabled(soundEnabled), [soundEnabled]);
+
   const dismiss = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -58,7 +68,7 @@ export function OvertureProvider({
       played.current.add(event.id);
       currentRef.current = event;
       setCurrent(event);
-      if (soundEnabled) playOvertureTone(event.kind, true);
+      if (soundEnabled) playSound(OVERTURE_SOUND[event.kind], { delayMs: event.soundDelayMs });
       arm();
     },
     [arm, soundEnabled],

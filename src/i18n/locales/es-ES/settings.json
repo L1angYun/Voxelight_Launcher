@@ -235,7 +235,7 @@
       "yanyuhui": "Gris golondrina"
     }
   },
-  "soundDescription": "Desactivados por defecto. Solo se usan en las transiciones importantes.",
+  "soundDescription": "Desactivados por defecto. Suenan cuando un juego se inicia, vuelve o falla, cuando termina una instalación y cuando Lumen responde.",
   "background": {
     "title": "Fondo y luz ambiental",
     "description": "Muestra una luz ambiental suave detrás de cada página y elige opcionalmente una imagen local PNG, JPEG o WebP como fondo de página completa con contraste estable.",

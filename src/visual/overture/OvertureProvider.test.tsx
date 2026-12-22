@@ -3,9 +3,9 @@ import { act, createElement, StrictMode, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OvertureProvider, useOverture } from "./OvertureProvider";
-import { playOvertureTone } from "./audio";
+import { playSound } from "../../lib/sounds";
 
-vi.mock("./audio", () => ({ playOvertureTone: vi.fn() }));
+vi.mock("../../lib/sounds", () => ({ playSound: vi.fn(), setSoundEnabled: vi.fn() }));
 
 let root: Root;
 let container: HTMLDivElement;
@@ -51,12 +51,20 @@ describe("Overture event choreography", () => {
     expect(current.playing).toBe(false);
   });
 
+  it("plays the sound of the event, on its beat", () => {
+    act(() => {
+      root.render(createElement(OvertureProvider, { soundEnabled: true }, createElement(Harness)));
+    });
+    act(() => current.play({ id: "launch", kind: "game-launched", soundDelayMs: 400 }));
+    expect(playSound).toHaveBeenCalledWith("launch", { delayMs: 400 });
+  });
+
   it("does not construct sound while sound is disabled", () => {
     act(() => {
       root.render(createElement(OvertureProvider, { soundEnabled: false }, createElement(Harness)));
     });
     act(() => current.play({ id: "quiet", kind: "instance-installed" }));
-    expect(playOvertureTone).not.toHaveBeenCalled();
+    expect(playSound).not.toHaveBeenCalled();
   });
 
   it("ends an event played during a StrictMode mount", () => {

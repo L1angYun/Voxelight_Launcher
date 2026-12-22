@@ -235,7 +235,7 @@
       "yanyuhui": "Swallow gray"
     }
   },
-  "soundDescription": "Off by default. Used only for important transitions.",
+  "soundDescription": "Off by default. Plays when a game starts, returns or fails, when an install finishes, and when Lumen replies.",
   "background": {
     "title": "Background and ambient light",
     "description": "Show soft ambient light behind every page and optionally pick a local PNG, JPEG, or WebP full-page background with stable contrast.",
