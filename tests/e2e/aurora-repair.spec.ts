@@ -61,7 +61,7 @@ async function crash(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Lumen" });
   await expect(dialog.getByTestId("lumen-wake-banner")).toContainText("Aurora");
   await expect(dialog.locator(".vx-assistant-message--assistant")).toContainText("Aurora");
-  await expect(dialog.locator("textarea")).toBeEnabled();
+  await expect(dialog.getByRole("textbox")).toBeEnabled();
   return dialog;
 }
 
@@ -123,8 +123,18 @@ for (const scenario of ["draft", "different instance", "read only"] as const) {
       await expect(page.getByRole("dialog", { name: "Lumen" })).toHaveCount(0);
     }
     const dialog = await crash(page);
-    await expect(dialog.locator(".vx-assistant-repair button")).toHaveCount(0);
-    await expect(dialog.locator("textarea")).toHaveValue(scenario === "draft" ? "Aurora draft" : "");
+    const current = dialog.locator(".vx-threads__slot:not([inert])");
+    if (scenario === "draft") {
+      // Diagnosis goes to a separate conversation when the composer has a draft.
+      const tabs = dialog.getByRole("tab");
+      await expect(tabs).toHaveCount(2);
+      await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+      await expect(current.locator("textarea")).toHaveValue("");
+      await expect(current.locator(".vx-assistant-repair button")).toBeVisible();
+      await tabs.first().click();
+    }
+    await expect(current.locator(".vx-assistant-repair button")).toHaveCount(0);
+    await expect(current.locator("textarea")).toHaveValue(scenario === "draft" ? "Aurora draft" : "");
     expect(await turns(page)).toHaveLength(1);
   });
 }

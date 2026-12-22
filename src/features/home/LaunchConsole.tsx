@@ -289,6 +289,7 @@ export function LaunchConsole({
   const [ignitionActive, setIgnitionActive] = useState(false);
   const [statusPhase, setStatusPhase] = useState<ConsolePhase>(consolePhase);
   const [statusStageKey, setStatusStageKey] = useState(visualStageKey);
+  const statusLineRef = useRef<HTMLDivElement>(null);
   const [statusVisible, setStatusVisible] = useState(true);
   const [statusFrozenProgress, setStatusFrozenProgress] = useState<Progress | null>(null);
   const [retainedFill, setRetainedFill] = useState<number | null>(null);
@@ -816,12 +817,21 @@ export function LaunchConsole({
     }
     setStatusVisible(false);
     const edge = resolveLaunchEdge("preparing", "starting", tier)!;
-    const timer = setTimeout(() => {
+    let cancelled = false;
+    const swap = () => {
+      if (cancelled) return;
       setStatusStageKey(visualStageKeyRef.current);
       setStatusFrozenProgress(null);
       setStatusVisible(true);
+    };
+    const timer = setTimeout(() => {
+      // A busy first frame can start the CSS fade after the stage timer.
+      const fade = statusLineRef.current?.getAnimations?.().find(animation =>
+        "transitionProperty" in animation && animation.transitionProperty === "opacity");
+      if (fade) void fade.finished.then(swap, swap);
+      else swap();
     }, Math.max(edge.outMs, edge.statusOutMs));
-    return () => clearTimeout(timer);
+    return () => { cancelled = true; clearTimeout(timer); };
     // liveStatus is derived from the render that detected the stage change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visualPhase, visualStageKey, statusPhase, statusStageKey, tier, launchHasFigures, startingAgain]);
@@ -1061,6 +1071,7 @@ export function LaunchConsole({
       {/* A long message takes a second line; the dock grows to it instead of jumping. */}
       <SizeGlide>
         <div
+          ref={statusLineRef}
           className="vx-launch-console__status-line"
           data-visibility={statusVisible && (showRunningStatus || liveStatus.text) ? "visible" : "hidden"}
           data-wrap={liveStatus.wrap ? "true" : undefined}

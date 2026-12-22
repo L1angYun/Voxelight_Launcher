@@ -47,7 +47,7 @@ async function sampleHomeClick(page: Page, trigger: string, duration = 750): Pro
         rows.push({ at: performance.now() - start, identityY: identity?.getBoundingClientRect().y ?? null,
           selectorY: selector?.getBoundingClientRect().y ?? null, stageOpacity: stage ? Number(getComputedStyle(stage).opacity) : null,
           titleOpacity: title ? Number(getComputedStyle(title).opacity) : null, statusOpacity: status ? Number(getComputedStyle(status).opacity) : null,
-          statusText: status?.textContent ?? null,
+          statusText: status?.querySelector(".vx-launch-console__status-text")?.textContent ?? null,
           cancelOpacity: cancel ? Number(getComputedStyle(cancel).opacity) : null,
           cancelDisabled: cancel ? cancel.getAttribute("aria-disabled") === "true" : null });
       };

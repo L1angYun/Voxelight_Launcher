@@ -197,7 +197,7 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   await page.locator('.vx-instance-card[data-instance-id="long-instance"] .vx-instance-card__select').click();
   await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
   // Section titles take the section type token, whose line height is the integer --lh-subhead step (DL-01).
-  const detail = await page.locator(".vx-detail-section > h2, .vx-detail-section > .vx-section-heading > h2").evaluateAll(elements => elements.map(element => ({
+  const detail = await page.locator(".vx-overview__facts > h2, .vx-detail-section h2").evaluateAll(elements => elements.map(element => ({
     text: element.textContent, size: parseFloat(getComputedStyle(element).fontSize), lineHeight: parseFloat(getComputedStyle(element).lineHeight),
     step: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--lh-subhead")),
   })));
@@ -208,7 +208,7 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
     for (const heading of row.h2) expect.soft(heading.size, `${row.page}/${heading.text}`).toBe({ entity: 20, settings: 20, overline: 12, section: 16 }[heading.role]);
     if (row.page === "multiplayer") expect.soft(row.h2.filter(heading => heading.role === "section"), "multiplayer sibling section titles").toHaveLength(2);
   }
-  expect(detail.length).toBeGreaterThan(0);
+  expect(detail).toHaveLength(2);
   for (const heading of detail) {
     expect.soft(heading.size, `detail/${heading.text}`).toBe(16);
     expect.soft(heading.step, "the section line height token").toBe(24);

@@ -115,7 +115,6 @@ export function useConversations(open: boolean, request?: LumenWakeRequest | nul
     liveIds.current.add(thread.id);
     setThreads(list => [...list, thread]);
     select(thread.id);
-    return thread.id;
   }, []);
   const report = useCallback((id: number, info: ThreadSummary) => {
     setThreads(list => list.map(item => item.id !== id ? item : {
@@ -140,7 +139,13 @@ export function useConversations(open: boolean, request?: LumenWakeRequest | nul
   const held = Boolean(crash && !destination && !matching && !free && full);
   useLayoutEffect(() => {
     if (!open || !crash || destination || switching || held || current.locked || current.phase) return;
-    const id = (matching || free)?.id ?? create();
+    // Deliver the wake after mount so Strict Mode's effect cleanup cannot cancel it.
+    const thread = matching ?? free;
+    if (!thread) {
+      create();
+      return;
+    }
+    const id = thread.id;
     setAddress({ request: crash.id, thread: id });
     setThreads(list => list.map(item => item.id !== id ? item : {
       ...item, crashId: crash.crashInstanceId, target: crash.crashInstanceName,

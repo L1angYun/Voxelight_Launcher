@@ -24,6 +24,7 @@ const glassOwners = [
   ".vx-home__folder",
   ".vx-home-hotbar__bar",
   ".vx-home-animation-selector__surface",
+  ".vx-home-weather .vx-select__surface.vx-glass-surface--control",
   ".vx-launcher-popover__surface",
   ".vx-listbox-popover > .vx-listbox-surface",
   ".vx-menu-popover > .vx-menu__surface",

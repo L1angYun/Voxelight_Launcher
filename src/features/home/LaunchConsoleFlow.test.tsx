@@ -124,6 +124,21 @@ describe("launch stage completion", () => {
     expect(statusText()).toBe("1 / 10 files");
   });
 
+  it("keeps the old figures when the stage timer beats the opacity transition", async () => {
+    vi.useFakeTimers();
+    await renderConsole({ preparing: true, progress: progress("download", 4, 10, 512, 1024) });
+    let finish!: () => void;
+    const finished = new Promise<void>(resolve => { finish = resolve; });
+    Object.defineProperty(statusLine(), "getAnimations", {
+      value: () => [{ transitionProperty: "opacity", finished }],
+    });
+    await renderConsole({ preparing: true, progress: progress("assets", 1, 10) });
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(statusText()).toBe("512 B / 1 KiB");
+    await act(async () => finish());
+    expect(statusText()).toBe("1 / 10 files");
+  });
+
   it("keeps one Aurora launch moving forward across batches and resets for the next launch", async () => {
     vi.useFakeTimers();
     const steps = [

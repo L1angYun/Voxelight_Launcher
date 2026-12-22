@@ -2,7 +2,7 @@
 @layer features {
 .vx-quick-play__trigger {
   flex: none;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1);
   margin-block: calc(-1 * var(--space-1));
