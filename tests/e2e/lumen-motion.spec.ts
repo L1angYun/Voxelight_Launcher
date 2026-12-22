@@ -202,6 +202,23 @@ test("Lumen stays at the latest message when the conversation tabs come and go",
   expect(await view.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2);
 });
 
+test("Lumen develops a reply that arrives in one piece", async ({ page }) => {
+  await start(page);
+  await open(page);
+  await page.locator(".vx-assistant-composer textarea").fill("First");
+  const frames = await sample(page, `${DIALOG}.querySelector(".vx-assistant-composer button[type=submit]").click()`, `(() => {
+    const body = ${SLOT}.querySelector(".vx-assistant-message--assistant .vx-markdown");
+    const ranges = [...CSS.highlights.values()].flatMap(highlight => [...highlight]);
+    return { shown: body ? 1 : 0, ink: body ? parseFloat(getComputedStyle(body).getPropertyValue("--last-ink")) : -1,
+      share: body ? ranges.reduce((sum, range) => sum + range.toString().length, 0) / body.textContent.length : -1 };
+  })()`, 2000);
+  const reply = frames.filter((frame) => frame.shown);
+  expect(reply[0].share, "no part of it is there at once").toBeGreaterThan(0.99);
+  expect(reply[0].ink).toBeLessThan(40);
+  expect(new Set(reply.map((frame) => Math.round(frame.share * 100))).size, "it settles part by part").toBeGreaterThan(3);
+  expect(reply.at(-1)!.share).toBe(0);
+});
+
 test("Lumen's approval card opens its own space and keeps the latest message in view", async ({ page }) => {
   await start(page);
   await page.evaluate(async () => {

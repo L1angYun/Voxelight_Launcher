@@ -65,6 +65,7 @@ interface TranscriptEntry extends ChatMessage {
   sessionId?: string;
   /** The model stopped at its length limit; what it wrote is shown with this note. */
   cutOff?: LauncherError;
+  /** How far the preview got; its length is 0 when the reply came in one piece. */
   streamed?: InkHandoff;
   repairable?: boolean;
 }
@@ -678,7 +679,7 @@ function AssistantConversation({
     }
   }, [onMutated]);
 
-  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: InkHandoff | undefined, target?: RepairTarget) => {
+  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: InkHandoff, target?: RepairTarget) => {
     if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
       refreshNeededRef.current = true;
     }
@@ -826,7 +827,7 @@ function AssistantConversation({
       if (generation === generationRef.current) setChildLive(null);
       endPreview();
       const target = action.kind === "wake" && crash?.requestId === handledWakeId.current ? crash.target : undefined;
-      await applyResponse(response, generation, live.read() ? live.ink.handoff() : undefined, target);
+      await applyResponse(response, generation, live.ink.handoff(), target);
     } catch (cause) {
       endPreview();
       // A cancelled or lost reply can hide a committed write. Refresh after
@@ -1307,7 +1308,7 @@ function AssistantConversation({
               ) : (
                 <article
                   key={entry.id}
-                  data-streamed={entry.streamed ? true : undefined}
+                  data-streamed={entry.streamed?.length ? true : undefined}
                   className={`vx-assistant-message vx-assistant-message--${entry.role}`}
                 >
                   {entry.role === "user" ? null : (
@@ -1320,7 +1321,7 @@ function AssistantConversation({
                       ? t("shell:assistant.roleUser")
                       : t("shell:assistant.roleAssistant")}
                   </span>
-                  {entry.streamed ? <MessageText entry={entry} /> : null}
+                  {entry.streamed?.length ? <MessageText entry={entry} /> : null}
                   {entry.role === "assistant" && entry.steps?.length ? (
                     // A closed conversation takes its reasoning text with it.
                     <ReasoningRow key={entry.sessionId ?? "closed"} steps={entry.steps} sessionId={entry.sessionId} />
@@ -1348,7 +1349,7 @@ function AssistantConversation({
                       summaryClassName="vx-assistant-trace__summary"
                     />
                   ) : null}
-                  {entry.streamed ? null : <MessageText entry={entry} />}
+                  {entry.streamed?.length ? null : <MessageText entry={entry} />}
                   {entry.repairable ? (
                     <Collapse className="vx-assistant-repair" open={currentRepair?.entryId === entry.id && !currentRepair.draft && !busy}>
                       <Button variant="ghost" size="sm" icon={<Wrench size={ICON.sm} />} onClick={prepareRepair}>

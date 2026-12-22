@@ -12,6 +12,26 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: () => "Lumen" }) }
 
 const interval = MOTION.duration.content * 1000;
 
+/** jsdom has neither highlights nor animations. */
+function stage() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const highlights = new Map<string, Set<Range>>();
+  vi.stubGlobal("CSS", { highlights });
+  vi.stubGlobal("Highlight", Set);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const animate = vi.fn((_frames: Keyframe[], _options: KeyframeAnimationOptions) => ({ cancel: vi.fn() }));
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+  Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+    else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  });
+  return { highlights, host, root, animate };
+}
+
 describe("Aurora streaming display", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -65,24 +85,10 @@ describe("Aurora streaming display", () => {
   });
 
   it("highlights only new rendered text across Markdown blocks and leaves no copyable decoration", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const highlights = new Map<string, Set<Range>>();
-    vi.stubGlobal("CSS", { highlights });
-    vi.stubGlobal("Highlight", Set);
-    const host = document.createElement("div");
-    const root = createRoot(host);
+    const { highlights, host, root, animate } = stage();
     const follow = vi.fn();
     const answer = createLiveAnswer(vi.fn());
     const view = () => createElement(LiveAnswer, { answer, follow });
-    const animate = vi.fn(() => ({ cancel: vi.fn() }));
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
-    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      vi.unstubAllGlobals();
-      if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
-      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
-    });
     const fragment = () => Array.from(highlights.get("vx-text-reveal") ?? [], range => range.toString()).join("");
     const append = async (text: string) => act(async () => {
       answer.show(text);
@@ -154,5 +160,27 @@ describe("Aurora streaming display", () => {
     await append("Aurora **pending** now complete");
     expect(animate).toHaveBeenCalledTimes(calls);
     expect(host.textContent).toContain("now complete");
+  });
+
+  it.each(["Aurora 🌌🌌 has started.", "OK"])("develops %j in reading order when it arrives in one piece", async (reply) => {
+    const { highlights, root, animate } = stage();
+    const handoff = createLiveAnswer(vi.fn()).ink.handoff();
+    function Final() {
+      return createElement("div", { ref: useFinalInk(handoff) }, reply);
+    }
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    onTestFinished(() => clock.mockRestore());
+    await act(async () => root.render(createElement(Final)));
+    const parts = [...highlights.values()].flatMap((ranges) => [...ranges]).sort((a, b) => a.startOffset - b.startOffset).map(String);
+    expect(parts.join("")).toBe(reply);
+    expect(parts.join("|"), "no character is cut in half").not.toMatch(/[\ud800-\udbff]\|/);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(animate.mock.calls.map(([, options]) => Math.abs(options.delay!))).toEqual(parts.map((_, index) => index * interval));
+
+    // Coming back to the conversation later does not play it again.
+    await act(async () => root.render(null));
+    clock.mockReturnValue(3000);
+    await act(async () => root.render(createElement(Final)));
+    expect(highlights.size).toBe(0);
   });
 });

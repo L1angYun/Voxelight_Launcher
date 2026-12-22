@@ -23,6 +23,22 @@ function duration(tier: MotionTier) {
   return tier === "none" ? 0 : (tier === "full" ? MOTION.duration.enter * 2 : MOTION.duration.slow) * 1000;
 }
 
+const STEP_MS = MOTION.duration.content * 1000;
+
+/** Part by part, at the pace of a stream, for a reply that came in one piece. */
+function inOrder(text: string, start: number): Batch[] {
+  const batches: Batch[] = [];
+  const size = Math.ceil(text.length / slots.length);
+  for (let from = 0; from < text.length;) {
+    let to = Math.min(from + size, text.length);
+    // Do not part the two halves of an emoji.
+    if (/[\udc00-\udfff]/.test(text.charAt(to))) to += 1;
+    batches.unshift({ from, to, start: start + batches.length * STEP_MS });
+    from = to;
+  }
+  return batches;
+}
+
 export function createInkTrail() {
   let visible = "";
   let batches: Batch[] = [];
@@ -69,7 +85,7 @@ function paint(body: HTMLElement, batches: Batch[], ms: number, now: number, fol
   let base = 0;
   for (let i = batches.length - 1; i >= 0; i--) {
     const { from, to, start } = batches[i];
-    const elapsed = Math.max(0, now - start);
+    const elapsed = now - start;
     if (elapsed >= ms) continue;
     while (node && base + node.length <= from) {
       base += node.length;
@@ -124,6 +140,7 @@ const firstPaint = new WeakMap<InkHandoff, number>();
 
 // The final Markdown replaces the inert preview. Finish the current fades
 // there without delaying the actual reply, even when the last packet is big.
+// A reply that never had a preview develops here from its first word.
 export function useFinalInk(handoff: InkHandoff | undefined) {
   const ref = useRef<HTMLDivElement>(null);
   const { tier } = useMotionTier();
@@ -134,9 +151,10 @@ export function useFinalInk(handoff: InkHandoff | undefined) {
     const at = firstPaint.get(handoff) ?? now;
     firstPaint.set(handoff, at);
     const ms = duration(tier);
-    if (now - at >= ms) return;
-    const final = body.textContent ?? "";
     const { length, suffix, batches } = handoff;
+    if (!ms || now - at >= ms + (length ? 0 : (slots.length - 1) * STEP_MS)) return;
+    const final = body.textContent ?? "";
+    if (!length) return paint(body, inOrder(final, at), ms, now);
     if (final.length < length || final.slice(length - suffix.length, length) !== suffix) return;
     const rest = { from: length, to: final.length, start: at };
     return paint(body, final.length > length ? [rest, ...batches] : batches, ms, now);
