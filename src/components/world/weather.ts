@@ -90,6 +90,7 @@ void main() {
   float fade = smoothstep(0.,.1,t) * (1.-smoothstep(65.,110.,distanceToEye));
   vec3 local = aPos;
   float y = h;
+  float near = distanceToEye;
   if (part == 0 && t < impact) {
     float remaining = 1.-t/impact;
     y += 39.*remaining;
@@ -102,8 +103,10 @@ void main() {
       fade *= smoothstep(0.,.05,remaining);
     } else {
       xz.x -= 4.6*remaining;
-      // A drop close to the camera is a thin streak too, not a bar.
-      float slim = min(1., distanceToEye / 34.);
+      // A drop close to the camera is a thin streak too, not a bar. Where it hangs
+      // counts, not where it lands: one that lands far off can still pass right by.
+      near = distance(uEye, vec3(xz.x,y,xz.y));
+      float slim = min(1., near / 34.);
       local *= vec3(.05*slim,.84*mix(.34,1.,slim),.05*slim)*size;
       local.x -= local.y*.118;
     }
@@ -125,7 +128,7 @@ void main() {
   float ice = weatherFront(uFrost, uv);
   fade *= weatherFront(uFall, uv) * (snow ? ice : 1.-ice);
   // Leave a quiet area over the dock, the title and the top bar.
-  if (!snow) fade *= smoothstep(9., 24., distanceToEye);
+  if (!snow) fade *= smoothstep(9., 24., near);
   fade *= max(smoothstep(-.47,-.1,screen.x),smoothstep(.13,.55,screen.y));
   fade *= 1.-smoothstep(.70,.88,screen.y);
   vec3 frost = mix(uPoint, uInk, uLight);
