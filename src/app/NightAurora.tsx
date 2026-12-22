@@ -39,7 +39,7 @@ export const NightAurora = memo(function NightAurora({ intensity }: { intensity:
             <stop offset="1" stopColor="var(--accent-ink)" stopOpacity="0" />
           </linearGradient>
           <linearGradient id={id + "-trail"}>
-            <stop stopColor="var(--gate-core)" />
+            <stop stopColor="color-mix(in oklab, var(--accent-indicator) 32%, var(--text-primary))" />
             <stop offset="1" stopColor="var(--accent-ink)" stopOpacity="0" />
           </linearGradient>
           <radialGradient id={id + "-glow"}>

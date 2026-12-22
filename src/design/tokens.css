@@ -106,8 +106,6 @@
   /* 光学（仅用于氛围光） */
   --optical-cold: #a8afce;
   --optical-warm: #c5a68b;
-  /* The pale core of the night aurora. */
-  --gate-core: color-mix(in oklab, var(--accent-indicator) 32%, var(--text-primary));
   --ambient-opacity: .90;
   /* Reading pages (all but Home): the dark light adds by screen. The window
      chrome and floating nav keep all of it; below them a veil of this
