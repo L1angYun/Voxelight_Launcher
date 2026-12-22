@@ -2101,12 +2101,12 @@
     },
     {
       "name": "entities",
-      "version": "8.1.0",
+      "version": "9.0.0",
       "license": "BSD-2-Clause",
-      "source": "npm:entities@8.1.0",
+      "source": "npm:entities@9.0.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/entities@8.1.0/LICENSE"
+        "licenses/npm/entities@9.0.0/LICENSE"
       ]
     },
     {
@@ -4252,12 +4252,12 @@
     },
     {
       "name": "parse5",
-      "version": "8.0.1",
+      "version": "8.1.1",
       "license": "MIT",
-      "source": "npm:parse5@8.0.1",
+      "source": "npm:parse5@8.1.1",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/parse5@8.0.1/LICENSE"
+        "licenses/npm/parse5@8.1.1/LICENSE"
       ]
     },
     {
