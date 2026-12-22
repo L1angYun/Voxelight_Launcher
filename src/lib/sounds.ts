@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /**
- * The launcher's own sounds, all written for it from plain oscillators and
- * generated noise. They ship as lazy data URLs, because the content security
- * policy lets the page fetch nothing but the backend. Nothing loads, and no
- * audio device opens, until sounds are on and one is due.
+ * The launcher's own sounds, all written for it from calculated tones. They are
+ * lossless, because a lossy codec leaves its noise too close under partials this
+ * pure. They ship as lazy data URLs, because the content security policy lets
+ * the page fetch nothing but the backend. Nothing loads, and no audio device
+ * opens, until sounds are on and one is due.
  */
 const FILES = {
-  "gate-open": () => import("./sounds/gate-open.ogg?inline"),
-  launch: () => import("./sounds/launch.ogg?inline"),
-  return: () => import("./sounds/return.ogg?inline"),
-  failed: () => import("./sounds/failed.ogg?inline"),
-  installed: () => import("./sounds/installed.ogg?inline"),
-  welcome: () => import("./sounds/welcome.ogg?inline"),
-  reply: () => import("./sounds/reply.ogg?inline"),
-  flip: () => import("./sounds/flip.ogg?inline"),
+  "gate-open": () => import("./sounds/gate-open.flac?inline"),
+  launch: () => import("./sounds/launch.flac?inline"),
+  return: () => import("./sounds/return.flac?inline"),
+  failed: () => import("./sounds/failed.flac?inline"),
+  installed: () => import("./sounds/installed.flac?inline"),
+  welcome: () => import("./sounds/welcome.flac?inline"),
+  reply: () => import("./sounds/reply.flac?inline"),
+  flip: () => import("./sounds/flip.flac?inline"),
 } as const;
 export type SoundName = keyof typeof FILES;
 
