@@ -9,11 +9,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0-beta.3] - 2026-12-22
+
 ### Added
 
 - **Switch conversations in Lumen.** Keep up to three conversations open during a launcher session. Each keeps its own draft, replies, approvals and diagnostic context. Different instances get separate crash checks. A trail of dots leads from the plus button to the welcome star in a new conversation.
 - **Lumen can share the work.** On supported services, Lumen can ask a read-only subagent to investigate part of your question. Ask in your own words. When a subagent runs, you can see its progress and expand its findings in the conversation.
 - **Change the weather from Home.** Choose a clear sky, clouds, rain or snow over the animated world, including over a custom wallpaper. A gust carries cloud shadows across the hills as rain gives way to snow. Switch again mid-transition and the weather changes course from where it is.
+- **New sound effects.** Eight short sounds replace the single tone. They mark a game starting, returning or failing, a finished install, first run and a reply from Lumen, in time with what happens on screen. Sound stays off until you turn it on under Settings, Appearance.
+
+### Changed
+
+- **The launch gate and campfire are part of the world.** The gate rises block by block behind your character, lights up once the arch closes and leaves as rising sparks when the game takes over. A clean exit lights a campfire on the ground beside you. Both take the light and material of the scene around them.
+- **Clouds and rain look better.** Clouds are layered banks that differ each time they drift in. Rain close to the camera falls in thin streaks instead of thick bars.
+- **Lumen moves more smoothly.** A message you send travels from the message box into its place while the welcome text fades out. The conversation glides to new text, and the approval card and a subagent's details open and close gradually. Maximizing and restoring the window start gently, so you can follow where it goes.
 
 ### Fixed
 
@@ -21,10 +30,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Icons land once in the Discover queue.** The count changes immediately. Each icon joins the stack only after flying in from its project, even when adding several in quick succession.
 - **Content checks stay with the instance.** Checking for updates no longer fills the download history, shows a zero-file download or adds to the toolbar count. The download panels use a lighter frost with the same protection for text over photos.
 - **Content keeps its columns.** Selecting Mods while the first file scan was still running could stack every field on a separate line. The list now stays aligned and the file drop hint fades in and out without flashing the whole window.
-- **Lumen reveals replies gradually.** A trail of pixels follows new text as it fades from your accent colour to the regular text colour. Bold text holds its position as the closing marks arrive. The final words finish fading in when the reply ends. Reduced motion skips the effect.
+- **Lumen reveals replies gradually.** A trail of pixels follows new text as it fades from your accent colour to the regular text colour. Bold text holds its position as the closing marks arrive. The final words finish fading in when the reply ends, and a reply that arrives in one piece appears part by part too. Reduced motion skips the effect.
 - **Diagnostics stay with the right launch.** Lumen ignores old entries in an appended game log, detects when the log has moved between pages and waits for an explicit end to a diagnosis before offering a repair.
 - **Quick Play stays on target.** Keyboard and pointer selection agree, hidden server addresses stay hidden, and a repaired private client can be used if the public file is unreadable. Home identifies a different instance being prepared and keeps Quick Play available after a failed start.
 - **Shortcut Help and search close smoothly.** Pressing Escape keeps the content in one column until the panel has faded away.
+- **Lumen conversations switch cleanly.** The old text leaves before the new text arrives, so the two no longer show through each other. The message box keeps its frame in place.
+- **A refused reply gives your message back.** If the service's reply cannot be continued and a new conversation starts, your message returns to the message box instead of being left behind.
+- **The launch title stays still.** Status changes on Home no longer shift the title, the instance selector and the hotbar by a few pixels.
+- **Lumen stays at the latest message.** Opening or closing a conversation tab no longer cuts off the last line or shows the "Jump to latest" button by mistake.
+- **Lumen's glass stays frosted while its window opens and closes.** The world behind it no longer shows through sharply during the fade.
 
 ## [0.8.0-beta.2] - 2026-12-21
 
