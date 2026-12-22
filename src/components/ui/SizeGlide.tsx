@@ -134,7 +134,9 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
     // The content's size as the layout gives it, untouched by a transform such as a
     // dialog scaling in.
     const read = () => ({ width: content.offsetWidth, height: content.offsetHeight });
-    const unseen = (size: { width: number; height: number }) => size.width < .5 && size.height < .5;
+    // Nothing to measure in a hidden place. An empty box a parent does not stretch is as
+    // small, but it is on the page (it has a place in the layout), and it still glides open.
+    const unseen = (size: { width: number; height: number }) => size.width < .5 && size.height < .5 && !box.getClientRects().length;
     let last: { width: number; height: number } | null = null;
     let settling = false;
     // A loading placeholder that has not shown yet stands for an answer on its way: the

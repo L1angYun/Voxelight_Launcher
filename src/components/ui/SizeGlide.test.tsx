@@ -329,6 +329,19 @@ describe("SizeGlide", () => {
     expect(box().style.height).toBe("");
   });
 
+  it("glides open from nothing where the parent gives an empty box no width", async () => {
+    // A grid with `justify-items: start` lays an empty box out at 0 by 0: small, but on the page.
+    const rects = Object.getOwnPropertyDescriptor(Element.prototype, "getClientRects")!;
+    Element.prototype.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
+    onTestFinished(() => { Object.defineProperty(Element.prototype, "getClientRects", rects); });
+    await render("", { width: 0, height: 0 });
+    await frame();
+    await render("Opened", { width: 300, height: 200 });
+    expect(height()).toBe(0);
+    await frame(glideSeconds(200) * 250);
+    expect(height()).toBeCloseTo(200 * easeAt(MOTION.ease, .25), 5);
+  });
+
   it("stays still where nothing can animate", async () => {
     delete (Element.prototype as { animate?: unknown }).animate;
     await render("Still", { width: 300, height: 40 });
