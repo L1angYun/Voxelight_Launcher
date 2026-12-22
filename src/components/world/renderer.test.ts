@@ -5,6 +5,7 @@ import { createWorldRenderer, visibleRingRadius } from "./renderer";
 import { createWorldDirector } from "./worldDirector";
 import { TERRAIN_FLIP_MS, terrainFlipBand } from "./terrainFlip";
 import type { Tier } from "./qualityTier";
+import { STAGE_VERTEX, type LaunchCue } from "./launchStage";
 
 type Handle = { kind: string; id: number };
 type VoxelDraw = { vertex: string; fragment: string; uniforms: Map<string, number> };
@@ -119,7 +120,7 @@ function glBoundary(options: { float?: boolean; floatComplete?: boolean; timer?:
   };
   for (const name of ["compileShader", "texParameteri", "texSubImage2D",
     "drawBuffers", "bindRenderbuffer", "renderbufferStorageMultisample", "renderbufferStorage", "framebufferRenderbuffer",
-    "bindBuffer", "bufferData", "bindVertexArray", "enableVertexAttribArray", "vertexAttribPointer", "uniform1i",
+    "bindBuffer", "bufferData", "bindVertexArray", "enableVertexAttribArray", "vertexAttribPointer", "vertexAttribDivisor", "uniform1i",
     "uniformMatrix4fv", "viewport", "clearColor", "clear", "enable", "disable",
     "depthMask", "cullFace", "frontFace", "blitFramebuffer", "beginQuery", "endQuery"]) methods[name] = noOp;
   function constant(name: string) { if (!constants.has(name)) constants.set(name, enumSequence++); return constants.get(name)!; }
@@ -237,6 +238,42 @@ describe("WebGL renderer boundary", () => {
     t.voxelDraws.length = 0;
     r.draw(home, .04, "rain");
     expect(weather()).toHaveLength(0);
+    r.dispose();
+    expect(t.live.size).toBe(0);
+  });
+
+  it("Aurora draws the launch stage only while a cue is up, and lights the ground with it", () => {
+    const t = mount({ float: true });
+    const r = t.renderer!;
+    const home = { ...frame(), lat: 0 };
+    const gate: LaunchCue = { moment: "gate", cell: 24, delayMs: 0 };
+    const staged = () => t.voxelDraws.filter(draw => draw.vertex === STAGE_VERTEX);
+    r.draw(home, .04, "clear", null);
+    expect(staged()).toHaveLength(0);
+    expect(t.vectors.get("uStage")?.[3]).toBe(0);
+    for (let step = 0; step < 60; step++) r.draw(home, .04, "clear", gate);
+    expect(staged().at(-1)?.uniforms.get("uBuild")).toBeGreaterThan(1);
+    expect(t.vectors.get("uStage")?.[3]).toBeGreaterThan(0);
+    // A paused still and another page both clear the island at once.
+    for (const [page, cue] of [["home", "off"], ["content", gate]] as const) {
+      t.voxelDraws.length = 0;
+      r.draw({ ...home, page }, .04, "clear", cue);
+      expect(staged()).toHaveLength(0);
+    }
+    r.dispose();
+    expect(t.live.size).toBe(0);
+  });
+
+  it("keeps the world when the driver refuses the launch stage", () => {
+    const t = mount({ float: true });
+    const r = t.renderer!;
+    const home = { ...frame(), lat: 0 };
+    r.draw(home, .04, "clear", null);
+    t.failShader();
+    expect(r.draw(home, .04, "clear", { moment: "return", cell: 24, delayMs: 0 }).submitted).toBe(true);
+    expect(r.draw(home, .04, "clear", { moment: "return", cell: 24, delayMs: 0 }).submitted).toBe(true);
+    expect(t.voxelDraws.some(draw => draw.vertex === STAGE_VERTEX)).toBe(false);
+    expect(t.vectors.get("uStage")?.[3]).toBe(0);
     r.dispose();
     expect(t.live.size).toBe(0);
   });

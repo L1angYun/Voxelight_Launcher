@@ -102,7 +102,9 @@ void main() {
       fade *= smoothstep(0.,.05,remaining);
     } else {
       xz.x -= 4.6*remaining;
-      local *= vec3(.062,.84,.062)*size;
+      // A drop close to the camera is a thin streak too, not a bar.
+      float slim = min(1., distanceToEye / 34.);
+      local *= vec3(.05*slim,.84*mix(.34,1.,slim),.05*slim)*size;
       local.x -= local.y*.118;
     }
   } else if (part != 0 && t >= impact) {
@@ -123,6 +125,7 @@ void main() {
   float ice = weatherFront(uFrost, uv);
   fade *= weatherFront(uFall, uv) * (snow ? ice : 1.-ice);
   // Leave a quiet area over the dock, the title and the top bar.
+  if (!snow) fade *= smoothstep(9., 24., distanceToEye);
   fade *= max(smoothstep(-.47,-.1,screen.x),smoothstep(.13,.55,screen.y));
   fade *= 1.-smoothstep(.70,.88,screen.y);
   vec3 frost = mix(uPoint, uInk, uLight);

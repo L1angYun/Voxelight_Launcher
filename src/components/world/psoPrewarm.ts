@@ -7,18 +7,19 @@
  * lattice Home links the two particle programs on its first frames. Uniform
  * branches (uLight, the launch shock, the crystal morph) never create new
  * programs, so the only shader work a later click can still hit is the
- * particle pair when Home started on the solid material. This scheduler hands
- * the renderer at most two bounded idle slices once the intro is over, so it
- * can link that pair ahead of a Settings material toggle. When every program
- * is already linked the renderer answers `done` without touching GL.
+ * particle pair when Home started on the solid material, and the gate that
+ * rises on the first launch. This scheduler hands the renderer at most three
+ * bounded idle slices once the intro is over, so it can link them ahead of
+ * that click. When every program is already linked the renderer answers `done`
+ * without touching GL.
  *
  * No context, canvas, render target or draw is created here. The sequence can
  * be cancelled at any time (StrictMode's disposable setup, Lite unload,
  * context loss or unmount).
  */
 
-/** The renderer's prewarm work is split into two independent idle slices. */
-export type PsoPrewarmSlice = 0 | 1;
+/** The renderer's prewarm work is split into three independent idle slices. */
+export type PsoPrewarmSlice = 0 | 1 | 2;
 
 /**
  * `continue` asks for the next slice, `done` stops the sequence and
@@ -57,7 +58,7 @@ export interface PsoPrewarmOptions {
   timers?: PsoPrewarmTimers;
 }
 
-const IDLE_SLICES = 2;
+const IDLE_SLICES = 3;
 const IDLE_TIMEOUT_MS = 500;
 const FALLBACK_DELAY_MS = 0;
 /** A slice only starts in an idle period with at least this much time left... */

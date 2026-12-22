@@ -24,6 +24,8 @@ import {
 } from "./world/worldCapability";
 import { WORLD_ISLAND_TOP_EVENT, type WorldIslandTopDetail } from "./world/islandAnchor";
 import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
+import { launchCue } from "./world/launchStage";
+import { playSound } from "../lib/sounds";
 import { getIntroStage, predictColdIntroEligible, publishIntroStage, type IntroMode } from "./world/introStage";
 import { INTRO_CAMERA_END_MS, INTRO_WAKE_START_MS, introKeepsHomeWarm, introStageAt } from "./world/introTimeline";
 import {
@@ -1172,7 +1174,7 @@ export function WorldScene(props: WorldSceneProps) {
 
     // P28 / FX-11: only the animated tier pays for a shader prewarm, and only
     // once Home has an accepted frame and the intro is over, so no idle slice
-    // competes with the wordmark or the reveal. The scheduler adds at most two
+    // competes with the wordmark or the reveal. The scheduler adds at most three
     // deadline-aware idle slices (requestIdleCallback, 500 ms timeout); it
     // never creates a context, a target or a draw.
     function schedulePrewarm() {
@@ -1404,7 +1406,8 @@ export function WorldScene(props: WorldSceneProps) {
         const input = current.current;
         const weather = input.phase === "idle" && !introPending && introT0 === null
           ? input.weather : "clear";
-        const result = renderer.draw(frame, dt, weather);
+        // A paused world keeps one still on screen: never one of a half-built gate.
+        const result = renderer.draw(frame, dt, weather, input.paused ? "off" : launchCue());
         if (renderer.frontMax) director.setFrontMax(renderer.frontMax);
         lastDraw = now;
         if (lost) return;
@@ -1896,6 +1899,7 @@ export function WorldScene(props: WorldSceneProps) {
         ? requestedInputs().material === "lattice" && director.triggerGlyph(family, performance.now())
         : (direction === 1 || direction === -1) && director.triggerInstanceSwitch(family, direction);
       if (accepted) {
+        if (direction !== undefined) playSound("flip");
         needsSubmission = true;
         gpuComplete = false;
         start();

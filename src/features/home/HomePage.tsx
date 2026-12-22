@@ -13,6 +13,7 @@ import { useAppearance } from "../../app/AppearanceProvider";
 import { LiteIsland } from "../../components/ui/LiteIsland";
 import { useLumen } from "../../app/controller/LumenProvider";
 import { useOverture } from "../../visual/overture/OvertureProvider";
+import { gateOpensInMs } from "../../components/world/launchStage";
 import { CharacterCanvas, type CharacterAnimation } from "../../visual/character/CharacterCanvas";
 import { Button, IconButton } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/Feedback";
@@ -241,12 +242,13 @@ export function HomePage({
   useEffect(() => {
     // The overture remembers cue IDs across launches, and the OS can reuse a PID.
     if (lastLaunchedGameId && previousGameId.current !== lastLaunchedGameId) {
-      play({ id: `game-launched-${lastLaunchedGameId}`, kind: "game-launched" });
+      const staged = showLaunchLights && document.hasFocus();
+      play({ id: `game-launched-${lastLaunchedGameId}`, kind: "game-launched", soundDelayMs: staged ? gateOpensInMs() : 0 });
     }
     previousGameId.current = lastLaunchedGameId;
     if (wasActive.current && !launchActive) suppressPillFor(1000);
     wasActive.current = launchActive;
-  }, [lastLaunchedGameId, launchActive, play]);
+  }, [lastLaunchedGameId, launchActive, play, showLaunchLights]);
 
   useEffect(() => {
     if (!anyRunning || launching) { setCharacterResting(false); return; }

@@ -1386,7 +1386,7 @@ describe("HomePage stage", () => {
     mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
     mockLauncher.lastLaunchedGameId = "new-game";
     await render();
-    expect(overturePlay).toHaveBeenCalledExactlyOnceWith({ id: "game-launched-new-game", kind: "game-launched" });
+    expect(overturePlay).toHaveBeenCalledExactlyOnceWith({ id: "game-launched-new-game", kind: "game-launched", soundDelayMs: 0 });
     expect(character().dataset.animation).toBe("walk");
     await act(async () => vi.advanceTimersByTime(1499));
     expect(character().dataset.paused).toBe("false");

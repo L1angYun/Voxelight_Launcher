@@ -2,6 +2,7 @@
 import { MOTION } from "../../design/motion";
 import { ISLAND_TOP_Y, dollyEye, groundHit, makeCamera, projectPoint, type Camera, type Vec3 } from "./camera";
 import type { Tier } from "./qualityTier";
+import { LaunchStage, STAGE_CAMP, STAGE_FIRE, STAGE_FLOATS, STAGE_FRAGMENT, STAGE_GATE, STAGE_VERTEX, stageInstances, type LaunchCue } from "./launchStage";
 import { Weather, WEATHER_FRAGMENT, WEATHER_VERTEX } from "./weather";
 import type { WorldWeather, WorldMaterial, RGB, WorldPalette } from "./types";
 export type { RGB, WorldPalette } from "./types";
@@ -43,14 +44,15 @@ export interface WorldRenderer {
   shock(ndc: [number, number]): void;
   /** The page header's calm zone, in CSS px of the host; dots there stay <=35%. */
   setQuietBand(rect: QuietBand | null): void;
-  draw(frame: WorldFrame, dtSeconds: number, weather?: WorldWeather): WorldDrawMetrics;
+  /** `stage` is the launch cue from Home. "off" clears the island at once, for a paused still. */
+  draw(frame: WorldFrame, dtSeconds: number, weather?: WorldWeather, stage?: LaunchCue | "off" | null): WorldDrawMetrics;
   /** Nonblocking completion check; never submits another frame. */
   pollFrameComplete(): boolean;
   /**
    * One bounded, idempotent shader-prewarm slice (P28 / FX-11): links at most
-   * one lazy particle program on the existing context. It submits no draw and
-   * allocates no target, and it returns `done` without any GL call once every
-   * program is linked.
+   * one lazy program (the particle pair, then the launch stage) on the existing
+   * context. It submits no draw and allocates no target, and it returns `done`
+   * without any GL call once every program is linked.
    */
   prewarmSlice(slice: PsoPrewarmSlice): PsoPrewarmResult;
   dispose(releaseContext?: boolean): void;
@@ -92,6 +94,7 @@ interface BloomResources {
 interface CoreResources {
   scope: ResourceScope; empty: WebGLVertexArrayObject; cubes: WebGLVertexArrayObject;
   weather?: Program | null;
+  stage?: { program: Program; blocks: WebGLVertexArrayObject; count: number } | null;
   terrain: Program; voxel: Program; sky: Program; threshold: Program; blur: Program; composite: Program;
 }
 const SPAN = 160;
@@ -282,6 +285,32 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       if (fs) { gl.detachShader(program, fs); gl.deleteShader(fs); }
     }
   }
+  /** The shared cube mesh in its own vertex array, left bound for further attributes. */
+  function createCubes(scope: ResourceScope): WebGLVertexArrayObject {
+    const cubes = scope.own(gl.createVertexArray(), value => gl.deleteVertexArray(value));
+    const vertices = scope.own(gl.createBuffer(), value => gl.deleteBuffer(value));
+    gl.bindVertexArray(cubes); gl.bindBuffer(gl.ARRAY_BUFFER, vertices); gl.bufferData(gl.ARRAY_BUFFER, cubeVertices(), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    return cubes;
+  }
+  /** Linked by the idle prewarm or by the first launch. A driver refusing it only costs the gate. */
+  function ensureStage(c: CoreResources) {
+    if (c.stage !== undefined) return c.stage;
+    try {
+      const linked = program(c.scope, STAGE_VERTEX, STAGE_FRAGMENT), blocks = createCubes(c.scope);
+      const data = stageInstances(), instances = c.scope.own(gl.createBuffer(), value => gl.deleteBuffer(value));
+      gl.bindBuffer(gl.ARRAY_BUFFER, instances); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      for (let index = 0; index < 3; index++) {
+        gl.enableVertexAttribArray(2 + index);
+        gl.vertexAttribPointer(2 + index, 4, gl.FLOAT, false, STAGE_FLOATS * 4, index * 16);
+        gl.vertexAttribDivisor(2 + index, 1);
+      }
+      c.stage = { program: linked, blocks, count: data.length / STAGE_FLOATS };
+    } catch { c.stage = null; }
+    gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    return c.stage;
+  }
   function createCore(): CoreResources {
     const scope = new ResourceScope();
     try {
@@ -289,11 +318,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       const sky = program(scope, FULLSCREEN_VERTEX, SKY_FRAGMENT), threshold = program(scope, FULLSCREEN_VERTEX, THRESHOLD_FRAGMENT);
       const blur = program(scope, FULLSCREEN_VERTEX, BLUR_FRAGMENT), composite = program(scope, FULLSCREEN_VERTEX, COMPOSITE_FRAGMENT);
       const empty = scope.own(gl.createVertexArray(), value => gl.deleteVertexArray(value));
-      const cubes = scope.own(gl.createVertexArray(), value => gl.deleteVertexArray(value));
-      const vertices = scope.own(gl.createBuffer(), value => gl.deleteBuffer(value));
-      gl.bindVertexArray(cubes); gl.bindBuffer(gl.ARRAY_BUFFER, vertices); gl.bufferData(gl.ARRAY_BUFFER, cubeVertices(), gl.STATIC_DRAW);
-      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
-      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+      const cubes = createCubes(scope);
       gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return { scope, empty, cubes, terrain, voxel, sky, threshold, blur, composite };
     } catch (error) { scope.dispose(); throw error; }
@@ -573,12 +598,19 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     pass(false);
   }
   const weather = new Weather();
-  function drawPasses(frame: WorldFrame, dt: number, mode: WorldWeather) {
+  const stage = new LaunchStage();
+  let stagedAt = 0;
+  function drawPasses(frame: WorldFrame, dt: number, mode: WorldWeather, cue: LaunchCue | "off" | null) {
     let pointsSubmitted = false;
     const c = core!, f = field!, s = surface!;
     const animated = tier.kind === "animated";
     terrainTime += animated ? dt * frame.timeScale : 0;
     weather.step(frame.page === "home" ? mode : "clear", dt, animated);
+    const now = performance.now();
+    // A gate left over from before the world slept must not fall down on waking.
+    if (cue === "off" || frame.page !== "home" || (!cue && now - stagedAt > 500)) stage.reset();
+    else stage.step(cue, dt, animated);
+    stagedAt = now;
     const aspect = cssWidth / cssHeight;
     // The intro's camera push moves only the drawing camera. The island is seated
     // with the settled Home camera, so it stays put in world space and comes closer
@@ -598,6 +630,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       ? { x: (top[0] * .5 + .5) * cssWidth, y: (.5 - top[1] * .5) * cssHeight }
       : null;
     lastFrontMax = computeVisibleRadius(origin);
+    // The gate and the fire keep their CSS size, like the character they stand beside.
+    let stageCell = 0;
+    if (stage.active && top) {
+      const above = projectPoint(camera, aspect, [origin[0], ISLAND_TOP_Y + 1, origin[1]]);
+      const unit = above ? (above[1] - top[1]) * .5 * cssHeight : 0;
+      stageCell = unit > 0 ? stage.cell / unit : 0;
+    }
     // The intro's landing ring is a broader wave than the launch frontier.
     const band = (SPAN / f.grid) * MOTION.world.bandCells * (1 + .7 * (Number.isFinite(frame.ringGlow) ? frame.ringGlow : 0));
     const pointerInteractive = animated && frame.page === "home";
@@ -711,6 +750,11 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     scalar(c.voxel, "uExposure", frame.exposure); scalar(c.voxel, "uFogD", frame.fogD); scalar(c.voxel, "uDim", frame.dim * (1 - .7 * lat));
     scalar(c.voxel, "uLight", Number(active.light));
     scalar(c.voxel, "uPaperInk", frame.paperInk);
+    const fireLit = stage.fireLight > stage.gateLight, stageLight = stageCell > 0 && c.stage !== null ? Math.max(stage.fireLight, stage.gateLight) : 0;
+    const lamp = fireLit ? STAGE_CAMP : STAGE_GATE;
+    vector4(c.voxel, "uStage", [origin[0] + lamp[0] * stageCell, origin[1] + lamp[2] * stageCell,
+      Math.max(.01, (fireLit ? 6 : 7) * stageCell), stageLight]);
+    vector3(c.voxel, "uStageTint", fireLit ? STAGE_FIRE : active.accent);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, f.grid * f.grid);
     if (animated && frame.terrainFlip) {
       // The same field, program and mesh draw just the rolling top cells.
@@ -746,6 +790,28 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       crystalUniforms(points, frame, lat, origin, band, edge); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
       pointsSubmitted = true;
       gl.disable(gl.BLEND); gl.depthMask(true);
+    }
+
+    if (stageCell > 0) {
+      const staged = ensureStage(c);
+      if (staged) {
+        const p = staged.program, seated = (at: Vec3): RGB =>
+          [origin[0] / stageCell + at[0], ISLAND_TOP_Y / stageCell + at[1], origin[1] / stageCell + at[2]];
+        gl.useProgram(p.program); gl.bindVertexArray(staged.blocks);
+        gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+        gl.uniformMatrix4fv(uniform(p, "uVP"), false, camera.viewProj);
+        vector3(p, "uSeat", seated(STAGE_GATE)); vector3(p, "uCamp", seated(STAGE_CAMP));
+        bind(p, "uField", to.texture); vector2(p, "uOffset", OFFSET); scalar(p, "uN", f.grid); scalar(p, "uSpan", SPAN);
+        scalar(p, "uCell", stageCell); scalar(p, "uTime", stage.time);
+        scalar(p, "uBuild", stage.gateVisible ? stage.build : -1e3);
+        scalar(p, "uRelease", stage.release); scalar(p, "uFall", stage.fall);
+        scalar(p, "uFire", stage.fire); scalar(p, "uDouse", stage.douse);
+        vector3(p, "uAccent", active.accent); vector3(p, "uPoint", active.point); vector3(p, "uInk", active.ink);
+        vector3(p, "uWarm", active.warm ?? DEFAULT_WARM); vector3(p, "uCold", active.cold ?? DEFAULT_COLD);
+        vector3(p, "uSun", SUN); scalar(p, "uLight", Number(active.light));
+        scalar(p, "uExposure", frame.exposure); scalar(p, "uPaperInk", frame.paperInk);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, staged.count);
+      }
     }
 
     if (weather.rain || weather.snow) {
@@ -848,7 +914,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     shock(ndc) {
       if (particleMaterialAllowed() && !lost && !terminal && !disposed) pendingShock = [...ndc];
     },
-    draw(frame, dtSeconds, mode = "clear") {
+    draw(frame, dtSeconds, mode = "clear", cue = null) {
       if (lost || terminal || disposed || !core || !field || !surface || tier.kind === "css") return { cpuMs: 0, gpuMs: null, submitted: false, pointsSubmitted: false };
       const started = performance.now();
       let gpuMs: number | null = null, query: WebGLQuery | null = null;
@@ -874,7 +940,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
         const dt = pendingSimulationDt; pendingSimulationDt = 0;
         hasDrawnPalette = true;
         paletteBlender.advance(dt, tier.kind === "animated");
-        pointsSubmitted = drawPasses(frame, dt, mode);
+        pointsSubmitted = drawPasses(frame, dt, mode, cue);
         if (query && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); pendingQueries.push(query); query = null; }
         frameFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
         if (!frameFence) throw new Error("World GPU fence allocation failed");
@@ -893,11 +959,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     prewarmSlice(slice) {
       if (lost || terminal || disposed || !core || tier.kind !== "animated") return "unavailable";
       // The six core programs link in rebuild() and uniform branches (uLight,
-      // uShockT/uRing, uMorph*) never create programs, so the lazy particle
-      // pair is the only shader work left. Once it is linked, or when this tier
-      // cannot show the lattice, the slice is a no-op without any GL call.
-      if (particlePrograms || !particleMaterialAllowed()) return "done";
+      // uShockT/uRing, uMorph*) never create programs. The lazy particle pair
+      // and the launch stage are left: linked here, the first click on Launch
+      // never waits for a shader. After that a slice makes no GL call.
+      const particlesReady = Boolean(particlePrograms) || !particleMaterialAllowed();
+      if (particlesReady && core.stage !== undefined) return "done";
       if (gl.isContextLost()) return "unavailable";
+      if (particlesReady) { ensureStage(core); return "done"; }
       try {
         // One link per idle slice: the simulation first, then the points.
         if (slice === 0) { linkParticleSimulation(); return "continue"; }
@@ -906,8 +974,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
         // Opportunistic: the next lattice frame links again and reports a
         // failure exactly as it did before the prewarm existed.
         releaseParticlePrograms();
+        return "done";
       }
-      return "done";
+      return "continue";
     },
     dispose(releaseContext = false) {
       if (disposed) return;

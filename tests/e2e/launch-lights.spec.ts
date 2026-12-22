@@ -9,7 +9,6 @@ async function openHome(page: Page, options: Parameters<typeof installLauncherFi
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await expect(page.locator("[data-launch-primary]")).toBeEnabled();
-  await page.addStyleTag({ content: ".vx-launch-lights { animation-play-state: paused !important; }" });
 }
 
 const finishLaunch = (page: Page) => page.evaluate(() =>
@@ -24,8 +23,6 @@ test("Aurora keeps the feet planted through the gate, handoff and clean return",
   await page.locator("[data-launch-primary]").click();
   await expect(art).toHaveAttribute("data-moment", "gate");
   await expect(art).toHaveCSS("pointer-events", "none");
-  await expect(art.locator("defs [data-gate-material]")).toHaveAttribute("data-gate-material", "lattice");
-  await expect(art.locator("defs [data-gate-material] path[stroke-dasharray]")).toHaveCount(1);
   await expect(art).toHaveAttribute("aria-hidden", "true");
   // Launch moves the camera. Compare all three projections in the same frame,
   // including when the island moves between button press and gate assembly.
@@ -42,14 +39,12 @@ test("Aurora keeps the feet planted through the gate, handoff and clean return",
   await expect.poll(projectionError).toBeLessThan(1);
   await finishLaunch(page);
   await expect(art).toHaveAttribute("data-moment", "handoff");
-  await art.evaluate(node => node.getAnimations().forEach(animation => animation.finish()));
+  // Both moments end by themselves; the fire burns for about five seconds.
   await expect(art).toHaveCount(0);
   await exitGame(page, 0);
   await expect(art).toHaveAttribute("data-moment", "return");
-  await expect(art.locator(".vx-camp__fire [data-ember]")).toHaveCount(3);
   await expect.poll(projectionError).toBeLessThan(1);
-  await art.evaluate(node => node.getAnimations().forEach(animation => animation.finish()));
-  await expect(art).toHaveCount(0);
+  await expect(art).toHaveCount(0, { timeout: 15_000 });
   await page.keyboard.press("F1");
   await expect(page.locator("dialog.vx-shortcuts-dialog")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -66,7 +61,7 @@ test("Aurora carries the accent from the last step to the foot of the solid gate
     __fixtureLaunchStep(stage: string, failed: boolean): void;
   }).__fixtureLaunchStep("complete", false));
   const gate = page.locator(".vx-launch-lights");
-  await expect(gate.locator("defs [data-gate-material]")).toHaveAttribute("data-gate-material", "solid");
+  await expect(gate).toHaveAttribute("data-moment", "gate");
   await expect(last).toHaveAttribute("aria-current", "step");
   const path = gate.locator(".vx-gate__flight[d]");
   await expect(path).toHaveCount(1);
@@ -82,8 +77,8 @@ test("Aurora carries the accent from the last step to the foot of the solid gate
     return { start: start.x, end: [end.x, end.y], stroke: getComputedStyle(curve).stroke, accent };
   });
   expect(route.start).toBeLessThan(0);
-  expect(route.end[0]).toBeCloseTo(94, 0);
-  expect(route.end[1]).toBeCloseTo(413, 0);
+  expect(route.end[0]).toBeCloseTo(58, 0);
+  expect(route.end[1]).toBeCloseTo(410, 0);
   expect(route.stroke).toBe(route.accent);
   await finishLaunch(page);
   await expect(gate).toHaveAttribute("data-moment", "handoff");

@@ -45,6 +45,17 @@ export const MOTION = {
   // The new content starts fading in while the old one fades out (80 ms exit), and the old layer
   // unmounts once its fade is done: a short dissolve with no empty capsule and no legible double label.
   launch: { outMs: 90, inAtMs: 50, inMs: 140, igniteMs: 260, startingPulseMs: 1200 },
+  // The gate that rises on the island during a launch, and the campfire after a clean
+  // exit. A row lands every rowMs and the keystone closes the arch at closeMs; each block
+  // is in the air for travelMs before that. The arch is lit by litMs. On handoff it flares
+  // and leaves upward over releaseMs, on cancel it falls over fallMs. hurry speeds up a gate
+  // whose game window is already there. Returning, embers fall until sparkMs lights the fire,
+  // which burns until fireMs and goes out over douseMs. leadMs is the light's way from the
+  // last launch step to the island. The launch sounds are cut to the same beats.
+  stage: {
+    leadMs: 600, travelMs: 260, rowMs: 100, closeMs: 900, litMs: 1240, hurry: 2.2,
+    releaseMs: 1500, fallMs: 520, sparkMs: 400, fireMs: 4200, douseMs: 900,
+  },
   // A box whose content changes size glides to the new size on MOTION.ease: duration.enter
   // for a change of referencePx, growing with the square root of the distance, never
   // shorter than duration.content nor longer than maxSeconds. Replaced content dissolves

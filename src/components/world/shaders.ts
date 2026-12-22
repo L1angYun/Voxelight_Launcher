@@ -408,6 +408,9 @@ in float vH, vM, vHeat, vLit, vChg, vIsland, vCr;
 out vec4 o;
 uniform vec3 uEye, uAccent, uSun, uHaze, uInk, uPoint, uAmbient, uWarm, uCold;
 uniform float uExposure, uFogD, uDim, uLight, uLat, uPaperInk;
+// The gate or the campfire on the island: its place, reach and strength.
+uniform vec4 uStage;
+uniform vec3 uStageTint;
 void main() {
   float diff = max(dot(vN, uSun), 0.) * vLit;
   vec3 alb = mix(vec3(.26, .27, .28), vec3(1., .97, .9), smoothstep(4., 17., vH));
@@ -438,6 +441,13 @@ void main() {
   paper = mix(paper, fogCol, dimMix);
   paper = max(paper, vec3(150. / 255., 146. / 255., 142. / 255.));
   col = mix(col, paper, uLight);
+  if (uStage.w > 0.) {
+    vec2 away = uStage.xy - vW.xz;
+    float reach = length(away) / uStage.z;
+    vec2 towards = away / max(length(away), .01);
+    float spill = uStage.w * exp(-reach * reach) * (.42 * max(vN.y, 0.) + .85 * max(dot(vN.xz, towards), 0.));
+    col = mix(col + uStageTint * spill * .62, mix(col, uStageTint, min(.42, spill * .5)), uLight);
+  }
   if (vTurn.x > 0.) {
     // A cool leading face, accent at the crest, then a warm trailing face.
     float crest = 1. - abs(2. * vTurn.y - 1.);
@@ -463,18 +473,30 @@ uniform float uCloudCover, uCloudClock, uAspect, uFall, uFrost;
 uniform vec3 uAccent;
 ${WEATHER_FRONT}
 
-// A low shelf, two raised terraces and a detached wisp. Translate the
-// whole silhouette at subpixel speed so its steps never pop between cells.
-float shelf(vec2 p, vec2 halfSize) {
-  vec2 d = abs(p) - halfSize;
-  return 1. - smoothstep(-.13, .13, max(d.x, d.y));
+// One row of columns, heaped up from a few overlapping mounds of different
+// widths over a nearly flat base, like a cumulus built from blocks. The
+// columns belong to the cloud, not to the screen, so its steps drift with it
+// and never pop between cells. Returns coverage and the height left above.
+float cloudHash(float n) { return mod(sin(n * 91.345) * 4758.5453, 1.); }
+vec2 column(float x, float y, float kind) {
+  float h = -9.;
+  for (int i = 0; i < 5; i++) {
+    float n = kind * 17. + float(i);
+    float wide = 3.4 + 5.2 * cloudHash(n + .3);
+    float u = (x - (float(i) - 2.) * 5.1 - 3.6 * (cloudHash(n) - .5)) / wide;
+    h = max(h, sqrt(max(0., 1. - u * u)) * (wide * .62) * (1. - .16 * abs(float(i) - 2.)) - step(1., abs(u)) * 9.);
+  }
+  h = floor(h + .5 * cloudHash(floor(x * .5) + kind * 31.));
+  // The base steps up towards both ends, in long runs rather than teeth.
+  float base = -.5 - step(.55, cloudHash(floor(x * .22) + kind)) * step(3., h) + .5 * step(h, 1.);
+  return vec2(smoothstep(base - .08, base + .08, y) * (1. - smoothstep(h - .08, h + .08, y)), h - y);
 }
-float bank(vec2 p) {
-  float a = shelf(p, vec2(12., .85));
-  a = max(a, shelf(p - vec2(-1., 1.3), vec2(8., 1.)));
-  a = max(a, shelf(p - vec2(-3., 2.7), vec2(3.5, 1.1)));
-  a = max(a, shelf(p - vec2(8., .94), vec2(1.8, .64)));
-  return max(a, shelf(p - vec2(15.4, -.47), vec2(1.7, .38)));
+vec2 bank(vec2 p, float kind) {
+  float x = floor(p.x), f = p.x - x;
+  vec2 a = column(x, p.y, kind);
+  float side = f < .5 ? -1. : 1.;
+  vec2 b = column(x + side, p.y, kind);
+  return mix(a, b, .5 * smoothstep(.42, .5, abs(f - .5)));
 }
 void main() {
   float t = smoothstep(0., .5, vUv.y - uHorizon);
@@ -506,15 +528,15 @@ void main() {
   // Both layers reuse the sky pass, including in the solid world.
   if (uCloudCover > 0. && vUv.y > .59 && vUv.y < .93) {
     vec2 sky = (vUv - vec2(.5, .75)) * vec2(uAspect, 1.) * 64.;
-    vec2 nearP = vec2(mod(sky.x + 63. - uCloudClock * 1.65, 72.) - 36., sky.y);
-    vec2 farP = vec2(mod(sky.x + 22. - uCloudClock * .72, 51.) - 25.5, sky.y + 4.7) * 1.42;
-    // Offset and mirror every second formation, retaining a seamless wrap.
-    float second = mod(floor((sky.x + 63. - uCloudClock * 1.65) / 72.), 2.);
-    nearP *= mix(vec2(1.), vec2(-1.15, 1.4), second);
-    nearP.y += second * 1.65;
-    farP.x *= -1.;
-    float nearCloud = bank(nearP);
-    float farCloud = bank(farP);
+    // Three depths. A far bank is smaller, slower and fainter, and every
+    // formation that drifts in is a different one.
+    float nearX = sky.x + 63. - uCloudClock * 1.65, farX = sky.x + 22. - uCloudClock * .72;
+    vec2 nearP = vec2(mod(nearX, 58.) - 29., sky.y + 3.4 * cloudHash(floor(nearX / 58.)) - 1.5) * 1.12;
+    vec2 farP = vec2(mod(farX, 41.) - 20.5, sky.y + 5.2 - 2.6 * cloudHash(floor(farX / 41.) + 5.)) * 1.75;
+    float nearKind = mod(floor(nearX / 58.), 7.), farKind = 9. + mod(floor(farX / 41.), 7.);
+    vec2 front = bank(nearP * 1.28 + vec2(5., 1.6), nearKind + 20.), back = bank(nearP, nearKind);
+    float nearCloud = max(front.x, back.x);
+    float farCloud = bank(farP, farKind).x;
     float gap = smoothstep(.075, .185, abs(vUv.x - .62));
     // Wind catches the lit edge of each bank. The loose pixels travel
     // with the front and vanish at both endpoints, even on reversal.
@@ -525,7 +547,10 @@ void main() {
     float veil = quiet * gap * smoothstep(.59, .68, vUv.y) * (1. - smoothstep(.82, .92, vUv.y));
     // The bright top breaks into the same stipple as the slopes. When
     // rendered on paper, keep the stronger ink on the underside instead.
-    float crown = smoothstep(-.65, 2.5, nearP.y);
+    // Light catches the top two blocks of every step, front row first.
+    float rim = max(back.x * (1. - smoothstep(.6, 2.6, back.y)) * (1. - .55 * front.x),
+      front.x * (1. - smoothstep(.5, 2.2, front.y)));
+    float crown = clamp(.55 * rim + .6 * smoothstep(-1., 5.5, nearP.y) + .1 * front.x, 0., 1.);
     float light = mix(crown, 1. - crown, uLight);
     float mass = nearCloud * (.12 + .125 * light) + farCloud * .095;
     float cell = max(4., pitch * .31);

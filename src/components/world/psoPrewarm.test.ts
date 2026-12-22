@@ -12,6 +12,7 @@ import { createWorldRenderer } from "./renderer";
 import { createWorldDirector } from "./worldDirector";
 import type { Tier } from "./qualityTier";
 import { POINT_VERTEX, SIMULATION_FRAGMENT } from "./shaders";
+import { STAGE_VERTEX } from "./launchStage";
 
 const staticTier: Tier = { kind: "static", grid: 110, particleSide: 0, dprCap: 1, forceSolid: true };
 const roomy: PsoPrewarmDeadline = { didTimeout: false, timeRemaining: () => 8 };
@@ -34,7 +35,7 @@ function idleQueue() {
 }
 
 describe("shader prewarm scheduler", () => {
-  it("runs at most two idle slices and asks for idle again between them", () => {
+  it("runs at most three idle slices and asks for idle again between them", () => {
     const host = { prewarmSlice: vi.fn((): PsoPrewarmResult => "continue") };
     const idle = idleQueue();
     const cancel = schedulePsoPrewarm(host, { timers: idle.timers });
@@ -46,7 +47,9 @@ describe("shader prewarm scheduler", () => {
     expect(host.prewarmSlice).toHaveBeenLastCalledWith(0);
     idle.flush();
     expect(host.prewarmSlice).toHaveBeenLastCalledWith(1);
-    expect(host.prewarmSlice).toHaveBeenCalledTimes(2);
+    idle.flush();
+    expect(host.prewarmSlice).toHaveBeenLastCalledWith(2);
+    expect(host.prewarmSlice).toHaveBeenCalledTimes(3);
     expect(idle.queue).toHaveLength(0);
     cancel();
   });
@@ -67,7 +70,9 @@ describe("shader prewarm scheduler", () => {
     // went idle within the 500 ms the scheduler promised to wait.
     idle.flush({ didTimeout: true, timeRemaining: () => 0 });
     expect(host.prewarmSlice).toHaveBeenLastCalledWith(1);
-    expect(host.prewarmSlice).toHaveBeenCalledTimes(2);
+    idle.flush();
+    expect(host.prewarmSlice).toHaveBeenLastCalledWith(2);
+    expect(host.prewarmSlice).toHaveBeenCalledTimes(3);
     expect(idle.queue).toHaveLength(0);
     cancel();
   });
@@ -162,8 +167,8 @@ describe("shader prewarm scheduler", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Renderer boundary: the prewarm only links the lazy particle pair on the
-// existing context. It never draws, never allocates a target and makes no GL
+// Renderer boundary: the prewarm only links the lazy particle pair and the
+// launch stage on the existing context. It never draws, never allocates a target and makes no GL
 // call at all once every program is linked.
 // ---------------------------------------------------------------------------
 
@@ -258,6 +263,7 @@ function glBoundary(options: { float?: boolean; failFragment?: string } = {}) {
     bindVertexArray: noOp,
     enableVertexAttribArray: noOp,
     vertexAttribPointer: noOp,
+    vertexAttribDivisor: noOp,
     getParameter: (name: number) => name === constant("MAX_TEXTURE_SIZE") || name === constant("MAX_RENDERBUFFER_SIZE") ? 4096
       : name === constant("MAX_SAMPLES") ? 4 : 0,
     getExtension: (name: string) => name === "EXT_color_buffer_float" && options.float ? {} : null,
@@ -296,6 +302,7 @@ function glBoundary(options: { float?: boolean; failFragment?: string } = {}) {
     draws: () => draws,
     simulationPrograms: () => programs(source => source.fragment === SIMULATION_FRAGMENT),
     pointPrograms: () => programs(source => source.vertex === POINT_VERTEX),
+    stagePrograms: () => programs(source => source.vertex === STAGE_VERTEX),
     oneByOneTextures: () => [...live].filter(handle => {
       const size = textureSizes.get(handle);
       return handle.kind === "texture" && size?.[0] === 1 && size?.[1] === 1;
@@ -321,6 +328,8 @@ describe("renderer shader prewarm", () => {
     expect(renderer.draw({ ...t.frame, lat: 1 }, .016).submitted).toBe(true);
     expect(t.simulationPrograms()).toBe(1);
     expect(t.pointPrograms()).toBe(1);
+    expect(renderer.prewarmSlice(0)).toBe("done");
+    expect(t.stagePrograms()).toBe(1);
 
     const calls = t.calls.length, draws = t.draws(), links = t.linked.size, live = t.live.size;
     const oneByOne = t.oneByOneTextures();
@@ -351,9 +360,12 @@ describe("renderer shader prewarm", () => {
     expect(renderer.prewarmSlice(0)).toBe("continue");
     expect(t.simulationPrograms()).toBe(1);
 
-    expect(renderer.prewarmSlice(1)).toBe("done");
+    expect(renderer.prewarmSlice(1)).toBe("continue");
     expect(t.simulationPrograms()).toBe(1);
     expect(t.pointPrograms()).toBe(1);
+    expect(t.stagePrograms()).toBe(0);
+    expect(renderer.prewarmSlice(2)).toBe("done");
+    expect(t.stagePrograms()).toBe(1);
     // Linking only: no dummy draw and no transient 1x1 target.
     expect(t.draws()).toBe(draws);
     expect(t.oneByOneTextures()).toBe(oneByOne);
@@ -404,10 +416,12 @@ describe("renderer shader prewarm", () => {
     expect(t.live.size).toBe(0);
   });
 
-  it("is done without linking when the tier cannot show the lattice", () => {
+  it("links only the launch stage when the tier cannot show the lattice", () => {
     const t = mount({ float: false });
-    const calls = t.calls.length;
     expect(t.renderer.prewarmSlice(0)).toBe("done");
+    expect(t.stagePrograms()).toBe(1);
+    const calls = t.calls.length;
+    expect(t.renderer.prewarmSlice(1)).toBe("done");
     expect(t.calls.length).toBe(calls);
     expect(t.simulationPrograms()).toBe(0);
     t.renderer.dispose();
