@@ -81,6 +81,7 @@ export default function PrimitiveGallery() {
     worldMaterial: "lattice",
     accentSource: "system",
     soundEnabled: false,
+    notificationsEnabled: true,
     customBackground: null,
     ambientLightEnabled: true,
     ambientLightIntensity: 0.6,

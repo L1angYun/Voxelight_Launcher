@@ -6,6 +6,9 @@ description = "Allow the launcher shell commands in the local main window."
 commands.allow = [
   "bootstrap",
   "get_system_appearance",
+  "show_notification",
+  "notifications_disabled",
+  "open_notification_settings",
   "get_launcher_background",
   "list_running_games",
   "open_folder",

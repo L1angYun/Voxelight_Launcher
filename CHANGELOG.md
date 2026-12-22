@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Lumen can share the work.** On supported services, Lumen can ask a read-only subagent to investigate part of your question. Ask in your own words. When a subagent runs, you can see its progress and expand its findings in the conversation.
 - **Change the weather from Home.** Choose a clear sky, clouds, rain or snow over the animated world, including over a custom wallpaper. A gust carries cloud shadows across the hills as rain gives way to snow. Switch again mid-transition and the weather changes course from where it is.
 - **New sound effects.** Eight short sounds replace the single tone. They mark a game starting, returning or failing, a finished install, a change of scenery on the home page and a reply from Lumen, in time with what happens on screen. Sound stays off until you turn it on under Settings, Appearance.
+- **Windows notifications.** When the launcher is in the background, Windows lets you know when downloads finish, a game fails to start or closes unexpectedly, or Lumen replies or needs approval. Click a silent notification to open the relevant page or conversation. Turn notifications off under Settings, Appearance.
 
 ### Changed
 
@@ -28,13 +29,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Beta checks wait for a better answer.** If the first source reports an older version than one already seen, the other source gets its full timeout. A stable release on Gitee's latest link alone cannot confirm that the Beta channel is up to date.
 - **Icons land once in the Discover queue.** The count changes immediately. Each icon joins the stack only after flying in from its project, even when adding several in quick succession.
-- **Content checks stay with the instance.** Checking for updates no longer fills the download history, shows a zero-file download or adds to the toolbar count. The download panels use a lighter frost with the same protection for text over photos.
+- **Content checks stay with the instance.** Checking for updates no longer fills the download history, shows a zero-file download or adds to the toolbar count. Leaving the page stops a check that is still running. The download panels use a lighter frost with the same protection for text over photos.
 - **Content keeps its columns.** Selecting Mods while the first file scan was still running could stack every field on a separate line. The list now stays aligned and the file drop hint fades in and out without flashing the whole window.
 - **Lumen reveals replies gradually.** A trail of pixels follows new text as it fades from your accent colour to the regular text colour. Bold text holds its position as the closing marks arrive. The final words finish fading in when the reply ends, and a reply that arrives in one piece appears part by part too. Reduced motion skips the effect.
 - **Diagnostics stay with the right launch.** Lumen ignores old entries in an appended game log, detects when the log has moved between pages and waits for an explicit end to a diagnosis before offering a repair.
 - **Quick Play stays on target.** Keyboard and pointer selection agree, hidden server addresses stay hidden, and a repaired private client can be used if the public file is unreadable. Home identifies a different instance being prepared and keeps Quick Play available after a failed start.
 - **Shortcut Help and search close smoothly.** Pressing Escape keeps the content in one column until the panel has faded away.
 - **Lumen conversations switch cleanly.** The old text leaves before the new text arrives, so the two no longer show through each other. The message box keeps its frame in place.
+- **Lumen keeps your conversation when the service has a problem.** A failed status check or a thinking level the service refuses used to close the window and lose the conversation and your draft. Both now stay, and one button switches to a level that works.
 - **A refused reply gives your message back.** If the service's reply cannot be continued and a new conversation starts, your message returns to the message box instead of being left behind.
 - **The launch title stays still.** Status changes on Home no longer shift the title, the instance selector and the hotbar by a few pixels.
 - **Lumen stays at the latest message.** Opening or closing a conversation tab no longer cuts off the last line or shows the "Jump to latest" button by mistake.

@@ -235,6 +235,22 @@
       "yanyuhui": "Gris golondrina"
     }
   },
+  "notifications": {
+    "label": "Notificaciones de Windows",
+    "description": "Cuando el iniciador esté en segundo plano, avísame si terminan las descargas, falla un juego o responde Lumen.",
+    "disabled": "Windows ha desactivado las notificaciones.",
+    "open": "Abrir la configuración de notificaciones",
+    "done": "Descarga completada",
+    "failed": "Error de descarga",
+    "count": "Completadas: {{done}}",
+    "mixed": "Completadas: {{done}}, fallidas: {{failed}}",
+    "crash": "El juego se cerró inesperadamente",
+    "launch": "Error al iniciar",
+    "reply": "Lumen ha respondido",
+    "view": "Haz clic para ver la respuesta",
+    "approval": "Lumen necesita tu aprobación",
+    "waiting": "Acciones pendientes de aprobación: {{total}}"
+  },
   "soundDescription": "Desactivados por defecto. Suenan cuando un juego se inicia, vuelve o falla, cuando termina una instalación y cuando Lumen responde.",
   "background": {
     "title": "Fondo y luz ambiental",

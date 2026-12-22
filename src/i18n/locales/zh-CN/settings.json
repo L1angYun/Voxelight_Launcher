@@ -234,6 +234,22 @@
       "yanyuhui": "燕羽灰"
     }
   },
+  "notifications": {
+    "label": "Windows 通知",
+    "description": "启动器不在前台时，在下载完成、游戏出错或 Lumen 回复时通知你。",
+    "disabled": "Windows 已关闭通知。",
+    "open": "打开通知设置",
+    "done": "下载完成",
+    "failed": "下载失败",
+    "count": "{{done}} 项已完成",
+    "mixed": "{{done}} 项已完成，{{failed}} 项失败",
+    "crash": "游戏异常退出",
+    "launch": "启动失败",
+    "reply": "Lumen 已回复",
+    "view": "点击查看",
+    "approval": "Lumen 需要你确认",
+    "waiting": "有 {{total}} 项操作等你批准"
+  },
   "soundDescription": "默认关闭。游戏启动、返回和出错时，安装完成时，以及 Lumen 回复时会响。",
   "background": {
     "title": "背景与环境光",

@@ -213,6 +213,7 @@ pub struct AppearancePatch {
     accent_source: Option<String>,
     accent_color: Option<String>,
     sound_enabled: Option<bool>,
+    notifications_enabled: Option<bool>,
     default_skin: Option<String>,
     ambient_light_enabled: Option<bool>,
     ambient_light_intensity: Option<u8>,
@@ -233,6 +234,7 @@ impl AppearancePatch {
             && self.accent_source.is_none()
             && self.accent_color.is_none()
             && self.sound_enabled.is_none()
+            && self.notifications_enabled.is_none()
             && self.default_skin.is_none()
             && self.ambient_light_enabled.is_none()
             && self.ambient_light_intensity.is_none()
@@ -269,6 +271,9 @@ impl AppearancePatch {
         }
         if let Some(value) = self.sound_enabled {
             config.sound_enabled = value;
+        }
+        if let Some(value) = self.notifications_enabled {
+            config.notifications_enabled = value;
         }
         if let Some(value) = self.default_skin.as_ref() {
             config.default_skin.clone_from(value);
@@ -354,6 +359,7 @@ fn keep_saved_appearance(config: &mut Config, saved: &Config) {
     config.accent_source.clone_from(&saved.accent_source);
     config.accent_color.clone_from(&saved.accent_color);
     config.sound_enabled = saved.sound_enabled;
+    config.notifications_enabled = saved.notifications_enabled;
     config.custom_background.clone_from(&saved.custom_background);
     config.default_skin.clone_from(&saved.default_skin);
     config.ambient_light_enabled = saved.ambient_light_enabled;
@@ -4878,7 +4884,7 @@ mod scoped_settings_save_tests {
         let (root, state) = owned_profile();
         let lock = state.operation.try_lock().unwrap();
         let patch = serde_json::from_value(json!({
-            "theme": "dark", "language": "en-US", "defaultSkin": "alex"
+            "theme": "dark", "language": "en-US", "defaultSkin": "alex", "notificationsEnabled": false
         }))
         .unwrap();
         let saved = save_appearance_config_inner(&state, patch).unwrap();
@@ -4901,6 +4907,7 @@ mod scoped_settings_save_tests {
         let persisted: Persisted =
             serde_json::from_slice(&fs::read(root.path().join("state.json")).unwrap()).unwrap();
         assert_eq!(persisted.config.language, "en-US");
+        assert_eq!(persisted.config.saved_config()["notificationsEnabled"], false);
         assert_eq!(persisted.config.max_memory_mb, 16384);
         let mut next = saved;
         next.max_memory_mb = 4096;

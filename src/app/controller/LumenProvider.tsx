@@ -11,7 +11,7 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { patchedLwjglFailure } from "../../features/lwjgl/patchedLwjglNotice";
+import { isGameCrash } from "../notifications";
 import { onProfileTested } from "../../lib/assistantCommands";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { command, desktop } from "../../lib/launcher";
@@ -163,10 +163,8 @@ export function LumenProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (lastNotice.current === notice) return;
     lastNotice.current = notice;
-    if (!configured || !proactive || !desktop || notice?.kind !== "error") return;
-    if (notice.code !== "game.crashed" && notice.code !== "game.exited") return;
-    const { code: exitCode, instanceId, name, requestedStop, hint, patchedLwjgl } = notice.params ?? {};
-    if (requestedStop || exitCode === 0 || (typeof exitCode !== "number" && !patchedLwjglFailure(notice))) return;
+    if (!configured || !proactive || !desktop || !isGameCrash(notice)) return;
+    const { code: exitCode, instanceId, name, hint, patchedLwjgl } = notice.params ?? {};
     const code = typeof exitCode === "number" ? exitCode : "—";
     if (document.querySelector("dialog[open]:not(.vx-assistant-dialog), .vx-tour[data-present='true']")) return;
     const instance = data.instances.find((item) => item.id === instanceId);

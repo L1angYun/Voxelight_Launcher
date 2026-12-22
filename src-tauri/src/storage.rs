@@ -192,6 +192,7 @@ pub(crate) fn migrate_state_json(mut value: Value) -> Result<Value, String> {
         config
             .entry("soundEnabled")
             .or_insert_with(|| Value::Bool(false));
+        config.entry("notificationsEnabled").or_insert(Value::Bool(true));
         if config.get("defaultSkin").and_then(Value::as_str) == Some("lumen") {
             config.insert("defaultSkin".into(), Value::String("steve".into()));
         }
@@ -2060,6 +2061,7 @@ mod tests {
             "accentSource",
             "language",
             "soundEnabled",
+            "notificationsEnabled",
             "worldScene",
             "worldMaterial",
         ] {
@@ -2076,6 +2078,7 @@ mod tests {
         assert_eq!(decoded.config.accent_source, "custom");
         assert_eq!(decoded.config.language, "system");
         assert!(!decoded.config.sound_enabled);
+        assert_eq!(decoded.config.saved_config()["notificationsEnabled"], true);
         assert_eq!(decoded.accounts[0].id, "account");
         assert_eq!(decoded.instances[0].id, "instance");
 

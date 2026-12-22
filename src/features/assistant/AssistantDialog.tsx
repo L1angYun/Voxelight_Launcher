@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Lock, Maximize2, Minimize2, Plus, Send, Sparkles, Trash2, Wrench, X } from "lucide-react";
 import { command } from "../../lib/launcher";
+import { notifyLumen, useNotificationClick } from "../../app/notifications";
 import { playSound } from "../../lib/sounds";
 import {
   assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
@@ -107,7 +108,7 @@ interface RepairOffer {
 /** An explicit Auto retry changes this conversation only. */
 type Retryable =
   | { kind: "prompt"; prompt: string; useAuto?: boolean; suggested?: boolean }
-  | { kind: "wake"; prompt: string; useAuto?: boolean }
+  | { kind: "wake"; prompt: string; crashName?: string; useAuto?: boolean }
   | { kind: "retry"; request: AssistantAnswerRetry };
 type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
 
@@ -281,6 +282,7 @@ function CondensedMark({ recap }: { recap: string }) {
 }
 
 interface AssistantDialogProps {
+  notificationsEnabled?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfigure: () => void;
@@ -295,6 +297,12 @@ export function AssistantDialog(props: AssistantDialogProps) {
   const { t } = useTranslation();
   const { open, onOpenChange } = props;
   const deck = useConversations(open, props.wakeRequest);
+  useNotificationClick(id => {
+    const match = /^(?:reply|approval)-([1-9]\d*)$/.exec(id);
+    if (!match) return;
+    deck.select(Number(match[1]));
+    onOpenChange(true);
+  });
   const deckSwitch = useConversationSwitch(deck.selected, deck.threads);
   // Read the shared service once when the dialog opens. Moving between
   // conversations must not refetch it and invalidate every Lumen consumer.
@@ -377,7 +385,7 @@ interface ConversationProps extends AssistantDialogProps {
 // Each keyed controller owns its transcript, draft, approval handle, streams
 // and cancellation. The outer window survives switches and owns the glide.
 function AssistantConversation({
-  open, onOpenChange, onConfigure, onMutated, wakeRequest, onConsumeWake, profiles = [],
+  open, onOpenChange, onConfigure, onMutated, notificationsEnabled, wakeRequest, onConsumeWake, profiles = [],
   active, visual, direction, threadId, report, maximized, activeTranscript, profileSlot, blockProfileChange,
 }: ConversationProps) {
   const { tier } = useMotionTier();
@@ -679,7 +687,9 @@ function AssistantConversation({
     }
   }, [onMutated]);
 
-  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: InkHandoff, target?: RepairTarget) => {
+  const notification = useRef({ notificationsEnabled, t });
+  notification.current = { notificationsEnabled, t };
+  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number, streamed: InkHandoff, target?: RepairTarget, crashName?: string) => {
     if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
       refreshNeededRef.current = true;
     }
@@ -718,6 +728,9 @@ function AssistantConversation({
       entriesRef.current = [...entriesRef.current, entry];
       setEntries(entriesRef.current);
     }
+    if (notification.current.notificationsEnabled && (response.pendingApprovals.length || assistantText)) {
+      notifyLumen(notification.current.t, threadId, response.pendingApprovals.length, crashName);
+    }
     if (response.sessionEnded) {
       // Rust closed this conversation at its limit: what ran stays, nothing
       // is retried, and the next message opens a new one.
@@ -736,7 +749,7 @@ function AssistantConversation({
     await refreshChanges();
     if (!mountedRef.current || session !== generationRef.current) return;
     if (failure && !cutOff) setError(failure);
-  }, [refreshChanges, startSession, status?.profileId]);
+  }, [refreshChanges, startSession, status?.profileId, threadId]);
 
   const runTurn = useCallback(async (action: TurnAction, crash?: { requestId: number; target: RepairTarget }) => {
     if (switching || inFlightRef.current || !status?.ready) return;
@@ -834,7 +847,7 @@ function AssistantConversation({
       if (generation === generationRef.current) setChildLive(null);
       endPreview();
       const target = action.kind === "wake" && crash?.requestId === handledWakeId.current ? crash.target : undefined;
-      await applyResponse(response, generation, live.ink.handoff(), target);
+      await applyResponse(response, generation, live.ink.handoff(), target, action.kind === "wake" ? action.crashName : undefined);
     } catch (cause) {
       endPreview();
       // A cancelled or lost reply can hide a committed write. Refresh after
@@ -914,7 +927,7 @@ function AssistantConversation({
       // This evidence belongs to one automatic request, never to a retry or another wake.
       const crash = repairTarget && wake.crashInstanceId === repairTarget.instanceId && !input
         ? { target: repairTarget, requestId: wake.id } : undefined;
-      await runTurn({ kind: "wake", prompt: content }, crash);
+      await runTurn({ kind: "wake", prompt: content, crashName: wake.crashInstanceId ? wake.instanceName : undefined }, crash);
     } else {
       await runTurn({ kind: "prompt", prompt: content, suggested: Boolean(currentRepair?.draft) });
     }

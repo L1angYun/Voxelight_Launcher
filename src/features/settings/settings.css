@@ -491,8 +491,15 @@
   gap: var(--space-1);
 }
 
+.vx-settings-fields > .vx-settings-notifications,
 .vx-settings-fields > label.vx-settings-check {
   grid-column: 1 / -1;
+}
+
+.vx-settings-notifications {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
 .vx-settings-check small,

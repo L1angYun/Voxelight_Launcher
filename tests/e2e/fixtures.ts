@@ -221,6 +221,7 @@ export async function installLauncherFixture(
       worldWeather: options.worldWeather ?? "clouds",
       accentSource: "system",
       soundEnabled: false,
+      notificationsEnabled: true,
       customBackground: options.customBackground ?? null,
       ambientLightEnabled: true,
       ambientLightIntensity: 60,
@@ -1223,6 +1224,7 @@ export async function installLauncherFixture(
               worldWeather: "clouds",
               accentSource: "system",
               soundEnabled: false,
+              notificationsEnabled: true,
               customBackground: null,
               ambientLightEnabled: true,
               ambientLightIntensity: 60,
@@ -1571,6 +1573,8 @@ export async function installLauncherFixture(
           if (name === "read_game_log") return options.patchedLwjgl
             ? { path: null, lines: [{ time: null, thread: null, level: "info", message: patchedLwjglDisclosure }], truncated: false }
             : { path: null, lines: [], truncated: false };
+          if (name === "notifications_disabled") return null;
+          if (name === "show_notification") return false;
           if (name === "get_system_appearance") return {
             accentColor: "#0078d4", animationsEnabled: true, advancedEffectsEnabled: true, locale: options.language ?? "zh-CN",
           };

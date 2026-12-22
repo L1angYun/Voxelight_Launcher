@@ -7,7 +7,7 @@ import { defaults, type Bootstrap, type Config, type Instance } from "../lib/lau
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(),
-  events: vi.fn(async () => () => {}),
+  events: vi.fn(async (_name: string, _handler: (value: unknown) => void) => () => {}),
 }));
 
 const fixture = vi.hoisted(() => ({
@@ -144,7 +144,7 @@ vi.mock("../features/library/LibraryPage", async () => {
   };
 });
 vi.mock("../features/discover/DiscoverPage", () => ({ DiscoverPage: () => null }));
-vi.mock("../features/downloads/DownloadsPage", () => ({ DownloadsPage: () => null }));
+vi.mock("../features/downloads/DownloadsPage", () => ({ DownloadsPage: () => <div data-testid="downloads" /> }));
 vi.mock("../features/accounts/AccountsPage", () => ({ AccountsPage: () => null }));
 vi.mock("../features/multiplayer/MultiplayerPage", () => ({ MultiplayerPage: () => null }));
 
@@ -463,5 +463,70 @@ describe("scenic mode focus", () => {
       "scenic mode did not close",
     );
     expect(document.activeElement).toBe(container.querySelector("[data-launch-primary]"));
+  });
+});
+
+describe("Windows notifications", () => {
+  const emit = (name: string, payload: unknown) => act(async () => {
+    for (const [event, handle] of mocks.events.mock.calls) if (event === name) handle(payload);
+  });
+  const task = (id: string, status: string, kind = "install") => ({
+    id, kind, status, target: "Aurora", label: "Aurora", completed: 0, total: 0,
+  });
+  const sent = () => mocks.command.mock.calls.filter(([name]) => name === "show_notification").map(([, args]) => args);
+
+  it("combines the whole queue once, ignoring cancelled, hidden and launch tasks", async () => {
+    fixture.config.language = "zh-CN";
+    await renderApp();
+    await emit("launcher://tasks", { revision: 1, tasks: [task("a", "completed"), task("b", "paused")] });
+    expect(sent()).toEqual([]);
+    const tasks = [task("a", "completed"), task("b", "failed"), task("c", "completed", "resource"),
+      task("d", "cancelled"), task("e", "failed", "resource-check"), task("f", "completed", "default-skin"),
+      task("g", "failed", "launch"), task("h", "running", "server-start")];
+    await emit("launcher://tasks", { revision: 2, tasks });
+    await emit("launcher://tasks", { revision: 3, tasks });
+    expect(sent()).toEqual([{ id: "downloads", title: "下载完成", body: "2 项已完成，1 项失败" }]);
+    await emit("launcher://tasks", { revision: 4, tasks: [task("i", "failed")] });
+    expect(sent()[1]).toEqual({ id: "downloads", title: "下载失败", body: "Aurora" });
+    await emit("launcher://tasks", { revision: 5, tasks: [task("j", "cancelled")] });
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("keeps paths and addresses out of single downloads", async () => {
+    fixture.config.language = "zh-CN";
+    await renderApp();
+    await emit("launcher://tasks", { revision: 1, tasks: [{ ...task("a", "completed"), target: "C:\\Private\\Aurora" }] });
+    await emit("launcher://tasks", { revision: 2, tasks: [{ ...task("b", "completed", "server-install"), displayTarget: "aurora.example:25565" }] });
+    await emit("launcher://tasks", { revision: 3, tasks: [{ ...task("c", "completed", "resource-update"), target: "Aurora.jar" }] });
+    expect(sent()).toEqual([
+      { id: "downloads", title: "下载完成", body: "Aurora" },
+      { id: "downloads", title: "下载完成", body: "点击查看" },
+      { id: "downloads", title: "下载完成", body: "Aurora.jar" },
+    ]);
+  });
+
+  it("only announces abnormal exits and keeps game paths private", async () => {
+    fixture.config.language = "zh-CN";
+    await renderApp();
+    await emit("launcher://game-exit", { gameId: "Aurora-1", code: 0 });
+    await emit("launcher://game-exit", { gameId: "Aurora-2", code: 1, requestedStop: true });
+    expect(sent()).toEqual([]);
+    await emit("launcher://game-exit", { gameId: "Aurora-3", code: 1 });
+    expect(sent()).toEqual([{ id: "game", title: "游戏异常退出", body: "Minecraft" }]);
+  });
+
+  it("does not dispatch when disabled", async () => {
+    fixture.config.notificationsEnabled = false;
+    await renderApp();
+    await emit("launcher://tasks", { revision: 1, tasks: [task("a", "completed")] });
+    expect(sent()).toEqual([]);
+  });
+
+  it("opens Downloads and returns to Home on a game notification", async () => {
+    await renderApp();
+    await emit("launcher://notification", "downloads");
+    await waitFor(() => Boolean(document.querySelector('[data-testid="downloads"]')), "Downloads did not open");
+    await emit("launcher://notification", "game");
+    await waitFor(() => Boolean(document.querySelector('[data-testid="selected-instance"]')), "Home did not open");
   });
 });

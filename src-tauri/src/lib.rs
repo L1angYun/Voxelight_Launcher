@@ -27,6 +27,7 @@ mod mod_metadata;
 mod modpacks;
 mod network;
 mod network_check;
+mod notifications;
 mod pack_update_plan;
 mod parts;
 mod patched_lwjgl;
@@ -221,6 +222,9 @@ pub fn run() {
                 let label = window.label().to_string();
                 let target = window.clone();
                 window.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::Focused(true)) {
+                        notifications::clear(&handle);
+                    }
                     if matches!(event, tauri::WindowEvent::Destroyed) {
                         handle.state::<std::sync::Arc<storage::LauncherState>>().lumen.close_window(&label);
                     }
@@ -477,6 +481,9 @@ pub fn run() {
             assistant::stop_mcp_server,
             assistant::rotate_mcp_token,
             assistant::get_mcp_token,
+            notifications::show_notification,
+            notifications::notifications_disabled,
+            notifications::open_notification_settings,
             platform::get_system_appearance,
         ])
         .build(tauri::generate_context!())
@@ -498,6 +505,7 @@ pub fn run() {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                notifications::clear(handle);
                 if let Some(mcp) = handle.try_state::<std::sync::Arc<assistant::McpService>>() {
                     mcp.stop();
                 }

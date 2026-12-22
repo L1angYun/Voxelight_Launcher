@@ -108,6 +108,7 @@ export const settingsIndex: readonly SettingsEntry[] = [
   { section: "appearance", labelKey: "settings:fields.language", keywords: [keyword.locale], target: "appearance-language" },
   { section: "appearance", labelKey: "settings:fields.effects", keywords: [keyword.animations, keyword.motion], target: "appearance-effects" },
   { section: "appearance", labelKey: "settings:fields.sound", keywords: [keyword.audio], target: "appearance-sound" },
+  { section: "appearance", labelKey: "settings:notifications.label", target: "appearance-notifications" },
   { section: "appearance", labelKey: "settings:background.ambientEnabled", target: "appearance-ambient-light" },
   { section: "appearance", labelKey: "settings:background.ambientDaylight", target: "appearance-ambient-daylight" },
   { section: "appearance", labelKey: "settings:background.ambientIntensity", target: "appearance-ambient-intensity" },

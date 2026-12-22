@@ -235,6 +235,22 @@
       "yanyuhui": "Swallow gray"
     }
   },
+  "notifications": {
+    "label": "Windows notifications",
+    "description": "When the launcher is in the background, notify me when downloads finish, a game fails or Lumen replies.",
+    "disabled": "Windows has turned off notifications.",
+    "open": "Open notification settings",
+    "done": "Download complete",
+    "failed": "Download failed",
+    "count": "{{done}} completed",
+    "mixed": "{{done}} completed, {{failed}} failed",
+    "crash": "Game closed unexpectedly",
+    "launch": "Launch failed",
+    "reply": "Lumen replied",
+    "view": "Click to view",
+    "approval": "Lumen needs your approval",
+    "waiting": "Actions awaiting approval: {{total}}"
+  },
   "soundDescription": "Off by default. Plays when a game starts, returns or fails, when an install finishes, and when Lumen replies.",
   "background": {
     "title": "Background and ambient light",

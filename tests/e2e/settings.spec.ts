@@ -17,6 +17,8 @@ function mockSettings(page: Page) {
         }).__appearanceFixtures.calls.push({ name, args });
         return result;
       };
+      if (name === "notifications_disabled") return record(true);
+      if (name === "open_notification_settings") return record(null);
       if (name === "get_service_status") return record({ curseforgeConfigured: configured, microsoftConfigured: true });
       if (name === "set_service_secret") {
         configured = Boolean(args?.secret);
@@ -88,6 +90,9 @@ test("Settings uses the 248 px rail and the panel workspace with no save bar", a
   expect(narrowPanel).toBeLessThanOrEqual(730);
   const narrowRail = await page.locator(".vx-settings-rail").evaluate((element) => element.getBoundingClientRect().width);
   expect(Math.round(narrowRail)).toBe(248);
+  await page.locator(".vx-settings-nav").getByRole("button", { name: "Appearance", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "Windows notifications" })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Open notification settings" })).toHaveCount(0);
 });
 
 test("appearance and language preview immediately and auto-save without a save action", async ({ page }) => {
@@ -97,6 +102,13 @@ test("appearance and language preview immediately and auto-save without a save a
   await page.locator('[data-page="settings"]').click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.locator(".vx-settings-nav").getByRole("button", { name: "Appearance", exact: true }).click();
+  const notifications = page.getByRole("checkbox", { name: "Windows notifications" });
+  await expect(notifications).toBeChecked();
+  await page.getByRole("button", { name: "Open notification settings" }).click();
+  expect((await calls(page)).some(call => call.name === "open_notification_settings")).toBe(true);
+  await notifications.uncheck();
+  // A Windows switch does not matter once the launcher sends nothing.
+  await expect(page.getByRole("button", { name: "Open notification settings" })).toHaveCount(0);
   const effects = page.getByRole("combobox", { name: "Effects level", exact: true });
   await effects.click();
   await expect(page.getByRole("listbox", { name: "Effects level", exact: true }).getByRole("option")).toHaveCount(2);
@@ -120,6 +132,7 @@ test("appearance and language preview immediately and auto-save without a save a
   await expect(page.locator(".vx-settings-save-status__label")).toHaveText(/保存中|已保存/);
   await expect(page.locator(".vx-settings-save-status__label")).toHaveText("已保存", { timeout: 700 });
   await expect.poll(async () => (await persistedConfig(page))).toMatchObject({
+    notificationsEnabled: false,
     effects: "lite",
     theme: "light",
     language: "zh-CN",

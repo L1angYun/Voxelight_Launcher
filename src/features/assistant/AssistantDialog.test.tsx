@@ -17,6 +17,10 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
   command: vi.fn(),
   desktop: true,
+  events: async (name: string, handle: (id: string) => void) => {
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<string>(name, event => handle(event.payload));
+  },
 }));
 
 vi.mock("../../app/controller/LauncherProvider", () => ({
@@ -87,6 +91,7 @@ async function renderDialog(props: {
   onMutated?: () => Promise<void>;
   wakeRequest?: lumen.LumenWakeRequest | null;
   onConsumeWake?: () => void;
+  notificationsEnabled?: boolean;
   locale?: string;
   open?: boolean;
   profiles?: ModelProfile[];
@@ -107,6 +112,7 @@ async function renderDialog(props: {
           wakeRequest: props.wakeRequest ?? null,
           onConsumeWake: props.onConsumeWake,
           profiles: props.profiles,
+          notificationsEnabled: props.notificationsEnabled,
         }),
       ),
     );
@@ -855,6 +861,56 @@ describe("AssistantDialog", () => {
       await renderDialog({ onMutated, open: false });
       await act(async () => fail({ code: "assistant.invalidSession" }));
       expect(onMutated).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps both sides of an ordinary Aurora conversation out of the notification", async () => {
+      commandMock.mockImplementation(async name => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "Aurora";
+        if (name === "assistant_chat") return answer("Private reply");
+        return null;
+      });
+      await renderDialog({ notificationsEnabled: true, locale: "zh-CN" });
+      await askTyped("Private question");
+      expect(commandMock.mock.calls.filter(([name]) => name === "show_notification")).toEqual([
+        ["show_notification", { id: "reply-1", title: "Lumen 已回复", body: "点击查看" }],
+      ]);
+    });
+
+    it("notifies once per approval or answer and opens only a surviving Aurora thread", async () => {
+      commandMock.mockImplementation(async name => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "Aurora";
+        if (name === "assistant_chat") return { ...answer("Private reply"), handle: "Aurora", pendingApprovals: [{
+          id: "edit", name: "update_instance_notes", arguments: {}, details: [], unresolved: false,
+        }] };
+        if (name === "assistant_wake") return answer("Private diagnosis");
+        return null;
+      });
+      const open = vi.fn();
+      await renderDialog({ notificationsEnabled: true, onOpenChange: open });
+      await askTyped("Private question");
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+      await renderDialog({ notificationsEnabled: true, onOpenChange: open, wakeRequest: {
+        id: 1, prompt: "Private request", autoSend: true, crashInstanceId: "aurora", instanceName: "Aurora",
+      } });
+      expect(commandMock.mock.calls.filter(([name]) => name === "show_notification").map(([, args]) => args)).toEqual([
+        { id: "approval-1", title: "Lumen needs your approval", body: "Actions awaiting approval: 1" },
+        { id: "reply-2", title: "Lumen replied", body: "Aurora" },
+      ]);
+      await renderDialog({ notificationsEnabled: true, onOpenChange: open });
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+      await act(async () => tauriEvents.emit("launcher://notification", "approval-1"));
+      expect(open).toHaveBeenCalledWith(true);
+      const selected = () => document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("data-thread");
+      expect(selected()).toBe("1");
+      await act(async () => tauriEvents.emit("launcher://notification", "reply-2"));
+      expect(selected()).toBe("2");
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close current conversation"]')!.click());
+      open.mockClear();
+      await act(async () => tauriEvents.emit("launcher://notification", "reply-2"));
+      expect(open).toHaveBeenCalledWith(true);
+      expect(document.querySelector('[role="tab"][data-thread="3"]')?.getAttribute("aria-selected")).toBe("true");
     });
 
     it("keeps an Aurora approval with its original thread and handle", async () => {

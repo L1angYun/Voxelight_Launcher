@@ -9,9 +9,11 @@ import { deriveAmbientPalette } from "../../design/ambient";
 import { withAlpha } from "../../design/color";
 import { useDaylightAmbient } from "../../design/useDaylightAmbient";
 import { command, type Config } from "../../lib/launcher";
+import { useNotificationsDisabled } from "../../app/notifications";
 import { playSound } from "../../lib/sounds";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { Button } from "../../components/ui/Button";
+import { Collapse } from "../../components/ui/Collapse";
 import { Range } from "../../components/ui/Range";
 import { Select } from "../../components/ui/Select";
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from "../../i18n";
@@ -52,6 +54,7 @@ function swatchStyle(accent: string, palette: AmbientPalette, theme: "dark" | "l
 export function AppearanceSettings({ config, onChange, onPersistedPatch, onError, onNotice }: SettingsSectionProps) {
   const { t } = useTranslation();
   const appearance = useAppearance();
+  const notificationsDisabled = useNotificationsDisabled();
   const daylightAmbient = useDaylightAmbient(config.ambientLightEnabled ?? true);
   const availability = useWorldAvailability();
   const worldPaused = useWorldPaused();
@@ -202,6 +205,21 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
             }} />
             <span>{t("settings:fields.sound")}<small>{t("settings:soundDescription")}</small></span>
           </label>
+          <div className="vx-settings-notifications">
+            <label className="vx-settings-check" data-settings-target="appearance-notifications">
+              <input type="checkbox" aria-label={t("settings:notifications.label")} checked={config.notificationsEnabled}
+                onChange={event => onChange({ ...config, notificationsEnabled: event.target.checked })} />
+              <span>{t("settings:notifications.label")}<small>{t("settings:notifications.description")}</small></span>
+            </label>
+            <Collapse open={notificationsDisabled && config.notificationsEnabled}>
+              <div className="vx-action-row">
+                <small>{t("settings:notifications.disabled")}</small>
+                <Button variant="ghost" onClick={() => void command("open_notification_settings").catch(() => {})}>
+                  {t("settings:notifications.open")}
+                </Button>
+              </div>
+            </Collapse>
+          </div>
         </div>
       </section>
 

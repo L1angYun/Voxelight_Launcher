@@ -234,6 +234,22 @@
       "yanyuhui": "연우회"
     }
   },
+  "notifications": {
+    "label": "Windows 알림",
+    "description": "런처가 백그라운드에 있을 때 다운로드 완료, 게임 오류 또는 Lumen 답변을 알려 줍니다.",
+    "disabled": "Windows에서 알림이 꺼져 있습니다.",
+    "open": "알림 설정 열기",
+    "done": "다운로드 완료",
+    "failed": "다운로드 실패",
+    "count": "{{done}}개 완료",
+    "mixed": "{{done}}개 완료, {{failed}}개 실패",
+    "crash": "게임이 예기치 않게 종료됨",
+    "launch": "실행 실패",
+    "reply": "Lumen이 답변했습니다",
+    "view": "클릭하여 보기",
+    "approval": "Lumen에 승인이 필요합니다",
+    "waiting": "작업 {{total}}개가 승인을 기다리고 있습니다"
+  },
   "soundDescription": "기본적으로 꺼져 있습니다. 게임이 시작되거나 돌아오거나 실패할 때, 설치가 끝날 때, Lumen이 답할 때 재생됩니다.",
   "background": {
     "title": "배경 및 주변광",

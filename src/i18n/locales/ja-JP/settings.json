@@ -234,6 +234,22 @@
       "yanyuhui": "燕羽の灰"
     }
   },
+  "notifications": {
+    "label": "Windows の通知",
+    "description": "ランチャーがバックグラウンドにあるとき、ダウンロードの完了、ゲームのエラー、Lumen の返信を通知します。",
+    "disabled": "Windows で通知がオフになっています。",
+    "open": "通知設定を開く",
+    "done": "ダウンロード完了",
+    "failed": "ダウンロード失敗",
+    "count": "{{done}} 件完了",
+    "mixed": "{{done}} 件完了、{{failed}} 件失敗",
+    "crash": "ゲームが異常終了しました",
+    "launch": "起動に失敗しました",
+    "reply": "Lumen から返信がありました",
+    "view": "クリックして表示",
+    "approval": "Lumen が承認を求めています",
+    "waiting": "{{total}} 件の操作が承認待ちです"
+  },
   "soundDescription": "初期設定ではオフです。ゲームの起動、終了、エラー、インストールの完了、Lumen の返信時に鳴ります。",
   "background": {
     "title": "背景と環境光",

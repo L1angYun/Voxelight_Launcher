@@ -62,6 +62,7 @@ pub struct Config {
     pub world_weather: String,
     pub accent_source: String,
     pub sound_enabled: bool,
+    pub notifications_enabled: bool,
     pub custom_background: Option<String>,
     pub ambient_light_enabled: bool,
     pub ambient_light_intensity: u8,
@@ -164,6 +165,7 @@ impl Default for Config {
             world_weather: "clouds".into(),
             accent_source: "system".into(),
             sound_enabled: false,
+            notifications_enabled: true,
             custom_background: None,
             ambient_light_enabled: true,
             ambient_light_intensity: 60,
@@ -793,6 +795,7 @@ mod tests {
         assert_eq!(config.proxy_mode, "system");
         assert_eq!(config.game_proxy_mode, "system");
         assert!(!config.sound_enabled);
+        assert!(config.notifications_enabled);
     }
 
     #[test]

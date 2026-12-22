@@ -78,6 +78,7 @@ export interface Config {
   worldWeather?: WorldWeather;
   accentSource: AccentSource;
   soundEnabled: boolean;
+  notificationsEnabled: boolean;
   customBackground?: string | null;
   ambientLightEnabled: boolean;
   ambientLightIntensity: number;
@@ -108,7 +109,7 @@ export interface Config {
 type AppearanceField = typeof appearanceFields[number];
 export const appearanceFields = [
   "theme", "language", "effects", "worldScene", "worldMaterial", "worldWeather",
-  "accentSource", "accentColor", "soundEnabled", "defaultSkin",
+  "accentSource", "accentColor", "soundEnabled", "notificationsEnabled", "defaultSkin",
   "ambientLightEnabled", "ambientLightIntensity", "backgroundBlur",
   "backgroundDim", "backgroundDrift", "backgroundWorld",
 ] as const satisfies ReadonlyArray<keyof Config>;
@@ -446,6 +447,7 @@ export const defaults: Config = {
   worldWeather: "clouds",
   accentSource: "system",
   soundEnabled: false,
+  notificationsEnabled: true,
   customBackground: null,
   ambientLightEnabled: true,
   ambientLightIntensity: 60,

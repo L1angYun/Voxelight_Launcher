@@ -1,6 +1,7 @@
 import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useTranslation } from "react-i18next";
+import { useNotificationClick, useNotifications } from "./notifications";
 import { AppProviders } from "./AppProviders";
 import { FloatingNav, type NavigationPage } from "./FloatingNav";
 import { HomePage } from "../features/home/HomePage";
@@ -211,6 +212,13 @@ function AppShellContent() {
   const { bootstrapped, bootstrapFailed, data, reload, refresh, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, busy, preparing, progress, running, loadingGames, gamePid } = useLauncher();
   useRetriedTaskRefresh(downloadTaskList, downloadTasks?.loading ?? true, refresh);
   const lumen = useLumen();
+  useNotifications(downloadTaskList, downloadTasks?.loading ?? true);
+  useNotificationClick(id => {
+    if (id !== "downloads" && id !== "game") return;
+    setScenicMode(false);
+    if (lumen.open) lumen.closeLumen();
+    navigate(id === "downloads" ? "downloads" : "home");
+  });
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
   const quietMode = useWindowQuiet(world.phase === "running");
   const { resolvedTheme, accentColor, effects, reducedMotion, reducedTransparency, highContrast, resolved: appearanceResolved = true } = useAppearance();
@@ -765,7 +773,8 @@ function AppShellContent() {
       {lumen.configured ? (
         <AssistantDialog
           open={lumen.open}
-          onOpenChange={(next) => { if (!next) lumen.closeLumen(); }}
+          notificationsEnabled={config.notificationsEnabled}
+          onOpenChange={(next) => next ? lumen.openLumen() : lumen.closeLumen()}
           onConfigure={() => {
             lumen.closeLumen();
             openAssistantSettings();

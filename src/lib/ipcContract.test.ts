@@ -179,6 +179,7 @@ describe("Tauri IPC registration contract", () => {
       proxyMode: "system",
       gameProxyMode: "system",
       soundEnabled: false,
+      notificationsEnabled: true,
     });
     expect(registered.has("get_system_appearance")).toBe(true);
   });

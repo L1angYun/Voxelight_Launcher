@@ -85,7 +85,7 @@ fn portable_setting(name: &str) -> bool {
         "maxMemoryMb" | "memoryMode" | "minMemoryMb" | "versionIsolation" | "javaAutoDownload"
         | "downloadConcurrency" | "downloadLimitKib" | "downloadSource" | "screenWidth" | "screenHeight"
         | "theme" | "language" | "accentColor" | "accentSource" | "effects" | "worldScene"
-        | "worldMaterial" | "soundEnabled" | "ambientLightEnabled" | "ambientLightIntensity"
+        | "worldMaterial" | "soundEnabled" | "notificationsEnabled" | "ambientLightEnabled" | "ambientLightIntensity"
         | "backgroundBlur" | "backgroundDim" | "backgroundDrift" | "backgroundWorld" | "defaultSkin"
     )
 }
@@ -550,6 +550,7 @@ mod tests {
                     "theme": "dark",
                     "maxMemoryMb": 8192,
                     "defaultSkin": "lumen",
+                    "notificationsEnabled": false,
                     "assistantMcpPort": 9999,
                     "assistantPermission": "fullAccess",
                     "assistantProactive": true,
@@ -572,6 +573,7 @@ mod tests {
         assert_eq!(imported.theme, "dark");
         assert_eq!(imported.max_memory_mb, 8192);
         assert_eq!(imported.default_skin, "steve");
+        assert_eq!(imported.saved_config()["notificationsEnabled"], false);
         assert_eq!(imported.assistant_mcp_port, previous.assistant_mcp_port);
         assert_eq!(imported.assistant_permission, previous.assistant_permission);
         assert_eq!(imported.assistant_proactive, previous.assistant_proactive);
