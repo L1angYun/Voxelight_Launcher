@@ -659,8 +659,9 @@ export function AssistantDialog({
         lastRequestRef.current = { ...action, useAuto: true };
       } else if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
         startSession(false, "fresh");
-        if (action.kind === "prompt" && failure.code === "assistant.invalidSession") {
-          // Let the user restate the question across the conversation boundary.
+        // The new conversation never saw the message, so it returns to the composer.
+        if (action.kind === "prompt"
+          && (failure.code === "assistant.invalidSession" || failure.code === "assistant.invalidReplay")) {
           setInput((draft) => draft ? `${action.prompt}\n\n${draft}` : action.prompt);
         }
         if (managed) void refreshStatus();

@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **A refused reply gives your message back.** If the service's reply cannot be continued and a new conversation starts, your message returns to the message box instead of being left behind.
+
 ## [0.7.4] - 2026-12-21
 
 This stable update improves crash diagnosis, keeps launch progress moving forward and fixes scrolling in the update window.

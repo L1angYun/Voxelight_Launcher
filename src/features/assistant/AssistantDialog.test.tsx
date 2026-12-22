@@ -829,14 +829,14 @@ describe("AssistantDialog", () => {
       expect(transcript()).toContain("Fresh");
     });
 
-    it("marks an expired session and keeps the unsent follow-up for manual resubmission", async () => {
+    it.each(["assistant.invalidSession", "assistant.invalidReplay"])("starts over after %s and keeps the follow-up for manual resubmission", async (code) => {
       let calls = 0;
       commandMock.mockImplementation(async (name) => {
         if (name === "get_assistant_status") return statusFixture();
         if (name === "open_assistant_session") return calls === 0 ? "session" : "fresh";
         if (name === "assistant_chat") {
           calls += 1;
-          if (calls === 2) throw new LauncherError("assistant.invalidSession", {}, "");
+          if (calls === 2) throw new LauncherError(code, {}, "");
           return answer("Fine");
         }
         return null;
