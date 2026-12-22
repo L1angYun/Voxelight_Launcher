@@ -65,7 +65,7 @@ export function playSound(name: SoundName, { delayMs = 0, preview = false }: { d
   // release it at an unrelated moment.
   if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return nothing;
   const due = performance.now() + delayMs;
-  let source: AudioBufferSourceNode | null = null, gain: GainNode | null = null, over = false;
+  let source: AudioBufferSourceNode | null = null, gain: GainNode | null = null, startsAt = 0, over = false;
   const end = () => {
     if (over) return;
     over = true;
@@ -76,9 +76,11 @@ export function playSound(name: SoundName, { delayMs = 0, preview = false }: { d
     if (over) return;
     if (context && source && gain) {
       const now = context.currentTime;
+      // A sound still waiting for its beat must not be heard at all.
+      const end = now < startsAt ? now : now + FADE_S;
       gain.gain.setValueAtTime(1, now);
-      gain.gain.linearRampToValueAtTime(0, now + FADE_S);
-      source.stop(now + FADE_S);
+      gain.gain.linearRampToValueAtTime(0, end);
+      source.stop(end);
     }
     end();
   };
@@ -95,7 +97,8 @@ export function playSound(name: SoundName, { delayMs = 0, preview = false }: { d
     source.buffer = buffer;
     source.connect(gain).connect(audio.destination);
     source.addEventListener("ended", end);
-    source.start(audio.currentTime + Math.max(0, wait) / 1000);
+    startsAt = audio.currentTime + Math.max(0, wait) / 1000;
+    source.start(startsAt);
   })().catch(end);
   return stop;
 }

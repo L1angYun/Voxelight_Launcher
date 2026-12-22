@@ -57,6 +57,16 @@ it("cancels a sound that has not started and fades one that has", async () => {
   expect(stops).toHaveLength(1);
 });
 
+it("never lets out the head of a scheduled sound that is cancelled", async () => {
+  sounds.setSoundEnabled(true);
+  const stop = sounds.playSound("gate-open", { delayMs: 860 });
+  await settle();
+  expect(starts[0]).toBeGreaterThan(0);
+  stop();
+  // The clock still reads 0, so a stop at 0 comes before the first sample.
+  expect(stops).toEqual([0]);
+});
+
 it("drops a sound that would come long after its moment", async () => {
   let open!: () => void;
   decodeGate = new Promise(done => { open = done; });
