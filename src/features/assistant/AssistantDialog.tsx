@@ -13,7 +13,7 @@ import { command } from "../../lib/launcher";
 import { playSound } from "../../lib/sounds";
 import {
   assistantChat, assistantWake, cancelAssistantSession, getAssistantReasoning, listProfiles, listenAssistantChildren, onProfileTested, openAssistantSession,
-  resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile,
+  resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile, updateProfile,
 } from "../../lib/assistantCommands";
 import { composing } from "../../lib/composition";
 import { normalizeError, type LauncherError } from "../../lib/errors";
@@ -767,17 +767,17 @@ function AssistantConversation({
     try {
       let response: AssistantTurnResponse;
       if (action.kind === "wake") {
+        const sessionId = await openAssistantSession({ id: status.profileId, revision: status.revision }, { wake: true, useAuto: action.useAuto });
+        if (!mountedRef.current || generation !== generationRef.current) {
+          void cancelAssistantSession(sessionId).catch(() => {});
+          return;
+        }
         afterWakeRef.current = undefined;
         const previous = wakeIdRef.current;
         if (previous) {
           void cancelAssistantSession(previous).catch(() => {});
           setEntries((items) => items.map((entry) => entry.role === "assistant" && entry.sessionId === previous
             ? { ...entry, steps: undefined, sessionId: undefined } : entry));
-        }
-        const sessionId = await openAssistantSession({ id: status.profileId, revision: status.revision }, { wake: true, useAuto: action.useAuto });
-        if (!mountedRef.current || generation !== generationRef.current) {
-          void cancelAssistantSession(sessionId).catch(() => {});
-          return;
         }
         wakeIdRef.current = sessionId;
         response = await assistantWake({ sessionId, prompt: action.prompt }, preview);
@@ -819,7 +819,14 @@ function AssistantConversation({
         if (!mountedRef.current || generation !== generationRef.current) return;
         writePossible = status.permission !== "readOnly";
         const afterWake = afterWakeRef.current?.id;
-        afterWakeRef.current = undefined;
+        if (afterWake) {
+          // Rust moves the published diagnosis steps before contacting the provider.
+          afterWakeRef.current = undefined;
+          wakeIdRef.current = null;
+          entriesRef.current = entriesRef.current.map(entry => entry.role === "assistant" && entry.sessionId === afterWake
+            ? { ...entry, sessionId } : entry);
+          setEntries(entriesRef.current);
+        }
         response = await assistantChat({ sessionId, prompt: action.prompt, afterWake, useAuto: action.useAuto }, preview);
       }
       // The reply's traces are the record; progress of this turn ends here.
@@ -841,7 +848,7 @@ function AssistantConversation({
       // Only known pre-tool failures can repeat a prompt. A lost IPC reply
       // could hide a completed action, and a spent handle is never reusable.
       const beforeTools = [
-        "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply", "assistant.textToolCall",
+        "assistant.sessionLimit", "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply", "assistant.textToolCall",
       ].includes(failure.code);
       if (failure.code === "assistant.unsupportedEffort" && (action.kind === "prompt" || action.kind === "wake") && !action.useAuto) {
         // Update the switcher without closing the chat that can still use Auto.
@@ -917,8 +924,8 @@ function AssistantConversation({
     if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
     if (!status?.ready) return;
     // Keep the banner and follow-up context on the same diagnosis until the
-    // next automatic crash request can actually start a read-only turn.
-    if (wakeRequest.crashInstanceId && wakeRequest.autoSend
+    // next automatic diagnostic request can actually start a read-only turn.
+    if (wakeRequest.instanceId && wakeRequest.autoSend
       && (busy || inFlightRef.current || pendingApprovals.length > 0)) return;
     handledWakeId.current = wakeRequest.id;
     setRepair(null);
@@ -936,6 +943,7 @@ function AssistantConversation({
   }, [open, switching, wakeRequest, status?.ready, busy, pendingApprovals.length, onConsumeWake, sendPrompt]);
 
   async function resolveApprovals(approvedIds: readonly string[]) {
+    if (visual === "pending" || visual === "out" || visual === "hidden") return;
     const sessionId = sessionIdRef.current;
     if (!sessionId || !approvalHandle || inFlightRef.current) return;
     const ids = pendingApprovals.map((item) => item.id);
@@ -1052,6 +1060,26 @@ function AssistantConversation({
     });
     return () => { readinessGeneration.current += 1; };
   }, [open, profileKey, readinessTick, adoptReadiness]);
+
+  async function recoverEffort() {
+    if (switching || status?.notReadyReason !== "unsupportedEffort" || !status.recoveryEffort) return;
+    const profile = profiles.find(item => item.id === status.profileId && item.revision === status.revision);
+    if (!profile) return;
+    setSwitching(true);
+    try {
+      if (profileSwitchGuard?.current && !await profileSwitchGuard.current()) return;
+      if (!mountedRef.current) return;
+      adoptReadiness(await updateProfile({ ...profile, thinking: status.recoveryEffort }));
+      refreshNeededRef.current = true;
+      await refreshChanges();
+      if (managed) await refreshStatus();
+      else await loadLocalStatus();
+    } catch (cause) {
+      if (mountedRef.current) setError(normalizeError(cause));
+    } finally {
+      if (mountedRef.current) setSwitching(false);
+    }
+  }
 
   async function switchProfile(id: string) {
     const next = profiles.find((item) => item.id === id);
@@ -1226,6 +1254,13 @@ function AssistantConversation({
             <StatusMark state={status ? (ready ? "ok" : "warning") : "busy"} size="sm" />
             <span>{status ? (ready ? t("shell:assistant.ready") : t("shell:assistant.notConfigured")) : t("common:status.loading")}</span>
           </span>
+          {status?.notReadyReason === "unsupportedEffort" && status.recoveryEffort
+            && profiles.some(item => item.id === status.profileId && item.revision === status.revision) ? (
+            <Button size="sm" variant="secondary" disabled={blockProfileChange || switching}
+              onClick={() => void recoverEffort()}>
+              {t("settings:assistant.thinking.useRecovery", { effort: t(`settings:assistant.thinking.values.${status.recoveryEffort}`) })}
+            </Button>
+          ) : null}
           <div className="vx-assistant-context">
             {page ? (
               <Badge variant="outline">{t("shell:assistant.contextPage", { page: contextPageLabels[page] })}</Badge>
@@ -1324,7 +1359,7 @@ function AssistantConversation({
                   {entry.streamed?.length ? <MessageText entry={entry} /> : null}
                   {entry.role === "assistant" && entry.steps?.length ? (
                     // A closed conversation takes its reasoning text with it.
-                    <ReasoningRow key={entry.sessionId ?? "closed"} steps={entry.steps} sessionId={entry.sessionId} />
+                    <ReasoningRow key={entry.sessionId ? "live" : "closed"} steps={entry.steps} sessionId={entry.sessionId} />
                   ) : null}
                   {entry.traces && entry.traces.length > 0 ? (
                     <StepTrajectory
@@ -1383,7 +1418,7 @@ function AssistantConversation({
                 tone="danger"
                 className="vx-assistant-error"
                 actions={(lastRequestRef.current || refreshNeededRef.current || statusFailedRef.current) && (
-                  <Button size="sm" variant="secondary" disabled={busy || switching} onClick={() => void retryLastRequest()}>
+                  <Button size="sm" variant="secondary" disabled={busy || switching || (!ready && Boolean(lastRequestRef.current))} onClick={() => void retryLastRequest()}>
                     {error.code === "assistant.unsupportedEffort" && lastRequestRef.current && lastRequestRef.current.kind !== "retry" && lastRequestRef.current.useAuto
                       ? t("shell:assistant.useAutoHere") : t("common:actions.retry")}
                   </Button>

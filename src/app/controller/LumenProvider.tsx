@@ -23,9 +23,10 @@ export interface LumenWakeRequest {
   reason?: string;
   prompt?: string;
   autoSend?: boolean;
+  instanceId?: string;
+  instanceName?: string;
   /** From the exit notice, never inferred from the prompt or current selection. */
   crashInstanceId?: string;
-  crashInstanceName?: string;
 }
 
 export interface LumenContextValue {
@@ -76,6 +77,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const { bootstrapped, config, notice, data, selectedInstance } = useLauncher();
   const [status, setStatus] = useState<AssistantStatus | null>(null);
+  const [configured, setConfigured] = useState(false);
   const [open, setOpen] = useState(false);
   const [wakes, setWakes] = useState<LumenWakeRequest[]>([]);
   const wakeRequest = wakes[0] ?? null;
@@ -87,6 +89,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
   const refreshStatus = useCallback(async (): Promise<AssistantStatus | null> => {
     const gen = ++refreshGen.current;
     if (!desktop) {
+      setConfigured(false);
       setStatus(null);
       setOpen(false);
       setWakes([]);
@@ -96,16 +99,15 @@ export function LumenProvider({ children }: { children: ReactNode }) {
       const next = await command<AssistantStatus>("get_assistant_status");
       if (gen !== refreshGen.current) return null;
       setStatus(next);
-      if (!next?.ready) {
-        setOpen(false);
-        setWakes([]);
-      }
+      const available = Boolean(next?.ready || next?.notReadyReason === "unsupportedEffort");
+      setConfigured(available);
+      if (!available) setOpen(false);
+      if (!next?.ready) setWakes([]);
       return next;
     } catch {
       if (gen !== refreshGen.current) return null;
-      // Fail closed: never keep stale configured=true state when status cannot be verified.
-      setStatus(null);
-      setOpen(false);
+      // Preserve the mounted deck and service identity, never stale send permission.
+      setStatus(previous => previous && { ...previous, ready: false });
       setWakes([]);
       return null;
     }
@@ -126,7 +128,6 @@ export function LumenProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => onProfileTested(refreshStatus), [refreshStatus]);
 
-  const configured = Boolean(status?.ready);
   const proactive = Boolean(status?.ready && status?.proactive);
   const profiles = config.assistant;
   const currentService = !profiles || (profiles.defaultProfileId === status?.profileId
@@ -174,7 +175,8 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     openLumen({
       reason: t("shell:assistant.wake.crashReason", { target, code }),
       crashInstanceId,
-      crashInstanceName: target,
+      instanceId: crashInstanceId,
+      instanceName: target,
       prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(crashInstanceId), code }), hint, patchedLwjgl, t),
       autoSend: true,
     });

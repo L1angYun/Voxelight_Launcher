@@ -93,7 +93,7 @@ export interface ThreadSummary {
 
 interface Thread extends ThreadSummary {
   id: number;
-  crashId?: string;
+  instanceId?: string;
   target?: string;
 }
 
@@ -118,7 +118,7 @@ export function useConversations(open: boolean, request?: LumenWakeRequest | nul
   }, []);
   const report = useCallback((id: number, info: ThreadSummary) => {
     setThreads(list => list.map(item => item.id !== id ? item : {
-      ...item, ...info, ...(item.occupied && !info.occupied ? { crashId: undefined, target: undefined } : {}),
+      ...item, ...info, ...(item.occupied && !info.occupied ? { instanceId: undefined, target: undefined } : {}),
     }));
   }, []);
   const remove = (id: number) => {
@@ -130,15 +130,17 @@ export function useConversations(open: boolean, request?: LumenWakeRequest | nul
     setThreads(list => list.filter(item => item.id !== id));
   };
 
-  // Address each automatic turn exactly once. Never replace a user's draft,
+  // Address each request about an instance exactly once. Never replace a user's draft,
   // an approval or a diagnosis for a different instance when the deck fills.
-  const crash = request?.autoSend && request.crashInstanceId ? request : null;
-  const destination = crash && address?.request === crash.id ? address.thread : undefined;
-  const matching = crash && threads.find(item => item.crashId === crash.crashInstanceId);
+  const addressed = request?.instanceId ? request : null;
+  const destination = addressed && address?.request === addressed.id ? address.thread : undefined;
+  const matching = addressed && threads.find(item => item.instanceId === addressed.instanceId);
   const free = !current.occupied ? current : threads.find(item => !item.occupied);
-  const held = Boolean(crash && !destination && !matching && !free && full);
+  const held = Boolean(addressed && !destination && !matching && !free && full);
   useLayoutEffect(() => {
-    if (!open || !crash || destination || switching || held || current.locked || current.phase) return;
+    if (!open || !addressed || destination || switching || held) return;
+    // A crash check waits for the current reply. A question the player asked for does not.
+    if (addressed.crashInstanceId && (current.locked || current.phase)) return;
     // Deliver the wake after mount so Strict Mode's effect cleanup cannot cancel it.
     const thread = matching ?? free;
     if (!thread) {
@@ -146,18 +148,18 @@ export function useConversations(open: boolean, request?: LumenWakeRequest | nul
       return;
     }
     const id = thread.id;
-    setAddress({ request: crash.id, thread: id });
+    setAddress({ request: addressed.id, thread: id });
     setThreads(list => list.map(item => item.id !== id ? item : {
-      ...item, crashId: crash.crashInstanceId, target: crash.crashInstanceName,
+      ...item, instanceId: addressed.instanceId, target: addressed.instanceName,
     }));
     select(id);
-  }, [open, crash, destination, switching, held, current.locked, current.phase, matching, free, create]);
+  }, [open, addressed, destination, switching, held, current.locked, current.phase, matching, free, create]);
   return {
     threads, selected, current, full, held, switching, report, remove,
     // Motion keeps a closing tab in the rail until its exit completes.
     select: (id: number) => { if (liveIds.current.has(id)) select(id); },
     add: () => { if (!full && !switching) create(); },
-    wake: crash && destination !== selected ? null : request,
+    wake: addressed && destination !== selected ? null : request,
     blockProfileChange: threads.some(item => item.phase || item.locked || item.switching),
   };
 }

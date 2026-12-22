@@ -584,7 +584,7 @@ describe("AssistantDialog", () => {
     const transcript = () => document.querySelector(".vx-threads__slot:not([inert]) .vx-assistant-transcript")?.textContent;
 
     describe("Aurora crash repair", () => {
-      const crash = { id: 9, crashInstanceId: "aurora-id", autoSend: true, prompt: 'Check instanceId "aurora-id"' };
+      const crash = { id: 9, instanceId: "aurora-id", crashInstanceId: "aurora-id", autoSend: true, prompt: 'Check instanceId "aurora-id"' };
       const diagnosis = {
         ...answer("Aurora needs a dependency."), sessionId: "wake", repairInstanceId: "aurora-id", wakeContextAvailable: true,
       };
@@ -878,9 +878,15 @@ describe("AssistantDialog", () => {
       expect(document.querySelector('.vx-threads__slot:not([inert]) [role="region"] h3')).toBeNull();
       await askTyped("What is installed?");
       expect(transcript()).toContain("Other reply");
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+      await act(async () => buttonByText("Approve and run").click());
       expect(commandMock.mock.calls.some(([name]) => name === "resume_assistant_turn")).toBe(false);
       await act(async () => document.querySelector<HTMLButtonElement>(".vx-threads__tab")!.click());
       expect(document.querySelector<HTMLButtonElement>('[aria-label="Close current conversation"]')!.disabled).toBe(true);
+      expect(document.querySelector('.vx-threads__slot:not([inert])')?.getAttribute("data-switch")).toBe("pending");
+      await act(async () => buttonByText("Approve and run").click());
+      expect(commandMock.mock.calls.some(([name]) => name === "resume_assistant_turn")).toBe(false);
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
       await act(async () => buttonByText("Approve and run").click());
       expect(commandMock).toHaveBeenCalledWith("resume_assistant_turn", expect.objectContaining({
         request: expect.objectContaining({ sessionId: "thread-1", handle: "approval-1", approved: ["edit"] }),
@@ -902,7 +908,7 @@ describe("AssistantDialog", () => {
         return null;
       });
       const crash = (id: number) => ({
-        id, crashInstanceId: "aurora-" + id, autoSend: true, prompt: "Check " + id, reason: "Crash " + id,
+        id, instanceId: "aurora-" + id, crashInstanceId: "aurora-" + id, autoSend: true, prompt: "Check " + id, reason: "Crash " + id,
       });
       await renderDialog({ wakeRequest: crash(1), onConsumeWake: consumed });
       await renderDialog({ wakeRequest: crash(2), onConsumeWake: consumed });
@@ -913,6 +919,119 @@ describe("AssistantDialog", () => {
       expect(transcript()).toContain("Second cause");
       await askTyped("Fix the latest crash");
       expect(requests()).toEqual([{ sessionId: "next", prompt: "Fix the latest crash", afterWake: "diagnostic-2" }]);
+    });
+
+    it("routes Aurora log requests by instance, keeping other diagnoses intact", async () => {
+      let wakes = 0;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return args?.wake ? "wake-" + ++wakes : "next";
+        if (name === "assistant_wake") return { ...answer("Aurora " + wakes), sessionId: "wake-" + wakes, wakeContextAvailable: true };
+        if (name === "assistant_chat") return { ...answer("Done"), sessionId: "next" };
+      });
+      const logs = (id: number, instanceId: string) => ({ id, instanceId, instanceName: instanceId, prompt: "Logs", autoSend: true });
+      await renderDialog({ wakeRequest: { ...logs(1, "Aurora"), crashInstanceId: "Aurora" } });
+      await renderDialog({ wakeRequest: logs(2, "Aurora-2") });
+      expect(document.querySelectorAll(".vx-threads__tab")).toHaveLength(2);
+      await renderDialog({ wakeRequest: logs(3, "Aurora-2") });
+      expect(document.querySelectorAll(".vx-threads__tab")).toHaveLength(2);
+      await renderDialog({ wakeRequest: logs(4, "Aurora-3") });
+      await renderDialog({ wakeRequest: logs(5, "Aurora-4") });
+      expect(wakes).toBe(4);
+      expect(document.querySelector(".vx-threads small")?.textContent).toContain("new diagnosis");
+      await act(async () => document.querySelector<HTMLButtonElement>(".vx-threads__tab")!.click());
+      await askTyped("Explain");
+      expect(requests().at(-1)).toMatchObject({ afterWake: "wake-1" });
+    });
+
+    it("drafts a question about another instance at once, beside a reply still on its way", async () => {
+      commandMock.mockImplementation(async (name) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "busy";
+        if (name === "assistant_chat") return new Promise(() => {});
+      });
+      await renderDialog();
+      await askTyped("Keep going");
+      await renderDialog({ wakeRequest: { id: 1, instanceId: "aurora", instanceName: "Aurora", prompt: "Why did it stop?" } });
+      expect(document.querySelectorAll(".vx-threads__tab")).toHaveLength(2);
+      expect(document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) textarea")?.value).toBe("Why did it stop?");
+      expect(requests()).toMatchObject([{ prompt: "Keep going" }]);
+    });
+
+    it("preserves Aurora drafts and pending approvals across transient status reads", async () => {
+      let context!: lumen.LumenContextValue;
+      function Managed() {
+        context = lumen.useLumen();
+        return context.configured ? <AssistantDialog open={context.open} onOpenChange={vi.fn()}
+          onConfigure={vi.fn()} onMutated={async () => {}} /> : null;
+      }
+      const i18n = createLauncherI18n("en-US", "en-US");
+      await i18n.initPromise;
+      let mode = "ready";
+      commandMock.mockImplementation(async name => {
+        if (name === "get_assistant_status") {
+          if (mode === "error") throw new Error("Aurora");
+          return statusFixture(mode === "ready" ? {} : { ready: false,
+            notReadyReason: mode === "key" ? "keyMissing" : "unsupportedEffort" });
+        }
+        if (name === "open_assistant_session") return "Aurora";
+        if (name === "assistant_chat") return { ...answer("Aurora history"), sessionId: "Aurora", handle: "approval", pendingApprovals: [{
+          id: "edit", name: "update_instance_notes", description: "Update notes", reason: "controlled",
+          arguments: { instanceId: "aurora", notes: "Aurora" }, details: [], unresolved: false,
+        }] };
+      });
+      await act(async () => root.render(
+        <I18nextProvider i18n={i18n}><lumen.LumenProvider><Managed /></lumen.LumenProvider></I18nextProvider>,
+      ));
+      await act(async () => { await context.refreshStatus(); });
+      await act(async () => context.openLumen());
+      await askTyped("Edit Aurora");
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+      await typeMessage("Aurora draft");
+      for (mode of ["unsupported", "error"]) {
+        await act(async () => context.closeLumen());
+        await act(async () => context.openLumen());
+        expect(document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) textarea")?.value).toBe("Aurora draft");
+        expect(sendButton().disabled).toBe(true);
+        expect(document.body.textContent).toContain("Aurora history");
+        expect(buttonByText("Approve and run")).toBeDefined();
+        expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "Aurora" });
+      }
+      mode = "key";
+      await act(async () => { await context.refreshStatus(); });
+      expect(context.configured).toBe(false);
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "Aurora" });
+    });
+
+    it("retries Aurora after a slot limit with the original diagnosis and reasoning", async () => {
+      let limited = true;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") {
+          if (args?.wake) return "wake";
+          if (limited) throw new LauncherError("assistant.sessionLimit", {}, "");
+          return "next";
+        }
+        if (name === "assistant_wake") return { ...answer("Aurora cause"), sessionId: "wake", wakeContextAvailable: true,
+          steps: [{ stepId: "s1", kind: "full", hasText: true, tokens: 23 }] };
+        if (name === "assistant_chat") return { ...answer("Done"), sessionId: "next" };
+        if (name === "get_assistant_reasoning") return "Aurora detail";
+      });
+      await renderDialog({ wakeRequest: { id: 1, autoSend: true, prompt: "Aurora logs" } });
+      const toggle = () => document.querySelector<HTMLButtonElement>(".vx-assistant-reasoning button")!.click();
+      await act(async () => toggle());
+      expect(transcript()).toContain("Aurora detail");
+      await askTyped("Explain Aurora");
+      expect(transcript()).toContain("Aurora cause");
+      expect(commandMock).not.toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "wake" });
+      limited = false;
+      await act(async () => buttonByText("Retry").click());
+      expect(requests()).toEqual([{ sessionId: "next", prompt: "Explain Aurora", afterWake: "wake" }]);
+      expect(transcript()?.split("Explain Aurora")).toHaveLength(2);
+      expect(transcript()).toContain("Aurora detail");
+      await act(async () => toggle());
+      await act(async () => toggle());
+      expect(commandMock).toHaveBeenCalledWith("get_assistant_reasoning", { sessionId: "next", stepId: "s1" });
     });
 
     it("starts a fresh conversation with just a wake reference for the first follow-up", async () => {
@@ -1521,6 +1640,28 @@ describe("AssistantDialog", () => {
           if (name === "get_assistant_reasoning") return "Read the list first.";
           return null;
         });
+      });
+
+      it("recovers Aurora with Auto without sending a prompt to an unready service", async () => {
+        const normal = commandMock.getMockImplementation()!;
+        let recovered = false;
+        commandMock.mockImplementation(async (name, args) => {
+          if (name === "get_assistant_status" && !recovered) return statusFixture({
+            profileId: "p", revision: 3, ready: false, notReadyReason: "unsupportedEffort", recoveryEffort: "auto",
+          });
+          if (name === "edit_assistant_profile") recovered = true;
+          return normal(name, args);
+        });
+        missing = "p";
+        await renderDialog({ profiles });
+        await askTyped("Aurora draft");
+        expect(requests()).toHaveLength(0);
+        await act(async () => buttonByText("Use Auto").click());
+        expect(commandMock).toHaveBeenCalledWith("edit_assistant_profile", {
+          change: expect.objectContaining({ kind: "update", id: "p", revision: 3, thinking: "auto" }),
+        });
+        expect(requests()).toHaveLength(0);
+        expect(sendButton().disabled).toBe(false);
       });
 
       it("waits for the newer managed status when overlapping refreshes finish oldest first", async () => {

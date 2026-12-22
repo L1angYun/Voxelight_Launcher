@@ -11,12 +11,16 @@ export function LumenHelpButton({
   label,
   reason,
   prompt,
+  instanceId,
+  instanceName,
   size,
 }: {
   when?: boolean;
   label: string;
   reason: string;
   prompt: string;
+  instanceId?: string;
+  instanceName?: string;
   size?: "sm" | "md";
 }) {
   const lumen = useLumen();
@@ -26,7 +30,7 @@ export function LumenHelpButton({
       size={size}
       variant="ghost"
       icon={<Sparkles size={14} />}
-      onClick={() => lumen.openLumen({ reason, prompt, autoSend: true })}
+      onClick={() => lumen.openLumen({ reason, prompt, autoSend: true, instanceId, instanceName })}
     >
       {label}
     </Button>

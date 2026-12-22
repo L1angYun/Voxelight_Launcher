@@ -593,6 +593,26 @@ fn a_cancelled_worker_still_holds_its_permit_until_it_exits() {
 }
 
 #[test]
+fn aurora_two_followups_leave_room_for_another_diagnosis_and_chat() {
+    let mock = MockProvider::openai((0..4).map(|_| openai_text("Aurora")).collect());
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let store = Sessions::default();
+    let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
+    for _ in 0..2 {
+        let wake = store.open_with("main", snapshot.clone(), true, false).unwrap();
+        block_on(store.run("main", &ctx, Input::Wake(serde_json::from_value(json!({
+            "sessionId":wake,"prompt":"Diagnose Aurora"
+        })).unwrap()))).unwrap();
+        let id = store.open("main", snapshot.clone()).unwrap();
+        block_on(store.run("main", &ctx, Input::Start(serde_json::from_value(json!({
+            "sessionId":id,"afterWake":wake,"prompt":"Explain"
+        })).unwrap()))).unwrap();
+    }
+    store.open_with("main", snapshot.clone(), true, false).unwrap();
+    store.open("main", snapshot).unwrap();
+}
+
+#[test]
 fn auto_retry_keeps_the_diagnosis_in_the_destination_session() {
     let mock = MockProvider::openai(vec![openai_text("Missing dependency"), openai_text("Install it")]);
     let (_root, ctx) = fixture("openai", mock.port, "controlled");
@@ -621,7 +641,7 @@ fn auto_retry_keeps_the_diagnosis_in_the_destination_session() {
 #[test]
 fn diagnosis_followup_carries_only_the_plain_prompt_and_final_answer_once() {
     let mut answer = openai_text("First cause. Second cause.");
-    answer["choices"][0]["message"]["reasoning_content"] = json!("private analysis");
+    answer["choices"][0]["message"]["reasoning"] = json!("private analysis");
     let mock = MockProvider::openai(vec![
         openai_calls(&[("read", "list_instances", json!({}))]),
         answer,
@@ -657,6 +677,11 @@ fn diagnosis_followup_carries_only_the_plain_prompt_and_final_answer_once() {
     assert!(block_on(store.run("main", &ctx, follow(&stale))).is_err());
     store.cancel("main", &stale).unwrap();
     block_on(store.run("main", &ctx, follow(&id))).unwrap();
+    assert!(!store.lock().contains_key(&wake));
+    let step = store.lock()[&id].published.iter()
+        .find(|record| record.text() == Some("private analysis")).unwrap().step_id().to_owned();
+    assert_eq!(store.reasoning("main", &id, &step).unwrap().as_deref(), Some("private analysis"));
+    assert!(store.reasoning("second", &id, &step).is_err());
     let requests = mock.requests();
     let messages = requests[2]["messages"].as_array().unwrap();
     // Quote the exchange as data. A synthetic assistant message without

@@ -769,7 +769,7 @@
       "untitled": "Conversation {{number}}",
       "close": "Close current conversation",
       "limit": "Up to 3 conversations can be open at once",
-      "held": "Close an idle conversation to start the new crash diagnosis.",
+      "held": "Close an idle conversation to start the new diagnosis.",
       "working": "Replying"
     },
     "child": {

@@ -214,6 +214,7 @@
 .vx-threads__slot { display: contents; }
 .vx-threads__slot[data-switch="hidden"] .vx-assistant-shell { visibility: hidden; opacity: 0; }
 .vx-threads__slot[data-switch="pending"] .vx-assistant-shell { opacity: 0; }
+.vx-threads__slot[data-switch="pending"] :is(.vx-assistant-shell, .vx-assistant-shell *) { pointer-events: none; }
 .vx-threads__pane {
   display: flex;
   flex: 1 1 auto;

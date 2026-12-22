@@ -15,6 +15,7 @@ interface SwitchFrame {
   oldInert: boolean;
   oldAriaHidden: boolean;
   oldPointerEvents: string;
+  pendingInteractive: boolean;
 }
 interface SwitchTrace {
   clickedAt: number;
@@ -159,6 +160,7 @@ async function sampleSwitch(page: Page, tabIndex: number): Promise<SwitchTrace> 
         newTx: readTranslateX(after.pane),
         oldInert: outgoingSlot.hasAttribute("inert"),
         oldAriaHidden: outgoingSlot.getAttribute("aria-hidden") === "true",
+        pendingInteractive: newSlot.getAttribute("data-switch") === "pending" && getComputedStyle(after.pane!).pointerEvents !== "none",
         oldPointerEvents: outgoingShell ? getComputedStyle(outgoingShell).pointerEvents : "",
       });
       const settled = oldOpacity <= 0.001 && newOpacity >= 0.999
@@ -230,6 +232,7 @@ function assertSwitchTrace(trace: SwitchTrace, direction: "left" | "right") {
   expect(fieldDrop, `${direction} composer field flashed:\n${describeRelative(fieldDrop, trace.clickedAt)}`).toEqual([]);
   expect(moved.every((frame) => frame.oldInert && frame.oldAriaHidden),
     `${direction} outgoing layer stayed interactive or announced`).toBe(true);
+  expect(moved.some((frame) => frame.pendingInteractive)).toBe(false);
   expect(moved.every((frame) => frame.oldPointerEvents === "none"),
     `${direction} outgoing layer accepted pointer input`).toBe(true);
 

@@ -99,7 +99,7 @@ describe("LumenContext", () => {
     container.remove();
   });
 
-  it("fails closed when status IPC throws after previously being ready", async () => {
+  it("keeps Aurora mounted without send permission after a status IPC failure", async () => {
     commandMock.mockResolvedValueOnce(readyStatus);
     await mountProvider();
     expect(latest.configured).toBe(true);
@@ -114,9 +114,24 @@ describe("LumenContext", () => {
     await act(async () => {
       await latest.refreshStatus();
     });
+    expect(latest.configured).toBe(true);
+    expect(latest.open).toBe(true);
+    expect(latest.status?.ready).toBe(false);
+    expect(latest.proactive).toBe(false);
+    expect(latest.wakeRequest).toBeNull();
+  });
+
+  it("keeps the Aurora entry only for recoverable effort refusals", async () => {
+    commandMock.mockResolvedValue({ ...readyStatus, ready: false, notReadyReason: "unsupportedEffort" });
+    await mountProvider();
+    expect(latest.configured).toBe(true);
+    await act(async () => latest.openLumen());
+    expect(latest.open).toBe(true);
+    expect(latest.status?.ready).toBe(false);
+    commandMock.mockResolvedValue({ ...readyStatus, ready: false, notReadyReason: "keyMissing" });
+    await act(async () => { await latest.refreshStatus(); });
     expect(latest.configured).toBe(false);
     expect(latest.open).toBe(false);
-    expect(latest.wakeRequest).toBeNull();
   });
 
   it("clears pending wakeRequest when closing Lumen", async () => {
@@ -210,6 +225,7 @@ describe("LumenContext", () => {
 
     await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: title, instanceId: "version-1.21.1" } });
     expect(latest.wakeRequest?.reason).toContain(title);
+    expect(latest.wakeRequest).toMatchObject({ instanceId: "version-1.21.1", crashInstanceId: "version-1.21.1" });
     expect(latest.wakeRequest?.prompt).toBe('shell:assistant.wake.crashPrompt: instanceId "version-1.21.1"');
 
     await act(async () => latest.consumeWakeRequest());

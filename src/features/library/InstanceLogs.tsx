@@ -40,7 +40,7 @@ const GameLogRows = memo(function GameLogRows({ lines }: { lines: readonly GameL
 
 export function InstanceLogs({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
   const { t } = useTranslation();
-  const { running = [], lastGameId, run } = useLauncher();
+  const { data, running = [], lastGameId, run } = useLauncher();
   const [gameLog, setGameLog] = useState<GameLog | null>(null);
   const [logLoading, setLogLoading] = useState(true);
   const [logError, setLogError] = useState("");
@@ -224,6 +224,8 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
           <Button variant="ghost" size="sm" onClick={openLogs}>{t("library:openLogs")}</Button>
           <Button variant="ghost" size="sm" disabled={analyzing} loading={analyzing} onClick={() => void analyze()}>{t("library:workspace.analyzeLastError")}</Button>
           <LumenHelpButton
+            instanceId={instanceId}
+            instanceName={data?.instances.find(item => item.id === instanceId)?.name}
             when={Boolean(diagnosis && diagnosis.kind !== "empty") || hasLaunchDisclosure || hasError}
             label={t("shell:assistant.wake.askLogs")}
             reason={t("shell:assistant.wake.logReason", { target: instanceId ?? versionId })}

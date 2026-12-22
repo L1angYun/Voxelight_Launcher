@@ -574,7 +574,7 @@ impl Sessions {
                     }
                     let revision = dest.revision;
                     let profile = dest.profile.clone();
-                    let source = slots
+                    let origin = slots
                         .get_mut(source)
                         .filter(|s| {
                             s.wake
@@ -583,7 +583,10 @@ impl Sessions {
                                 && s.profile == profile
                         })
                         .ok_or(INVALID)?;
-                    Some(source.diagnosis.take().ok_or(INVALID)?)
+                    let diagnosis = origin.diagnosis.take().ok_or(INVALID)?;
+                    let published = std::mem::take(&mut origin.published);
+                    slots.remove(source);
+                    Some((diagnosis, published))
                 }
                 _ => None,
             };
@@ -600,7 +603,10 @@ impl Sessions {
             if !shift.is_zero() {
                 registry.extend_deadlines(shift);
             }
-            if let Some(diagnosis) = diagnosis {
+            if let Some((diagnosis, published)) = diagnosis {
+                // Keep the display records in the destination's byte budget, outside model history.
+                turn.steps.extend_from_slice(&published);
+                slot.published = published;
                 turn.history.push(diagnosis.context());
                 turn.ledger.close_diagnosis(&turn.history, diagnosis.shorter_context());
             }

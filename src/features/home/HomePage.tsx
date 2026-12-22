@@ -741,6 +741,8 @@ export function HomePage({
           <Button size="sm" variant="ghost" onClick={() => void copyLog()}>{t("home:copyLog")}</Button>
           {lumen.configured ? (
             <Button size="sm" variant="ghost" onClick={() => lumen.openLumen({
+              instanceId: crashInstanceId,
+              instanceName: data.instances.find(item => item.id === crashInstanceId)?.name ?? crashParam("name"),
               prompt: t("home:crashPrompt", { name: assistantTarget(crashInstanceId), code: noticeCode }),
             })}>{t("home:askLumen")}</Button>
           ) : null}

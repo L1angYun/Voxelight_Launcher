@@ -13,6 +13,9 @@ import { MOTION } from "../../design/motion";
 
 const homeStyles = isolatedStylesheetCss(readFileSync("src/features/home/home.css", "utf8"), ["features", "overrides"]);
 
+const lumen = vi.hoisted(() => ({ configured: false, openLumen: vi.fn() }));
+vi.mock("../../app/controller/LumenProvider", () => ({ useLumen: () => lumen }));
+
 const commandMock = vi.mocked(command);
 let mockLauncher: LauncherContextValue;
 let root: Root;
@@ -890,6 +893,21 @@ describe("HomePage stage", () => {
     expect(command).toHaveBeenCalledWith("set_active_game_folder", { path: "D:\\Games\\Packs" });
     expect(mockLauncher.reload).toHaveBeenCalledBefore(onOpenInstance);
     expect(onOpenInstance).toHaveBeenCalledWith("elsewhere", undefined);
+  });
+
+  it("drafts a question about the instance that crashed without granting a repair", async ({ onTestFinished }) => {
+    lumen.configured = true;
+    onTestFinished(() => { lumen.configured = false; });
+    const other = instance("aurora", "Aurora");
+    mockLauncher.data.instances.push(other);
+    mockLauncher.selectedInstance = other;
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: other.id } };
+    await render();
+    const ask = [...container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")]
+      .find(button => button.textContent === "让 Lumen 分析");
+    await act(async () => ask!.click());
+    expect(lumen.openLumen.mock.calls[0][0]).toMatchObject({ instanceId: other.id, instanceName: "Aurora" });
+    for (const field of ["autoSend", "crashInstanceId"]) expect(lumen.openLumen.mock.calls[0][0]).not.toHaveProperty(field);
   });
 
   it("shows another instance's crash in the dock only once the dock shows that instance", async () => {

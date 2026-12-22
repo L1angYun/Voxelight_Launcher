@@ -84,8 +84,14 @@ test("Aurora keeps drafts, live turns and child reports in their own conversatio
   await expect(fact).toBeInViewport({ ratio: 0.95, timeout: 2000 });
   const transcript = current.getByRole("log");
   await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(25);
-  // Switch before the next frame can deliver the scroll event.
+  // A visible fact can already fit at the top. Establish a real upward scroll.
+  await transcript.evaluate(async el => {
+    el.scrollTop = el.scrollHeight;
+    await new Promise(requestAnimationFrame);
+  });
+  await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBeGreaterThan(25);
   await transcript.evaluate(el => {
+    // Switch before the next frame can deliver the scroll event.
     el.scrollTop = 0;
     el.closest("dialog")!.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click();
   });

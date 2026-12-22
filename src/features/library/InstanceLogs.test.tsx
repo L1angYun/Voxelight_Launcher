@@ -25,7 +25,7 @@ const launcher = vi.hoisted(() => ({
   running: [] as { gameId: string; instanceId: string }[],
   run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
 }));
-vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: launcher.running, run: launcher.run }) }));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ data: { instances: [{ id: "fixture", name: "Aurora" }] }, running: launcher.running, run: launcher.run }) }));
 vi.mock("../../lib/nativePaths", () => ({ pickLauncherPath: vi.fn(async () => "C:\\out\\report.txt") }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
@@ -254,8 +254,9 @@ describe("instance logs workspace", () => {
     expect(beforeAnalysis).toBeDefined();
     await act(async () => ask()!.click());
     expect(lumen.openLumen).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining('instanceId "fixture"'), autoSend: true,
+      prompt: expect.stringContaining('instanceId "fixture"'), autoSend: true, instanceId: "fixture", instanceName: "Aurora",
     }));
+    expect(lumen.openLumen.mock.calls[0][0]).not.toHaveProperty("crashInstanceId");
   });
 
   it("does not offer Lumen for ordinary info lines in latest.log", async () => {
