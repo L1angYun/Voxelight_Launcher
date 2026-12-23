@@ -359,8 +359,9 @@
 .vx-settings-section .vx-settings-group {
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
-  column-gap: var(--space-5);
-  row-gap: var(--space-4);
+  /* One rhythm on every page: rows are --space-5 apart, and a note stays
+     --space-2 below the control it explains. */
+  gap: var(--space-5);
   min-width: 0;
   padding: var(--space-5) 0;
   border: 0;
@@ -393,6 +394,11 @@
   /* The 200% pseudo-locale appends one unbroken marker run to every string;
      without a break opportunity it escapes the reading column at 1050. */
   overflow-wrap: anywhere;
+}
+
+.vx-settings-section .vx-settings-group > :is(label, .vx-settings-labelled, .vx-settings-fields) + p,
+.vx-settings-section .vx-settings-group > p.vx-settings-explanation + p.vx-settings-explanation {
+  margin-block-start: calc(var(--space-2) - var(--space-5));
 }
 
 /* The first group continues the section header; no second rule under it. */
@@ -474,21 +480,24 @@
 .vx-settings-fields > label.vx-settings-check,
 .vx-settings-check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-4) 0;
 }
 
+/* The box centres on the name, however long the note below it is. */
 .vx-settings-check input {
   flex: 0 0 auto;
+  margin-block: calc((1lh - var(--check-size)) / 2);
+  font: var(--type-label);
   width: var(--check-size);
   height: var(--check-size);
   accent-color: var(--accent-indicator);
 }
 
-.vx-settings-check span {
+.vx-settings-check > span {
   display: grid;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 .vx-settings-fields > .vx-settings-notifications,
@@ -514,10 +523,6 @@
   color: var(--text-primary);
   font: var(--type-label);
   cursor: pointer;
-}
-
-.vx-settings-check small span {
-  display: inline;
 }
 
 .vx-settings-daylight-row {
@@ -558,6 +563,7 @@
 /* Java summary: one quiet meta line under the memory-mode field. */
 .vx-settings-section [data-settings-target="java-memory-mode"] + .vx-action-row {
   align-items: center;
+  margin-block-start: calc(var(--space-2) - var(--space-5));
   color: var(--text-secondary);
   font: var(--type-meta);
 }
@@ -643,7 +649,6 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-2) var(--space-3);
-  padding-block: var(--space-2);
 }
 
 .vx-assistant-test > .vx-button {
@@ -1332,17 +1337,8 @@
 
 .vx-settings-background-controls {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-5);
   max-width: 640px;
-}
-
-.vx-settings-background-controls .vx-settings-check {
-  padding: var(--space-1) 0;
-}
-
-/* Separate the ambient sub-block from the image-only controls below it. */
-.vx-settings-background-controls > .vx-action-row {
-  margin-block-start: var(--space-2);
 }
 
 .vx-settings-range {
@@ -1378,7 +1374,6 @@
 @container (max-width: 720px) {
   .vx-settings-section .vx-settings-group {
     grid-template-columns: minmax(0, 1fr);
-    row-gap: var(--space-3);
   }
 
   .vx-settings-section .vx-settings-group > *,
@@ -1391,8 +1386,8 @@
     grid-row: auto;
   }
 
-  .vx-settings-section .vx-settings-group > h3 + p {
-    margin-block-end: var(--space-1);
+  .vx-settings-section .vx-settings-group > h3 {
+    margin-block-end: calc(var(--space-3) - var(--space-5));
   }
 }
 

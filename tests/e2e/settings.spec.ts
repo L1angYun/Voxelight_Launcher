@@ -342,3 +342,35 @@ test("the update source, channel, and the startup check save at once", async ({ 
     { checkForUpdates: false, updateSource: "gitee", updateChannel: "beta" },
   ]);
 });
+
+test("every row of a settings page stands as far from the next", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installLauncherFixture(page, { language: "zh-CN" });
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "设置", exact: true }).click();
+  await page.locator(".vx-settings-nav").getByRole("button", { name: "外观", exact: true }).click();
+  await expect(page.locator('[data-settings-target="appearance-background-world"]')).toBeVisible();
+  const checks = await page.evaluate(() => {
+    const lists = [...document.querySelectorAll(".vx-settings-background-controls, .vx-settings-group:has([data-settings-target='appearance-sound']) .vx-settings-fields")];
+    const gaps = lists.flatMap((list) => {
+      const rows = [...list.children].map(row => row.getBoundingClientRect()).filter(row => row.height > 0);
+      const tops = [...new Set(rows.map(row => Math.round(row.top)))].sort((a, b) => a - b);
+      return tops.slice(1).map((top, index) => {
+        const above = rows.filter(row => Math.round(row.top) === tops[index]);
+        return Math.round(top - Math.max(...above.map(row => row.bottom)));
+      });
+    });
+    const boxes = [...document.querySelectorAll(".vx-settings-check")].map((row) => {
+      const box = row.querySelector("input")!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(row.querySelector(":scope > span")!);
+      const line = range.getClientRects()[0];
+      return Math.abs((box.top + box.bottom) / 2 - (line.top + line.bottom) / 2);
+    });
+    return { gaps, boxes };
+  });
+  expect(checks.gaps.length).toBeGreaterThan(5);
+  expect(new Set(checks.gaps)).toEqual(new Set([24]));
+  expect(checks.boxes.length).toBeGreaterThan(4);
+  expect(Math.max(...checks.boxes)).toBeLessThanOrEqual(1.5);
+});
