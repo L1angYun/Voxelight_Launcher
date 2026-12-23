@@ -3827,16 +3827,8 @@ fn write_backup(
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let dependencies = crate::modpacks::instance_dependencies(state, value).unwrap_or_default();
     if loader_switch {
-        for backup in backup_history(&folder, &value.id)?.backups {
-            sync_checkpoint(state)?;
-            let same = read_backup(Path::new(&backup.path)).is_ok_and(|archive| {
-                archive.files == files
-                    && archive.dependencies == dependencies
-                    && same_instance(&archive.instance, value).unwrap_or(false)
-            });
-            if same && archive_holds(state, Path::new(&backup.path), &files)? {
-                return Ok(InstanceBackup { reused: true, ..backup });
-            }
+        if let Some(backup) = reusable_backup(state, value, &folder, &source, &files, &dependencies)? {
+            return Ok(backup);
         }
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -3872,13 +3864,45 @@ fn write_backup(
     })
 }
 
-/// Whether every file in the archive still reads back as recorded. The list
-/// alone cannot tell: an old archive may have been damaged on the drive.
-/// Only a cancelled task is an error.
+/// The newest backup that already holds the instance as it is. Like a new one,
+/// it counts only if the files have not changed while it was being checked.
+fn reusable_backup(
+    state: &LauncherState,
+    value: &Instance,
+    folder: &Path,
+    source: &Path,
+    files: &[FileRecord],
+    dependencies: &BTreeMap<String, String>,
+) -> Result<Option<InstanceBackup>, String> {
+    for backup in backup_history(folder, &value.id)?.backups {
+        sync_checkpoint(state)?;
+        let same = read_backup(Path::new(&backup.path)).is_ok_and(|archive| {
+            archive.files == files
+                && archive.dependencies == *dependencies
+                && same_instance(&archive.instance, value).unwrap_or(false)
+        });
+        if same && archive_holds(state, Path::new(&backup.path), files)? {
+            if collect_instance_files_controlled(source, Some(state))? != files {
+                return Err(BACKUP_CHANGED.into());
+            }
+            return Ok(Some(InstanceBackup { reused: true, ..backup }));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the archive holds the listed files, each as recorded, and nothing
+/// else: a restore refuses anything more. The list alone cannot tell, since an
+/// old archive may have been damaged on the drive. Only a cancelled task is an
+/// error.
 fn archive_holds(state: &LauncherState, path: &Path, files: &[FileRecord]) -> Result<bool, String> {
     let Some(mut zip) = fs::File::open(path).ok().and_then(|file| ZipArchive::new(file).ok()) else {
         return Ok(false);
     };
+    // The manifest is an entry of its own.
+    if zip.len() != files.len() + 1 {
+        return Ok(false);
+    }
     for record in files {
         sync_checkpoint(state)?;
         let Ok(mut entry) = zip.by_name(&record.relative) else {
@@ -8725,6 +8749,40 @@ mod backup_recovery_tests {
             .block_on(run_loader_switch(&state, &registered, LoaderSwitchBackup::Required, "forge", "52.0.10", async { forge_install() }))
             .unwrap();
         assert_eq!(change.backup_id, Some(fresh.id));
+    }
+
+    #[test]
+    fn a_reused_backup_is_one_a_restore_would_take() {
+        let (root, state, registered) = loader_switch_fixture("loader-switch-reuse-checks");
+        let runtime = runtime();
+        let (state2, value) = (state.clone(), registered.clone());
+        let manual = blocking(&runtime, move || backup_inner(&state2, &value)).unwrap();
+
+        // The instance changed while the archive was being checked.
+        let source = root.path().join("game/instances/survival");
+        let folder = Path::new(&manual.path).parent().unwrap().to_path_buf();
+        let files = collect_instance_files_controlled(&source, None).unwrap();
+        let reusable = || {
+            let (state, value, folder, source, files) =
+                (state.clone(), registered.clone(), folder.clone(), source.clone(), files.clone());
+            blocking(&runtime, move || {
+                let dependencies = crate::modpacks::instance_dependencies(&state, &value).unwrap_or_default();
+                reusable_backup(&state, &value, &folder, &source, &files, &dependencies)
+            })
+        };
+        played(&root, 1);
+        assert_eq!(reusable().unwrap_err(), BACKUP_CHANGED);
+        fs::write(source.join("saves/world/level.dat"), b"world").unwrap();
+        assert_eq!(reusable().unwrap().unwrap().id, manual.id);
+
+        // A file the list does not name makes a restore refuse the archive.
+        let archive = fs::OpenOptions::new().read(true).write(true).open(&manual.path).unwrap();
+        let mut zip = ZipWriter::new_append(archive).unwrap();
+        zip.start_file("extra.txt", backup_file_options(5)).unwrap();
+        zip.write_all(b"extra").unwrap();
+        zip.finish().unwrap();
+        let fresh = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
+        assert_ne!(fresh.id, manual.id);
     }
 
     #[test]
