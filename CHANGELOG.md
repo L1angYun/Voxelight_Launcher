@@ -43,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A refused reply gives your message back.** If the service's reply cannot be continued and a new conversation starts, your message returns to the message box instead of being left behind.
 - **The launch title stays still.** Status changes on Home no longer shift the title, the instance selector and the hotbar by a few pixels.
 - **The folder button on Home keeps its colour.** After you came back from another page it turned grey, as if it were disabled, and the panel around it lost its frosted glass. It also flashed grey for a moment at startup.
+- **The last page you choose is the one that opens.** Going back to a page right after leaving it could be ignored while the other page was still loading.
 - **Lumen stays at the latest message.** Opening or closing a conversation tab no longer cuts off the last line or shows the "Jump to latest" button by mistake.
 - **Lumen's glass stays frosted while its window opens and closes.** The world behind it no longer shows through sharply during the fade.
 

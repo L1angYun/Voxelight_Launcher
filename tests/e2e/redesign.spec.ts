@@ -23,6 +23,27 @@ test("floating navigation labels and native window actions remain visible at bot
   }
 });
 
+test("the last page asked for wins, even before the one before it has appeared", async ({ page }) => {
+  await installLauncherFixture(page);
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  // The second click comes before the first page has been drawn at all.
+  const ask = (...pages: string[]) => page.evaluate(async (pages) => {
+    for (const id of pages) {
+      document.querySelector<HTMLElement>(`button[data-page="${id}"]`)!.click();
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    }
+  }, pages);
+  const stage = page.locator("[data-page-stage]");
+  await ask("settings", "home");
+  await page.waitForTimeout(1500);
+  await expect(stage).toHaveCount(1);
+  await expect(stage).toHaveAttribute("data-page-stage", "home");
+  await ask("library", "settings");
+  await expect(page.locator('[data-page-stage="settings"]')).toHaveCSS("opacity", "1");
+  await expect(stage).toHaveCount(1);
+});
+
 test("reduced motion keeps a usable scene and launch action across page changes", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await installLauncherFixture(page);

@@ -427,8 +427,11 @@ function AppShellContent() {
   const { notify } = useToast();
   const leaveGuard = useLeaveGuardController();
   const navigationPending = useRef(false);
+  // The page last asked for. `page` follows once the new page has been drawn.
+  const lastAsked = useRef(page);
 
   function commitNavigation(nextPage: NavigationPage, fixedDirection?: number, opener: HTMLElement | null = null) {
+    lastAsked.current = nextPage;
     if (nextPage !== "home") hasLeftHome.current = true;
     if (mainRef.current?.contains(document.activeElement) || document.activeElement === document.body) {
       mainRef.current?.focus({ preventScroll: true });
@@ -446,7 +449,8 @@ function AppShellContent() {
 
   function navigate(nextPage: NavigationPage, fixedDirection?: number, onCommit?: () => void, restoreOpener = false) {
     if (navigationPending.current) return;
-    if (nextPage === page && !onCommit) {
+    const from = lastAsked.current;
+    if (nextPage === from && !onCommit) {
       setNavResetTick(tick => tick + 1);
       mainRef.current?.scrollTo?.({ top: 0, behavior: "auto" });
       return;
@@ -463,8 +467,8 @@ function AppShellContent() {
         }
         const returnFocus = restoreOpener ? layerHistory.entry?.opener ?? null : null;
         if (isLayerPage(nextPage)) {
-          if (!isLayerPage(page)) layerHistory.enter(page, opener);
-        } else if (isLayerPage(page)) {
+          if (!isLayerPage(from)) layerHistory.enter(from, opener);
+        } else if (isLayerPage(from)) {
           await layerHistory.leave();
         }
         if (nextPage !== "library") setDetailRequest(undefined);
