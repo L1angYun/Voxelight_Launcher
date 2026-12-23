@@ -111,19 +111,28 @@ mod native {
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(&app.config().identifier))
     }
 
-    pub(super) fn disabled(app: &AppHandle) -> Result<Option<bool>> {
-        Ok(match notifier(app)?.Setting()? {
-            NotificationSetting::Enabled => Some(false),
-            NotificationSetting::DisabledForApplication
-            | NotificationSetting::DisabledForUser
-            | NotificationSetting::DisabledByGroupPolicy => Some(true),
+    /// Windows does not know an app before its first notification, and until then it
+    /// answers with an error. That is no refusal: the first one has to be shown.
+    pub(super) fn refused(setting: Result<NotificationSetting>) -> Option<bool> {
+        match setting {
+            Ok(NotificationSetting::Enabled) => Some(false),
+            Ok(
+                NotificationSetting::DisabledForApplication
+                | NotificationSetting::DisabledForUser
+                | NotificationSetting::DisabledByGroupPolicy
+                | NotificationSetting::DisabledByManifest,
+            ) => Some(true),
             _ => None,
-        })
+        }
+    }
+
+    pub(super) fn disabled(app: &AppHandle) -> Result<Option<bool>> {
+        Ok(refused(notifier(app)?.Setting()))
     }
 
     pub(super) fn show(app: &AppHandle, tag: &str, id: &str, title: &str, body: &str) -> Result<bool> {
         let notifier = notifier(app)?;
-        if notifier.Setting()? != NotificationSetting::Enabled {
+        if refused(notifier.Setting()) == Some(true) {
             eprintln!("[voxelight/notifications] Windows 已禁用通知。");
             return Ok(false);
         }
@@ -178,6 +187,17 @@ mod tests {
         ] {
             assert_eq!(tag(id), None);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_app_windows_has_not_met_yet_may_show_its_first_notification() {
+        use windows::{core::Error, Win32::Foundation::ERROR_NOT_FOUND, UI::Notifications::NotificationSetting};
+        let unknown = Err(Error::from_hresult(ERROR_NOT_FOUND.to_hresult()));
+        assert_eq!(native::refused(unknown), None);
+        assert_eq!(native::refused(Ok(NotificationSetting::Enabled)), Some(false));
+        assert_eq!(native::refused(Ok(NotificationSetting::DisabledForApplication)), Some(true));
+        assert_eq!(native::refused(Ok(NotificationSetting::DisabledForUser)), Some(true));
     }
 
     #[cfg(windows)]
