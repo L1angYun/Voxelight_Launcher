@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [0.8.0-beta.3] - 2026-12-22
+## [0.8.0-beta.3] - 2026-12-23
 
 ### Added
 
@@ -23,6 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **The launch gate and campfire are part of the world.** The gate rises block by block behind your character, lights up once the arch closes and leaves as rising sparks when the game takes over. A clean exit lights a campfire on the ground beside you. Both take the light and material of the scene around them.
 - **Clouds and rain look better.** Clouds are layered banks that differ each time they drift in. Rain close to the camera falls in thin streaks instead of thick bars.
+- **The launch steps are clearer.** The steps ahead are named in one line with the current one in front. Six blocks beside them fill up as each step gets done, and a light runs along them to the gate once everything is ready.
+- **Deleting content shows what happens.** The row of a mod, resource pack or shader you delete dims at once and says "Deleting" while it waits. Then a light passes over it, the row breaks into its own pixels and the list closes up where you were. Lite fades it out, and reduced motion removes it directly.
+- **Loader changes reuse a backup.** If the instance has not changed since its last backup, changing the loader no longer writes a second copy. The backup is checked first, and a damaged one is never reused.
 - **Lumen moves more smoothly.** A message you send travels from the message box into its place while the welcome text fades out. The conversation glides to new text, and the approval card and a subagent's details open and close gradually. Maximizing and restoring the window start gently, so you can follow where it goes.
 
 ### Fixed
@@ -39,6 +42,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Lumen keeps your conversation when the service has a problem.** A failed status check or a thinking level the service refuses used to close the window and lose the conversation and your draft. Both now stay, and one button switches to a level that works.
 - **A refused reply gives your message back.** If the service's reply cannot be continued and a new conversation starts, your message returns to the message box instead of being left behind.
 - **The launch title stays still.** Status changes on Home no longer shift the title, the instance selector and the hotbar by a few pixels.
+- **The folder button on Home keeps its colour.** After you came back from another page it turned grey, as if it were disabled, and the panel around it lost its frosted glass. It also flashed grey for a moment at startup.
 - **Lumen stays at the latest message.** Opening or closing a conversation tab no longer cuts off the last line or shows the "Jump to latest" button by mistake.
 - **Lumen's glass stays frosted while its window opens and closes.** The world behind it no longer shows through sharply during the fade.
 
