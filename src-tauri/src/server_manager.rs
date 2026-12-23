@@ -2483,8 +2483,11 @@ mod tests {
     fn run<T>(future: impl std::future::Future<Output = T>) -> T {
         tokio::runtime::Runtime::new().unwrap().block_on(future)
     }
+    /// How long a fixture process may take. PowerShell alone can need more than
+    /// ten seconds to start on a busy CI runner. A test goes on as soon as it is ready.
+    const FIXTURE_TIMEOUT: Duration = Duration::from_secs(60);
     async fn wait_for(mut predicate: impl FnMut() -> bool) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        let deadline = std::time::Instant::now() + FIXTURE_TIMEOUT;
         while !predicate() {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -2991,7 +2994,7 @@ mod tests {
         let script = r#"
             $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
             $listener.Start()
-            $worker = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30' -WindowStyle Hidden -PassThru
+            $worker = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 180' -WindowStyle Hidden -PassThru
             [Console]::WriteLine("$($listener.LocalEndpoint.Port) $($worker.Id) $($worker.StartTime.ToFileTimeUtc())")
             [void][Console]::ReadLine()
             $worker.Kill()
@@ -3005,7 +3008,7 @@ mod tests {
             .kill_on_drop(true).spawn().unwrap();
         let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
         let mut ready = String::new();
-        tokio::time::timeout(Duration::from_secs(10), stdout.read_line(&mut ready)).await.unwrap().unwrap();
+        tokio::time::timeout(FIXTURE_TIMEOUT, stdout.read_line(&mut ready)).await.unwrap().unwrap();
         let mut values = ready.split_whitespace();
         let port = values.next().unwrap().parse().unwrap();
         let worker = Identity {
@@ -3030,7 +3033,7 @@ mod tests {
         let worker_stopped = process::wait_held(&worker, Duration::from_millis(250));
         if !stopped {
             drop(child.stdin.take());
-            tokio::time::timeout(Duration::from_secs(5), child.wait()).await.unwrap().unwrap();
+            tokio::time::timeout(FIXTURE_TIMEOUT, child.wait()).await.unwrap().unwrap();
         }
         assert!(registry.try_hold().is_some());
         assert_eq!(stopped, force && kind == Matching);
@@ -3558,7 +3561,7 @@ mod tests {
                     registry.monitor(child, receiver, old, id, dir, None).await;
                 }
             });
-            tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::time::timeout(FIXTURE_TIMEOUT, async {
                 while old.alive.load(Ordering::SeqCst) {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
@@ -3578,7 +3581,7 @@ mod tests {
             });
             registry.processes.lock().unwrap().insert(id.clone(), replacement.clone());
             drop(held_stdin);
-            tokio::time::timeout(Duration::from_secs(8), monitor)
+            tokio::time::timeout(FIXTURE_TIMEOUT, monitor)
                 .await
                 .expect("the old monitor did not finish")
                 .unwrap();
