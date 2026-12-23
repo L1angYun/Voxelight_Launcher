@@ -106,7 +106,7 @@ pub(crate) fn apply_helper_environment(
         command.env("SystemRoot", root).env("PATH", format!("{};{}", root.join("System32").display(), root.display()));
         command.current_dir(root.join("System32"));
     }
-    for name in ["LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE"] {
+    for name in ["SystemDrive", "LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE"] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }

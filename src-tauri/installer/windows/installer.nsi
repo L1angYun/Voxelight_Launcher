@@ -706,7 +706,7 @@ SectionEnd
 
 ; Up to 0.8.0-beta.2 every license text was a file of its own, over a thousand in all.
 ; They are now in THIRD_PARTY_LICENSES.txt. The inventory shows that the folder is ours.
-!macro RemoveSplitLicenses
+!macro RemoveOldFiles
   ${If} ${FileExists} "$INSTDIR\licenses\dependency-inventory.json"
     RMDir /r "$INSTDIR\licenses\cargo"
     RMDir /r "$INSTDIR\licenses\npm"
@@ -714,6 +714,8 @@ SectionEnd
     RMDir /r "$INSTDIR\licenses\lwjgl"
     RMDir /r "$INSTDIR\licenses\fonts\Doto"
     Delete "$INSTDIR\licenses\fonts\MiSans\README.md"
+    ; In-app updates by versions up to 0.8.0-beta.3 left a folder with this very name.
+    RMDir /r "$INSTDIR\%SystemDrive%"
   ${EndIf}
 !macroend
 
@@ -727,7 +729,7 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
-  !insertmacro RemoveSplitLicenses
+  !insertmacro RemoveOldFiles
 
   ; Copy resources
   {{#each resources_dirs}}
@@ -877,7 +879,7 @@ Section Uninstall
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
 
-  !insertmacro RemoveSplitLicenses
+  !insertmacro RemoveOldFiles
 
   ; Delete resources
   {{#each resources}}

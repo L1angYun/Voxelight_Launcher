@@ -6,6 +6,8 @@ pub mod payload;
 pub mod platform;
 pub mod process_scan;
 pub mod registry;
+#[path = "../../../src-tauri/src/system_drive.rs"]
+pub mod system_drive;
 pub mod webview2;
 pub mod webview_profile;
 mod request_ledger;

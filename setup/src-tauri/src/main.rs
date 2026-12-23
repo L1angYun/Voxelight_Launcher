@@ -30,6 +30,9 @@ fn main() {
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
 
+    // An older launcher starts Setup without it during an update.
+    voxelight_setup_lib::system_drive::restore();
+
     // Retain the release-tooling marker in the executable even when LTO and
     // symbol stripping would otherwise discard an unused constant.
     std::hint::black_box(voxelight_setup_lib::SETUP_BINARY_MARKER);

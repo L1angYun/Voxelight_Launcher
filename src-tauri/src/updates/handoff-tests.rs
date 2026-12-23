@@ -680,7 +680,7 @@ fn the_helper_copy_never_replaces_a_file_and_the_command_carries_only_fixed_valu
     assert_eq!(envs[helper::env::SHA256], sha(BYTES));
     assert_eq!(envs[helper::env::SIZE], BYTES.len().to_string());
     assert_eq!(PathBuf::from(&envs[helper::env::INSTALLER]), stage.installer);
-    let allowed = ["SystemRoot", "PATH", "LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE"];
+    let allowed = ["SystemRoot", "SystemDrive", "PATH", "LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE"];
     assert!(
         envs.keys().all(|key| key.starts_with("VOXELIGHT_UPD_") || allowed.iter().any(|name| name.eq_ignore_ascii_case(key))),
         "{envs:?}"
@@ -765,7 +765,7 @@ fn the_helper_really_runs_with_only_the_fixed_environment() {
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     // cmd.exe adds a few of its own; nothing else of this test process may arrive.
     let cmd_own = ["COMSPEC", "PATHEXT", "PROMPT"];
-    let allowed = ["SYSTEMROOT", "PATH", "LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE"];
+    let allowed = ["SYSTEMROOT", "SYSTEMDRIVE", "PATH", "LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE"];
     let keys: Vec<String> = text.lines().filter_map(|line| line.split_once('=').map(|(key, _)| key.to_ascii_uppercase())).collect();
     assert!(keys.iter().any(|key| key == "VOXELIGHT_UPD_SHA256"), "{text}");
     for key in &keys {
@@ -775,6 +775,44 @@ fn the_helper_really_runs_with_only_the_fixed_environment() {
         );
     }
     assert!(!keys.iter().any(|key| key == "CARGO" || key == "USERNAME"), "inherited variables are cleared");
+}
+
+/// Started by the test below with the helper's environment.
+#[cfg(windows)]
+#[test]
+#[ignore = "a probe, not a test"]
+fn print_the_environment_for_the_installer() {
+    // Folders of Windows only: the rest of the environment is private.
+    for (name, value) in super::process::user_environment().unwrap() {
+        let name = name.to_string_lossy();
+        if ["ProgramData", "ALLUSERSPROFILE", "PUBLIC", "ProgramFiles", "SystemDrive", "PSModulePath"].contains(&name.as_ref()) {
+            println!("{name}={}", value.to_string_lossy());
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn the_installer_and_the_new_launcher_get_every_folder_of_windows() {
+    let stage = Stage::new();
+    let package = super::manifest::Package {
+        version: (0, 7, 0).into(),
+        tag: "v0.7.0".into(),
+        file_name: installer_name((0, 7, 0)),
+        size: BYTES.len() as u64,
+        sha256: sha(BYTES),
+        source: Source::GitHub,
+    };
+    let staged = super::download::StagedUpdate::for_test(stage.directory.clone(), stage.installer.clone(), package);
+    let exe = std::env::current_exe().unwrap();
+    let mut command = std::process::Command::new(&exe);
+    command.args(["--ignored", "--nocapture", "print_the_environment_for_the_installer"]);
+    install::apply_helper_environment(&mut command, &staged, Identity { pid: 1, created: 2 }, &exe, "error", "logs");
+    let output = command.output().unwrap();
+    staged.hand_off();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(text.contains("ProgramData="), "{text}");
+    assert!(!text.contains("%SystemDrive%"), "{text}");
 }
 
 #[test]

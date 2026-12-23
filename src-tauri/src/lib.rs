@@ -44,6 +44,7 @@ mod server_manager;
 mod servers;
 mod source_select;
 mod storage;
+pub mod system_drive;
 mod updates;
 
 use std::{fs, path::Path};

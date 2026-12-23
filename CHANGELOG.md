@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Updating inside the launcher leaves no stray folder.** The launcher that opened after such an update, and the games started from it, missed one Windows variable until the next restart. Windows then kept about 1 MB of caches in a folder named `%SystemDrive%` next to the program. The setup removes that folder.
+
 ## [0.8.0-beta.3] - 2026-12-23
 
 ### Added
