@@ -244,12 +244,14 @@ export function SettingsPage({
   }, []);
 
   // Another surface (preset import, factory reset, a save from somewhere else)
-  // publishes a new canonical config. Adopt it only while this page has no
-  // draft of its own, so an in-flight edit is never overwritten.
+  // publishes a new canonical config. Adopt it under the edits of this page: they
+  // are never overwritten, and an old value they left alone is never saved again.
   useEffect(() => {
+    const previous = savedRef.current;
     savedRef.current = launcherData.config;
-    if (runningRef.current || dirtyRef.current) return;
-    const next = launcherData.config;
+    if (runningRef.current) return;
+    const next = dirtyRef.current
+      ? { ...launcherData.config, ...configChanges(previous, draftRef.current) } : launcherData.config;
     if (draftRef.current.assistant !== next.assistant || Object.keys(configChanges(draftRef.current, next)).length) {
       draftRef.current = next;
       setDraft(next);

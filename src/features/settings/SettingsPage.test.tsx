@@ -1296,6 +1296,19 @@ describe("credentials and section guards", () => {
     expect(container.querySelector(".vx-assistant-test__result")?.textContent).toContain("Connected");
   });
 
+  it("does not save an old value again that changed elsewhere under an unsaved edit", async () => {
+    mockLauncher.config = { ...mockLauncher.config, worldWeather: "clouds" };
+    mockLauncher.data.config = mockLauncher.config;
+    await render();
+    await click("Appearance");
+    await select("Theme", "light");
+    mockLauncher.data = { ...mockLauncher.data, config: { ...mockLauncher.data.config, worldWeather: "rain" } };
+    await render();
+    await settleSave();
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+    expect(savedPatch()).toEqual({ theme: "light" });
+  });
+
   it("adopts a cloned profile revision before saving a key without resubmitting the old draft", async () => {
     const baseUrl = "https://api.deepseek.com";
     mockLauncher.config = { ...mockLauncher.config, assistantProvider: "openai", assistantBaseUrl: baseUrl,
