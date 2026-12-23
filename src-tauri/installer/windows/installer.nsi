@@ -713,6 +713,7 @@ SectionEnd
     RMDir /r "$INSTDIR\licenses\toolchain"
     RMDir /r "$INSTDIR\licenses\lwjgl"
     RMDir /r "$INSTDIR\licenses\fonts\Doto"
+    Delete "$INSTDIR\licenses\fonts\MiSans\README.md"
   ${EndIf}
 !macroend
 
