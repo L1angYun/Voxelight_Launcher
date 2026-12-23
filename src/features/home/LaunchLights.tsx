@@ -20,16 +20,15 @@ function GateFlight() {
   useLayoutEffect(() => {
     const node = path.current;
     const home = node?.closest(".vx-home");
-    const step = home?.querySelector('[data-launch-step="starting"] .vx-launch-steps__node');
-    const dock = step?.closest("[data-home-dock]");
+    const block = home?.querySelector(".vx-launch-steps__block:last-child");
+    const dock = block?.closest("[data-home-dock]");
     const matrix = node?.getScreenCTM();
-    if (!node || !step || !dock || !matrix) return;
+    if (!node || !block || !dock || !matrix) return;
     const inverse = matrix.inverse();
-    const icon = step.getBoundingClientRect();
-    const edge = dock.getBoundingClientRect().right;
-    const { x, y } = new DOMPoint(icon.left + icon.width / 2, icon.bottom + icon.height * .375).matrixTransform(inverse);
-    const bend = new DOMPoint(edge, icon.bottom).matrixTransform(inverse).x;
-    // Stay in the gap below the caption until clear of the glass.
+    const from = block.getBoundingClientRect();
+    const { x, y } = new DOMPoint(from.right, from.top + from.height / 2).matrixTransform(inverse);
+    // Straight on, along the row, until clear of the glass.
+    const bend = new DOMPoint(dock.getBoundingClientRect().right, from.top).matrixTransform(inverse).x;
     if (![x, y, bend].every(Number.isFinite) || bend >= FOOT.x - 12) return;
     const lift = Math.min(116, (FOOT.x - bend) / 3);
     node.setAttribute("d", `M${x} ${y}H${bend}C${bend + lift} ${y} ${FOOT.x - lift} ${FOOT.y - lift} ${FOOT.x} ${FOOT.y}`);

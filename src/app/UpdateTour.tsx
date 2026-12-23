@@ -87,7 +87,7 @@ export function UpdateStart() {
     <div className="vx-oobe__stack vx-arrive">
       <div className="vx-oobe__panel">
         <span className="vx-oobe__label">{t("shell:tour.update.start.example")}</span>
-        <LaunchSteps current="files" failed={false} checkAccount={false} />
+        <LaunchSteps current="files" failed={false} checkAccount={false} fraction={.4} />
       </div>
       <div className="vx-oobe__panel vx-oobe__lumen">
         <LumenStar />

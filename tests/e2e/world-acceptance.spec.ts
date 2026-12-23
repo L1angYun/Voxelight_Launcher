@@ -383,7 +383,7 @@ appearanceTest.describe("round 2 anchored island acceptance", () => {
 
 const targets: ContrastTarget[] = [
   { name: "title", selector: ".vx-home__console-name", minimum: 3, nominalDuringIntro: true },
-  { name: "metadata", selector: ".vx-home__meta li, .vx-launch-steps__label > span:not([data-hidden])", minimum: 4.5, nominalDuringIntro: true },
+  { name: "metadata", selector: '.vx-home__meta li, .vx-launch-steps li:not([data-state="past"])', minimum: 4.5, nominalDuringIntro: true },
   { name: "operation", selector: ".vx-launch-console__content:not([inert]) .vx-button:not(.vx-button--icon) .vx-button__label", minimum: 4.5, optional: true },
   { name: "preparation", selector: ".vx-launch-console__stage, .vx-launch-console__status-line[data-visibility='visible'] .vx-launch-console__status-text", minimum: 4.5, optional: true },
   { name: "progress value", selector: ".vx-launch-console__progress-text", minimum: 4.5, optional: true },
@@ -438,6 +438,12 @@ async function installControlledLaunch(page: Page) {
       },
     };
   });
+}
+
+/** The names of the launch steps have glided to their places. */
+async function stepNamesSettled(page: Page) {
+  await expect(page.locator('.vx-launch-steps li[data-state="active"]')).toHaveCSS("opacity", "1");
+  await expect.poll(() => page.locator(".vx-launch-steps ol").evaluate(list => list.getAnimations({ subtree: true }).length)).toBe(0);
 }
 
 async function captureState(page: Page, directory: string, state: string, recorded?: WorldContrastReport,
@@ -573,7 +579,7 @@ for (const theme of ["dark", "light"] as const) for (const [width, height] of [[
     await page.getByRole("button", { name: "启动游戏", exact: true }).click();
     await expect(scene).toHaveAttribute("data-world-phase", "preparing");
     await expect(page.getByText("27%", { exact: true })).toBeVisible();
-    await expect(page.locator(".vx-launch-steps__label > span:not([data-hidden])")).toHaveCSS("opacity", "1");
+    await stepNamesSettled(page);
     await expect(page.locator(".vx-launch-console__content[data-launch-content='preparing']")).toHaveCSS("opacity", "1");
     await expect(page.locator(".vx-launch-console__status-line[data-visibility='visible']")).toHaveCSS("opacity", "1");
     await expect.poll(async () => {
@@ -587,7 +593,7 @@ for (const theme of ["dark", "light"] as const) for (const [width, height] of [[
     for (const [stage, local, percent, minRatio] of [["natives", .5, "70%", .7], ["account-check", .75, "95%", .9]] as const) {
       await page.evaluate(({ stage, local }) => (window as ControlledWindow).__worldAcceptanceFixture!.progress(stage, local), { stage, local });
       await expect(page.getByText(percent, { exact: true })).toBeVisible();
-      await expect(page.locator(".vx-launch-steps__label > span:not([data-hidden])")).toHaveCSS("opacity", "1");
+      await stepNamesSettled(page);
       await expect(page.locator('[data-launch-stage-layer="in"]')).toHaveCSS("opacity", "1");
       await expect.poll(async () => {
         const front = Number(await scene.getAttribute("data-world-front"));

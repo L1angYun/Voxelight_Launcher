@@ -982,7 +982,8 @@ export function LaunchConsole({
       <span className="sr-only" role="status" aria-atomic="true" data-launch-announcement>{announcement}</span>
       {meta || currentStep ? (
         <div className="vx-launch-console__meta">
-          {currentStep ? <LaunchSteps current={currentStep} failed={!!failedStep} checkAccount={reading?.checkAccount ?? checkAccount} /> : meta}
+          {currentStep ? <LaunchSteps current={currentStep} failed={!!failedStep}
+            checkAccount={reading?.checkAccount ?? checkAccount} fraction={fillScale} /> : meta}
         </div>
       ) : null}
       {picker ? <div className="vx-launch-console__picker" data-no-world-interaction>{picker}</div> : null}
