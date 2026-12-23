@@ -49,6 +49,7 @@
                       "versionColumn":  "バージョン",
                       "sourceColumn":  "取得元",
                       "localSource":  "ローカル",
+                      "deleting": "削除中",
                       "selectFile":  "{{name}} を選択",
                       "toggleResource":  "{{name}} を有効にする",
                       "fileActions":  "{{name}} の操作",

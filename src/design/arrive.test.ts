@@ -41,7 +41,7 @@ describe("list arrival", () => {
     const lists: [string, RegExp][] = [
       ["src/features/library/LibraryPage.tsx", /"vx-instance-sheet vx-arrive"/],
       ["src/features/library/InstanceWorlds.tsx", /vx-worlds__list vx-arrive/],
-      ["src/features/library/InstanceContent.tsx", /"vx-content-table__rows",\s+visible\.length > 0 && !searchActive && "vx-row-arrive"/],
+      ["src/features/library/InstanceContent.tsx", /"vx-content-table__rows",\s+rows\.length > 0 && !searchActive && "vx-row-arrive"/],
       ["src/features/library/InstanceContent.tsx", /vx-content-table vx-resource-list vx-arrive/],
       ["src/features/library/CreateInstanceDialog.tsx", /vx-create-version-list vx-arrive/],
       ["src/features/downloads/TaskList.tsx", /"vx-task-list vx-arrive"/],

@@ -163,8 +163,18 @@
   .vx-content-name small { display: flex; flex-wrap: wrap; gap: var(--space-2); overflow: hidden; color: var(--text-tertiary); font: var(--type-meta); text-overflow: ellipsis; }
   .vx-content-version,
   .vx-content-source { color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .vx-content-state { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+  .vx-content-state { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
   .vx-content-name .vx-content-update { color: var(--accent-ink); }
+  /* A row waiting to be deleted steps back at once. Its state cell says why a
+     moment later, so a quick deletion never flashes the words; a row that is
+     already falling apart keeps whatever it showed. */
+  .vx-resource-file-row { transition: opacity var(--duration-fast) var(--ease-out); }
+  .vx-resource-file-row[data-pending] { opacity: var(--opacity-decor-strong); }
+  .vx-content-pending { position: absolute; inset-inline-end: 0; color: var(--text-secondary); font: var(--type-meta); white-space: nowrap; animation: vx-content-pending var(--duration-fast) var(--ease-out) var(--duration-fast) backwards; }
+  .vx-content-pending ~ * { opacity: 0; animation: vx-content-yield var(--duration-fast) var(--ease-out) var(--duration-fast) backwards; }
+  .vx-resource-file-row[data-leaving] .vx-content-state > * { animation-play-state: paused; }
+  @keyframes vx-content-pending { from { opacity: 0; } }
+  @keyframes vx-content-yield { from { opacity: 1; } }
   .vx-content-row > [role="cell"]:last-child { display: flex; justify-content: flex-end; }
   /* The empty state is still one full-width row in the Content table, so the
      first row after the toolbar always measures the workspace's real width. */

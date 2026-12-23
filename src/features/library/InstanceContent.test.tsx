@@ -151,6 +151,93 @@ describe("instance content workspace", () => {
     expect(container.querySelectorAll('[role="switch"][aria-label*="Gamma"]')).toHaveLength(2);
   });
 
+  async function deleteFromMenu(name: string) {
+    const more = container.querySelector<HTMLButtonElement>(`.vx-content-more[aria-label*="${name}"]`)!;
+    Object.defineProperty(more, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 38, 38) });
+    await act(async () => more.click());
+    const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Delete")!;
+    await act(async () => { remove.click(); for (let i = 0; i < 12; i += 1) await Promise.resolve(); });
+  }
+  const row = (name: string) => [...container.querySelectorAll<HTMLElement>(".vx-resource-file-row")]
+    .find((item) => item.textContent?.includes(name));
+
+  it("says on the row that the file is being deleted, and takes it back when that fails", async () => {
+    let settle!: { resolve: (value: unknown) => void; reject: (reason: unknown) => void };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "delete_local_resources"
+      ? new Promise((resolve, reject) => { settle = { resolve, reject }; }) : normal(name, args));
+    await render();
+    await deleteFromMenu("Gamma");
+    expect(row("Gamma")!.dataset.pending).toBe("");
+    expect(row("Gamma")!.getAttribute("aria-busy")).toBe("true");
+    expect(row("Gamma")!.textContent).toContain("Deleting");
+    expect(row("Alpha")!.dataset.pending).toBeUndefined();
+    expect(row("Alpha")!.textContent).not.toContain("Deleting");
+    await act(async () => { settle.reject({ code: "resource.unavailable" }); for (let i = 0; i < 24; i += 1) await Promise.resolve(); });
+    expect(row("Gamma")!.dataset.pending).toBeUndefined();
+    expect(row("Gamma")!.textContent).not.toContain("Deleting");
+  });
+
+  it("reports a deletion beside the list, so that the rows closing up are not pushed away", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "delete_local_resources" ? { deleted: ["gamma.jar"] } : normal(name, args));
+    notify.mockClear();
+    await render();
+    await deleteFromMenu("Gamma");
+    expect(notify.mock.calls.map(([toast]) => [toast.kind, toast.message])).toEqual([["success", "1 resource permanently deleted from disk."]]);
+    expect(container.textContent).not.toContain("permanently deleted");
+  });
+
+  it("keeps a deleted row in its place, as it was, until it has gone", async () => {
+    appearance.effects = "full";
+    appearance.reducedMotion = false;
+    const animations: Array<{ cancel: () => void }> = [];
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    HTMLElement.prototype.animate = function animate() {
+      const animation = { cancel: vi.fn(), finished: Promise.resolve(), addEventListener: vi.fn() };
+      animations.push(animation);
+      return animation as unknown as Animation;
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(new Proxy({}, {
+      get: (_, key) => key === "getImageData" ? () => ({ width: 1, height: 1, data: new Uint8ClampedArray(4) }) : () => {},
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D);
+    try {
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name !== "delete_local_resources") return normal(name, args);
+        files.mod = [];
+        return { deleted: ["alpha.jar"] };
+      });
+      await render();
+      await act(async () => container.querySelector<HTMLInputElement>('input[aria-label*="Alpha"]')!.click());
+      const order = () => [...container.querySelectorAll<HTMLElement>(".vx-resource-file-row strong")].map((item) => item.textContent);
+      const before = order();
+      await deleteFromMenu("Alpha");
+      expect(order()).toEqual(before);
+      const leaving = row("Alpha")!;
+      expect(leaving.dataset.leaving).toBe("");
+      expect(leaving.hasAttribute("inert")).toBe(true);
+      expect(leaving.getAttribute("aria-hidden")).toBe("true");
+      expect(leaving.querySelector<HTMLInputElement>("input")!.checked).toBe(true);
+      // Everything that counts files already goes by what is left.
+      expect(container.textContent).toContain("All (2)");
+      expect(container.querySelector(".vx-tray, .vx-fluid-tray")).toBeNull();
+      // Run the frames a second on.
+      await act(async () => {
+        const start = performance.now();
+        for (let at = 0; at < 1500; at += 100) for (const frame of frames.splice(0)) frame(start + at);
+      });
+      expect(row("Alpha")).toBeUndefined();
+      expect(order()).toEqual(before.slice(1));
+    } finally {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });
+
   it("names the file when its own menu deletes it, whatever is ticked", async () => {
     await render();
     const check = container.querySelector<HTMLInputElement>('input[aria-label*="Alpha"]')!;

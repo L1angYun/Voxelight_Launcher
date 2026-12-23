@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   Download,
   FileText,
@@ -33,6 +33,8 @@ import { SectionPanel } from "../../components/ui/SectionPanel";
 import { cn } from "../../lib/utils";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
+import { dismissRows } from "../../visual/lattice/crumble";
+import { useMotionTier } from "../../design/useMotionTier";
 import { useWorkspaceContent, workspaceFileKey, workspaceRowKeys, type WorkspaceResourceKind } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
 import { displayName, visibleResources } from "./localContentFilter";
@@ -239,6 +241,24 @@ function AddContentMenu({ label, items }: { label: string; items: readonly AddCo
   </>;
 }
 
+/**
+ * One file. While it waits to be deleted its state cell says so. Once deleted it
+ * stays as it last looked, out of reach, until the list has seen it off.
+ */
+function ResourceRow({ pending, leaving, children }: { pending: boolean; leaving: boolean; children: (pendingLabel: ReactNode) => ReactNode }) {
+  const { t } = useTranslation();
+  const kept = useRef<ReactNode>(null);
+  if (!leaving) kept.current = children(pending
+    ? <span className="vx-content-pending">{t("library:workspace.deleting")}</span> : null);
+  return (
+    <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row"
+      data-pending={pending || leaving ? "" : undefined} aria-busy={pending || undefined}
+      data-leaving={leaving ? "" : undefined} inert={leaving || undefined} aria-hidden={leaving || undefined}>
+      {kept.current}
+    </div>
+  );
+}
+
 export function InstanceContent({
   versionId,
   instanceId,
@@ -256,7 +276,7 @@ export function InstanceContent({
 }) {
   const { t, i18n } = useTranslation();
   const { run, running: runningGames = [] } = useLauncher();
-  const toast = useToast();
+  const { notify } = useToast();
   const instanceRunning = runningGames.some((game) => instanceId
     ? game.instanceId === instanceId || (game.instanceId == null && game.versionId === versionId)
     : game.versionId === versionId);
@@ -266,8 +286,14 @@ export function InstanceContent({
   const {
     kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, readError, notice, noticeParams,
     selectedFiles, selectedKeys, selectFile, selectVisible, clearSelection, toggleMany, deleteMany,
+    deletingKeys, leavingFiles, forgetLeaving,
     refresh, toggle, checkUpdates, showHistory, rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
   } = manager;
+  // The rows close up over a deleted one; a message unfolding above them would push them back.
+  const deletedMessage = notice === "resourceDeleted" ? noticeText(notice, t, noticeParams) : "";
+  useEffect(() => {
+    if (deletedMessage) notify({ message: deletedMessage, kind: "success", id: "library-content-deleted" });
+  }, [deletedMessage, notify]);
   const id = useId();
   const selectAllId = `${id}-select-all`;
   const searchRef = useRef<HTMLInputElement>(null);
@@ -283,7 +309,7 @@ export function InstanceContent({
     const paths = [...dropped.mods, ...dropped.zips];
     if (!paths.length) return false;
     if (busy) {
-      toast.notify({ message: t("library:workspace.dropBusy"), kind: "warning", id: "library-content-drop" });
+      notify({ message: t("library:workspace.dropBusy"), kind: "warning", id: "library-content-drop" });
       return true;
     }
     void importPaths(paths, dropped.modpacks.length + dropped.skins.length + dropped.unsupported);
@@ -297,14 +323,27 @@ export function InstanceContent({
     shader: files.filter((file) => file.kind === "shader").length,
   };
   const kindFiles = kind === "all" ? files : files.filter((file) => file.kind === kind);
-  const visible = visibleResources(kindFiles, { query, state: "all", sort: "name" });
+  const listed = { query, state: "all", sort: "name" } as const;
+  const visible = visibleResources(kindFiles, listed);
+  // Deleted files keep their places while they leave.
+  const leaving = new Set<LocalResource>(leavingFiles.filter((file) => kind === "all" || file.kind === kind));
+  const rows = leaving.size ? visibleResources([...kindFiles, ...leaving], listed) : visible;
+  const { tier } = useMotionTier();
+  const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!leavingFiles.length) return;
+    const gone = [...listRef.current?.querySelectorAll<HTMLElement>(".vx-resource-file-row[data-leaving]") ?? []];
+    // A row on its way out drops the keyboard focus with it.
+    if (gone.some((row) => row.contains(document.activeElement))) setFocusAfterDelete(true);
+    return dismissRows(gone, tier, forgetLeaving);
+  }, [forgetLeaving, leavingFiles, tier]);
   const selectableUpdates = (updates ?? []).filter((update) => !update.manualOnly);
   const manualOnlyUpdates = (updates ?? []).filter((update) => update.manualOnly).length;
   const selectedUpdates = selectableUpdates.filter((update) =>
     selectedFiles.some((file) => file.fileName === update.fileName && file.kind === update.kind));
   const updatesByKey = new Map((updates ?? []).map((update) => [workspaceFileKey(update), update]));
   const updateFor = (file: LocalResource) => updatesByKey.get(workspaceFileKey(file));
-  const rowKey = workspaceRowKeys(files);
+  const rowKey = workspaceRowKeys(leaving.size ? [...files, ...leaving] : files);
   const isSelected = (file: LocalResource) => selectedKeys.has(workspaceFileKey(file));
   const allVisibleSelected = visible.length > 0 && visible.every(isSelected);
   const someVisibleSelected = visible.some(isSelected);
@@ -313,7 +352,9 @@ export function InstanceContent({
   useEffect(() => {
     if (!focusAfterDelete) return;
     setFocusAfterDelete(false);
-    (selectAllRef.current ?? searchRef.current)?.focus();
+    // The list stays where it is: the change was made here, not at its top.
+    const selectAll = files.length ? selectAllRef.current : null;
+    (selectAll ?? searchRef.current)?.focus({ preventScroll: true });
   }, [files, focusAfterDelete]);
 
   // The question names the file: another one can be ticked at the same time.
@@ -480,8 +521,8 @@ export function InstanceContent({
   // animate out. A freshly mounted panel has no onArrive callback. Real
   // rows always need their column grid, even before the first hand-off.
   const leavingRows = shownKind !== kind && shownHadRows;
-  const showHeader = view === "files" && (visible.length > 0 || leavingRows);
-  const showEmpty = (!busy || busy === "import") && !error && !readError && kindFiles.length === 0;
+  const showHeader = view === "files" && (rows.length > 0 || leavingRows);
+  const showEmpty = (!busy || busy === "import") && !error && !readError && kindFiles.length === 0 && !leaving.size;
   const showFilesArea = showHeader || (view === "files" && showEmpty);
 
   return (
@@ -502,8 +543,8 @@ export function InstanceContent({
           {readError ? " " + errorText(readError.code, t, readError.params) : null}
         </Notice>
       </Collapse>
-      <Collapse open={Boolean(notice)}>
-        {notice ? <Notice tone="success" live="status">{noticeText(notice, t, noticeParams)}</Notice> : null}
+      <Collapse open={Boolean(notice) && !deletedMessage}>
+        {notice && !deletedMessage ? <Notice tone="success" live="status">{noticeText(notice, t, noticeParams)}</Notice> : null}
       </Collapse>
       <Collapse open={view === "files" && vanilla && kind === "mod"}>
         <Notice
@@ -527,6 +568,7 @@ export function InstanceContent({
       <LoadingSwap loading={view === "files" && busy === "files" && !files.length} placeholder={<ContentSkeleton rows={8} />}>
         {showFilesArea ? (
           <div
+            ref={listRef}
             className={showHeader ? "vx-content-table vx-content-table--files vx-resource-list" : "vx-content-empty"}
             role={showHeader ? "table" : undefined}
             aria-label={showHeader ? t("library:workspace.contentTable") : undefined}
@@ -560,12 +602,12 @@ export function InstanceContent({
               selectionKey={kind}
               order={WORKSPACE_KIND_ORDER.indexOf(kind)}
               axis="x"
-              rows={visible.length > 0}
+              rows={rows.length > 0}
               onArrive={() => setShownKind(kind)}
               role={showHeader ? "rowgroup" : undefined}
               className={cn(
                 "vx-content-table__rows",
-                visible.length > 0 && !searchActive && "vx-row-arrive",
+                rows.length > 0 && !searchActive && "vx-row-arrive",
               )}
             >
               {showEmpty ? (
@@ -581,11 +623,11 @@ export function InstanceContent({
                     />
                   </div>
                 </div>
-              ) : visible.map((file) => {
+              ) : rows.map((file) => {
                 const label = displayName(file);
                 const update = updateFor(file);
                 return (
-                  <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row" key={rowKey(file)}>
+                  <ResourceRow key={rowKey(file)} leaving={leaving.has(file)} pending={deletingKeys.has(workspaceFileKey(file))}>{(pendingLabel) => <>
                     <div role="cell">
                       <label className="vx-content-check">
                         <input
@@ -601,6 +643,7 @@ export function InstanceContent({
                     <span role="cell" className="vx-content-version">{file.metadata?.version || "—"}</span>
                     <span role="cell" className="vx-content-source">{t("library:workspace.localSource")}</span>
                     <span role="cell" className="vx-content-state">
+                      {pendingLabel}
                       {update ? (update.manualOnly
                         ? update.projectUrl ? <ExternalLink url={update.projectUrl}>{t("library:manualDownload")}</ExternalLink> : null
                         : <Button variant="secondary" size="sm" disabled={Boolean(busy)} onClick={(event) => void updateFile(update, event.currentTarget)}>{t("library:update")}</Button>) : null}
@@ -626,7 +669,7 @@ export function InstanceContent({
                         <span className="vx-detail-menu__item"><Trash2 size={ICON.md} aria-hidden="true" />{t("library:batchDelete")}</span>
                       </MenuItem>
                     </MenuButton></span>
-                  </div>
+                  </>}</ResourceRow>
                 );
               })}
             </SectionPanel>

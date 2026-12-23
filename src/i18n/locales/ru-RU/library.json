@@ -51,6 +51,7 @@
                       "versionColumn":  "Версия",
                       "sourceColumn":  "Источник",
                       "localSource":  "Локально",
+                      "deleting": "Удаление",
                       "selectFile":  "Выбрать {{name}}",
                       "toggleResource":  "Включить {{name}}",
                       "fileActions":  "Действия для {{name}}",

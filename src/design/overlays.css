@@ -128,6 +128,10 @@
     translate: 0 calc(-1 * (var(--space-8) + var(--space-3)));
   }
 }
+/* The bar for the selected files stands in the same corner: its actions stay free. */
+:root:has(.vx-fluid-tray--sticky[data-empty="false"]) .vx-toast-root > .vx-toast-host {
+  translate: 0 calc(var(--space-5) - var(--space-4) - var(--row-lg) - var(--space-2));
+}
 /* Over a dialog the host is a popover: the browser's own box is taken off. */
 .vx-toast-host[popover] {
   inset: auto var(--space-5) var(--space-5) auto;

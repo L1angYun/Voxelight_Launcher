@@ -49,6 +49,7 @@
                       "versionColumn":  "版本",
                       "sourceColumn":  "來源",
                       "localSource":  "本機",
+                      "deleting": "正在刪除",
                       "selectFile":  "選擇 {{name}}",
                       "toggleResource":  "啟用 {{name}}",
                       "fileActions":  "{{name}} 的操作",

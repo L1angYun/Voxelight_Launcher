@@ -49,6 +49,7 @@
                       "versionColumn":  "버전",
                       "sourceColumn":  "출처",
                       "localSource":  "로컬",
+                      "deleting": "삭제 중",
                       "selectFile":  "{{name}} 선택",
                       "toggleResource":  "{{name}} 활성화",
                       "fileActions":  "{{name}} 작업",

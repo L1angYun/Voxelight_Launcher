@@ -2540,7 +2540,7 @@ describe("library and instance details", () => {
       expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack")).toHaveLength(2);
       expect(tray()).toBeNull();
       expect(rowNames()).toEqual(["Gamma"]);
-      expect(container.querySelector(".vx-notice")?.textContent).toBe("已从磁盘永久删除 2 个资源。");
+      expect(container.querySelector(".vx-notice")).toBeNull();
       expect(document.activeElement).toBe(headerCheckbox());
 
       await clickContentMenu("更新");

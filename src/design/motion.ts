@@ -70,6 +70,9 @@ export const MOTION = {
   flightMs: 420,
   trailCooldownMs: 400,
   trailMaxDots: 10,
+  // Deleted rows: a light crosses each in waveMs, the next one rowStepMs later (all within
+  // stepsMs), and the pieces it leaves fall for up to pieceMs. Then the places close over closeMs.
+  crumble: { waveMs: 300, pieceMs: 520, rowStepMs: 55, stepsMs: 330, closeMs: 260 },
   // restMs/restFadeMs: a free orbit around a resting pointer fades out, so it never
   // sits on screen like a loading spinner; it returns with the next movement.
   cursor: { radiusPx: 18, stiffness: 320, damping: 34, staggerSeconds: .04, lensFadeMs: 120, restMs: 700, restFadeMs: 280, maxElapsedSeconds: .25, settleHeat: .01 },

@@ -589,6 +589,9 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
   const [kind, setKindState] = useState<WorkspaceResourceKind>("all");
   const [view, setView] = useState<ResourceView>("files");
   const [files, setFiles] = useState<LocalResource[]>([]);
+  // Files on their way out: asked to be deleted, and deleted but still in view.
+  const [deletingKeys, setDeletingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [leavingFiles, setLeavingFiles] = useState<readonly LocalResource[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updates, setUpdates] = useState<ResourceUpdate[] | null>(null);
   const [history, setHistory] = useState<ResourceHistory[] | null>(null);
@@ -637,6 +640,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
       if (current()) {
         owner.current = null;
         setBusy("");
+        setDeletingKeys(new Set());
       }
     }
   }, [cancelChecks, versionId]);
@@ -738,6 +742,8 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     setCheckingUpdates(false);
     setView("files");
     setFiles([]);
+    setDeletingKeys(new Set());
+    setLeavingFiles([]);
     setSelectedKeys(new Set());
     setUpdates(null);
     setHistory(null);
@@ -836,6 +842,8 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
 
   const deleteMany = useCallback(async (targets: LocalResource[], confirmation: string) => targets.length > 0
     && await ask(confirmation, { tone: "danger" }) && run("delete", async (current) => {
+    // The answer shows at once: a download elsewhere can keep the files waiting.
+    setDeletingKeys(new Set(targets.map(workspaceFileKey)));
     dropUpdateCheck(versionId, instanceId);
     const groups = WORKSPACE_KINDS.map((resourceType) => ({
       resourceType,
@@ -845,6 +853,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
       const result = await command<{ deleted: string[] }>("delete_local_resources", { versionId, instanceId, groups });
       if (!current()) return true;
       const removed = new Set(targets.map(workspaceFileKey));
+      setLeavingFiles(targets);
       setFiles((previous) => previous.filter((file) => !removed.has(workspaceFileKey(file))));
       setSelectedKeys((previous) => new Set([...previous].filter((key) => !removed.has(key))));
       setUpdates(null);
@@ -881,6 +890,8 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
       throw cause;
     }
   }), [ask, instanceId, loadAll, run, versionId]);
+
+  const forgetLeaving = useCallback(() => setLeavingFiles([]), []);
 
   const readHistory = useCallback(async (current: () => boolean) => {
     const lists = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
@@ -1010,7 +1021,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
   return {
     kind, setKind, view, setView, files, updates, history, curseforgeSkipped, curseforgeFailed, updatesIncomplete, checkingUpdates,
     busy, error, readError, notice, noticeParams, selectedFiles, selectedKeys, selectFile, selectVisible,
-    clearSelection, refresh, toggle, toggleMany, deleteMany, checkUpdates, showHistory,
+    clearSelection, refresh, toggle, toggleMany, deleteMany, deletingKeys, leavingFiles, forgetLeaving, checkUpdates, showHistory,
     rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
   };
 }

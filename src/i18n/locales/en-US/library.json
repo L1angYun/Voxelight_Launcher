@@ -49,6 +49,7 @@
                       "versionColumn":  "Version",
                       "sourceColumn":  "Source",
                       "localSource":  "Local",
+                      "deleting": "Deleting",
                       "selectFile":  "Select {{name}}",
                       "toggleResource":  "Enable {{name}}",
                       "fileActions":  "Actions for {{name}}",
