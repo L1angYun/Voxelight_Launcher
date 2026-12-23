@@ -41,7 +41,9 @@
       "../LICENSE": "licenses/LICENSE",
       "../NOTICE": "licenses/NOTICE",
       "../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
-      "../licenses/": "licenses/"
+      "../licenses/dependency-inventory.json": "licenses/dependency-inventory.json",
+      "../licenses/fonts/MiSans/LICENSE.pdf": "licenses/fonts/MiSans/LICENSE.pdf",
+      "gen/THIRD_PARTY_LICENSES.txt": "licenses/THIRD_PARTY_LICENSES.txt"
     },
     "icon": [
       "icons/icon.ico",

@@ -296,16 +296,11 @@ $tauriNsisName = "{0}_{1}_x64-setup.exe" -f $productName, $version
 
 function Get-ExpectedInstallBytes([string]$LauncherExe) {
     [long]$sum = (Get-Item -LiteralPath $LauncherExe).Length + 1MB
-    foreach ($relative in @('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md')) {
-        $file = Join-Path $root $relative
+    # Resource paths are relative to src-tauri.
+    foreach ($relative in $tauriConfig.bundle.resources.PSObject.Properties.Name) {
+        $file = Join-Path (Join-Path $root 'src-tauri') $relative
         if (Test-Path -LiteralPath $file -PathType Leaf) {
             $sum += (Get-Item -LiteralPath $file).Length
-        }
-    }
-    $licensesDir = Join-Path $root 'licenses'
-    if (Test-Path -LiteralPath $licensesDir -PathType Container) {
-        foreach ($item in @(Get-ChildItem -LiteralPath $licensesDir -Recurse -File)) {
-            $sum += $item.Length
         }
     }
     return $sum

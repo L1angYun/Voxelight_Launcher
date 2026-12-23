@@ -319,9 +319,46 @@ fn the_installation_proof_files_are_bundle_resources() {
     let config: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
     let resources = &config["bundle"]["resources"];
     assert_eq!(resources["../THIRD_PARTY_NOTICES.md"], "licenses/THIRD_PARTY_NOTICES.md");
-    assert_eq!(resources["../licenses/"], "licenses/");
+    assert_eq!(resources["../licenses/dependency-inventory.json"], "licenses/dependency-inventory.json");
     let template = include_str!("../../installer/windows/installer.nsi");
     assert!(template.contains(r#"WriteUninstaller "$INSTDIR\uninstall.exe""#));
+}
+
+/// Licenses ask for their text to come with the program. The installer carries one file for nearly all.
+#[test]
+fn every_collected_license_is_installed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let config: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let resources = config["bundle"]["resources"].as_object().unwrap();
+    assert_eq!(resources["gen/THIRD_PARTY_LICENSES.txt"], "licenses/THIRD_PARTY_LICENSES.txt");
+    assert!(resources.len() < 10, "a few files, not one for every package");
+    let joined = std::fs::read_to_string(root.join("gen/THIRD_PARTY_LICENSES.txt")).unwrap();
+    let inventory: serde_json::Value =
+        serde_json::from_str(include_str!("../../../licenses/dependency-inventory.json")).unwrap();
+    let mut folders = vec!["licenses".to_owned()];
+    let mut names: Vec<String> = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(root.join("..").join(&folder)).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{folder}/{}", entry.file_name().to_str().unwrap());
+            if entry.file_type().unwrap().is_dir() { folders.push(name) } else { names.push(name) }
+        }
+    }
+    let listed = inventory["packages"].as_array().unwrap().iter()
+        .flat_map(|package| package["notices"].as_array().unwrap())
+        .map(|name| name.as_str().unwrap().to_owned());
+    names.extend(listed);
+    assert!(names.len() > 1000);
+    let rule = format!("\n{}\n", "=".repeat(80));
+    let parts: Vec<_> = joined.split(&rule).collect();
+    for name in names {
+        if resources.contains_key(&format!("../{name}")) {
+            continue;
+        }
+        let text = std::fs::read_to_string(root.join("..").join(&name)).unwrap().replace("\r\n", "\n");
+        let at = parts.iter().position(|part| part.lines().any(|line| line == name)).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(parts[at + 1].trim(), text.trim(), "{name}");
+    }
 }
 
 #[cfg(windows)]

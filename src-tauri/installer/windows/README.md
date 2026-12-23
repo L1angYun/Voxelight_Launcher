@@ -79,6 +79,9 @@ The corresponding license texts are distributed with the application in
 - The main executable is copied after the resources and external binaries, and
   `AllowSkipFiles off` turns a file that cannot be written into a failed
   installation: an update that fails on a resource leaves the old launcher.
+- `RemoveSplitLicenses` deletes the license folders that versions up to
+  0.8.0-beta.2 installed file by file. `src-tauri/build.rs` now joins those
+  texts into `THIRD_PARTY_LICENSES.txt`.
 
 `VoxelightPages.nsh`, `VoxelightPalette.nsh`, both files under `languages/`, and
 the assets under `assets/` are Voxelight additions. `installer.nsi`, `utils.nsh`,

@@ -373,6 +373,7 @@ try {
     "NOTICE",
     "THIRD_PARTY_NOTICES.md",
     "dependency-inventory.json",
+    "THIRD_PARTY_LICENSES.txt",
   ]) {
     assert(
       await exists(path.join(target, "licenses", relative)),
@@ -381,8 +382,8 @@ try {
   }
   for (const relative of ["npm", "cargo", "toolchain"]) {
     assert(
-      (await stat(path.join(target, "licenses", relative))).isDirectory(),
-      `Missing installed ${relative} notices`,
+      !(await exists(path.join(target, "licenses", relative))),
+      `${relative} notices are still installed one by one`,
     );
   }
   assert.match(
@@ -406,15 +407,30 @@ try {
   );
   const inventory = JSON.parse(inventoryBytes.toString("utf8"));
   const notices = new Set(inventory.packages.flatMap((entry) => entry.notices));
+  const plain = (text) => text.replaceAll("\r\n", "\n").trimEnd();
+  const joined = await readFile(
+    path.join(target, "licenses", "THIRD_PARTY_LICENSES.txt"),
+    "utf8",
+  );
   for (const relative of notices) {
     assert(
       relative.startsWith("licenses/") && !relative.split("/").includes(".."),
       `Unsafe notice path: ${relative}`,
     );
-    assert.deepEqual(
-      await readFile(path.join(target, relative)),
-      await readFile(path.join(project, relative)),
-      `Installed notice differs: ${relative}`,
+    if (await exists(path.join(target, relative))) {
+      assert.deepEqual(
+        await readFile(path.join(target, relative)),
+        await readFile(path.join(project, relative)),
+        `Installed notice differs: ${relative}`,
+      );
+      continue;
+    }
+    assert(
+      joined.includes(`\n${relative}\n`) &&
+        joined.includes(
+          plain(await readFile(path.join(project, relative), "utf8")),
+        ),
+      `Notice missing from the installed licenses: ${relative}`,
     );
   }
   report.verifiedNoticeFiles = notices.size;

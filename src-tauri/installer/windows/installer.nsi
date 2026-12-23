@@ -704,6 +704,18 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; Up to 0.8.0-beta.2 every license text was a file of its own, over a thousand in all.
+; They are now in THIRD_PARTY_LICENSES.txt. The inventory shows that the folder is ours.
+!macro RemoveSplitLicenses
+  ${If} ${FileExists} "$INSTDIR\licenses\dependency-inventory.json"
+    RMDir /r "$INSTDIR\licenses\cargo"
+    RMDir /r "$INSTDIR\licenses\npm"
+    RMDir /r "$INSTDIR\licenses\toolchain"
+    RMDir /r "$INSTDIR\licenses\lwjgl"
+    RMDir /r "$INSTDIR\licenses\fonts\Doto"
+  ${EndIf}
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
   DetailPrint "$(installPreparing)"
@@ -713,6 +725,8 @@ Section Install
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+
+  !insertmacro RemoveSplitLicenses
 
   ; Copy resources
   {{#each resources_dirs}}
@@ -861,6 +875,8 @@ Section Uninstall
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+
+  !insertmacro RemoveSplitLicenses
 
   ; Delete resources
   {{#each resources}}

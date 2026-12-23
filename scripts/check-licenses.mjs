@@ -1026,15 +1026,17 @@ if (
   config.bundle.licenseFile !== "../LICENSE"
 )
   failures.push("Bundle GPL metadata is incomplete");
-for (const relative of [
-  "LICENSE",
-  "NOTICE",
-  "THIRD_PARTY_NOTICES.md",
-  "licenses/",
+for (const source of [
+  "../LICENSE",
+  "../NOTICE",
+  "../THIRD_PARTY_NOTICES.md",
+  "../licenses/dependency-inventory.json",
+  "../licenses/fonts/MiSans/LICENSE.pdf",
+  // src-tauri/build.rs joins every other file in licenses/ into this one.
+  "gen/THIRD_PARTY_LICENSES.txt",
 ]) {
-  const source = `../${relative}`;
   if (!config.bundle.resources?.[source])
-    failures.push(`Bundle resource missing: ${relative}`);
+    failures.push(`Bundle resource missing: ${source}`);
 }
 if (
   !/GNU GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007/.test(

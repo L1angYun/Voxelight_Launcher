@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The launch steps are clearer.** The steps ahead are named in one line with the current one in front. A block for each step beside them fills up as it gets done, and a light runs along the blocks to the gate once everything is ready.
 - **Deleting content shows what happens.** The row of a mod, resource pack or shader you delete dims at once and says "Deleting" while it waits. Then a light passes over it, the row breaks into its own pixels and the list closes up where you were. Lite fades it out, and reduced motion removes it directly.
 - **Loader changes reuse a backup.** If the instance has not changed since its last backup, changing the loader no longer writes a second copy. The backup is checked first, and a damaged one is never reused.
+- **Updates copy far fewer files.** The license texts of the components in the launcher are now installed as one file instead of more than 1,100. The update removes the old ones.
 - **Lumen moves more smoothly.** A message you send travels from the message box into its place while the welcome text fades out. The conversation glides to new text, and the approval card and a subagent's details open and close gradually. Maximizing and restoring the window start gently, so you can follow where it goes.
 
 ### Fixed
