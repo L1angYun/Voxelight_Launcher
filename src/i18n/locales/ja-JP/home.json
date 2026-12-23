@@ -1,4 +1,11 @@
 {
+  "weather": {
+    "rainStarts": "{{time}} ごろから雨",
+    "rainEnds": "{{time}} ごろに雨がやむ見込み",
+    "snowStarts": "{{time}} ごろから雪",
+    "snowEnds": "{{time}} ごろに雪がやむ見込み",
+    "choosePlace": "地域を設定"
+  },
   "quickPlay": {
     "title": "クイックプレイ",
     "world": "ワールド",

@@ -1,4 +1,11 @@
 {
+  "weather": {
+    "rainStarts": "Дождь примерно с {{time}}",
+    "rainEnds": "Дождь закончится примерно в {{time}}",
+    "snowStarts": "Снег примерно с {{time}}",
+    "snowEnds": "Снег закончится примерно в {{time}}",
+    "choosePlace": "Указать город"
+  },
   "quickPlay": {
     "title": "Быстрая игра",
     "world": "Мир",

@@ -187,6 +187,7 @@
 | 账号与皮肤 | Microsoft、Xbox Live、Minecraft 服务；你填写的外置登录服务器与 `authlib-injector.yushi.moe`（下载源允许时也使用 BMCLAPI）；你输入的在线皮肤预览地址 |
 | 资源与整合包 | Modrinth、CurseForge；整合包声明的外部文件来源（如 GitHub / GitLab） |
 | 启动器更新 | GitHub、Gitee |
+| 当地天气（仅在你选择后） | Open-Meteo，只发送约 10 公里精度的位置；搜索所在地时发送你输入的地名 |
 | 联机 | 你添加的游戏服务器；UDP 4445（局域网发现）；仅在主动进行网络检测时访问公开 STUN 服务器 |
 | Lumen 与 MCP | 对话、获取模型列表、测试连接和诊断崩溃这些 AI 请求只发往你选择的服务；Lumen 使用的工具会访问上面各行列出的服务，例如 Modrinth 或网络检测用的 STUN 服务器。本地 MCP 只监听 `127.0.0.1`。 |
 

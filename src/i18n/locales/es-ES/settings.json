@@ -201,11 +201,45 @@
     "massif": "Macizo"
   },
   "worldWeather": {
+    "local": "Tiempo local",
     "clear": "Despejado",
     "clouds": "Sombras de nubes",
+    "overcast": "Cubierto",
+    "fog": "Niebla",
     "rain": "Lluvia ligera",
+    "downpour": "Lluvia intensa",
+    "storm": "Tormenta",
+    "sleet": "Aguanieve",
     "snow": "Nieve",
+    "blizzard": "Nevada intensa",
     "hint": "El tiempo se muestra en el mundo de Inicio con los efectos completos y el movimiento activados."
+  },
+  "localWeather": {
+    "choice": "Tiempo real de Open-Meteo",
+    "place": "Ubicación",
+    "search": "Escribe una ciudad",
+    "windows": "Usar la ubicación de Windows",
+    "hint": "Déjalo vacío para usar la ubicación de Windows. Para consultar el tiempo solo se envía a Open-Meteo una posición aproximada (unos 10 km).",
+    "source": "Datos meteorológicos de Open-Meteo",
+    "searching": "Buscando…",
+    "noMatch": "No se encontró ese lugar.",
+    "loading": "Consultando el tiempo…",
+    "now": "Ahora: {{weather}}, {{temperature}}",
+    "last": "A las {{time}}: {{weather}}, {{temperature}}. Aún no hay datos más recientes.",
+    "sun": "Amanecer {{sunrise}}, atardecer {{sunset}}",
+    "open": "Abrir ajustes de ubicación",
+    "kinds": {
+      "clear": "Despejado",
+      "clouds": "Nubes y claros",
+      "overcast": "Cubierto",
+      "fog": "Niebla",
+      "rain": "Lluvia",
+      "downpour": "Lluvia intensa",
+      "storm": "Tormenta",
+      "sleet": "Aguanieve",
+      "snow": "Nieve",
+      "blizzard": "Nevada intensa"
+    }
   },
   "worldMaterial": {
     "lattice": "Retícula",

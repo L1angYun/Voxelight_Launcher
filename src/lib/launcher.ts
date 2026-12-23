@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { WorldMaterial, WorldSceneId, WorldWeather } from "../components/world/types";
 import { DEFAULT_ACCENT } from "../design/accent";
 import { LauncherError, normalizeError } from "./errors";
+import type { WeatherPlace } from "./localWeather";
 
 export type DefaultSkinId = "steve" | "alex";
 export type EffectsLevel = "lite" | "full";
@@ -75,7 +76,10 @@ export interface Config {
   effects: EffectsLevel;
   worldScene: WorldSceneId;
   worldMaterial: WorldMaterial;
-  worldWeather?: WorldWeather;
+  /** "local" follows the weather outside. */
+  worldWeather?: WorldWeather | "local";
+  /** The town whose weather "local" shows. Without one, Windows says where this computer is. */
+  weatherPlace?: WeatherPlace | null;
   accentSource: AccentSource;
   soundEnabled: boolean;
   notificationsEnabled: boolean;
@@ -108,7 +112,7 @@ export interface Config {
 }
 type AppearanceField = typeof appearanceFields[number];
 export const appearanceFields = [
-  "theme", "language", "effects", "worldScene", "worldMaterial", "worldWeather",
+  "theme", "language", "effects", "worldScene", "worldMaterial", "worldWeather", "weatherPlace",
   "accentSource", "accentColor", "soundEnabled", "notificationsEnabled", "defaultSkin",
   "ambientLightEnabled", "ambientLightIntensity", "backgroundBlur",
   "backgroundDim", "backgroundDrift", "backgroundWorld",
@@ -124,12 +128,18 @@ function sameGameFolders(left: GameFolder[] | undefined, right: GameFolder[] | u
   });
 }
 
+function samePlace(left: Config["weatherPlace"], right: Config["weatherPlace"]): boolean {
+  return left === right || Boolean(left && right
+    && left.name === right.name && left.latitude === right.latitude && left.longitude === right.longitude);
+}
+
 /**
  * Compare editable config fields. Editors rebuild gameFolders on every
- * change, so compare its entries individually.
+ * change and every save answers with a new weatherPlace, so compare what is in them.
  */
 export function sameConfigValue<Key extends keyof Config>(key: Key, left: Config[Key], right: Config[Key]): boolean {
   if (key === "gameFolders") return sameGameFolders(left as GameFolder[] | undefined, right as GameFolder[] | undefined);
+  if (key === "weatherPlace") return samePlace(left as Config["weatherPlace"], right as Config["weatherPlace"]);
   return Object.is(left, right);
 }
 
@@ -445,6 +455,7 @@ export const defaults: Config = {
   worldScene: "horizon",
   worldMaterial: "lattice",
   worldWeather: "clouds",
+  weatherPlace: null,
   accentSource: "system",
   soundEnabled: false,
   notificationsEnabled: true,

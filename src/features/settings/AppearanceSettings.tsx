@@ -18,6 +18,8 @@ import { Range } from "../../components/ui/Range";
 import { Select } from "../../components/ui/Select";
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from "../../i18n";
 import type { SettingsSectionProps } from "./types";
+import { WeatherPlaceField } from "./WeatherPlaceField";
+import { WORLD_WEATHERS } from "../../components/world/types";
 import { useWorldAvailability, useWorldPaused } from "../../components/world/worldAvailability";
 import { canReplayWorldIntro, requestWorldIntroReplay } from "../../components/world/worldReplay";
 import type { AmbientPalette } from "../../design/ambientPresets";
@@ -362,22 +364,6 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               ]}
             />
           </label>
-          <label data-settings-target="appearance-world-weather">
-            {t("settings:fields.worldWeather")}
-            <Select
-              aria-label={t("settings:fields.worldWeather")}
-              aria-describedby={weatherNoticeId}
-              value={config.worldWeather ?? "clouds"}
-              onChange={(v) => onChange({ ...config, worldWeather: v as Config["worldWeather"] })}
-              options={[
-                { value: "clear", label: t("settings:worldWeather.clear") },
-                { value: "clouds", label: t("settings:worldWeather.clouds") },
-                { value: "rain", label: t("settings:worldWeather.rain") },
-                { value: "snow", label: t("settings:worldWeather.snow") },
-              ]}
-            />
-            <small id={weatherNoticeId}>{t("settings:worldWeather.hint")}</small>
-          </label>
           <label data-settings-target="appearance-world-material">
             {t("settings:fields.worldMaterial")}
             <Select
@@ -392,6 +378,24 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
             />
             {materialNotice ? <small id={materialNoticeId} role="status">{materialNotice}</small> : null}
           </label>
+          <label data-settings-target="appearance-world-weather">
+            {t("settings:fields.worldWeather")}
+            <Select
+              aria-label={t("settings:fields.worldWeather")}
+              aria-describedby={weatherNoticeId}
+              value={config.worldWeather ?? "clouds"}
+              onChange={(v) => onChange({ ...config, worldWeather: v as Config["worldWeather"] })}
+              showSelectedMetadata={false}
+              options={[
+                { value: "local", label: t("settings:worldWeather.local"), metadata: t("settings:localWeather.choice") },
+                ...WORLD_WEATHERS.map((value) => ({ value, label: t(`settings:worldWeather.${value}`) })),
+              ]}
+            />
+            <small id={weatherNoticeId}>{t("settings:worldWeather.hint")}</small>
+          </label>
+          <Collapse open={config.worldWeather === "local"}>
+            <WeatherPlaceField place={config.weatherPlace ?? null} onChange={(weatherPlace) => onChange({ ...config, weatherPlace })} />
+          </Collapse>
         </div>
         {canReplayIntro ? (
           <div className="vx-action-row">

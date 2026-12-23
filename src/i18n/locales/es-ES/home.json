@@ -1,4 +1,11 @@
 {
+  "weather": {
+    "rainStarts": "Lluvia hacia las {{time}}",
+    "rainEnds": "La lluvia cesa hacia las {{time}}",
+    "snowStarts": "Nieve hacia las {{time}}",
+    "snowEnds": "La nieve cesa hacia las {{time}}",
+    "choosePlace": "Elegir ubicación"
+  },
   "quickPlay": {
     "title": "Juego rápido",
     "world": "Mundo",

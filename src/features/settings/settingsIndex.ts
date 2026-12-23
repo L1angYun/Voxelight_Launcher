@@ -1,4 +1,5 @@
 import { assistantShortcut } from "../../app/useShortcuts";
+import { WORLD_WEATHERS } from "../../components/world/types";
 import { ACCENT_PRESETS } from "../../design/accentPresets";
 
 export type SettingsSectionId = "general" | "appearance" | "game" | "java" | "downloads" | "assistant" | "about";
@@ -119,7 +120,8 @@ export const settingsIndex: readonly SettingsEntry[] = [
   { section: "appearance", labelKey: "settings:background.drift", target: "appearance-background-drift" },
   { section: "appearance", labelKey: "settings:background.world", target: "appearance-background-world" },
   { section: "appearance", labelKey: "settings:fields.worldScene", keywords: [keyword.scene], target: "appearance-world-scene" },
-  { section: "appearance", labelKey: "settings:fields.worldWeather", keywords: ["settings:worldWeather.clouds", "settings:worldWeather.rain", "settings:worldWeather.snow"], target: "appearance-world-weather" },
+  { section: "appearance", labelKey: "settings:fields.worldWeather", keywords: ["local", ...WORLD_WEATHERS].map((weather) => `settings:worldWeather.${weather}`), target: "appearance-world-weather" },
+  { section: "appearance", labelKey: "settings:localWeather.place", keywords: ["settings:localWeather.windows"], target: "appearance-weather-place", fallbackTarget: "appearance-world-weather" },
   { section: "appearance", labelKey: "settings:fields.worldMaterial", keywords: [keyword.particles], target: "appearance-world-material" },
   { section: "appearance", labelKey: "settings:worldPreview.replayIntro", target: "appearance-replay-intro", fallbackTarget: "appearance-world-scene" },
   { section: "appearance", labelKey: "settings:fields.accentSource", target: "appearance-accent-source",

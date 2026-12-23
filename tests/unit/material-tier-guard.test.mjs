@@ -28,12 +28,16 @@ const GLASS_OWNERS = new Set([
   "src/features/home/HomePage.tsx:vx-home__account-glass",
   "src/features/home/HomePage.tsx:vx-home__folder",
   "src/features/home/HomeHotbar.tsx:vx-home-hotbar__bar",
+  // The rain or snow notice hangs from the weather control and wears its glass.
+  "src/features/home/HomeWeather.tsx:vx-home-weather__change",
   // Discover has one floating install bar. Project rows and tiles stay outside the lens tier.
   "src/features/discover/QueueDock.tsx:vx-queue-surface",
   "src/components/ui/AnchoredListbox.tsx:{className}",
   "src/components/ui/AnchoredListbox.tsx:vx-listbox-surface",
   // Lumen's model field suggests the service's models in the same listbox surface.
   "src/features/settings/ModelPicker.tsx:vx-listbox-surface",
+  // The town field of the local weather lists the towns it found there too.
+  "src/features/settings/WeatherPlaceField.tsx:vx-listbox-surface",
   "src/components/ui/Menu.tsx:{surfaceClass}",
   // The Add content menu handles its own keys and wears the shared menu surface.
   "src/features/library/InstanceContent.tsx:vx-menu__surface",

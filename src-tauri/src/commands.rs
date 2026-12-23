@@ -201,6 +201,11 @@ fn reject_inherited_tls(config: &Config, instances: &[crate::models::Instance]) 
     Err(crate::errors::AppError::new("proxy.tlsInheritanceInstances").with_param("instances", names.join("、")))
 }
 
+/// Tells a field set to null from one the patch leaves alone.
+fn named<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(value: D) -> Result<Option<Option<T>>, D::Error> {
+    serde::Deserialize::deserialize(value).map(Some)
+}
+
 #[derive(Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppearancePatch {
@@ -210,6 +215,8 @@ pub struct AppearancePatch {
     world_scene: Option<String>,
     world_material: Option<String>,
     world_weather: Option<String>,
+    #[serde(default, deserialize_with = "named")]
+    weather_place: Option<Option<crate::weather::WeatherPlace>>,
     accent_source: Option<String>,
     accent_color: Option<String>,
     sound_enabled: Option<bool>,
@@ -231,6 +238,7 @@ impl AppearancePatch {
             && self.world_scene.is_none()
             && self.world_material.is_none()
             && self.world_weather.is_none()
+            && self.weather_place.is_none()
             && self.accent_source.is_none()
             && self.accent_color.is_none()
             && self.sound_enabled.is_none()
@@ -259,6 +267,9 @@ impl AppearancePatch {
         }
         if let Some(value) = self.world_weather.as_ref() {
             config.world_weather.clone_from(value);
+        }
+        if let Some(value) = self.weather_place.as_ref() {
+            config.weather_place.clone_from(value);
         }
         if let Some(value) = self.world_material.as_ref() {
             config.world_material.clone_from(value);
@@ -307,8 +318,11 @@ impl AppearancePatch {
         if !["horizon", "massif"].contains(&values.world_scene.as_str()) {
             return Err("不支持的世界场景".into());
         }
-        if !["clear", "clouds", "rain", "snow"].contains(&values.world_weather.as_str()) {
+        if values.world_weather != "local" && !crate::weather::KINDS.contains(&values.world_weather.as_str()) {
             return Err("不支持的世界天气".into());
+        }
+        if values.weather_place.as_ref().is_some_and(|place| !place.valid()) {
+            return Err("天气地点无效".into());
         }
         if !["lattice", "solid"].contains(&values.world_material.as_str()) {
             return Err("不支持的世界材质".into());
@@ -356,6 +370,7 @@ fn keep_saved_appearance(config: &mut Config, saved: &Config) {
     config.world_scene.clone_from(&saved.world_scene);
     config.world_material.clone_from(&saved.world_material);
     config.world_weather.clone_from(&saved.world_weather);
+    config.weather_place.clone_from(&saved.weather_place);
     config.accent_source.clone_from(&saved.accent_source);
     config.accent_color.clone_from(&saved.accent_color);
     config.sound_enabled = saved.sound_enabled;
@@ -4869,14 +4884,29 @@ mod scoped_settings_save_tests {
         let stale = state.snapshot().unwrap().config;
         assert_eq!(stale.world_weather, "clouds");
         let patch = |value: &str| serde_json::from_value(json!({"worldWeather": value})).unwrap();
-        for mode in ["clear", "clouds", "rain", "snow"] {
+        for mode in crate::weather::KINDS.into_iter().chain(["local"]) {
             let saved = save_appearance_config_inner(&state, patch(mode)).unwrap();
             assert_eq!(saved.world_weather, mode);
         }
         assert!(save_appearance_config_inner(&state, patch("other")).is_err());
-        assert_eq!(state.snapshot().unwrap().config.world_weather, "snow");
+        assert_eq!(state.snapshot().unwrap().config.world_weather, "local");
         let saved = save_approved_config_with_scope(&state, stale, None, true).unwrap();
-        assert_eq!(saved.world_weather, "snow");
+        assert_eq!(saved.world_weather, "local");
+    }
+
+    #[test]
+    fn a_weather_place_is_kept_until_the_patch_names_another_and_never_leaves_in_a_preset() {
+        let (root, state) = owned_profile();
+        let save = |patch: serde_json::Value| save_appearance_config_inner(&state, serde_json::from_value(patch).unwrap());
+        let aurora = json!({"name": "Aurora", "latitude": 39.7, "longitude": -104.8});
+        let kept = save(json!({"weatherPlace": aurora})).unwrap().weather_place.unwrap();
+        assert_eq!((kept.name.as_str(), kept.latitude), ("Aurora", 39.7));
+        assert!(save(json!({"theme": "dark"})).unwrap().weather_place.is_some());
+        assert!(save(json!({"weatherPlace": {"name": "Aurora", "latitude": 95.0, "longitude": 0.0}})).is_err());
+        let preset = root.path().join("preset.json");
+        crate::appearance::export_launcher_config_inner(&state, preset.display().to_string()).unwrap();
+        assert!(!std::fs::read_to_string(&preset).unwrap().contains("Aurora"));
+        assert!(save(json!({"weatherPlace": null})).unwrap().weather_place.is_none());
     }
 
     #[test]

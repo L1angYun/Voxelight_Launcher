@@ -1,4 +1,11 @@
 {
+  "weather": {
+    "rainStarts": "{{time}} 左右開始下雨",
+    "rainEnds": "{{time}} 左右雨停",
+    "snowStarts": "{{time}} 左右開始下雪",
+    "snowEnds": "{{time}} 左右雪停",
+    "choosePlace": "設定所在地"
+  },
   "quickPlay": {
     "title": "快速遊玩",
     "world": "世界",

@@ -200,11 +200,45 @@
     "massif": "山體"
   },
   "worldWeather": {
+    "local": "跟隨當地",
     "clear": "晴朗",
     "clouds": "雲影",
+    "overcast": "陰天",
+    "fog": "起霧",
     "rain": "細雨",
+    "downpour": "大雨",
+    "storm": "雷雨",
+    "sleet": "雨夾雪",
     "snow": "飄雪",
-    "hint": "首頁的背景世界會顯示天氣。需要開啟完整效果和動態效果。"
+    "blizzard": "大雪",
+    "hint": "顯示在首頁的背景世界裡，需要完整效果和動態效果。"
+  },
+  "localWeather": {
+    "choice": "真實天氣，來自 Open-Meteo",
+    "place": "所在地",
+    "search": "輸入城市名稱",
+    "windows": "使用 Windows 定位",
+    "hint": "留空時使用 Windows 定位。查詢天氣時只會把大致位置（約 10 公里範圍）傳送給 Open-Meteo。",
+    "source": "天氣資料來自 Open-Meteo",
+    "searching": "正在尋找…",
+    "noMatch": "找不到這個地方。",
+    "loading": "正在取得天氣…",
+    "now": "現在{{weather}}，{{temperature}}",
+    "last": "{{time}} 時{{weather}}，{{temperature}}，之後未能更新",
+    "sun": "日出 {{sunrise}}，日落 {{sunset}}",
+    "open": "開啟定位設定",
+    "kinds": {
+      "clear": "晴",
+      "clouds": "多雲",
+      "overcast": "陰",
+      "fog": "有霧",
+      "rain": "有雨",
+      "downpour": "大雨",
+      "storm": "雷雨",
+      "sleet": "雨夾雪",
+      "snow": "下雪",
+      "blizzard": "大雪"
+    }
   },
   "worldMaterial": {
     "lattice": "點陣",

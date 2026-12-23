@@ -45,7 +45,8 @@ export interface WorldRenderer {
   /** The page header's calm zone, in CSS px of the host; dots there stay <=35%. */
   setQuietBand(rect: QuietBand | null): void;
   /** `stage` is the launch cue from Home. "off" clears the island at once, for a paused still. */
-  draw(frame: WorldFrame, dtSeconds: number, weather?: WorldWeather, stage?: LaunchCue | "off" | null): WorldDrawMetrics;
+  /** `wind` is the wind outside, from none (0) to a gale (1). */
+  draw(frame: WorldFrame, dtSeconds: number, weather?: WorldWeather, stage?: LaunchCue | "off" | null, wind?: number): WorldDrawMetrics;
   /** Nonblocking completion check; never submits another frame. */
   pollFrameComplete(): boolean;
   /**
@@ -600,12 +601,15 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   const weather = new Weather();
   const stage = new LaunchStage();
   let stagedAt = 0;
-  function drawPasses(frame: WorldFrame, dt: number, mode: WorldWeather, cue: LaunchCue | "off" | null) {
+  function drawPasses(frame: WorldFrame, dt: number, mode: WorldWeather, cue: LaunchCue | "off" | null, wind: number) {
     let pointsSubmitted = false;
     const c = core!, f = field!, s = surface!;
     const animated = tier.kind === "animated";
     terrainTime += animated ? dt * frame.timeScale : 0;
-    weather.step(frame.page === "home" ? mode : "clear", dt, animated);
+    weather.step(frame.page === "home" ? mode : "clear", dt, animated, wind);
+    const flash = weather.flash;
+    // Fog closes in on the whole view as well as filling the valleys.
+    const fogD = frame.fogD * (1 - .3 * weather.mist);
     const now = performance.now();
     // A gate left over from before the world slept must not fall down on waking.
     if (cue === "off" || frame.page !== "home" || (!cue && now - stagedAt > 500)) stage.reset();
@@ -697,6 +701,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     bind(c.terrain, "uPrev", from.texture);
     scalar(c.terrain, "uCloud", weather.cloud);
     scalar(c.terrain, "uCloudClock", weather.drift);
+    scalar(c.terrain, "uGrey", weather.grey);
     if (weather.cloud > 0 && weather.cloud < 1) {
       gl.uniformMatrix4fv(uniform(c.terrain, "uWeatherVP"), false, camera.viewProj);
     }
@@ -731,6 +736,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     scalar(c.sky, "uCloudClock", weather.drift);
     vector3(c.sky, "uAccent", active.accent);
     scalar(c.sky, "uFall", weather.fall); scalar(c.sky, "uFrost", weather.frost);
+    scalar(c.sky, "uGrey", weather.grey); scalar(c.sky, "uMist", weather.mist);
+    scalar(c.sky, "uLightning", flash); scalar(c.sky, "uStrike", weather.strike % 97);
     scalar(c.sky, "uAspect", aspect);
     scalar(c.sky, "uDotPitch", dotPitch); scalar(c.sky, "uDotR", dotRadius);
     vector4(c.sky, "uQuietBand", quiet);
@@ -747,9 +754,10 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     vector3(c.voxel, "uAmbient", active.ambient ?? active.haze);
     vector3(c.voxel, "uWarm", active.warm ?? DEFAULT_WARM);
     vector3(c.voxel, "uCold", active.cold ?? DEFAULT_COLD);
-    scalar(c.voxel, "uExposure", frame.exposure); scalar(c.voxel, "uFogD", frame.fogD); scalar(c.voxel, "uDim", frame.dim * (1 - .7 * lat));
+    scalar(c.voxel, "uExposure", frame.exposure); scalar(c.voxel, "uFogD", fogD); scalar(c.voxel, "uDim", frame.dim * (1 - .7 * lat));
     scalar(c.voxel, "uLight", Number(active.light));
     scalar(c.voxel, "uPaperInk", frame.paperInk);
+    scalar(c.voxel, "uMist", weather.mist); scalar(c.voxel, "uMistClock", weather.drift); scalar(c.voxel, "uLightning", flash);
     const fireLit = stage.fireLight > stage.gateLight, stageLight = stageCell > 0 && c.stage !== null ? Math.max(stage.fireLight, stage.gateLight) : 0;
     const lamp = fireLit ? STAGE_CAMP : STAGE_GATE;
     vector4(c.voxel, "uStage", [origin[0] + lamp[0] * stageCell, origin[1] + lamp[2] * stageCell,
@@ -778,13 +786,14 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       gl.uniformMatrix4fv(uniform(points, "uVP"), false, camera.viewProj);
       vector3(points, "uEye", frame.eye); vector2(points, "uOffset", OFFSET);
       scalar(points, "uN", f.grid); scalar(points, "uS", p.side); scalar(points, "uSpan", SPAN);
-      scalar(points, "uDpr", s.width / cssWidth); scalar(points, "uFogD", frame.fogD); scalar(points, "uRunDim", frame.runDim);
+      scalar(points, "uDpr", s.width / cssWidth); scalar(points, "uFogD", fogD); scalar(points, "uRunDim", frame.runDim);
       vector2(points, "uCssSize", [cssWidth, cssHeight]);
       scalar(points, "uPointGain", frame.pointGain); scalar(points, "uHome", frame.home);
       vector3(points, "uPoint", active.point); vector3(points, "uAccent", active.accent);
       vector3(points, "uAmbient", active.ambient ?? active.haze);
       scalar(points, "uLight", Number(active.light));
       scalar(points, "uCloud", weather.cloud);
+      scalar(points, "uMist", weather.mist); scalar(points, "uMistClock", weather.drift); scalar(points, "uLightning", flash);
       scalar(points, "uPaperInk", frame.paperInk); scalar(points, "uFront", ring);
       scalar(points, "uRingGlow", Number.isFinite(frame.ringGlow) ? frame.ringGlow : 0);
       crystalUniforms(points, frame, lat, origin, band, edge); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
@@ -834,18 +843,23 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
         vector2(p, "uOffset", OFFSET);
         scalar(p, "uN", f.grid); scalar(p, "uSpan", SPAN);
         scalar(p, "uFall", weather.fall); scalar(p, "uFrost", weather.frost);
+        scalar(p, "uSleet", weather.sleet); scalar(p, "uHeavy", weather.heavy); scalar(p, "uWind", weather.wind);
         scalar(p, "uTime", weather.time); scalar(p, "uLat", lat);
         scalar(p, "uLight", Number(active.light));
         vector3(p, "uEye", frame.eye); vector3(p, "uInk", active.ink);
         vector3(p, "uAccent", active.accent); vector3(p, "uPoint", active.point);
-        const count = f.grid <= 110 ? 350 : 760;
+        const usual = f.grid <= 110 ? 350 : 760;
+        const count = weather.heavy ? Math.round(usual * 2.2) : usual;
+        // Flakes are single cubes that hang for seconds, so a blizzard can hold many more.
+        const flakes = weather.heavy ? usual * 5 : usual;
+        scalar(p, "uCount", usual);
         if (weather.rain) {
           scalar(p, "uSnow", 0);
           gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count * 3);
         }
         if (weather.snow) {
           scalar(p, "uSnow", 1);
-          gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, flakes);
         }
         gl.disable(gl.BLEND); gl.depthMask(true);
       }
@@ -914,7 +928,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     shock(ndc) {
       if (particleMaterialAllowed() && !lost && !terminal && !disposed) pendingShock = [...ndc];
     },
-    draw(frame, dtSeconds, mode = "clear", cue = null) {
+    draw(frame, dtSeconds, mode = "clear", cue = null, wind = 0) {
       if (lost || terminal || disposed || !core || !field || !surface || tier.kind === "css") return { cpuMs: 0, gpuMs: null, submitted: false, pointsSubmitted: false };
       const started = performance.now();
       let gpuMs: number | null = null, query: WebGLQuery | null = null;
@@ -940,7 +954,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
         const dt = pendingSimulationDt; pendingSimulationDt = 0;
         hasDrawnPalette = true;
         paletteBlender.advance(dt, tier.kind === "animated");
-        pointsSubmitted = drawPasses(frame, dt, mode, cue);
+        pointsSubmitted = drawPasses(frame, dt, mode, cue, wind);
         if (query && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); pendingQueries.push(query); query = null; }
         frameFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
         if (!frameFence) throw new Error("World GPU fence allocation failed");

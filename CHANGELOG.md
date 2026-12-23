@@ -9,8 +9,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **The weather outside your window.** Choose Local weather on Home or under Settings, Appearance, and the animated world follows the real weather where you are. It uses the location from Windows, or a town you pick yourself. Nothing is requested until you choose it. The data comes from Open-Meteo, which gets a position rounded to about 10 km, and the name you type when you look up a town.
+- **Six more kinds of weather.** Overcast, fog, heavy rain, thunderstorm, sleet and heavy snow join clear, clouds, light rain and snow. Clouds close into a deck, fog hides the far hills, and lightning is built from blocks. You can also choose any of them yourself.
+- **Small things that come with local weather.** Home shows the temperature and tells you when rain or snow is about to start or end. The wind outside drives the clouds and the rain. With "Local daylight & instance tint" on, the ambient light follows the real sunrise and sunset. The weather icon shows a moon at night.
+
 ### Fixed
 
+- **Settings rows are evenly spaced.** Check boxes brought their own padding, so the gap between two rows ranged from 12 to 56 pixels. Every row now keeps the same distance, and a note stays close to the setting it explains.
+- **Settings no longer bring back an old value.** After a change made elsewhere, such as the weather on Home, the next change in Settings could undo it. Settings now saves only what you edited there.
 - **Updating inside the launcher leaves no stray folder.** The launcher that opened after such an update, and the games started from it, missed one Windows variable until the next restart. Windows then kept about 1 MB of caches in a folder named `%SystemDrive%` next to the program. The setup removes that folder.
 
 ## [0.8.0-beta.3] - 2026-12-23

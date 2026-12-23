@@ -1,4 +1,11 @@
 {
+  "weather": {
+    "rainStarts": "Rain from about {{time}}",
+    "rainEnds": "Rain ends about {{time}}",
+    "snowStarts": "Snow from about {{time}}",
+    "snowEnds": "Snow ends about {{time}}",
+    "choosePlace": "Set location"
+  },
   "quickPlay": {
     "title": "Quick Play",
     "world": "World",

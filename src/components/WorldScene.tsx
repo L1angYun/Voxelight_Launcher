@@ -66,6 +66,8 @@ export interface WorldSceneProps {
   phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial;
   station?: WorldStation;
   weather?: WorldWeather;
+  /** The wind outside, from none (0) to a gale (1). */
+  wind?: number;
   className?: string; paused?: boolean; effects?: EffectsLevel; reducedMotion?: boolean;
   /** A chosen background image is shown; the cold intro stays off over it. */
   customBackground?: boolean;
@@ -1407,7 +1409,7 @@ export function WorldScene(props: WorldSceneProps) {
         const weather = input.phase === "idle" && !introPending && introT0 === null
           ? input.weather : "clear";
         // A paused world keeps one still on screen: never one of a half-built gate.
-        const result = renderer.draw(frame, dt, weather, input.paused ? "off" : launchCue());
+        const result = renderer.draw(frame, dt, weather, input.paused ? "off" : launchCue(), input.wind);
         if (renderer.frontMax) director.setFrontMax(renderer.frontMax);
         lastDraw = now;
         if (lost) return;

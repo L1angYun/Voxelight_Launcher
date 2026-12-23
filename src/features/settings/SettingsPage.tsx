@@ -137,6 +137,7 @@ export function SettingsReturnBar({ name, onBack }: { name: string; onBack?: () 
 export function SettingsPage({
   reviewUpdates = 0,
   focusAssistant = 0,
+  focusTarget = null,
   onOpenAssistant,
   onOpenLibrary,
   onOpenInstance,
@@ -145,6 +146,8 @@ export function SettingsPage({
 }: {
   reviewUpdates?: number;
   focusAssistant?: number;
+  /** Shows one setting, for a control elsewhere that leads to it. */
+  focusTarget?: { target: string; tick: number } | null;
   onOpenAssistant?: () => void;
   onOpenLibrary?: () => void;
   onOpenInstance?: SettingsSectionProps["onOpenInstance"];
@@ -387,6 +390,7 @@ export function SettingsPage({
   const [focusUpdates, setFocusUpdates] = useState(0);
   const handledReview = useRef(0);
   const handledAssistant = useRef(0);
+  const handledTarget = useRef(0);
   const focusHandled = useCallback(() => setFocusUpdates(0), []);
   useEffect(() => {
     if (!reviewUpdates || reviewUpdates === handledReview.current) return;
@@ -398,6 +402,12 @@ export function SettingsPage({
     handledAssistant.current = focusAssistant;
     switchSection("assistant");
   }, [focusAssistant, switchSection]);
+  useEffect(() => {
+    if (!focusTarget || focusTarget.tick === handledTarget.current) return;
+    handledTarget.current = focusTarget.tick;
+    const entry = settingsIndex.find((item) => item.target === focusTarget.target);
+    if (entry) switchSection(entry.section, { remember: true, then: () => setPendingTarget(entry) });
+  }, [focusTarget, switchSection]);
 
   const persistChanges = useCallback(async (changes: Partial<Config>): Promise<LeaveGuardSaveResult> => {
     if (mounted.current) {

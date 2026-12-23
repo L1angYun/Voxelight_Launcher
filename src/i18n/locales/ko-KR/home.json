@@ -1,4 +1,11 @@
 {
+  "weather": {
+    "rainStarts": "{{time}}쯤 비 시작",
+    "rainEnds": "{{time}}쯤 비 그침",
+    "snowStarts": "{{time}}쯤 눈 시작",
+    "snowEnds": "{{time}}쯤 눈 그침",
+    "choosePlace": "지역 설정"
+  },
   "quickPlay": {
     "title": "빠른 플레이",
     "world": "세계",

@@ -161,14 +161,11 @@ export function AppearanceProvider({
   );
 
   const daylight = useDaylightAmbient(config.ambientLightEnabled ?? true);
-  const daylightMinute = daylight.solarMinute;
   const ambientPalette = useMemo(() => {
     const base = deriveAmbientPalette(accentColor, resolvedTheme);
     if (!daylight.enabled) return base;
-    const at = new Date();
-    at.setHours(Math.floor(daylightMinute / 60), daylightMinute % 60, 0, 0);
-    return modulateAmbientPalette(base, { theme: resolvedTheme, daylight: daylight.phase, at });
-  }, [accentColor, resolvedTheme, daylight.enabled, daylight.phase, daylightMinute]);
+    return modulateAmbientPalette(base, { theme: resolvedTheme, daylight: daylight.phase, at: daylight.at });
+  }, [accentColor, resolvedTheme, daylight.enabled, daylight.phase, daylight.at]);
 
   const transitionTheme = useCallback(
     (apply: () => void, origin?: { x: number; y: number }, nextTheme?: Config["theme"]) => {

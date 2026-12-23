@@ -8,14 +8,14 @@ type WeatherWindow = Window & {
   __appearanceFixtures: { calls: { name: string; args?: { patch?: { worldWeather?: string } } }[] };
 };
 
-for (const mode of ["rain", "snow", "wallpaper", "lite", "reduced"] as const) {
+for (const mode of ["rain", "snow", "sleet", "wallpaper", "lite", "reduced"] as const) {
   test(`Aurora renders weather only in an animated home scene: ${mode}`, async ({ page }) => {
     await page.setViewportSize(mode === "rain" ? { width: 1024, height: 640 } : { width: 1600, height: 900 });
     await page.emulateMedia({ reducedMotion: mode === "reduced" ? "reduce" : "no-preference" });
     await installLauncherFixture(page, {
       language: "zh-CN", firstInstanceName: "Aurora", effects: mode === "lite" ? "lite" : "full",
       customBackground: mode === "wallpaper" ? "Aurora.png" : undefined, backgroundWorld: true,
-      worldWeather: mode === "snow" ? "snow" : "rain", worldMaterial: mode === "snow" ? "solid" : "lattice",
+      worldWeather: mode === "snow" || mode === "sleet" ? mode : "rain", worldMaterial: mode === "snow" ? "solid" : "lattice",
       worldScene: mode === "snow" ? "massif" : "horizon",
     });
     await page.addInitScript(() => {
@@ -60,6 +60,10 @@ for (const mode of ["rain", "snow", "wallpaper", "lite", "reduced"] as const) {
       await nav.getByRole("button", { name: "设置", exact: true }).click();
       await page.locator(".vx-settings-nav").getByRole("button", { name: "外观", exact: true }).click();
       await expect(weather).toContainText("飘雪");
+      return;
+    }
+    if (mode === "sleet") {
+      await expect.poll(async () => Math.min((await counts()).rain, (await counts()).snow)).toBeGreaterThan(2);
       return;
     }
     await expect.poll(async () => (await counts())[mode]).toBeGreaterThan(2);

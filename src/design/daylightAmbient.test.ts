@@ -13,6 +13,7 @@ import {
   resolveDaylightPhase,
   solarFactor,
   solarMinute,
+  sunDate,
   writeAmbientDaylightEnabled,
 } from "./daylightAmbient";
 import { deriveAmbientPalette } from "./ambient";
@@ -53,6 +54,41 @@ function createMemoryStorage(): Storage {
     },
   };
 }
+
+describe("the real sun", () => {
+  const at = (hour: number, minute = 0) => new Date(2026, 11, 23, hour, minute);
+  const winter = { sunrise: at(6, 49).getTime() / 1000, sunset: at(16, 56).getTime() / 1000 };
+
+  it("leaves the clock alone without the times or when they make no local day", () => {
+    const noon = at(12);
+    expect(sunDate(noon)).toBe(noon);
+    expect(sunDate(noon, null)).toBe(noon);
+    // A town on the other side of the world, and a midsummer night in the north.
+    expect(sunDate(noon, { sunrise: winter.sunset, sunset: winter.sunrise })).toBe(noon);
+    expect(sunDate(noon, { sunrise: at(0, 10).getTime() / 1000, sunset: at(23, 50).getTime() / 1000 })).toBe(noon);
+  });
+
+  it("puts sunrise, midday and sunset where the curve has them", () => {
+    expect(solarMinute(sunDate(at(6, 49), winter))).toBe(390);
+    expect(solarMinute(sunDate(at(11, 52), winter))).toBeCloseTo(780, -1);
+    expect(solarMinute(sunDate(at(16, 56), winter))).toBe(1140);
+    expect(resolveDaylightPhase(at(18, 30))).toBe("dusk");
+    expect(resolveDaylightPhase(sunDate(at(18, 30), winter))).toBe("night");
+  });
+
+  it("runs through the whole day without a jump or a step back", () => {
+    let last = solarMinute(sunDate(at(0), winter));
+    let moved = 0;
+    for (let minute = 1; minute <= 1440; minute++) {
+      const now = solarMinute(sunDate(at(0, minute), winter));
+      const step = (now - last + 1440) % 1440;
+      expect(step).toBeLessThanOrEqual(3);
+      moved += step;
+      last = now;
+    }
+    expect(moved).toBe(1440);
+  });
+});
 
 describe("daylightAmbient", () => {
   const samplePalette: AmbientPalette = ["#2b59c3", "#4e79d8", "#7d68c8", "#35789f"];

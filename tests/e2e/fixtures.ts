@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { WorldMaterial, WorldSceneId, WorldWeather } from "../../src/components/world/types";
 import { appearanceFields, type Instance, type ResourceProject } from "../../src/lib/launcher";
+import type { FoundPlace, LocalWeather, WeatherPlace } from "../../src/lib/localWeather";
 import type { DownloadTask } from "../../src/features/downloads/useDownloadTasks";
 import type { LocalResource } from "../../src/features/library/types";
 import type { ResourceProjectDetails, ResourceVersionPage } from "../../src/features/discover/types";
@@ -66,7 +67,12 @@ export async function installLauncherFixture(
     effects?: "lite" | "full";
     worldScene?: WorldSceneId;
     worldMaterial?: WorldMaterial;
-    worldWeather?: WorldWeather;
+    worldWeather?: WorldWeather | "local";
+    weatherPlace?: WeatherPlace | null;
+    /** The answer of local_weather, or the code it and weather_position fail with. */
+    localWeather?: Partial<LocalWeather> | string;
+    /** The towns find_weather_places knows. */
+    weatherPlaces?: FoundPlace[];
     stress?: boolean;
     /** Seeds this many completed download rows (no active tasks). */
     completedDownloads?: number;
@@ -219,6 +225,7 @@ export async function installLauncherFixture(
       worldScene: options.worldScene ?? "horizon",
       worldMaterial: options.worldMaterial ?? "lattice",
       worldWeather: options.worldWeather ?? "clouds",
+      weatherPlace: options.weatherPlace ?? null,
       accentSource: "system",
       soundEnabled: false,
       notificationsEnabled: true,
@@ -1222,6 +1229,7 @@ export async function installLauncherFixture(
               worldScene: "horizon",
               worldMaterial: "lattice",
               worldWeather: "clouds",
+              weatherPlace: null,
               accentSource: "system",
               soundEnabled: false,
               notificationsEnabled: true,
@@ -1575,6 +1583,18 @@ export async function installLauncherFixture(
             : { path: null, lines: [], truncated: false };
           if (name === "notifications_disabled") return null;
           if (name === "show_notification") return false;
+          if (name === "weather_position") {
+            if (typeof options.localWeather === "string") throw { code: options.localWeather, params: {} };
+            return { latitude: 45.8, longitude: 126.7 };
+          }
+          if (name === "local_weather") {
+            if (typeof options.localWeather === "string") throw { code: options.localWeather, params: {} };
+            return { kind: "clouds", temperature: 18, wind: 8, day: true, sunrise: null, sunset: null, zone: null, change: null, ...options.localWeather };
+          }
+          if (name === "find_weather_places") {
+            const wanted = String(args?.name ?? "").toLowerCase();
+            return (options.weatherPlaces ?? []).filter(place => place.name.toLowerCase().startsWith(wanted));
+          }
           if (name === "get_system_appearance") return {
             accentColor: "#0078d4", animationsEnabled: true, advancedEffectsEnabled: true, locale: options.language ?? "zh-CN",
           };

@@ -82,6 +82,33 @@ export function solarFactor(date: Date = new Date()): number {
   return Math.cos((2 * Math.PI * (solarMinute(date) - 780)) / 1440);
 }
 
+/** Unix seconds, from the local weather. */
+export interface SunTimes { sunrise: number; sunset: number }
+
+// Where the curves above expect the sun to rise, stand highest and set.
+const CURVE_RISE = 390, CURVE_NOON = 780, CURVE_SET = 1140, DAY = 1440;
+
+/**
+ * The moment on the curves that matches `date` under the real sun: with known
+ * times the day stretches or shrinks between them, so a winter evening turns to
+ * dusk at five and a summer one at eight. Times that make no local day (a town
+ * far away, a polar summer) leave the clock as it is.
+ */
+export function sunDate(date: Date = new Date(), sun?: SunTimes | null): Date {
+  if (!sun) return date;
+  const rise = solarMinute(new Date(sun.sunrise * 1000)), set = solarMinute(new Date(sun.sunset * 1000));
+  if (set - rise < 180 || set - rise > DAY - 180) return date;
+  const noon = (rise + set) / 2;
+  const now = solarMinute(date), minute = now < rise ? now + DAY : now;
+  const span = (from: number, to: number, curveFrom: number, curveTo: number) =>
+    curveFrom + (minute - from) / (to - from) * (curveTo - curveFrom);
+  const placed = minute < noon ? span(rise, noon, CURVE_RISE, CURVE_NOON)
+    : minute < set ? span(noon, set, CURVE_NOON, CURVE_SET) : span(set, rise + DAY, CURVE_SET, CURVE_RISE + DAY);
+  const at = new Date(date);
+  at.setHours(0, Math.round(placed) % DAY, 0, 0);
+  return at;
+}
+
 export function resolveDaylightPhase(date: Date = new Date()): DaylightPhase {
   const hour = date.getHours();
   if (hour >= 5 && hour < 10) return "dawn";

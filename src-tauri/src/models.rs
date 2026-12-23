@@ -60,6 +60,9 @@ pub struct Config {
     pub world_scene: String,
     pub world_material: String,
     pub world_weather: String,
+    /// The town whose weather "local" shows. None asks Windows for the position.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weather_place: Option<crate::weather::WeatherPlace>,
     pub accent_source: String,
     pub sound_enabled: bool,
     pub notifications_enabled: bool,
@@ -163,6 +166,7 @@ impl Default for Config {
             world_scene: "horizon".into(),
             world_material: "lattice".into(),
             world_weather: "clouds".into(),
+            weather_place: None,
             accent_source: "system".into(),
             sound_enabled: false,
             notifications_enabled: true,

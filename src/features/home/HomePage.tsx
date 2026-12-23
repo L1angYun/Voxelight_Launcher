@@ -103,6 +103,7 @@ export function HomePage({
   onOpenAccounts,
   onOpenLibrary,
   onOpenInstance,
+  onChooseWeatherPlace,
 }: {
   returning?: boolean;
   showLaunchLights?: boolean;
@@ -111,6 +112,7 @@ export function HomePage({
   onOpenAccounts?: () => void;
   onOpenLibrary?: () => void;
   onOpenInstance?: (instanceId: string, tab?: "logs") => void;
+  onChooseWeatherPlace?: () => void;
 }) {
   const { t } = useTranslation();
   const {
@@ -779,7 +781,7 @@ export function HomePage({
       data-state={stageState}
     >
       {!staticScene && !introHidden && !anyRunning && !preparing && !launchRequested
-        && !(config.customBackground && config.backgroundWorld === false) ? <HomeWeather /> : null}
+        && !(config.customBackground && config.backgroundWorld === false) ? <HomeWeather onChoosePlace={onChooseWeatherPlace} /> : null}
       <div className="vx-home__layout" ref={layoutRef}>
         <section className="vx-home__stage" aria-labelledby="home-instance-title">
           <div className="vx-home__identity" data-picker-open={pickerLayer.open || accountOpen} data-no-world-hover

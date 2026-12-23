@@ -187,6 +187,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Gitee mirrors installers a
 | Accounts and skins | Microsoft, Xbox Live, Minecraft services; your Authlib server and `authlib-injector.yushi.moe` (or BMCLAPI when the download source allows it); a skin address you enter for a preview |
 | Content and modpacks | Modrinth, CurseForge; external links in modpacks (for example GitHub or GitLab) |
 | Launcher updates | GitHub, Gitee |
+| Local weather (only if you choose it) | Open-Meteo, with a position rounded to about 10 km; the town you type when you look one up |
 | Multiplayer | Game servers you add; UDP 4445 (LAN); public STUN servers only when you run a network check |
 | Lumen and MCP | Lumen's AI requests go only to your chosen service: chats, the model list, connection tests and crash diagnosis. Its tools reach the services in the rows above, such as Modrinth or the STUN servers of a network check. Local MCP listens only on `127.0.0.1`. |
 

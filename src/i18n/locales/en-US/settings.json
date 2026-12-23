@@ -201,11 +201,45 @@
     "massif": "Massif"
   },
   "worldWeather": {
+    "local": "Local weather",
     "clear": "Clear",
     "clouds": "Cloud shadows",
+    "overcast": "Overcast",
+    "fog": "Fog",
     "rain": "Light rain",
+    "downpour": "Heavy rain",
+    "storm": "Thunderstorm",
+    "sleet": "Sleet",
     "snow": "Snow",
+    "blizzard": "Heavy snow",
     "hint": "Weather appears in the Home world with Full effects and motion enabled."
+  },
+  "localWeather": {
+    "choice": "Real weather from Open-Meteo",
+    "place": "Location",
+    "search": "Enter a city",
+    "windows": "Use Windows location",
+    "hint": "Leave empty to use Windows location. Only an approximate position (within about 10 km) is sent to Open-Meteo to look up the weather.",
+    "source": "Weather data by Open-Meteo",
+    "searching": "Searching…",
+    "noMatch": "No such place found.",
+    "loading": "Getting the weather…",
+    "now": "Now: {{weather}}, {{temperature}}",
+    "last": "At {{time}}: {{weather}}, {{temperature}}. No newer weather yet.",
+    "sun": "Sunrise {{sunrise}}, sunset {{sunset}}",
+    "open": "Open location settings",
+    "kinds": {
+      "clear": "Clear",
+      "clouds": "Cloudy",
+      "overcast": "Overcast",
+      "fog": "Fog",
+      "rain": "Rain",
+      "downpour": "Heavy rain",
+      "storm": "Thunderstorm",
+      "sleet": "Sleet",
+      "snow": "Snow",
+      "blizzard": "Heavy snow"
+    }
   },
   "worldMaterial": {
     "lattice": "Lattice",

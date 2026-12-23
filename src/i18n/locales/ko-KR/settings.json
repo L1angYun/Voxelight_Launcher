@@ -200,11 +200,45 @@
     "massif": "산괴"
   },
   "worldWeather": {
+    "local": "현지 날씨",
     "clear": "맑음",
     "clouds": "구름 그림자",
+    "overcast": "흐림",
+    "fog": "안개",
     "rain": "가랑비",
+    "downpour": "폭우",
+    "storm": "뇌우",
+    "sleet": "진눈깨비",
     "snow": "눈",
+    "blizzard": "폭설",
     "hint": "전체 효과와 모션을 켜면 홈 화면의 배경 월드에 날씨가 표시됩니다."
+  },
+  "localWeather": {
+    "choice": "실제 날씨(Open-Meteo)",
+    "place": "지역",
+    "search": "도시 이름 입력",
+    "windows": "Windows 위치 사용",
+    "hint": "비워 두면 Windows 위치를 사용합니다. 날씨를 조회할 때 대략적인 위치(약 10km 범위)만 Open-Meteo로 전송됩니다.",
+    "source": "날씨 데이터: Open-Meteo",
+    "searching": "찾는 중…",
+    "noMatch": "일치하는 장소가 없습니다.",
+    "loading": "날씨를 가져오는 중…",
+    "now": "현재 {{weather}}, {{temperature}}",
+    "last": "{{time}} 기준 {{weather}}, {{temperature}}. 이후 업데이트하지 못했습니다",
+    "sun": "일출 {{sunrise}}, 일몰 {{sunset}}",
+    "open": "위치 설정 열기",
+    "kinds": {
+      "clear": "맑음",
+      "clouds": "구름 조금",
+      "overcast": "흐림",
+      "fog": "안개",
+      "rain": "비",
+      "downpour": "폭우",
+      "storm": "뇌우",
+      "sleet": "진눈깨비",
+      "snow": "눈",
+      "blizzard": "폭설"
+    }
   },
   "worldMaterial": {
     "lattice": "격자",

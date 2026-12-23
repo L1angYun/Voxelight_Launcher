@@ -21,6 +21,7 @@ import { AmbientLayer, AmbientOverlay } from "../visual/ambient/AmbientLayer";
 import { resolveAmbientPalette } from "../design/ambient";
 import { instanceLoaderHueSeed, modulateAmbientPalette } from "../design/daylightAmbient";
 import { useDaylightAmbient } from "../design/useDaylightAmbient";
+import { useFollowLocalWeather, useLocalWeather, windStrength } from "../lib/localWeather";
 import { deriveWorldState } from "../components/world/deriveWorldState";
 import { useLauncher } from "./controller/LauncherProvider";
 import { useAppearance } from "./AppearanceProvider";
@@ -179,6 +180,7 @@ function AppShellContent() {
   const [boundInstanceId, setBoundInstanceId] = useState<string>();
   const [navResetTick, setNavResetTick] = useState(0);
   const [assistantSettingsFocus, setAssistantSettingsFocus] = useState<{ tick: number; visit: number } | null>(null);
+  const [settingsTarget, setSettingsTarget] = useState<{ target: string; tick: number; visit: number } | null>(null);
   const [tourRequested, setTourRequested] = useState(false);
   // Opening the tour from scenic mode waits for a render with scenic mode off,
   // so its key handler is detached before the tour buttons can be pressed.
@@ -399,6 +401,10 @@ function AppShellContent() {
   const ambientEnabled = config.ambientLightEnabled ?? true;
   const ambientIntensity = (config.ambientLightIntensity ?? 60) / 100;
   const daylightAmbient = useDaylightAmbient(ambientEnabled);
+  const followsWeather = config.worldWeather === "local";
+  useFollowLocalWeather(bootstrapped && followsWeather, config.weatherPlace);
+  const localWeather = useLocalWeather();
+  const worldWeather = config.worldWeather === "local" ? localWeather.weather?.kind ?? "clouds" : config.worldWeather ?? "clouds";
   const activeInstanceLoader = selectedInstance?.loader;
   const ambientPalette = useMemo(
     () => {
@@ -411,6 +417,7 @@ function AppShellContent() {
       return modulateAmbientPalette(base, {
         theme: ambientTheme,
         daylight: daylightAmbient.phase,
+        at: daylightAmbient.at,
         instanceHintHex: instanceLoaderHueSeed(activeInstanceLoader),
       });
     },
@@ -421,6 +428,7 @@ function AppShellContent() {
       ambientTheme,
       daylightAmbient.enabled,
       daylightAmbient.phase,
+      daylightAmbient.at,
       activeInstanceLoader,
     ],
   );
@@ -488,6 +496,15 @@ function AppShellContent() {
 
   function openAssistantSettings() {
     setAssistantSettingsFocus((current) => ({
+      tick: (current?.tick ?? 0) + 1,
+      visit: page === "settings" ? visit : visit + 1,
+    }));
+    navigate("settings");
+  }
+
+  function openSetting(target: string) {
+    setSettingsTarget((current) => ({
+      target,
       tick: (current?.tick ?? 0) + 1,
       visit: page === "settings" ? visit : visit + 1,
     }));
@@ -645,7 +662,8 @@ function AppShellContent() {
           station={page}
           scene={config.worldScene}
           material={config.worldMaterial}
-          weather={worldHiddenByImage ? "clear" : config.worldWeather ?? "clouds"}
+          weather={worldHiddenByImage ? "clear" : worldWeather}
+          wind={followsWeather ? windStrength(localWeather.weather?.wind ?? 0) : 0}
           effects={effects}
           reducedMotion={reducedMotion || highContrast}
           starting={world.starting}
@@ -710,7 +728,8 @@ function AppShellContent() {
             {page === "home" ? <HomePage
               showLaunchLights={tier === "full" && !worldHiddenByImage && !scenicActive && !modalPresent
                 && introStage === "off" && quietMode !== "unfocused"}
-              returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} onDownloads={() => navigate("downloads", 1)} onOpenAccounts={() => navigate("accounts")} onOpenLibrary={() => navigate("library")} onOpenInstance={onOpenInstance} /> : null}
+              returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} onDownloads={() => navigate("downloads", 1)} onOpenAccounts={() => navigate("accounts")} onOpenLibrary={() => navigate("library")} onOpenInstance={onOpenInstance}
+              onChooseWeatherPlace={() => openSetting("appearance-weather-place")} /> : null}
             {page === "library" ? <LibraryPage {...{ detailRequest, onOpenInstance, onBrowseContent: (id: string) => openIntent({ type: "discover", boundInstanceId: id }), onOpenSettings: () => navigate("settings") }} navResetTick={navResetTick} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "discover" ? <DiscoverPage {...{ boundInstanceId, onOpenInstance }} onOpenSettings={() => navigate("settings")} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "multiplayer" ? <MultiplayerPage /> : null}
@@ -721,6 +740,7 @@ function AppShellContent() {
                 onOpenInstance={onOpenInstance}
                 onOpenLibrary={() => navigate("library")}
                 focusAssistant={assistantSettingsFocus?.visit === visit ? assistantSettingsFocus.tick : 0}
+                focusTarget={settingsTarget?.visit === visit ? settingsTarget : null}
                 onOpenAssistant={lumen.configured ? () => lumen.openLumen() : undefined}
               />
             ) : null}

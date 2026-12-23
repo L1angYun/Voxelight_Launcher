@@ -46,6 +46,7 @@ mod source_select;
 mod storage;
 pub mod system_drive;
 mod updates;
+mod weather;
 
 use std::{fs, path::Path};
 use tauri::{Emitter, Manager};
@@ -482,6 +483,10 @@ pub fn run() {
             assistant::stop_mcp_server,
             assistant::rotate_mcp_token,
             assistant::get_mcp_token,
+            weather::weather_position,
+            weather::local_weather,
+            weather::find_weather_places,
+            weather::open_location_settings,
             notifications::show_notification,
             notifications::notifications_disabled,
             notifications::open_notification_settings,

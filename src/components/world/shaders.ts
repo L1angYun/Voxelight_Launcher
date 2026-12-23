@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Terrain and lighting algorithms ported from the approved crystal-world concept.
-import { WEATHER_FRONT } from "./weather";
+import { WEATHER_FRONT, WEATHER_MIST } from "./weather";
 import { GLYPH_PATH } from "./glyphConstellation";
 
 // A GLSL float literal (GLSL ES has no implicit int-to-float conversion).
@@ -36,7 +36,7 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uPrev;
-uniform float uCloud, uCloudClock, uT, uProfile, uFront, uRingAmp, uBand, uPtrOn, uDecay, uN, uSpan;
+uniform float uCloud, uCloudClock, uGrey, uT, uProfile, uFront, uRingAmp, uBand, uPtrOn, uDecay, uN, uSpan;
 uniform vec2 uPtr, uOrigin, uOffset, uSunXZ;
 uniform mat4 uWeatherVP;
 ${WEATHER_FRONT}
@@ -79,7 +79,9 @@ void main() {
     vec4 clip = uWeatherVP * vec4(p.x, h, p.y, 1.);
     cover = weatherFront(cover, .5 + .5 * clip.xy / max(.01, clip.w));
   }
-  cloud *= 1.-.62*ridge*cover*smoothstep(-.25,.62,shade);
+  // Under a closed sky the patches run together into one even, duller light.
+  cloud *= 1.-.62*ridge*cover*mix(smoothstep(-.25,.62,shade), .62, uGrey);
+  cloud *= 1.-.26*uGrey;
   cloud *= mix(.5, 1., smoothstep(-34., 26., p.x));
   o = vec4(floor(encoded / 256.) / 255., mod(encoded, 256.) / 255., (1. - shadow) * cloud, heat);
 }`;
@@ -209,8 +211,9 @@ uniform vec2 uOffset, uCssSize;
 uniform float uN, uS, uSpan, uDpr, uFogD, uRunDim, uFront, uPointGain, uHome, uLight;
 // The intro's landing ring (0 for the launch frontier): the band's points swell and brighten.
 uniform float uRingGlow;
-uniform float uCloud;
+uniform float uCloud, uLightning;
 ${CRYSTAL_GLSL}
+${WEATHER_MIST}
 out float vAlpha, vHot, vSoft;
 float decH(vec4 fx) { return (fx.r * 255. * 256. + fx.g * 255.) / 65535. * 40.; }
 // A stable per-point value in [0, 1) that decides which points a thinned stipple keeps.
@@ -232,7 +235,9 @@ void main() {
   float flying = smoothstep(.6, 3.5, length(P.xz - c));
   // Dark branch expression (must remain unchanged for dark-theme fidelity).
   float darkAlpha = (.42 + 1.47 * f.b * (.55 + .45 * smoothstep(3., 20., h))) * (1. + .5 * uHome * smoothstep(10., 26., h)) * (1. - smoothstep(.35, .9, cr));
-  darkAlpha = min(max(darkAlpha, flying * .55) * fog * uRunDim * uPointGain, .85);
+  float veiled = uMist > 0. ? 1. - .86 * valleyMist(vec3(c.x, h, c.y), dist) * (1. - flying) : 1.;
+  darkAlpha *= 1. + .8 * uLightning * smoothstep(6., 22., h);
+  darkAlpha = min(max(darkAlpha, flying * .55) * fog * veiled * uRunDim * uPointGain, .85);
   float darkHot = clamp((speed - 7.) * .035 + V.w * 1.2, 0., 1.);
   float d0 = length(c - uOrigin);
   float ringLight = 0.;
@@ -275,6 +280,7 @@ void main() {
     float lightAlpha = mix(hazeInk, dotInk, crisp) * shade * uRunDim * uPointGain;
     // Dark ink on paper grows denser where the same field dims bright points.
     lightAlpha *= 1. + uCloud * far * (1. - flying) * (.48 - .73 * f.b);
+    lightAlpha *= veiled;
     // FX-12 glyph dots: both tones are the same pixel-snapped dot (like the icon's equal cells)
     // and differ only in ink and tint; the dots shrink as the glyph fades in and out.
     float glyphMix = smoothstep(.02, .12, P.w);
@@ -411,6 +417,8 @@ uniform float uExposure, uFogD, uDim, uLight, uLat, uPaperInk;
 // The gate or the campfire on the island: its place, reach and strength.
 uniform vec4 uStage;
 uniform vec3 uStageTint;
+uniform float uLightning;
+${WEATHER_MIST}
 void main() {
   float diff = max(dot(vN, uSun), 0.) * vLit;
   vec3 alb = mix(vec3(.26, .27, .28), vec3(1., .97, .9), smoothstep(4., 17., vH));
@@ -459,6 +467,12 @@ void main() {
   vec3 hazeOut = mix(uHaze, fogCol, uLight);
   float fog = (1. - exp(-pow(length(vW - uEye) / uFogD, 2.4))) * mix(.96, .88, uLight);
   float vis = max(smoothstep(.03, .12, vCr), 1. - uLat);
+  col += uLightning * (.05 + .16 * max(vN.y, 0.)) * mix(uPoint, uAccent, .3) * (1. - uLight);
+  if (uMist > 0.) {
+    float bank = .92 * valleyMist(vW, length(vW - uEye)) * (1. - vIsland);
+    hazeOut = mix(hazeOut, mix(hazeOut, uPoint, .16), bank * (1. - uLight));
+    fog = max(fog, bank);
+  }
   o = vec4(mix(hazeOut, mix(col, hazeOut, fog), vis), 1.);
 }`;
 
@@ -469,7 +483,7 @@ out vec4 o;
 uniform vec3 uHaze, uInk, uPoint;
 uniform float uHorizon, uDots, uDotPitch, uDotR, uCanvasH, uLight;
 uniform vec4 uQuietBand;
-uniform float uCloudCover, uCloudClock, uAspect, uFall, uFrost;
+uniform float uCloudCover, uCloudClock, uAspect, uFall, uFrost, uGrey, uMist, uLightning, uStrike;
 uniform vec3 uAccent;
 ${WEATHER_FRONT}
 
@@ -498,6 +512,37 @@ vec2 bank(vec2 p, float kind) {
   vec2 b = column(x + side, p.y, kind);
   return mix(a, b, .5 * smoothstep(.42, .5, abs(f - .5)));
 }
+// A closed sky: long flat slabs of cloud laid over each other, with undersides
+// that sag in steps. Returns the ink of the deck and the light on its underside.
+vec2 deck(vec2 p) {
+  float ink = 0., under = 0.;
+  for (int i = 0; i < 4; i++) {
+    float n = float(i), low = 6.2 - 2.3 * n;
+    float x = p.x + 19. * n - uCloudClock * (.55 + .3 * n);
+    float slab = floor(x / 2.2), sag = 2. * sin(slab * .19 + 2.1 * n) + 1.5 * sin(slab * .071 + n * n);
+    float hang = floor(sag + 1.7 * cloudHash(slab + 7. * n) + .9 * cloudHash(floor(x / 7.) + 13. * n));
+    float body = smoothstep(low - hang - .08, low - hang + .08, p.y);
+    ink += body * (.36 - .055 * n);
+    under = max(under, body * (1. - smoothstep(.4, 1.9, p.y - low + hang)));
+  }
+  return vec2(min(ink, 1.), under);
+}
+// Lightning built from the same blocks as the clouds: it steps down a cell at
+// a time, wanders to one side and throws a single branch.
+float bolt(vec2 p) {
+  float seed = uStrike * 7.;
+  float x = (.12 + .3 * cloudHash(seed)) * uAspect * 64.;
+  float row = floor((8. - p.y) / 1.15), ink = 0., fork = 4. + floor(5. * cloudHash(seed + 2.)), arm = 0.;
+  if (row < 0. || row > 27.) return 0.;
+  for (float i = 0.; i <= row; i++) {
+    x += floor(3. * cloudHash(seed + i * 1.7) - 1. + .35 * (cloudHash(seed + 5.) - .5)) * 1.05;
+    if (i >= fork) arm += 1.05 * floor(.4 + 1.6 * cloudHash(seed + i * 2.3));
+  }
+  ink = 1. - smoothstep(.52, .62, abs(p.x - x));
+  if (row >= fork && row < fork + 8.) ink = max(ink, .6 * (1. - smoothstep(.34, .44, abs(p.x - x - arm))));
+  // It leaves the cloud without a hard end, and thins out towards the ground.
+  return ink * smoothstep(-1., 4., row) * (1. - .7 * row / 27.);
+}
 void main() {
   float t = smoothstep(0., .5, vUv.y - uHorizon);
   float fogT = pow(t, .55);
@@ -524,6 +569,21 @@ void main() {
   }
   float d = dotMask * .2 * uDots * quiet * smoothstep(0., .2, vUv.y - .38);
   vec3 premul = c * a;
+  if (uMist > 0.) {
+    // Fog stands on the horizon in low, broken layers.
+    vec2 low = (vUv - .5) * vec2(uAspect, 1.) * 64.;
+    float layer = 0.;
+    for (int i = 0; i < 3; i++) {
+      float n = float(i), at = low.x * (.052 + .021 * n) - uCloudClock * (.030 + .022 * n) + 2.4 * n;
+      float crest = 5.5 - 7. * n + 1.9 * sin(at) + 1.1 * sin(at * 2.3 + 1.3 * n);
+      layer += (1. - smoothstep(crest - 1.5, crest + 5., low.y)) * smoothstep(crest - 19., crest - 3., low.y) * (.52 - .1 * n);
+    }
+    vec2 grit = mod(p, max(4., pitch * .31)) - max(4., pitch * .31) * .5;
+    float speck = 1. - smoothstep(.10, .25, length(grit) / max(4., pitch * .31));
+    float fogInk = uMist * quiet * min(1., layer) * mix(.30, .34, uLight) * mix(1., .8 + .7 * speck, min(1., uDots));
+    premul = mix(premul, mix(uPoint, uHaze, mix(.28, .72, uLight)), fogInk);
+    a += fogInk * (1. - a);
+  }
   // Only the upper sky. Keep the pose controls, toolbar and text clear.
   // Both layers reuse the sky pass, including in the solid world.
   if (uCloudCover > 0. && vUv.y > .59 && vUv.y < .93) {
@@ -562,6 +622,20 @@ void main() {
     vec3 tint = mix(uPoint, lining, (1. - light) * nearCloud);
     premul = mix(premul, tint, cloudInk);
     a += cloudInk * (1. - a);
+    if (uGrey > 0.) {
+      vec2 closed = deck(sky);
+      float greyInk = uGrey * cover * quiet * smoothstep(.62, .70, vUv.y) * (1. - smoothstep(.84, .93, vUv.y))
+        * (closed.x * mix(.27, .17, uLight) * grain + closed.y * mix(.07, .10, uLight));
+      premul = mix(premul, mix(uPoint, uInk, mix(.36, .12, uLight)), greyInk);
+      a += greyInk * (1. - a);
+    }
+    if (uLightning > 0.) {
+      // The cloud lights up from inside, brightest over the strike.
+      float reach = (sky.x - (.12 + .3 * cloudHash(uStrike * 7.)) * uAspect * 64.) / 34.;
+      float lit = uLightning * quiet * exp(-reach * reach) * veil * (.10 + .55 * nearCloud + .4 * farCloud + .3 * stipple);
+      premul = mix(premul, mix(uPoint, uAccent, mix(.25, .8, uLight)), min(lit, .62) * mix(1., .6, uLight));
+      a += min(lit, .62) * mix(1., .6, uLight) * (1. - a);
+    }
     if (edge > 0.) {
       float lane = floor(sky.y * 1.6);
       float slip = mod(lane * 7. + 2., 13.) / 13.;
@@ -572,6 +646,11 @@ void main() {
       premul = mix(premul, mix(uPoint, uAccent, .65), gleam);
       a += gleam * (1. - a);
     }
+  }
+  if (uLightning > .02) {
+    float struck = bolt((vUv - vec2(.5, .75)) * vec2(uAspect, 1.) * 64.) * smoothstep(.02, .5, uLightning) * quiet;
+    premul = mix(premul, mix(uPoint, uAccent, mix(.18, .85, uLight)), struck * .9);
+    a += struck * .9 * (1. - a);
   }
   float outA = clamp(a + d * (1. - a), 0., 1.);
   vec3 outRgb = mix(premul + uPoint * d, premul * (1. - d) + uPoint * d, uLight);

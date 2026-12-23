@@ -8,7 +8,7 @@ const locales = ["en-US", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "ru-RU", "es-ES"] 
 const sectionIds: readonly SettingsSectionId[] = ["general", "appearance", "game", "java", "downloads", "assistant", "about"];
 const sectionSources: Record<SettingsSectionId, string[]> = {
   general: ["./GeneralSettings.tsx"],
-  appearance: ["./AppearanceSettings.tsx"],
+  appearance: ["./AppearanceSettings.tsx", "./WeatherPlaceField.tsx"],
   game: ["./GameSettings.tsx"],
   java: ["./JavaSettings.tsx"],
   downloads: ["./DownloadSettings.tsx", "./ProxySettings.tsx"],

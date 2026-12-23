@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { useLocalWeather } from "../lib/localWeather";
 import {
   AMBIENT_DAYLIGHT_EVENT,
   DAYLIGHT_REFRESH_MS,
   readAmbientDaylightEnabled,
   resolveDaylightPhase,
   solarMinute,
+  sunDate,
   writeAmbientDaylightEnabled,
   type DaylightPhase,
 } from "./daylightAmbient";
@@ -14,24 +16,28 @@ export function useDaylightAmbient(ambientEnabled: boolean): {
   setEnabled: (next: boolean) => void;
   phase: DaylightPhase;
   /**
-   * Minutes since midnight, refreshed with the phase every ten minutes. The
-   * AppearanceProvider keys its recolour on this value, so the ambient field
-   * follows the continuous sun curve instead of stepping at phase boundaries.
+   * The moment on the sun curve, refreshed every ten minutes. The ambient
+   * field is coloured from it, so it follows the curve instead of stepping at
+   * phase boundaries. The local weather brings the real sunrise and sunset.
    */
-  solarMinute: number;
+  at: Date;
 } {
+  const { weather } = useLocalWeather();
+  const sunrise = weather?.sunrise, sunset = weather?.sunset;
+  const now = useCallback(() => sunDate(new Date(), sunrise && sunset ? { sunrise, sunset } : null), [sunrise, sunset]);
   const [enabled, setEnabledState] = useState<boolean>(readAmbientDaylightEnabled);
-  const [phase, setPhase] = useState<DaylightPhase>(() => resolveDaylightPhase());
-  const [minute, setMinute] = useState<number>(() => solarMinute());
+  const [at, setAt] = useState<Date>(now);
+  // The same minute keeps its date, so nothing is coloured again for it.
+  const follow = useCallback(() => setAt((last) => {
+    const next = now();
+    return solarMinute(last) === solarMinute(next) ? last : next;
+  }), [now]);
 
   const setEnabled = useCallback((next: boolean) => {
     setEnabledState(next);
     writeAmbientDaylightEnabled(next);
-    if (next) {
-      setPhase(resolveDaylightPhase());
-      setMinute(solarMinute());
-    }
-  }, []);
+    if (next) follow();
+  }, [follow]);
 
   useEffect(() => {
     const syncPreference = () => {
@@ -47,12 +53,9 @@ export function useDaylightAmbient(ambientEnabled: boolean): {
 
   useEffect(() => {
     if (!enabled || !ambientEnabled) return;
-    setPhase(resolveDaylightPhase());
-    setMinute(solarMinute());
+    follow();
     const tick = () => {
-      if (document.hidden) return;
-      setPhase(resolveDaylightPhase());
-      setMinute(solarMinute());
+      if (!document.hidden) follow();
     };
     const timer = window.setInterval(tick, DAYLIGHT_REFRESH_MS);
     document.addEventListener("visibilitychange", tick);
@@ -60,7 +63,7 @@ export function useDaylightAmbient(ambientEnabled: boolean): {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [ambientEnabled, enabled]);
+  }, [ambientEnabled, enabled, follow]);
 
-  return { enabled, setEnabled, phase, solarMinute: minute };
+  return { enabled, setEnabled, phase: resolveDaylightPhase(at), at };
 }

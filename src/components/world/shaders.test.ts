@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { GLYPH_PATH } from "./glyphConstellation";
 import { CRYSTAL_GLSL, POINT_FRAGMENT, POINT_VERTEX, SIMULATION_FRAGMENT, SKY_FRAGMENT } from "./shaders";
+import { WEATHER_MIST } from "./weather";
 
 // The vertex shader with its light-theme branch and light-only helpers removed. Any edit to
 // the dark path changes this hash; light-branch edits do not.
@@ -19,7 +20,12 @@ function darkOnly(vertex: string) {
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
   return (vertex.slice(0, start) + vertex.slice(end))
-    .replace("uniform float uCloud;\n", "") // only the light branch needs the extra field
+    // Fog and lightning are 0 outside their weather, which leaves the factors below at 1.
+    .replace(`${WEATHER_MIST}\n`, "")
+    .replace("uniform float uCloud, uLightning;\n", "") // the light branch needs the clouds alone
+    .replace(/  float veiled = uMist > 0\. \? [^\n]* : 1\.;\n/, "")
+    .replace(/  darkAlpha \*= 1\. \+ \.8 \* uLightning \* [^\n]*;\n/, "")
+    .replace(" * fog * veiled * ", " * fog * ")
     .replace("out float vAlpha, vHot, vSoft;", "out float vAlpha, vHot;")
     .replace(/\/\/ A stable per-point value[^\n]*\nfloat gridHash\(ivec2 v\) \{[\s\S]*?\n\}\n/, "")
     .replace("\n    vSoft = 0.;", "");
@@ -38,7 +44,7 @@ describe("light horizon ridge and light terrain isolation", () => {
     const darkSize = POINT_VERTEX.match(/float darkSize = ([^;]+);/)?.[1];
     expect(darkSize).toMatch(/\* \(1\. \+ 0\.75 \* ridge\)$/);
     expect(POINT_VERTEX).toContain("float darkAlpha = (.42 + 1.47 * f.b * (.55 + .45 * smoothstep(3., 20., h))) * (1. + .5 * uHome * smoothstep(10., 26., h)) * (1. - smoothstep(.35, .9, cr));");
-    expect(POINT_VERTEX).toContain("darkAlpha = min(max(darkAlpha, flying * .55) * fog * uRunDim * uPointGain, .85);");
+    expect(POINT_VERTEX).toContain("darkAlpha = min(max(darkAlpha, flying * .55) * fog * veiled * uRunDim * uPointGain, .85);");
     expect(POINT_VERTEX).toContain("vAlpha = mix(darkAlpha, .95, P.w) * uLat;");
     expect(POINT_VERTEX).toContain("gl_PointSize = darkSize;");
     expect(POINT_FRAGMENT).toContain("vec3 lightInk = mix(uPoint, uAmbient, .35);");

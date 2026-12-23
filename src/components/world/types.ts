@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 export type WorldSceneId = "horizon" | "massif";
-export type WorldWeather = "clear" | "clouds" | "rain" | "snow";
+/** Every weather the Home world can show, from fair to foul. */
+export const WORLD_WEATHERS = ["clear", "clouds", "overcast", "fog", "rain", "downpour", "storm", "sleet", "snow", "blizzard"] as const;
+export type WorldWeather = typeof WORLD_WEATHERS[number];
 export type WorldMaterial = "lattice" | "solid";
 export type WorldPhase = "idle" | "preparing" | "running";
 export type WorldPage = "home" | "content";

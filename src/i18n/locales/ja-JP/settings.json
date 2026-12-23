@@ -200,11 +200,45 @@
     "massif": "山塊"
   },
   "worldWeather": {
+    "local": "現在地の天気",
     "clear": "晴れ",
     "clouds": "雲の影",
+    "overcast": "曇り空",
+    "fog": "霧",
     "rain": "小雨",
+    "downpour": "大雨",
+    "storm": "雷雨",
+    "sleet": "みぞれ",
     "snow": "雪",
+    "blizzard": "大雪",
     "hint": "フルエフェクトと動きを有効にすると、ホームの背景ワールドに天気が表示されます。"
+  },
+  "localWeather": {
+    "choice": "実際の天気（Open-Meteo）",
+    "place": "地域",
+    "search": "都市名を入力",
+    "windows": "Windows の位置情報を使用",
+    "hint": "空欄の場合は Windows の位置情報を使用します。天気の取得時に Open-Meteo へ送信されるのは、おおよその位置（約 10 km 単位）だけです。",
+    "source": "天気データ: Open-Meteo",
+    "searching": "検索中…",
+    "noMatch": "該当する場所が見つかりません。",
+    "loading": "天気を取得しています…",
+    "now": "現在: {{weather}}、{{temperature}}",
+    "last": "{{time}} 時点: {{weather}}、{{temperature}}。その後は更新できていません",
+    "sun": "日の出 {{sunrise}}、日の入り {{sunset}}",
+    "open": "位置情報の設定を開く",
+    "kinds": {
+      "clear": "晴れ",
+      "clouds": "晴れ時々曇り",
+      "overcast": "曇り",
+      "fog": "霧",
+      "rain": "雨",
+      "downpour": "大雨",
+      "storm": "雷雨",
+      "sleet": "みぞれ",
+      "snow": "雪",
+      "blizzard": "大雪"
+    }
   },
   "worldMaterial": {
     "lattice": "ラティス",

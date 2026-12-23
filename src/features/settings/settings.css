@@ -458,6 +458,7 @@
 }
 
 .vx-settings-fields > label,
+.vx-settings-fields .vx-settings-labelled,
 .vx-settings-group > label,
 .vx-settings-group > .vx-settings-labelled {
   display: grid;
@@ -627,6 +628,20 @@
 
 .vx-model-picker__id {
   font-family: var(--font-mono);
+}
+
+/* The weather's place: the reading under the field wraps between its parts,
+   never inside one. */
+.vx-weather-place__now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+}
+
+.vx-weather-place__status {
+  padding: var(--space-3);
+  color: var(--text-secondary);
+  font: var(--type-meta);
 }
 
 .vx-settings-group > .vx-assistant-model-hint,
