@@ -67,6 +67,10 @@ pub struct InstanceBackup {
     pub size: u64,
     #[serde(default)]
     pub loader_switch: bool,
+    /// Written by an earlier operation and only borrowed as this one's restore
+    /// point, so an operation that did not happen leaves it alone.
+    #[serde(skip)]
+    pub(crate) reused: bool,
 }
 
 /// A recorded loader switch. `backup_id` names the backup taken before it, or
@@ -3247,6 +3251,8 @@ async fn record_loader_change(
         let _ = tokio::task::spawn_blocking(move || {
             if changed {
                 prune_loader_switch_backups(&state, &backup.instance_id, &backup.id).map(|_| ())
+            } else if backup.reused {
+                Ok(())
             } else {
                 discard_backup(&state, &backup)
             }
@@ -3789,9 +3795,10 @@ pub(crate) fn backup_inner(
     write_backup(state, value, false, &|_| None)
 }
 
-/// The automatic backup before a loader switch. Unlike the others it checks
-/// the free space of its drive first: it runs without the user asking for it,
-/// and it must never fill the system drive.
+/// The automatic backup before a loader switch. Unlike the others it runs
+/// without the user asking for it and must never fill the system drive: it
+/// reuses a backup that already holds the same instance, and otherwise checks
+/// the free space of its drive first.
 fn loader_switch_backup(
     state: &LauncherState,
     value: &Instance,
@@ -3818,6 +3825,20 @@ fn write_backup(
         return Err("备份目录不能位于被备份的实例内部".into());
     }
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let dependencies = crate::modpacks::instance_dependencies(state, value).unwrap_or_default();
+    if loader_switch {
+        for backup in backup_history(&folder, &value.id)?.backups {
+            sync_checkpoint(state)?;
+            let same = read_backup(Path::new(&backup.path)).is_ok_and(|archive| {
+                archive.files == files
+                    && archive.dependencies == dependencies
+                    && same_instance(&archive.instance, value).unwrap_or(false)
+            });
+            if same && archive_holds(state, Path::new(&backup.path), &files)? {
+                return Ok(InstanceBackup { reused: true, ..backup });
+            }
+        }
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let path = safe_join(&folder, &format!("{id}.zip"))?;
     let created = chrono::Utc::now().to_rfc3339();
@@ -3826,7 +3847,7 @@ fn write_backup(
         instance: value.clone(),
         created_at: created.clone(),
         files: files.clone(),
-        dependencies: crate::modpacks::instance_dependencies(state, value).unwrap_or_default(),
+        dependencies,
         loader_switch,
     };
     let manifest = serde_json::to_vec(&metadata).map_err(|e| e.to_string())?;
@@ -3847,7 +3868,31 @@ fn write_backup(
         created_at: created,
         size: fs::metadata(&path).map_err(|e| e.to_string())?.len(),
         path: path.to_string_lossy().into_owned(),
+        reused: false,
     })
+}
+
+/// Whether every file in the archive still reads back as recorded. The list
+/// alone cannot tell: an old archive may have been damaged on the drive.
+/// Only a cancelled task is an error.
+fn archive_holds(state: &LauncherState, path: &Path, files: &[FileRecord]) -> Result<bool, String> {
+    let Some(mut zip) = fs::File::open(path).ok().and_then(|file| ZipArchive::new(file).ok()) else {
+        return Ok(false);
+    };
+    for record in files {
+        sync_checkpoint(state)?;
+        let Ok(mut entry) = zip.by_name(&record.relative) else {
+            return Ok(false);
+        };
+        let mut hash = Sha256::new();
+        let intact = entry.size() == record.size
+            && std::io::copy(&mut entry, &mut hash).is_ok()
+            && format!("{:x}", hash.finalize()) == record.sha256;
+        if !intact {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// An upper bound for the archive: the content stored or deflated (deflate
@@ -4273,6 +4318,7 @@ fn backup_entry(path: &Path, id: &str, length: u64, archive: &BackupManifest) ->
         created_at: archive.created_at.clone(),
         path: path.to_string_lossy().into_owned(),
         size: length,
+        reused: false,
     }
 }
 
@@ -6235,6 +6281,7 @@ mod backup_recovery_tests {
         blocking(&runtime(), move || {
             let first = save_instance_changes(&state, &instance, vec![], Some(image)).unwrap();
             let one = backup_inner(&state, &first).unwrap();
+            played(&holder, 1);
             let two = loader_switch_backup(&state, &first, &|_| None).unwrap();
             save_instance_changes(&state, &first, vec![("iconPath".into(), Value::Null)], None).unwrap();
             let icon = Path::new(first.icon_path.as_ref().unwrap());
@@ -8427,6 +8474,12 @@ mod backup_recovery_tests {
         names
     }
 
+    /// Leaves the fixture's world as another session would, so that no earlier
+    /// backup holds the same files.
+    fn played(root: &StagingDirectory, session: u8) {
+        fs::write(root.path().join("game/instances/survival/saves/world/level.dat"), [session; 5]).unwrap();
+    }
+
     fn blocking<T: Send + 'static>(
         runtime: &tokio::runtime::Runtime,
         work: impl FnOnce() -> T + Send + 'static,
@@ -8626,13 +8679,63 @@ mod backup_recovery_tests {
     }
 
     #[test]
+    fn a_loader_switch_reuses_an_intact_backup_of_the_same_files() {
+        let (root, state, registered) = loader_switch_fixture("loader-switch-reuse");
+        let runtime = runtime();
+        let (state2, value) = (state.clone(), registered.clone());
+        let manual = blocking(&runtime, move || backup_inner(&state2, &value)).unwrap();
+        let zip = |backup: &InstanceBackup| format!("{}.zip", backup.id);
+
+        // A switch that turns out to change nothing must not take the player's own backup with it.
+        let change = runtime
+            .block_on(run_loader_switch(&state, &registered, LoaderSwitchBackup::Required, "fabric", "latest", async { fabric_install() }))
+            .unwrap();
+        assert_eq!(change.backup_id, None);
+        assert_eq!(backup_files(&state, &registered.id), [zip(&manual)]);
+
+        // The drive needs no room for a second copy.
+        let (state2, value) = (state.clone(), registered.clone());
+        let same = blocking(&runtime, move || loader_switch_backup(&state2, &value, &|_| Some(0))).unwrap();
+        assert_eq!(same.id, manual.id);
+
+        // One changed byte anywhere needs a backup of its own.
+        let world = root.path().join("game/instances/survival/saves/world/level.dat");
+        fs::write(&world, b"World").unwrap();
+        let changed = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
+        assert_ne!(changed.id, manual.id);
+        fs::write(&world, b"world").unwrap();
+
+        // So does a changed registration, which a restore would bring back.
+        let mut renamed = registered.clone();
+        renamed.loader_version = "0.16.8".into();
+        let other = runtime.block_on(backup_before_loader_change(&state, &renamed)).unwrap();
+        assert!(![&manual.id, &changed.id].contains(&&other.id));
+
+        // And a damaged archive, whose list of files still reads well.
+        let mut bytes = fs::read(&manual.path).unwrap();
+        let name = b"saves/world/level.dat";
+        let at = bytes.windows(name.len()).position(|part| part == name).unwrap() + name.len();
+        bytes[at] ^= 0xff;
+        fs::write(&manual.path, bytes).unwrap();
+        assert!(read_backup(Path::new(&manual.path)).is_ok());
+        let fresh = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
+        assert_ne!(fresh.id, manual.id);
+
+        let change = runtime
+            .block_on(run_loader_switch(&state, &registered, LoaderSwitchBackup::Required, "forge", "52.0.10", async { forge_install() }))
+            .unwrap();
+        assert_eq!(change.backup_id, Some(fresh.id));
+    }
+
+    #[test]
     fn u7_only_the_newest_two_loader_switch_backups_are_kept() {
-        let (_root, state, registered) = loader_switch_fixture("loader-switch-prune");
+        let (root, state, registered) = loader_switch_fixture("loader-switch-prune");
         let runtime = runtime();
         let (state2, value) = (state.clone(), registered.clone());
         let manual = blocking(&runtime, move || backup_inner(&state2, &value)).unwrap();
         let mut switches = Vec::new();
-        for _ in 0..3 {
+        for round in 0..3 {
+            played(&root, round);
             let before = current(&state, &registered.id);
             let backup = runtime
                 .block_on(backup_before_loader_change(&state, &before))
@@ -8658,6 +8761,7 @@ mod backup_recovery_tests {
         // Nothing is pruned while a restore record exists: it names backups.
         let folder = backup_folder(&state, &registered.id).unwrap();
         fs::write(folder.join(RESTORE_INTENT), b"not a restore record").unwrap();
+        played(&root, 3);
         let before = current(&state, &registered.id);
         let backup = runtime
             .block_on(backup_before_loader_change(&state, &before))
@@ -8675,11 +8779,12 @@ mod backup_recovery_tests {
 
     #[test]
     fn u7_a_switch_that_changes_nothing_keeps_every_earlier_backup() {
-        let (_root, state, registered) = loader_switch_fixture("loader-switch-no-op");
+        let (root, state, registered) = loader_switch_fixture("loader-switch-no-op");
         let runtime = runtime();
         // Two real switches, Fabric to Forge and back, leave two restore points.
         let mut kept = Vec::new();
-        for _ in 0..2 {
+        for round in 0..2 {
+            played(&root, round);
             let before = current(&state, &registered.id);
             let target = if before.loader == "forge" { "fabric" } else { "forge" };
             let change = runtime
@@ -8703,6 +8808,7 @@ mod backup_recovery_tests {
         // Asking for the newest Fabric without a version, or for "latest", as
         // the assistant and MCP may, backs up first, since it may resolve to
         // another build. Here it resolves to the build the instance has.
+        played(&root, 2);
         for requested in ["", "latest"] {
             let change = runtime
                 .block_on(run_loader_switch(
