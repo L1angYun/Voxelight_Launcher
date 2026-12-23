@@ -350,6 +350,9 @@ test("every row of a settings page stands as far from the next", async ({ page }
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "设置", exact: true }).click();
   await page.locator(".vx-settings-nav").getByRole("button", { name: "外观", exact: true }).click();
   await expect(page.locator('[data-settings-target="appearance-background-world"]')).toBeVisible();
+  // With its chip on, the daylight row is no taller than the others.
+  await page.locator('[data-settings-target="appearance-ambient-daylight"] input').check();
+  await expect(page.locator(".vx-settings-daylight-chip")).toBeVisible();
   const checks = await page.evaluate(() => {
     const lists = [...document.querySelectorAll(".vx-settings-background-controls, .vx-settings-group:has([data-settings-target='appearance-sound']) .vx-settings-fields")];
     const gaps = lists.flatMap((list) => {

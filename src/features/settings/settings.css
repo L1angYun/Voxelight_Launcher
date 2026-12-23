@@ -534,6 +534,8 @@
 }
 
 .vx-settings-daylight-chip {
+  /* The chip is taller than the line; the box beside it centres on the line. */
+  margin-block: calc(-1 * var(--space-1));
   display: inline-flex;
   align-items: center;
   padding: var(--space-half) var(--space-2);
