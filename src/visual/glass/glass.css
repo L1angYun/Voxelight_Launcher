@@ -222,6 +222,11 @@
   -webkit-backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
   backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
 }
+/* Home's first arrival fades the whole dock, so its glass has nothing to bend yet. */
+:root[data-world-intro="on"] .vx-home__folder.vx-glass-surface[data-glass-dynamic="false"] {
+  -webkit-backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate));
+}
 [data-glass-mode="fallback"] .vx-glass-surface::before,
 [data-glass-mode="fallback"] .vx-glass-surface::after,
 [data-glass-mode="fallback"] .vx-glass-surface__optic { display: none; }

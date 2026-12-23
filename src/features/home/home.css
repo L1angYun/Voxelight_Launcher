@@ -1001,13 +1001,35 @@
 .vx-home[data-motion-tier="none"] :where(.vx-home__layout, .vx-home__layout *) { animation: none !important; transition: none !important; }
 .vx-home[data-motion-tier="fade"] .spin { animation: none !important; }
 .vx-home[data-motion-tier="fade"] .vx-button:active { transform: none; }
-.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(.vx-home__console-name, .vx-home__dock-wrap, .vx-home-hotbar) {
-  animation: vx-home-content-reveal var(--duration-fast) var(--ease-out) both;
+/* Coming back, the dock arrives part by part. An opacity around glass, even a
+   finished one that is still held, cuts it off from the world behind: the frost
+   is lost and the folder's refraction turns grey. */
+.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(
+  .vx-home__console-name,
+  .vx-home__dock-inner--empty,
+  .vx-launch-console__meta,
+  .vx-home__folder,
+  .vx-home__dock .vx-glass-surface__optic,
+  .vx-home__picker,
+  .vx-home__account,
+  .vx-launch-console__content,
+  .vx-launch-console__tint:not(.vx-launch-console__ignition),
+  .vx-launch-console__fill,
+  .vx-launch-console__status-line,
+  .vx-home-hotbar__bar
+),
+.vx-home[data-returning="true"]:not([data-motion-tier="none"]) .vx-home__dock::before {
+  animation: vx-home-content-reveal var(--duration-fast) var(--ease-out) backwards;
 }
-@keyframes vx-home-content-reveal {
-  from { opacity: 0; }
-  to { opacity: 1; }
+.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(.vx-home__dock, .vx-home__picker-glass, .vx-home__account-glass, .vx-launch-console__launch) {
+  animation: vx-home-edge-reveal var(--duration-fast) var(--ease-out) backwards;
 }
+/* Lite frosts the dock itself and nothing inside it: there the dock can fade. */
+.vx-glass-provider:not([data-glass-mode="full"]) .vx-home[data-returning="true"]:not([data-motion-tier="none"]) .vx-home__dock {
+  animation-name: vx-home-content-reveal;
+}
+@keyframes vx-home-content-reveal { from { opacity: 0; } }
+@keyframes vx-home-edge-reveal { from { border-color: transparent; box-shadow: none; } }
 
 /* Cold-start staging keeps the same three regions as the final composition. */
 :root[data-world-intro-mode="cold"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"]) .vx-home__character-panel {

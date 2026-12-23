@@ -106,6 +106,80 @@ test("review B: returning home keeps glass ancestors opaque and reveals non-glas
   expect.soft(visible.some(row => row.titleOpacity !== null && row.titleOpacity > .01 && row.titleOpacity < .99), "return reveal belongs to text").toBe(true);
 });
 
+/** An opacity, held or still running, on anything around the dock's glass cuts
+ * the glass off from the world: it loses its frost and refracts grey. */
+const fadesAroundGlass = (page: Page) => page.evaluate(() => {
+  const glass = [...document.querySelectorAll(":is(.vx-home__dock-wrap, .vx-home-hotbar) *")].filter(node => [undefined, "::before"].some(part => {
+    const style = getComputedStyle(node, part);
+    return style.backdropFilter !== "none" && (!part || style.content !== "none");
+  }));
+  const around = new Set<Element>();
+  for (const pane of glass) for (let node = pane.parentElement; node; node = node.parentElement) around.add(node);
+  return document.getAnimations().flatMap(animation => {
+    const effect = animation.effect as KeyframeEffect;
+    return !effect.pseudoElement && around.has(effect.target!) && effect.getKeyframes().some(frame => "opacity" in frame)
+      ? [`${(animation as CSSAnimation).animationName ?? "script"} on ${effect.target!.className}`] : [];
+  });
+});
+
+async function averageColour(page: Page, selector: string) {
+  const { width, height, pixels } = decodePng(await page.locator(selector).screenshot());
+  const sum = [0, 0, 0];
+  let count = 0;
+  // The ring between the icon and the rim is bare glass.
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+    const away = Math.hypot(x + .5 - width / 2, y + .5 - height / 2) / width;
+    if (away < .3 || away > .4) continue;
+    count += 1;
+    for (let channel = 0; channel < 3; channel += 1) sum[channel] += pixels[(y * width + x) * 4 + channel];
+  }
+  return sum.map(value => value / count);
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`review B: returning home leaves the dock's glass its background in ${theme}`, async ({ page }) => {
+    await installLauncherFixture(page, { effects: "full", theme, instanceCount: 2 });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await expect(page.locator(".vx-home__identity")).toHaveCSS("opacity", "1");
+    const before = await averageColour(page, ".vx-home__folder");
+    await page.locator('.vx-floating-nav [data-page="library"]').click();
+    await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
+    // Hold the return where it can be looked at.
+    await page.addStyleTag({ content: ".vx-home *, .vx-home *::before { animation-play-state: paused !important; }" });
+    await page.locator('.vx-floating-nav [data-page="home"]').click();
+    await expect(page.locator(".vx-home__folder")).toBeVisible();
+    expect(await fadesAroundGlass(page)).toEqual([]);
+    const reveals = await page.evaluate(() => document.getAnimations()
+      .filter(animation => (animation as CSSAnimation).animationName === "vx-home-content-reveal").length);
+    expect(reveals, "the dock still arrives softly").toBeGreaterThan(5);
+    await page.evaluate(() => document.getAnimations().forEach(animation => { try { animation.finish(); } catch { animation.cancel(); } }));
+    const after = await averageColour(page, ".vx-home__folder");
+    // The world behind keeps moving; grey is at least twice this far away.
+    for (const channel of [0, 1, 2]) expect(Math.abs(after[channel] - before[channel])).toBeLessThan(28);
+  });
+}
+
+test("review B: the folder button never turns grey while the dock first appears", async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { __folderGlass: string[] }).__folderGlass = seen;
+    const look = () => {
+      const dock = document.querySelector(".vx-home__dock-wrap"), folder = document.querySelector(".vx-home__folder");
+      if (dock && folder && getComputedStyle(dock).opacity !== "1") seen.push(getComputedStyle(folder).backdropFilter);
+      if (document.documentElement.dataset.worldIntro !== "off") requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await installLauncherFixture(page, { effects: "full", instanceCount: 2 });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  const seen = await page.evaluate(() => (window as unknown as { __folderGlass: string[] }).__folderGlass);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter(value => value.includes("url("))).toEqual([]);
+  await expect(page.locator(".vx-home__folder")).toHaveCSS("backdrop-filter", /url\(/);
+});
+
 test("review B: a returned-home picker hides the title and restores it on every close path", async ({ page }, info) => {
   await prepareHome(page);
   await page.locator('.vx-floating-nav [data-page="library"]').click();
