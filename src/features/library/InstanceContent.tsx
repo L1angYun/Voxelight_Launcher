@@ -325,9 +325,12 @@ export function InstanceContent({
   const kindFiles = kind === "all" ? files : files.filter((file) => file.kind === kind);
   const listed = { query, state: "all", sort: "name" } as const;
   const visible = visibleResources(kindFiles, listed);
-  // Deleted files keep their places while they leave.
+  // Deleted files keep their places while they leave. One that is already back
+  // under the same name waits for its place.
   const leaving = new Set<LocalResource>(leavingFiles.filter((file) => kind === "all" || file.kind === kind));
-  const rows = leaving.size ? visibleResources([...kindFiles, ...leaving], listed) : visible;
+  const leavingKeys = new Set([...leaving].map(workspaceFileKey));
+  const rows = leaving.size
+    ? visibleResources([...kindFiles.filter((file) => !leavingKeys.has(workspaceFileKey(file))), ...leaving], listed) : visible;
   const { tier } = useMotionTier();
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -349,13 +352,15 @@ export function InstanceContent({
   const someVisibleSelected = visible.some(isSelected);
   const selectedTotalBytes = sumSelectedBytes(selectedFiles);
 
+  // The header goes with the last row in view.
+  const remaining = visible.length > 0;
   useEffect(() => {
     if (!focusAfterDelete) return;
     setFocusAfterDelete(false);
     // The list stays where it is: the change was made here, not at its top.
-    const selectAll = files.length ? selectAllRef.current : null;
+    const selectAll = remaining ? selectAllRef.current : null;
     (selectAll ?? searchRef.current)?.focus({ preventScroll: true });
-  }, [files, focusAfterDelete]);
+  }, [files, focusAfterDelete, remaining]);
 
   // The question names the file: another one can be ticked at the same time.
   const deleteFile = async (file: LocalResource) => {

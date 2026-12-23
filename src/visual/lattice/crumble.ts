@@ -130,8 +130,9 @@ function drawLight(ctx: CanvasRenderingContext2D, box: DOMRect, wave: number, dp
  * Removed rows fall apart into their own pixels behind a light that runs along
  * them, and what stands below closes up. The rows must still be in the
  * document; `onClosed` runs once their places are gone, while the last pieces
- * still fall. Until then the returned function stops it and leaves the rows as
- * they were.
+ * still fall. The returned function puts the rows back as they were, because a
+ * file that returned under the same name takes over its old row. Until the
+ * places are gone it also stops the effect.
  */
 function crumble(rows: readonly HTMLElement[], onClosed: () => void): () => void {
   const { waveMs, pieceMs, rowStepMs, stepsMs, closeMs } = MOTION.crumble;
@@ -237,8 +238,7 @@ function crumble(rows: readonly HTMLElement[], onClosed: () => void): () => void
   };
   frame = requestAnimationFrame(paint);
   return () => {
-    if (closed || stopped) return;
-    finish();
+    if (!closed) finish();
     for (const animation of animations) animation.cancel();
     broken.forEach(({ row }, index) => {
       const style = styles[index];

@@ -6,15 +6,22 @@ import { installLauncherFixture } from "./fixtures";
 
 const PACKS = Array.from({ length: 14 }, (_, index) => ({ fileName: `aurora-${String(index + 1).padStart(2, "0")}.zip` }));
 
-async function openPacks(page: Page, options: Parameters<typeof installLauncherFixture>[1], holdMs = 0) {
+async function openPacks(page: Page, options: Parameters<typeof installLauncherFixture>[1], { holdMs = 0, returns = false } = {}) {
   await installLauncherFixture(page, { language: "en-US", instanceCount: 1, localResources: PACKS, ...options });
-  await page.addInitScript((holdMs) => {
+  await page.addInitScript(({ holdMs, returns }) => {
     const internals = (window as unknown as {
       __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
     }).__TAURI_INTERNALS__;
     const original = internals.invoke;
+    let deleted = false;
     internals.invoke = async (name, args) => {
-      if (name === "delete_local_resources") await new Promise((resolve) => setTimeout(resolve, holdMs));
+      if (name === "delete_local_resources") {
+        await new Promise((resolve) => setTimeout(resolve, holdMs));
+        // Another program puts the files back before the list is read again.
+        deleted = true;
+        if (returns) return { deleted: (args as { groups: { fileNames: string[] }[] }).groups.flatMap((group) => group.fileNames) };
+      }
+      if (name === "list_local_resources" && deleted && returns) await new Promise((resolve) => setTimeout(resolve, 200));
       return original(name, args);
     };
     // Every canvas the page adds for the effect, and how far up it painted.
@@ -36,7 +43,7 @@ async function openPacks(page: Page, options: Parameters<typeof installLauncherF
         requestAnimationFrame(read);
       }
     }).observe(document, { childList: true, subtree: true });
-  }, holdMs);
+  }, { holdMs, returns });
   await page.goto("/");
   await page.locator('nav button[data-page="library"]').click();
   await page.locator(".vx-instance-card__select").first().click();
@@ -59,12 +66,14 @@ async function deleteOne(page: Page, name: string) {
 
 for (const theme of ["light", "dark"] as const) {
   test(`a file that takes a while to delete says so in its row (${theme})`, async ({ page }) => {
-    await openPacks(page, { theme }, 1500);
+    await openPacks(page, { theme }, { holdMs: 1500 });
     await deleteOne(page, "aurora-02");
     const going = row(page, "aurora-02");
     await expect(going).toHaveAttribute("aria-busy", "true");
     await expect(going.getByText("Deleting")).toHaveCSS("opacity", "1");
-    await expect(going.getByRole("switch")).toHaveCSS("opacity", "0");
+    // What it replaces is out of reach too, not only out of sight.
+    await expect(going.locator(".vx-content-pending ~ *").last()).toHaveCSS("opacity", "0");
+    await expect(going.locator(".vx-content-pending ~ *").last()).toHaveCSS("visibility", "hidden");
     await expect(row(page, "aurora-03").getByText("Deleting")).toHaveCount(0);
     await expect(rows(page)).toHaveCount(PACKS.length - 1);
     await expect(page.locator(".vx-toast")).toContainText("1 resource permanently deleted from disk.");
@@ -81,6 +90,30 @@ test("a deleted row falls apart, out of reach, and its place closes", async ({ p
   await expect(page.locator(".vx-crumble")).toHaveCount(0);
   await expect.poll(async () => Math.abs((await below.boundingBox())!.y - place)).toBeLessThan(1);
   expect(await effect(page)).toMatchObject({ canvases: 1, besideNotices: true });
+});
+
+for (const effects of ["full", "lite"] as const) test(`a file that comes back while its row leaves is there again afterwards in ${effects} mode`, async ({ page }) => {
+  await openPacks(page, { effects }, { returns: true });
+  await deleteOne(page, "aurora-02");
+  await expect(page.locator(".vx-toast")).toBeVisible();
+  await expect(page.locator(".vx-resource-file-row[data-leaving]")).toHaveCount(0);
+  expect((await effect(page)).canvases).toBe(effects === "full" ? 1 : 0);
+  await expect(rows(page)).toHaveCount(PACKS.length);
+  await expect(row(page, "aurora-02")).toHaveCSS("opacity", "1");
+  await expect(row(page, "aurora-02")).toHaveCSS("mask-image", "none");
+  const height = async (name: string) => (await row(page, name).boundingBox())!.height;
+  await expect.poll(async () => await height("aurora-02") - await height("aurora-03")).toBe(0);
+});
+
+test("deleting the only match of a search leaves the keyboard in the search", async ({ page }) => {
+  await openPacks(page, { effects: "full" });
+  const search = page.getByRole("searchbox", { name: "Search files" });
+  await search.fill("aurora-02");
+  await expect(rows(page)).toHaveCount(1);
+  await deleteOne(page, "aurora-02");
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.locator(".vx-crumble")).toHaveCount(0);
+  await expect(search).toBeFocused();
 });
 
 test("deleting far down a list leaves it where it is", async ({ page }) => {

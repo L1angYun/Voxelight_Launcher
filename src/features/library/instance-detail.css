@@ -171,10 +171,10 @@
   .vx-resource-file-row { transition: opacity var(--duration-fast) var(--ease-out); }
   .vx-resource-file-row[data-pending] { opacity: var(--opacity-decor-strong); }
   .vx-content-pending { position: absolute; inset-inline-end: 0; color: var(--text-secondary); font: var(--type-meta); white-space: nowrap; animation: vx-content-pending var(--duration-fast) var(--ease-out) var(--duration-fast) backwards; }
-  .vx-content-pending ~ * { opacity: 0; animation: vx-content-yield var(--duration-fast) var(--ease-out) var(--duration-fast) backwards; }
+  .vx-content-pending ~ * { opacity: 0; visibility: hidden; animation: vx-content-yield var(--duration-fast) var(--ease-out) var(--duration-fast) backwards; }
   .vx-resource-file-row[data-leaving] .vx-content-state > * { animation-play-state: paused; }
   @keyframes vx-content-pending { from { opacity: 0; } }
-  @keyframes vx-content-yield { from { opacity: 1; } }
+  @keyframes vx-content-yield { from { opacity: 1; visibility: visible; } }
   .vx-content-row > [role="cell"]:last-child { display: flex; justify-content: flex-end; }
   /* The empty state is still one full-width row in the Content table, so the
      first row after the toolbar always measures the workspace's real width. */
