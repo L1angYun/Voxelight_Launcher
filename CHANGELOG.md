@@ -44,6 +44,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The launch title stays still.** Status changes on Home no longer shift the title, the instance selector and the hotbar by a few pixels.
 - **The folder button on Home keeps its colour.** After you came back from another page it turned grey, as if it were disabled, and the panel around it lost its frosted glass. It also flashed grey for a moment at startup.
 - **The last page you choose is the one that opens.** Going back to a page right after leaving it could be ignored while the other page was still loading.
+- **Backups accept blank files.** A large file that holds almost nothing but zeros, as a power cut can leave behind, made the whole backup fail, and changing the loader failed with it. Such files are now backed up and restored like any other.
 - **Lumen stays at the latest message.** Opening or closing a conversation tab no longer cuts off the last line or shows the "Jump to latest" button by mistake.
 - **Lumen's glass stays frosted while its window opens and closes.** The world behind it no longer shows through sharply during the fade.
 

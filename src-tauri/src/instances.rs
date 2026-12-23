@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -3676,6 +3676,42 @@ fn backup_file_options(size: u64) -> SimpleFileOptions {
         .unix_permissions(0o644)
 }
 
+/// Files up to this size never reach the ratio at which a reader refuses an archive.
+const ALWAYS_DEFLATED: u64 = 64 * 1024;
+
+/// Whether a file is so repetitive that readers would take the packed copy for a ZIP bomb.
+/// Ordinary files are told apart after their first few kilobytes.
+fn packs_too_small(file: &mut fs::File, size: u64) -> std::io::Result<bool> {
+    struct Count(u64);
+    impl Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len() as u64;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    if size <= ALWAYS_DEFLATED {
+        return Ok(false);
+    }
+    // Well below the 1000:1 that `suspicious_ratio` allows.
+    let enough = size / 500;
+    let mut packed = flate2::write::DeflateEncoder::new(Count(0), flate2::Compression::default());
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        packed.write_all(&buffer[..read])?;
+        if packed.get_ref().0 > enough {
+            return Ok(false);
+        }
+    }
+    Ok(packed.finish()?.0 <= enough)
+}
+
 /// No replacement even if a file appeared after an earlier path check.
 pub(crate) fn publish_archive_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     rename_owned_directory(source, destination)
@@ -3729,13 +3765,17 @@ fn write_archive_controlled(
                 return Err("实例包含与备份清单冲突的文件名，无法导出".into());
             }
             let path = safe_join(source, &record.relative)?;
-            zip.start_file(&record.relative, backup_file_options(record.size))
-                .map_err(|e| e.to_string())?;
             let mut source_file = fs::File::open(path).map_err(|e| match e.kind() {
                 // A program that came with the game removed its own file.
                 std::io::ErrorKind::NotFound => BACKUP_CHANGED.to_owned(),
                 _ => e.to_string(),
             })?;
+            let mut options = backup_file_options(record.size);
+            if packs_too_small(&mut source_file, record.size).map_err(|e| e.to_string())? {
+                options = options.compression_method(CompressionMethod::Stored);
+            }
+            source_file.rewind().map_err(|e| e.to_string())?;
+            zip.start_file(&record.relative, options).map_err(|e| e.to_string())?;
             std::io::copy(&mut source_file, &mut zip).map_err(|e| e.to_string())?;
         }
         zip.finish()
@@ -8783,6 +8823,34 @@ mod backup_recovery_tests {
         zip.finish().unwrap();
         let fresh = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
         assert_ne!(fresh.id, manual.id);
+    }
+
+    /// A power cut can leave a file full of zeros. It must not stand in the way of a backup.
+    #[test]
+    fn a_backup_takes_files_that_compress_to_almost_nothing() {
+        let (root, state, registered) = loader_switch_fixture("backup-blank-files");
+        let runtime = runtime();
+        let source = root.path().join("game/instances/survival");
+        let blank = vec![0u8; 5 * 1024 * 1024];
+        let repeated = b"voxel ".repeat(500_000);
+        fs::create_dir_all(source.join("small")).unwrap();
+        fs::write(source.join("blank.dat"), &blank).unwrap();
+        fs::write(source.join("repeated.log"), &repeated).unwrap();
+        // Each of these is below the size that is looked at alone; together they are not.
+        for index in 0..12 {
+            fs::write(source.join(format!("small/{index}.dat")), &blank[..1024 * 1024]).unwrap();
+        }
+        let (state2, value) = (state.clone(), registered.clone());
+        let backup = blocking(&runtime, move || backup_inner(&state2, &value)).unwrap();
+
+        for name in ["blank.dat", "repeated.log", "small/3.dat"] {
+            fs::remove_file(source.join(name)).unwrap();
+        }
+        let (state2, id, backup_id) = (state.clone(), registered.id.clone(), backup.id.clone());
+        blocking(&runtime, move || restore_inner(&state2, &id, &backup_id)).unwrap();
+        assert_eq!(fs::read(source.join("blank.dat")).unwrap(), blank);
+        assert_eq!(fs::read(source.join("repeated.log")).unwrap(), repeated);
+        assert_eq!(fs::read(source.join("small/3.dat")).unwrap(), &blank[..1024 * 1024]);
     }
 
     #[test]
