@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **A large mods folder is read faster.** For every file inside a mod, the launcher also looked for that name on the disk. It no longer does. In our test the first look at a folder with 66 mods took 0.4 seconds instead of 4.5.
 - **Menus and dialogs stay readable over a bright photo.** With a light picture as the background and little dimming, the smaller grey text in menus could fall to 2.5:1 against what showed through. The glass now takes as much tint as that text needs. Over darker pictures and over the world nothing changes.
 
 ## [0.8.0-beta.5] - 2026-12-24

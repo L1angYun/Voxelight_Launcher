@@ -185,7 +185,9 @@ fn transient_io_error(error: &std::io::Error) -> bool {
     )
 }
 
-pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
+/// Whether a relative path may be used below any root. Looks only at the text:
+/// an archive has tens of thousands of names, and none of them is on disk yet.
+pub(crate) fn safe_relative(relative: &str) -> Result<&Path, String> {
     if relative.contains('\\') || relative.contains(':') || relative.is_empty() {
         return Err("资源路径不安全".into());
     }
@@ -196,13 +198,14 @@ pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
     {
         return Err("资源路径越界".into());
     }
+    for component in path.components() { validate_id(&component.as_os_str().to_string_lossy())?; }
+    Ok(path)
+}
+
+pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let mut target = root.to_path_buf();
-    for component in path.components() {
-        let Component::Normal(value) = component else {
-            return Err("资源路径越界".into());
-        };
-        validate_id(&value.to_string_lossy())?;
-        target.push(value);
+    for component in safe_relative(relative)?.components() {
+        target.push(component);
         if let Ok(metadata) = fs::symlink_metadata(&target) {
             let mut is_link = metadata.file_type().is_symlink();
             #[cfg(windows)]

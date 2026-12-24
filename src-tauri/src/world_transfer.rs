@@ -211,7 +211,7 @@ pub(crate) fn inspect_world_archive_limits_plan(
         if name.is_empty() {
             continue;
         }
-        safe_join(Path::new("validation-root"), name)?;
+        crate::storage::safe_relative(name)?;
         if !names.insert(name.to_ascii_lowercase()) {
             return Err("ZIP 包含重复或仅大小写不同的路径".into());
         }
