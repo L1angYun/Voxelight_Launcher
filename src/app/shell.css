@@ -335,6 +335,10 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   .vx-window-chrome[data-expanded-labels] .vx-floating-nav__item { padding-inline: var(--space-1); }
   .vx-window-chrome[data-expanded-labels] :is([data-page="multiplayer"], [data-page="settings"]) .vx-floating-nav__label { display: none; }
 }
+/* A 1366 px screen at 150% leaves less than the longer languages need. */
+@container vx-chrome (width < 948px) {
+  :is(:lang(en), :lang(es), :lang(ru)) .vx-floating-nav__item:is([data-page="multiplayer"], [data-page="settings"]) .vx-floating-nav__label { display: none; }
+}
 /* The development pseudo-locale doubles label lengths. Give it the compact
    chrome earlier so pointer and keyboard tests can still reach each route. */
 @container vx-chrome (1132px <= width < 1540px) {

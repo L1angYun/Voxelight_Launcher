@@ -9,8 +9,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Update history takes far less space.** Every update of mods, resource packs or shaders kept a full copy of the whole folder: 19 updates of a 71 MB mods folder took 1.1 GB. Only the files an update replaced are kept now, which is all that undoing it needs. History you already have shrinks after the next update in that folder. The newest 50 updates you can undo stay, and so does everything from the last 30 days. Update history also shows how much space it takes and can clear it.
+- **Instance backups leave the update history out.** Backups are smaller. Restoring a backup or updating a modpack keeps the history of the instance.
+- **The uninstaller asks about each kind of data.** "Delete the application data" also deleted all instance backups and the servers made in the launcher, with their worlds, and did not say so. There are now separate boxes for settings, accounts and caches, for all backups the launcher keeps, and for those servers. Each one starts unticked.
+
 ### Fixed
 
+- **Saving server settings keeps what changed elsewhere.** When another program or the server itself had changed `server.properties`, saving in the launcher put the old values back. Only the settings you edited are written now, and the rest of the file stays as it is. If the same setting changed in both places, nothing is written and the launcher names the setting.
+- **Server settings are saved as a whole.** If the launcher was closed by force in the middle of a save, the server could keep the new port with the old memory. The save is now finished the next time.
+- **A data pack folder is deleted completely or not at all.** When one of its files was in use, the other files were already gone and the world kept a broken data pack.
+- **Backups and copies no longer fill the drive.** Backing up an instance or a world, exporting, restoring a backup, copying an instance, importing a server and updating a modpack stop in time, and say how much space is needed.
+- **The top bar fits small screens in every language.** On a 1366 x 768 screen at 150%, the instance picture covered part of the last label in English, Spanish and Russian.
 - **The note under automatic crash diagnosis says what happens.** In Chinese it promised that a question waits in the input box while Lumen is busy. Lumen sends it once it is free, and closing Lumen before that cancels it. The note now says so in every language.
 - **Deleting content leaves no empty folder behind.** When an antivirus scanner still had the deleted files open, an empty work folder could stay next to your mods until the next start. The launcher now waits for the scanner, and does the same when it finishes an interrupted delete.
 
