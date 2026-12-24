@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Deleting content leaves no empty folder behind.** When an antivirus scanner still had the deleted files open, an empty work folder could stay next to your mods until the next start. The launcher now waits for the scanner, and does the same when it finishes an interrupted delete.
+
 ## [0.8.0-beta.4] - 2026-12-24
 
 ### Added

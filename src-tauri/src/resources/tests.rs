@@ -315,6 +315,36 @@ fn u2_delete_removes_enabled_and_disabled_files_for_every_resource_kind() {
 
 #[cfg(windows)]
 #[test]
+fn a_finished_delete_waits_for_a_scanner_that_still_has_its_stage_open() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+    let path = directory.join("alpha.jar");
+    fs::write(&path, b"first").unwrap();
+    let scanner = std::cell::Cell::new(None);
+    delete_batch_using(
+        &fixture.state.data_dir.join("logs"),
+        &[(path, ResourceKind::Mod)],
+        &["alpha.jar".to_owned()],
+        &HashSet::from(["mods"]),
+        |from, to| {
+            fs::rename(from, to)?;
+            // Everything but delete is shared, as scanners open a folder.
+            let open = fs::OpenOptions::new().read(true).share_mode(3)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(to.parent().unwrap())?;
+            scanner.set(Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                drop(open);
+            })));
+            Ok(())
+        },
+    ).unwrap();
+    scanner.take().unwrap().join().unwrap();
+    assert_eq!(crate::parts::file_count(&directory), 0);
+}
+
+#[cfg(windows)]
+#[test]
 fn delete_batch_restores_earlier_files_when_a_later_file_is_locked() {
     use std::os::windows::fs::OpenOptionsExt;
     let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);

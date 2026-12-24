@@ -5,7 +5,7 @@ use crate::{
     instance_guards::require_target_stopped,
     resource_request::{ResourceKind, resource_file_name},
     state::LauncherState,
-    storage::{linked, validate_id},
+    storage::{linked, remove_emptied_dir, retry_transient_io, validate_id},
     version_context::reject_links,
 };
 use serde::{Deserialize, Serialize};
@@ -82,13 +82,13 @@ pub(crate) fn delete_batch_using(
     // Two folders can have a file with the same name.
     let cleanup = |published: bool| {
         if published {
-            let _ = fs::remove_file(&committed);
-            let _ = fs::remove_file(&intent_path);
+            let _ = retry_transient_io(|| fs::remove_file(&committed));
+            let _ = retry_transient_io(|| fs::remove_file(&intent_path));
         }
         for folder in folders {
-            let _ = fs::remove_dir(stage.join(folder));
+            let _ = remove_emptied_dir(&stage.join(folder));
         }
-        let _ = fs::remove_dir(&stage);
+        let _ = remove_emptied_dir(&stage);
     };
     for folder in folders {
         if let Err(error) = fs::create_dir(stage.join(folder)) {
@@ -146,7 +146,7 @@ pub(crate) fn delete_batch_using(
     let mut kept = false;
     for index in 0..file_names.len() {
         let path = staged(index);
-        if let Err(error) = crate::storage::retry_transient_io(|| fs::remove_file(&path)) {
+        if let Err(error) = retry_transient_io(|| fs::remove_file(&path)) {
             kept = true;
             deletion_warning(logs, &format!("kept {} for cleanup: {error}", path.display()));
         }
@@ -245,7 +245,7 @@ pub(crate) fn reclaim_empty_deletion(stage: &Path, path: &Path, file: fs::File) 
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let folder = stage.join(kind.folder());
         if fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir() && !linked(&m)) {
-            let _ = fs::remove_dir(folder);
+            let _ = remove_emptied_dir(&folder);
         }
     }
     if !fs::read_dir(stage).is_ok_and(|mut entries| {
@@ -254,7 +254,9 @@ pub(crate) fn reclaim_empty_deletion(stage: &Path, path: &Path, file: fs::File) 
         return Err(deletion_pending(stage));
     }
     drop(file);
-    fs::remove_file(path).and_then(|_| fs::remove_dir(stage)).map_err(|error| error.to_string())
+    retry_transient_io(|| fs::remove_file(path))
+        .and_then(|_| remove_emptied_dir(stage))
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn recover_deletion(stage: &Path) -> Result<(), String> {
@@ -320,7 +322,7 @@ pub(crate) fn recover_deletion(stage: &Path) -> Result<(), String> {
             }
         }
         let reclaimed = if committed {
-            match fs::remove_file(&staged) {
+            match retry_transient_io(|| fs::remove_file(&staged)) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 other => other,
             }
@@ -338,10 +340,10 @@ pub(crate) fn recover_deletion(stage: &Path) -> Result<(), String> {
         return Err(format!("an interrupted deletion kept these files: {}", retained.join(", ")));
     }
     drop(intent);
-    let _ = fs::remove_file(stage.join(DELETE_COMMITTED));
-    let _ = fs::remove_file(&intent_path);
+    let _ = retry_transient_io(|| fs::remove_file(stage.join(DELETE_COMMITTED)));
+    let _ = retry_transient_io(|| fs::remove_file(&intent_path));
     for entry in &record.files {
-        let _ = fs::remove_dir(stage.join(&entry.folder));
+        let _ = remove_emptied_dir(&stage.join(&entry.folder));
     }
-    fs::remove_dir(stage).map_err(|error| format!("cannot remove {}: {error}", stage.display()))
+    remove_emptied_dir(stage).map_err(|error| format!("cannot remove {}: {error}", stage.display()))
 }
