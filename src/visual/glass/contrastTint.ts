@@ -1,5 +1,5 @@
 import { contrast } from "../../design/accent";
-import { clamp as clampUnit, fromOklchGamut as oklchToGamutHex, normalizeHex, toOklch as hexToOklch } from "../../design/color";
+import { clamp as clampUnit, normalizeHex } from "../../design/color";
 import { getAmbientBusyness } from "../ambient/ambientController";
 import type { GlassLevelSpec } from "./levels";
 import type { GlassRect } from "./types";
@@ -41,18 +41,18 @@ function srgbChannelFromLuminance(targetLuminance: number): string {
   return `#${byte}${byte}${byte}`;
 }
 
+/** What the browser paints: it lays a translucent layer over its backdrop in
+ *  plain sRGB. A perceptual mix came out darker than the screen under dark
+ *  glass, so text over a bright photo was solved to 4.5:1 and shown below 4:1. */
 function mixHexOverBackdrop(backdropHex: string, tintHex: string, alpha: number): string {
   const a = clampUnit(alpha);
-  const bg = hexToOklch(backdropHex);
-  const fg = hexToOklch(tintHex);
-  const bgRad = (bg.h * Math.PI) / 180;
-  const fgRad = (fg.h * Math.PI) / 180;
-  const ax = (1 - a) * bg.c * Math.cos(bgRad) + a * fg.c * Math.cos(fgRad);
-  const ay = (1 - a) * bg.c * Math.sin(bgRad) + a * fg.c * Math.sin(fgRad);
-  const l = (1 - a) * bg.l + a * fg.l;
-  const c = Math.hypot(ax, ay);
-  const h = c > 1e-6 ? (Math.atan2(ay, ax) * 180) / Math.PI : fg.h;
-  return oklchToGamutHex(l, c, h);
+  const under = normalizeHex(backdropHex);
+  const over = normalizeHex(tintHex);
+  return `#${[1, 3, 5].map((at) => {
+    const low = Number.parseInt(under.slice(at, at + 2), 16);
+    const high = Number.parseInt(over.slice(at, at + 2), 16);
+    return Math.round(low + (high - low) * a).toString(16).padStart(2, "0");
+  }).join("")}`;
 }
 
 function solveMinimalAlpha(
@@ -104,7 +104,9 @@ export interface SolvedSurfaceTint {
   usedProvider: boolean;
 }
 
+// --surface-panel, and --surface-overlay for the menus and sheets painted with it.
 const DEFAULT_TINT = { dark: "#0e1013", light: "#ffffff" } as const;
+const OVERLAY_TINT = { dark: "#22252b", light: "#ffffff" } as const;
 // MENU_TINT "dense" (app/lookMaterial): menus and popovers start here instead
 // of their level's clearest tint. Read from the root at solve time so an A/B
 // can switch it without a rebuild.
@@ -124,7 +126,8 @@ function startingTint(level: GlassLevelSpec, theme: "dark" | "light"): number {
   return clear;
 }
 const DEFAULT_PRIMARY_TEXT = { dark: "#efede9", light: "#202328" } as const;
-const DEFAULT_BAR_SECONDARY_TEXT = { dark: "#b6b4b0", light: "#484c52" } as const;
+// The bar, menus and sheets also carry secondary text, the weaker of the two.
+const DEFAULT_SECONDARY_TEXT = { dark: "#b6b4b0", light: "#484c52" } as const;
 
 export function hasVisibleCustomBackground(): boolean {
   return (
@@ -150,9 +153,10 @@ export function solveSurfaceTint({
   const baseAlpha = levelBase * scale;
   const maxAlpha = levelMax * scale;
   const capAlpha = Math.max(levelMax, level.contrastCap);
-  const resolvedTint = normalizeHex(tintHex ?? DEFAULT_TINT[theme]);
+  const overlay = level.name === "menu" || level.name === "sheet";
+  const resolvedTint = normalizeHex(tintHex ?? (overlay ? OVERLAY_TINT : DEFAULT_TINT)[theme]);
   const resolvedText = normalizeHex(
-    textHex ?? (level.name === "bar" ? DEFAULT_BAR_SECONDARY_TEXT[theme] : DEFAULT_PRIMARY_TEXT[theme]),
+    textHex ?? (level.name === "bar" || overlay ? DEFAULT_SECONDARY_TEXT : DEFAULT_PRIMARY_TEXT)[theme],
   );
   const domCustomBg =
     customBackgroundActive === undefined ? hasVisibleCustomBackground() : false;

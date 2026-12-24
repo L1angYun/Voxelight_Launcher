@@ -121,7 +121,7 @@ describe("appearance and accessibility preferences", () => {
       expect(contrast(lightIndicator, surface)).toBeGreaterThanOrEqual(3);
     setSystemLight(false);
     expect(accentToken("--accent-indicator")).toMatch(/^#[0-9a-f]{6}$/);
-    for (const surface of ["#07080b", "#0e1013", "#131417", "#232528", "#2f3033"])
+    for (const surface of ["#07080b", "#0e1013", "#131417", "#22252b", "#2f3033"])
       expect(contrast(accentToken("--accent-indicator"), surface)).toBeGreaterThanOrEqual(3);
     setSystemLight(true);
     expect(accentToken("--accent-indicator")).toBe(lightIndicator);

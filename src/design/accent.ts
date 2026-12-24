@@ -49,7 +49,7 @@ export const FILL_TEXT_MINIMUM = 4.6;
 
 // Calibrated against the R9 reading surfaces: E0/E1/E1+ and the composite of
 // controls sitting on the E4 overlay (dark) or the light reading plane.
-const DARK_SURFACES = ["#07080b", "#0e1013", "#131417", "#232528", "#2f3033"];
+const DARK_SURFACES = ["#07080b", "#0e1013", "#131417", "#22252b", "#2f3033"];
 const LIGHT_SURFACES = ["#f3f1eb", "#fcfaf6", "#ffffff"];
 // At the corrected edge coordinates, the darkest of 576 adjacent medians is
 // (223,221.5,215.5). Subtract four per channel and round down to an 8-bit color.
@@ -61,7 +61,7 @@ const NORMAL_INDICATOR_TARGET = 3;
 const MORE_INK_TARGET = 7;
 const MORE_INDICATOR_TARGET = 4.5;
 /** Dark-theme high-contrast worst surface (the overlay); light uses white. */
-const MORE_DARK_SURFACE = "#232528";
+const MORE_DARK_SURFACE = "#22252b";
 const MORE_LIGHT_SURFACE = "#ffffff";
 
 interface Search {

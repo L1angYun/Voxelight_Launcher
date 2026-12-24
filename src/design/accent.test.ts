@@ -6,7 +6,7 @@ import { shortHueDelta, toOklch } from "./color";
 import { ambientPeakComposite, focusRingBackdrop } from "../visual/ambient/ambientController";
 
 const lightSurfaces = ["#f3f1eb", "#fcfaf6", "#ffffff"];
-const darkSurfaces = ["#07080b", "#0e1013", "#131417", "#232528", "#2f3033"];
+const darkSurfaces = ["#07080b", "#0e1013", "#131417", "#22252b", "#2f3033"];
 const COLOURS = [...ACCENT_PRESETS.map((preset) => preset.hex), DEFAULT_ACCENT, "#ef8e9e"];
 const HALO = { dark: "rgb(7 8 11 / .85)", light: "rgb(255 255 255 / .9)" } as const;
 
@@ -160,7 +160,7 @@ describe("DL-03 accent scale", () => {
     for (const color of COLOURS) {
       for (const theme of ["dark", "light"] as const) {
         const scale = buildAccentScale(color, theme, { contrast: "more" });
-        const surface = theme === "dark" ? "#232528" : "#ffffff";
+        const surface = theme === "dark" ? "#22252b" : "#ffffff";
         expect(contrast(scale.ink, surface), `${color} ${theme} ink`).toBeGreaterThanOrEqual(7);
         expect(contrast(scale.indicator, surface), `${color} ${theme} indicator`).toBeGreaterThanOrEqual(4.5);
       }

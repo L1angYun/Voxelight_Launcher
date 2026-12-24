@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { bar, lens, menu, sheet } from "./levels";
 import { LENS_BUSY_BLUR_PX, solveSurfaceTint } from "./contrastTint";
+import { contrast } from "../../design/accent";
 
 const rect = { x: 24, y: 16, width: 200, height: 48 };
 
@@ -91,6 +92,28 @@ describe("G8 contrast-solved glass tint", () => {
       provider: () => ({ minLuminance: 1, maxLuminance: 1, worstLightHex: "#ffffff", calm: false }),
     });
     expect(white.alpha * 0.72).toBeCloseTo(bar.contrastCap, 6);
+  });
+
+  it("holds the contrast floor on the colour the browser paints over a photo", () => {
+    // Browsers lay a translucent layer over its backdrop in plain sRGB.
+    const painted = (backdrop: string, tint: string, alpha: number) => `#${[1, 3, 5].map((at) => {
+      const [under, over] = [backdrop, tint].map((hex) => Number.parseInt(hex.slice(at, at + 2), 16));
+      return Math.round(under + (over - under) * alpha).toString(16).padStart(2, "0");
+    }).join("")}`;
+    const cases = [
+      // Menus and sheets paint --surface-overlay, the bar paints --surface-panel.
+      { level: menu, theme: "dark", tint: "#22252b", text: "#b6b4b0", backdrops: ["#ffffff", "#c1c1c2", "#838485"] },
+      { level: sheet, theme: "dark", tint: "#22252b", text: "#b6b4b0", backdrops: ["#ffffff", "#c1c1c2", "#838485"] },
+      { level: bar, theme: "dark", tint: "#0e1013", text: "#b6b4b0", backdrops: ["#a0a0a1", "#6d6e6f"] },
+      { level: menu, theme: "light", tint: "#ffffff", text: "#484c52", backdrops: ["#000000", "#404040"] },
+    ] as const;
+    for (const { level, theme, tint, text, backdrops } of cases) for (const backdrop of backdrops) {
+      const { alpha } = solveSurfaceTint({
+        level, theme, rect, customBackgroundActive: true,
+        provider: () => ({ minLuminance: 0, maxLuminance: 1, worstDarkHex: backdrop, worstLightHex: backdrop, calm: false }),
+      });
+      expect(contrast(text, painted(backdrop, tint, alpha)), `${level.name} ${theme} over ${backdrop}`).toBeGreaterThanOrEqual(4.45);
+    }
   });
 
   it("falls back cleanly to fixed tint ranges when DL-03 provider is absent", () => {
