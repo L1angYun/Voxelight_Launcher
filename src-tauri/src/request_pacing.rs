@@ -115,6 +115,12 @@ fn cooldowns() -> &'static Mutex<HashMap<String, Cooldown>> {
     COOLDOWNS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(test)]
+pub(crate) fn forget_cooldown(address: &str) {
+    let mut entries = cooldowns().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    entries.retain(|origin, _| origin.strip_prefix("http://") != Some(address));
+}
+
 pub(crate) fn cooldown(origin: &str) -> Option<HttpFailure> {
     let entries = cooldowns().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = entries.get(origin)?;
