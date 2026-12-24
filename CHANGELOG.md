@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0-beta.5] - 2026-12-24
+
 ### Changed
 
 - **Update history takes far less space.** Every update of mods, resource packs or shaders kept a full copy of the whole folder: 19 updates of a 71 MB mods folder took 1.1 GB. Only the files an update replaced are kept now, which is all that undoing it needs. History you already have shrinks after the next update in that folder. The newest 50 updates you can undo stay, and so does everything from the last 30 days. Update history also shows how much space it takes and can clear it.
