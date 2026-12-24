@@ -1,7 +1,6 @@
-use crate::assistant::{
-    llm::run_turn_tests::{block_on, fixture},
-    session::Signal,
-    tools::{self, Admission, PermissionTier, ToolExecError},
+use crate::{
+    assistant::{llm::run_turn_tests::{block_on, fixture}, tools::{self, Admission, PermissionTier, ToolExecError}},
+    turn_signal::Signal,
 };
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
@@ -69,7 +68,7 @@ fn a_clear_queued_past_the_deadline_leaves_download_history_intact() {
             tokio::task::spawn_blocking(|| ()).await.unwrap();
             assert_eq!(control.list().len(), 1, "an expired clear removed history");
             assert!(matches!(result, Ok(Err(ToolExecError::PermissionDenied(ref reason)))
-                if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+                if reason == crate::turn_signal::TURN_EXPIRED), "{result:?}");
         });
 }
 
@@ -137,7 +136,7 @@ fn stopping_a_server_times_out_while_waiting_for_stdin() {
         let stop = tools::execute_tool(&ctx, "stop_managed_server", &args, PermissionTier::FullAccess, true);
         let result = ctx.servers.with_locked_stdin("fixture", tokio::time::timeout(Duration::from_secs(1), stop)).await;
         assert!(matches!(result, Ok(Err(ToolExecError::PermissionDenied(ref reason)))
-            if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+            if reason == crate::turn_signal::TURN_EXPIRED), "{result:?}");
     });
 }
 
@@ -177,7 +176,7 @@ fn an_expired_stop_cannot_use_stdin_on_a_late_handoff() {
         // The fixture has no pipe. Reaching it would return a closed-console error.
         let result = stop.await;
         assert!(matches!(result, Err(ToolExecError::PermissionDenied(ref reason))
-            if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+            if reason == crate::turn_signal::TURN_EXPIRED), "{result:?}");
     });
 }
 
@@ -308,7 +307,7 @@ fn an_expired_server_start_cannot_insert_a_running_task() {
         assert!(control.is_idle(), "the expired start claimed the active slot");
         assert!(control.list().is_empty(), "the expired start published a job");
         assert!(matches!(result, Err(ToolExecError::PermissionDenied(ref reason))
-            if reason == crate::assistant::llm::TURN_EXPIRED), "{result:?}");
+            if reason == crate::turn_signal::TURN_EXPIRED), "{result:?}");
     });
 }
 

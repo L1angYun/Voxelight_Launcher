@@ -149,7 +149,7 @@ fn check_level_nbt(mut input: &[u8]) -> Option<()> {
     // The shared check rejects nonempty TAG_End lists, so each tag costs at least one byte.
     // Larger inputs need an explicit count, including unnamed list elements.
     if input.len() <= MAX_NBT_TAGS {
-        return crate::servers::check_nbt_depth(input);
+        return crate::nbt::check_nbt_depth(input);
     }
     enum Frame {
         Compound,
@@ -323,7 +323,7 @@ const ALEX_SKIN_PATHS: &[&str] = &[
 ];
 
 fn read_client_skin(mut file: fs::File, entry_paths: &[&str], name: &str) -> Result<Vec<u8>, String> {
-    crate::modpacks::preflight_zip_file(&mut file, crate::modpacks::MAX_ZIP_ENTRIES as u64, u64::MAX)
+    crate::archives::preflight_zip_file(&mut file, crate::archives::MAX_ZIP_ENTRIES as u64, u64::MAX)
         .map_err(|_| "官方客户端 JAR 无法读取：不是有效的 ZIP 压缩包".to_owned())?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("官方客户端 JAR 无法读取：{e}"))?;
     for candidate in entry_paths {
@@ -906,7 +906,7 @@ pub async fn backup_world(
                 .control
                 .finish(&task, result.as_ref().err().map(String::as_str));
             if let Ok(backup) = &result {
-                minecraft::log(
+                crate::launcher_log::log(
                     &app,
                     &state,
                     "info",
@@ -946,15 +946,15 @@ fn inspect_world_archive_limits_plan(
         return Err("世界 ZIP 超过 32 GiB".into());
     }
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
-    crate::modpacks::preflight_zip_file(
+    crate::archives::preflight_zip_file(
         &mut file,
         u64::try_from(max_files).unwrap_or(u64::MAX).saturating_add(1),
         u64::MAX,
     )
     .map_err(|error| match error {
-        crate::modpacks::ZipPreflightError::TooManyEntries => "ZIP 条目超过 100000 个".to_owned(),
-        crate::modpacks::ZipPreflightError::DirectoryTooLarge
-        | crate::modpacks::ZipPreflightError::Invalid => "文件不是有效 ZIP 压缩包".to_owned(),
+        crate::archives::ZipPreflightError::TooManyEntries => "ZIP 条目超过 100000 个".to_owned(),
+        crate::archives::ZipPreflightError::DirectoryTooLarge
+        | crate::archives::ZipPreflightError::Invalid => "文件不是有效 ZIP 压缩包".to_owned(),
     })?;
     let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
     if archive.len() > max_files + 1 {
@@ -989,7 +989,7 @@ fn inspect_world_archive_limits_plan(
         }
         if check_ratio
             && !entry.is_dir()
-            && crate::modpacks::suspicious_ratio(entry.size(), entry.compressed_size())
+            && crate::archives::suspicious_ratio(entry.size(), entry.compressed_size())
         {
             return Err("ZIP 压缩比例异常，拒绝解压".into());
         }
@@ -1022,7 +1022,7 @@ fn inspect_world_archive_limits_plan(
         return Err("世界 ZIP 超过 32 GiB".into());
     }
     let expanded = total - size;
-    if check_ratio && crate::modpacks::suspicious_ratio(expanded, zip_size) {
+    if check_ratio && crate::archives::suspicious_ratio(expanded, zip_size) {
         return Err("ZIP 压缩比例异常，拒绝解压".into());
     }
     Ok((prefix, expanded))
@@ -1133,15 +1133,15 @@ fn import_world_inner(
     let stage = safe_join(root, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
     let mut staged = crate::staging::StagingDirectory::create(stage)?;
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
-    crate::modpacks::preflight_zip_file(
+    crate::archives::preflight_zip_file(
         &mut file,
         u64::try_from(MAX_WORLD_FILES).unwrap_or(u64::MAX).saturating_add(1),
         u64::MAX,
     )
     .map_err(|error| match error {
-        crate::modpacks::ZipPreflightError::TooManyEntries => "ZIP 条目超过 100000 个".to_owned(),
-        crate::modpacks::ZipPreflightError::DirectoryTooLarge
-        | crate::modpacks::ZipPreflightError::Invalid => "文件不是有效 ZIP 压缩包".to_owned(),
+        crate::archives::ZipPreflightError::TooManyEntries => "ZIP 条目超过 100000 个".to_owned(),
+        crate::archives::ZipPreflightError::DirectoryTooLarge
+        | crate::archives::ZipPreflightError::Invalid => "文件不是有效 ZIP 压缩包".to_owned(),
     })?;
     let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
     let mut written = 0u64;
@@ -1367,7 +1367,7 @@ fn import_verified_files<T>(
         for (index, (item, (temporary, digest))) in plan.iter().zip(staged).enumerate() {
             let path = if index < published {
                 // Rollback must ignore cancellation and leave replaced files alone.
-                if reject_path_links(&item.destination).is_err() || instances::sha256(&item.destination) != Ok(digest) {
+                if reject_path_links(&item.destination).is_err() || crate::storage::sha256(&item.destination) != Ok(digest) {
                     continue;
                 }
                 &item.destination
@@ -1436,15 +1436,15 @@ fn plan_local_imports(root: &Path, paths: &[String], resource_type: &str) -> Res
         validate_id(&name)?;
         let archive = || {
             let mut file = fs::File::open(&source).map_err(|e| e.to_string())?;
-            crate::modpacks::preflight_zip_file(
+            crate::archives::preflight_zip_file(
                 &mut file,
-                crate::modpacks::MAX_ZIP_ENTRIES as u64,
+                crate::archives::MAX_ZIP_ENTRIES as u64,
                 u64::MAX,
             )
             .map_err(|error| match error {
-                crate::modpacks::ZipPreflightError::TooManyEntries => "ZIP 文件数量超过限制".to_owned(),
-                crate::modpacks::ZipPreflightError::DirectoryTooLarge
-                | crate::modpacks::ZipPreflightError::Invalid => {
+                crate::archives::ZipPreflightError::TooManyEntries => "ZIP 文件数量超过限制".to_owned(),
+                crate::archives::ZipPreflightError::DirectoryTooLarge
+                | crate::archives::ZipPreflightError::Invalid => {
                     format!("{name}{RESOURCE_NOT_ZIP_SUFFIX}")
                 }
             })?;
@@ -1536,15 +1536,15 @@ fn copy_local_imports(state: &LauncherState, plan: Vec<LocalImport>) -> AppResul
         state, &plan, "resource", |name| format!("{name}{RESOURCE_EXISTS_SUFFIX}"),
         |item, temporary| {
             let mut file = fs::File::open(temporary).map_err(|e| e.to_string())?;
-            crate::modpacks::preflight_zip_file(
+            crate::archives::preflight_zip_file(
                 &mut file,
-                crate::modpacks::MAX_ZIP_ENTRIES as u64,
+                crate::archives::MAX_ZIP_ENTRIES as u64,
                 u64::MAX,
             )
             .map_err(|error| match error {
-                crate::modpacks::ZipPreflightError::TooManyEntries => "ZIP 文件数量超过限制".to_owned(),
-                crate::modpacks::ZipPreflightError::DirectoryTooLarge
-                | crate::modpacks::ZipPreflightError::Invalid => {
+                crate::archives::ZipPreflightError::TooManyEntries => "ZIP 文件数量超过限制".to_owned(),
+                crate::archives::ZipPreflightError::DirectoryTooLarge
+                | crate::archives::ZipPreflightError::Invalid => {
                     format!("{}{RESOURCE_NOT_ZIP_SUFFIX}", item.name)
                 }
             })?;
@@ -1655,9 +1655,9 @@ fn parse_pack_mcmeta(bytes: &[u8]) -> Option<(Option<String>, Option<i64>)> {
 
 fn read_zip_pack_mcmeta(path: &Path) -> Result<Option<(Option<String>, Option<i64>)>, String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
-    if crate::modpacks::preflight_zip_file(
+    if crate::archives::preflight_zip_file(
         &mut file,
-        crate::modpacks::MAX_ZIP_ENTRIES as u64,
+        crate::archives::MAX_ZIP_ENTRIES as u64,
         u64::MAX,
     )
     .is_err()

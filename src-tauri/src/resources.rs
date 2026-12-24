@@ -7,6 +7,7 @@ use crate::{
     resource_request::{ResourceKind, ResourceRequest, ResourceSource, ResourceTarget as ReservedTarget, identifier, validate_resource_request},
     state::LauncherState,
     storage::{linked, safe_join, validate_id},
+    version_context::{MAX_METADATA_BYTES, VersionSources, context_for_version_for, minecraft_context_in, reject_links, resource_directory},
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -24,7 +25,6 @@ use tokio::io::AsyncWriteExt;
 pub(crate) mod resource_transactions;
 
 const API: &str = "https://api.modrinth.com/v2";
-const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
 const MAX_RESOURCE_BYTES: u64 = 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -217,43 +217,6 @@ pub struct LocalResource {
     pub modified_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) metadata: Option<crate::mod_metadata::ModMetadata>,
-}
-
-/// Uses the same version/instance selection as JVM launching.
-pub(crate) fn resource_directory(
-    data: &Persisted,
-    version_id: &str,
-    instance_id: Option<&str>,
-    kind: ResourceKind,
-) -> Result<PathBuf, String> {
-    validate_id(version_id)?;
-    // A request that names only a version still means the instance of that
-    // version, exactly like launch. Otherwise a shared instance would receive
-    // files in the version folder (or the reverse) depending on a global flag.
-    let instance = crate::instance_paths::target_instance(data, version_id, instance_id)?;
-    if let Some(instance) = instance {
-        if instance.version_id != version_id {
-            return Err("所选实例和 Minecraft 版本不一致，请重新选择".into());
-        }
-    }
-    let game_directory = crate::instance_paths::game_directory(&data.config, version_id, instance)?;
-    reject_links(&game_directory)?;
-    safe_join(&game_directory, kind.folder())
-}
-
-/// Reject reparse points as well as ordinary links, including a linked game root.
-fn reject_links(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err("游戏目录必须为绝对路径".into());
-    }
-    for component in path.ancestors() {
-        if let Ok(metadata) = fs::symlink_metadata(component) {
-            if linked(&metadata) {
-                return Err("资源目录包含符号链接或目录联接，拒绝访问外部目标".into());
-            }
-        }
-    }
-    Ok(())
 }
 
 fn cdn_url(value: &str) -> Result<reqwest::Url, String> {
@@ -754,300 +717,6 @@ async fn all_project_versions(
     Ok(versions)
 }
 
-/// The version folder the inheritance of `selected` ends in, and its loader.
-/// That folder can be a complete version under another name: use
-/// `minecraft_context` where the Minecraft version itself matters.
-pub(crate) fn version_context(
-    root: &Path,
-    selected: &str,
-) -> Result<(String, Option<String>), String> {
-    inheritance(root, selected, false, None).map(|version| (version.folder, version.loader))
-}
-
-pub(crate) fn version_context_for(
-    state: &LauncherState,
-    root: &Path,
-    selected: &str,
-) -> Result<(String, Option<String>), String> {
-    let sources = VersionSources::from_state(state);
-    inheritance(root, selected, false, Some(&sources)).map(|version| (version.folder, version.loader))
-}
-
-/// The Minecraft version `selected` runs, and its loader.
-#[cfg(test)]
-pub(crate) fn minecraft_context(
-    root: &Path,
-    selected: &str,
-) -> Result<(String, Option<String>), String> {
-    minecraft_context_in(root, selected, None)
-}
-
-fn minecraft_context_in(
-    root: &Path,
-    selected: &str,
-    sources: Option<&VersionSources>,
-) -> Result<(String, Option<String>), String> {
-    inheritance(root, selected, true, sources)
-        .map(|version| (version.minecraft.unwrap_or(version.folder), version.loader))
-}
-
-pub(crate) fn minecraft_context_for(
-    state: &LauncherState,
-    root: &Path,
-    selected: &str,
-) -> Result<(String, Option<String>), String> {
-    let sources = VersionSources::from_state(state);
-    minecraft_context_in(root, selected, Some(&sources))
-}
-
-/// The loader `selected` runs and its build. A child of a complete version has
-/// both from there. "vanilla" and an empty build when there is none.
-#[cfg(test)]
-pub(crate) fn loader_context(root: &Path, selected: &str) -> (String, String) {
-    installed_version_in(root, selected, None)
-        .map(|(_, loader, build)| (loader, build))
-        .unwrap_or_else(|_| ("vanilla".into(), String::new()))
-}
-
-pub(crate) fn loader_context_for(state: &LauncherState, root: &Path, selected: &str) -> (String, String) {
-    let sources = VersionSources::from_state(state);
-    installed_version_in(root, selected, Some(&sources))
-        .map(|(_, loader, build)| (loader, build))
-        .unwrap_or_else(|_| ("vanilla".into(), String::new()))
-}
-
-/// Resolve Minecraft, loader and build from the same inheritance chain.
-pub(crate) fn installed_version(root: &Path, selected: &str) -> Result<(String, String, String), String> {
-    installed_version_in(root, selected, None)
-}
-
-pub(crate) fn installed_version_for(
-    state: &LauncherState,
-    root: &Path,
-    selected: &str,
-) -> Result<(String, String, String), String> {
-    let sources = VersionSources::from_state(state);
-    installed_version_in(root, selected, Some(&sources))
-}
-
-fn installed_version_in(
-    root: &Path,
-    selected: &str,
-    sources: Option<&VersionSources>,
-) -> Result<(String, String, String), String> {
-    let version = inheritance(root, selected, true, sources)?;
-    let minecraft = version.minecraft.unwrap_or(version.folder);
-    let build = version.build.unwrap_or_default();
-    let build = build.strip_prefix(&format!("{minecraft}-")).unwrap_or(&build).to_owned();
-    Ok((minecraft, version.loader.unwrap_or_else(|| "vanilla".into()), build))
-}
-
-#[derive(Clone)]
-pub(crate) struct VersionSources {
-    manifests: Vec<Value>,
-    data_dir: PathBuf,
-}
-
-impl VersionSources {
-    pub(crate) fn from_state(state: &LauncherState) -> Self {
-        let source = state
-            .snapshot()
-            .map(|data| data.config.download_source)
-            .unwrap_or_else(|_| "official".into());
-        Self {
-            manifests: crate::minecraft::read_cached_manifests_sync(&state.data_dir, &source),
-            data_dir: state.data_dir.clone(),
-        }
-    }
-
-    pub(crate) fn from_data(data: &Persisted, data_dir: &Path) -> Self {
-        Self {
-            manifests: crate::minecraft::read_cached_manifests_sync(data_dir, &data.config.download_source),
-            data_dir: data_dir.to_path_buf(),
-        }
-    }
-
-    fn official_metadata(&self, root: &Path, id: &str) -> Option<Value> {
-        crate::minecraft::sync_official_profile(root, id, &self.manifests, Some(&self.data_dir))
-    }
-}
-
-struct Inheritance {
-    /// The version folder the chain ends in.
-    folder: String,
-    /// The Minecraft version inside it, when it is a complete version.
-    minecraft: Option<String>,
-    loader: Option<String>,
-    build: Option<String>,
-}
-
-fn inheritance(
-    root: &Path,
-    selected: &str,
-    minecraft: bool,
-    sources: Option<&VersionSources>,
-) -> Result<Inheritance, String> {
-    let mut current = selected.to_owned();
-    let mut visited = HashSet::new();
-    let mut loader = None;
-    let mut build = None;
-    for _ in 0..16 {
-        validate_id(&current)?;
-        if !visited.insert(current.clone()) {
-            return Err("Minecraft 版本继承关系存在循环".into());
-        }
-        let path = safe_join(root, &format!("versions/{current}/{current}.json"))?;
-        let metadata =
-            fs::metadata(&path).map_err(|_| "请先安装目标 Minecraft 版本，再安装资源")?;
-        if metadata.len() > MAX_METADATA_BYTES as u64 {
-            return Err("Minecraft 版本元数据过大".into());
-        }
-        if sources.is_some_and(|sources| sources.official_metadata(root, &current).is_some()) {
-            let minecraft = minecraft.then(|| current.clone());
-            return Ok(Inheritance { folder: current, minecraft, loader, build });
-        }
-        let bytes = fs::read(&path).map_err(|_| "无法读取 Minecraft 版本信息")?;
-        #[cfg(test)]
-        crate::storage::note_profile_read(&path);
-        let json: Value = serde_json::from_slice(&bytes)
-            .map(crate::merged_profile::normalized)
-            .map_err(|_| "Minecraft 版本 JSON 无效")?;
-        apply_profile_loader(&json, &mut loader, &mut build);
-        match crate::merged_profile::parent(&json, &current) {
-            Some(parent) => current = parent.to_owned(),
-            None => {
-                let minecraft = minecraft
-                    .then(|| crate::merged_profile::contained_version(&json, root, &current))
-                    .flatten();
-                return Ok(Inheritance { folder: current, minecraft, loader, build });
-            }
-        }
-    }
-    Err("Minecraft 版本继承层级过深".into())
-}
-
-pub(crate) fn apply_profile_loader(
-    profile: &Value,
-    loader: &mut Option<String>,
-    build: &mut Option<String>,
-) {
-    // A child can name its loader and leave the build to the parent.
-    if build.as_deref().is_none_or(str::is_empty) {
-        if let Some((kind, version)) = profile_loader(profile) {
-            if loader.as_deref().is_none_or(|loader| loader == kind) {
-                *loader = Some(kind.to_owned());
-                *build = Some(version);
-            }
-        }
-    }
-}
-
-pub(crate) fn profile_loader(profile: &Value) -> Option<(&'static str, String)> {
-    // A merged profile can list several builds, but only one reaches the classpath.
-    let mut kind = detect_loader(profile)?;
-    let mut selected;
-    let profile = if crate::merged_profile::is_complete(profile) {
-        selected = crate::merged_profile::with_newest_libraries(profile.clone());
-        if let Some(libraries) = selected["libraries"].as_array_mut() {
-            let count = libraries.len();
-            libraries.retain(|library| crate::minecraft::rules_allow(library.get("rules")));
-            if libraries.len() != count {
-                kind = detect_loader(&selected)?;
-            }
-        }
-        &selected
-    } else {
-        profile
-    };
-    Some((kind, loader_version(profile, kind).unwrap_or_default().to_owned()))
-}
-
-pub(crate) fn detect_loader(json: &Value) -> Option<&'static str> {
-    match json["launcherMetadata"]["loader"].as_str() {
-        Some("fabric") => return Some("fabric"),
-        Some("quilt") => return Some("quilt"),
-        Some("forge") => return Some("forge"),
-        Some("neoforge") => return Some("neoforge"),
-        Some("optifine") => return Some("optifine"),
-        _ => {}
-    }
-    let names = json
-        .get("libraries")
-        .and_then(Value::as_array)
-        .map(|libraries| {
-            libraries
-                .iter()
-                .filter_map(|v| v.get("name").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_ascii_lowercase()
-        })
-        .unwrap_or_default();
-    let main = json
-        .get("mainClass")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if names.contains("net.neoforged:")
-        || names.contains("net.neoforged.fancymodloader:")
-        || main.contains("neoforged")
-    {
-        Some("neoforge")
-    } else if names.contains("org.quiltmc:quilt-loader:") || main.contains("quiltmc.loader") {
-        Some("quilt")
-    } else if names.contains("net.fabricmc:fabric-loader:") || main.contains("fabricmc.loader") {
-        Some("fabric")
-    } else if names.contains("net.minecraftforge:") || main.contains("minecraftforge") {
-        Some("forge")
-    } else if names.contains("optifine:optifine:") {
-        Some("optifine")
-    } else {
-        None
-    }
-}
-
-/// The version of `loader` a profile names: in the launcher's own metadata,
-/// in its libraries, or in the arguments Forge and NeoForge start with.
-pub(crate) fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a str> {
-    // The library is what starts. Only Fabric and Quilt name it exactly like the build.
-    let exact = matches!(loader, "fabric" | "quilt");
-    let recorded = profile["launcherMetadata"]["loaderVersion"].as_str();
-    let library = || {
-        profile["libraries"].as_array()?.iter().find_map(|library| {
-            let name = library["name"].as_str()?;
-            let version = match loader {
-                "fabric" => name.strip_prefix("net.fabricmc:fabric-loader:"),
-                "quilt" => name.strip_prefix("org.quiltmc:quilt-loader:"),
-                "neoforge" => name
-                    .strip_prefix("net.neoforged:neoforge:")
-                    .or_else(|| name.strip_prefix("net.neoforged:forge:")),
-                "forge" => name.strip_prefix("net.minecraftforge:forge:"),
-                "optifine" => name.strip_prefix("optifine:OptiFine:")?.split_once('_').map(|(_, edition)| edition),
-                _ => None,
-            }?;
-            version.split([':', '@']).next()
-        })
-    };
-    let argument = || {
-        let key = match loader {
-            "forge" => "--fml.forgeVersion",
-            "neoforge" => "--fml.neoForgeVersion",
-            _ => return None,
-        };
-        let arguments = profile["arguments"]["game"].as_array()?;
-        let name = arguments.iter().position(|value| value == key)?;
-        arguments.get(name + 1)?.as_str()
-    };
-    exact
-        .then(library)
-        .flatten()
-        .or(recorded)
-        .filter(|version| !version.is_empty())
-        .or_else(library)
-        .or_else(argument)
-        .filter(|version| !version.is_empty())
-}
-
 fn file_sha512(path: &Path) -> Result<String, String> {
     resource_sha512(fs::File::open(path).map_err(|_| "无法读取本地资源文件")?)
 }
@@ -1065,29 +734,6 @@ fn resource_sha512(mut file: fs::File) -> Result<String, String> {
         hash.update(&bytes[..count]);
     }
     Ok(format!("{:x}", hash.finalize()))
-}
-
-/// Count enabled JARs without following links, hashing, or reading their contents.
-pub(crate) fn count_enabled_mods(directory: &Path) -> Result<usize, String> {
-    let metadata = match fs::symlink_metadata(directory) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(_) => return Err("无法读取本地模组目录".into()),
-    };
-    if !metadata.is_dir() || linked(&metadata) {
-        return Err("本地模组目录必须是非链接目录".into());
-    }
-    let mut count = 0;
-    for entry in fs::read_dir(directory).map_err(|_| "无法读取本地模组目录")? {
-        let entry = entry.map_err(|_| "无法读取本地模组文件")?;
-        let metadata = fs::symlink_metadata(entry.path()).map_err(|_| "无法读取模组文件信息")?;
-        if metadata.is_file() && !linked(&metadata)
-            && ResourceKind::Mod.accepts(&entry.file_name().to_string_lossy())
-        {
-            count += 1;
-        }
-    }
-    Ok(count)
 }
 
 enum DownloadAttemptError {
@@ -1505,30 +1151,6 @@ pub(crate) fn resource_target(
     })
 }
 
-#[cfg(test)]
-pub(crate) fn context_for_version(root: &Path, version_id: &str) -> AppResult<(String, Option<String>)> {
-    minecraft_context(root, version_id).map_err(|error| context_for_version_error(version_id, error))
-}
-
-pub(crate) fn context_for_version_for(
-    state: &LauncherState,
-    root: &Path,
-    version_id: &str,
-) -> AppResult<(String, Option<String>)> {
-    minecraft_context_for(state, root, version_id)
-        .map_err(|error| context_for_version_error(version_id, error))
-}
-
-fn context_for_version_error(version_id: &str, error: String) -> AppError {
-    if error == "请先安装目标 Minecraft 版本，再安装资源" {
-        AppError::new("resource.versionMissing")
-            .with_param("versionId", version_id)
-            .with_detail(error)
-    } else {
-        expected(error)
-    }
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceContext {
@@ -1645,7 +1267,7 @@ pub(crate) fn target_candidates(
     let mut candidates = Vec::new();
     // Only the active folder's visible instances. Each one resolves its profile
     // in its own game folder instead of wherever the active root points.
-    for instance in crate::commands::active_folder_instances(&data) {
+    for instance in crate::instance_profiles::active_folder_instances(&data) {
         let instance_root = crate::minecraft::metadata_root(&data, Some(&instance)).ok();
         let context = instance_root
             .as_deref()
@@ -1816,7 +1438,7 @@ pub(crate) fn with_free_folder_name(
     let root = state.snapshot()
         .and_then(|data| crate::storage::configured_game_root(Path::new(&data.config.game_directory)));
     if let (Some(suggestion), Ok(root)) = (&mut plan.suggestion, root) {
-        suggestion.name = crate::commands::unique_version_folder_name_unless(&root, &suggestion.name, "instance", |name| {
+        suggestion.name = crate::instance_profiles::unique_version_folder_name_unless(&root, &suggestion.name, "instance", |name| {
             // Only a reservation can be resolved by trying another name.
             // Creation still checks availability and reports any I/O error.
             crate::instances::require_version_available(state, &root, name).is_err_and(|error| {
@@ -1869,10 +1491,10 @@ pub(crate) fn resource_create_folder(state: &LauncherState, name: &str, game_ver
     let name = crate::storage::validate_version_folder_name(name)?;
     let config = state.snapshot()?.config;
     let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
-    if name.eq_ignore_ascii_case(game_version) || crate::commands::folder_name_taken(&root, &name) {
+    if name.eq_ignore_ascii_case(game_version) || crate::instance_profiles::folder_name_taken(&root, &name) {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
-    crate::commands::require_non_official_folder_name(state, &config, &name)?;
+    crate::instance_profiles::require_non_official_folder_name(state, &config, &name)?;
     crate::instances::require_version_available(state, &root, &name)?;
     Ok(name)
 }
@@ -1982,7 +1604,7 @@ pub(crate) async fn run_queued_resource(app: AppHandle, state: Arc<LauncherState
         let message = error.detail.clone().unwrap_or_else(|| error.code.clone());
         // A payload refused before the claim still ends its task (no-op otherwise).
         state.control.finish(&task, Some(&message));
-        crate::minecraft::log(&app, &state, "error", message);
+        crate::launcher_log::log(&app, &state, "error", message);
     }
 }
 
@@ -2004,7 +1626,7 @@ where
     state.control.checkpoint().await?;
     // Create a standard version folder with its own profile, exactly like the
     // window's create flow, instead of a launcher-managed instances/<uuid>.
-    let instance = crate::commands::create_instance_from_version_impl(
+    let instance = crate::instance_creation::create_instance_from_version_impl(
         state,
         Some(name),
         version_id,
@@ -2132,7 +1754,7 @@ async fn create_with_modrinth(
         .await?;
         state.control.checkpoint().await?;
         progress.stage(state, "resource-loader", "安装 Minecraft 及加载器");
-        let parents = crate::commands::LoaderParents::before_active_install(state);
+        let parents = crate::instance_profiles::LoaderParents::before_active_install(state);
         let version_id = match prepared_version() {
             Some(version_id) => version_id,
             None => {
@@ -2204,7 +1826,6 @@ fn history_target(
 ) -> Result<PathBuf, String> {
     resource_directory(&state.snapshot()?, version_id, instance_id, kind)
 }
-
 
 async fn fetch_pinned_modrinth_version(
     api: &reqwest::Client,

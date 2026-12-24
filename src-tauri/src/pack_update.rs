@@ -506,7 +506,7 @@ impl Prepared {
 fn require_dependencies_match(state: &LauncherState, instance: &Instance, recorded: &BTreeMap<String, String>) -> Result<(), String> {
     let (minecraft, loader) = dependencies(recorded)?;
     let root = crate::minecraft::metadata_root(&state.snapshot()?, Some(instance))?;
-    let (installed, installed_loader, build) = crate::resources::installed_version_for(state, &root, &instance.version_id)
+    let (installed, installed_loader, build) = crate::version_context::installed_version_for(state, &root, &instance.version_id)
         .map_err(|_| DEPENDENCY_DRIFT.to_string())?;
     let loader_matches = match &loader {
         None => installed_loader == "vanilla",
@@ -596,7 +596,7 @@ fn on_disk(path: &Path) -> Result<Option<OnDisk>, String> {
         return Ok(Some(OnDisk { sha1: String::new(), sha512: String::new(), sha256: String::new(), size: u64::MAX }));
     }
     let (sha1, sha512, size) = hashes(path)?;
-    Ok(Some(OnDisk { sha1, sha512, sha256: instances::sha256(path)?, size }))
+    Ok(Some(OnDisk { sha1, sha512, sha256: crate::storage::sha256(path)?, size }))
 }
 
 fn disk_view(
@@ -1091,14 +1091,14 @@ fn record_dependency_change(
     current: &Instance,
     after: &mut Instance,
     stage: &Path,
-    parents: &crate::commands::LoaderParents,
+    parents: &crate::instance_profiles::LoaderParents,
     installed: (String, String, String),
 ) -> Result<Option<FileRecord>, String> {
     let (version_id, loader, loader_version) = installed;
     after.derived_from = parents.after_switch(current, &version_id);
     let record = if current.is_version_folder() {
         let folder =
-            crate::commands::rewrite_version_folder_profile_at(state, current, stage, &version_id, &loader)?;
+            crate::instance_profiles::rewrite_version_folder_profile_at(state, current, stage, &version_id, &loader)?;
         after.version_id = folder.clone();
         let path = stage.join(format!("{folder}.json"));
         let bytes = fs::read(&path).map_err(|error| format!("无法读取暂存实例配置：{error}"))?;
@@ -1173,7 +1173,7 @@ fn remove_profile_backups(stage: &Path, profile: &str, expected: &mut BTreeMap<S
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if crate::commands::profile_backup_token(&name, profile).is_some()
+        if crate::instance_profiles::profile_backup_token(&name, profile).is_some()
             && entry.file_type().is_ok_and(|kind| kind.is_file())
             && fs::remove_file(entry.path()).is_ok()
         {
@@ -1203,7 +1203,7 @@ async fn apply_inner(
     let dependency_change = prepared.pack.dependencies != prepared.dependencies;
     if dependency_change {
         let config = state.snapshot()?.config;
-        crate::commands::require_active_loader_folder(&config, &current)?;
+        crate::instance_profiles::require_active_loader_folder(&config, &current)?;
         crate::minecraft::require_install_root_stopped(state, &config)?;
     }
     at(&live, "stage");
@@ -1263,7 +1263,7 @@ async fn apply_inner(
     }
     let mut after = current.clone();
     if dependency_change {
-        let parents = crate::commands::LoaderParents::before_active_install(state);
+        let parents = crate::instance_profiles::LoaderParents::before_active_install(state);
         let installed = install_update_dependencies(
             state,
             app,

@@ -1,23 +1,18 @@
 //! One owner and one active turn per conversation. The table lock protects
 //! state transitions only. No I/O or launcher lock is taken under it.
 
-use super::{
-    approval::{self, ApprovalRegistry},
-    llm, profiles,
-    tools::{PermissionTier, ToolContext},
+use crate::{
+    assistant::{approval::{self, ApprovalRegistry}, llm, profiles, tools::{PermissionTier, ToolContext}},
+    turn_signal::{INVALID, Signal},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, MutexGuard,
-    },
+    sync::{Arc, Mutex, MutexGuard, atomic::Ordering},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
-
 
 const IDLE: Duration = Duration::from_secs(1800);
 /// A conversation waiting for the user's approval or retry decision stays
@@ -28,7 +23,6 @@ const WAITING: Duration = if IDLE.as_secs() <= approval::APPROVAL_TTL.as_secs() 
 } else {
     approval::APPROVAL_TTL
 };
-pub(crate) const INVALID: &str = "assistant.invalidSession";
 const HANDLE: &str = "assistant.invalidHandle";
 const LIMIT: &str = "assistant.sessionLimit";
 pub(super) const SLOT_BYTES: usize = 8 * 1024 * 1024;
@@ -89,78 +83,6 @@ pub struct Reply {
     provider: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<crate::errors::AppError>,
-}
-
-#[derive(Default)]
-pub(crate) struct Signal {
-    stopped: AtomicBool,
-    // After write admission the worker must be able to report the outcome,
-    // even when the deadline prevents any further action.
-    pub(super) write_admitted: AtomicBool,
-    publication: Mutex<()>,
-    // Successful local classifications only. Model text never supplies a repair target.
-    diagnoses: Mutex<Option<HashMap<String, bool>>>,
-    pub(super) reservations: super::tools::TurnReservations,
-    // Only a running worker or blocking scan should extend the slot lifetime.
-    pub(super) permit: std::sync::Weak<tokio::sync::OwnedSemaphorePermit>,
-    notify: tokio::sync::Notify,
-    // The running turn's deadline. A write that has not started by then never starts.
-    deadline: Mutex<Option<Instant>>,
-}
-
-impl Signal {
-    pub(super) fn record_diagnosis(&self, id: String, actionable: bool) {
-        if let Some(active) = self.diagnoses.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
-            active.insert(id, actionable);
-        }
-    }
-
-    fn repair_target(&self) -> Option<String> {
-        let diagnoses = self.diagnoses.lock().unwrap_or_else(|p| p.into_inner());
-        let diagnoses = diagnoses.as_ref()?;
-        if diagnoses.len() != 1 { return None; }
-        diagnoses.iter().find_map(|(id, actionable)| actionable.then(|| id.clone()))
-    }
-
-    pub fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::Acquire)
-    }
-    pub(super) fn set_deadline(&self, deadline: Instant) {
-        *self.deadline.lock().unwrap_or_else(|p| p.into_inner()) = Some(deadline);
-    }
-    pub(crate) fn deadline(&self) -> Option<Instant> {
-        *self.deadline.lock().unwrap_or_else(|p| p.into_inner())
-    }
-    pub(super) fn expired(&self) -> bool {
-        self.deadline().is_some_and(|deadline| Instant::now() >= deadline)
-    }
-    pub(super) fn while_active(&self, publish: impl FnOnce()) {
-        let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());
-        if !self.stopped() {
-            publish();
-        }
-    }
-    pub(super) fn stop(&self) {
-        {
-            let _guard = self.publication.lock().unwrap_or_else(|p| p.into_inner());
-            self.stopped.store(true, Ordering::Release);
-        }
-        self.notify.notify_one();
-        self.reservations.cancel();
-    }
-    pub async fn until_cancelled<T>(
-        &self,
-        future: impl std::future::Future<Output = T>,
-    ) -> Result<T, String> {
-        if self.stopped() {
-            return Err(INVALID.into());
-        }
-        match futures_util::future::select(Box::pin(self.notify.notified()), Box::pin(future)).await
-        {
-            futures_util::future::Either::Left(_) => Err(INVALID.into()),
-            futures_util::future::Either::Right((v, _)) => Ok(v),
-        }
-    }
 }
 
 fn token() -> String {

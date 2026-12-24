@@ -2,10 +2,12 @@
 //! Protocol sources: Microsoft Learn device-code and Xbox website sign-in documentation;
 //! authlib-injector's Yggdrasil server/launcher specifications. No borrowed application IDs.
 
-pub use crate::auth_dto::*;
 use crate::{
+    auth_dto::AccountGeneration,
     errors::auth::{APP_NOT_APPROVED, AUTH_RATE_LIMITED, CLIENT_MISSING, CLIENT_REJECTED, GAME_NOT_OWNED, GRANT_EXPIRED, MC_EXCHANGE_FAILED, XBOX_AGE_CHECK, XBOX_FAILED, XBOX_FAMILY_REQUIRED, XBOX_PROFILE_MISSING, XBOX_REGION_UNSUPPORTED},
+    models::Account,
     secrets::{SecretBackend, SecretStore},
+    state::LauncherState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,7 +17,8 @@ use std::{
     sync::{Arc, Mutex, Weak, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant},
 };
-
+use tauri::Emitter;
+pub use crate::auth_dto::*;
 const DEVICE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
 const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 // Keep these exact destinations in sync with the native opener capability.
@@ -204,11 +207,6 @@ pub struct AuthService {
     refresh_locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     secret_mutation_lock: Mutex<CredentialState>,
 }
-
-/// Internal ticket preventing work started by a previous login from updating a
-/// replacement session that happens to have the same public account ID.
-#[derive(Clone)]
-pub(crate) struct AccountGeneration(Arc<()>);
 
 /// Taken when a sign-in starts and checked when it commits, so a factory reset
 /// or a cancelled attempt in between leaves no account behind.
@@ -1340,7 +1338,7 @@ impl AuthService {
             &self.login_ticket(None)?,
             &record,
             &PlayerProfile::default(),
-            crate::auth_commands::SaveLogin(state),
+            SaveLogin(state),
         )?;
         self.account_generation(account_id)
     }
@@ -1822,6 +1820,99 @@ fn validate_skin_png(png: &[u8], model: &str) -> Result<(), String> {
         return Err("64×32 旧版皮肤仅支持 classic 模型".into());
     }
     Ok(())
+}
+
+pub(crate) fn remember(state: &LauncherState, value: &AuthenticatedAccount) -> Result<(), String> {
+    state.update(|data| {
+        data.pending_credential_removals.remove(&value.id);
+        let previous = data.accounts.iter().position(|account| {
+            account.id == value.id
+                || account.uuid == value.uuid
+                    && account.account_type == value.account_type
+                    && account.authlib_server == value.authlib_server
+        });
+        let selected = previous
+            .and_then(|i| data.accounts.get(i))
+            .is_some_and(|a| a.is_selected)
+            || data.accounts.is_empty();
+        let account = Account {
+            id: value.id.clone(),
+            username: value.username.clone(),
+            uuid: value.uuid.clone(),
+            account_type: value.account_type.clone(),
+            is_selected: selected,
+            expires_at: value.expires_at,
+            skin_url: value.skin_url.clone(),
+            skin_model: value.skin_model.clone(),
+            authlib_server: value.authlib_server.clone(),
+        };
+        if let Some(i) = previous {
+            data.accounts[i] = account;
+        } else {
+            for account in &mut data.accounts {
+                account.is_selected = false;
+            }
+            let mut account = account;
+            account.is_selected = true;
+            data.accounts.push(account);
+        }
+        Ok(())
+    })
+}
+
+/// Saves a finished sign-in to the profile. Until the account itself is saved,
+/// its id waits in `pending_credential_removals`: a crash in between leaves a
+/// token that startup recovery deletes, and `remember` clears the entry in the
+/// same revision that adds the account.
+pub(crate) struct SaveLogin<'a>(pub(crate) &'a LauncherState);
+
+impl crate::auth::LoginCommit for SaveLogin<'_> {
+    fn reserve(&self, account_id: &str) -> Result<(), String> {
+        self.0.update(|data| {
+            if !data.accounts.iter().any(|account| account.id == account_id) {
+                data.pending_credential_removals.insert(account_id.to_owned());
+            }
+            Ok(())
+        })
+    }
+
+    fn commit(self, account: &AuthenticatedAccount) -> Result<(), String> {
+        remember(self.0, account)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SaveRefresh<'a>(pub(crate) &'a LauncherState, pub(crate) Option<&'a tauri::AppHandle>);
+
+impl crate::auth::LoginCommit for SaveRefresh<'_> {
+    fn commit(self, account: &AuthenticatedAccount) -> Result<(), String> {
+        remember_existing(self.0, account)?;
+        // A manual refresh already reloads the account list.
+        if let Some(app) = self.1 {
+            let _ = app.emit("launcher://accounts-changed", &account.id);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn remember_existing(state: &LauncherState, value: &AuthenticatedAccount) -> Result<(), String> {
+    state.update(|data| {
+        let account = data
+            .accounts
+            .iter_mut()
+            .find(|account| {
+                account.id == value.id
+                    && account.uuid == value.uuid
+                    && account.account_type == value.account_type
+                    && account.authlib_server == value.authlib_server
+            })
+            .ok_or(crate::errors::ACCOUNT_SESSION_CHANGED)?;
+        account.username = value.username.clone();
+        account.expires_at = value.expires_at;
+        account.skin_model.clone_from(&value.skin_model);
+        account.skin_url.clone_from(&value.skin_url);
+        Ok(())
+    })
 }
 
 #[cfg(test)]

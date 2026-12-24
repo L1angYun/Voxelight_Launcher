@@ -191,7 +191,7 @@ pub(crate) struct ImportedPreset {
 #[cfg(test)]
 fn import_launcher_config_inner(state: &LauncherState, path: String) -> Result<ImportedPreset, String> {
     let settings = read_config_preset(&path)?;
-    let config = crate::commands::save_imported_preset_settings(state, &settings)?;
+    let config = crate::settings::save_imported_preset_settings(state, &settings)?;
     Ok(ImportedPreset { config, heap_arguments_removed: false })
 }
 
@@ -208,7 +208,7 @@ pub async fn import_launcher_config(
         .once(request_id.as_deref(), async {
             let path = crate::storage::display_profile_path(&grants.consume(PathUse::PresetRead, &path, &window)?);
             let settings = read_config_preset(&path)?;
-            let config = crate::commands::save_imported_preset_settings(&state, &settings).map_err(expected)?;
+            let config = crate::settings::save_imported_preset_settings(&state, &settings).map_err(expected)?;
             Ok(ImportedPreset { config: config.with_folder_availability(), heap_arguments_removed: false })
         })
         .await

@@ -2364,7 +2364,7 @@ pub(crate) async fn create_with_pinned_file(
         .await?;
         state.control.checkpoint().await?;
         progress.stage(state, "resource-loader", "安装 Minecraft 及加载器");
-        let parents = crate::commands::LoaderParents::before_active_install(state);
+        let parents = crate::instance_profiles::LoaderParents::before_active_install(state);
         let version_id = match crate::resources::prepared_version() {
             Some(version_id) => version_id,
             None => {
@@ -2415,7 +2415,6 @@ pub(crate) async fn create_with_pinned_file(
         }).await
     }).await
 }
-
 
 /// The dependency-resolved files of one CurseForge install. A `None` project
 /// belongs to a dependency that is already installed and only kept.

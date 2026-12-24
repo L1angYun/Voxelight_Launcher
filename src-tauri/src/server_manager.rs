@@ -919,7 +919,7 @@ impl ServerRegistry {
             self.emit_state(&id, &app);
         }
     }
-    async fn write_command(&self, id: &str, command: &str, turn: Option<&crate::assistant::session::Signal>) -> Result<(), String> {
+    async fn write_command(&self, id: &str, command: &str, turn: Option<&crate::turn_signal::Signal>) -> Result<(), String> {
         let command = validate_console_command(command)?;
         let entry = self
             .process(id)?
@@ -932,15 +932,15 @@ impl ServerRegistry {
                 let guard = turn.until_cancelled(async {
                     match deadline {
                         Some(end) => tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
-                            .map_err(|_| crate::assistant::llm::TURN_EXPIRED),
+                            .map_err(|_| crate::turn_signal::TURN_EXPIRED),
                         None => Ok(entry.stdin.lock().await),
                     }
                 }).await??;
                 if turn.stopped() {
-                    return Err(crate::assistant::session::INVALID.into());
+                    return Err(crate::turn_signal::INVALID.into());
                 }
                 if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
-                    return Err(crate::assistant::llm::TURN_EXPIRED.into());
+                    return Err(crate::turn_signal::TURN_EXPIRED.into());
                 }
                 guard
             } else {
@@ -960,7 +960,7 @@ impl ServerRegistry {
         .map_err(|_| CONSOLE_TIMEOUT)?
     }
     async fn stop(
-        &self, id: &str, force: bool, app: &Option<AppHandle>, turn: Option<&crate::assistant::session::Signal>,
+        &self, id: &str, force: bool, app: &Option<AppHandle>, turn: Option<&crate::turn_signal::Signal>,
     ) -> Result<(), String> {
         let entry = self
             .process(id)?
@@ -1482,7 +1482,7 @@ async fn install_jar(
     }
     let download =
         minecraft::download_from(&metadata["downloads"]["server"], dir, Some("server.jar"))?;
-    minecraft::progress(
+    crate::launcher_log::progress(
         app,
         state,
         &definition.version_id,
@@ -1497,7 +1497,7 @@ async fn install_jar(
     minecraft::ensure_download_with_source_and_control(state, &download, &source, Some(&state.control))
     .await?;
     definition.jar_sha1 = Some(download.sha1);
-    definition.java_major = Some(minecraft::required_java_major(&metadata));
+    definition.java_major = Some(crate::merged_profile::required_java_major(&metadata));
     definition.install_error = None;
     save_definition(dir, definition)?;
     Ok(metadata)
@@ -1925,7 +1925,7 @@ async fn start_managed_server_inner(
             // only chooses Java, as for a vanilla server.
             ServerSource::Imported => {
                 let metadata = minecraft::official_metadata(state, &definition.version_id, &safe_join(&dir, "metadata")?).await?;
-                definition.java_major = Some(minecraft::required_java_major(&metadata));
+                definition.java_major = Some(crate::merged_profile::required_java_major(&metadata));
                 save_definition(&dir, &definition)?;
                 metadata
             }
@@ -2043,7 +2043,7 @@ pub(crate) async fn stop_managed_server_for_state(
     registry: &ServerRegistry,
     server_id: &str,
     force: bool,
-    turn: Option<&crate::assistant::session::Signal>,
+    turn: Option<&crate::turn_signal::Signal>,
 ) -> Result<(), String> {
     // A blocked console must never prevent an owned server's force stop.
     if registry.running(server_id) {

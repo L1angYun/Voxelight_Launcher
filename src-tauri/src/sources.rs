@@ -1,7 +1,9 @@
 //! Where the launcher downloads from: the official addresses, their mirror, and
 //! which addresses a request or a redirect may go to.
+use futures_util::StreamExt;
+use crate::storage::validate_id;
+use serde_json::Value;
 use std::time::Instant;
-
 
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
@@ -205,4 +207,91 @@ pub(crate) struct Verdict {
     pub(crate) mirror_ms: Option<u64>,
     pub(crate) conclusive: bool,
     pub(crate) at: Instant,
+}
+
+pub(crate) const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const METADATA_TOO_LARGE: &str = "元数据超出大小限制";
+
+pub(crate) async fn read_metadata_bytes(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    if response
+        .content_length()
+        .is_some_and(|size| size > limit as u64)
+    {
+        return Err(METADATA_TOO_LARGE.into());
+    }
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        if bytes.len() + chunk.len() > limit {
+            return Err(METADATA_TOO_LARGE.into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn parse_json(bytes: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(bytes).map_err(|e| format!("版本元数据无效：{e}"))
+}
+
+pub(crate) async fn valid_manifest_response(response: reqwest::Response) -> bool {
+    read_metadata_bytes(response, MAX_MANIFEST_BYTES).await.and_then(|bytes| parse_manifest(&bytes)).is_ok()
+}
+
+pub(crate) fn parse_manifest_json(bytes: &[u8]) -> Result<Value, String> {
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(METADATA_TOO_LARGE.into());
+    }
+    parse_json(bytes)
+}
+
+pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
+    let value = parse_manifest_json(bytes)?;
+    validate_manifest(&value)?;
+    Ok(value)
+}
+
+pub(crate) fn validate_manifest(value: &Value) -> Result<(), String> {
+    validate_advertised_versions(value)?;
+    validate_manifest_entries(value)
+}
+
+pub(crate) fn validate_advertised_versions(value: &Value) -> Result<(), String> {
+    let versions = value["versions"].as_array().ok_or("官方版本清单格式无效")?;
+    for kind in ["release", "snapshot"] {
+        let latest = value["latest"][kind].as_str().ok_or("官方版本清单缺少最新版本信息")?;
+        // A release can also be the latest snapshot until the next preview.
+        let expected = if value["latest"]["release"] == latest { "release" } else { kind };
+        if !versions.iter().any(|version| version["id"] == latest && version["type"] == expected) {
+            return Err("官方版本清单缺少最新版本信息".into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_manifest_entries(value: &Value) -> Result<(), String> {
+    let versions = value["versions"].as_array().ok_or("官方版本清单格式无效")?;
+    for version in versions {
+        let id = version["id"].as_str().ok_or("版本 entry 缺少 ID")?;
+        validate_id(id)?;
+        let url = version["url"].as_str().ok_or("版本 entry 缺少 URL")?;
+        trusted_url(url)?;
+        let parsed = reqwest::Url::parse(url).map_err(|_| "版本元数据 URL 无效")?;
+        if !matches!(
+            parsed.host_str(),
+            Some(
+                "piston-meta.mojang.com"
+                    | "piston-data.mojang.com"
+                    | "launchermeta.mojang.com"
+                    | "launcher.mojang.com"
+            )
+        ) {
+            return Err("版本 entry 必须保留原始 Mojang 官方 URL".into());
+        }
+        if !version["sha1"].as_str().is_some_and(valid_sha1) {
+            return Err("版本 entry 缺少有效 SHA-1".into());
+        }
+    }
+    Ok(())
 }

@@ -1,19 +1,14 @@
 //! A child has a private provider exchange and a separate read-only dispatcher.
 //! It never enters the root's tool loop, approval registry or session history.
 
-use super::{
-    child_budget::Budget,
-    controls,
-    llm::{self, CompletedToolResult, RawToolCall, ToolTraceItem},
-    replay,
-    session::{Conversation, Signal},
-    tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier},
+use crate::{
+    assistant::{child_budget::Budget, controls, llm::{self, CompletedToolResult, RawToolCall, ToolTraceItem}, replay, session::Conversation, tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier}},
+    turn_signal::Signal,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Instant;
 use tauri::Emitter;
-
 
 #[path = "child_evidence.rs"]
 mod evidence;

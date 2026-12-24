@@ -287,7 +287,7 @@ fn cancellation_while_waiting_for_data_stops_publication() {
         )
         .await
         .unwrap();
-        assert!(matches!(result,Err(e) if e == session::INVALID));
+        assert!(matches!(result,Err(e) if e == crate::turn_signal::INVALID));
         answer.publish("late");
         assert_eq!(events.lock().unwrap().len(), 1);
     });

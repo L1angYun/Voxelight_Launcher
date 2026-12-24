@@ -1,4 +1,3 @@
-
 use crate::{assistant::*, models::{Account, Instance, Persisted}};
 use serde_json::json;
 use std::{io::{Read, Write}, net::TcpStream};
@@ -751,7 +750,7 @@ fn u7_lumen_expanded_tools_and_factory_reset_preserve_game_files() {
             .unwrap();
         assert!(started_mcp.running);
         ctx.servers.fixture_alive("srv-live");
-        assert!(crate::commands::reset_launcher_state_inner(&ctx.state, &auth, &ctx.servers, &mcp, &Default::default())
+        assert!(crate::launcher_reset::reset_launcher_state_inner(&ctx.state, &auth, &ctx.servers, &mcp, &Default::default())
             .await
             .is_err());
 
@@ -764,7 +763,7 @@ fn u7_lumen_expanded_tools_and_factory_reset_preserve_game_files() {
         .join("mods/sodium.jar");
         assert!(inst_mod.is_file());
 
-        let reset_cfg = crate::commands::reset_launcher_state_inner(
+        let reset_cfg = crate::launcher_reset::reset_launcher_state_inner(
             &ctx.state,
             &auth,
             &clean_servers,
@@ -1788,7 +1787,7 @@ fn launcher_actions_behind_waiting_writes_ask_for_the_lock_before_anything_else(
     let actions = [
         (include_str!("../instances.rs"), "pub(crate) async fn update_instance_notes_inner("),
         (include_str!("../instances.rs"), "pub(crate) async fn update_instance_safe_settings("),
-        (include_str!("../commands.rs"), "pub(crate) async fn copy_instance_inner("),
+        (include_str!("../instance_creation.rs"), "pub(crate) async fn copy_instance_inner("),
         (include_str!("../instances.rs"), "pub(crate) async fn backup_instance_for_state("),
         (include_str!("../resources.rs"), "pub(crate) async fn toggle_resource_for_state("),
         (include_str!("../resources.rs"), "pub(crate) async fn update_resource_for_state("),
@@ -2182,7 +2181,7 @@ fn try_lock_write_keeps_the_guard_across_the_action() {
 
 #[test]
 fn managed_clone_and_loader_keep_the_checked_lock_until_the_write_finishes() {
-    let commands = crate::storage::executable_source(include_str!("../commands.rs"));
+    let commands = crate::storage::executable_source(include_str!("../instance_creation.rs"));
     let copy = commands.split_once("pub(crate) async fn copy_instance_inner(").unwrap().1;
     let (copy, _) = copy.split_once("\n}").unwrap();
     let locked = copy.find("state.operation.lock().await").unwrap();

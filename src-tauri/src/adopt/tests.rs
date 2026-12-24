@@ -1,5 +1,8 @@
-
-use crate::{adopt::*, models::Persisted};
+use crate::{
+    adopt::*, errors::adopt::SOURCE_UNAVAILABLE_PREFIX,
+    game_folders::{OPENED_HANDLE_PATH, opened_handle_is_regular},
+    models::Persisted,
+};
 use serde_json::json;
 
 fn test_root() -> PathBuf {
@@ -154,7 +157,7 @@ fn tree_digest(root: &Path) -> Vec<TreeEntry> {
                     directory: false,
                     link: false,
                     size: metadata.len(),
-                    hash: instances::sha256(&path).unwrap(),
+                    hash: crate::storage::sha256(&path).unwrap(),
                     modified_nanos: stamp(&metadata),
                 });
             }

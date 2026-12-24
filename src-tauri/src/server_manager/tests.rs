@@ -1,4 +1,3 @@
-
 use super::*;
 
 #[test]
@@ -866,7 +865,7 @@ fn surviving_server_blocks_update_and_reset_without_becoming_an_owned_child() {
     assert!(busy());
     let auth = crate::auth::AuthService::new(state.data_dir.clone(), &state.snapshot().unwrap().config);
     let mcp = crate::assistant::McpService::default();
-    let reset = run(crate::commands::reset_launcher_state_inner(&state, &auth, &registry, &mcp, &updates));
+    let reset = run(crate::launcher_reset::reset_launcher_state_inner(&state, &auth, &registry, &mcp, &updates));
     assert_eq!(reset.err().as_deref(), Some(crate::errors::RESET_SERVER_RUNNING));
     record.created += 1;
     fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();

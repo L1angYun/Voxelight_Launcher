@@ -1,6 +1,7 @@
 //! The profile of this launcher: one state.json, held by one process, read and
 //! changed through LauncherState.
 
+use tauri::State;
 use crate::{
     models::{CURRENT_SCHEMA_VERSION, Config, GameFolder, Persisted, normalized_game_folder_path, same_game_folder_path},
     network::for_config_builder,
@@ -959,6 +960,8 @@ pub(crate) fn for_state_builder(
 ) -> Result<reqwest::ClientBuilder, String> {
     for_config_builder(&state.data_dir, &state.snapshot()?.config, builder)
 }
+
+pub(crate) type Shared<'a> = State<'a, Arc<LauncherState>>;
 
 #[cfg(test)]
 mod tests;

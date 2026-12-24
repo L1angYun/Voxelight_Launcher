@@ -127,7 +127,7 @@ fn child_with_a_different_maven_group_cannot_shadow_mojangs_lwjgl() {
     let child = json!({"id":"loader", "libraries":[{
         "name":"example.fork:lwjgl:3.3.3", "downloads":{"artifact":{"path":"alternative.jar"}}
     }]});
-    f.metadata = super::super::merge_metadata(&f.metadata, &child).unwrap();
+    f.metadata = crate::merged_profile::merge_metadata(&f.metadata, &child).unwrap();
     let other = f.libraries.join("alternative.jar");
     write_jar(&other, "example/Loader.class");
     f.classpath = super::super::build_classpath(&f.metadata, f.root.path(), "game").unwrap();

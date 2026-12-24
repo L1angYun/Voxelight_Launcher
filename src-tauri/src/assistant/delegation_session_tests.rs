@@ -1,10 +1,12 @@
 //! The session boundary is where an untrusted provider can try to escape a
 //! child's allowlist, replay completed work or smuggle data between transcripts.
-use super::*;
-use crate::assistant::llm::run_turn_tests::{
-    block_on, cid, fixture, openai_calls, openai_text, MockProvider,
+
+use crate::assistant::{
+    llm::run_turn_tests::{MockProvider, block_on, cid, fixture, openai_calls, openai_text},
+    session::*,
 };
 use serde_json::json;
+use std::sync::atomic::AtomicBool;
 
 const DELEGATE: &str = "delegate_task";
 const VERSIONS: &str = "list_installed_versions";

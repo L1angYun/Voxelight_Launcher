@@ -7,20 +7,13 @@ use crate::{
     downloads::{AdmissionCheck, DownloadControl, RetrySnapshot},
     running_games::GameRegistry, server_manager::ServerRegistry, state::LauncherState,
 };
-pub(super) use crate::downloads::TurnReservations;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashSet,
-    future::Future,
-    pin::Pin,
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, PoisonError,
-    },
+    collections::HashSet, future::Future, pin::Pin,
+    sync::{Arc, Mutex, PoisonError, atomic::{AtomicBool, AtomicU64, Ordering}},
     task::{Context, Poll, Wake, Waker},
 };
-
 
 /// Returned when an action that refuses to wait finds the operation lock taken.
 pub(crate) const OPERATION_BUSY: &str = "已有安装或启动准备任务运行，请等待完成";
@@ -131,7 +124,7 @@ pub struct ToolContext {
     pub mcp_port: Option<u16>,
     /// Set for calls that arrive through the MCP server.
     pub mcp_session: Option<McpSession>,
-    pub(super) turn: Option<Arc<super::session::Signal>>,
+    pub(super) turn: Option<Arc<crate::turn_signal::Signal>>,
 }
 
 /// The MCP server run a call was accepted under. Its writes are refused once that run has
@@ -888,13 +881,13 @@ pub(crate) fn recheck_write(
 }
 
 fn turn_expired() -> ToolExecError {
-    ToolExecError::PermissionDenied(super::llm::TURN_EXPIRED.into())
+    ToolExecError::PermissionDenied(crate::turn_signal::TURN_EXPIRED.into())
 }
 
 fn check_admission(
     state: &LauncherState,
     session: Option<&McpSession>,
-    turn: Option<&super::session::Signal>,
+    turn: Option<&crate::turn_signal::Signal>,
     name: &str,
     admitted: Admission,
 ) -> Result<(), ToolExecError> {
@@ -1276,9 +1269,9 @@ fn redact_strings(value: &mut Value) {
 
 #[test]
 fn proxy_tool_returns_only_the_pac_origin_and_settings_keep_the_path() {
-    let report = crate::network_commands::LocalProxyReport {
+    let report = crate::proxy_detection::LocalProxyReport {
         system_proxy: None,
-        auto_config_url: crate::network_commands::sanitize_pac_url("https://proxy.invalid:8181/pac/subscription/profile.pac?x=1#here"),
+        auto_config_url: crate::proxy_detection::sanitize_pac_url("https://proxy.invalid:8181/pac/subscription/profile.pac?x=1#here"),
         candidates: vec![],
     };
     let mut result = json!(report);
@@ -1430,7 +1423,7 @@ async fn run_tool(
     match name {
         "list_instances" => {
             let data = ctx.state.snapshot().map_err(ToolExecError::Failed)?;
-            let visible = crate::commands::active_folder_instances(&data);
+            let visible = crate::instance_profiles::active_folder_instances(&data);
             let instances: Vec<Value> = visible.iter().map(instance_summary).collect();
             Ok(json!({ "count": instances.len(), "instances": instances }))
         }
@@ -1715,7 +1708,7 @@ async fn run_tool(
         }
         "detect_local_proxies" => {
             let exclude: Vec<u16> = ctx.mcp_port.into_iter().collect();
-            let report = crate::network_commands::detect_local_proxies_inner(&exclude).await;
+            let report = crate::proxy_detection::detect_local_proxies_inner(&exclude).await;
             serde_json::to_value(&report).map_err(|error| ToolExecError::Failed(error.to_string()))
         }
         "search_modrinth" => {
@@ -1934,7 +1927,7 @@ async fn run_tool(
             let _operation = before_write(ctx, ctx.state.operation.lock()).await?;
             recheck_write(ctx, name, admitted)?;
             let created =
-                crate::commands::create_instance_locked(&ctx.state, instance_name, version_id)
+                crate::instance_creation::create_instance_locked(&ctx.state, instance_name, version_id)
                     .map_err(ToolExecError::Failed)?;
             Ok(instance_summary(&created))
         }
@@ -2008,7 +2001,7 @@ async fn run_tool(
                 // A version-folder instance is copied as a version folder; the
                 // managed clone below would keep kind "version" in an
                 // instances/<uuid> record and be purged by the next scan.
-                crate::commands::copy_instance_inner(
+                crate::instance_creation::copy_instance_inner(
                     &ctx.state,
                     &instance_id,
                     Some(&clone_name),
@@ -2032,7 +2025,7 @@ async fn run_tool(
             let version_id = require_string(args, "versionId")?;
             let installed = run_try_lock_write(ctx, name, admitted, || async {
                 let app = require_app(ctx)?;
-                crate::commands::install_version_for_state_locked(app, &ctx.state, version_id)
+                crate::launch_commands::install_version_for_state_locked(app, &ctx.state, version_id)
                     .await
                     .map_err(ToolExecError::Failed)
             })
@@ -2072,7 +2065,7 @@ async fn run_tool(
             let server_address = optional_string(args, "serverAddress")?;
             let launched = run_queued_write(ctx, name, admitted, async {
                 let app = require_app(ctx)?;
-                crate::commands::launch_instance_for_state(
+                crate::launch_commands::launch_instance_for_state(
                     app,
                     &ctx.state,
                     &instance_id,
@@ -2200,9 +2193,9 @@ async fn run_tool(
             )
             .await
             .map_err(|error| {
-                if error == super::llm::TURN_EXPIRED {
+                if error == crate::turn_signal::TURN_EXPIRED {
                     turn_expired()
-                } else if error == super::session::INVALID {
+                } else if error == crate::turn_signal::INVALID {
                     ToolExecError::PermissionDenied(error)
                 } else {
                     ToolExecError::Failed(error)

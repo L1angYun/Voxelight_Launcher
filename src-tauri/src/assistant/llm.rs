@@ -8,6 +8,7 @@ use crate::{
     assistant::{AssistantFailure, approval::{self, ApprovalDetail, ApprovalReason, TurnBinding}, compact::{self, Phase}, tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier}},
     errors::assistant::{ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE, ASSISTANT_EMPTY_REPLY, ASSISTANT_INVALID_BASE_URL, ASSISTANT_MODEL_REQUIRED, ASSISTANT_PROVIDER_ERROR, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL},
     models::{Config, assistant::{effective_base_url, is_loopback_url, validate_base_url}},
+    turn_signal::TURN_EXPIRED,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -49,7 +50,6 @@ const INVALID_TOOL_CALL: &str = "This reply contains a malformed tool call.";
 const RESPONSE_CALL_LIMIT: &str = "This call did not run because one reply can call at most 16 tools. Call it again in your next reply to run it.";
 const TURN_CALL_LIMIT: &str = "One request can call at most 40 tools.";
 const ROUND_LIMIT: &str = "This call did not run because this request reached its tool round limit.";
-pub(crate) const TURN_EXPIRED: &str = "This request ran out of time.";
 const TURN_TOO_LARGE: &str = "This turn is too large to pause for approval. Ask the user to send the request again with fewer steps.";
 const CONTINUATION_LIMIT: &str = "助手工具调用上下文已达上限，请重新发送消息";
 /// Calls one turn may leave waiting for the user; a continuation carries at most this many.

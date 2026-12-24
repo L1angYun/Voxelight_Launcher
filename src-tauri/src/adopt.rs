@@ -10,8 +10,9 @@
 //! the source instance and refuses a source inside the launcher's data folder.
 
 use crate::{
-    errors::{AppError, AppResult, adopt::{SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX, SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS, SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_NO_SPACE_PREFIX, SOURCE_OVERLAPS_GAME_FOLDER, SOURCE_REQUIRES_LOADER_VERSION, SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY, SOURCE_UNAVAILABLE_PREFIX, SOURCE_UNSUPPORTED}},
-    game_folders::is_scannable_local_path, instances,
+    errors::{AppError, AppResult, adopt::{SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX, SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS, SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_NO_SPACE_PREFIX, SOURCE_OVERLAPS_GAME_FOLDER, SOURCE_REQUIRES_LOADER_VERSION, SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY, SOURCE_UNSUPPORTED}},
+    game_folders::{INSPECT_TIME_LIMIT, MAX_PROFILE_BYTES, MAX_SCAN_ENTRIES, MIB, count_version_folders, is_foreign_instance_tree, is_link_like, is_scannable_local_path, modrinth_profile_location, open_regular, read_json_if_small, read_limited, source_error, unavailable, unavailable_at},
+    instances,
     models::{Config, Instance},
     path_grants::{PathGrants, PathUse},
     staging::StagingDirectory,
@@ -30,20 +31,10 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
-const MIB: u64 = 1024 * 1024;
 /// A scan may not spend longer than this on any one request.
 pub(crate) const SCAN_TIME_LIMIT: Duration = Duration::from_secs(3);
-/// Inspect/import classification is bounded too; every file it reads is small.
-const INSPECT_TIME_LIMIT: Duration = Duration::from_secs(2);
-const MAX_SCAN_ENTRIES: usize = 500;
 const MAX_SUGGESTIONS: usize = 80;
 const MAX_CONFIG_BYTES: u64 = 2 * MIB;
-/// The launcher manifests are small, except for CurseForge's
-/// `minecraftinstance.json` and legacy Modrinth `profile.json`, which embed a
-/// record for every installed project. Only the top-level fields are
-/// deserialized, but the file itself is still bounded so a corrupt file cannot
-/// grow the read without limit.
-const MAX_PROFILE_BYTES: u64 = 1 * MIB;
 const MAX_MANIFEST_BYTES: u64 = 64 * MIB;
 const MAX_INSTANCE_CFG_BYTES: u64 = 64 * 1024;
 const MAX_HMCL_DIRECTORIES: usize = 32;
@@ -135,20 +126,8 @@ pub struct LauncherImportResult {
     pub warnings: Vec<String>,
 }
 
-fn source_error(code: &str, detail: impl std::fmt::Display) -> String {
-    format!("{code}{detail}")
-}
-
 fn invalid_profile(detail: impl std::fmt::Display) -> String {
     source_error(SOURCE_INVALID_PROFILE_PREFIX, detail)
-}
-
-fn unavailable(detail: impl std::fmt::Display) -> String {
-    source_error(SOURCE_UNAVAILABLE_PREFIX, detail)
-}
-
-fn unavailable_at(path: &Path, error: impl std::fmt::Display) -> String {
-    unavailable(format!("{}：{error}", path.display()))
 }
 
 fn source_metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
@@ -168,67 +147,6 @@ fn resolve_root(path: &Path) -> Result<PathBuf, String> {
         return Err(SOURCE_NOT_FOUND.into());
     }
     Ok(root)
-}
-
-fn is_link_like(metadata: &fs::Metadata) -> bool {
-    let mut link = metadata.file_type().is_symlink();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        link |= metadata.file_attributes() & 0x400 != 0;
-    }
-    link
-}
-
-/// The opened handle, not just the path, must be an ordinary file. On Windows
-/// the handle keeps reparse points (`OPEN_REPARSE_POINT`), so this is what
-/// catches a junction swapped in after the path precheck.
-fn opened_handle_is_regular(metadata: &fs::Metadata) -> Result<(), String> {
-    if is_link_like(metadata) {
-        return Err(SOURCE_LINKS.into());
-    }
-    if !metadata.is_file() {
-        return Err(unavailable("not a file"));
-    }
-    Ok(())
-}
-
-/// The metadata of the opened handle. The test-only override lets a test feed
-/// link metadata through the handle check on Unix, where the path precheck
-/// would otherwise reject the fixture before a handle exists.
-fn opened_handle_metadata(file: &fs::File) -> Result<fs::Metadata, String> {
-    #[cfg(test)]
-    if let Some(path) = OPENED_HANDLE_PATH.with(|slot| slot.borrow_mut().take()) {
-        return fs::symlink_metadata(path).map_err(unavailable);
-    }
-    file.metadata().map_err(unavailable)
-}
-
-#[cfg(test)]
-thread_local! {
-    static OPENED_HANDLE_PATH: std::cell::RefCell<Option<PathBuf>> = std::cell::RefCell::new(None);
-}
-
-/// Open a source file with reparse points kept in the handle. A local process
-/// cannot swap the opened file for a link between the check and the read: the
-/// handle itself is checked, and every later read uses that same handle.
-fn open_regular(path: &Path) -> Result<fs::File, String> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // OPEN_REPARSE_POINT opens the link itself. BACKUP_SEMANTICS also
-        // lets us inspect the handle when the link is a directory junction.
-        options.custom_flags(0x0020_0000 | 0x0200_0000);
-    }
-    #[cfg(not(windows))]
-    if is_link_like(&fs::symlink_metadata(path).map_err(unavailable)?) {
-        return Err(SOURCE_LINKS.into());
-    }
-    let file = retry_transient_io(|| options.open(path)).map_err(|error| unavailable_at(path, error))?;
-    opened_handle_is_regular(&opened_handle_metadata(&file)?)?;
-    Ok(file)
 }
 
 fn sha256_reader(reader: &mut impl Read) -> Result<String, String> {
@@ -256,25 +174,6 @@ fn path_within(child: &Path, parent: &Path) -> bool {
     !parent.is_empty() && child.len() >= parent.len() && child[..parent.len()] == parent[..]
 }
 
-fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    let metadata = fs::symlink_metadata(path).map_err(unavailable)?;
-    if is_link_like(&metadata) {
-        return Err(SOURCE_LINKS.into());
-    }
-    if !metadata.is_file() {
-        return Err(unavailable("not a file"));
-    }
-    if metadata.len() > limit {
-        return Err(unavailable("file too large"));
-    }
-    let mut bytes = Vec::new();
-    open_regular(path)?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(unavailable)?;
-    Ok(bytes)
-}
-
 fn read_json(path: &Path, limit: u64) -> Result<Value, String> {
     serde_json::from_slice(&read_limited(path, limit)?).map_err(invalid_profile)
 }
@@ -297,85 +196,11 @@ fn read_json_selected<T: DeserializeOwned>(path: &Path, limit: u64) -> Result<T,
     serde_json::from_reader(BufReader::new(file.take(limit + 1))).map_err(invalid_profile)
 }
 
-fn read_json_if_small(path: &Path, limit: u64) -> Option<Value> {
-    read_limited(path, limit)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-}
-
 fn folder_label(root: &Path) -> String {
     root.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| root.display().to_string())
-}
-
-/// A version folder holds a profile when its own JSON is there, or when any
-/// small JSON object inside it carries an id. Reads are bounded.
-fn version_folder_has_profile(folder: &Path) -> bool {
-    let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    if folder.join(format!("{name}.json")).is_file() {
-        return read_json_if_small(&folder.join(format!("{name}.json")), MAX_PROFILE_BYTES)
-            .is_some_and(|value| value.is_object());
-    }
-    let Ok(entries) = fs::read_dir(folder) else {
-        return false;
-    };
-    let mut inspected = 0;
-    for entry in entries.flatten().take(16) {
-        inspected += 1;
-        if inspected > 8 {
-            break;
-        }
-        let path = entry.path();
-        if !path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
-        {
-            continue;
-        }
-        if let Some(value) = read_json_if_small(&path, MAX_PROFILE_BYTES) {
-            if value
-                .get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| !id.trim().is_empty())
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn count_version_folders(root: &Path, deadline: Instant) -> usize {
-    let versions = root.join("versions");
-    if Instant::now() > deadline
-        || !fs::symlink_metadata(&versions).is_ok_and(|meta| meta.is_dir() && !is_link_like(&meta))
-    {
-        return 0;
-    }
-    let Ok(entries) = fs::read_dir(&versions) else {
-        return 0;
-    };
-    let mut count = 0;
-    for entry in entries.flatten().take(MAX_SCAN_ENTRIES) {
-        if Instant::now() > deadline {
-            break;
-        }
-        let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
-            continue;
-        };
-        if is_link_like(&metadata) || !metadata.is_dir() {
-            continue;
-        }
-        if version_folder_has_profile(&entry.path()) {
-            count += 1;
-        }
-    }
-    count
 }
 
 fn suggestion_key(path: &Path) -> String {
@@ -1008,85 +833,10 @@ fn multimc_kind(root: &Path) -> LauncherSourceKind {
     }
 }
 
-/// Current Modrinth App (0.8+) keeps profile metadata in SQLite. A direct child
-/// of its `profiles` folder is a profile even without `profile.json`; it must be
-/// imported as a copy with a manual version/loader prompt, never used in place.
-/// The `profiles` name is required: an unrelated `app.db` two levels above an
-/// ordinary game folder does not make that folder a Modrinth profile.
-fn modrinth_profile_location(root: &Path) -> bool {
-    let Some(profiles) = root.parent() else {
-        return false;
-    };
-    if !profiles
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("profiles"))
-    {
-        return false;
-    }
-    let app = profiles.parent();
-    if app.is_some_and(|app| app.join("app.db").is_file()) {
-        return true;
-    }
-    app.and_then(Path::file_name).is_some_and(|name| {
-        name.eq_ignore_ascii_case("ModrinthApp") || name.eq_ignore_ascii_case("com.modrinth.theseus")
-    })
-}
-
 fn folder_is_empty(root: &Path) -> bool {
     fs::read_dir(root)
         .map(|mut entries| entries.next().is_none())
         .unwrap_or(false)
-}
-
-fn instance_container(root: &Path) -> Option<&Path> {
-    let parent = root.parent()?;
-    let named_instances = |path: &&Path| {
-        path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("instances"))
-    };
-    if named_instances(&parent) {
-        return Some(parent);
-    }
-    if root.file_name().is_some_and(|name| {
-        name.eq_ignore_ascii_case("minecraft") || name.eq_ignore_ascii_case(".minecraft")
-    }) {
-        return parent.parent().filter(named_instances);
-    }
-    None
-}
-
-pub(crate) fn is_unversioned_instance_layout(root: &Path) -> bool {
-    instance_container(root).is_some()
-        && count_version_folders(root, Instant::now() + INSPECT_TIME_LIMIT) == 0
-}
-
-/// Known instance and launcher markers must not grant in-place access, even
-/// if a previous run has written a `versions` directory into that tree.
-pub(crate) fn is_foreign_instance_tree(root: &Path) -> bool {
-    let instance_marker = |path: &Path| {
-        ["instance.cfg", "instance.json", "minecraftinstance.json"]
-            .iter()
-            .any(|marker| path.join(marker).is_file())
-            || modrinth_profile_location(path)
-    };
-    // A legacy Modrinth profile is recognized by inspection even when it was
-    // moved away from a `profiles` folder. The same marker keeps it out of the
-    // writable game-folder list. Like inspection, look for it on the root only:
-    // `profile.json` is a generic name, and a parent folder may hold one that
-    // belongs to another tool.
-    root.join("profile.json").is_file()
-        || instance_marker(root)
-        || root.parent().is_some_and(instance_marker)
-        || instance_container(root)
-            .and_then(Path::parent)
-            .and_then(Path::file_name)
-            .is_some_and(|name| {
-                [".ftba", "ATLauncher", "GDLauncher", "gdlauncher_carbon", "MultiMC", "PrismLauncher"]
-                    .iter()
-                    .any(|launcher| name.eq_ignore_ascii_case(launcher))
-            })
-        || ["prismlauncher.cfg", "multimc.cfg"]
-            .iter()
-            .any(|marker| root.join(marker).is_file())
 }
 
 fn curseforge_source_or_manual(root: &Path) -> Result<LauncherSource, String> {
@@ -1679,7 +1429,7 @@ pub(crate) async fn import_launcher_source_inner(
 
     // The loader folder this install creates is hidden behind the named
     // instance, exactly as other imports do.
-    let parents = crate::commands::LoaderParents::before_install(
+    let parents = crate::instance_profiles::LoaderParents::before_install(
         state,
         &root,
         &config.game_directory,
@@ -1691,7 +1441,7 @@ pub(crate) async fn import_launcher_source_inner(
     // The install above wrote the client, libraries, assets and loader to the
     // same drive. Measure again before the copy so the reserve is still real.
     require_import_space(inventory.bytes, instances::available_space(&root))?;
-    let base = crate::resources::version_context(&root, &installed_id)
+    let base = crate::version_context::version_context(&root, &installed_id)
         .map(|(base, _)| base)
         .unwrap_or_else(|_| installed_id.clone());
     let desired = requested_name
@@ -1702,13 +1452,13 @@ pub(crate) async fn import_launcher_source_inner(
         .unwrap_or_else(|| display_instance_name(&source));
     // A source instance may be named exactly like a vanilla version. Give the
     // imported folder a different, still unique name instead of refusing.
-    let folder_base = if crate::commands::official_version_name(state, &config, &desired) {
+    let folder_base = if crate::instance_profiles::official_version_name(state, &config, &desired) {
         format!("{desired} Import")
     } else {
         desired.clone()
     };
-    let folder = crate::commands::unique_version_folder_name(&root, &folder_base, &game_version);
-    crate::commands::require_non_official_folder_name(state, &config, &folder)?;
+    let folder = crate::instance_profiles::unique_version_folder_name(&root, &folder_base, &game_version);
+    crate::instance_profiles::require_non_official_folder_name(state, &config, &folder)?;
     crate::instances::require_version_available(state, &root, &folder)?;
     let final_dir = safe_join(&versions, &folder)?;
     if final_dir.exists() {
@@ -1752,7 +1502,7 @@ pub(crate) async fn import_launcher_source_inner(
         return Err(SOURCE_CHANGED.into());
     }
     progress.stage(state, "verify", "校验复制结果");
-    crate::commands::write_instance_profile_at(
+    crate::instance_profiles::write_instance_profile_at(
         state,
         &root,
         owned_stage.path(),
@@ -1772,7 +1522,7 @@ pub(crate) async fn import_launcher_source_inner(
     });
     instances::verify_staged_files(owned_stage.path(), &expected)?;
     instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
-    crate::commands::prepare_isolated_folders(owned_stage.path())?;
+    crate::instance_profiles::prepare_isolated_folders(owned_stage.path())?;
     state.control.checkpoint().await?;
     instances::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_import_stage(&mut owned_stage, &final_dir) {

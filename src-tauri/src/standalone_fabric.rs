@@ -2,9 +2,9 @@
 //! Never turn it into a child of the newly installed Fabric profile.
 
 use crate::{
-    commands::{Instance, require_active_loader_folder, require_own_version_profile},
     errors::{INSTANCE_LOADER_SWITCH_SHARED as UNSUPPORTED, STORAGE_STATE_CHANGED},
-    minecraft::parse_json, state::LauncherState,
+    instance_profiles::{require_active_loader_folder, require_own_version_profile},
+    models::Instance, sources::parse_json, state::LauncherState,
     storage::{read_local_profile, safe_join, sha256_bytes, validate_id, validate_version_folder_name},
 };
 use serde_json::Value;
@@ -169,7 +169,7 @@ impl Update {
         }
         let mut profile = parse_json(&bytes)?;
         merge(&mut profile, &installed, &self.game, version)?;
-        super::replace_checked_profile(
+        crate::instance_profiles::replace_checked_profile(
             &root, &instance.version_id, &profile, Some(&self.digest), prepare, commit,
         )
     }

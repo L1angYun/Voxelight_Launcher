@@ -1,7 +1,16 @@
-
-use super::*;
-use std::fs;
-
+use crate::{
+    commands::*, errors::expected,
+    game_folder_commands::{GAME_FOLDER_SETTINGS_DIRECTORY, game_folder_to_open, list_game_folder_counts_inner, registered_folder, remove_game_folder_settings_inner, set_active_game_folder_inner},
+    instance_creation::{copy_instance_inner, copy_version_folder, create_game_instance_with, create_instance_from_version_impl, create_instance_from_version_inner, create_instance_inner, set_copy_stage_hook},
+    instance_isolation::{cleanup_stale_world_copies, copy_shared_worlds, copy_world_atomically, set_instance_isolation_inner},
+    instance_profiles::{PROFILE_BACKUP_FOLDER, cleanup_stale_profile_backups, copy_profile_base, default_instance_name, instance_profile_value, replace_profile_bytes, replace_version_folder_profile, rewrite_version_folder_profile, unique_version_folder_name, write_instance_profile},
+    instance_removal::{delete_instance_inner, delete_instance_with_owner, hidden_instances, list_instance_dependants_inner, remove_instance_inner},
+    models::{Config, GameFolder, Instance, Persisted},
+    recycle_bin::{DRIVE_FIXED, DRIVE_REMOTE, DRIVE_REMOVABLE, RECYCLE_NETWORK_SHARE, RECYCLE_NO_BIN, RECYCLE_PATH_TOO_LONG, RECYCLE_SHELL_ERROR, RECYCLE_UNKNOWN_DRIVE, RECYCLE_UNSUPPORTED_PATH, recycle_drive_verdict, recycle_flags, recycle_path, recycle_shell_path, set_drive_type_hook, set_recycle_hook, set_recycle_support_hook},
+    settings::{AppearancePatch, mark_patched_lwjgl_notice_shown_inner, reject_inherited_tls, save_appearance_config_inner, save_approved_config, save_approved_config_with_scope, save_config_inner, set_tour_completed_inner},
+    standalone_fabric::Update, storage::validate_version_folder_name,
+};
+use std::{fs, path::{Path, PathBuf}};
 
 #[test]
 fn patched_lwjgl_notice_survives_a_stale_settings_save() {
@@ -642,7 +651,6 @@ fn a_name_that_is_another_official_version_is_refused_before_installing() {
     assert!(!installed.load(Ordering::SeqCst), "nothing was downloaded");
     assert!(state.snapshot().unwrap().instances.is_empty());
 }
-
 
 #[test]
 fn failed_config_persistence_never_publishes_download_limit() {
@@ -1767,7 +1775,6 @@ fn the_isolation_switch_waits_for_an_unfinished_restore_or_pack_update() {
     assert!(!shared.isolated);
 }
 
-
 #[test]
 fn version_deletion_requires_readable_profiles_but_ignores_non_profiles() {
     let (_holder, root, state) = version_fixture();
@@ -2098,7 +2105,7 @@ fn m1_copying_an_official_vanilla_folder_makes_a_child_of_it() {
     // Discover, loader switches and exports all read the game version
     // through this chain; it must be the vanilla id, not the folder name.
     assert_eq!(
-        crate::resources::version_context(&root, "Survival").unwrap(),
+        crate::version_context::version_context(&root, "Survival").unwrap(),
         ("1.21.1".to_owned(), None)
     );
     assert_eq!(
@@ -2883,7 +2890,7 @@ fn standalone_fabric_updates_in_place_with_a_restorable_backup() {
     let plan = |loader| crate::instances::plan_loader_switch(&state, &instance.id, loader, Some("0.20.1".into()));
     assert!(plan("fabric").is_ok());
     assert_eq!(plan("quilt").err().unwrap().code, crate::errors::INSTANCE_LOADER_SWITCH_SHARED);
-    let update = standalone_fabric::Update::inspect(&state, &instance, "1.20.4").unwrap();
+    let update = Update::inspect(&state, &instance, "1.20.4").unwrap();
     let result = tokio::runtime::Runtime::new().unwrap().block_on(crate::instances::run_loader_switch(
         &state, &instance, crate::instances::LoaderSwitchBackup::StandaloneFabric(update), "fabric", "0.20.1", async {
             let id = installed["id"].as_str().unwrap().to_owned();
@@ -2916,7 +2923,7 @@ fn standalone_fabric_updates_in_place_with_a_restorable_backup() {
 fn standalone_fabric_refuses_unknown_dependencies_and_rolls_back_a_failed_commit() {
     let (_holder, root, state) = version_fixture();
     let (instance, installed) = standalone_fabric_fixture(&root, &state);
-    let update = standalone_fabric::Update::inspect(&state, &instance, "1.20.4").unwrap();
+    let update = Update::inspect(&state, &instance, "1.20.4").unwrap();
     let id = installed["id"].as_str().unwrap();
     let path = root.join("versions/Aurora/Aurora.json");
     let before = std::fs::read(&path).unwrap();
@@ -2948,7 +2955,7 @@ fn standalone_fabric_refuses_unknown_dependencies_and_rolls_back_a_failed_commit
     assert_eq!(std::fs::read(&path).unwrap(), edited);
     write_test_version(&root, "AuroraChild", false, json!({"id":"AuroraChild","inheritsFrom":"Aurora"}));
     assert_eq!(apply(), crate::errors::INSTANCE_LOADER_SWITCH_SHARED);
-    assert_eq!(standalone_fabric::Update::inspect(&state, &instance, "1.20.4").unwrap_err(),
+    assert_eq!(Update::inspect(&state, &instance, "1.20.4").unwrap_err(),
         crate::errors::INSTANCE_LOADER_SWITCH_SHARED);
 }
 
@@ -3008,7 +3015,7 @@ fn an_instance_made_from_a_loader_child_keeps_the_loader_between() {
             "id": name, "inheritsFrom": "fabric-loader-0.16.9-1.21.1", "arguments": { "jvm": ["-Dcustom=true"] }
         }));
         assert_eq!(
-            crate::resources::installed_version(&root, &name).unwrap(),
+            crate::version_context::installed_version(&root, &name).unwrap(),
             ("1.21.1".into(), "fabric".into(), "0.16.9".into()), "{key}"
         );
     }

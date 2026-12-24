@@ -187,10 +187,10 @@ pub(crate) async fn record_game(
         return Err(format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX));
     }
     if let Some(build) = &game.patched_lwjgl {
-        crate::minecraft::log_optional(app, state, Some(game_id), "info", build.disclosure());
+        crate::launcher_log::log_optional(app, state, Some(game_id), "info", build.disclosure());
     }
     if let Err(error) = save_launch_history(state, &game, files) {
-        crate::minecraft::log_optional(app, state, Some(game_id), "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
+        crate::launcher_log::log_optional(app, state, Some(game_id), "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
     }
     Ok((game, child))
 }
@@ -568,7 +568,7 @@ pub(crate) fn finish_game(
     }) {
         Ok(false) => return,
         Ok(true) => {}
-        Err(error) => crate::minecraft::log(app, state, "warn", format!("游戏已结束，但游玩时间保存失败：{error}")),
+        Err(error) => crate::launcher_log::log(app, state, "warn", format!("游戏已结束，但游玩时间保存失败：{error}")),
     }
     let code = exit.code();
     let _ = app.emit(
@@ -580,7 +580,7 @@ pub(crate) fn finish_game(
             timestamp: chrono::Utc::now().to_rfc3339(),
         },
     );
-    crate::minecraft::log_optional(
+    crate::launcher_log::log_optional(
         Some(app),
         state,
         Some(game_id),
@@ -861,7 +861,7 @@ pub(crate) fn logged_graphics_start(root: &Path, previous: Option<&FileStamp>) -
     let Ok(mut file) = std::fs::File::open(path) else { return false };
     let boundary = appended_log_start(&mut file, now.size, previous);
     read_tail_lines_from(&mut file, now.size, DIAGNOSTIC_TAIL_BYTES, boundary)
-        .is_ok_and(|text| text.lines().any(crate::minecraft::graphics_backend_line))
+        .is_ok_and(|text| text.lines().any(crate::launcher_log::graphics_backend_line))
 }
 
 fn launch_time(instance: &Instance) -> Option<SystemTime> {

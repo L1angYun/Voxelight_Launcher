@@ -1,6 +1,14 @@
-
-use super::*;
-
+use crate::{
+    auth_commands::add_offline_account_inner, commands::*, errors::expected,
+    game_folder_commands::registered_folder, instance_creation::create_instance_inner,
+    instance_removal::remove_instance_inner,
+    launch_commands::{installed_loader, launch_game},
+    launcher_reset::reset_launcher_state_inner,
+    models::{Config, Instance, Persisted},
+    settings::{save_config_inner, validate_default_skin, validate_visual_preferences},
+};
+use std::path::Path;
+use tauri::AppHandle;
 
 /// The size of the future a command returns, without running it.
 fn command_future_size<F, Fut>(_: F) -> usize
@@ -617,7 +625,7 @@ const OLD_PROXY_KEY: &str = "download-proxy-credentials:http://old.example.inval
 /// with credentials, an orphaned record of an earlier endpoint, the
 /// CurseForge and Lumen keys, a leftover temporary file and a signed-in
 /// account. Returns the account's session generation.
-fn save_every_secret(fixture: &ResetFixture) -> crate::auth::AccountGeneration {
+fn save_every_secret(fixture: &ResetFixture) -> crate::auth_dto::AccountGeneration {
     let state = &fixture.state;
     state
         .update(|data| {

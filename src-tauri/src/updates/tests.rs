@@ -1020,7 +1020,7 @@ fn the_general_save_and_preset_import_keep_the_update_preferences() {
         config.update_source = source.into();
         config.update_channel = channel.into();
         config.check_for_updates = check;
-        let saved = crate::commands::save_config_inner(&state, config.clone()).unwrap();
+        let saved = crate::settings::save_config_inner(&state, config.clone()).unwrap();
         assert_eq!(
             (saved.update_source.as_str(), saved.update_channel.as_str(), saved.check_for_updates),
             ("auto", "auto", true),
@@ -1580,7 +1580,7 @@ fn factory_reset_drops_only_installers_from_a_different_effective_channel() {
         let auth = crate::auth::AuthService::new(state.data_dir.clone(), &cfg);
         let servers = crate::server_manager::ServerRegistry::default();
         let mcp = crate::assistant::McpService::default();
-        let reset = || crate::commands::reset_launcher_state_inner(&state, &auth, &servers, &mcp, &service);
+        let reset = || crate::launcher_reset::reset_launcher_state_inner(&state, &auth, &servers, &mcp, &service);
         let package = package_of(BYTES, Source::GitHub);
         service.check.lock().unwrap().offered = Some((package, Preference::Auto, Channel::effective(channel).unwrap()));
         let fake = Fake::with(vec![(&file_on(Source::GitHub), body(BYTES))]);
@@ -1614,7 +1614,7 @@ fn factory_reset_drops_an_incompatible_installer_published_during_reset() {
     run(async {
         // The transfer has verified the file and holds the slot until it publishes it.
         let mut slot = service.staged.lock().await;
-        let reset = crate::commands::reset_launcher_state_inner(&state, &auth, &servers, &mcp, &service);
+        let reset = crate::launcher_reset::reset_launcher_state_inner(&state, &auth, &servers, &mcp, &service);
         let publish = async {
             assert_eq!(state.snapshot().unwrap().config.update_channel, "auto");
             *slot = Some(Staged { update, preference: Preference::Auto, channel: Channel::effective(channel).unwrap() });

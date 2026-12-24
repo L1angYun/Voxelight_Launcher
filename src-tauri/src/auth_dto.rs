@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize)]
@@ -86,5 +87,10 @@ pub struct GameCredentials {
     pub client_id: Option<String>,
     pub authlib_server: Option<String>,
     /// The sign-in these credentials belong to; see `AuthService::start_signed_in`.
-    pub(crate) generation: crate::auth::AccountGeneration,
+    pub(crate) generation: AccountGeneration,
 }
+
+/// Internal ticket preventing work started by a previous login from updating a
+/// replacement session that happens to have the same public account ID.
+#[derive(Clone)]
+pub(crate) struct AccountGeneration(pub(crate) Arc<()>);

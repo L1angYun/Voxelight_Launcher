@@ -1,6 +1,7 @@
 //! The three-way plan for updating a managed Modrinth modpack (U1153c): what
 //! the installed version provided (its lock), what is on disk now and what
 //! the new version provides. Pure: no I/O, no clock.
+
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -141,7 +142,7 @@ pub(crate) fn left_alone(path: &str) -> bool {
     let root = path.split('/').next().unwrap_or(path);
     ROOTS.contains(&root)
         || path == ".launcher-pack.json"
-        || crate::modpacks::short_name_shaped(path)
+        || crate::archives::short_name_shaped(path)
 }
 
 /// The plan for moving from `baseline` to `upstream` given `disk`.

@@ -1,4 +1,3 @@
-
 use crate::{appearance::*, models::Persisted};
 
 #[test]
@@ -394,7 +393,7 @@ fn preset_import_does_not_revert_settings_changed_during_confirmation() {
         })
         .unwrap();
     let hook_state = state.clone();
-    crate::commands::PRESET_BEFORE_UPDATE_HOOK.with(|slot| {
+    crate::settings::PRESET_BEFORE_UPDATE_HOOK.with(|slot| {
         *slot.borrow_mut() = Some(Box::new(move || {
             hook_state
                 .update(|data| {

@@ -4,16 +4,9 @@
 //! not a damaged child of a vanilla version, and everything here reads it by
 //! its content, never by which launcher wrote it.
 
-use std::{collections::HashMap, io::Read, path::Path};
-
-use serde_json::{json, Value};
-
-use crate::{
-    minecraft::{library_key, merge_metadata, required_java_major, rules_allow},
-    sources::valid_sha1,
-    storage::{safe_join, validate_id},
-};
-
+use crate::{sources::valid_sha1, storage::{safe_join, validate_id}};
+use serde_json::{Value, json};
+use std::{collections::{HashMap, HashSet}, io::Read, path::Path};
 
 /// Every Minecraft version is started with the player's name, so an argument
 /// list without it belongs to a loader that expects a vanilla parent.
@@ -199,7 +192,7 @@ pub(crate) fn read_client_version(file: std::fs::File) -> Option<Value> {
 pub(crate) fn contained_version(profile: &Value, root: &Path, id: &str) -> Option<String> {
     minecraft_version(profile).or_else(|| {
         if id.contains('.') && id.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.')
-            && crate::minecraft::supported_main_class(profile)
+            && supported_main_class(profile)
         {
             return None;
         }
@@ -281,8 +274,194 @@ fn library_version(library: &Value) -> Vec<u64> {
     library["name"]
         .as_str()
         .and_then(|name| name.split(':').nth(2))
-        .map(crate::loaders::version_numbers)
+        .map(version_numbers)
         .unwrap_or_default()
+}
+
+pub(crate) fn supported_main_class(metadata: &Value) -> bool {
+    matches!(
+        metadata["mainClass"].as_str(),
+        Some("net.minecraft.client.main.Main" | "net.minecraft.client.Minecraft")
+    )
+}
+
+pub(crate) fn valid_main_class(metadata: &Value) -> bool {
+    metadata["mainClass"].as_str().is_some_and(|name| {
+        !name.is_empty()
+            && name.len() < 256
+            && name.split('.').all(|part| {
+                !part.is_empty()
+                    && part
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+            })
+    })
+}
+
+pub(crate) fn library_key(library: &Value) -> String {
+    let name = library["name"].as_str().unwrap_or_default();
+    let (coordinate, extension) = name.split_once('@').unwrap_or((name, "jar"));
+    let parts: Vec<_> = coordinate.split(':').collect();
+    if parts.len() >= 3 {
+        format!(
+            "{}:{}:{}@{}",
+            parts[0],
+            parts[1],
+            parts.get(3).copied().unwrap_or(""),
+            extension
+        )
+    } else {
+        name.into()
+    }
+}
+
+/// Merge parent -> child while retaining Mojang's client download definition.
+/// Child libraries override the same group/artifact/classifier independent of version.
+pub(crate) fn merge_metadata(parent: &Value, child: &Value) -> Result<Value, String> {
+    let mut merged = parent
+        .as_object()
+        .ok_or("父版本元数据不是 JSON 对象")?
+        .clone();
+    let child_object = child.as_object().ok_or("子版本元数据不是 JSON 对象")?;
+    for (key, value) in child_object {
+        if key == "javaVersion" && required_java_major(child) <= required_java_major(parent) {
+            continue;
+        }
+        if !matches!(
+            key.as_str(),
+            "inheritsFrom"
+                | "libraries"
+                | "arguments"
+                | "downloads"
+                | "_launcherClientId"
+                | "_launcherBaseId"
+        ) {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    let mut libraries: Vec<Value> = child["libraries"].as_array().cloned().unwrap_or_default();
+    let overrides: HashSet<_> = libraries.iter().map(library_key).collect();
+    libraries.extend(
+        parent["libraries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|library| !overrides.contains(&library_key(library)))
+            .cloned(),
+    );
+    merged.insert("libraries".into(), Value::Array(libraries));
+    let mut arguments = parent["arguments"].as_object().cloned().unwrap_or_default();
+    if let Some(child_arguments) = child["arguments"].as_object() {
+        // Modern arrays extend the implicit arguments of a legacy parent.
+        if arguments.is_empty() && !child["minecraftArguments"].is_string() {
+            if let Some(legacy) = parent["minecraftArguments"].as_str() {
+                let game = shell_words::split(legacy).map_err(|e| e.to_string())?;
+                arguments.insert("game".into(), json!(game));
+                arguments.insert("jvm".into(), json!([
+                    "-Djava.library.path=${natives_directory}", "-cp", "${classpath}"
+                ]));
+                merged.remove("_launcherLegacyGameArguments");
+            }
+        }
+        for (kind, values) in child_arguments {
+            let mut inherited = arguments
+                .get(kind)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            inherited.extend(
+                values
+                    .as_array()
+                    .ok_or("继承启动参数必须为数组")?
+                    .iter()
+                    .cloned(),
+            );
+            arguments.insert(kind.clone(), Value::Array(inherited));
+        }
+    }
+    if !arguments.is_empty() {
+        merged.insert("arguments".into(), Value::Object(arguments));
+    }
+    // Some Forge generations retain minecraftArguments although their vanilla
+    // parent already has arguments.game. In that case the child is the complete
+    // game-argument list; choosing the parent's array drops Forge's tweak/FML flags.
+    if let Some(legacy) = child.get("minecraftArguments").and_then(Value::as_str) {
+        merged.insert("_launcherLegacyGameArguments".into(), legacy.into());
+    }
+    merged.remove("inheritsFrom");
+    Ok(Value::Object(merged))
+}
+
+/// `minecraft` is the vanilla version inside the last profile when that one is
+/// a complete profile under another name; otherwise the last profile is it.
+pub(crate) fn merge_chain(mut chain: Vec<Value>, minecraft: Option<String>) -> Result<Value, String> {
+    let base = chain.pop().ok_or("版本继承链为空")?;
+    let client_id = base["id"].as_str().ok_or("原版元数据缺少 ID")?.to_owned();
+    let mut metadata = base;
+    for child in chain.into_iter().rev() {
+        metadata = merge_metadata(&metadata, &child)?;
+    }
+    metadata["_launcherBaseId"] = minecraft.unwrap_or_else(|| client_id.clone()).into();
+    metadata["_launcherClientId"] = client_id.into();
+    Ok(metadata)
+}
+
+pub fn rules_allow(rules: Option<&Value>) -> bool {
+    rules_allow_feature(rules, None)
+}
+
+pub(crate) fn rules_allow_feature(rules: Option<&Value>, enabled: Option<&str>) -> bool {
+    let Some(rules) = rules.and_then(Value::as_array) else {
+        return true;
+    };
+    if rules.is_empty() {
+        return true;
+    }
+    let mut allow = false;
+    for rule in rules {
+        let os = &rule["os"];
+        if let Some(name) = os["name"].as_str() {
+            if name != "windows" {
+                continue;
+            }
+        }
+        if let Some(arch) = os["arch"].as_str() {
+            if !matches!(arch, "x86_64" | "amd64" | "x64") {
+                continue;
+            }
+        }
+        if let Some(pattern) = os["version"].as_str() {
+            if !regex::Regex::new(pattern).is_ok_and(|re| re.is_match("10.0")) {
+                continue;
+            }
+        }
+        if let Some(features) = rule["features"].as_object() {
+            if features
+                .iter()
+                .any(|(name, wanted)| wanted.as_bool() != Some(enabled == Some(name.as_str())))
+            {
+                continue;
+            }
+        }
+        allow = rule["action"].as_str() == Some("allow");
+    }
+    allow
+}
+
+pub(crate) fn required_java_major(metadata: &Value) -> u32 {
+    metadata["javaVersion"]["majorVersion"]
+        .as_u64()
+        .and_then(|major| u32::try_from(major).ok())
+        .filter(|major| *major != 0)
+        .unwrap_or(8)
+}
+
+pub(crate) fn version_numbers(version: &str) -> Vec<u64> {
+    version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
 }
 
 #[cfg(test)]

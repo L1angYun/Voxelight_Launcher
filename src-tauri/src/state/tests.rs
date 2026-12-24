@@ -1,4 +1,3 @@
-
 use crate::{
     models::{Account, CURRENT_SCHEMA_VERSION, DEFAULT_ACCENT_COLOR, GameFolder, Instance, Persisted, same_game_folder_path},
     sources::{trusted_client_redirect, trusted_url},
@@ -1001,15 +1000,15 @@ fn m2_upgraded_managed_records_stay_in_a_listed_folder_spelling() {
 
     // Each record shows up in the library of its own folder.
     let visible = |state: &LauncherState| -> Vec<String> {
-        crate::commands::active_folder_instances(&state.snapshot().unwrap())
+        crate::instance_profiles::active_folder_instances(&state.snapshot().unwrap())
             .into_iter()
             .map(|instance| instance.id)
             .collect()
     };
-    crate::commands::set_active_game_folder_inner(&state, &link_text).unwrap();
+    crate::game_folder_commands::set_active_game_folder_inner(&state, &link_text).unwrap();
     let linked = visible(&state);
     assert!(linked.contains(&"linked".to_owned()) && linked.contains(&"plain".to_owned()), "{linked:?}");
-    crate::commands::set_active_game_folder_inner(&state, &old_text).unwrap();
+    crate::game_folder_commands::set_active_game_folder_inner(&state, &old_text).unwrap();
     assert_eq!(visible(&state), ["moved"]);
 
     // Only records the migration itself assigned are adopted, once: a
@@ -1158,4 +1157,3 @@ fn migration_cleans_only_paths_safe_to_show_plain() {
         r"\\?\C:\Games\versions\Pack \icon.png"
     );
 }
-

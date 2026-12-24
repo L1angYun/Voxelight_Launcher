@@ -1,6 +1,6 @@
 use crate::errors::instances::LINKS_REFUSED;
 use sha2::{Digest, Sha256};
-use std::{fs, io, path::{Component, Path, PathBuf}};
+use std::{fs, io::{self, Read}, path::{Component, Path, PathBuf}};
 
 pub(crate) fn explicit_data_directory(dedicated: Option<PathBuf>, legacy: Option<PathBuf>) -> Option<PathBuf> {
     dedicated
@@ -539,6 +539,22 @@ pub(crate) fn reset_profile_reads() {
 #[cfg(test)]
 pub(crate) fn take_profile_reads() -> Vec<PathBuf> {
     PROFILE_READ_LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
+}
+
+pub(crate) fn sha256(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("无法读取实例文件：{e}"))?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0_u8; 128 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|e| format!("读取实例文件失败：{e}"))?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 #[cfg(test)]

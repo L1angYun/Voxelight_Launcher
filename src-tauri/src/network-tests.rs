@@ -1,6 +1,7 @@
 use crate::{
     network::*,
-    network_commands::{detect_env_proxies, parse_proxy_uri, parse_windows_proxy_server, probe_local_http_proxy, proxy_connect_status, proxy_connect_status_is_proxy, sanitize_pac_url, set_proxy_credentials_inner, store_endpoint_credentials, test_proxy_connection_inner},
+    network_commands::{set_proxy_credentials_inner, store_endpoint_credentials, test_proxy_connection_inner},
+    proxy_detection::{detect_env_proxies, parse_proxy_uri, parse_windows_proxy_server, probe_local_http_proxy, proxy_connect_status, proxy_connect_status_is_proxy, sanitize_pac_url},
 };
 use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, thread, time::Duration};
 
@@ -404,7 +405,7 @@ fn c7_new_provider_client_uses_saved_endpoint_without_mutating_existing_client()
     let before = crate::resources::client(&state, false).unwrap();
     let mut next = config;
     next.proxy_port = port_b;
-    let saved = crate::commands::save_config_inner(&state, next).unwrap();
+    let saved = crate::settings::save_config_inner(&state, next).unwrap();
     assert_eq!(saved.proxy_port, port_b);
     let after = crate::resources::client(&state, false).unwrap();
     for (client, fixture) in [(&before, "before"), (&after, "after")] {
@@ -474,7 +475,7 @@ fn abandoned_proxy_credentials_are_never_reused() {
             let mut again = config;
             again.proxy_host = "127.0.0.1".into();
             again.proxy_port = port;
-            crate::commands::save_config_inner(&state, again).unwrap();
+            crate::settings::save_config_inner(&state, again).unwrap();
             assert!(crate::secrets::load_service_secret(&state.data_dir, &key).unwrap().is_none());
         }
     }
@@ -523,7 +524,7 @@ fn c7_credentials_never_reach_state_ipc_or_java_arguments() {
         ..Config::default()
     };
     let state = LauncherState::test_fixture(profile.clone(), Persisted::default(), crate::storage::test_client());
-    crate::commands::save_config_inner(&state, config).unwrap();
+    crate::settings::save_config_inner(&state, config).unwrap();
     assert!(set_proxy_credentials_inner(&state, "custom", "http", "127.0.0.1", 18080, user.clone(), pass.clone()).unwrap());
     let status = crate::auth_commands::service_status_for(&state).unwrap();
     assert_eq!(status["proxyCredentialsConfigured"], true);

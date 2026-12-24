@@ -1,5 +1,8 @@
-
-use crate::{parts::range_server::{RangeServer, Scripted}, resources::*};
+use crate::{
+    parts::range_server::{RangeServer, Scripted},
+    resources::*,
+    version_context::{count_enabled_mods, detect_loader, loader_version, version_context},
+};
 
 #[test]
 fn c5_count_enabled_mods_counts_only_enabled_top_level_jar_files() {
@@ -107,7 +110,6 @@ fn a4_pinned_create_writers_keep_reservation_preflight_and_same_root_order() {
         "state.control.set_retry(task,", "state.control.checkpoint().await", "install(instance.clone()).await",
     ]);
 }
-
 
 #[test]
 fn a4_resource_writers_take_the_operation_lock_and_check_running_before_the_writer() {
@@ -718,7 +720,6 @@ fn u1264_reserved_modrinth_version_is_part_of_the_single_use_claim() {
     assert!(control.claim_resource(&reservation, pinned).is_err());
 }
 
-
 #[test]
 fn u1264_reservation_validates_the_pinned_identity_by_source() {
     let request = |source, file_id, pin| {
@@ -1328,7 +1329,7 @@ fn m5_planner_targets_only_visible_instances_of_the_active_folder() {
 fn planner_candidates_resolve_inherited_metadata_and_version_directories() {
     let (root, state) = resource_fixture();
     let instance =
-        crate::commands::create_instance_inner(&state, "Imported".into(), "fabric-test".into())
+        crate::instance_creation::create_instance_inner(&state, "Imported".into(), "fabric-test".into())
             .unwrap();
     state
         .update(|data| {
@@ -1368,7 +1369,7 @@ fn planner_candidates_resolve_inherited_metadata_and_version_directories() {
 fn planner_keeps_each_instance_but_omits_its_shared_version_directory() {
     let (root, state) = resource_fixture();
     for name in ["First", "Second"] {
-        crate::commands::create_instance_inner(&state, name.into(), "fabric-test".into())
+        crate::instance_creation::create_instance_inner(&state, name.into(), "fabric-test".into())
             .unwrap();
     }
     let candidates = target_candidates(&state).unwrap();
@@ -1394,7 +1395,7 @@ fn planner_keeps_each_instance_but_omits_its_shared_version_directory() {
 #[test]
 fn resolve_targets_keeps_compatible_rows_when_the_manifest_fetch_fails() {
     let (root, state) = resource_fixture();
-    let instance = crate::commands::create_instance_inner(
+    let instance = crate::instance_creation::create_instance_inner(
         &state,
         "Existing Fabric".into(),
         "fabric-test".into(),

@@ -1,6 +1,7 @@
 #![recursion_limit = "512"]
 mod appearance;
 mod adopt;
+mod archives;
 mod assistant;
 mod auth;
 mod auth_commands;
@@ -15,14 +16,23 @@ mod download_commands;
 mod download_io;
 mod downloads;
 mod errors;
+mod game_folder_commands;
 mod game_folders;
 mod game_window;
 mod game_process;
+mod instance_creation;
 mod instance_icon;
+mod instance_isolation;
 mod instance_paths;
+mod instance_profiles;
+mod instance_removal;
 mod instances;
 mod integrity;
+mod jvm_arguments;
+mod launch_commands;
 mod launch_files;
+mod launcher_log;
+mod launcher_reset;
 mod loader_switch;
 mod loaders;
 mod minecraft;
@@ -31,6 +41,7 @@ mod merged_profile;
 mod models;
 mod mod_metadata;
 mod modpacks;
+mod nbt;
 mod network;
 mod network_check;
 mod network_commands;
@@ -46,6 +57,8 @@ mod request_ledger;
 mod request_pacing;
 mod process_output;
 mod processes;
+mod proxy_detection;
+mod recycle_bin;
 mod redaction;
 mod resource_request;
 mod resource_targets;
@@ -54,18 +67,21 @@ mod running_games;
 mod secrets;
 mod server_manager;
 mod servers;
+mod settings;
 mod source_select;
 mod sources;
 mod staging;
+mod standalone_fabric;
 mod state;
 mod storage;
 pub mod system_drive;
+mod turn_signal;
 mod updates;
+mod version_context;
 mod weather;
 
 use std::{fs, path::Path};
 use tauri::{Emitter, Manager};
-
 
 fn show_startup_error(message: &str) {
     eprintln!("[voxelight/fatal] {message}");
@@ -331,44 +347,44 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             path_grants::choose_launcher_path,
             commands::bootstrap,
-            commands::get_config,
+            crate::settings::get_config,
             patched_lwjgl::get_patched_lwjgl_info,
-            commands::mark_patched_lwjgl_notice_shown,
+            crate::settings::mark_patched_lwjgl_notice_shown,
             memory::get_memory_overview,
-            commands::save_config,
-            commands::set_tour_completed,
-            commands::save_appearance_config,
-            commands::reset_launcher_state,
-            commands::list_versions,
-            commands::scan_versions,
-            commands::detect_java,
-            commands::create_instance,
-            commands::create_game_instance,
-            commands::create_instance_from_version,
-            commands::copy_instance,
-            commands::suggest_instance_name,
-            commands::delete_instance,
-            commands::list_instance_dependants,
-            commands::list_hidden_instances,
+            crate::settings::save_config,
+            crate::settings::set_tour_completed,
+            crate::settings::save_appearance_config,
+            crate::launcher_reset::reset_launcher_state,
+            crate::launch_commands::list_versions,
+            crate::launch_commands::scan_versions,
+            crate::launch_commands::detect_java,
+            crate::instance_creation::create_instance,
+            crate::instance_creation::create_game_instance,
+            crate::instance_creation::create_instance_from_version,
+            crate::instance_creation::copy_instance,
+            crate::instance_creation::suggest_instance_name,
+            crate::instance_removal::delete_instance,
+            crate::instance_removal::list_instance_dependants,
+            crate::instance_removal::list_hidden_instances,
             instances::list_interrupted_instances,
-            commands::restore_instance,
-            commands::set_instance_isolation,
-            commands::set_active_game_folder,
-            commands::open_game_folder,
-            commands::list_game_folder_counts,
-            commands::remove_game_folder_settings,
+            crate::instance_removal::restore_instance,
+            crate::instance_isolation::set_instance_isolation,
+            crate::game_folder_commands::set_active_game_folder,
+            crate::game_folder_commands::open_game_folder,
+            crate::game_folder_commands::list_game_folder_counts,
+            crate::game_folder_commands::remove_game_folder_settings,
             adopt::list_launcher_sources,
             adopt::inspect_launcher_source,
             adopt::import_launcher_instance,
             adopt::dismiss_launcher_suggestion,
-            commands::remove_instance,
-            commands::add_offline_account,
-            commands::select_account,
-            commands::remove_account,
-            commands::install_version,
-            commands::launch_game,
-            commands::open_folder,
-            commands::start_microsoft_login,
+            crate::instance_removal::remove_instance,
+            crate::auth_commands::add_offline_account,
+            crate::auth_commands::select_account,
+            crate::auth_commands::remove_account,
+            crate::launch_commands::install_version,
+            crate::launch_commands::launch_game,
+            crate::game_folder_commands::open_folder,
+            crate::auth_commands::start_microsoft_login,
             resources::install_resource,
             resources::resolve_resource_targets,
             resources::create_instance_for_resource,

@@ -25,7 +25,7 @@ struct Event<'a> {
 pub(super) struct Answer {
     session_id: String,
     stream_id: String,
-    signal: Arc<session::Signal>,
+    signal: Arc<crate::turn_signal::Signal>,
     current: Box<dyn Fn() -> bool + Send + Sync>,
     emit: Box<dyn Fn(Event<'_>) + Send + Sync>,
     seq: u64,

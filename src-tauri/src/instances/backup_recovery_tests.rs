@@ -1,4 +1,3 @@
-
 use crate::{
     errors::instances::backup_space_shortfall, instances::*, loader_switch::recover_loader_switches,
     staging::make_directory_old,
@@ -204,7 +203,7 @@ fn completed_clone_identifies_the_new_instance() {
     original.failed_patched_lwjgl_sha256 = Some("a".repeat(64));
     let state = Arc::new(fixture_state(root.path(), &original));
     let copy = tokio::runtime::Runtime::new().unwrap()
-        .block_on(crate::commands::copy_instance_inner(&state, &original.id, Some("Pine Copy")))
+        .block_on(crate::instance_creation::copy_instance_inner(&state, &original.id, Some("Pine Copy")))
         .unwrap();
     let task = &state.control.list()[0];
     assert_eq!(task.status, "completed");
@@ -531,7 +530,6 @@ fn interrupted_restores_continue_from_each_known_directory_layout() {
         assert!(!paths.previous.exists());
     }
 }
-
 
 fn assert_restore_uses_backup_scope_and_preserves_runtime_scratch(step: &str) {
     fn with_scratch(root: &Path, contents: &[u8]) -> PathBuf {
@@ -2350,7 +2348,7 @@ fn a_pending_restore_refuses_launch_and_edits_but_not_its_recovery() {
         (include_str!("../instances.rs"), "pub async fn change_instance_loader(", "let _operation = state", "plan_loader_switch(", "switch_instance_loader("),
         (include_str!("../instances.rs"), "pub(crate) async fn change_instance_loader_for_state(", "let _operation = state", "plan_loader_switch(", "switch_instance_loader("),
         (include_str!("../instances.rs"), "pub(crate) fn plan_loader_switch(", "normalize_target_loader(", pending, "Ok(LoaderSwitchPlan {"),
-        (include_str!("../commands.rs"), "pub(crate) fn set_instance_isolation_inner(", "let _guard = state", pending, "state.update(|data| {"),
+        (include_str!("../instance_isolation.rs"), "pub(crate) fn set_instance_isolation_inner(", "let _guard = state", pending, "state.update(|data| {"),
         (include_str!("../content.rs"), "pub async fn import_world(", "let _guard = state.operation.lock().await;", "stopped_game_root(", "tokio::task::spawn_blocking"),
         (include_str!("../content.rs"), "pub async fn import_local_resources(", "let _guard = state.operation.lock().await;", "stopped_game_root(", "tokio::task::spawn_blocking"),
         (include_str!("../resources.rs"), "fn recover_resource_update_inner(", "let data = state.snapshot()?;", pending, "resource_transactions::recover_one("),
@@ -2402,7 +2400,7 @@ fn u5_change_instance_loader_resolves_base_version_and_preserves_instance_data()
         "1.21.1-forge-52.0.10",
         "forge",
         "52.0.10",
-        &crate::commands::LoaderParents::default(),
+        &crate::instance_profiles::LoaderParents::default(),
     )
     .unwrap();
     assert_eq!(switched.version_id, "1.21.1-forge-52.0.10");
@@ -2413,13 +2411,13 @@ fn u5_change_instance_loader_resolves_base_version_and_preserves_instance_data()
     assert_eq!(switched.game_directory, registered.game_directory);
     assert!(inst_dir.join("saves/world/level.dat").is_file());
 
-    let (vanilla, _) = apply_instance_loader_update(&state, &registered.id, "1.21.1", "vanilla", "", &crate::commands::LoaderParents::default()).unwrap();
+    let (vanilla, _) = apply_instance_loader_update(&state, &registered.id, "1.21.1", "vanilla", "", &crate::instance_profiles::LoaderParents::default()).unwrap();
     assert_eq!(vanilla.version_id, "1.21.1");
     assert_eq!(vanilla.loader, "vanilla");
     assert_eq!(vanilla.loader_version, "");
     assert_eq!(resolve_instance_game_version(&state, &vanilla).unwrap(), "1.21.1");
 
-    assert!(apply_instance_loader_update(&state, &registered.id, "1.21.1", "unknown", "1.0", &crate::commands::LoaderParents::default()).is_err());
+    assert!(apply_instance_loader_update(&state, &registered.id, "1.21.1", "unknown", "1.0", &crate::instance_profiles::LoaderParents::default()).is_err());
 
     drop(state);
     fs::remove_dir_all(&root).unwrap();
@@ -2690,7 +2688,7 @@ fn a_loader_switch_never_rewrites_a_shared_version_profile() {
         "fabric-loader-0.16.9-1.21.1",
         "fabric",
         "0.16.9",
-        &crate::commands::LoaderParents::default(),
+        &crate::instance_profiles::LoaderParents::default(),
     )
     .unwrap_err();
     assert_eq!(crate::errors::expected(rewrite).code, "instance.loaderSwitchShared");
@@ -2710,7 +2708,7 @@ fn a_loader_switch_never_rewrites_a_shared_version_profile() {
         "fabric-loader-0.16.9-1.21.1",
         "fabric",
         "0.16.9",
-        &crate::commands::LoaderParents::default(),
+        &crate::instance_profiles::LoaderParents::default(),
     )
     .unwrap();
     assert_eq!(switched.loader, "fabric");
@@ -2962,7 +2960,7 @@ fn failed_loader_commit_restores_the_profile_and_ownership() {
     let backup = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
     fs::write(state.data_dir.join("state.json"), b"changed").unwrap();
     let result = runtime.block_on(record_loader_change(&state, &registered, Some(backup),
-        &crate::commands::LoaderParents::default(), Ok(("1.21.1".into(), "vanilla".into(), String::new()))));
+        &crate::instance_profiles::LoaderParents::default(), Ok(("1.21.1".into(), "vanilla".into(), String::new()))));
     assert!(result.is_err());
     assert_eq!(fs::read(path).unwrap(), original);
     assert_eq!(state.snapshot().unwrap().owned_profiles, before);
@@ -2994,14 +2992,14 @@ fn failed_loader_rollback_keeps_the_backup_and_the_external_edit() {
     });
     let backup = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
     let saved = backup.path.clone();
-    let failed = crate::commands::rewrite_version_folder_profile_with(
+    let failed = crate::instance_profiles::rewrite_version_folder_profile_with(
         &state, &registered, "1.21.1", "vanilla", |_, _, _| Ok(()), |path, _| {
             fs::write(path, b"external edit").unwrap();
             Err("state write failed".to_owned())
         },
     );
     let error = runtime.block_on(record_loader_change(&state, &registered, Some(backup),
-        &crate::commands::LoaderParents::default(), failed)).unwrap_err();
+        &crate::instance_profiles::LoaderParents::default(), failed)).unwrap_err();
     assert!(error.contains(&saved));
     assert!(Path::new(&saved).is_file());
     assert_eq!(fs::read(root.join("versions/Survival/Survival.json")).unwrap(), b"external edit");
@@ -3058,7 +3056,7 @@ fn u7_loader_switch_backup_records_the_old_loader_before_the_metadata_changes() 
     }
 
     let change = runtime
-        .block_on(record_loader_change(&state, &registered, Some(backup.clone()), &crate::commands::LoaderParents::default(), forge_install()))
+        .block_on(record_loader_change(&state, &registered, Some(backup.clone()), &crate::instance_profiles::LoaderParents::default(), forge_install()))
         .unwrap();
     assert_eq!(change.instance.version_id, "1.21.1-forge-52.0.10");
     assert_eq!(change.instance.loader, "forge");
@@ -3089,7 +3087,7 @@ fn u7_a_switch_that_does_not_happen_removes_its_unused_backup() {
             &state,
             &registered,
             Some(backup.clone()),
-            &crate::commands::LoaderParents::default(),
+            &crate::instance_profiles::LoaderParents::default(),
             Err("加载器安装失败".into()),
         ))
         .unwrap_err();
@@ -3104,7 +3102,7 @@ fn u7_a_switch_that_does_not_happen_removes_its_unused_backup() {
     // A switch without a backup (same loader, or skipped by the user) is
     // recorded with no backup id.
     let change = runtime
-        .block_on(record_loader_change(&state, &registered, None, &crate::commands::LoaderParents::default(), forge_install()))
+        .block_on(record_loader_change(&state, &registered, None, &crate::instance_profiles::LoaderParents::default(), forge_install()))
         .unwrap();
     assert_eq!(change.backup_id, None);
     assert_eq!(change.instance.loader, "forge");
@@ -3262,7 +3260,7 @@ fn u7_only_the_newest_two_loader_switch_backups_are_kept() {
             .unwrap();
         switches.push(format!("{}.zip", backup.id));
         let change = runtime
-            .block_on(record_loader_change(&state, &before, Some(backup), &crate::commands::LoaderParents::default(), other_install(&before)))
+            .block_on(record_loader_change(&state, &before, Some(backup), &crate::instance_profiles::LoaderParents::default(), other_install(&before)))
             .unwrap();
         assert_ne!(change.instance.loader, before.loader, "each switch changes the loader");
     }
@@ -3287,7 +3285,7 @@ fn u7_only_the_newest_two_loader_switch_backups_are_kept() {
         .block_on(backup_before_loader_change(&state, &before))
         .unwrap();
     runtime
-        .block_on(record_loader_change(&state, &before, Some(backup), &crate::commands::LoaderParents::default(), other_install(&before)))
+        .block_on(record_loader_change(&state, &before, Some(backup), &crate::instance_profiles::LoaderParents::default(), other_install(&before)))
         .unwrap();
     let zips = backup_files(&state, &registered.id)
         .into_iter()
@@ -3971,7 +3969,7 @@ fn c07_conversion_rechecks_the_destination_after_staging() {
     let (_holder, root, source, state) = conversion_fixture("legacy", "1.21.1");
     blocking(&runtime(), move || {
         let result = convert_managed_instance_using(&state, "legacy", Some("Pack"), |dir, name, bytes| {
-            crate::commands::write_instance_profile_bytes(dir, name, bytes)?;
+            crate::instance_profiles::write_instance_profile_bytes(dir, name, bytes)?;
             let folder = backup_folder(&state, "other")?;
             fs::create_dir_all(&folder).unwrap();
             let parked = Instance {
@@ -4060,7 +4058,7 @@ fn conversion_recovery_takes_the_operation_lock_before_reading() {
 fn stale_prepared_conversion_cannot_remove_a_registered_version() {
     let (_holder, root, source, state) = conversion_fixture("registered", "1.21.1");
     let target = root.join("versions/Converted");
-    crate::commands::write_instance_profile(&state, &root, "Converted", "1.21.1", "1.21.1", "vanilla").unwrap();
+    crate::instance_profiles::write_instance_profile(&state, &root, "Converted", "1.21.1", "1.21.1", "vanilla").unwrap();
     let journal = conversion_journal("registered", &source, &target, "Converted", "prepared");
     write_conversion_journal(&state, &journal).unwrap();
     state.update(|data| {
@@ -4081,7 +4079,7 @@ fn conversion_retry_finishes_the_original_move_before_choosing_a_name() {
     let target = root.join("versions/First");
     fs::create_dir_all(source.join(".launcher-temp")).unwrap();
     fs::write(source.join(".launcher-temp/user"), b"keep").unwrap();
-    crate::commands::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
     fs::rename(source.join("saves"), target.join("saves")).unwrap();
     let mut journal = conversion_journal("retry", &source, &target, "First", "moving");
     journal.validated = true;
@@ -4134,7 +4132,7 @@ fn pending_operations_refuse_manual_backups_and_personal_exports() {
 fn pending_conversion_excludes_the_target_from_scans_and_registration() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::commands::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
     let journal = conversion_journal("original", &source, &target, "First", "moving");
     write_conversion_journal(&state, &journal).unwrap();
     let report = sync_version_instances_reporting(&state).unwrap();
@@ -4211,7 +4209,7 @@ fn pending_conversion_reserves_the_folder_before_publication() {
     let target = root.join("versions/First");
     let journal = conversion_journal("reserved", &source, &target, "First", "prepared");
     write_conversion_journal(&state, &journal).unwrap();
-    let result = crate::commands::create_instance_from_version_impl(
+    let result = crate::instance_creation::create_instance_from_version_impl(
         &state, Some("First".into()), "1.21.1".into(), None,
     );
     assert_eq!(result.unwrap_err(), crate::errors::CONVERSION_PENDING);
@@ -4235,7 +4233,7 @@ fn pending_conversion_blocks_version_only_world_changes() {
 fn pending_conversion_blocks_an_existing_alias_and_waits_for_its_game() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::commands::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
     let mut journal = conversion_journal("original", &source, &target, "First", "moving");
     journal.validated = true;
     let alias = build_version_instance("First", "First", &target, root.to_str().unwrap(), "vanilla", "").unwrap();
@@ -4254,7 +4252,7 @@ fn pending_conversion_blocks_launch_edits_and_deletion() {
     let journal = conversion_journal("pending", &source, &root.join("versions/First"), "First", "moving");
     write_conversion_journal(&state, &journal).unwrap();
     assert!(require_no_pending_restore(&state, "pending").is_err());
-    assert!(crate::commands::delete_instance_inner(&state, "pending", true, true).is_err());
+    assert!(crate::instance_removal::delete_instance_inner(&state, "pending", true, true).is_err());
     assert!(source.join("saves/World/level.dat").exists());
 }
 
@@ -4262,7 +4260,7 @@ fn pending_conversion_blocks_launch_edits_and_deletion() {
 fn legacy_conversion_preserves_an_unverified_jar() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::commands::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
     let journal = conversion_journal("original", &source, &target, "First", "prepared");
     write_conversion_journal(&state, &journal).unwrap();
     fs::write(target.join("First.jar"), b"user copy").unwrap();
@@ -4279,7 +4277,7 @@ fn prepared_conversion_recognizes_the_hash_before_ownership_is_saved() {
     let (_holder, root, source, state) = conversion_fixture("published", "1.21.1");
     let target = root.join("versions/First");
     let journal = conversion_journal("published", &source, &target, "First", "prepared");
-    let bytes = serde_json::to_vec_pretty(&crate::commands::instance_profile_value(
+    let bytes = serde_json::to_vec_pretty(&crate::instance_profiles::instance_profile_value(
         &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap()).unwrap();
     let mut saved = serde_json::to_value(journal).unwrap();
     saved["profileSha256"] = json!(sha256_bytes(&bytes));
@@ -4326,7 +4324,7 @@ fn a_prepared_conversion_rolls_back_the_empty_folder_it_created() {
     let (_holder, root, source, state) = conversion_fixture("prepared-created", "1.21.1");
     let name = "Prepared Created";
     let target = root.join("versions").join(name);
-    crate::commands::write_instance_profile(
+    crate::instance_profiles::write_instance_profile(
         &state, &root, name, "1.21.1", "1.21.1", "vanilla",
     )
     .unwrap();
@@ -4346,7 +4344,7 @@ fn conversion_recovery_uses_the_journal_target_after_a_folder_switch() {
     let (holder, root, source, state) = conversion_fixture("switched", "1.21.1");
     let name = "Switched Pack";
     let target = root.join("versions").join(name);
-    crate::commands::write_instance_profile(
+    crate::instance_profiles::write_instance_profile(
         &state, &root, name, "1.21.1", "1.21.1", "vanilla",
     )
     .unwrap();
@@ -4442,7 +4440,7 @@ fn conversion_keeps_the_chain_to_a_complete_custom_base() {
     }
     write("Middle", json!({ "id": "Middle", "inheritsFrom": parent }));
     write("Child", json!({ "id": "Child", "inheritsFrom": "Middle", "arguments": { "jvm": ["-Dchild=true"] } }));
-    assert_eq!(crate::resources::version_context(&root, "Child").unwrap().0, "CustomBase");
+    assert_eq!(crate::version_context::version_context(&root, "Child").unwrap().0, "CustomBase");
     state.update(|data| {
         data.instances[0].loader = "fabric".into();
         data.instances[0].loader_version = "0.15.11".into();
@@ -4450,8 +4448,8 @@ fn conversion_keeps_the_chain_to_a_complete_custom_base() {
     }).unwrap();
     blocking(&runtime(), move || convert_managed_instance_inner(&state, "managed", Some("Converted"))).unwrap();
     assert!(version_dependants(&root, "Middle").unwrap().contains(&"Converted".to_owned()));
-    assert_eq!(crate::resources::version_context(&root, "Converted").unwrap().0, "CustomBase");
-    assert_eq!(crate::resources::minecraft_context(&root, "Converted").unwrap().0, "1.20.4");
+    assert_eq!(crate::version_context::version_context(&root, "Converted").unwrap().0, "CustomBase");
+    assert_eq!(crate::version_context::minecraft_context(&root, "Converted").unwrap().0, "1.20.4");
     let metadata = crate::minecraft::resolve_local_metadata(&root, "Converted").unwrap();
     assert_eq!(metadata["arguments"]["jvm"], json!(["-Dbase=true", "-Dchild=true"]));
 }
@@ -4633,7 +4631,7 @@ fn m3_a_junctioned_game_folder_converts_and_keeps_its_configured_spelling() {
         .collect();
     assert_eq!(records.len(), 1, "the scan finds the converted record, not a second one");
     assert_eq!(records[0].id, "junction");
-    assert!(crate::commands::active_folder_instances(&snapshot)
+    assert!(crate::instance_profiles::active_folder_instances(&snapshot)
         .iter()
         .any(|instance| instance.id == "junction"));
 
@@ -4680,7 +4678,7 @@ fn m3_an_earlier_half_done_junction_conversion_is_cleaned_up_once() {
     // data moved. Its next scan registered the profile-only folder.
     let name = "Legacy Pack";
     let target = root.join("versions").join(name);
-    crate::commands::write_instance_profile(&state, &root, name, "1.21.1", "1.21.1", "vanilla").unwrap();
+    crate::instance_profiles::write_instance_profile(&state, &root, name, "1.21.1", "1.21.1", "vanilla").unwrap();
     let mut journal = conversion_journal("stuck", &source, &target, name, "moving");
     journal.game_folder = spelling.clone();
     // Seed the placeholder an older scan had already registered.
@@ -4746,7 +4744,7 @@ fn a_conversion_interrupted_mid_move_is_finished_from_its_journal() {
     let (_holder, root, source, state) = conversion_fixture("crashed", "1.21.1");
     let name = "Crash Pack";
     let target = root.join("versions").join(name);
-    crate::commands::write_instance_profile(&state, &root, name, "1.21.1", "1.21.1", "vanilla").unwrap();
+    crate::instance_profiles::write_instance_profile(&state, &root, name, "1.21.1", "1.21.1", "vanilla").unwrap();
     std::fs::create_dir_all(target.join("mods")).unwrap();
     std::fs::rename(source.join("mods/sodium.jar"), target.join("mods/sodium.jar")).unwrap();
     let journal = ConversionJournal {
@@ -4846,7 +4844,7 @@ fn a_loader_switch_rewrites_a_version_folder_instance_profile() {
         "fabric-loader-0.16.9-1.21.1",
         "fabric",
         "0.16.9",
-        &crate::commands::LoaderParents::default(),
+        &crate::instance_profiles::LoaderParents::default(),
     )
     .unwrap();
     assert_eq!(switched.version_id, "Survival", "the folder name stays the instance id");
@@ -4915,7 +4913,7 @@ fn c17_a_loader_switch_cut_short_after_its_profile_write_is_recorded_at_the_next
     let switched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         apply_instance_loader_update_using(
             &state, "vx-survival", "fabric-loader-0.16.9-1.21.1", "fabric", "0.16.9",
-            &crate::commands::LoaderParents::default(),
+            &crate::instance_profiles::LoaderParents::default(),
             || panic!("the launcher exited"),
         )
     }));

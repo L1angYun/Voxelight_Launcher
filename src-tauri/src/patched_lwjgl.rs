@@ -2,8 +2,8 @@
 //! so a change to the manifest or a binary cannot silently change launch policy.
 
 use crate::{
-    instances::sha256, launch_files::source_url, state::LauncherState,
-    storage::{display_profile_path, safe_join, sha256_bytes, to_process_path, validate_absolute_syntax},
+    launch_files::source_url, state::LauncherState,
+    storage::{display_profile_path, safe_join, sha256, sha256_bytes, to_process_path, validate_absolute_syntax},
 };
 use serde::Serialize;
 use std::{fs, io::{self, Write}, path::{Path, PathBuf}};

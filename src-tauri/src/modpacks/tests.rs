@@ -1,5 +1,8 @@
-
-use crate::{modpacks::*, parts::range_server::{RangeServer, Scripted}};
+use crate::{
+    archives::{MAX_ZIP_ENTRIES, extract_zip_layer, inspect_zip, inspect_zip_reader, suspicious_ratio},
+    modpacks::*,
+    parts::range_server::{RangeServer, Scripted},
+};
 
 fn zip_in_memory(build: impl FnOnce(&mut ZipWriter<std::io::Cursor<Vec<u8>>>)) -> ZipArchive<std::io::Cursor<Vec<u8>>> {
     let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -842,7 +845,7 @@ fn a_personal_backup_of_a_version_folder_imports_into_a_free_and_a_taken_name() 
         ("fabric-loader".to_owned(), "0.16.9".to_owned()),
     ]))
     .unwrap();
-    crate::commands::write_instance_profile(&source, &source_game, "Pack", "1.21.1", IMPORT_FABRIC, "fabric")
+    crate::instance_profiles::write_instance_profile(&source, &source_game, "Pack", "1.21.1", IMPORT_FABRIC, "fabric")
         .unwrap();
     let pack = source_game.join("versions/Pack");
     fs::create_dir_all(pack.join("mods")).unwrap();
@@ -1601,7 +1604,7 @@ fn jar_children_use_the_merged_parent_for_resources_and_export() {
     let instance = instances::build_version_instance(
         "Pack", "Pack", &folder, game.to_str().unwrap(), "vanilla", "",
     ).unwrap();
-    assert_eq!(crate::resources::minecraft_context(&game, "Pack").unwrap(), ("1.20.4".into(), Some("fabric".into())));
+    assert_eq!(crate::version_context::minecraft_context(&game, "Pack").unwrap(), ("1.20.4".into(), Some("fabric".into())));
     assert_eq!(instance_dependencies(&state, &instance).unwrap(), BTreeMap::from([
         ("minecraft".into(), "1.20.4".into()), ("fabric-loader".into(), "0.16.9".into()),
     ]));
@@ -1868,7 +1871,7 @@ fn c2_imports_refuse_before_staging_while_a_game_from_the_root_runs() {
     assert!(online.find(forget_online).unwrap() < online.find(".finish_with_result(&task,").unwrap());
     assert!(queued.find("install_modrinth_modpack_body(").unwrap() < queued.find(forget).unwrap());
     let logged = queued.find("if let Some(Err(error)) = result {").unwrap();
-    assert!(queued[logged..].contains("crate::minecraft::log(&app, &state, \"error\", error);"));
+    assert!(queued[logged..].contains("crate::launcher_log::log(&app, &state, \"error\", error);"));
     let shared = body("async fn install_modrinth_modpack_body(");
     let guard = shared.find("crate::minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)?;").unwrap();
     // The journal's ids are checked before the guard and before any URL uses them.

@@ -2,7 +2,7 @@
 
 use crate::{
     content::{QuickPlayWorld, quick_play_icon, quick_play_level, quick_play_world},
-    errors::QUICK_PLAY_UNAVAILABLE as UNAVAILABLE, minecraft::*,
+    errors::QUICK_PLAY_UNAVAILABLE as UNAVAILABLE, merged_profile::rules_allow_feature, minecraft::*,
 };
 use sha2::Sha256;
 
@@ -63,8 +63,8 @@ fn supported_base(metadata: &Value) -> Option<&str> {
 
 fn client_data_version(path: &Path, base: &str) -> Option<i32> {
     let mut file = fs::File::open(path).ok()?;
-    crate::modpacks::preflight_zip_file(
-        &mut file, crate::modpacks::MAX_ZIP_ENTRIES as u64, 32 * 1024 * 1024,
+    crate::archives::preflight_zip_file(
+        &mut file, crate::archives::MAX_ZIP_ENTRIES as u64, 32 * 1024 * 1024,
     ).ok()?;
     let info = crate::merged_profile::read_client_version(file)?;
     if info["id"] != base || info["stable"] == false

@@ -1,4 +1,3 @@
-
 #[test]
 fn u0259_prefers_publisher_versions_after_empty_or_failed_primary() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -147,7 +146,6 @@ fn r4_forge_installer_passes_ordinary_java_jar_stage_and_temp_paths() {
 }
 
 use super::*;
-
 
 #[test]
 fn only_a_file_the_publisher_does_not_have_reads_as_a_missing_version() {
@@ -1457,7 +1455,7 @@ fn old_installer_is_published_with_verified_libraries_and_its_profile() {
     assert_eq!(id, "1.8.9-forge1.8.9-11.15.1.2318-1.8.9");
     assert_eq!(fs::read(game.join("libraries").join(OLD_FORGE_JAR)).unwrap(), b"universal");
     assert_eq!(fs::read(game.join("libraries/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar")).unwrap(), b"wrapper");
-    let written = minecraft::parse_json(&fs::read(game.join(format!("versions/{id}/{id}.json"))).unwrap()).unwrap();
+    let written = crate::sources::parse_json(&fs::read(game.join(format!("versions/{id}/{id}.json"))).unwrap()).unwrap();
     assert_eq!(written["launcherMetadata"], json!({
         "loader": "forge", "loaderVersion": OLD_FORGE, "officialVanillaBase": "1.8.9", "installer": "installer.jar"
     }));
@@ -1486,10 +1484,10 @@ fn old_installer_replaces_the_profile_the_official_installer_wrote() {
     let state = loader_state(&root, client);
     tokio::runtime::Runtime::new().unwrap()
         .block_on(finish_old_installer(&state, &stage, &game, profile, &|_, _, _| {})).unwrap();
-    let written = minecraft::parse_json(&fs::read(&live).unwrap()).unwrap();
+    let written = crate::sources::parse_json(&fs::read(&live).unwrap()).unwrap();
     assert_eq!(written["launcherMetadata"]["loaderVersion"], OLD_FORGE);
     assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert!(fs::read_dir(state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER)).unwrap()
+    assert!(fs::read_dir(state.data_dir.join(crate::instance_profiles::PROFILE_BACKUP_FOLDER)).unwrap()
         .flatten().any(|entry| fs::read(entry.path()).unwrap() == original));
     drop(state);
     fs::remove_dir_all(root).unwrap();
@@ -1512,11 +1510,11 @@ fn old_installer_repairs_a_damaged_loader_checksum_or_size() {
         let state = loader_state(&root, client);
         tokio::runtime::Runtime::new().unwrap()
             .block_on(finish_old_installer(&state, &stage, &game, profile, &|_, _, _| {})).unwrap();
-        let written = minecraft::parse_json(&fs::read(&live).unwrap()).unwrap();
+        let written = crate::sources::parse_json(&fs::read(&live).unwrap()).unwrap();
         let artifact = &written["libraries"][0]["downloads"]["artifact"];
         assert_eq!(artifact["sha1"], format!("{:x}", Sha1::digest(b"universal")));
         assert_eq!(artifact["size"], b"universal".len());
-        assert!(fs::read_dir(state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER)).unwrap()
+        assert!(fs::read_dir(state.data_dir.join(crate::instance_profiles::PROFILE_BACKUP_FOLDER)).unwrap()
             .flatten().any(|entry| fs::read(entry.path()).unwrap() == original));
         assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0);
         drop(state);
@@ -1670,7 +1668,7 @@ fn optifine_reinstall_refreshes_both_artifacts_and_keeps_customizations() {
     )).unwrap();
     let id = install();
     let path = game.join(format!("versions/{id}/{id}.json"));
-    let mut custom = minecraft::parse_json(&fs::read(&path).unwrap()).unwrap();
+    let mut custom = crate::sources::parse_json(&fs::read(&path).unwrap()).unwrap();
     custom["arguments"]["jvm"] = json!(["-Dkeep=true"]);
     custom["libraries"][1]["downloads"]["artifact"]["path"] = json!("wrong.jar");
     custom["libraries"][0]["custom"] = json!(42);
@@ -1683,7 +1681,7 @@ fn optifine_reinstall_refreshes_both_artifacts_and_keeps_customizations() {
     fs::write(&patched, b"new patch").unwrap();
     fs::write(&wrapper, b"new wrapper").unwrap();
     install();
-    let repaired = minecraft::parse_json(&fs::read(&path).unwrap()).unwrap();
+    let repaired = crate::sources::parse_json(&fs::read(&path).unwrap()).unwrap();
     for (i, file) in [(1, patched), (2, wrapper)] {
         let artifact = &mut custom["libraries"][i]["downloads"]["artifact"];
         let bytes = fs::read(&file).unwrap();
@@ -1692,7 +1690,7 @@ fn optifine_reinstall_refreshes_both_artifacts_and_keeps_customizations() {
         artifact["path"] = json!(file.strip_prefix(stage.join("libraries")).unwrap().to_string_lossy().replace('\\', "/"));
     }
     assert_eq!(repaired, custom);
-    assert!(state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER).is_dir());
+    assert!(state.data_dir.join(crate::instance_profiles::PROFILE_BACKUP_FOLDER).is_dir());
     drop(state);
     fs::remove_dir_all(root).unwrap();
 }
@@ -2117,7 +2115,7 @@ fn a_loader_installers_own_folder_is_never_switched_in_place() {
     // Instances Voxelight created with its default names, and a pack whose
     // profile is a renamed copy of the installer's (its hash not recorded).
     for (name, installed, loader) in [("1.21.1-Fabric", FABRIC, "fabric"), ("1.21.1-Forge-2", FORGE, "forge")] {
-        crate::commands::write_instance_profile(&state, &game, name, "1.21.1", installed, loader).unwrap();
+        crate::instance_profiles::write_instance_profile(&state, &game, name, "1.21.1", installed, loader).unwrap();
     }
     let mut pack = fabric.clone();
     pack["id"] = json!("Pack");
@@ -2157,7 +2155,7 @@ fn a_loader_installers_own_folder_is_never_switched_in_place() {
         assert_eq!(error.code, "instance.loaderSwitchInstallerFolder", "{folder}");
         // The rewrite after the install, also used by pack updates.
         let (installed, loader) = if folder == FORGE { (FABRIC, "fabric") } else { (FORGE, "forge") };
-        let error = crate::commands::rewrite_version_folder_profile(&state, &current, installed, loader).unwrap_err();
+        let error = crate::instance_profiles::rewrite_version_folder_profile(&state, &current, installed, loader).unwrap_err();
         assert_eq!(crate::errors::expected(error).code, "instance.loaderSwitchInstallerFolder", "{folder}");
     }
     // An OptiFine import into the folder is a switch as well.
@@ -2186,19 +2184,19 @@ fn a_loader_installers_own_folder_is_never_switched_in_place() {
     // loader is switched on that copy.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let copy = runtime
-        .block_on(crate::commands::copy_instance_inner(&state, &loader_folder.id, None))
+        .block_on(crate::instance_creation::copy_instance_inner(&state, &loader_folder.id, None))
         .unwrap();
     let copy_name = format!("{FABRIC} Copy");
     assert_eq!(copy.version_id, copy_name);
     assert!(crate::instances::plan_loader_switch(&state, &copy.id, "forge", None).is_ok());
-    assert_eq!(crate::commands::rewrite_version_folder_profile(&state, &copy, FORGE, "forge").unwrap(), copy_name);
+    assert_eq!(crate::instance_profiles::rewrite_version_folder_profile(&state, &copy, FORGE, "forge").unwrap(), copy_name);
     let copied = game.join("versions").join(&copy_name);
     assert_eq!(fs::read(copied.join("mods/sodium.jar")).unwrap(), b"fabric mod");
     assert_eq!(fs::read(copied.join("saves/World/level.dat")).unwrap(), b"world");
     // The same holds for the other installers' folders and a second copy.
     for (folder, target) in [(FORGE, "fabric"), (OPTIFINE, "forge"), (FABRIC, "quilt")] {
         let copy = runtime
-            .block_on(crate::commands::copy_instance_inner(&state, &record(folder).id, None))
+            .block_on(crate::instance_creation::copy_instance_inner(&state, &record(folder).id, None))
             .unwrap();
         assert!(copy.version_id.starts_with(&format!("{folder} Copy")), "{}", copy.version_id);
         assert!(crate::instances::plan_loader_switch(&state, &copy.id, target, None).is_ok(), "{}", copy.version_id);
@@ -2302,7 +2300,7 @@ fn write_profile_preserves_compatible_customizations_and_repairs_mismatches() {
     fs::write(&path, &original).unwrap();
     assert_eq!(write_profile(&state, &root, &profile).unwrap(), id);
     assert_eq!(fs::read(&path).unwrap(), original);
-    assert!(!state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER).exists());
+    assert!(!state.data_dir.join(crate::instance_profiles::PROFILE_BACKUP_FOLDER).exists());
 
     for (key, value) in [
         ("id", json!("other")),
@@ -2316,7 +2314,7 @@ fn write_profile_preserves_compatible_customizations_and_repairs_mismatches() {
         broken[key] = value;
         fs::write(&path, serde_json::to_vec(&broken).unwrap()).unwrap();
         assert_eq!(write_profile(&state, &root, &profile).unwrap(), id);
-        assert_eq!(minecraft::parse_json(&fs::read(&path).unwrap()).unwrap(), profile);
+        assert_eq!(crate::sources::parse_json(&fs::read(&path).unwrap()).unwrap(), profile);
     }
 }
 
@@ -2385,7 +2383,7 @@ fn l2_a_replaced_loader_profile_is_kept_in_the_data_folder_not_in_versions() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(beside, [format!("{id}.json")], "nothing but the profile stays in versions/");
-    let kept: Vec<Vec<u8>> = fs::read_dir(state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER))
+    let kept: Vec<Vec<u8>> = fs::read_dir(state.data_dir.join(crate::instance_profiles::PROFILE_BACKUP_FOLDER))
         .unwrap()
         .map(|entry| {
             let path = entry.unwrap().path();

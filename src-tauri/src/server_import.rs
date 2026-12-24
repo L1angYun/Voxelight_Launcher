@@ -7,10 +7,10 @@
 //! Detection reads a few small entries of a JAR or `win_args.txt` and is a default only.
 use crate::{
     errors::server_manager::{IMPORTED_ARGS_MISSING, IMPORT_ARGS_FILE, IMPORT_ARGS_INVALID, IMPORT_CHANGED, IMPORT_INSTALLER, IMPORT_JAR_NAME, IMPORT_LINKS, IMPORT_NEEDS_FOLDER, IMPORT_NOT_JAR, IMPORT_NO_JAR, IMPORT_OWN_DATA, IMPORT_PROPERTIES, IMPORT_PROPERTIES_TEXT, IMPORT_TOO_LARGE},
-    instances::{collect_files_controlled, copy_snapshot_controlled, sha256, sync_checkpoint},
+    instances::{collect_files_controlled, copy_snapshot_controlled, sync_checkpoint},
     path_grants::{PathGrants, PathUse},
     server_manager::*, staging::StagingDirectory,
-    storage::{checked_absolute, rename_owned_directory},
+    storage::{checked_absolute, rename_owned_directory, sha256},
 };
 
 const ENTRY_LIMIT: u64 = 64 * 1024;
@@ -206,11 +206,11 @@ fn jar_facts(path: &Path) -> Result<JarFacts, String> {
     if file.metadata().map_err(|_| "无法读取所选服务端 JAR")?.len() > MAX_JAR_BYTES {
         return Err(IMPORT_TOO_LARGE.into());
     }
-    crate::modpacks::preflight_zip_file(&mut file, MAX_JAR_ENTRIES, MAX_CENTRAL_DIRECTORY)
+    crate::archives::preflight_zip_file(&mut file, MAX_JAR_ENTRIES, MAX_CENTRAL_DIRECTORY)
         .map_err(|error| match error {
-            crate::modpacks::ZipPreflightError::TooManyEntries
-            | crate::modpacks::ZipPreflightError::DirectoryTooLarge => IMPORT_TOO_LARGE,
-            crate::modpacks::ZipPreflightError::Invalid => IMPORT_NOT_JAR,
+            crate::archives::ZipPreflightError::TooManyEntries
+            | crate::archives::ZipPreflightError::DirectoryTooLarge => IMPORT_TOO_LARGE,
+            crate::archives::ZipPreflightError::Invalid => IMPORT_NOT_JAR,
         })?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| IMPORT_NOT_JAR)?;
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();

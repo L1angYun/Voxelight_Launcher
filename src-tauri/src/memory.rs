@@ -1,6 +1,5 @@
 use crate::models::{Config, Instance};
 
-
 pub(crate) fn effective_mode<'a>(config: &'a Config, instance: Option<&'a Instance>) -> &'a str {
     if let Some(instance) = instance {
         if let Some(mode) = instance.memory_mode.as_deref() {
@@ -260,11 +259,11 @@ pub(crate) fn memory_overview_from_snapshot(
     let (loader, mods) = if let Some(instance) = instance {
         let installed = crate::storage::configured_game_root(std::path::Path::new(&data.config.game_directory))
             .ok()
-            .and_then(|root| crate::resources::version_context(&root, &instance.version_id).ok())
+            .and_then(|root| crate::version_context::version_context(&root, &instance.version_id).ok())
             .and_then(|(_, loader)| loader);
-        let mods = crate::resources::resource_directory(data, &instance.version_id,
+        let mods = crate::version_context::resource_directory(data, &instance.version_id,
             Some(&instance.id), crate::resource_request::ResourceKind::Mod)
-            .and_then(|directory| crate::resources::count_enabled_mods(&directory));
+            .and_then(|directory| crate::version_context::count_enabled_mods(&directory));
         (overview_loader(&instance.loader, installed), mods)
     } else {
         (None, Ok(0))
@@ -371,7 +370,7 @@ pub(crate) fn validate_changed_heap_arguments(previous: &str, candidate: &str) -
     if previous == candidate {
         return Ok(());
     }
-    let args = crate::minecraft::custom_jvm_arguments(candidate)?;
+    let args = crate::jvm_arguments::custom_jvm_arguments(candidate)?;
     if args.iter().any(|arg| is_memory_argument(arg)) {
         return Err("请使用最小和最大内存设置，不要在自定义 JVM 参数里使用 -Xms 或 -Xmx".into());
     }

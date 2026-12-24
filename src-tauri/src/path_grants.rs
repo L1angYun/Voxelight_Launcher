@@ -5,7 +5,6 @@ use tauri::{State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath, MessageDialogButtons};
 use tokio::sync::oneshot;
 
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum PathUse {
@@ -521,8 +520,8 @@ pub(crate) fn validate_game_folder_candidate(root: &Path) -> AppResult<()> {
     let empty = std::fs::read_dir(root)
         .map(|mut entries| entries.next().is_none())
         .unwrap_or(false);
-    let foreign_instance = crate::adopt::is_foreign_instance_tree(root)
-        || (!empty && crate::adopt::is_unversioned_instance_layout(root));
+    let foreign_instance = crate::game_folders::is_foreign_instance_tree(root)
+        || (!empty && crate::game_folders::is_unversioned_instance_layout(root));
     if foreign_instance || (!has_versions && !looks_like_game_folder && !empty) {
         return Err(crate::errors::AppError::new(
             crate::errors::GAME_FOLDER_UNSUPPORTED,

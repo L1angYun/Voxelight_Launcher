@@ -1,15 +1,15 @@
 //! Reversible instance metadata changes, cloning, personal backups and restoration.
 
 use crate::{
+    archives::{MAX_METADATA, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES, ZipPreflightError, preflight_zip_file},
     errors::{AppError, AppResult, PROFILE_CONFLICT_PREFIX, instances::{BACKUP_CHANGED, BACKUP_NO_SPACE_AVAILABLE, BACKUP_NO_SPACE_NEEDED, BACKUP_NO_SPACE_PREFIX, BASE_VERSION_UNKNOWN, LOADER_BACKUP_FAILED_PREFIX, TREE_SPECIAL_FILE, TREE_TOO_DEEP, TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES}},
     game_folders::{probe_folders, probe_present_folder},
     loader_switch::{owned_profile_key, release_loader_parent, set_loader_parent, set_loader_parent_hidden},
     models::{Instance, LoaderSwitchIntent, Persisted, matches_version_folder, same_version_folder},
-    modpacks::{MAX_METADATA, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES, ZipPreflightError, preflight_zip_file},
     path_grants::{PathGrants, PathUse},
     staging::{StagingDirectory, old_stage, stage_lock_options, stage_token},
     state::LauncherState,
-    storage::{checked_absolute, publish_archive_file, rename_owned_directory, retry_transient_io, safe_join, sha256_bytes, validate_id},
+    storage::{checked_absolute, publish_archive_file, rename_owned_directory, retry_transient_io, safe_join, sha256, sha256_bytes, validate_id},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -75,7 +75,7 @@ pub struct InstanceLoaderChange {
 pub(crate) enum LoaderSwitchBackup {
     Required,
     SkippedByUser,
-    StandaloneFabric(crate::commands::standalone_fabric::Update),
+    StandaloneFabric(crate::standalone_fabric::Update),
 }
 
 impl LoaderSwitchBackup {
@@ -632,16 +632,16 @@ fn conversion_target_name(
 ) -> Result<String, String> {
     if let Some(name) = requested.filter(|name| !name.trim().is_empty()) {
         let name = crate::storage::validate_version_folder_name(name)?;
-        if crate::commands::folder_name_taken(root, &name) {
+        if crate::instance_profiles::folder_name_taken(root, &name) {
             return Err("实例文件夹名已存在，请换一个名称".into());
         }
         return Ok(name);
     }
     let display = current.name.trim();
     if let Ok(name) = crate::storage::validate_version_folder_name(display) {
-        return Ok(crate::commands::unique_version_folder_name(root, &name, ""));
+        return Ok(crate::instance_profiles::unique_version_folder_name(root, &name, ""));
     }
-    Ok(crate::commands::default_instance_name(
+    Ok(crate::instance_profiles::default_instance_name(
         root,
         game_version,
         &current.loader,
@@ -980,7 +980,7 @@ pub(crate) fn convert_managed_instance_inner(
     instance_id: &str,
     requested_name: Option<&str>,
 ) -> Result<Instance, String> {
-    convert_managed_instance_using(state, instance_id, requested_name, crate::commands::write_instance_profile_bytes)
+    convert_managed_instance_using(state, instance_id, requested_name, crate::instance_profiles::write_instance_profile_bytes)
 }
 
 fn convert_managed_instance_using(
@@ -1024,7 +1024,7 @@ fn convert_managed_instance_using(
         .require_directory_stopped(&source, Some(instance_id), false)?;
     let game_version = resolve_instance_game_version(state, &current)?;
     let name = conversion_target_name(&root, &current, &game_version, requested_name)?;
-    crate::commands::require_non_official_folder_name(state, &data.config, &name)?;
+    crate::instance_profiles::require_non_official_folder_name(state, &data.config, &name)?;
     require_version_available(state, &root, &name)?;
     let target = safe_join(&root, &format!("versions/{name}"))?;
     if target.exists() {
@@ -1038,7 +1038,7 @@ fn convert_managed_instance_using(
         let file = entry.map_err(|error| error.to_string())?.file_name();
         let file = file.to_string_lossy();
         let lower = file.to_lowercase();
-        if lower == profile || lower == jar || crate::commands::profile_backup_token(&lower, &stem).is_some() {
+        if lower == profile || lower == jar || crate::instance_profiles::profile_backup_token(&lower, &stem).is_some() {
             return Err(format!("{}{file}", crate::errors::CONVERSION_CONFLICT_PREFIX));
         }
     }
@@ -1078,15 +1078,15 @@ fn convert_managed_instance_using(
     let backup = write_backup(state, &current, false, &|_| None)?;
     let loader = if current.loader.is_empty() { "vanilla" } else { &current.loader };
     // Keep every parent of a custom base without adding a level to the chain.
-    let profile = if crate::resources::version_context_for(state, &root, &current.version_id)
+    let profile = if crate::version_context::version_context_for(state, &root, &current.version_id)
         .is_ok_and(|(folder, _)| folder != game_version && folder != current.version_id)
     {
         let id = &current.version_id;
         let path = safe_join(&root, &format!("versions/{id}/{id}.json"))?;
-        let child = crate::minecraft::parse_json(&crate::storage::read_local_profile(&path, id)?)?;
-        Value::Object(crate::commands::copy_profile_metadata(&child, &name, None, id))
+        let child = crate::sources::parse_json(&crate::storage::read_local_profile(&path, id)?)?;
+        Value::Object(crate::instance_profiles::copy_profile_metadata(&child, &name, None, id))
     } else {
-        crate::commands::instance_profile_value(&root, &name, &game_version, &current.version_id, loader)?
+        crate::instance_profiles::instance_profile_value(&root, &name, &game_version, &current.version_id, loader)?
     };
     let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
     let journal = ConversionJournal {
@@ -1804,22 +1804,6 @@ fn scan_folders_once(
     Ok(Some(InstanceScanReport { active_versions }))
 }
 
-pub(crate) fn sha256(path: &Path) -> Result<String, String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("无法读取实例文件：{e}"))?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0_u8; 128 * 1024];
-    loop {
-        let count = file
-            .read(&mut buffer)
-            .map_err(|e| format!("读取实例文件失败：{e}"))?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
-    }
-    Ok(format!("{:x}", hash.finalize()))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InventoryScope {
     All,
@@ -2499,10 +2483,10 @@ pub(crate) fn resolve_instance_game_version(
 ) -> Result<String, String> {
     let config = state.snapshot()?.config;
     // An unrelated profile in the active folder can have the same name.
-    crate::commands::require_active_loader_folder(&config, current)
+    crate::instance_profiles::require_active_loader_folder(&config, current)
         .map_err(|_| format!("{}{}", crate::errors::RETRY_OTHER_FOLDER_PREFIX, current.game_folder))?;
     if let Ok(root) = crate::storage::configured_game_root(Path::new(&config.game_directory)) {
-        if let Ok((game_version, _)) = crate::resources::context_for_version_for(state, &root, &current.version_id) {
+        if let Ok((game_version, _)) = crate::version_context::context_for_version_for(state, &root, &current.version_id) {
             validate_id(&game_version)?;
             return Ok(game_version);
         }
@@ -2524,7 +2508,7 @@ fn apply_instance_loader_update(
     new_version_id: &str,
     new_loader: &str,
     new_loader_version: &str,
-    parents: &crate::commands::LoaderParents,
+    parents: &crate::instance_profiles::LoaderParents,
 ) -> Result<(Instance, bool), String> {
     apply_instance_loader_update_using(
         state, instance_id, new_version_id, new_loader, new_loader_version, parents,
@@ -2538,7 +2522,7 @@ fn apply_instance_loader_update_using(
     new_version_id: &str,
     new_loader: &str,
     new_loader_version: &str,
-    parents: &crate::commands::LoaderParents,
+    parents: &crate::instance_profiles::LoaderParents,
     before_commit: impl FnOnce(),
 ) -> Result<(Instance, bool), String> {
     validate_id(new_version_id)?;
@@ -2557,7 +2541,7 @@ fn apply_instance_loader_update_using(
     let refreshed = match repaired {
         Some(loader) if loader.embedded => {
             let root = crate::storage::configured_game_root(Path::new(&current.game_folder))?;
-            crate::commands::refresh_loader_libraries(state, &root, &current, new_version_id, &normalized_loader)?
+            crate::instance_profiles::refresh_loader_libraries(state, &root, &current, new_version_id, &normalized_loader)?
                 .map(|profile| (root, profile))
         }
         _ => None,
@@ -2629,11 +2613,11 @@ fn apply_instance_loader_update_using(
             |path, bytes| commit(Some((path, bytes))),
         )
     } else if let Some((root, profile)) = &refreshed {
-        crate::commands::replace_version_folder_profile(
+        crate::instance_profiles::replace_version_folder_profile(
             root, &current.version_id, profile, prepare, |path, bytes| commit(Some((path, bytes))),
         )
     } else if current.is_version_folder() && !keep_child {
-        crate::commands::rewrite_version_folder_profile_with(
+        crate::instance_profiles::rewrite_version_folder_profile_with(
             state, &current, new_version_id, &normalized_loader, prepare,
             |path, bytes| commit(Some((path, bytes))),
         )
@@ -2663,10 +2647,10 @@ fn effective_loader(current: &Instance) -> Option<EffectiveLoader> {
     let id = &current.version_id;
     let path = safe_join(&root, &format!("versions/{id}/{id}.json")).ok()?;
     let bytes = crate::storage::read_local_profile(&path, id).ok()?;
-    let profile = crate::merged_profile::normalized(crate::minecraft::parse_json(&bytes).ok()?);
+    let profile = crate::merged_profile::normalized(crate::sources::parse_json(&bytes).ok()?);
     let parent = crate::merged_profile::parent(&profile, id)?;
-    let (game, loader, build) = crate::resources::installed_version(&root, parent).ok()?;
-    if let Some((kind, version)) = crate::resources::profile_loader(&profile) {
+    let (game, loader, build) = crate::version_context::installed_version(&root, parent).ok()?;
+    if let Some((kind, version)) = crate::version_context::profile_loader(&profile) {
         let version = version.strip_prefix(&format!("{game}-")).unwrap_or(&version);
         if loader == "vanilla" && !version.is_empty() {
             return Some(EffectiveLoader { kind: kind.into(), build: version.into(), embedded: true });
@@ -2749,7 +2733,7 @@ async fn record_loader_change(
     state: &Arc<LauncherState>,
     current: &Instance,
     backup: Option<InstanceBackup>,
-    parents: &crate::commands::LoaderParents,
+    parents: &crate::instance_profiles::LoaderParents,
     installed: Result<(String, String, String), String>,
 ) -> Result<InstanceLoaderChange, String> {
     let result = installed.and_then(|(new_version_id, new_loader, new_loader_version)| {
@@ -2813,7 +2797,7 @@ pub(crate) async fn run_loader_switch(
     };
     // What versions/ holds before the install, to tell a loader folder this
     // switch creates from one that was already there.
-    let mut parents = crate::commands::LoaderParents::before_active_install(state);
+    let mut parents = crate::instance_profiles::LoaderParents::before_active_install(state);
     if let LoaderSwitchBackup::StandaloneFabric(update) = backup {
         parents.standalone = Some(update);
     } else {
@@ -2824,7 +2808,7 @@ pub(crate) async fn run_loader_switch(
 
 /// What a loader switch was asked to do, checked before anything starts.
 pub(crate) struct LoaderSwitchPlan {
-    standalone: Option<crate::commands::standalone_fabric::Update>,
+    standalone: Option<crate::standalone_fabric::Update>,
     current: Instance,
     target_loader: String,
     game_version: String,
@@ -2844,16 +2828,16 @@ pub(crate) fn plan_loader_switch(
     crate::loaders::refuse_online_optifine(&target_loader)?;
     require_no_pending_restore(state, instance_id)?;
     let current = instance(&state.snapshot()?, instance_id)?;
-    crate::commands::require_isolated_instance(&current)?;
+    crate::instance_profiles::require_isolated_instance(&current)?;
     crate::resources::require_target_stopped(state, &current.version_id, Some(instance_id))?;
     let root = crate::minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;
     let game_version = resolve_instance_game_version(state, &current)?;
     let requested_version = loader_version.unwrap_or_default().trim().to_owned();
     crate::loaders::refuse_unsupported_build(&target_loader, &game_version, &requested_version)?;
-    let standalone = match crate::commands::require_switchable_instance(state, &current, &game_version) {
+    let standalone = match crate::instance_profiles::require_switchable_instance(state, &current, &game_version) {
         Ok(()) => None,
         Err(reason) if reason == crate::errors::INSTANCE_LOADER_SWITCH_SHARED && target_loader == "fabric" => {
-            Some(crate::commands::standalone_fabric::Update::inspect(state, &current, &game_version)?)
+            Some(crate::standalone_fabric::Update::inspect(state, &current, &game_version)?)
         }
         Err(reason) => return Err(crate::errors::expected(reason)),
     };
@@ -3303,7 +3287,7 @@ fn write_archive_controlled(
             .map_err(|e| e.to_string())?
             .sync_all()
             .map_err(|e| e.to_string())?;
-        crate::modpacks::inspect_zip_limits_controlled(&temp, MAX_ZIP_BYTES, MAX_ZIP_BYTES, MAX_ZIP_BYTES, control)?;
+        crate::archives::inspect_zip_limits_controlled(&temp, MAX_ZIP_BYTES, MAX_ZIP_BYTES, MAX_ZIP_BYTES, control)?;
         if collect_instance_files_controlled(source, control)? != files {
             return Err(BACKUP_CHANGED.into());
         }
@@ -3376,7 +3360,7 @@ fn write_backup(
     loader_switch: bool,
     free_space: &dyn Fn(&Path) -> Option<u64>,
 ) -> Result<InstanceBackup, String> {
-    crate::commands::require_isolated_instance(value)?;
+    crate::instance_profiles::require_isolated_instance(value)?;
     let source = stopped_instance_directory(state, value)?;
     let files = collect_instance_files_controlled(&source, Some(state))?;
     validate_id(&value.id)?;
@@ -4198,7 +4182,7 @@ fn restore_target(state: &LauncherState, current: &Instance) -> AppResult<PathBu
 
 fn restore_directory(state: &LauncherState, config: &crate::models::Config, current: &Instance) -> AppResult<PathBuf> {
     require_no_pending_conversion(state, current)?;
-    crate::commands::require_isolated_instance(current)
+    crate::instance_profiles::require_isolated_instance(current)
         .map_err(crate::errors::expected)?;
     let directory = crate::instance_paths::game_directory(config, &current.version_id, Some(current))?;
     let target = state.games.require_directory_stopped(&directory, Some(&current.id), false)?;
@@ -4634,7 +4618,7 @@ fn restore_inner_using(
     if directory_present(&paths.previous)? {
         return Err("恢复副本目录已存在".into());
     }
-    crate::modpacks::extract_zip_controlled(
+    crate::archives::extract_zip_controlled(
         &archive,
         staging.path(),
         "",
@@ -4951,7 +4935,7 @@ pub(crate) fn export_zip_inner(
 ) -> Result<String, String> {
     let value = instance(&state.snapshot()?, instance_id)?;
     require_no_pending_restore_for(state, &value)?;
-    crate::commands::require_isolated_instance(&value)?;
+    crate::instance_profiles::require_isolated_instance(&value)?;
     let source = stopped_instance_directory(state, &value)?;
     let output = checked_absolute(&crate::storage::to_process_path(Path::new(output_path))?)?;
     if output

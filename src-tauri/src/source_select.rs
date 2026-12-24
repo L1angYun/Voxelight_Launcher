@@ -85,7 +85,7 @@ pub(crate) async fn probe_manifest(
         failure.record(&crate::sources::origin(response.url()), Duration::from_millis(500));
         return Err(if failure.limited() { Error::TestUnavailable } else { Error::Connection });
     }
-    if html_answer(response.headers()) || !crate::minecraft::valid_manifest_response(response).await {
+    if html_answer(response.headers()) || !crate::sources::valid_manifest_response(response).await {
         return Err(Error::Connection);
     }
     Ok(latency)

@@ -1735,7 +1735,7 @@ fn h2_a_version_folder_update_rewrites_its_own_profile_and_keeps_its_id() {
         &current,
         &mut after,
         &stage,
-        &crate::commands::LoaderParents::before_active_install(&state),
+        &crate::instance_profiles::LoaderParents::before_active_install(&state),
         (
             "fabric-loader-0.17-1.20.1".into(),
             "fabric".into(),

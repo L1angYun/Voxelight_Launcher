@@ -9,7 +9,6 @@ use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, State};
 
-
 /// The ids of the new tasks queued by retrying every failed one, and how many
 /// failed tasks could not be queued (not retryable, or already retried).
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -92,7 +91,7 @@ pub(crate) fn spawn_install(app: AppHandle, state: Arc<LauncherState>, id: Strin
     tauri::async_runtime::spawn(async move {
         let result = state.control.run_queued(&state.operation, &id, || minecraft::install(&state, &app, &version)).await;
         if let Some(Err(error)) = result {
-            minecraft::log(&app, &state, "error", error);
+            crate::launcher_log::log(&app, &state, "error", error);
         }
     });
 }

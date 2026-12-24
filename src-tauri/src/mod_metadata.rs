@@ -1,9 +1,8 @@
-use crate::{content::png_preview_data, modpacks::inspect_zip_reader, storage::json_body};
+use crate::{archives::inspect_zip_reader, content::png_preview_data, storage::json_body};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{collections::{BTreeSet, HashMap}, fs::{self, File}, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock}, time::SystemTime};
 use zip::ZipArchive;
-
 
 const METADATA_LIMIT: usize = 256 * 1024;
 const ICON_LIMIT: usize = 512 * 1024;
@@ -63,7 +62,7 @@ impl ModMetadata {
         self.dependencies.push(ModDependency { id: bounded(id, 128), kind, range: bounded(range, 128) });
     }
     fn set_icon(&mut self, path: Option<&str>) {
-        self.icon = path.filter(|p| p.to_ascii_lowercase().ends_with(".png") && crate::modpacks::archive_relative(p).is_ok()).map(str::to_owned);
+        self.icon = path.filter(|p| p.to_ascii_lowercase().ends_with(".png") && crate::archives::archive_relative(p).is_ok()).map(str::to_owned);
         self.has_icon = self.icon.is_some();
     }
 }

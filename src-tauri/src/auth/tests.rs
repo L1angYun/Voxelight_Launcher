@@ -1,6 +1,4 @@
-
 use super::*;
-
 
 type Step = Box<dyn FnOnce(AuthRequest) -> Result<AuthResponse, String> + Send>;
 #[derive(Default)]
@@ -123,13 +121,13 @@ fn m06_failed_account_removal_keeps_both_profile_and_credentials() {
     let record = ms_record();
     let id = record.account_id.clone();
     auth.save_record(&record).unwrap();
-    crate::auth_commands::remember(&state, &account_dto(&record, &PlayerProfile::default()))
+    crate::auth::remember(&state, &account_dto(&record, &PlayerProfile::default()))
         .unwrap();
     let state_path = state.data_dir.join("state.json");
     let preserved = state.data_dir.join("fixture-preserved-state.json");
     std::fs::rename(&state_path, &preserved).unwrap();
     std::fs::create_dir(&state_path).unwrap(); // A non-file fails the current-state check before writing or renaming.
-    crate::commands::remove_account_inner(&state, &auth, id.clone()).unwrap_err();
+    crate::auth_commands::remove_account_inner(&state, &auth, id.clone()).unwrap_err();
     let still_registered = state
         .snapshot()
         .unwrap()
@@ -217,11 +215,11 @@ fn m06_pending_removal_survives_restart_and_retries_without_restoring_account() 
     let id = record.account_id.clone();
     let key = format!("account:{id}");
     auth.save_record(&record).unwrap();
-    crate::auth_commands::remember(&state, &account_dto(&record, &PlayerProfile::default()))
+    crate::auth::remember(&state, &account_dto(&record, &PlayerProfile::default()))
         .unwrap();
     secrets.fail_remove.store(true, Ordering::Relaxed);
 
-    let error = crate::commands::remove_account_inner(&state, &auth, id.clone()).unwrap_err();
+    let error = crate::auth_commands::remove_account_inner(&state, &auth, id.clone()).unwrap_err();
     assert_eq!(error, crate::errors::CREDENTIAL_CLEANUP_PENDING);
     let disk_revision = std::fs::read_to_string(state.data_dir.join("state.json")).unwrap();
     let persisted = serde_json::from_str::<crate::models::Persisted>(&disk_revision).unwrap();
@@ -275,7 +273,7 @@ fn m06_completed_refresh_cannot_reinsert_logged_out_profile_during_final_profile
                 .unwrap();
             // Log out during the final profile fetch, before the guarded save.
             assert!(auth.load_record(&final_id).is_ok());
-            crate::commands::remove_account_inner(&final_state, &auth, final_id.clone())
+            crate::auth_commands::remove_account_inner(&final_state, &auth, final_id.clone())
                 .unwrap();
             assert!(final_state.snapshot().unwrap().accounts.is_empty());
             assert!(auth.load_record(&final_id).is_err());
@@ -294,7 +292,7 @@ fn m06_completed_refresh_cannot_reinsert_logged_out_profile_during_final_profile
         ));
         *owner.lock().unwrap() = Some(Arc::downgrade(&auth));
         auth.save_record(&record).unwrap();
-        crate::auth_commands::remember(
+        crate::auth::remember(
             &state,
             &account_dto(&record, &PlayerProfile::default()),
         )
@@ -353,14 +351,14 @@ fn m06_completed_refresh_cannot_replace_a_new_login_with_the_same_id() {
                 .unwrap()
                 .upgrade()
                 .unwrap();
-            crate::commands::remove_account_inner(
+            crate::auth_commands::remove_account_inner(
                 &final_state,
                 &auth,
                 renewed.account_id.clone(),
             )
             .unwrap();
             auth.commit_login(&auth.login_ticket(None).unwrap(), &renewed, &PlayerProfile::default(), |account: &AuthenticatedAccount| {
-                crate::auth_commands::remember(&final_state, account)
+                crate::auth::remember(&final_state, account)
             })
             .unwrap();
             Ok(AuthResponse {
@@ -378,7 +376,7 @@ fn m06_completed_refresh_cannot_replace_a_new_login_with_the_same_id() {
         ));
         *owner.lock().unwrap() = Some(Arc::downgrade(&auth));
         auth.save_record(&record).unwrap();
-        crate::auth_commands::remember(
+        crate::auth::remember(
             &state,
             &account_dto(&record, &PlayerProfile::default()),
         )
@@ -588,7 +586,7 @@ fn builtin_device_login_keeps_persisted_and_exported_config_free_of_builtin_id()
 
         // Exercise the same save and export paths used by the commands.
         // LauncherState's persisted file is state.json, not settings.json.
-        crate::commands::save_config_inner(&state, state.snapshot().unwrap().config).unwrap();
+        crate::settings::save_config_inner(&state, state.snapshot().unwrap().config).unwrap();
         let preset_path = root.join("exported-config.json");
         crate::appearance::export_launcher_config_inner(
             &state,
@@ -1045,10 +1043,10 @@ fn automatic_renewal_updates_the_saved_account_only_on_success() {
         let record = ms_record();
         let id = &record.account_id;
         auth.save_record(&record).unwrap();
-        crate::auth_commands::remember(&state, &account_dto(&record, &PlayerProfile::default())).unwrap();
+        crate::auth::remember(&state, &account_dto(&record, &PlayerProfile::default())).unwrap();
         let path = state.data_dir.join("state.json");
         let before = std::fs::read(&path).unwrap();
-        let save = crate::auth_commands::SaveRefresh(&state, None);
+        let save = crate::auth::SaveRefresh(&state, None);
         assert!(auth.game_credentials(id, save).await.is_err());
         assert!(std::fs::read(&path).unwrap() == before);
         auth.get_profile(id, save).await.unwrap();
@@ -1080,8 +1078,8 @@ fn renewal_for_launch_and_skin_changes_commits_before_the_next_action() {
             let mut record = ms_record();
             record.username = "Aurora".into();
             auth.save_record(&record).unwrap();
-            crate::auth_commands::remember(&state, &account_dto(&record, &PlayerProfile::default())).unwrap();
-            let save = crate::auth_commands::SaveRefresh(&state, None);
+            crate::auth::remember(&state, &account_dto(&record, &PlayerProfile::default())).unwrap();
+            let save = crate::auth::SaveRefresh(&state, None);
             if skin {
                 // The skin request can fail after the session was renewed.
                 assert!(auth.reset_skin(&record.account_id, save).await.is_err());
@@ -1110,7 +1108,7 @@ fn a_failed_renewal_commit_restores_the_previous_credentials() {
         let state = account_transaction_state();
         let record = ms_record();
         auth.save_record(&record).unwrap();
-        let save = crate::auth_commands::SaveRefresh(&state, None);
+        let save = crate::auth::SaveRefresh(&state, None);
         let error = auth.game_credentials(&record.account_id, save).await.err().unwrap();
         transport.done();
         assert_eq!(error, crate::errors::ACCOUNT_SESSION_CHANGED);
@@ -1766,7 +1764,7 @@ fn a_crash_between_the_token_and_the_profile_leaves_a_cleanup_record() {
     struct Crash<'a>(&'a crate::state::LauncherState);
     impl LoginCommit for Crash<'_> {
         fn reserve(&self, account_id: &str) -> Result<(), String> {
-            crate::auth_commands::SaveLogin(self.0).reserve(account_id)
+            crate::auth::SaveLogin(self.0).reserve(account_id)
         }
         fn commit(self, _: &AuthenticatedAccount) -> Result<(), String> {
             panic!("the launcher stops here")
@@ -1790,7 +1788,7 @@ fn a_crash_between_the_token_and_the_profile_leaves_a_cleanup_record() {
     // A sign-in that finishes clears its own entry.
     let ticket = restarted.login_ticket(None).unwrap();
     restarted
-        .commit_login(&ticket, &record, &PlayerProfile::default(), crate::auth_commands::SaveLogin(&state))
+        .commit_login(&ticket, &record, &PlayerProfile::default(), crate::auth::SaveLogin(&state))
         .unwrap();
     let saved = state.snapshot().unwrap();
     assert!(saved.pending_credential_removals.is_empty() && saved.accounts.len() == 1);

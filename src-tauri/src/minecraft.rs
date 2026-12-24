@@ -1,7 +1,10 @@
 use crate::{
     instance_paths::{game_directory, target_instance},
+    jvm_arguments::custom_jvm_arguments,
+    launcher_log::{graphics_backend_line, log, log_optional, progress_optional},
+    merged_profile::{merge_chain, required_java_major, rules_allow, supported_main_class, valid_main_class},
     models::*,
-    sources::{MANIFEST_URL, UrlCandidate, download_url_candidates, identity_url, loader_mirror_path, resolve_request_url, trusted_url, valid_sha1},
+    sources::{MANIFEST_URL, MAX_MANIFEST_BYTES, METADATA_TOO_LARGE, UrlCandidate, download_url_candidates, identity_url, loader_mirror_path, parse_json, parse_manifest, parse_manifest_json, read_metadata_bytes, resolve_request_url, trusted_url, valid_sha1, validate_advertised_versions, validate_manifest, validate_manifest_entries},
     state::LauncherState,
     storage::{VERSION_PROFILE_BYTES, VERSION_PROFILE_TOO_LARGE, process_path_text, read_local_profile, safe_join, to_process_path, validate_id},
 };
@@ -16,14 +19,11 @@ use std::{
     sync::{Arc, atomic::{AtomicU64, AtomicUsize, Ordering}},
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 pub(crate) use crate::process_output::next_process_line;
 mod lwjgl;
 pub(crate) mod quick_play;
-
-const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
-const METADATA_TOO_LARGE: &str = "元数据超出大小限制";
 
 #[cfg(not(test))]
 static ACTIVE_DATA_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
@@ -270,7 +270,6 @@ fn javaagent_argument(injector: &Path, server: &str) -> Result<String, String> {
     Ok(format!("-javaagent:{}={server}", process_path_text(injector)?))
 }
 
-
 #[cfg(all(test, windows))]
 #[test]
 fn r4_generated_javaagent_game_dir_and_natives_are_not_verbatim() {
@@ -287,82 +286,6 @@ fn r4_generated_javaagent_game_dir_and_natives_are_not_verbatim() {
         javaagent_argument(Path::new(r"\\?\D:\Launcher Profile\injector.jar"), "https://auth.invalid").unwrap(),
         r"-javaagent:D:\Launcher Profile\injector.jar=https://auth.invalid",
     );
-}
-
-pub fn log(app: &AppHandle, state: &LauncherState, level: &str, message: impl Into<String>) {
-    log_optional(Some(app), state, None, level, message);
-}
-
-pub(crate) fn log_optional(
-    app: Option<&AppHandle>, state: &LauncherState, game_id: Option<&str>, level: &str, message: impl Into<String>,
-) {
-    let event = LogEvent {
-        game_id: game_id.map(str::to_owned),
-        level: level.into(),
-        message: crate::redaction::redact(&message.into()),
-        timestamp: chrono::Utc::now().to_rfc3339(),
-    };
-    let directory = state.data_dir.join("logs");
-    let _ = crate::process_output::append_log(
-        &directory,
-        &format!("{} [{}] {}\n", event.timestamp, event.level, event.message),
-    );
-    if let Some(app) = app {
-        let _ = app.emit("launcher://log", event);
-    }
-}
-
-pub fn progress(
-    app: &AppHandle,
-    state: &LauncherState,
-    version: &str,
-    stage: &str,
-    completed: usize,
-    total: usize,
-    bytes_completed: u64,
-    bytes_total: u64,
-    message: impl Into<String>,
-) {
-    progress_optional(
-        Some(app),
-        state,
-        version,
-        stage,
-        completed,
-        total,
-        bytes_completed,
-        bytes_total,
-        message,
-    );
-}
-
-pub(crate) fn progress_optional(
-    app: Option<&AppHandle>,
-    state: &LauncherState,
-    version: &str,
-    stage: &str,
-    completed: usize,
-    total: usize,
-    bytes_completed: u64,
-    bytes_total: u64,
-    message: impl Into<String>,
-) {
-    let event = ProgressEvent {
-        task_id: String::new(),
-        operation: String::new(),
-        stage: stage.into(),
-        completed,
-        total,
-        bytes_completed,
-        bytes_total,
-        message: message.into(),
-        version_id: version.into(),
-    };
-    if let Some(event) = state.control.record_progress(event) {
-        if let Some(app) = app {
-            let _ = app.emit("launcher://progress", event);
-        }
-    }
 }
 
 async fn fetch_bytes_once(
@@ -417,25 +340,6 @@ pub(crate) fn missing_on_service(error: &str) -> bool {
         reason.starts_with("HTTP status client error (")
             && ["(400 ", "(404 ", "(410 "].iter().any(|status| reason.contains(status))
     })
-}
-
-async fn read_metadata_bytes(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
-    if response
-        .content_length()
-        .is_some_and(|size| size > limit as u64)
-    {
-        return Err(METADATA_TOO_LARGE.into());
-    }
-    let mut stream = response.bytes_stream();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        if bytes.len() + chunk.len() > limit {
-            return Err(METADATA_TOO_LARGE.into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }
 
 pub(crate) async fn fetch_bytes(
@@ -620,71 +524,6 @@ pub(crate) async fn fetch_loader_artifact_bytes<T>(
         state.client()?, url, limit, source, &identity_url, Some(&state.control), |bytes, _| validate(bytes), |_, _| true,
         Some((&state.data_dir, LoaderMirrorStage::Artifact)),
     ).await.map(|(bytes, value, _)| (bytes, value))
-}
-
-pub(crate) fn parse_json(bytes: &[u8]) -> Result<Value, String> {
-    serde_json::from_slice(bytes).map_err(|e| format!("版本元数据无效：{e}"))
-}
-
-pub(crate) async fn valid_manifest_response(response: reqwest::Response) -> bool {
-    read_metadata_bytes(response, MAX_MANIFEST_BYTES).await.and_then(|bytes| parse_manifest(&bytes)).is_ok()
-}
-
-fn parse_manifest_json(bytes: &[u8]) -> Result<Value, String> {
-    if bytes.len() > MAX_MANIFEST_BYTES {
-        return Err(METADATA_TOO_LARGE.into());
-    }
-    parse_json(bytes)
-}
-
-fn parse_manifest(bytes: &[u8]) -> Result<Value, String> {
-    let value = parse_manifest_json(bytes)?;
-    validate_manifest(&value)?;
-    Ok(value)
-}
-
-fn validate_manifest(value: &Value) -> Result<(), String> {
-    validate_advertised_versions(value)?;
-    validate_manifest_entries(value)
-}
-
-fn validate_advertised_versions(value: &Value) -> Result<(), String> {
-    let versions = value["versions"].as_array().ok_or("官方版本清单格式无效")?;
-    for kind in ["release", "snapshot"] {
-        let latest = value["latest"][kind].as_str().ok_or("官方版本清单缺少最新版本信息")?;
-        // A release can also be the latest snapshot until the next preview.
-        let expected = if value["latest"]["release"] == latest { "release" } else { kind };
-        if !versions.iter().any(|version| version["id"] == latest && version["type"] == expected) {
-            return Err("官方版本清单缺少最新版本信息".into());
-        }
-    }
-    Ok(())
-}
-
-fn validate_manifest_entries(value: &Value) -> Result<(), String> {
-    let versions = value["versions"].as_array().ok_or("官方版本清单格式无效")?;
-    for version in versions {
-        let id = version["id"].as_str().ok_or("版本 entry 缺少 ID")?;
-        validate_id(id)?;
-        let url = version["url"].as_str().ok_or("版本 entry 缺少 URL")?;
-        trusted_url(url)?;
-        let parsed = reqwest::Url::parse(url).map_err(|_| "版本元数据 URL 无效")?;
-        if !matches!(
-            parsed.host_str(),
-            Some(
-                "piston-meta.mojang.com"
-                    | "piston-data.mojang.com"
-                    | "launchermeta.mojang.com"
-                    | "launcher.mojang.com"
-            )
-        ) {
-            return Err("版本 entry 必须保留原始 Mojang 官方 URL".into());
-        }
-        if !version["sha1"].as_str().is_some_and(valid_sha1) {
-            return Err("版本 entry 缺少有效 SHA-1".into());
-        }
-    }
-    Ok(())
 }
 
 fn manifest_cache_file(mirror: bool) -> &'static str {
@@ -1020,134 +859,6 @@ fn scan_missing_base_code(id: &str, client_id: &str) -> &'static str {
     }
 }
 
-pub(crate) fn supported_main_class(metadata: &Value) -> bool {
-    matches!(
-        metadata["mainClass"].as_str(),
-        Some("net.minecraft.client.main.Main" | "net.minecraft.client.Minecraft")
-    )
-}
-
-fn valid_main_class(metadata: &Value) -> bool {
-    metadata["mainClass"].as_str().is_some_and(|name| {
-        !name.is_empty()
-            && name.len() < 256
-            && name.split('.').all(|part| {
-                !part.is_empty()
-                    && part
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-            })
-    })
-}
-
-pub(crate) fn library_key(library: &Value) -> String {
-    let name = library["name"].as_str().unwrap_or_default();
-    let (coordinate, extension) = name.split_once('@').unwrap_or((name, "jar"));
-    let parts: Vec<_> = coordinate.split(':').collect();
-    if parts.len() >= 3 {
-        format!(
-            "{}:{}:{}@{}",
-            parts[0],
-            parts[1],
-            parts.get(3).copied().unwrap_or(""),
-            extension
-        )
-    } else {
-        name.into()
-    }
-}
-
-/// Merge parent -> child while retaining Mojang's client download definition.
-/// Child libraries override the same group/artifact/classifier independent of version.
-pub(crate) fn merge_metadata(parent: &Value, child: &Value) -> Result<Value, String> {
-    let mut merged = parent
-        .as_object()
-        .ok_or("父版本元数据不是 JSON 对象")?
-        .clone();
-    let child_object = child.as_object().ok_or("子版本元数据不是 JSON 对象")?;
-    for (key, value) in child_object {
-        if key == "javaVersion" && required_java_major(child) <= required_java_major(parent) {
-            continue;
-        }
-        if !matches!(
-            key.as_str(),
-            "inheritsFrom"
-                | "libraries"
-                | "arguments"
-                | "downloads"
-                | "_launcherClientId"
-                | "_launcherBaseId"
-        ) {
-            merged.insert(key.clone(), value.clone());
-        }
-    }
-    let mut libraries: Vec<Value> = child["libraries"].as_array().cloned().unwrap_or_default();
-    let overrides: HashSet<_> = libraries.iter().map(library_key).collect();
-    libraries.extend(
-        parent["libraries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|library| !overrides.contains(&library_key(library)))
-            .cloned(),
-    );
-    merged.insert("libraries".into(), Value::Array(libraries));
-    let mut arguments = parent["arguments"].as_object().cloned().unwrap_or_default();
-    if let Some(child_arguments) = child["arguments"].as_object() {
-        // Modern arrays extend the implicit arguments of a legacy parent.
-        if arguments.is_empty() && !child["minecraftArguments"].is_string() {
-            if let Some(legacy) = parent["minecraftArguments"].as_str() {
-                let game = shell_words::split(legacy).map_err(|e| e.to_string())?;
-                arguments.insert("game".into(), json!(game));
-                arguments.insert("jvm".into(), json!([
-                    "-Djava.library.path=${natives_directory}", "-cp", "${classpath}"
-                ]));
-                merged.remove("_launcherLegacyGameArguments");
-            }
-        }
-        for (kind, values) in child_arguments {
-            let mut inherited = arguments
-                .get(kind)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            inherited.extend(
-                values
-                    .as_array()
-                    .ok_or("继承启动参数必须为数组")?
-                    .iter()
-                    .cloned(),
-            );
-            arguments.insert(kind.clone(), Value::Array(inherited));
-        }
-    }
-    if !arguments.is_empty() {
-        merged.insert("arguments".into(), Value::Object(arguments));
-    }
-    // Some Forge generations retain minecraftArguments although their vanilla
-    // parent already has arguments.game. In that case the child is the complete
-    // game-argument list; choosing the parent's array drops Forge's tweak/FML flags.
-    if let Some(legacy) = child.get("minecraftArguments").and_then(Value::as_str) {
-        merged.insert("_launcherLegacyGameArguments".into(), legacy.into());
-    }
-    merged.remove("inheritsFrom");
-    Ok(Value::Object(merged))
-}
-
-/// `minecraft` is the vanilla version inside the last profile when that one is
-/// a complete profile under another name; otherwise the last profile is it.
-fn merge_chain(mut chain: Vec<Value>, minecraft: Option<String>) -> Result<Value, String> {
-    let base = chain.pop().ok_or("版本继承链为空")?;
-    let client_id = base["id"].as_str().ok_or("原版元数据缺少 ID")?.to_owned();
-    let mut metadata = base;
-    for child in chain.into_iter().rev() {
-        metadata = merge_metadata(&metadata, &child)?;
-    }
-    metadata["_launcherBaseId"] = minecraft.unwrap_or_else(|| client_id.clone()).into();
-    metadata["_launcherClientId"] = client_id.into();
-    Ok(metadata)
-}
-
 #[cfg(test)]
 pub(crate) fn resolve_local_metadata(root: &Path, id: &str) -> Result<Value, String> {
     resolve_local_chain(root, id, None, &[]).map_err(LocalResolveError::into_message)
@@ -1335,12 +1046,12 @@ fn resolve_local_chain_owned(
         }
         if !listed_in_manifest {
             if first {
-                own_loader = crate::resources::profile_loader(&metadata);
+                own_loader = crate::version_context::profile_loader(&metadata);
                 has_parent = parent.is_some();
             }
-            crate::resources::apply_profile_loader(&metadata, &mut loader, &mut build);
+            crate::version_context::apply_profile_loader(&metadata, &mut loader, &mut build);
             if !first {
-                crate::resources::apply_profile_loader(&metadata, &mut parent_loader, &mut parent_build);
+                crate::version_context::apply_profile_loader(&metadata, &mut parent_loader, &mut parent_build);
             }
         }
         first = false;
@@ -1712,7 +1423,6 @@ pub(crate) async fn resolve_preview_metadata(
     Ok((base_id, metadata))
 }
 
-
 fn known_loader_profile(state: &LauncherState, id: &str) -> Result<bool, String> {
     if state.snapshot()?.instances.iter().any(|instance| {
         instance.version_id == id
@@ -1745,48 +1455,6 @@ fn known_loader_profile(state: &LauncherState, id: &str) -> Result<bool, String>
         || id.contains("_optifine")
         || id.starts_with("forge-")
         || id.starts_with("neoforge-"))
-}
-
-pub fn rules_allow(rules: Option<&Value>) -> bool {
-    rules_allow_feature(rules, None)
-}
-
-fn rules_allow_feature(rules: Option<&Value>, enabled: Option<&str>) -> bool {
-    let Some(rules) = rules.and_then(Value::as_array) else {
-        return true;
-    };
-    if rules.is_empty() {
-        return true;
-    }
-    let mut allow = false;
-    for rule in rules {
-        let os = &rule["os"];
-        if let Some(name) = os["name"].as_str() {
-            if name != "windows" {
-                continue;
-            }
-        }
-        if let Some(arch) = os["arch"].as_str() {
-            if !matches!(arch, "x86_64" | "amd64" | "x64") {
-                continue;
-            }
-        }
-        if let Some(pattern) = os["version"].as_str() {
-            if !regex::Regex::new(pattern).is_ok_and(|re| re.is_match("10.0")) {
-                continue;
-            }
-        }
-        if let Some(features) = rule["features"].as_object() {
-            if features
-                .iter()
-                .any(|(name, wanted)| wanted.as_bool() != Some(enabled == Some(name.as_str())))
-            {
-                continue;
-            }
-        }
-        allow = rule["action"].as_str() == Some("allow");
-    }
-    allow
 }
 
 #[derive(Clone, Debug)]
@@ -3226,7 +2894,7 @@ async fn prepare_client_alias(
     id: &str,
     client: &Download,
 ) -> Result<bool, String> {
-    use crate::{instances::sha256, loader_switch::owned_profile_key, storage::publish_archive_file};
+    use crate::{loader_switch::owned_profile_key, storage::{publish_archive_file, sha256}};
     let mut alias = Download { path: client_jar_path(root, id, false)?, ..client.clone() };
     if file_valid(&alias).await? {
         return Ok(false);
@@ -3749,14 +3417,6 @@ fn numeric_release(id: &str) -> Option<(u32, u32, u32)> {
         return None;
     }
     Some((major, minor, patch))
-}
-
-pub(crate) fn required_java_major(metadata: &Value) -> u32 {
-    metadata["javaVersion"]["majorVersion"]
-        .as_u64()
-        .and_then(|major| u32::try_from(major).ok())
-        .filter(|major| *major != 0)
-        .unwrap_or(8)
 }
 
 fn java_constraint(metadata: &Value, loader: Option<&str>) -> JavaConstraint {
@@ -4762,7 +4422,7 @@ pub async fn install_java(
                 let config = state.snapshot()?.config;
                 let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
                 let metadata = resolve_metadata(&state, &game_version, &root).await?;
-                let constraint = java_constraint(&metadata, crate::resources::detect_loader(&metadata));
+                let constraint = java_constraint(&metadata, crate::version_context::detect_loader(&metadata));
                 install_official_java(&state, Some(&app), &metadata, &config, &constraint, &identity_url, true).await
             }
             .await;
@@ -4855,11 +4515,6 @@ fn lwjgl_load_race(metadata: &Value) -> bool {
     let Some((series, patch)) = version.rsplit_once('.') else { return false };
     version == dll && matches!((series, patch.parse::<u32>()),
         ("3.1", Ok(6)) | ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
-}
-
-/// The game's own line that its graphics backend is up, so `lwjgl.dll` has loaded.
-pub(crate) fn graphics_backend_line(line: &str) -> bool {
-    line.contains("Backend library:") || line.contains("LWJGL Version:")
 }
 
 /// What tells one set of native libraries from another, and the names of the files that
@@ -5361,63 +5016,6 @@ fn launch_proxy_args(config: &Config, instance: Option<&Instance>, custom: &[Str
         .map_err(|error| error.code().to_owned())
 }
 
-pub(crate) fn custom_jvm_arguments(text: &str) -> Result<Vec<String>, String> {
-    let mut chars = text.chars().peekable();
-    let mut args = Vec::new();
-    let mut quote = None;
-    let mut current = String::new();
-    let mut started = false;
-    while let Some(ch) = chars.next() {
-        if ch.is_whitespace() && quote.is_none() {
-            if started {
-                args.push(std::mem::take(&mut current));
-                started = false;
-            }
-            continue;
-        }
-        started = true;
-        // Backslashes are literal unless a double quote follows: then each
-        // pair is one backslash, and an odd one left over escapes the quote.
-        if ch == '\\' {
-            let mut run = 1;
-            while chars.next_if_eq(&'\\').is_some() {
-                run += 1;
-            }
-            let before_quote = chars.peek() == Some(&'"');
-            current.extend(std::iter::repeat_n('\\', if before_quote { run / 2 } else { run }));
-            if before_quote && run % 2 == 1 {
-                chars.next();
-                current.push('"');
-            }
-            continue;
-        }
-        // Single quotes group values, path components and path-list entries.
-        // An apostrophe inside a word such as O'Brien remains literal.
-        let group_start = current.is_empty() || current.ends_with(['=', ':', '\\', '/', ';']);
-        match ch {
-            '"' | '\'' if quote == Some(ch) => quote = None,
-            '"' if quote.is_none() => quote = Some(ch),
-            '\'' if quote.is_none() && group_start => quote = Some(ch),
-            _ => current.push(ch),
-        }
-    }
-    if quote.is_some() {
-        return Err("JVM 参数引号不匹配".into());
-    }
-    if started {
-        args.push(current);
-    }
-    for argument in &args {
-        let name = argument.split_once('=').map_or(argument.as_str(), |(name, _)| name);
-        if !name.starts_with('-')
-            || matches!(name, "-jar" | "-cp" | "-classpath" | "--class-path" | "--module-path" | "-p" | "--module" | "-m")
-        {
-            return Err("自定义 JVM 参数不能覆盖主类、classpath 或响应文件".into());
-        }
-    }
-    Ok(args)
-}
-
 /// The launcher-controlled JVM options that come before the version's own
 /// arguments: heap, encoding, managed proxy flags, the user's custom options
 /// (never heap, main class, classpath or response files) and the temp folder.
@@ -5596,7 +5194,7 @@ async fn prepare_launch_install_and_java<'a>(
     let loader = instance
         .map(|instance| instance.loader.as_str())
         .filter(|loader| matches!(*loader, "forge" | "neoforge" | "fabric" | "quilt"))
-        .or_else(|| crate::resources::detect_loader(&metadata));
+        .or_else(|| crate::version_context::detect_loader(&metadata));
     let instance_pin = instance.is_some_and(|row| {
         row.java_path
             .as_deref()
@@ -5701,7 +5299,7 @@ async fn launch_prepared(
             .ok_or("认证服务未初始化")?;
         let (auth, saved, refreshed, id) = (auth.inner().clone(), state.clone(), app.clone(), account.id.clone());
         let (credentials, guard) = cancellable_account_check(&state.control, |cancel| async move {
-            let save = crate::auth_commands::SaveRefresh(&saved, Some(&refreshed));
+            let save = crate::auth::SaveRefresh(&saved, Some(&refreshed));
             auth.game_credentials_until_cancelled(&id, save, cancel).await
         }).await?;
         (Some(credentials), Some(guard))
@@ -5772,7 +5370,7 @@ async fn launch_prepared(
         &snapshot.config,
         instance,
         loader,
-        if auto { crate::resources::count_enabled_mods(&game_dir.join("mods")) } else { Ok(0) },
+        if auto { crate::version_context::count_enabled_mods(&game_dir.join("mods")) } else { Ok(0) },
         crate::memory::system_memory,
         java.is_64bit,
     );

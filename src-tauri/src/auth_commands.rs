@@ -1,107 +1,16 @@
 use base64::Engine as _;
 use crate::{
-    auth::{AuthService, AuthenticatedAccount, AuthlibLogin, DeviceLogin, DevicePoll, PlayerProfile},
+    auth::{AuthService, AuthenticatedAccount, AuthlibLogin, DeviceLogin, DevicePoll, PlayerProfile, SaveLogin, SaveRefresh, remember_existing},
     client_id::{builtin_client_id, resolve_client_id},
     errors::{AppResult, expected},
-    models::{Account, Config},
+    models::{Account, Config, Persisted},
     path_grants::{PathGrants, PathUse},
-    state::LauncherState,
+    state::{LauncherState, Shared},
+    storage::{offline_uuid, valid_username},
 };
 use std::sync::Arc;
-use tauri::{Emitter, State};
+use tauri::State;
 
-pub(crate) fn remember(state: &LauncherState, value: &AuthenticatedAccount) -> Result<(), String> {
-    state.update(|data| {
-        data.pending_credential_removals.remove(&value.id);
-        let previous = data.accounts.iter().position(|account| {
-            account.id == value.id
-                || account.uuid == value.uuid
-                    && account.account_type == value.account_type
-                    && account.authlib_server == value.authlib_server
-        });
-        let selected = previous
-            .and_then(|i| data.accounts.get(i))
-            .is_some_and(|a| a.is_selected)
-            || data.accounts.is_empty();
-        let account = Account {
-            id: value.id.clone(),
-            username: value.username.clone(),
-            uuid: value.uuid.clone(),
-            account_type: value.account_type.clone(),
-            is_selected: selected,
-            expires_at: value.expires_at,
-            skin_url: value.skin_url.clone(),
-            skin_model: value.skin_model.clone(),
-            authlib_server: value.authlib_server.clone(),
-        };
-        if let Some(i) = previous {
-            data.accounts[i] = account;
-        } else {
-            for account in &mut data.accounts {
-                account.is_selected = false;
-            }
-            let mut account = account;
-            account.is_selected = true;
-            data.accounts.push(account);
-        }
-        Ok(())
-    })
-}
-
-/// Saves a finished sign-in to the profile. Until the account itself is saved,
-/// its id waits in `pending_credential_removals`: a crash in between leaves a
-/// token that startup recovery deletes, and `remember` clears the entry in the
-/// same revision that adds the account.
-pub(crate) struct SaveLogin<'a>(pub(crate) &'a LauncherState);
-
-impl crate::auth::LoginCommit for SaveLogin<'_> {
-    fn reserve(&self, account_id: &str) -> Result<(), String> {
-        self.0.update(|data| {
-            if !data.accounts.iter().any(|account| account.id == account_id) {
-                data.pending_credential_removals.insert(account_id.to_owned());
-            }
-            Ok(())
-        })
-    }
-
-    fn commit(self, account: &AuthenticatedAccount) -> Result<(), String> {
-        remember(self.0, account)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SaveRefresh<'a>(pub(crate) &'a LauncherState, pub(crate) Option<&'a tauri::AppHandle>);
-
-impl crate::auth::LoginCommit for SaveRefresh<'_> {
-    fn commit(self, account: &AuthenticatedAccount) -> Result<(), String> {
-        remember_existing(self.0, account)?;
-        // A manual refresh already reloads the account list.
-        if let Some(app) = self.1 {
-            let _ = app.emit("launcher://accounts-changed", &account.id);
-        }
-        Ok(())
-    }
-}
-
-fn remember_existing(state: &LauncherState, value: &AuthenticatedAccount) -> Result<(), String> {
-    state.update(|data| {
-        let account = data
-            .accounts
-            .iter_mut()
-            .find(|account| {
-                account.id == value.id
-                    && account.uuid == value.uuid
-                    && account.account_type == value.account_type
-                    && account.authlib_server == value.authlib_server
-            })
-            .ok_or(crate::errors::ACCOUNT_SESSION_CHANGED)?;
-        account.username = value.username.clone();
-        account.expires_at = value.expires_at;
-        account.skin_model.clone_from(&value.skin_model);
-        account.skin_url.clone_from(&value.skin_url);
-        Ok(())
-    })
-}
 #[tauri::command]
 pub async fn begin_microsoft_login(
     state: State<'_, Arc<LauncherState>>,
@@ -420,6 +329,125 @@ fn service_status(
         "microsoftOverride": custom,
         "microsoftConfigured": builtin.is_some() || custom,
     })
+}
+
+#[tauri::command]
+pub fn add_offline_account(state: Shared<'_>, username: String) -> AppResult<Vec<Account>> {
+    add_offline_account_inner(&state, &username).map_err(expected)
+}
+
+pub(crate) fn add_offline_account_inner(state: &LauncherState, username: &str) -> Result<Vec<Account>, String> {
+    let username = username.trim().to_owned();
+    if !valid_username(&username) {
+        return Err("玩家名需为 3–16 位英文字母、数字或下划线".into());
+    }
+    state.update(|data| {
+        // An online account may have the same player name; its UUID is another one.
+        if data.accounts.iter().any(|a| a.account_type == "offline" && a.username == username) {
+            return Err("此离线账号已存在".into());
+        }
+        data.accounts.push(Account {
+            id: uuid::Uuid::new_v4().to_string(),
+            uuid: offline_uuid(&username),
+            username,
+            account_type: "offline".into(),
+            is_selected: data.accounts.is_empty(),
+            ..Default::default()
+        });
+        Ok(data.accounts.clone())
+    })
+}
+
+#[tauri::command]
+pub fn select_account(state: Shared<'_>, account_id: String) -> Result<Vec<Account>, String> {
+    state.update(|data| {
+        if !data.accounts.iter().any(|a| a.id == account_id) {
+            return Err("账号不存在".into());
+        }
+        for account in &mut data.accounts {
+            account.is_selected = account.id == account_id;
+        }
+        Ok(data.accounts.clone())
+    })
+}
+
+#[tauri::command]
+pub fn remove_account(
+    state: Shared<'_>,
+    auth: State<'_, Arc<crate::auth::AuthService>>,
+    account_id: String,
+) -> AppResult<Vec<Account>> {
+    remove_account_inner(&state, &auth, account_id).map_err(expected)
+}
+
+pub(crate) fn remove_account_inner(
+    state: &LauncherState,
+    auth: &crate::auth::AuthService,
+    account_id: String,
+) -> Result<Vec<Account>, String> {
+    let snapshot = state.snapshot()?;
+    let account = snapshot
+        .accounts
+        .iter()
+        .find(|account| account.id == account_id);
+    if account.is_none() && !snapshot.pending_credential_removals.contains(&account_id) {
+        return Err("账号不存在".into());
+    }
+    if account.is_some_and(|account| account.account_type == "offline") {
+        return state.update(|data| detach_account(data, &account_id));
+    }
+    auth.remove_account_transaction(
+        &account_id,
+        || {
+            state.update(|data| {
+                let remaining = if data.accounts.iter().any(|account| account.id == account_id) {
+                    detach_account(data, &account_id)?
+                } else if data.pending_credential_removals.contains(&account_id) {
+                    // Explicit retry of a previously committed removal.
+                    data.accounts.clone()
+                } else {
+                    return Err("账号不存在".into());
+                };
+                data.pending_credential_removals.insert(account_id.clone());
+                Ok(remaining)
+            })
+        },
+        || {
+            state.update(|data| {
+                data.pending_credential_removals.remove(&account_id);
+                Ok(())
+            })
+        },
+    )
+}
+
+pub(crate) fn detach_account(data: &mut Persisted, account_id: &str) -> Result<Vec<Account>, String> {
+    if !data.accounts.iter().any(|a| a.id == account_id) {
+        return Err("账号不存在".into());
+    }
+    data.accounts.retain(|a| a.id != account_id);
+    if !data.accounts.iter().any(|a| a.is_selected) {
+        if let Some(account) = data.accounts.first_mut() {
+            account.is_selected = true;
+        }
+    }
+    Ok(data.accounts.clone())
+}
+
+#[tauri::command]
+pub async fn start_microsoft_login(
+    state: Shared<'_>,
+    auth: State<'_, Arc<crate::auth::AuthService>>,
+    request_id: Option<String>,
+) -> Result<crate::auth::DeviceLogin, String> {
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let client_id =
+                crate::auth_commands::effective_client_id(&state.snapshot()?.config, builtin_client_id());
+            auth.begin_microsoft(&client_id).await
+        })
+        .await
 }
 
 #[cfg(test)]

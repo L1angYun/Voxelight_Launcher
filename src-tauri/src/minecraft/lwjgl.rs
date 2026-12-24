@@ -1,8 +1,8 @@
 //! Optional core DLL for an otherwise unmodified Minecraft launch.
 
 use crate::{
-    launch_files::PatchedLwjgl,
-    minecraft::{classpath_artifact, custom_jvm_arguments, native_download, rules_allow},
+    jvm_arguments::custom_jvm_arguments, launch_files::PatchedLwjgl, merged_profile::rules_allow,
+    minecraft::{classpath_artifact, native_download},
     models::{Instance, JavaRuntime},
     patched_lwjgl::{self, Build},
     state::LauncherState,
@@ -289,7 +289,7 @@ impl Launch<'_> {
         const MISMATCH: &str = "unpacked lwjgl.dll does not match Mojang's file";
         let dll = safe_join(self.natives, "lwjgl.dll").map_err(|_| MISMATCH)?;
         if (build.entry == "lwjgl.dll" || dll.try_exists().map_err(|_| MISMATCH)?)
-            && crate::instances::sha256(&dll).as_deref() != Ok(build.original_sha256)
+            && crate::storage::sha256(&dll).as_deref() != Ok(build.original_sha256)
         {
             return Err(MISMATCH);
         }
@@ -427,7 +427,7 @@ impl Applied {
             latest.config.use_patched_lwjgl && latest.patched_lwjgl_generation == self.generation
                 && latest.instances.iter().any(|row| row.id == self.instance_id
                     && row.failed_patched_lwjgl_sha256.as_deref() != Some(&self.info.sha256))
-        }) && crate::instances::sha256(Path::new(&self.path)).as_deref() == Ok(self.info.sha256.as_str())
+        }) && crate::storage::sha256(Path::new(&self.path)).as_deref() == Ok(self.info.sha256.as_str())
     }
 
     pub(super) fn observe(&self, line: &str) {

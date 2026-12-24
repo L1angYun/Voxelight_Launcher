@@ -1,6 +1,5 @@
-
 use crate::{
-    instance_paths::version_instance_for_launch, minecraft::*,
+    instance_paths::version_instance_for_launch, merged_profile::merge_metadata, minecraft::*,
     parts::range_server::{RangeServer, Scripted},
     sources::{BMCLAPI_HOST, BMCLAPI_ORIGIN, mapped_bmclapi_url, validate_mirror_file_redirect},
 };
@@ -728,7 +727,6 @@ fn m08_scan_rejects_oversized_version_profile_before_parsing_it() {
     assert!(!versions[0].launchable);
     assert!(versions[0].reason.as_deref().unwrap().contains("8 MiB"));
 }
-
 
 struct TestServer {
     address: String,
@@ -1544,7 +1542,7 @@ fn a_merged_version_names_the_minecraft_version_it_contains() {
         let fixture = merged_fixture(&format!("merged-names-{label}"), change);
         assert!(fixture.scan().launchable, "{label}");
         assert_eq!(
-            crate::resources::context_for_version(&fixture.root, MERGED_ID).unwrap(),
+            crate::version_context::context_for_version(&fixture.root, MERGED_ID).unwrap(),
             ("1.20.4".to_owned(), Some("fabric".to_owned())),
             "{label}"
         );
@@ -1572,7 +1570,7 @@ fn a_complete_version_without_a_recorded_version_is_named_by_its_client() {
             zip.finish().unwrap();
             assert!(fixture.scan().launchable, "{label}");
             assert_eq!(
-                crate::resources::context_for_version(&fixture.root, MERGED_ID).unwrap().0, "1.20.4",
+                crate::version_context::context_for_version(&fixture.root, MERGED_ID).unwrap().0, "1.20.4",
                 "{label}: content is matched with the version the client names"
             );
             // This JAR is not Mojang's, so the preparation goes on to fetch
@@ -1600,7 +1598,7 @@ fn a_merged_version_kept_only_as_patches_prepares() {
         });
         assert!(fixture.scan().launchable);
         assert_eq!(
-            crate::resources::context_for_version(&fixture.root, MERGED_ID).unwrap(),
+            crate::version_context::context_for_version(&fixture.root, MERGED_ID).unwrap(),
             ("1.20.4".to_owned(), Some("fabric".to_owned()))
         );
         let metadata = fixture.prepare().await.unwrap();
@@ -1638,7 +1636,7 @@ fn a_copied_complete_profile_uses_its_sources_verified_client() {
         }).to_string()).unwrap();
         crate::instances::sync_version_instances(&state).unwrap();
         let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Custom").unwrap();
-        crate::commands::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
+        crate::instance_creation::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
         let offline = |url: &str| panic!("unexpected request for {url}");
         let original = resolve_metadata_resolved(&state, "Custom", &root, "official", &offline).await.unwrap();
         let copy = resolve_metadata_resolved(&state, "Second", &root, "official", &offline).await.unwrap();
@@ -1668,7 +1666,7 @@ fn a_copy_whose_minecraft_version_nobody_names_starts_as_it_was_written() {
         }).to_string()).unwrap();
         crate::instances::sync_version_instances(&state).unwrap();
         let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Old").unwrap();
-        crate::commands::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
+        crate::instance_creation::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
         let offline = |url: &str| panic!("unexpected request for {url}");
         let copy = resolve_metadata_resolved(&state, "Second", &root, "official", &offline).await.unwrap();
         assert_eq!(copy["downloads"]["client"]["sha1"], format!("{:x}", Sha1::digest(b"client")));
@@ -1695,7 +1693,7 @@ fn a_rescan_keeps_an_unnamed_launcher_owned_copy_launchable() {
         }).to_string()).unwrap();
         crate::instances::sync_version_instances(&state).unwrap();
         let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Old").unwrap();
-        crate::commands::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
+        crate::instance_creation::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
 
         crate::instances::sync_version_instances(&state).unwrap();
         let copy = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Second").unwrap();
@@ -2577,7 +2575,7 @@ fn base_client_uses_the_verified_private_copy_and_repairs_owned_files() {
         assert_eq!(fs::read(&public).unwrap(), client);
         fs::write(&public, b"old").unwrap();
         state.update(|data| {
-            data.owned_profiles.insert(crate::loader_switch::owned_profile_key(&public), crate::instances::sha256(&public)?);
+            data.owned_profiles.insert(crate::loader_switch::owned_profile_key(&public), crate::storage::sha256(&public)?);
             Ok(())
         }).unwrap();
         prepare("source-test").await.unwrap();
@@ -3896,7 +3894,6 @@ fn loader_mirror_rejects_invalid_metadata_and_falls_back_to_publisher() {
     });
 }
 
-
 #[test]
 fn official_installer_sidecar_is_not_mappable_and_fails_closed() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -5165,7 +5162,6 @@ fn u0826_java_runtime_serializes_bitness_for_the_settings_ipc() {
     assert!(value.get("is_64bit").is_none());
 }
 
-
 #[test]
 fn maven_coordinates_and_java_versions_are_parsed() {
     assert_eq!(
@@ -5985,7 +5981,6 @@ fn u0266_bytes_left_by_another_source_in_an_earlier_run_still_restart_from_zero(
     assert_eq!(server.header(1, "range").as_deref(), Some("bytes=1048576-"));
     assert_eq!(fs::read(&fixture.file.path).unwrap(), bytes);
 }
-
 
 #[test]
 fn c11_a_large_game_file_is_fetched_in_parallel_ranges_on_the_task_connections() {
