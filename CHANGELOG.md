@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0-beta.4] - 2026-12-24
+
 ### Added
 
 - **The weather outside your window.** Choose Local weather on Home or under Settings, Appearance, and the animated world follows the real weather where you are. It uses the location from Windows, or a town you pick yourself. Nothing is requested until you choose it. The data comes from Open-Meteo, which gets a position rounded to about 10 km, and the name you type when you look up a town.
