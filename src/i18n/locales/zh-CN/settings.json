@@ -468,7 +468,7 @@
     },
     "toolSummary": "已开放精选工具集：共 {{total}} 项启动器工具（{{readOnly}} 项只读、{{controlled}} 项受控写入）。绝不暴露任意 Shell 命令、越界路径或任何密钥读取。",
     "proactive": "游戏崩溃时自动唤醒 Lumen",
-    "proactiveDescription": "设置好 Lumen 后，游戏异常退出时会自动打开 Lumen。如果没有正在处理的请求或待确认的操作，Lumen 会自动向所选服务发送只读诊断请求，否则会将问题填入输入框。",
+    "proactiveDescription": "设置好 Lumen 后，游戏异常退出时会自动打开 Lumen，并向所选服务发送一次只读诊断请求。如果 Lumen 正在处理别的请求，或有操作等你确认，会等它们结束后再发送。在这之前关闭 Lumen，就不会发送。",
     "openDialog": "打开 Lumen（{{shortcut}}）",
     "ready": "就绪",
     "mcpTitle": "本地 MCP 服务",

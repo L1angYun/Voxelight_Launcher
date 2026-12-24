@@ -468,7 +468,7 @@
     },
     "toolSummary": "已開放精選工具集：共 {{total}} 項啟動器工具（{{readOnly}} 項唯讀、{{controlled}} 項受控寫入）。絕不暴露任意 Shell 指令、越界路徑或任何金鑰讀取。",
     "proactive": "遊戲崩潰時自動喚醒 Lumen",
-    "proactiveDescription": "設定好 Lumen 後，遊戲異常結束時會自動開啟 Lumen。如果沒有正在處理的請求或待確認的操作，Lumen 會自動向所選服務傳送唯讀診斷請求，否則會將問題填入輸入欄。",
+    "proactiveDescription": "設定好 Lumen 後，遊戲異常結束時會自動開啟 Lumen，並向所選服務傳送一次唯讀診斷請求。如果 Lumen 正在處理別的請求，或有操作等你確認，會等它們結束後再傳送。在這之前關閉 Lumen，就不會傳送。",
     "openDialog": "開啟 Lumen（{{shortcut}}）",
     "ready": "就緒",
     "mcpTitle": "本機 MCP 服務",

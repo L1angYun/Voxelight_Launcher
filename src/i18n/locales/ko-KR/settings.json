@@ -468,7 +468,7 @@
     },
     "toolSummary": "런처 도구는 총 {{total}}개입니다(읽기 전용 {{readOnly}}개, 권한에 따라 쓰기 가능 {{controlled}}개). 임의의 셸 명령을 실행하거나 런처 디렉터리 외부에 접근하거나 비밀 정보를 읽을 수 없습니다.",
     "proactive": "크래시 시 Lumen 자동 호출",
-    "proactiveDescription": "게임이 비정상적으로 종료되면 Lumen이 열리고 원인 분석을 위해 선택한 서비스에 읽기 전용 요청을 자동으로 보낼 수 있습니다.",
+    "proactiveDescription": "게임이 비정상적으로 종료되면 Lumen이 열리고 원인 분석을 위해 선택한 서비스에 읽기 전용 요청을 자동으로 보낼 수 있습니다. Lumen이 다른 요청을 처리 중이거나 승인을 기다리는 중이면 끝난 뒤에 보냅니다. 그 전에 Lumen을 닫으면 보내지 않습니다.",
     "openDialog": "Lumen 열기 ({{shortcut}})",
     "ready": "준비됨",
     "mcpTitle": "로컬 MCP 서버",

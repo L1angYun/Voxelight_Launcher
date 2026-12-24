@@ -471,7 +471,7 @@
     },
     "toolSummary": "Conjunto de herramientas seleccionado: {{total}} herramientas del iniciador ({{readOnly}} de solo lectura, {{controlled}} de escritura controlada). Nunca se exponen comandos arbitrarios de consola, rutas externas al iniciador ni lectura de secretos.",
     "proactive": "Abrir Lumen tras un cierre inesperado",
-    "proactiveDescription": "Si el juego se cierra de forma inesperada, Lumen puede abrirse y enviar automáticamente una solicitud de solo lectura al servicio elegido para analizar el fallo.",
+    "proactiveDescription": "Si el juego se cierra de forma inesperada, Lumen puede abrirse y enviar automáticamente una solicitud de solo lectura al servicio elegido para analizar el fallo. Si Lumen está ocupado o espera tu aprobación, la solicitud se envía después. Si cierras Lumen antes, se cancela.",
     "openDialog": "Abrir Lumen ({{shortcut}})",
     "ready": "Listo",
     "mcpTitle": "Servidor MCP local",

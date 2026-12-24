@@ -471,7 +471,7 @@
     },
     "toolSummary": "Curated toolset: {{total}} launcher tools ({{readOnly}} read-only, {{controlled}} controlled write). Arbitrary shell commands, paths outside launcher directories, and secret reads are never exposed.",
     "proactive": "Open Lumen on game crashes",
-    "proactiveDescription": "After an unexpected game exit, Lumen can open and automatically send a read-only request to the selected service to help diagnose the crash.",
+    "proactiveDescription": "After an unexpected game exit, Lumen can open and automatically send a read-only request to the selected service to help diagnose the crash. If Lumen is busy or waiting for your approval, the request is sent afterwards. Closing Lumen before that cancels it.",
     "openDialog": "Open Lumen ({{shortcut}})",
     "ready": "Ready",
     "mcpTitle": "Local MCP server",

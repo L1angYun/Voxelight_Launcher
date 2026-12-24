@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **The note under automatic crash diagnosis says what happens.** In Chinese it promised that a question waits in the input box while Lumen is busy. Lumen sends it once it is free, and closing Lumen before that cancels it. The note now says so in every language.
 - **Deleting content leaves no empty folder behind.** When an antivirus scanner still had the deleted files open, an empty work folder could stay next to your mods until the next start. The launcher now waits for the scanner, and does the same when it finishes an interrupted delete.
 
 ## [0.8.0-beta.4] - 2026-12-24
@@ -108,6 +109,16 @@ The first 0.8.0 beta adds motion to Home, world backups and shortcut help. Choos
 ### Fixed
 
 - **The update dialog has one scrollbar.** Long release notes now fit the space below the download progress. You can scroll to the end while the progress and Cancel button stay in view.
+
+## [0.7.4] - 2026-12-21
+
+This stable update improves crash diagnosis, keeps launch progress moving forward and fixes scrolling in the update window.
+
+### Fixed
+
+- **Crash diagnosis keeps the exception chain.** Lumen can read a complete redacted report when it fits and request more pages of longer reports and logs. Listing OpenGL in the system details no longer turns a mod failure into a graphics diagnosis. When a game appends to the previous log, diagnosis and the log viewer skip entries from the previous launch.
+- **Launch progress stays on track.** The percentage follows the whole launch as file counters reset. A new attempt starts fresh.
+- **The update dialog has one scrollbar.** Long release notes fit below the download progress, with the Cancel button still in view.
 
 ## [0.7.3] - 2026-12-20
 
