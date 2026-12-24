@@ -8,7 +8,7 @@
   margin-block: calc(-1 * var(--space-1));
   margin-inline-start: var(--space-2);
   padding: var(--space-1) var(--space-2);
-  color: var(--accent-ink);
+  color: var(--accent-ink-on-glass);
   font: var(--type-caption-strong);
   background: transparent;
   border: 0;

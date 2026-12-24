@@ -145,6 +145,7 @@
   --accent-active: #0065c0;
   --accent-foreground: #ffffff;
   --accent-ink: #399af9;
+  --accent-ink-on-glass: var(--accent-ink);
   --accent-indicator: #077bd7;
   --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --accent-border: color-mix(in oklab, var(--accent-indicator) 50%, transparent);
@@ -405,6 +406,9 @@
   --accent-hover: #006cc7;
   --accent-active: #0059b3;
   --accent-ink: #006fca;
+  /* Light glass is a step darker than the reading plane, most of all over the
+     dark ground behind Home. */
+  --accent-ink-on-glass: color-mix(in oklab, var(--accent-ink) 68%, var(--text-primary));
   --accent-indicator: #0078d4;
   --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
   --accent-edge: inset 0 0 0 1px color-mix(in oklab, var(--accent-indicator) 45%, transparent);

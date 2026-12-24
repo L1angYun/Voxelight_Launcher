@@ -46,6 +46,18 @@
     background: var(--layer-inner);
     box-shadow: var(--edge-layer-inner);
   }
+  /* The world's light comes through the frost, most of all under the sheen at
+     a panel's top corner, and some text stands on the world itself. On a dark
+     page the quietest text is a step closer to the secondary tier for it. */
+  :root:not([data-theme="light"])[data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] {
+    --text-tertiary: color-mix(in oklab, var(--text-secondary) 94%, var(--surface-panel));
+    /* A search field or a segmented track on the bare world is a well there,
+       so its quiet text does not compete with a lit slope behind it. */
+    & :is(
+      .vx-search-field:not(:is(.vx-overlay-surface, .vx-detail-drawer) *),
+      .vx-selection:not(:is(.vx-rail, .vx-panel, .vx-card, .vx-overlay-surface, .vx-detail-drawer) *)
+    ) { background-image: linear-gradient(var(--layer-well), var(--layer-well)); }
+  }
   .vx-glass-provider { --vx-panel-frost: 76%; }
   :root[data-theme="light"] .vx-glass-provider { --vx-panel-frost: 70%; }
   .vx-app-body:has(> .vx-app-background[data-visible="true"]) { --vx-panel-frost: 90%; }

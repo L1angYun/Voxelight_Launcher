@@ -147,6 +147,8 @@
   /* A leaving group or card keeps its place by its offsets, so each level is the
      one its children are measured from, whether or not it is moving itself. */
   .vx-library-content, .vx-library-group { position: relative; }
+  /* The group headings stand on the world itself, not on a panel. */
+  .vx-library-content .vx-section-heading__count { color: var(--text-secondary); }
   /* A leaving card or group keeps the transform it was seen with: the pop
      offsets do not include a glide or an entry rise, and fading there would
      jump it to the layout place. */

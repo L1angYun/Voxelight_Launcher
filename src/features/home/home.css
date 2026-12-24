@@ -220,6 +220,8 @@
 }
 .vx-home__empty.vx-empty { align-items: flex-start; padding: 0; text-align: start; }
 .vx-home__empty.vx-empty > h2 { font: var(--type-section); }
+/* The first thing a new player reads here, not a hint. */
+.vx-home__empty.vx-empty > p { color: var(--text-secondary); }
 .vx-home__empty-actions {
   display: flex;
   width: 100%;
