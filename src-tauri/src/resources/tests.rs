@@ -1,8 +1,20 @@
 use crate::{
+    downloads::CANCELLED, errors::resources::MODRINTH_RATE_LIMITED,
+    instance_guards::{require_target_stopped, target_running},
+    local_resources::{DeleteResourceGroup, DeleteResourcesResult, delete_local_resources_inner, local_resource, toggle_resource_for_state},
+    models::{Instance, Persisted},
+    modrinth_api::{Dependency, FileHashes, ResourceFile, TEST_ENDPOINTS, TestEndpoints, cdn_url},
     parts::range_server::{RangeServer, Scripted},
-    resources::*,
-    version_context::{count_enabled_mods, detect_loader, loader_version, version_context},
+    resource_deletion::{DELETE_COMMITTED, DELETE_INTENT, DELETE_STAGE_PREFIX, DeleteEntry, DeleteIntent, delete_batch_using, recover_deletion, recover_interrupted_deletions, require_no_deletions, write_delete_intent},
+    resource_downloads::{download_verified_progress, refused, resource_parts},
+    resource_projects::modrinth_details, resource_targets::PREPARED_INSTALL,
+    resource_tasks::finish_resource_task, resource_transactions,
+    resource_updates::{CheckOwner, check_resource_updates_for_state, check_target, curseforge_part, recover_resource_update_inner},
+    resources::*, storage::validate_id,
+    version_context::{count_enabled_mods, detect_loader, loader_version, resource_directory, version_context},
 };
+use sha2::{Digest, Sha512};
+use std::{collections::HashSet, fs, io::Read, path::{Path, PathBuf}, time::Duration};
 
 #[test]
 fn c5_count_enabled_mods_counts_only_enabled_top_level_jar_files() {
@@ -88,7 +100,11 @@ fn a4_pinned_create_writers_keep_reservation_preflight_and_same_root_order() {
             remaining = next;
         }
     }
-    let mr = include_str!("../resources.rs");
+    let mr = concat!(
+        include_str!("../resources.rs"),
+        include_str!("../resource_targets.rs"),
+        include_str!("../resource_tasks.rs"),
+    );
     let cf = include_str!("../curseforge.rs");
     ordered(&section(mr, "pub(crate) async fn with_reserved_resource_task<"), &[
         "claim_resource(id, request)", "wait_for_turn(&state.operation, id).await", "task.await",
@@ -113,7 +129,12 @@ fn a4_pinned_create_writers_keep_reservation_preflight_and_same_root_order() {
 
 #[test]
 fn a4_resource_writers_take_the_operation_lock_and_check_running_before_the_writer() {
-    let modrinth = include_str!("../resources.rs");
+    let modrinth = concat!(
+        include_str!("../resources.rs"),
+        include_str!("../local_resources.rs"),
+        include_str!("../resource_updates.rs"),
+        include_str!("../resource_tasks.rs"),
+    );
     let curseforge = include_str!("../curseforge.rs");
     // Extend this table in C6 if installing an exact version adds a separate writer.
     const LOCK: &str = "let _operation = state.operation.lock().await;";
@@ -402,16 +423,16 @@ fn follow_c10_refresh_retries_after_reconnect_but_skips_busy_games() {
     crate::modpacks::cleanup_stale_pack_staging_at_startup(&fixture.state);
     fs::rename(offline, &fixture.game).unwrap();
     let busy = fixture.state.operation.try_lock().unwrap();
-    crate::instances::sync_version_instances_reporting(&fixture.state).unwrap();
+    crate::instance_scan::sync_version_instances_reporting(&fixture.state).unwrap();
     assert!(stage.is_dir());
     drop(busy);
-    crate::instances::sync_version_instances_reporting(&fixture.state).unwrap();
+    crate::instance_scan::sync_version_instances_reporting(&fixture.state).unwrap();
     assert_eq!(fs::read(directory.join("A.jar")).unwrap(), b"original");
     assert!(!stage.exists());
     let stage = interrupted_delete_stage(&directory);
     fs::remove_file(directory.join("A.jar")).unwrap();
     fixture.mark_running();
-    crate::instances::sync_version_instances_reporting(&fixture.state).unwrap();
+    crate::instance_scan::sync_version_instances_reporting(&fixture.state).unwrap();
     assert!(stage.is_dir() && !directory.join("A.jar").exists());
 }
 
@@ -1490,7 +1511,7 @@ fn explicit_recovery_refuses_a_running_version_directory_without_moving_files() 
     let directory = resource_directory(&data, "fabric-test", None, ResourceKind::Mod).unwrap();
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("mod.jar"), b"original").unwrap();
-    let before = crate::instances::collect_files(&directory).unwrap();
+    let before = crate::file_inventory::collect_files(&directory).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let transaction = game_directory
         .join(".launcher-resource-history")
@@ -1500,7 +1521,7 @@ fn explicit_recovery_refuses_a_running_version_directory_without_moving_files() 
     fs::rename(&directory, transaction.join("before")).unwrap();
     fs::create_dir_all(transaction.join("next")).unwrap();
     fs::write(transaction.join("next/mod.jar"), b"new").unwrap();
-    let after = crate::instances::collect_files(&transaction.join("next")).unwrap();
+    let after = crate::file_inventory::collect_files(&transaction.join("next")).unwrap();
     fs::write(
         transaction.join("journal.json"),
         serde_json::to_vec(&serde_json::json!({
@@ -2886,8 +2907,8 @@ fn a_resource_create_hides_only_the_loader_folder_its_own_install_created() {
         let reused = run(&state, &task, request).unwrap().created().unwrap();
         assert_eq!(reused.instance.derived_from, None, "{source:?}");
     }
-    crate::instances::sync_version_instances(&state).unwrap();
-    let mut visible: Vec<String> = crate::instances::visible_instances(&state.snapshot().unwrap())
+    crate::instance_scan::sync_version_instances(&state).unwrap();
+    let mut visible: Vec<String> = crate::instance_records::visible_instances(&state.snapshot().unwrap())
         .into_iter()
         .map(|instance| instance.version_id)
         .collect();
@@ -3185,7 +3206,10 @@ fn u0256_a_pinned_shader_create_accepts_the_version_a_latest_run_chose() {
 #[test]
 fn c7_every_resource_install_takes_the_one_request_path() {
     let resources = crate::storage::executable_source(include_str!("../resources.rs"));
-    let curseforge = crate::storage::executable_source(include_str!("../curseforge.rs"));
+    let curseforge = crate::storage::executable_source(concat!(
+        include_str!("../curseforge.rs"),
+        include_str!("../resources.rs"),
+    ));
     let downloads = crate::storage::executable_source(include_str!("../download_commands.rs"));
     let body = |source: &str, marker: &str| -> String {
         source.split_once(marker).unwrap_or_else(|| panic!("{marker}")).1.split_once("\n}").unwrap().0.to_owned()

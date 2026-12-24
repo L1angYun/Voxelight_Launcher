@@ -11,7 +11,7 @@
 //! installation folder), then clean up. A failure writes helper.log,
 //! shows the error with the log path and starts the old launcher again.
 
-use crate::updates::process::{self, Identity};
+use crate::process_identity::{self, Identity};
 use std::{ffi::OsString, io::Write, path::{Path, PathBuf}, time::Duration};
 
 pub(crate) const ARGUMENT: &str = "--update-helper";
@@ -363,7 +363,7 @@ pub(crate) fn run(inputs: &Inputs, root: &Path, deps: &dyn Deps) -> Outcome {
 /// check is kept and waited on, so a reused PID is never waited for.
 #[derive(Default)]
 pub(crate) struct System {
-    parent: std::cell::RefCell<Option<process::Held>>,
+    parent: std::cell::RefCell<Option<process_identity::Held>>,
 }
 
 fn with_environment(command: &mut std::process::Command, environment: Option<&[(OsString, OsString)]>) {
@@ -404,22 +404,22 @@ pub(crate) fn installer_command(
 
 impl Deps for System {
     fn own(&self) -> Option<Identity> {
-        process::current()
+        process_identity::current()
     }
     fn parent_alive(&self, parent: Identity) -> bool {
-        let held = process::open_alive(parent);
+        let held = process_identity::open_alive(parent);
         let alive = held.is_some();
         *self.parent.borrow_mut() = held;
         alive
     }
     fn wait_parent(&self, _: Identity, timeout: Duration) -> bool {
-        self.parent.borrow().as_ref().is_some_and(|held| process::wait_held(held, timeout))
+        self.parent.borrow().as_ref().is_some_and(|held| process_identity::wait_held(held, timeout))
     }
     fn others_running(&self, launcher: &Path) -> Result<bool, String> {
-        process::other_users(launcher, None)
+        process_identity::other_users(launcher, None)
     }
     fn user_environment(&self) -> Option<Vec<(OsString, OsString)>> {
-        process::user_environment()
+        process_identity::user_environment()
     }
     fn run_installer(
         &self,
@@ -444,7 +444,7 @@ impl Deps for System {
         let _ = out.flush();
     }
     fn show_error(&self, message: &str) {
-        process::show_error(message);
+        process_identity::show_error(message);
     }
     fn relaunch(&self, launcher: &Path, environment: Option<&[(OsString, OsString)]>) {
         let mut command = std::process::Command::new(launcher);

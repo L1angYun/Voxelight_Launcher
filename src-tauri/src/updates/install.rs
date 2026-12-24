@@ -1,11 +1,9 @@
 //! Install on exit (HSR `PrepareInstallAsync`): only when the launcher is
 //! idle, hand the verified installer to a helper copy of this executable,
 //! wait for its READY, then exit while still holding the operation lock.
-use super::download::StagedUpdate;
-use super::helper::{self, env};
-use super::process::{self, Identity};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+
+use crate::{process_identity::{self, Identity}, updates::{download::StagedUpdate, helper::{self, env}}};
+use std::{path::{Path, PathBuf}, time::Duration};
 
 const HANDSHAKE: Duration = Duration::from_secs(30);
 
@@ -159,5 +157,5 @@ pub(crate) async fn hand_off(command: std::process::Command) -> Result<(), Strin
 }
 
 pub(crate) fn current_identity() -> Result<Identity, String> {
-    process::current().ok_or_else(|| "无法确认启动器进程身份".into())
+    process_identity::current().ok_or_else(|| "无法确认启动器进程身份".into())
 }

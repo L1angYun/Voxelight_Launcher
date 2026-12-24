@@ -1550,7 +1550,7 @@ async fn queued_launch(state: &Arc<LauncherState>, notes: &str) -> Result<(), to
         .control
         .reserve_launch("1.21.1", Some("inst-1".into()))
         .map_err(tools::ToolExecError::Failed)?;
-    let outcome = crate::minecraft::with_launch_preparation(state, &task, "1.21.1", Some("inst-1"), |_| async {
+    let outcome = crate::game_launch::with_launch_preparation(state, &task, "1.21.1", Some("inst-1"), |_| async {
         state.update(|data| {
             data.instances[0].notes = notes.into();
             Ok(())
@@ -1586,7 +1586,7 @@ async fn queued_resource_install(state: &Arc<LauncherState>) -> Result<(), tools
         .reserve_resource(request.clone())
         .map_err(tools::ToolExecError::Failed)?;
     let jar = queued_jar(state);
-    let outcome = crate::resources::with_reserved_resource_task(state, &task, request, async {
+    let outcome = crate::resource_tasks::with_reserved_resource_task(state, &task, request, async {
         std::fs::write(&jar, b"queued").map_err(|error| crate::errors::AppError::from(error.to_string()))
     })
     .await;
@@ -1785,12 +1785,18 @@ fn mcp_stop_cancels_the_tasks_its_calls_left_waiting() {
 #[test]
 fn launcher_actions_behind_waiting_writes_ask_for_the_lock_before_anything_else() {
     let actions = [
-        (include_str!("../instances.rs"), "pub(crate) async fn update_instance_notes_inner("),
-        (include_str!("../instances.rs"), "pub(crate) async fn update_instance_safe_settings("),
+        (concat!(
+            include_str!("../instances.rs"),
+            include_str!("../instance_backups.rs"),
+        ), "pub(crate) async fn update_instance_notes_inner("),
+        (concat!(
+            include_str!("../instances.rs"),
+            include_str!("../instance_backups.rs"),
+        ), "pub(crate) async fn update_instance_safe_settings("),
         (include_str!("../instance_creation.rs"), "pub(crate) async fn copy_instance_inner("),
-        (include_str!("../instances.rs"), "pub(crate) async fn backup_instance_for_state("),
-        (include_str!("../resources.rs"), "pub(crate) async fn toggle_resource_for_state("),
-        (include_str!("../resources.rs"), "pub(crate) async fn update_resource_for_state("),
+        (include_str!("../instance_backups.rs"), "pub(crate) async fn backup_instance_for_state("),
+        (include_str!("../local_resources.rs"), "pub(crate) async fn toggle_resource_for_state("),
+        (include_str!("../resource_updates.rs"), "pub(crate) async fn update_resource_for_state("),
         (include_str!("../content.rs"), "pub(crate) async fn toggle_world_datapack_for_state("),
         (include_str!("../servers.rs"), "pub(crate) async fn save_server_for_state("),
     ];
@@ -2147,7 +2153,7 @@ fn a_write_whose_own_task_already_ran_reports_its_real_error() {
                 .map_err(tools::ToolExecError::Failed)?;
             let inner = state.clone();
             let outcome: Result<(), String> =
-                crate::minecraft::with_launch_preparation(&state, &task, "1.21.1", Some("inst-1"), |_| async move {
+                crate::game_launch::with_launch_preparation(&state, &task, "1.21.1", Some("inst-1"), |_| async move {
                     // Its own task is running when another launch of the same version appears.
                     inner.control.enqueue("launch", "1.21.1", "Minecraft 1.21.1")?;
                     tokio::task::yield_now().await;
@@ -2188,7 +2194,7 @@ fn managed_clone_and_loader_keep_the_checked_lock_until_the_write_finishes() {
     let clone = copy.find("clone_instance_for_state_locked(").unwrap();
     assert!(locked < clone && !copy[locked..clone].contains("drop("));
 
-    let instances = crate::storage::executable_source(include_str!("../instances.rs"));
+    let instances = crate::storage::executable_source(include_str!("tools.rs"));
     let loader = instances.split_once("pub(crate) async fn change_instance_loader_for_state(").unwrap().1;
     let (loader, _) = loader.split_once("\n}").unwrap();
     let locked = loader.find(".try_lock()").unwrap();

@@ -6,7 +6,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ResourceRequest {
@@ -161,4 +160,12 @@ pub(crate) fn validate_resource_request(request: &ResourceRequest) -> AppResult<
         }
     }
     Ok(())
+}
+
+pub(crate) fn resource_file_name(name: &str) -> (&str, bool) {
+    if name.to_ascii_lowercase().ends_with(".disabled") {
+        (&name[..name.len() - ".disabled".len()], false)
+    } else {
+        (name, true)
+    }
 }

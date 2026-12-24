@@ -1,15 +1,13 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use crate::{
-    instances, models::Instance,
+    instance_records::pack_icon_relative, models::Instance,
     path_grants::{PathGrants, PathUse, choose_launcher_path},
     state::LauncherState, storage,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{fs, io::Read, path::Path, sync::Arc};
 use tauri::State;
 
-
 pub(crate) const PACK_ICON_LIMIT: usize = 512 * 1024;
-pub(crate) const PACK_ICON_SUBDIRECTORY: &str = ".voxelight-icon";
 const CUSTOM_ICON_LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,22 +183,8 @@ pub(crate) fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
     (bytes.len() <= limit).then_some(bytes)
 }
 
-/// Only paths the pack installer can assign, relative to its instance directory.
-pub(crate) fn pack_icon_relative<'a>(directory: &Path, path: &'a Path) -> Option<&'a Path> {
-    let relative = path.strip_prefix(directory).ok()?;
-    match relative.parent()?.to_str()? {
-        "" | PACK_ICON_SUBDIRECTORY => {}
-        _ => return None,
-    }
-    matches!(
-        relative.file_name()?.to_str()?,
-        "icon.png" | "icon.jpg" | "icon.webp"
-    )
-    .then_some(relative)
-}
-
 fn read_shown_icon(state: &LauncherState, instance_id: &str, icon_path: Option<&str>) -> Option<String> {
-    let record = instances::instance(&state.snapshot().ok()?, instance_id).ok()?;
+    let record = crate::instance_guards::instance(&state.snapshot().ok()?, instance_id).ok()?;
     icon_path
         .and_then(|path| read_saved_icon(state, &record, path))
         .or_else(|| folder_icon(&record))

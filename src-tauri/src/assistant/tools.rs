@@ -5,10 +5,12 @@
 
 use crate::{
     downloads::{AdmissionCheck, DownloadControl, RetrySnapshot},
-    running_games::GameRegistry, server_manager::ServerRegistry, state::LauncherState,
+    instance_loader::{LoaderSwitchBackup, plan_loader_switch, switch_instance_loader},
+    instances::InstanceLoaderChange, running_games::GameRegistry, server_manager::ServerRegistry,
+    state::LauncherState,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::HashSet, future::Future, pin::Pin,
     sync::{Arc, Mutex, PoisonError, atomic::{AtomicBool, AtomicU64, Ordering}},
@@ -813,9 +815,9 @@ pub(super) async fn instance_resources(
     state: &Arc<LauncherState>,
     instance_id: &str,
     resource_type: String,
-) -> Result<Vec<crate::resources::LocalResource>, ToolExecError> {
+) -> Result<Vec<crate::resource_catalog::LocalResource>, ToolExecError> {
     let instance = registered_instance(state, instance_id)?;
-    crate::resources::list_local_resources_for_state(
+    crate::local_resources::list_local_resources_for_state(
         state,
         instance.version_id,
         Some(instance.id),
@@ -1171,7 +1173,7 @@ fn multiplayer_servers(servers: &[crate::servers::ServerEntry]) -> Value {
 fn update_check_result(
     instance_id: &str,
     resource_type: &str,
-    check: crate::resources::ResourceUpdateCheck,
+    check: crate::resource_updates::ResourceUpdateCheck,
     checked_files: usize,
 ) -> Value {
     let updates: Vec<Value> = check
@@ -1282,7 +1284,7 @@ fn proxy_tool_returns_only_the_pac_origin_and_settings_keep_the_path() {
 
 #[test]
 fn update_check_result_marks_manual_only_rows_and_reports_every_unfinished_part() {
-    let row = crate::resources::resource_transactions::ResourceUpdate {
+    let row = crate::resource_transactions::ResourceUpdate {
         file_name: "manual.jar".into(),
         name: "Manual Mod".into(),
         current_version: "1".into(),
@@ -1295,7 +1297,7 @@ fn update_check_result_marks_manual_only_rows_and_reports_every_unfinished_part(
         manual_only: true,
         project_url: Some("https://www.curseforge.com/minecraft/mc-mods/manual".into()),
     };
-    let check = crate::resources::ResourceUpdateCheck {
+    let check = crate::resource_updates::ResourceUpdateCheck {
         updates: vec![row],
         curseforge_skipped: false,
         curseforge_incomplete: true,
@@ -1429,7 +1431,7 @@ async fn run_tool(
         }
         "list_installed_versions" => {
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
-            let versions = run_blocking_scan(ctx, move || crate::minecraft::scan_versions(&config)).await?;
+            let versions = run_blocking_scan(ctx, move || crate::installed_versions::scan_versions(&config)).await?;
             Ok(json!({ "count": versions.len(), "versions": versions }))
         }
         "list_accounts" => {
@@ -1488,7 +1490,7 @@ async fn run_tool(
         }
         "detect_java_runtimes" => {
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
-            let runtimes = crate::minecraft::detect_java(&config, &ctx.state.data_dir).await;
+            let runtimes = crate::java_runtimes::detect_java(&config, &ctx.state.data_dir).await;
             Ok(json!({ "count": runtimes.len(), "runtimes": runtimes }))
         }
         "list_remote_versions" => {
@@ -1612,7 +1614,7 @@ async fn run_tool(
             let state = ctx.state.clone();
             let id = instance_id.clone();
             let history = tokio::task::spawn_blocking(move || {
-                crate::instances::list_instance_backups_for_state(&state, &id)
+                crate::instance_backups::list_instance_backups_for_state(&state, &id)
             })
             .await
             .map_err(|error| ToolExecError::Failed(error.to_string()))?
@@ -1721,7 +1723,7 @@ async fn run_tool(
                 .and_then(Value::as_u64)
                 .unwrap_or(10)
                 .clamp(1, 20) as usize;
-            crate::resources::search_modrinth_for_state(
+            crate::resource_search::search_modrinth_for_state(
                 &ctx.state,
                 &query,
                 &project_type,
@@ -1736,12 +1738,12 @@ async fn run_tool(
             let instance_id = require_string(args, "instanceId")?;
             let resource_type = require_string(args, "resourceType")?;
             let instance = registered_instance(&ctx.state, &instance_id)?;
-            let (check, checked_files) = crate::resources::check_resource_updates_for_state(
+            let (check, checked_files) = crate::resource_updates::check_resource_updates_for_state(
                 &ctx.state,
                 instance.version_id,
                 Some(instance.id),
                 resource_type.clone(),
-                crate::resources::CheckOwner::Assistant(ctx.turn.as_ref().map(|turn| &turn.reservations)),
+                crate::resource_updates::CheckOwner::Assistant(ctx.turn.as_ref().map(|turn| &turn.reservations)),
             )
             .await
             .map_err(|error| ToolExecError::Failed(error.detail.unwrap_or(error.code)))?;
@@ -1839,7 +1841,7 @@ async fn run_tool(
             let file_name = require_string(args, "fileName")?;
             let instance = registered_instance(&ctx.state, &instance_id)?;
             let updated = run_waiting_write(ctx, name, admitted, async {
-                crate::resources::toggle_resource_for_state(
+                crate::local_resources::toggle_resource_for_state(
                     &ctx.state,
                     instance.version_id,
                     Some(instance.id),
@@ -1864,7 +1866,7 @@ async fn run_tool(
             let instance_name = instance.name.clone();
             let file_label = file_name.clone();
             let updated = run_waiting_write(ctx, name, admitted, async {
-                crate::resources::update_resource_for_state(
+                crate::resource_updates::update_resource_for_state(
                     &ctx.state,
                     instance.version_id,
                     Some(instance.id),
@@ -1915,7 +1917,7 @@ async fn run_tool(
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
             let version_check = version_id.clone();
             let installed = run_blocking_scan(ctx, move || {
-                crate::minecraft::scan_versions(&config)
+                crate::installed_versions::scan_versions(&config)
                     .into_iter()
                     .any(|item| item.id == version_check && item.installed)
             }).await?;
@@ -1986,7 +1988,7 @@ async fn run_tool(
         "backup_instance" => {
             let instance_id = require_string(args, "instanceId")?;
             let backup = run_waiting_write(ctx, name, admitted, async {
-                crate::instances::backup_instance_for_state(&ctx.state, instance_id)
+                crate::instance_backups::backup_instance_for_state(&ctx.state, instance_id)
                     .await
                     .map_err(ToolExecError::Failed)
             })
@@ -2016,7 +2018,7 @@ async fn run_tool(
             let instance_id = require_string(args, "instanceId")?;
             let loader = require_string(args, "loader")?;
             let loader_version = optional_string(args, "loaderVersion")?;
-            let updated = crate::instances::change_instance_loader_for_state(
+            let updated = change_instance_loader_for_state(
                 ctx, admitted, &instance_id, &loader, loader_version,
             ).await?;
             Ok(loader_change_summary(&updated))
@@ -2205,4 +2207,42 @@ async fn run_tool(
         }
         _ => Err(ToolExecError::UnknownTool(format!("Unknown tool '{name}'."))),
     }
+}
+
+/// The assistant and MCP entry point. It has no way to skip the backup.
+pub(crate) async fn change_instance_loader_for_state(
+    ctx: &crate::assistant::tools::ToolContext,
+    admitted: crate::assistant::tools::Admission,
+    instance_id: &str,
+    loader: &str,
+    loader_version: Option<String>,
+) -> Result<InstanceLoaderChange, crate::assistant::tools::ToolExecError> {
+    use crate::assistant::tools::{self, ToolExecError};
+    let state = &ctx.state;
+    let _operation = state
+        .operation
+        .try_lock()
+        .map_err(|_| ToolExecError::Failed(tools::OPERATION_BUSY.into()))?;
+    tools::recheck_write(ctx, "change_instance_loader", admitted)?;
+
+    async fn change_instance_loader_for_state_locked(
+        ctx: &tools::ToolContext,
+        admitted: tools::Admission,
+        app: &tauri::AppHandle,
+        instance_id: &str,
+        loader: &str,
+        loader_version: Option<String>,
+    ) -> Result<InstanceLoaderChange, ToolExecError> {
+        let state = &ctx.state;
+        let plan = plan_loader_switch(state, instance_id, loader, loader_version)
+            .map_err(|error| ToolExecError::Failed(error.detail.unwrap_or(error.code)))?;
+        tools::run_queued_write(ctx, "change_instance_loader", admitted, async {
+            switch_instance_loader(app, state, plan, LoaderSwitchBackup::Required)
+                .await
+                .map_err(ToolExecError::Failed)
+        }).await
+    }
+
+    change_instance_loader_for_state_locked(ctx, admitted, tools::require_app(ctx)?, instance_id, loader, loader_version)
+        .await
 }

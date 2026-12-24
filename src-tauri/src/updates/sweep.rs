@@ -1,10 +1,12 @@
 //! Startup cleanup of update staging (the M07 pattern): only `<guid32>`
 //! directories under the updates root, only the names an update creates,
 //! never through a link, and never while their helper may still run.
-use super::helper::{installer_file_name, staging_name, HELPER_EXE, LOG, OWNER};
-use super::process::{Identity, Liveness};
-use std::path::Path;
-use std::time::{Duration, SystemTime};
+
+use crate::{
+    process_identity::{Identity, Liveness},
+    updates::helper::{HELPER_EXE, LOG, OWNER, installer_file_name, staging_name},
+};
+use std::{path::Path, time::{Duration, SystemTime}};
 
 /// A directory without an owner marker (a download that never reached the
 /// hand-off) is removed once it is this old.
@@ -88,6 +90,6 @@ pub(crate) fn sweep(root: &Path, liveness: impl Fn(Identity) -> Liveness, now: S
 /// The production sweep, run once at startup.
 pub(crate) fn sweep_on_startup() {
     if let Ok(root) = super::download::updates_root() {
-        sweep(&root, super::process::liveness, SystemTime::now());
+        sweep(&root, crate::process_identity::liveness, SystemTime::now());
     }
 }

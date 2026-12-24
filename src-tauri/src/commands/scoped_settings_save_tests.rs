@@ -481,7 +481,7 @@ fn an_installed_profile_promotes_to_a_named_instance_folder() {
     assert_eq!(profile["id"], "My Fabric World");
     assert_eq!(profile["inheritsFrom"], "1.21.1");
     assert_eq!(profile["libraries"][0]["name"], "net.fabricmc:fabric-loader:0.16.9");
-    assert!(crate::instances::profile_is_owned(
+    assert!(crate::instance_records::profile_is_owned(
         &state.snapshot().unwrap(),
         &root.join("versions/My Fabric World/My Fabric World.json")
     ));
@@ -803,11 +803,11 @@ fn several_slow_game_folders_share_one_wait() {
 #[test]
 fn a_game_folder_deleted_from_a_connected_drive_still_explains_a_refused_launch() {
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let instance = &state.snapshot().unwrap().instances[0];
     let task = state.control.reserve_launch(&instance.version_id, Some(instance.id.clone())).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
-    let error = tokio::runtime::Runtime::new().unwrap().block_on(crate::minecraft::with_launch_preparation(
+    let error = tokio::runtime::Runtime::new().unwrap().block_on(crate::game_launch::with_launch_preparation(
         &state, &task, &instance.version_id, Some(&instance.id), |_| async { Ok(()) },
     )).unwrap_err();
     let error = crate::errors::expected(error);
@@ -839,7 +839,7 @@ fn game_folder_availability_timeout_keeps_counts_available() {
 fn game_folder_availability_timeout_does_not_skip_scan() {
     let (_holder, _, state) = version_fixture();
     let _release = stall_folder_probe();
-    let report = crate::instances::sync_version_instances_reporting(&state).unwrap();
+    let report = crate::instance_scan::sync_version_instances_reporting(&state).unwrap();
     assert!(crate::game_folders::FOLDER_PROBE.take().is_some(), "scanning must not probe availability");
     assert!(report.active_versions.iter().any(|version| version.id == "1.21.1"));
     assert_eq!(state.snapshot().unwrap().instances.len(), 1);
@@ -848,11 +848,11 @@ fn game_folder_availability_timeout_does_not_skip_scan() {
 #[test]
 fn game_folder_availability_timeout_allows_launch_preparation() {
     let (_holder, _, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let instance = &state.snapshot().unwrap().instances[0];
     let task = state.control.reserve_launch(&instance.version_id, Some(instance.id.clone())).unwrap();
     let _release = stall_folder_probe();
-    tokio::runtime::Runtime::new().unwrap().block_on(crate::minecraft::with_launch_preparation(
+    tokio::runtime::Runtime::new().unwrap().block_on(crate::game_launch::with_launch_preparation(
         &state, &task, &instance.version_id, Some(&instance.id), |_| async { Ok(()) },
     )).unwrap();
 }
@@ -864,7 +864,7 @@ fn game_folder_availability_timeout_does_not_skip_cleanup() {
     let token = uuid::Uuid::new_v4();
     let world = version.join("saves").join(format!(".voxelight-world-{token}"));
     let backup = version.join(format!("1.21.1.json.backup-{token}"));
-    let pack = root.join(crate::modpacks::PACK_STAGING_DIRECTORY).join(format!(".copy-{token}"));
+    let pack = root.join(crate::pack_staging::PACK_STAGING_DIRECTORY).join(format!(".copy-{token}"));
     for path in [&world, &pack] {
         fs::create_dir_all(path).unwrap();
         crate::staging::make_directory_old(path);
@@ -886,7 +886,7 @@ fn game_folder_availability_timeout_does_not_skip_cleanup() {
 #[test]
 fn game_folder_availability_is_independent_of_scan_success() {
     let (holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     fs::rename(&root, holder.path().join("parked")).unwrap();
     fs::write(&root, b"not a directory").unwrap();
     let listing = tokio::runtime::Runtime::new().unwrap().block_on(bootstrap_inner(&state)).unwrap();
@@ -928,7 +928,7 @@ fn game_folder_availability_is_live_and_never_saved() {
         if !available[0] {
             let instance = &snapshot.instances[0];
             let task = state.control.reserve_launch(&instance.version_id, Some(instance.id.clone())).unwrap();
-            let error = runtime.block_on(crate::minecraft::with_launch_preparation(
+            let error = runtime.block_on(crate::game_launch::with_launch_preparation(
                 &state, &task, &instance.version_id, Some(&instance.id), |_| async { Ok(()) },
             )).unwrap_err();
             assert_eq!(crate::errors::expected(error).params["reason"], "driveMissing");
@@ -969,7 +969,7 @@ fn game_folder_counts_cover_each_folder_and_legacy_records_only_join_the_open_on
             Ok(())
         })
         .unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     state
         .update(|data| {
             data.instances.push(Instance {
@@ -1024,7 +1024,7 @@ fn removing_folder_settings_deletes_only_voxelight_files_and_records() {
             Ok(())
         })
         .unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let snapshot = state.snapshot().unwrap();
     let root_path = root.to_string_lossy().into_owned();
     let second_path = second.to_string_lossy().into_owned();
@@ -1101,7 +1101,7 @@ fn every_launchable_version_folder_is_scanned_as_an_instance_once() {
     write_test_version(&root, "not-installed", false, json!({
         "id": "not-installed", "mainClass": "net.minecraft.client.main.Main"
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let snapshot = state.snapshot().unwrap();
     let mut ids: Vec<_> = snapshot
         .instances
@@ -1133,7 +1133,7 @@ fn every_launchable_version_folder_is_scanned_as_an_instance_once() {
         .iter()
         .map(|instance| (instance.id.clone(), instance.game_directory.clone()))
         .collect();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let after: Vec<_> = state
         .snapshot()
         .unwrap()
@@ -1149,7 +1149,7 @@ fn isolation_is_decided_from_real_game_data_and_never_changes() {
     let (_holder, root, state) = version_fixture();
     std::fs::create_dir_all(root.join("saves/World")).unwrap();
     std::fs::write(root.join("saves/World/level.dat"), b"level").unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let shared = state
         .snapshot()
         .unwrap()
@@ -1185,7 +1185,7 @@ fn isolation_is_decided_from_real_game_data_and_never_changes() {
         Persisted { config, ..Default::default() },
         crate::storage::test_client(),
     );
-    crate::instances::sync_version_instances(&state2).unwrap();
+    crate::instance_scan::sync_version_instances(&state2).unwrap();
     let isolated = state2.snapshot().unwrap().instances.into_iter().next().unwrap();
     assert!(isolated.isolated);
     assert_eq!(isolated.version_id, "1.20.1");
@@ -1196,7 +1196,7 @@ fn isolation_is_decided_from_real_game_data_and_never_changes() {
         Ok(())
     }).unwrap();
     std::fs::create_dir_all(root.join("versions/1.21.1/saves")).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let stable = state.snapshot().unwrap().instances;
     let shared = stable.iter().find(|instance| instance.version_id == "1.21.1").unwrap();
     assert!(!shared.isolated, "a shared instance is never silently isolated");
@@ -1205,7 +1205,7 @@ fn isolation_is_decided_from_real_game_data_and_never_changes() {
 #[test]
 fn game_logs_open_the_selected_game_directory_when_logs_are_missing() {
     let (_holder, _, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let data = state.snapshot().unwrap();
     let record = &data.instances[0];
     let directory = crate::instance_paths::game_directory(&data.config, &record.version_id, Some(record)).unwrap();
@@ -1234,7 +1234,7 @@ fn removing_the_active_folder_commits_its_successor_with_the_records() {
         });
         Ok(())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     for invalid in [path.as_ref(), "unknown"] {
         assert_eq!(
             remove_game_folder_settings_inner(&state, &path, Some(invalid)).unwrap_err(),
@@ -1267,7 +1267,7 @@ fn inactive_folder_removal_respects_pending_recovery_and_keeps_the_active_folder
         data.config.normalize_game_folders();
         Ok(())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let entry = &state.snapshot().unwrap().instances[0];
     let journals = state.data_dir.join("instance-conversions");
     std::fs::create_dir_all(&journals).unwrap();
@@ -1286,7 +1286,7 @@ fn inactive_folder_removal_respects_pending_recovery_and_keeps_the_active_folder
 #[test]
 fn failed_folder_removal_preserves_icons_and_registration() {
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let icons = root.join("versions/1.21.1").join(GAME_FOLDER_SETTINGS_DIRECTORY);
     std::fs::create_dir(&icons).unwrap();
     std::fs::write(icons.join("icon.png"), b"icon").unwrap();
@@ -1299,7 +1299,7 @@ fn failed_folder_removal_preserves_icons_and_registration() {
 #[test]
 fn incomplete_root_scan_cannot_expire_version_settings() {
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let old = (chrono::Utc::now() - chrono::Duration::days(31)).to_rfc3339();
     state.update(|data| {
         data.instances[0].folder_missing_since = Some(old.clone());
@@ -1307,18 +1307,18 @@ fn incomplete_root_scan_cannot_expire_version_settings() {
     }).unwrap();
     std::fs::rename(root.join("versions"), root.join("offline")).unwrap();
     std::fs::write(root.join("versions"), b"unreadable as directory").unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert_eq!(state.snapshot().unwrap().instances[0].folder_missing_since, Some(old));
     std::fs::remove_file(root.join("versions")).unwrap();
     std::fs::rename(root.join("offline"), root.join("versions")).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert_eq!(state.snapshot().unwrap().instances[0].folder_missing_since, None);
 }
 
 #[test]
 fn unlisted_game_folder_keeps_settings_without_aging_or_listing() {
     let (holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let other = holder.path().join("other");
     std::fs::create_dir_all(other.join("versions")).unwrap();
     state.update(|data| {
@@ -1328,15 +1328,15 @@ fn unlisted_game_folder_keeps_settings_without_aging_or_listing() {
         data.config.normalize_game_folders();
         Ok(())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let snapshot = state.snapshot().unwrap();
     assert_eq!(snapshot.instances[0].folder_missing_since, None);
-    assert!(crate::instances::visible_instances(&snapshot).is_empty());
+    assert!(crate::instance_records::visible_instances(&snapshot).is_empty());
     state.update(|data| {
         data.instances[0].folder_missing_since = Some((chrono::Utc::now() - chrono::Duration::days(31)).to_rfc3339());
         Ok(())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert_eq!(state.snapshot().unwrap().instances.len(), 1);
 }
 
@@ -1346,7 +1346,7 @@ fn a_folder_added_during_a_scan_is_scanned_before_the_list_is_saved() {
     let other = holder.path().join("other");
     write_test_version(&other, "Added", false, json!({"id":"Added", "inheritsFrom":"1.21.1"}));
     let mut scans = 0;
-    let report = crate::instances::sync_version_instances_using(&state, || {
+    let report = crate::instance_scan::sync_version_instances_using(&state, || {
         scans += 1;
         if scans == 1 {
             state.update(|data| {
@@ -1367,20 +1367,20 @@ fn a_folder_added_during_a_scan_is_scanned_before_the_list_is_saved() {
 fn scan_releases_the_parent_after_deletion_failed_to_save() {
     let (_holder, root, state) = version_fixture();
     write_test_version(&root, "Child", false, json!({"id":"Child", "inheritsFrom":"1.21.1"}));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let child = state.update(|data| {
         let child = data.instances.iter_mut().find(|item| item.version_id == "Child").unwrap();
         child.derived_from = Some("1.21.1".into());
         Ok(child.id.clone())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let file = state.data_dir.join("state.json");
     let original = std::fs::read(&file).unwrap();
     std::fs::write(&file, b"changed").unwrap();
     assert!(delete_instance_inner(&state, &child, true, true).is_err());
     assert!(!root.join("versions/Child").exists());
     std::fs::write(file, original).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let snapshot = state.snapshot().unwrap();
     assert!(snapshot.instances.iter().any(|record| record.version_id == "1.21.1" && !record.hidden));
     assert!(snapshot.instances.iter().any(|record| record.id == child && record.folder_missing_since.is_some()));
@@ -1420,16 +1420,16 @@ fn managed_hide_survives_scan_and_show_keeps_the_registration() {
     let icon = assign_custom_icon(&state, "legacy");
     let hidden = remove_instance_inner(&state, "legacy", true).unwrap();
     assert!(hidden.iter().any(|item| item.id == "legacy" && item.hidden));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let snapshot = state.snapshot().unwrap();
     assert!(!active_folder_instances(&snapshot).iter().any(|item| item.id == "legacy"));
     let listed = hidden_instances(&snapshot);
     assert!(listed.iter().any(|item| item.id == "legacy" && item.kind == "managed"));
-    let shown = crate::instances::restore_instance_inner(&state, "legacy").unwrap();
+    let shown = crate::instance_restore::restore_instance_inner(&state, "legacy").unwrap();
     assert!(!shown.hidden);
     assert_eq!(shown.notes, "Keep these notes");
     assert_eq!(shown.max_memory_mb, Some(6144));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let snapshot = state.snapshot().unwrap();
     assert!(active_folder_instances(&snapshot).iter().any(|item| item.id == "legacy"));
     assert!(!hidden_instances(&snapshot).iter().any(|item| item.id == "legacy"));
@@ -1446,7 +1446,7 @@ fn hidden_instances_and_missing_folders_leave_the_list_but_keep_settings() {
     write_test_version(&root, "1.20.1", true, json!({
         "id": "1.20.1", "mainClass": "net.minecraft.client.main.Main"
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let target = state
         .snapshot()
         .unwrap()
@@ -1459,13 +1459,13 @@ fn hidden_instances_and_missing_folders_leave_the_list_but_keep_settings() {
     let icon = assign_custom_icon(&state, &target);
     remove_instance_inner(&state, &target, false).unwrap();
     assert!(
-        !crate::instances::visible_instances(&state.snapshot().unwrap())
+        !crate::instance_records::visible_instances(&state.snapshot().unwrap())
             .iter()
             .any(|instance| instance.id == target),
         "a removed version-folder instance is hidden"
     );
     assert!(root.join("versions/1.20.1").exists(), "removal never deletes files");
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert!(state
         .snapshot()
         .unwrap()
@@ -1476,7 +1476,7 @@ fn hidden_instances_and_missing_folders_leave_the_list_but_keep_settings() {
     // A folder that disappears leaves the visible list at the next scan and
     // is purged only after the 30-day grace.
     std::fs::remove_dir_all(root.join("versions/1.20.1")).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let missing = state
         .snapshot()
         .unwrap()
@@ -1487,7 +1487,7 @@ fn hidden_instances_and_missing_folders_leave_the_list_but_keep_settings() {
         .unwrap();
     assert!(missing.folder_missing_since.is_some());
     assert!(icon.is_file(), "the icon survives the grace period");
-    assert!(!crate::instances::visible_instances(&state.snapshot().unwrap())
+    assert!(!crate::instance_records::visible_instances(&state.snapshot().unwrap())
         .iter()
         .any(|instance| instance.id == target));
     state.update(|data| {
@@ -1497,7 +1497,7 @@ fn hidden_instances_and_missing_folders_leave_the_list_but_keep_settings() {
         );
         Ok(())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert!(!state.snapshot().unwrap().instances.iter().any(|instance| instance.id == target));
     assert!(!icon.exists(), "expiry releases the icon");
 }
@@ -1517,7 +1517,7 @@ fn instance_profiles_are_named_children_with_recorded_ownership() {
     assert_eq!(profile["id"], "1.21.1-Survival");
     assert_eq!(profile["inheritsFrom"], "1.21.1");
     let path = root.join("versions/1.21.1-Survival/1.21.1-Survival.json");
-    assert!(crate::instances::profile_is_owned(&state.snapshot().unwrap(), &path));
+    assert!(crate::instance_records::profile_is_owned(&state.snapshot().unwrap(), &path));
     assert!(write_instance_profile(&state, &root, "1.21.1-Survival", "1.21.1", "1.21.1", "vanilla").is_err());
 
     write_instance_profile(
@@ -1535,7 +1535,7 @@ fn instance_profiles_are_named_children_with_recorded_ownership() {
     assert_eq!(profile["inheritsFrom"], "1.21.1");
     assert!(profile.get("jar").is_none());
     assert_eq!(profile["libraries"][0]["name"], "net.fabricmc:fabric-loader:0.16.9");
-    assert!(crate::instances::profile_is_owned(
+    assert!(crate::instance_records::profile_is_owned(
         &state.snapshot().unwrap(),
         &root.join("versions/Fabric Pack/Fabric Pack.json")
     ));
@@ -1544,7 +1544,7 @@ fn instance_profiles_are_named_children_with_recorded_ownership() {
 #[test]
 fn version_copy_preserves_unrelated_profile_backups() {
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state.snapshot().unwrap().instances.into_iter().find(|record| record.version_id == "1.21.1").unwrap();
     let original = root.join("versions/1.21.1");
     let token = uuid::Uuid::new_v4();
@@ -1574,7 +1574,7 @@ fn copying_a_version_folder_renames_its_profile_and_checks_names() {
         "libraries": [],
         "arguments": { "game": ["--username", "${auth_player_name}"] }
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state
         .snapshot()
         .unwrap()
@@ -1585,7 +1585,7 @@ fn copying_a_version_folder_renames_its_profile_and_checks_names() {
         .id
         .clone();
     let icon = include_bytes!("../../icons/32x32.png");
-    let icon_path = Path::new(crate::instance_icon::PACK_ICON_SUBDIRECTORY).join("icon.png");
+    let icon_path = Path::new(crate::instance_records::PACK_ICON_SUBDIRECTORY).join("icon.png");
     let source_icon = root.join("versions/1.20.1").join(&icon_path);
     std::fs::create_dir_all(source_icon.parent().unwrap()).unwrap();
     std::fs::write(source_icon, icon).unwrap();
@@ -1645,15 +1645,15 @@ fn shared_root_instances_refuse_loader_switches_and_backups() {
         data.instances.push(instance);
         Ok(())
     }).unwrap();
-    let error = match crate::instances::plan_loader_switch(&state, &id, "vanilla", None) {
+    let error = match crate::instance_loader::plan_loader_switch(&state, &id, "vanilla", None) {
         Ok(_) => panic!("a shared-root loader switch must be refused"),
         Err(error) => error,
     };
     assert_eq!(error.code, "instance.sharedRootRequired");
     let snapshot = state.snapshot().unwrap();
-    let error = crate::instances::backup_inner(&state, &snapshot.instances[0]).unwrap_err();
+    let error = crate::instance_backups::backup_inner(&state, &snapshot.instances[0]).unwrap_err();
     assert_eq!(crate::errors::expected(error).code, "instance.sharedRootRequired");
-    assert!(crate::instances::visible_instances(&state.snapshot().unwrap())
+    assert!(crate::instance_records::visible_instances(&state.snapshot().unwrap())
         .iter()
         .any(|instance| instance.id == id));
 }
@@ -1664,7 +1664,7 @@ fn deleting_a_version_instance_removes_only_its_version_folder() {
     std::fs::create_dir_all(root.join("libraries/net/example")).unwrap();
     std::fs::write(root.join("libraries/net/example/a.jar"), b"library").unwrap();
     std::fs::create_dir_all(root.join("saves/World")).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let id = state.snapshot().unwrap().instances[0].id.clone();
     let icon = assign_custom_icon(&state, &id);
     let error = delete_instance_inner(&state, &id, false, true).unwrap_err();
@@ -1718,7 +1718,7 @@ fn isolation_world_copy_is_complete_or_absent() {
         copy_world_atomically(&root, &root.join("saves/World"), &target, std::ffi::OsStr::new("Occupied"))
             .unwrap_err();
     assert!(error.contains("无法提交存档"), "{error}");
-    let stages = std::fs::read_dir(root.join(crate::modpacks::PACK_STAGING_DIRECTORY)).unwrap();
+    let stages = std::fs::read_dir(root.join(crate::pack_staging::PACK_STAGING_DIRECTORY)).unwrap();
     assert_eq!(stages.count(), 0);
     let leftovers: Vec<_> = std::fs::read_dir(&target)
         .unwrap()
@@ -1740,9 +1740,9 @@ fn the_isolation_switch_waits_for_an_unfinished_restore_or_pack_update() {
     write_test_version(&root, "Survival", false, json!({ "id": "Survival", "inheritsFrom": "1.21.1" }));
     let folder = root.join("versions/Survival");
     let game_folder = state.snapshot().unwrap().config.game_directory;
-    let record = crate::instances::register_version_instance(
+    let record = crate::instance_scan::register_version_instance(
         &state,
-        crate::instances::build_version_instance("Survival", "Survival", &folder, &game_folder, "vanilla", "")
+        crate::instance_scan::build_version_instance("Survival", "Survival", &folder, &game_folder, "vanilla", "")
             .unwrap(),
     )
     .unwrap();
@@ -1768,7 +1768,7 @@ fn the_isolation_switch_waits_for_an_unfinished_restore_or_pack_update() {
     assert_eq!(serde_json::to_value(state.snapshot().unwrap().instances).unwrap(), before);
     assert!(!folder.join("saves").exists() && !folder.join("mods").exists(), "nothing was prepared");
     // Its recovery still finds the game directory the record names.
-    assert!(crate::instances::require_no_pending_restore(&state, &record.id).is_err());
+    assert!(crate::instance_guards::require_no_pending_restore(&state, &record.id).is_err());
     // Once nothing is pending the switch works again.
     std::fs::remove_file(&intent).unwrap();
     let shared = set_instance_isolation_inner(&state, &record.id, false, false).unwrap();
@@ -1778,7 +1778,7 @@ fn the_isolation_switch_waits_for_an_unfinished_restore_or_pack_update() {
 #[test]
 fn version_deletion_requires_readable_profiles_but_ignores_non_profiles() {
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let base = state.snapshot().unwrap().instances[0].id.clone();
     let child = root.join("versions/Child");
     std::fs::create_dir(&child).unwrap();
@@ -1798,7 +1798,7 @@ fn version_deletion_requires_readable_profiles_but_ignores_non_profiles() {
 fn version_deletion_refuses_a_locked_child_and_retries_a_brief_lock() {
     use std::os::windows::fs::OpenOptionsExt;
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let base = state.snapshot().unwrap().instances[0].id.clone();
     write_test_version(&root, "Child", false, json!({"id":"Child", "inheritsFrom":"1.21.1"}));
     let lock = std::fs::OpenOptions::new().read(true).share_mode(0)
@@ -1822,7 +1822,7 @@ fn deleting_a_version_folder_refuses_instances_that_inherit_from_it() {
         "id": "1.21.1-child", "inheritsFrom": "1.21.1",
         "mainClass": "net.minecraft.client.main.Main"
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let snapshot = state.snapshot().unwrap();
     let base = snapshot
         .instances
@@ -1861,7 +1861,7 @@ fn deleting_a_version_folder_refuses_instances_that_inherit_from_it() {
 fn deleting_a_version_folder_uses_the_recycle_bin_by_default() {
     use std::sync::{Arc, Mutex};
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let id = state.snapshot().unwrap().instances[0].id.clone();
     let seen = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
     let recorded = seen.clone();
@@ -1879,7 +1879,7 @@ fn deleting_a_version_folder_uses_the_recycle_bin_by_default() {
     assert!(state.snapshot().unwrap().instances.is_empty());
 
     // A recycle failure keeps the files and the record, and is coded.
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let id = state.snapshot().unwrap().instances[0].id.clone();
     set_recycle_hook(Some(Box::new(|_: &Path, _: Option<isize>| Err("disk full".into()))));
     let error = crate::errors::expected(
@@ -2030,7 +2030,7 @@ fn a_stale_record_does_not_duplicate_a_copied_instance_id() {
         "id": "1.21.1-copy-me", "inheritsFrom": "1.21.1",
         "mainClass": "net.minecraft.client.main.Main"
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state
         .snapshot()
         .unwrap()
@@ -2040,7 +2040,7 @@ fn a_stale_record_does_not_duplicate_a_copied_instance_id() {
         .unwrap()
         .clone();
     let name = "Copied World";
-    let id = crate::instances::version_instance_id(&source.game_folder, name);
+    let id = crate::instance_records::version_instance_id(&source.game_folder, name);
     state
         .update(|data| {
             data.instances.push(Instance {
@@ -2084,7 +2084,7 @@ fn m1_copying_an_official_vanilla_folder_makes_a_child_of_it() {
         "libraries": [],
         "arguments": { "game": ["--username", "${auth_player_name}"] }
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state
         .snapshot()
         .unwrap()
@@ -2109,10 +2109,10 @@ fn m1_copying_an_official_vanilla_folder_makes_a_child_of_it() {
         ("1.21.1".to_owned(), None)
     );
     assert_eq!(
-        crate::instances::resolve_instance_game_version(&state, &copied).unwrap(),
+        crate::instance_profiles::resolve_instance_game_version(&state, &copied).unwrap(),
         "1.21.1"
     );
-    let merged = crate::minecraft::resolve_local_metadata(&root, "Survival").unwrap();
+    let merged = crate::version_profiles::resolve_local_metadata(&root, "Survival").unwrap();
     assert_eq!(
         merged["arguments"]["game"]
             .as_array()
@@ -2125,7 +2125,7 @@ fn m1_copying_an_official_vanilla_folder_makes_a_child_of_it() {
     );
     assert_eq!(merged["_launcherClientId"], "1.21.1");
     // The scan lists the copy as a launchable instance of its own.
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let listed = state
         .snapshot()
         .unwrap()
@@ -2141,7 +2141,7 @@ fn m1_copying_an_official_vanilla_folder_makes_a_child_of_it() {
         "id": "My Vanilla", "mainClass": "net.minecraft.client.main.Main",
         "libraries": [], "arguments": { "game": ["--username", "${auth_player_name}"] }
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let custom = state
         .snapshot()
         .unwrap()
@@ -2171,7 +2171,7 @@ fn a_failed_copy_never_leaves_a_half_version_folder() {
         json!({ "id": "Broken Source", "inheritsFrom": "1.21.1" }).to_string(),
     )
     .unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state
         .snapshot()
         .unwrap()
@@ -2250,16 +2250,16 @@ fn bootstrap_scans_each_configured_folder_once() {
         Persisted { config, ..Default::default() },
         crate::storage::test_client(),
     ));
-    crate::minecraft::SCAN_PATHS.lock().unwrap().clear();
+    crate::installed_versions::SCAN_PATHS.lock().unwrap().clear();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let value = runtime.block_on(bootstrap_inner(&state)).unwrap();
-    let scanned = crate::minecraft::SCAN_PATHS.lock().unwrap().clone();
+    let scanned = crate::installed_versions::SCAN_PATHS.lock().unwrap().clone();
     let count = |path: &Path| {
         scanned
             .iter()
             .filter(|root| {
-                crate::instances::normalized_folder_identity(&root.to_string_lossy())
-                    == crate::instances::normalized_folder_identity(&path.to_string_lossy())
+                crate::instance_guards::normalized_folder_identity(&root.to_string_lossy())
+                    == crate::instance_guards::normalized_folder_identity(&path.to_string_lossy())
             })
             .count()
     };
@@ -2297,7 +2297,7 @@ fn a_folder_that_exists_but_cannot_launch_is_not_missing() {
         "id": "orphan", "inheritsFrom": "not-installed",
         "mainClass": "net.minecraft.client.main.Main"
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let record = state
         .snapshot()
         .unwrap()
@@ -2307,7 +2307,7 @@ fn a_folder_that_exists_but_cannot_launch_is_not_missing() {
         .expect("the folder with its own json is listed");
     assert!(record.issue.is_some(), "an unlaunchable folder carries its reason");
     assert_eq!(record.folder_missing_since, None);
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert!(state
         .snapshot()
         .unwrap()
@@ -2316,7 +2316,7 @@ fn a_folder_that_exists_but_cannot_launch_is_not_missing() {
         .any(|instance| instance.version_id == "orphan" && instance.folder_missing_since.is_none()));
     // Only a removed `<name>.json` makes the folder missing.
     std::fs::remove_file(root.join("versions/orphan/orphan.json")).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let missing = state
         .snapshot()
         .unwrap()
@@ -2331,12 +2331,12 @@ fn a_folder_that_exists_but_cannot_launch_is_not_missing() {
         record.folder_missing_since = Some((chrono::Utc::now() - chrono::Duration::days(31)).to_rfc3339());
         Ok(())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let saved = state.snapshot().unwrap();
     let record = saved.instances.iter().find(|record| record.id == missing.id).unwrap();
     assert_eq!(record.folder_missing_since.as_deref(), Some(""), "the folder still exists");
     std::fs::remove_dir_all(root.join("versions/orphan")).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let saved = state.snapshot().unwrap();
     let record = saved.instances.iter().find(|record| record.id == missing.id).unwrap();
     assert!(chrono::DateTime::parse_from_rfc3339(record.folder_missing_since.as_deref().unwrap()).is_ok());
@@ -2372,7 +2372,7 @@ fn a_loader_parent_folder_is_hidden_but_restorable() {
         ))
         .unwrap();
     assert_eq!(named.derived_from.as_deref(), Some("fabric-loader-0.16.9-1.21.1"));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let parent = state
         .snapshot()
         .unwrap()
@@ -2388,10 +2388,10 @@ fn a_loader_parent_folder_is_hidden_but_restorable() {
         "the loader profile created by this call is hidden"
     );
     assert!(root.join("versions/fabric-loader-0.16.9-1.21.1").is_dir(), "kept on disk");
-    let restored = crate::instances::restore_instance_inner(&state, &parent.id).unwrap();
+    let restored = crate::instance_restore::restore_instance_inner(&state, &parent.id).unwrap();
     assert!(!restored.hidden);
     assert_eq!(restored.derived_from, None);
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert!(active_folder_instances(&state.snapshot().unwrap())
         .iter()
         .any(|instance| instance.id == parent.id));
@@ -2412,8 +2412,8 @@ fn a_loader_parent_folder_is_hidden_but_restorable() {
 #[test]
 fn instance_ids_are_stable_across_path_spellings_and_old_records_keep_theirs() {
     assert_eq!(
-        crate::instances::version_instance_id("C:\\Games\\.minecraft\\", "1.21.1"),
-        crate::instances::version_instance_id("c:/games/.minecraft", "1.21.1")
+        crate::instance_records::version_instance_id("C:\\Games\\.minecraft\\", "1.21.1"),
+        crate::instance_records::version_instance_id("c:/games/.minecraft", "1.21.1")
     );
     let (_holder, root, state) = version_fixture();
     state
@@ -2431,7 +2431,7 @@ fn instance_ids_are_stable_across_path_spellings_and_old_records_keep_theirs() {
             Ok(())
         })
         .unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let record = state
         .snapshot()
         .unwrap()
@@ -2451,7 +2451,7 @@ fn version_case_rename_keeps_the_record_and_rebases_only_isolated_paths() {
         if !isolated {
             std::fs::create_dir(root.join("saves")).unwrap();
         }
-        crate::instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let before = state.update(|data| {
             let item = data.instances.iter_mut().find(|i| i.version_id == "Pack").unwrap();
             item.notes = "keep".into();
@@ -2463,7 +2463,7 @@ fn version_case_rename_keeps_the_record_and_rebases_only_isolated_paths() {
         }).unwrap();
         let renamed = root.join("versions/pack");
         std::fs::rename(root.join("versions/Pack"), &renamed).unwrap();
-        crate::instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let snapshot = state.snapshot().unwrap();
         assert_eq!(snapshot.instances.len(), 2, "base and one pack");
         let item = snapshot.instances.iter().find(|i| i.id == before.id).unwrap();
@@ -2491,8 +2491,8 @@ fn version_case_rename_reuses_the_registration_before_a_scan() {
     write_test_version(&root, "Pack", false, json!({"id":"Pack", "inheritsFrom":"1.21.1"}));
     let register = |name: &str| {
         let path = root.join("versions").join(name);
-        let value = crate::instances::build_version_instance(name, name, &path, folder, "vanilla", "").unwrap();
-        crate::instances::register_version_instance(&state, value).unwrap()
+        let value = crate::instance_scan::build_version_instance(name, name, &path, folder, "vanilla", "").unwrap();
+        crate::instance_scan::register_version_instance(&state, value).unwrap()
     };
     let original = register("Pack");
     std::fs::rename(root.join("versions/Pack"), root.join("versions/pack")).unwrap();
@@ -2505,10 +2505,10 @@ fn version_case_rename_reuses_the_registration_before_a_scan() {
 #[test]
 fn a_second_version_scan_does_not_rewrite_state_json() {
     let (_holder, _root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let file = state.data_dir.join("state.json");
     let first = std::fs::read(&file).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert_eq!(
         std::fs::read(&file).unwrap(),
         first,
@@ -2545,7 +2545,7 @@ fn several_game_folders_are_scanned_and_only_the_active_one_is_listed() {
         Persisted { config, ..Default::default() },
         crate::storage::test_client(),
     );
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let first_text = first_root.to_string_lossy().into_owned();
     let second_text = second_root.to_string_lossy().into_owned();
     let snapshot = state.snapshot().unwrap();
@@ -2589,7 +2589,7 @@ fn the_active_game_folder_refuses_a_path_that_is_not_configured() {
 #[test]
 fn n4_a_vanilla_named_create_does_not_hide_the_users_existing_instance() {
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let before = state.snapshot().unwrap();
     let base = before
         .instances
@@ -2613,7 +2613,7 @@ fn n4_a_vanilla_named_create_does_not_hide_the_users_existing_instance() {
     assert_eq!(task.result_instance_id.as_ref(), Some(&named.id));
     assert_eq!(serde_json::to_value(task).unwrap()["resultGameFolder"], named.game_folder);
     assert_eq!(named.derived_from, None, "the pre-existing base is not hidden");
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let visible = active_folder_instances(&state.snapshot().unwrap());
     assert!(visible.iter().any(|instance| instance.id == base.id), "the user's 1.21.1 stays visible");
     assert!(visible.iter().any(|instance| instance.id == named.id));
@@ -2652,7 +2652,7 @@ fn n4_deleting_a_named_instance_reveals_the_loader_parent_it_hid() {
         "launcherMetadata": { "loader": "fabric", "loaderVersion": "0.16.9" },
         "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.9" }]
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let parent = state
         .snapshot()
         .unwrap()
@@ -2670,7 +2670,7 @@ fn n4_deleting_a_named_instance_reveals_the_loader_parent_it_hid() {
     )
     .unwrap();
     assert_eq!(promoted.derived_from, None);
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert!(active_folder_instances(&state.snapshot().unwrap())
         .iter()
         .any(|instance| instance.id == parent.id), "the existing loader folder stays visible");
@@ -2705,13 +2705,13 @@ fn n4_deleting_a_named_instance_reveals_the_loader_parent_it_hid() {
         ))
         .unwrap();
     assert_eq!(child.derived_from.as_deref(), Some("fabric-loader-0.18.0-1.21.1"));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert!(!active_folder_instances(&state.snapshot().unwrap())
         .iter()
         .any(|instance| instance.version_id == "fabric-loader-0.18.0-1.21.1"));
     delete_instance_inner(&state, &child.id, true, true).unwrap();
     let after = state.snapshot().unwrap();
-    assert!(crate::instances::visible_instances(&after).iter().any(|instance| {
+    assert!(crate::instance_records::visible_instances(&after).iter().any(|instance| {
         instance.version_id == "fabric-loader-0.18.0-1.21.1" && !instance.hidden
     }), "deleting the child reveals its parent");
 }
@@ -2737,7 +2737,7 @@ fn copying_a_patches_only_profile_renames_only_the_version() {
     for mut expected in [patched_fabric(), game_only] {
         let (_holder, root, state) = version_fixture();
         write_test_version(&root, "Pack", true, expected.clone());
-        crate::instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Pack").unwrap();
         runtime.block_on(copy_instance_inner(&state, &source.id, Some("Second"))).unwrap();
         expected["id"] = json!("Second");
@@ -2752,16 +2752,16 @@ fn copying_a_patches_only_profile_renames_only_the_version() {
 fn rescanning_a_vanilla_registration_finds_the_loader_in_patches() {
     let (_holder, root, state) = version_fixture();
     write_test_version(&root, "Pack", true, patched_fabric());
-    let registered = crate::instances::build_version_instance(
+    let registered = crate::instance_scan::build_version_instance(
         "Pack", "Pack", &root.join("versions/Pack"), &root.to_string_lossy(), "vanilla", "",
     ).unwrap();
     let id = registered.id.clone();
-    crate::instances::register(&state, registered).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
-    let updated = crate::instances::instance(&state.snapshot().unwrap(), &id).unwrap();
+    crate::instance_scan::register(&state, registered).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
+    let updated = crate::instance_guards::instance(&state.snapshot().unwrap(), &id).unwrap();
     assert_eq!((updated.loader.as_str(), updated.loader_version.as_str()), ("fabric", "0.15.11"));
-    crate::instances::sync_version_instances(&state).unwrap();
-    let again = crate::instances::instance(&state.snapshot().unwrap(), &id).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
+    let again = crate::instance_guards::instance(&state.snapshot().unwrap(), &id).unwrap();
     assert_eq!((again.loader, again.loader_version), (updated.loader, updated.loader_version));
 }
 
@@ -2782,7 +2782,7 @@ fn n7_copying_a_complete_merged_profile_keeps_each_argument_once() {
     });
     std::fs::write(source_dir.join("Merged.json"), merged.to_string()).unwrap();
     std::fs::write(source_dir.join("Merged.jar"), b"merged client").unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state
         .snapshot()
         .unwrap()
@@ -2845,7 +2845,7 @@ fn complete_version(root: &Path, state: &LauncherState) -> Instance {
         "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.9" }],
         "arguments": { "game": ["--username", "${auth_player_name}", "--mine"] }
     }));
-    crate::instances::sync_version_instances(state).unwrap();
+    crate::instance_scan::sync_version_instances(state).unwrap();
     state.snapshot().unwrap().instances.into_iter()
         .find(|instance| instance.version_id == "My Fabric").unwrap()
 }
@@ -2870,7 +2870,7 @@ fn standalone_fabric_fixture(root: &Path, state: &LauncherState) -> (Instance, V
         "downloads":{"client":{"size":10}}, "libraries":old,
         "arguments":{"game":["--username","Aurora","--custom"],"jvm":[{"rules":[],"value":"-Xss1M"},emulate,"-Dmine=true"]}
     }));
-    crate::instances::sync_version_instances(state).unwrap();
+    crate::instance_scan::sync_version_instances(state).unwrap();
     let instance = state.snapshot().unwrap().instances.into_iter().find(|v| v.version_id == "Aurora").unwrap();
     let mut new = libraries("0.20.1", "9.10.1");
     new.reverse();
@@ -2887,12 +2887,12 @@ fn standalone_fabric_updates_in_place_with_a_restorable_backup() {
     let (_holder, root, state) = version_fixture();
     let (instance, installed) = standalone_fabric_fixture(&root, &state);
     let original = read_test_profile(&root, "Aurora");
-    let plan = |loader| crate::instances::plan_loader_switch(&state, &instance.id, loader, Some("0.20.1".into()));
+    let plan = |loader| crate::instance_loader::plan_loader_switch(&state, &instance.id, loader, Some("0.20.1".into()));
     assert!(plan("fabric").is_ok());
     assert_eq!(plan("quilt").err().unwrap().code, crate::errors::INSTANCE_LOADER_SWITCH_SHARED);
     let update = Update::inspect(&state, &instance, "1.20.4").unwrap();
-    let result = tokio::runtime::Runtime::new().unwrap().block_on(crate::instances::run_loader_switch(
-        &state, &instance, crate::instances::LoaderSwitchBackup::StandaloneFabric(update), "fabric", "0.20.1", async {
+    let result = tokio::runtime::Runtime::new().unwrap().block_on(crate::instance_loader::run_loader_switch(
+        &state, &instance, crate::instance_loader::LoaderSwitchBackup::StandaloneFabric(update), "fabric", "0.20.1", async {
             let id = installed["id"].as_str().unwrap().to_owned();
             write_test_version(&root, &id, false, installed);
             Ok((id, "fabric".into(), "0.20.1".into()))
@@ -2915,7 +2915,7 @@ fn standalone_fabric_updates_in_place_with_a_restorable_backup() {
     assert_eq!(profile["libraries"][8]["name"], "net.fabricmc:fabric-loader:0.20.1");
     assert_eq!(std::fs::read(root.join("versions/Aurora/Aurora.jar")).unwrap(), b"client jar");
     assert!(state.snapshot().unwrap().pending_loader_switches.is_empty());
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert!(state.snapshot().unwrap().instances.iter().any(|v| v.id == instance.id && v.loader_version == "0.20.1"));
 }
 
@@ -2966,7 +2966,7 @@ fn a_loader_switch_never_rewrites_an_unrecognized_complete_version() {
     let path = root.join("versions/My Fabric/My Fabric.json");
     let before = std::fs::read(&path).unwrap();
     for loader_version in ["0.16.9", "0.17.0", "latest"] {
-        let error = crate::instances::plan_loader_switch(
+        let error = crate::instance_loader::plan_loader_switch(
             &state, &instance.id, "fabric", Some(loader_version.into()),
         ).err().unwrap();
         assert_eq!(error.code, crate::errors::INSTANCE_LOADER_SWITCH_SHARED, "{loader_version}");
@@ -2991,7 +2991,7 @@ fn an_instance_made_from_a_complete_version_knows_its_loader_build() {
         data.instances.iter_mut().for_each(|instance| instance.loader_version.clear());
         Ok(())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     for instance in state.snapshot().unwrap().instances.iter().filter(|instance| instance.loader == "fabric") {
         assert_eq!(instance.loader_version, "0.16.9", "{}", instance.version_id);
     }
@@ -3044,7 +3044,7 @@ fn copying_a_child_of_an_unknown_loader_keeps_its_start_options() {
         "id": "Lite", "jar": "1.21.1", "mainClass": "net.minecraft.launchwrapper.Launch",
         "minecraftArguments": arguments, "libraries": [{ "name": "com.mumfrey:liteloader:1.8.9" }]
     }));
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state.snapshot().unwrap().instances.into_iter().find(|record| record.version_id == "Lite").unwrap();
     copy_version_folder(&state, &source, &root, "Lite Two").unwrap();
     assert_eq!(read_test_profile(&root, "Lite Two"), json!({
@@ -3062,7 +3062,7 @@ fn n9_copy_refuses_an_official_name() {
         "id": "Copy Source", "inheritsFrom": "1.21.1",
         "mainClass": "net.minecraft.client.main.Main", "libraries": []
     }).to_string()).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state
         .snapshot()
         .unwrap()
@@ -3098,7 +3098,7 @@ fn n8_a_failed_copy_stage_is_never_published() {
         "mainClass": "net.minecraft.client.main.Main", "libraries": []
     }).to_string()).unwrap();
     std::fs::write(source_dir.join("mods/a.jar"), b"a mod").unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let source = state
         .snapshot()
         .unwrap()
@@ -3126,7 +3126,7 @@ fn n8_a_failed_copy_stage_is_never_published() {
 fn n3_a_path_without_a_recycle_bin_is_refused_before_deleting() {
     use std::sync::{Arc, Mutex};
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let id = state.snapshot().unwrap().instances[0].id.clone();
     let seen = Arc::new(Mutex::new(false));
     let recorded = seen.clone();
@@ -3238,7 +3238,7 @@ fn h1_a_version_folder_too_long_for_the_shell_is_refused_and_kept() {
         Persisted { config, ..Default::default() },
         crate::storage::test_client(),
     );
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let id = state.snapshot().unwrap().instances[0].id.clone();
     let error = crate::errors::expected(
         delete_instance_inner(&state, &id, true, false).unwrap_err(),
@@ -3258,7 +3258,7 @@ fn l4_a_removable_drive_is_refused_before_the_shell_could_ask() {
     // The real support check with a reported drive type: removable media
     // have no Recycle Bin, so nothing reaches the shell or its dialog.
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let id = state.snapshot().unwrap().instances[0].id.clone();
     for (kind, reason) in [
         (DRIVE_REMOVABLE, RECYCLE_NO_BIN),
@@ -3283,7 +3283,7 @@ fn l4_a_removable_drive_is_refused_before_the_shell_could_ask() {
 fn l4_the_launcher_window_owns_the_recycle_call() {
     use std::sync::{Arc, Mutex};
     let (_holder, _root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let id = state.snapshot().unwrap().instances[0].id.clone();
     let seen = Arc::new(Mutex::new(None));
     let recorded = seen.clone();
@@ -3322,7 +3322,7 @@ fn l6_an_unusable_game_folder_is_reported_with_a_reason_code() {
 fn l6_recycle_failures_carry_reason_codes_not_text() {
     use std::sync::{Arc, Mutex};
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let id = state.snapshot().unwrap().instances[0].id.clone();
     // A shell failure keeps its numeric code as a parameter.
     let calls = Arc::new(Mutex::new(0));
@@ -3379,7 +3379,7 @@ fn h1_recycle_probe_moves_a_real_folder_to_the_recycle_bin() {
 #[test]
 fn n10_legacy_managed_instances_count_as_folder_dependants_and_running_games() {
     let (_holder, root, state) = version_fixture();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let base = state.snapshot().unwrap().instances[0].clone();
     let managed_dir = root.join("instances/legacy");
     state

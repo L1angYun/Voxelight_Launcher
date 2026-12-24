@@ -699,7 +699,7 @@ fn a_long_transfer_records_its_bytes_while_it_runs() {
 
 #[test]
 fn verified_parts_are_published_off_the_async_task() {
-    for (name, source) in [("minecraft.rs", include_str!("minecraft.rs")), ("modpacks.rs", include_str!("modpacks.rs"))] {
+    for (name, source) in [("verified_downloads.rs", include_str!("verified_downloads.rs")), ("modpacks.rs", include_str!("modpacks.rs"))] {
         let code = crate::storage::executable_source(source.split("\nmod tests {").next().unwrap());
         assert!(!code.contains(".publish_replace("), "{name} publishes a part on the async task");
         assert!(code.contains("crate::part_store::publish_off_task("), "{name}");
@@ -1681,9 +1681,9 @@ fn a_task_download_is_split_on_the_task_connections() {
 #[test]
 fn every_one_go_file_request_waits_for_a_connection_first() {
     for (name, text, function, permit, send) in [
-        ("minecraft.rs", include_str!("minecraft.rs"), "async fn download_once(", "crate::parts::connection(&policy).await?", "request.send()"),
+        ("verified_downloads.rs", include_str!("verified_downloads.rs"), "async fn download_once(", "crate::parts::connection(&policy).await?", "request.send()"),
         ("modpacks.rs", include_str!("modpacks.rs"), "async fn fetch_whole(", "crate::parts::connection(&control).await?", "request.send()"),
-        ("resources.rs", include_str!("resources.rs"), "async fn download_verified_progress(", "state.control.connection().await?", "client.get(url.clone()).send()"),
+        ("resource_downloads.rs", include_str!("resource_downloads.rs"), "async fn download_verified_progress(", "state.control.connection().await?", "client.get(url.clone()).send()"),
         ("curseforge.rs", include_str!("curseforge.rs"), "async fn download(", "state.control.connection().await?", "within_stall(&control, client.get(url).send())"),
     ] {
         let source = crate::storage::executable_source(text);

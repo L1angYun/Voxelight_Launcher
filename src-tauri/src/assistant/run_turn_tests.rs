@@ -843,8 +843,8 @@ fn modrinth_routes(path: &str) -> (u16, Value) {
 
 /// Points this thread's Modrinth lookups at a loopback port.
 fn use_modrinth(port: u16) {
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-        *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+        *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
             modrinth_api: format!("http://127.0.0.1:{port}"),
             curseforge_api: format!("http://127.0.0.1:{port}"),
             cdn: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
@@ -854,7 +854,7 @@ fn use_modrinth(port: u16) {
 }
 
 fn clear_modrinth() {
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
 }
 
 /// A loopback Modrinth API that answers project lookups only while `expected` of them are
@@ -2973,8 +2973,8 @@ fn use_resource_endpoints(
     curseforge_port: u16,
     cdn_port: u16,
 ) -> ResourceEndpoints {
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-        *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+        *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
             modrinth_api: format!("http://127.0.0.1:{modrinth_port}"),
             curseforge_api: format!("http://127.0.0.1:{curseforge_port}"),
             cdn: std::net::SocketAddr::from(([127, 0, 0, 1], cdn_port)),

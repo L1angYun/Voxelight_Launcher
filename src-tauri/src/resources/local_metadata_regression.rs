@@ -1,6 +1,9 @@
+use crate::{
+    local_resources::{local_resource, read_local_mod_icon_blocking},
+    models::Persisted, resource_search::extract_modrinth_loaders, resources::*,
+};
+use std::{fs, io::Write, path::{Path, PathBuf}};
 
-use super::*;
-use std::io::Write;
 fn with_jar(entries: &[(&str, &[u8])], verify: impl FnOnce(&Path, serde_json::Value)) {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/core-tests")

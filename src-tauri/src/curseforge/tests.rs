@@ -1,4 +1,3 @@
-
 use crate::{curseforge::*, parts::range_server::{RangeServer, Scripted}};
 
 thread_local! {
@@ -53,8 +52,8 @@ fn api_answer(data: serde_json::Value) -> Scripted {
 }
 
 fn run_api<T>(api: &RangeServer, request: impl std::future::Future<Output = T>) -> T {
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-        *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+        *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
             modrinth_api: String::new(),
             curseforge_api: format!("http://{}", api.address),
             cdn: api.address.parse().unwrap(),
@@ -62,7 +61,7 @@ fn run_api<T>(api: &RangeServer, request: impl std::future::Future<Output = T>) 
         })
     });
     let result = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(request);
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
     result
 }
 
@@ -89,7 +88,7 @@ fn discover_lists_only_available_client_files_before_pagination() {
     let mut manual = example();
     manual.id = 4567;
     manual.download_url = None;
-    let mut files = vec![server; crate::resources::PROJECT_VERSION_PAGE];
+    let mut files = vec![server; crate::resource_catalog::PROJECT_VERSION_PAGE];
     files.extend([other, manual]);
     let details = curseforge_details(project, files, "mod", "1.21.1");
     assert_eq!(details.versions.len(), 1);
@@ -153,7 +152,7 @@ fn shader_planning_waits_for_parked_mods_before_checking_conflicts() {
     fs::write(transaction.join("journal.json"), serde_json::json!({
         "id": id, "name": "Fixture", "createdAt": "2026-01-01T00:00:00Z",
         "status": "parking", "directory": game.join("mods"), "projects": [],
-        "beforeExists": true, "before": crate::instances::collect_files(&before).unwrap(), "after": []
+        "beforeExists": true, "before": crate::file_inventory::collect_files(&before).unwrap(), "after": []
     }).to_string()).unwrap();
     let client = api_client(&state).unwrap();
     let api = RangeServer::new(Vec::new());
@@ -789,8 +788,8 @@ fn c9_a_download_refused_after_its_part_hands_the_verified_file_back() {
         .unwrap();
     let bytes = c9_jar("example", "new");
     let cdn = crate::parts::range_server::RangeServer::new(vec![crate::parts::range_server::Scripted::ok(&bytes, "\"r\"")]);
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-        *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+        *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
             modrinth_api: String::new(),
             curseforge_api: String::new(),
             cdn: cdn.address.parse().unwrap(),
@@ -827,7 +826,7 @@ fn c9_a_download_refused_after_its_part_hands_the_verified_file_back() {
         Some(&reuse),
         None,
     ));
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
     let Err(error) = result else { panic!("the duplicate must be refused") };
     assert!(error.contains("other.jar"), "{error}");
     let names: Vec<_> = fs::read_dir(&mods).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -947,8 +946,8 @@ fn u27_plan(state: &LauncherState, project: serde_json::Value, file: serde_json:
     use crate::parts::range_server::{RangeServer, Scripted};
     let answer = |data: serde_json::Value| Scripted::ok(serde_json::json!({ "data": data }).to_string().as_bytes(), "\"j\"");
     let api = RangeServer::new(vec![answer(project), answer(file)]);
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-        *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+        *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
             modrinth_api: String::new(),
             curseforge_api: format!("http://{}", api.address),
             cdn: api.address.parse().unwrap(),
@@ -965,7 +964,7 @@ fn u27_plan(state: &LauncherState, project: serde_json::Value, file: serde_json:
         123,
         async { Err::<serde_json::Value, String>("offline".into()) },
     ));
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
     let paths = (0..api.count()).filter_map(|index| api.header(index, ":path")).collect();
     (plan, paths)
 }

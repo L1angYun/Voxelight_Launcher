@@ -10,9 +10,10 @@
 //! the source instance and refuses a source inside the launcher's data folder.
 
 use crate::{
-    errors::{AppError, AppResult, adopt::{SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX, SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS, SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_NO_SPACE_PREFIX, SOURCE_OVERLAPS_GAME_FOLDER, SOURCE_REQUIRES_LOADER_VERSION, SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY, SOURCE_UNSUPPORTED}},
+    disk_space::require_import_space,
+    errors::{AppError, AppResult, adopt::{SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX, SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS, SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_OVERLAPS_GAME_FOLDER, SOURCE_REQUIRES_LOADER_VERSION, SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY, SOURCE_UNSUPPORTED}},
     game_folders::{INSPECT_TIME_LIMIT, MAX_PROFILE_BYTES, MAX_SCAN_ENTRIES, MIB, count_version_folders, is_foreign_instance_tree, is_link_like, is_scannable_local_path, modrinth_profile_location, open_regular, read_json_if_small, read_limited, source_error, unavailable, unavailable_at},
-    instances,
+    instance_profiles::clean_display_name,
     models::{Config, Instance},
     path_grants::{PathGrants, PathUse},
     staging::StagingDirectory,
@@ -41,8 +42,6 @@ const MAX_HMCL_DIRECTORIES: usize = 32;
 const MAX_IMPORT_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_IMPORT_FILES: usize = 100_000;
 const MAX_IMPORT_DEPTH: usize = 64;
-/// Left free on the game folder's drive, so an import never fills it.
-const IMPORT_SPACE_RESERVE: u64 = 64 * MIB;
 /// Files copied from another launcher's instance. Anything else (logs,
 /// screenshots, launcher configuration) stays in the source launcher.
 const COPY_DIRECTORIES: [&str; 5] = ["mods", "config", "resourcepacks", "shaderpacks", "saves"];
@@ -512,7 +511,7 @@ fn multimc_source(root: &Path, picked: &Path) -> Result<LauncherSource, String> 
         }
     })?;
     let (game_version, loader) =
-        crate::modpacks::dependencies(&deps).map_err(|error| invalid_profile(error))?;
+        crate::instance_dependencies::dependencies(&deps).map_err(|error| invalid_profile(error))?;
     let data = if picked == root { prism_data_root(root)? } else { picked.to_owned() };
     let label = instance_cfg_name(root).unwrap_or_else(|| folder_label(root));
     let warnings = if ignored.is_empty() {
@@ -1090,7 +1089,7 @@ impl ImportProgress {
 }
 
 struct SourceInventory {
-    files: Vec<instances::FileRecord>,
+    files: Vec<crate::file_inventory::FileRecord>,
     bytes: u64,
     warnings: Vec<String>,
 }
@@ -1115,7 +1114,7 @@ fn inventory_source(
         unsupported_names: bool,
     }
     let mut skipped = SkippedEntries::default();
-    let mut record = |path: &Path, relative: &str, _size: u64, files: &mut Vec<instances::FileRecord>| {
+    let mut record = |path: &Path, relative: &str, _size: u64, files: &mut Vec<crate::file_inventory::FileRecord>| {
         if files.len() >= MAX_IMPORT_FILES {
             return Err(SOURCE_TOO_MANY.to_owned());
         }
@@ -1128,7 +1127,7 @@ fn inventory_source(
             return Err(too_large(total));
         }
         let hash = sha256_reader(&mut file)?;
-        files.push(instances::FileRecord {
+        files.push(crate::file_inventory::FileRecord {
             relative: relative.into(),
             size,
             sha256: hash,
@@ -1139,10 +1138,10 @@ fn inventory_source(
         root: &Path,
         directory: &Path,
         depth: usize,
-        files: &mut Vec<instances::FileRecord>,
+        files: &mut Vec<crate::file_inventory::FileRecord>,
         skipped: &mut SkippedEntries,
         state: Option<&crate::state::LauncherState>,
-        record: &mut dyn FnMut(&Path, &str, u64, &mut Vec<instances::FileRecord>) -> Result<(), String>,
+        record: &mut dyn FnMut(&Path, &str, u64, &mut Vec<crate::file_inventory::FileRecord>) -> Result<(), String>,
     ) -> Result<(), String> {
         if depth > MAX_IMPORT_DEPTH {
             return Err(SOURCE_TOO_MANY.into());
@@ -1151,7 +1150,7 @@ fn inventory_source(
             .map_err(|error| unavailable_at(directory, error))?;
         for entry in entries {
             if let Some(state) = state {
-                instances::sync_checkpoint(state)?;
+                crate::file_inventory::sync_checkpoint(state)?;
             }
             let entry = entry.map_err(|error| unavailable_at(directory, error))?;
             let path = entry.path();
@@ -1224,30 +1223,17 @@ fn inventory_source(
     })
 }
 
-/// `available` is what the destination drive reports. A shortfall is refused
-/// before anything is copied, and keeps a reserve free as the backup path does.
-pub(crate) fn require_import_space(needed: u64, available: Option<u64>) -> Result<(), String> {
-    let Some(available) = available else {
-        return Ok(());
-    };
-    let needed = needed.saturating_add(IMPORT_SPACE_RESERVE);
-    if needed > available {
-        return Err(format!("{SOURCE_NO_SPACE_PREFIX}{needed}\t{available}"));
-    }
-    Ok(())
-}
-
 fn copy_source_files(
     state: &crate::state::LauncherState,
     root: &Path,
     stage: &Path,
-    files: &[instances::FileRecord],
+    files: &[crate::file_inventory::FileRecord],
     total_bytes: u64,
     progress: &ImportProgress,
 ) -> Result<u64, String> {
     let mut completed_bytes = 0u64;
     for (index, record) in files.iter().enumerate() {
-        instances::sync_checkpoint(state)?;
+        crate::file_inventory::sync_checkpoint(state)?;
         let from = safe_join(root, &record.relative).map_err(|error| {
             if error == crate::errors::instances::LINKS_REFUSED || error.contains("符号链接或目录联接") {
                 SOURCE_LINKS.to_owned()
@@ -1298,7 +1284,7 @@ fn copy_source_files(
 }
 
 fn import_staging_directory(root: &Path) -> Result<StagingDirectory, String> {
-    let parent = safe_join(root, crate::modpacks::PACK_STAGING_DIRECTORY)?;
+    let parent = safe_join(root, crate::pack_staging::PACK_STAGING_DIRECTORY)?;
     fs::create_dir_all(&parent).map_err(|error| unavailable(error))?;
     // The startup sweep removes `.copy-*` staging folders left by a crash.
     StagingDirectory::create_locked(safe_join(
@@ -1346,7 +1332,7 @@ fn dependency_map(
         .or_else(|| source.loader_version.clone().filter(|value| !value.is_empty()))
         .ok_or_else(|| SOURCE_REQUIRES_LOADER_VERSION.to_owned())?;
     deps.insert(key.into(), version);
-    crate::modpacks::dependencies(&deps).map_err(|error| invalid_profile(error))?;
+    crate::instance_dependencies::dependencies(&deps).map_err(|error| invalid_profile(error))?;
     Ok(deps)
 }
 
@@ -1357,12 +1343,6 @@ fn display_instance_name(source: &LauncherSource) -> String {
     } else {
         name
     }
-}
-
-/// A user-supplied display name: visible characters only, at most 80. The
-/// folder name is sanitized separately by `unique_version_folder_name`.
-pub(crate) fn clean_display_name(desired: &str) -> String {
-    desired.trim().chars().filter(|character| !character.is_control()).take(80).collect()
 }
 
 fn clipped_display_name(desired: &str, fallback: &LauncherSource) -> String {
@@ -1392,9 +1372,9 @@ pub(crate) async fn import_launcher_source_inner(
     let deps = dependency_map(&source, version, loader, loader_version)?;
     // Validate the pair once more exactly as the installer will.
     let (game_version, _) =
-        crate::modpacks::dependencies(&deps).map_err(|error| invalid_profile(error))?;
+        crate::instance_dependencies::dependencies(&deps).map_err(|error| invalid_profile(error))?;
     let config = state.snapshot()?.config;
-    let root = crate::minecraft::require_install_root_stopped(state, &config)?;
+    let root = crate::instance_guards::require_install_root_stopped(state, &config)?;
     let picked = resolve_root(Path::new(&source.path))?;
     // A sibling of the selected data folder is still inside the source instance.
     let source_root = match source.kind {
@@ -1423,13 +1403,13 @@ pub(crate) async fn import_launcher_source_inner(
     })
     .await
     .map_err(|error| unavailable(error))??;
-    let available = instances::available_space(&root);
+    let available = crate::disk_space::available_space(&root);
     require_import_space(inventory.bytes, available)?;
     state.control.checkpoint().await?;
 
     // The loader folder this install creates is hidden behind the named
     // instance, exactly as other imports do.
-    let parents = crate::instance_profiles::LoaderParents::before_install(
+    let parents = crate::loader_parents::LoaderParents::before_install(
         state,
         &root,
         &config.game_directory,
@@ -1440,7 +1420,7 @@ pub(crate) async fn import_launcher_source_inner(
     state.control.checkpoint().await?;
     // The install above wrote the client, libraries, assets and loader to the
     // same drive. Measure again before the copy so the reserve is still real.
-    require_import_space(inventory.bytes, instances::available_space(&root))?;
+    require_import_space(inventory.bytes, crate::disk_space::available_space(&root))?;
     let base = crate::version_context::version_context(&root, &installed_id)
         .map(|(base, _)| base)
         .unwrap_or_else(|_| installed_id.clone());
@@ -1459,7 +1439,7 @@ pub(crate) async fn import_launcher_source_inner(
     };
     let folder = crate::instance_profiles::unique_version_folder_name(&root, &folder_base, &game_version);
     crate::instance_profiles::require_non_official_folder_name(state, &config, &folder)?;
-    crate::instances::require_version_available(state, &root, &folder)?;
+    crate::instance_guards::require_version_available(state, &root, &folder)?;
     let final_dir = safe_join(&versions, &folder)?;
     if final_dir.exists() {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
@@ -1515,16 +1495,16 @@ pub(crate) async fn import_launcher_source_inner(
     let profile = fs::read(safe_join(owned_stage.path(), &profile_relative)?)
         .map_err(|error| unavailable(error.to_string()))?;
     let mut expected = inventory.files.clone();
-    expected.push(instances::FileRecord {
+    expected.push(crate::file_inventory::FileRecord {
         relative: profile_relative,
         size: profile.len() as u64,
         sha256: crate::storage::sha256_bytes(&profile),
     });
-    instances::verify_staged_files(owned_stage.path(), &expected)?;
-    instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
+    crate::file_inventory::verify_staged_files(owned_stage.path(), &expected)?;
+    crate::file_inventory::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
     crate::instance_profiles::prepare_isolated_folders(owned_stage.path())?;
     state.control.checkpoint().await?;
-    instances::require_directory_available(state, &final_dir)?;
+    crate::instance_guards::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_import_stage(&mut owned_stage, &final_dir) {
         return Err(format!(
             "{SOURCE_KEPT_STAGE_PREFIX} {}{SOURCE_KEPT_SEPARATOR}{error}",
@@ -1532,7 +1512,7 @@ pub(crate) async fn import_launcher_source_inner(
         ));
     }
     let display_name: String = clipped_display_name(&desired, &source);
-    let mut instance = instances::build_version_instance(
+    let mut instance = crate::instance_scan::build_version_instance(
         &display_name,
         &folder,
         &final_dir,
@@ -1541,7 +1521,7 @@ pub(crate) async fn import_launcher_source_inner(
         &detected_loader_version,
     )?;
     instance.derived_from = parents.derived_from(&installed_id, &folder);
-    let instance = instances::register_version_instance(state, instance).map_err(|error| {
+    let instance = crate::instance_scan::register_version_instance(state, instance).map_err(|error| {
         format!(
             "{SOURCE_KEPT_FILES_PREFIX} {}{SOURCE_KEPT_SEPARATOR}{error}",
             final_dir.display()
@@ -1570,7 +1550,7 @@ fn publish_import_stage(
 ) -> Result<(), (PathBuf, String)> {
     stage
         .publish(target)
-        .map_err(|error| (crate::modpacks::keep_unpublished_stage(stage.path()), error.to_string()))
+        .map_err(|error| (crate::pack_staging::keep_unpublished_stage(stage.path()), error.to_string()))
 }
 
 // ---------------------------------------------------------------------------

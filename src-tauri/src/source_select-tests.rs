@@ -508,36 +508,39 @@ fn u0272_every_download_entry_resolves_auto_through_the_session_verdict() {
         let source = crate::storage::executable_source(text);
         source.split("#[cfg(test)]\nmod tests").next().unwrap().to_owned()
     };
-    let mut minecraft = production(include_str!("minecraft.rs"));
+    macro_rules! sources {
+        ($($file:literal),* $(,)?) => { vec![$(($file, production(include_str!($file)))),*] };
+    }
+    let mut sources = sources![
+        "minecraft.rs", "game_launch.rs", "game_libraries.rs", "installed_versions.rs", "java_runtimes.rs",
+        "manifests.rs", "metadata_fetch.rs", "verified_downloads.rs", "version_profiles.rs",
+        "loaders.rs", "loader_commands.rs", "loader_parents.rs", "content.rs", "server_manager.rs",
+    ];
+    // Takes one function out of a file and hands over its body.
+    let mut take = |file: &str, name: &str| {
+        let text = &mut sources.iter_mut().find(|(name, _)| *name == file).unwrap().1;
+        let start = text.find(name).unwrap_or_else(|| panic!("{file} {name}"));
+        let end = start + text[start..].find("\n}").unwrap();
+        let body = text[start..end].to_owned();
+        text.replace_range(start..end, "");
+        body
+    };
     // The two operations that pass a config down shadow it with the effective copy first.
-    for name in ["async fn install_with_config(", "async fn install_official_java("] {
-        let start = minecraft.find(name).unwrap();
-        let end = start + minecraft[start..].find("\n}").unwrap();
-        let body = &minecraft[start..end];
+    for (file, name) in [
+        ("minecraft.rs", "async fn install_with_config("),
+        ("java_runtimes.rs", "async fn install_official_java("),
+    ] {
+        let body = take(file, name);
         let shadow = body.find("let config = &effective;").unwrap();
         assert!(shadow < body.find("download_source").unwrap(), "{name}");
         assert!(body.contains("crate::source_select::with_effective_source(state, config).await?"));
-        minecraft.replace_range(start..end, "");
     }
     // Synchronous local library scanning performs no network requests; it only
     // filters which already-cached manifests are trusted for the configured source.
-    {
-        let start = minecraft.find("fn scan_versions_with_data_dir(").unwrap();
-        let end = start + minecraft[start..].find("\n}").unwrap();
-        minecraft.replace_range(start..end, "");
-        let start = minecraft.find("pub(crate) fn scan_versions_at_root(").unwrap();
-        let end = start + minecraft[start..].find("\n}").unwrap();
-        let body = &minecraft[start..end];
-        assert!(body.contains("read_cached_manifests_sync(dir, download_source)"));
-        assert!(!body.contains("fetch_") && !body.contains("state.client"));
-        minecraft.replace_range(start..end, "");
-    }
-    let sources = [
-        ("minecraft.rs", minecraft),
-        ("loaders.rs", production(include_str!("loaders.rs"))),
-        ("content.rs", production(include_str!("content.rs"))),
-        ("server_manager.rs", production(include_str!("server_manager.rs"))),
-    ];
+    take("installed_versions.rs", "fn scan_versions_with_data_dir(");
+    let body = take("installed_versions.rs", "pub(crate) fn scan_versions_at_root(");
+    assert!(body.contains("read_cached_manifests_sync(dir, download_source)"));
+    assert!(!body.contains("fetch_") && !body.contains("state.client"));
     for (file, text) in &sources {
         for line in text.lines().filter(|line| line.contains("download_source")) {
             assert!(
@@ -554,7 +557,7 @@ fn u0272_every_download_entry_resolves_auto_through_the_session_verdict() {
         let body = &text[start..start + text[start..].find("\n}").unwrap()];
         assert!(body.contains("crate::source_select::passive_download_source("), "{file} {function}");
     };
-    passive("minecraft.rs", "pub async fn manifest(");
+    passive("manifests.rs", "pub async fn manifest(");
     passive("loaders.rs", "pub async fn loader_versions(");
     passive("content.rs", "    let source = crate::source_select::passive_download_source(state, &config.download_source)");
 }

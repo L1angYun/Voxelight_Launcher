@@ -1,8 +1,8 @@
 //! Optional core DLL for an otherwise unmodified Minecraft launch.
 
 use crate::{
+    game_libraries::{classpath_artifact, classpath_artifact_path, native_classifier, native_download},
     jvm_arguments::custom_jvm_arguments, launch_files::PatchedLwjgl, merged_profile::rules_allow,
-    minecraft::{classpath_artifact, native_download},
     models::{Instance, JavaRuntime},
     patched_lwjgl::{self, Build},
     state::LauncherState,
@@ -11,7 +11,7 @@ use crate::{
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::{
-    ffi::OsString, fs,
+    collections::HashSet, ffi::OsString, fs,
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -247,7 +247,7 @@ impl Launch<'_> {
         let reason = choice.as_ref().err()?;
         // A skipped patch is only a stock launch when the selected providers still apply.
         self.check_providers(jvm).ok()?;
-        if !super::lwjgl_load_race(self.metadata) {
+        if !lwjgl_load_race(self.metadata) {
             return None;
         }
         let (core, natives) = self.jars(None)?;
@@ -494,6 +494,52 @@ impl Applied {
             }
         }))
     }
+}
+
+/// In LWJGL 3.1.6, 3.2.x and 3.3.0 through 3.3.4, a thread exiting during load can make
+/// `DllMain` query the JVM before `JNI_OnLoad` sets its pointer. Since 3.3.5, LWJGL
+/// only queries the JVM on detach for threads it attached itself (upstream 9a485c1).
+pub(crate) fn lwjgl_load_race(metadata: &Value) -> bool {
+    let Some(libraries) = metadata["libraries"].as_array() else { return false };
+    let (mut core, mut native) = (HashSet::new(), HashSet::new());
+    for library in libraries {
+        if !rules_allow(library.get("rules")) {
+            continue;
+        }
+        let Some(name) = library["name"].as_str().and_then(|name| name.strip_prefix("org.lwjgl:lwjgl:")) else {
+            continue;
+        };
+        let name = name.strip_suffix("@jar").unwrap_or(name);
+        let (version, classifier) = name.split_once(':').unwrap_or((name, ""));
+        if matches!(classifier, "natives-windows-x86" | "natives-windows-arm64") {
+            continue;
+        }
+        let Ok(artifact) = classpath_artifact_path(library) else { return false };
+        if let Some(path) = artifact {
+            let slot = match classifier {
+                "" => &mut core,
+                "natives-windows" => &mut native,
+                _ => return false,
+            };
+            slot.insert((version, PathBuf::from(path)));
+        }
+        match native_classifier(library) {
+            Ok(Some(download)) => {
+                let Some(path) = download["path"].as_str() else { return false };
+                native.insert((version, PathBuf::from(path)));
+            }
+            Err(_) => return false,
+            Ok(None) => {}
+        }
+    }
+    if core.len() != 1 || native.len() != 1 {
+        return false;
+    }
+    let (version, _) = core.into_iter().next().unwrap();
+    let (dll, _) = native.into_iter().next().unwrap();
+    let Some((series, patch)) = version.rsplit_once('.') else { return false };
+    version == dll && matches!((series, patch.parse::<u32>()),
+        ("3.1", Ok(6)) | ("3.2", Ok(_)) | ("3.3", Ok(0..=4)))
 }
 
 #[cfg(test)]

@@ -1,12 +1,26 @@
 //! A resource transaction stages a complete directory and preserves its previous contents.
 
 use crate::{
-    instances::{FileRecord, collect_files},
-    resources::*,
-    storage::{checked_absolute, rename_owned_directory, retry_transient_io},
+    downloads::CANCELLED,
+    errors::{AppError, AppResult},
+    file_inventory::{FileRecord, collect_files},
+    modrinth_api::{Version, api_json, client, compatible, modrinth_api, primary_file, project_versions, published_later, send_modrinth},
+    resource_catalog::{ResourceInstall, ResourceProgress, local_resource_without_metadata},
+    resource_downloads::{download_verified_progress, file_sha512, resource_sha512, same_name_error},
+    resource_request::{ResourceKind, identifier},
+    resource_tasks::task_metadata, state::LauncherState,
+    storage::{checked_absolute, linked, rename_owned_directory, retry_transient_io, safe_join, validate_id},
+    version_context::MAX_METADATA_BYTES,
 };
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::{collections::{HashMap, HashSet, VecDeque}, io::{self, BufRead, BufReader, ErrorKind}};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    fs, future::Future,
+    io::{self, BufRead, BufReader, ErrorKind, Read},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Clone)]
 struct LocalEntry {
@@ -650,7 +664,7 @@ where
             if kind == ResourceKind::Mod && source == InstallSource::Modrinth {
                 for entry in entries {
                     let target = safe_join(&next, &entry.destination)?;
-                    if super::resource_file_name(&entry.destination).1 {
+                    if crate::resource_request::resource_file_name(&entry.destination).1 {
                         crate::mod_metadata::refuse_duplicate_mod(&target, &next, &target)?;
                     }
                     for (name, _) in &entry.remove {
@@ -1333,7 +1347,7 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
 }
 
 pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
-    super::require_no_deletions(game)?;
+    crate::resource_deletion::require_no_deletions(game)?;
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
         let pending = crate::errors::RESOURCE_RECOVERY_REQUIRED;
@@ -1358,7 +1372,7 @@ pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
-    super::require_no_deletions(directory.parent().ok_or("资源目录无效")?)?;
+    crate::resource_deletion::require_no_deletions(directory.parent().ok_or("资源目录无效")?)?;
     if read_history(directory, true)?.iter().any(|entry| entry.can_recover) {
         return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
     }
@@ -1484,7 +1498,7 @@ async fn install_from_scan(
         });
     }
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
-    let parts = super::resource_parts(state, directory).map(crate::part_store::Reuse::new);
+    let parts = crate::resource_downloads::resource_parts(state, directory).map(crate::part_store::Reuse::new);
     let reuse = parts.as_ref();
     let install_state = state.clone();
     let download = move |version: Version, next: PathBuf, _: PathBuf| {
@@ -1559,7 +1573,7 @@ where
 {
     // An older committed batch may still be waiting for a scanner to
     // release a staged file. Never include its transient stage in either hash.
-    super::recover_game_deletions(state, directory.parent().ok_or("资源目录无效")?)?;
+    crate::resource_deletion::recover_game_deletions(state, directory.parent().ok_or("资源目录无效")?)?;
     let root = history_root(directory)?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     sweep_unjournaled(&root, std::time::Duration::from_secs(24 * 60 * 60));
@@ -1576,7 +1590,7 @@ where
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         fs::create_dir_all(&destination).map_err(|e| e.to_string())?;
         for record in &copied {
-            crate::instances::sync_checkpoint(&arc)?;
+            crate::file_inventory::sync_checkpoint(&arc)?;
             let from = safe_join(&source, &record.relative)?;
             let to = safe_join(&destination, &record.relative)?;
             if let Some(parent) = to.parent() {
@@ -1859,6 +1873,16 @@ pub(super) fn rollback(directory: &Path, id: &str) -> Result<RollbackResult, Str
     journal.status = "rolledBack".into();
     save_journal(&path, &journal)?;
     Ok(result(journal))
+}
+
+/// No resource transaction of the instance waits for recovery: an
+/// interrupted one can leave a content folder parked beside its journal (so
+/// missing), which a plan would read as the user's deletions.
+pub(crate) fn require_no_resource_transaction(directory: &Path) -> Result<(), String> {
+    for folder in ["mods", "resourcepacks", "shaderpacks"] {
+        crate::resource_transactions::require_no_pending(&safe_join(directory, folder)?)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

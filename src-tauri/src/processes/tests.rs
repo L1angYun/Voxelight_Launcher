@@ -1,4 +1,3 @@
-
 #[cfg(windows)]
 #[test]
 fn a_game_folder_on_a_missing_drive_is_reported_as_such() {
@@ -55,7 +54,10 @@ fn java_environment_removes_launcher_and_private_values_only() {
     ] {
         assert!(!private_java_variable(name, value), "{name}");
     }
-    let source = crate::storage::executable_source(include_str!("../minecraft.rs"));
+    let source = crate::storage::executable_source(concat!(
+        include_str!("../java_runtimes.rs"),
+        include_str!("../game_launch.rs"),
+    ));
     for entry in ["fn java_probe_command(", "async fn launch_prepared("] {
         let function = source.split_once(entry).unwrap().1.split_once("\n}").unwrap().0;
         assert!(function.contains("restrict_java_environment(&mut command)"));
@@ -1082,7 +1084,7 @@ fn recovered_game_guards_directories_and_credits_one_session() {
         assert_eq!(snapshot, saved["game"]);
         assert!(state.games.require_root_stopped(&root).is_err());
         assert!(state.games.require_instance_stopped("instance").is_err());
-        assert!(crate::resources::require_target_stopped(&state, "pack", Some("instance")).is_err());
+        assert!(crate::instance_guards::require_target_stopped(&state, "pack", Some("instance")).is_err());
         for launching in [true, false] {
             assert!(state.games.require_directory_stopped(&directory, None, launching).is_err());
         }
@@ -1101,7 +1103,7 @@ fn recovered_game_guards_directories_and_credits_one_session() {
         assert_eq!(instance.play_days.values().sum::<u64>(), instance.total_play_time);
         assert!(state.games.require_root_stopped(&root).is_ok());
         assert!(state.games.require_directory_stopped(&directory, None, false).is_ok());
-        assert!(crate::resources::require_target_stopped(&state, "pack", Some("instance")).is_ok());
+        assert!(crate::instance_guards::require_target_stopped(&state, "pack", Some("instance")).is_ok());
     });
 }
 
@@ -1880,7 +1882,7 @@ fn secret_registry_is_bounded_and_drops_the_oldest_value_first() {
 
 #[test]
 fn launch_registers_its_credentials_before_passing_them_to_the_game() {
-    let source = crate::storage::executable_source(include_str!("../minecraft.rs"));
+    let source = crate::storage::executable_source(include_str!("../game_launch.rs"));
     let (_, launch) = source.split_once("async fn launch_prepared(").unwrap();
     let (launch, _) = launch.split_once("\n}").unwrap();
     let registered = launch

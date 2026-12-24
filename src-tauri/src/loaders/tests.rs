@@ -73,9 +73,9 @@ fn c8_a_cached_installer_is_never_used_without_this_runs_official_checksum() {
     let source = crate::storage::executable_source(include_str!("../loaders.rs"));
     let (_, body) = source.split_once("async fn installer_jar(").unwrap();
     let (body, _) = body.split_once("\n}").unwrap();
-    let checksum = body.find("minecraft::fetch_official_installer_sha1(").unwrap();
+    let checksum = body.find("metadata_fetch::fetch_official_installer_sha1(").unwrap();
     let cache = body.find("installer_cache_path(&state.data_dir, &file, &checksum, &source)?").unwrap();
-    let download = body.find("minecraft::ensure_loader_download(state, &download, &source").unwrap();
+    let download = body.find("verified_downloads::ensure_loader_download(state, &download, &source").unwrap();
     assert!(checksum < cache && cache < download);
     // No early return on an existing cache file: the download helper hashes
     // the cached bytes against the official digest before reusing them.
@@ -92,7 +92,7 @@ fn c8_install_time_loader_requests_are_cancellable() {
     let source = crate::storage::executable_source(include_str!("../loaders.rs"));
     for call in [
         "controlled_loader_fetch(&state.control, loader_versions(state, loader, game_version, pin)).await?",
-        "controlled_loader_fetch(&state.control, minecraft::fetch_bytes(state.client()?, &url, 8 * 1024 * 1024))\n        .await",
+        "controlled_loader_fetch(&state.control, crate::metadata_fetch::fetch_bytes(state.client()?, &url, 8 * 1024 * 1024))\n        .await",
     ] {
         assert!(source.contains(call), "{call}");
     }
@@ -145,7 +145,7 @@ fn r4_forge_installer_passes_ordinary_java_jar_stage_and_temp_paths() {
     assert!(args.iter().all(|value| !value.contains(r"\\?\")));
 }
 
-use super::*;
+use crate::{loader_commands::check_optifine_target, loaders::*};
 
 #[test]
 fn only_a_file_the_publisher_does_not_have_reads_as_a_missing_version() {
@@ -226,7 +226,7 @@ fn older_loader_pins_survive_the_version_picker_limit() {
     order_loader_versions("forge", &mut versions);
     assert_eq!(versions.last().unwrap().id, "1.0.1");
     assert_eq!(versions.len(), 205);
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let source = crate::storage::executable_source(include_str!("../loader_commands.rs"));
     let picker = source.split_once("pub async fn list_loader_versions(").unwrap().1.split_once("\n}").unwrap().0;
     assert!(picker.contains("truncate(200)"));
 }
@@ -497,7 +497,10 @@ fn loader_profiles_must_inherit_the_requested_official_base() {
 
 #[test]
 fn u0256_loader_tasks_record_their_request_and_the_version_they_resolved() {
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let source = crate::storage::executable_source(concat!(
+        include_str!("../loaders.rs"),
+        include_str!("../loader_commands.rs"),
+    ));
     let body = |name: &str| {
         let (_, rest) = source.split_once(name).unwrap();
         rest.split_once("\n}").unwrap().0.to_owned()
@@ -606,7 +609,7 @@ fn u7_optifine_generated_libraries_carry_verified_artifacts() {
     );
     // prepare_profile treats this as a generated file: the path and hash
     // already verify it, so nothing is fetched for the empty URL.
-    let download = minecraft::download_from(patched_artifact, &libraries, None).unwrap();
+    let download = crate::verified_downloads::download_from(patched_artifact, &libraries, None).unwrap();
     assert_eq!(download.path, patched);
     assert_eq!(download.url, "");
     assert_eq!(download.sha1, patched_artifact["sha1"].as_str().unwrap());
@@ -755,12 +758,12 @@ fn u7_generated_optifine_artifact_verifies_without_a_download() {
     fs::create_dir_all(jar.parent().unwrap()).unwrap();
     fs::write(&jar, b"patched").unwrap();
     let artifact = generated_artifact(&jar, &libraries).unwrap();
-    let download = minecraft::download_from(&artifact, &libraries, None).unwrap();
+    let download = crate::verified_downloads::download_from(&artifact, &libraries, None).unwrap();
     let (client, connections) = counting_client();
     let state = loader_state(&root, client);
     let downloaded = tokio::runtime::Runtime::new()
         .unwrap()
-        .block_on(minecraft::ensure_loader_download(
+        .block_on(crate::verified_downloads::ensure_loader_download(
             &state,
             &download,
             "official",
@@ -1082,7 +1085,7 @@ fn official_installer_zero_exit_requires_complete_client_outputs() {
         let state = loader_state(&root, crate::storage::test_client());
         let (stage, game) = (root.join("stage"), root.join("game"));
         let libraries = stage.join("libraries");
-        let patched = minecraft::maven_path("net.minecraftforge:forge:1.20.1-47:client").unwrap();
+        let patched = crate::game_libraries::maven_path("net.minecraftforge:forge:1.20.1-47:client").unwrap();
         let installer = json!({
             "data":{
                 "PATCHED":{"client":"[net.minecraftforge:forge:1.20.1-47:client]"},
@@ -1115,7 +1118,7 @@ fn official_installer_zero_exit_requires_complete_client_outputs() {
         let finish = || finish_official_installer(
             &state, &stage, &game, &installer, &profile, json!({"loader":"forge"}), &|_, _, _| {},
         );
-        for relative in [patched, minecraft::maven_path("group:extra:1").unwrap()] {
+        for relative in [patched, crate::game_libraries::maven_path("group:extra:1").unwrap()] {
             assert_eq!(finish().await, Err("loader.installerIncomplete".into()), "{relative}");
             assert!(!game.join("libraries").exists());
             assert!(!game.join("versions").exists());
@@ -1307,7 +1310,7 @@ fn old_installer_leaves_native_files_to_the_game_it_inherits() {
     let old = old_installer_profile(&installer, "1.8.9", OLD_FORGE).unwrap();
     assert_eq!(old.profile["inheritsFrom"], "1.8.9");
     for library in old.profile["libraries"].as_array().unwrap() {
-        assert!(minecraft::native_download(library, Path::new("libraries")).unwrap().is_none(), "{library}");
+        assert!(crate::game_libraries::native_download(library, Path::new("libraries")).unwrap().is_none(), "{library}");
     }
     let last = old.profile["libraries"].as_array().unwrap().last().unwrap();
     assert_eq!(last["name"], "org.lwjgl.lwjgl:lwjgl:2.9.1", "ordinary libraries stay");
@@ -1541,7 +1544,7 @@ fn failed_or_cancelled_old_installer_puts_the_old_files_back() {
         let wrapper = game.join("libraries/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar");
         if cancelled {
             let (state, live, wrapper) = (state.clone(), live.clone(), wrapper.clone());
-            crate::modpacks::pack_update::hook(&game, "library", move || {
+            crate::test_points::hook(&game, "library", move || {
                 assert_eq!(fs::read(live).unwrap(), b"universal");
                 assert!(!wrapper.exists());
                 state.control.cancel(&task);
@@ -1922,7 +1925,10 @@ fn u7_online_optifine_is_refused_before_anything_is_fetched_or_run() {
 
     // Only the local import runs the Patcher; no online install calls it,
     // and every online install resolves (and refuses) before installing.
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let source = crate::storage::executable_source(concat!(
+        include_str!("../loader_commands.rs"),
+        include_str!("../loaders.rs"),
+    ));
     let (production, _) = source.split_once("#[cfg(test)]").unwrap();
     let body = |name: &str| {
         let (_, rest) = production.split_once(name).expect(name);
@@ -2003,7 +2009,7 @@ fn u7_optifine_import_into_an_instance_uses_the_jar_version_not_the_window() {
     assert!(check_optifine_target(&state, None, &newer, Some("1.21.4")).is_ok());
     assert!(check_optifine_target(&state, None, &newer, Some("1.20.1")).is_err());
 
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let source = crate::storage::executable_source(include_str!("../loader_commands.rs"));
     let (_, import) = source.split_once("pub async fn install_optifine_installer(").unwrap();
     let (import, _) = import.split_once("\n}").unwrap();
     assert!(import.find("check_optifine_target(").unwrap() < import.find("begin_with_display(").unwrap());
@@ -2122,7 +2128,7 @@ fn a_loader_installers_own_folder_is_never_switched_in_place() {
     write("Pack", &pack);
 
     // The scan lists every folder as its own isolated instance.
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let record = |version: &str| {
         state
             .snapshot()
@@ -2151,7 +2157,7 @@ fn a_loader_installers_own_folder_is_never_switched_in_place() {
     for folder in refused {
         let current = record(folder);
         // The window, Lumen and MCP plan the switch before any backup or install.
-        let error = crate::instances::plan_loader_switch(&state, &current.id, "forge", None).err().unwrap();
+        let error = crate::instance_loader::plan_loader_switch(&state, &current.id, "forge", None).err().unwrap();
         assert_eq!(error.code, "instance.loaderSwitchInstallerFolder", "{folder}");
         // The rewrite after the install, also used by pack updates.
         let (installed, loader) = if folder == FORGE { (FABRIC, "fabric") } else { (FORGE, "forge") };
@@ -2177,7 +2183,7 @@ fn a_loader_installers_own_folder_is_never_switched_in_place() {
 
     // Instances named by Voxelight or a pack still switch.
     for folder in ["1.21.1-Fabric", "1.21.1-Forge-2", "Pack"] {
-        assert!(crate::instances::plan_loader_switch(&state, &record(folder).id, "forge", None).is_ok(), "{folder}");
+        assert!(crate::instance_loader::plan_loader_switch(&state, &record(folder).id, "forge", None).is_ok(), "{folder}");
     }
     // The way out the message names, as the window runs it: Copy instance
     // sends no name, so the copy gets the default `<name> Copy`, and the
@@ -2188,7 +2194,7 @@ fn a_loader_installers_own_folder_is_never_switched_in_place() {
         .unwrap();
     let copy_name = format!("{FABRIC} Copy");
     assert_eq!(copy.version_id, copy_name);
-    assert!(crate::instances::plan_loader_switch(&state, &copy.id, "forge", None).is_ok());
+    assert!(crate::instance_loader::plan_loader_switch(&state, &copy.id, "forge", None).is_ok());
     assert_eq!(crate::instance_profiles::rewrite_version_folder_profile(&state, &copy, FORGE, "forge").unwrap(), copy_name);
     let copied = game.join("versions").join(&copy_name);
     assert_eq!(fs::read(copied.join("mods/sodium.jar")).unwrap(), b"fabric mod");
@@ -2199,7 +2205,7 @@ fn a_loader_installers_own_folder_is_never_switched_in_place() {
             .block_on(crate::instance_creation::copy_instance_inner(&state, &record(folder).id, None))
             .unwrap();
         assert!(copy.version_id.starts_with(&format!("{folder} Copy")), "{}", copy.version_id);
-        assert!(crate::instances::plan_loader_switch(&state, &copy.id, target, None).is_ok(), "{}", copy.version_id);
+        assert!(crate::instance_loader::plan_loader_switch(&state, &copy.id, target, None).is_ok(), "{}", copy.version_id);
     }
     write_profile(&state, &game, &fabric).unwrap();
     let switched: Value = serde_json::from_slice(&fs::read(copied.join(format!("{copy_name}.json"))).unwrap()).unwrap();

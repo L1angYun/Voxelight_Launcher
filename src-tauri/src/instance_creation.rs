@@ -2,8 +2,8 @@
 
 use crate::{
     errors::{AppResult, expected},
-    instance_profiles::{LoaderParents, copy_profile_base, copy_profile_metadata, default_instance_name, folder_name_taken, official_version_name, prepare_isolated_folders, profile_backup_token, require_non_official_folder_name, unique_version_folder_name, validate_instance_name, vanilla_terminal_profile, write_instance_profile},
-    minecraft, models::Instance,
+    instance_profiles::{copy_profile_base, copy_profile_metadata, default_instance_name, folder_name_taken, official_version_name, prepare_isolated_folders, profile_backup_token, require_non_official_folder_name, unique_version_folder_name, validate_instance_name, vanilla_terminal_profile, write_instance_profile},
+    loader_parents::LoaderParents, minecraft, models::Instance,
     state::{LauncherState, Shared},
     storage::{safe_join, validate_id, validate_version_folder_name},
 };
@@ -135,7 +135,7 @@ where
         .try_lock()
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成".to_owned())?;
     let config = state.snapshot()?.config;
-    let root = minecraft::require_install_root_stopped(state, &config)?;
+    let root = crate::instance_guards::require_install_root_stopped(state, &config)?;
     let name = match name.filter(|name| !name.trim().is_empty()) {
         Some(name) => validate_version_folder_name(&name)?,
         None => default_instance_name(&root, &game_version, &loader),
@@ -144,7 +144,7 @@ where
     // does not exist yet. Typing that id while the folder exists must not
     // reinstall over a user's shared instance and silently isolate it.
     let registers_vanilla_folder = loader == "vanilla" && name == game_version;
-    crate::instances::require_version_available(state, &root, &name)?;
+    crate::instance_guards::require_version_available(state, &root, &name)?;
     if loader != "vanilla" && name == game_version {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
@@ -172,7 +172,7 @@ where
             return Err(crate::errors::INSTANCE_OFFICIAL_NAME.into());
         }
         if registers_vanilla_folder {
-            crate::instances::require_version_available(state, &root, &name)?;
+            crate::instance_guards::require_version_available(state, &root, &name)?;
         } else {
             write_instance_profile(state, &root, &name, &base_id, &installed_id, &loader)?;
         }
@@ -196,7 +196,7 @@ where
                 existing.hidden = false;
                 existing.folder_missing_since = None;
                 existing.version_id.clone_from(&name);
-                crate::instances::set_version_directory(existing, &crate::storage::display_profile_path(&directory));
+                crate::instance_records::set_version_directory(existing, &crate::storage::display_profile_path(&directory));
                 existing.isolated = true;
                 existing.loader = detected_loader;
                 existing.loader_version = detected_version;
@@ -204,7 +204,7 @@ where
                 existing.issue = None;
                 return Ok(existing.clone());
             }
-            let id = crate::instances::version_instance_id(&config.game_directory, &name);
+            let id = crate::instance_records::version_instance_id(&config.game_directory, &name);
             // A stale record with the same identity belongs to a folder that
             // once used this name; replace it instead of duplicating the id.
             data.instances.retain(|instance| instance.id != id);
@@ -300,7 +300,7 @@ pub(crate) fn create_instance_from_version_impl(
         &safe_join(&root, &format!("versions/{name}"))?,
     );
     let instance = Instance {
-        id: crate::instances::version_instance_id(&config.game_directory, &name),
+        id: crate::instance_records::version_instance_id(&config.game_directory, &name),
         name: name.clone(),
         version_id: name.clone(),
         game_directory: directory,
@@ -318,7 +318,7 @@ pub(crate) fn create_instance_from_version_impl(
         derived_from: derived_from.filter(|parent| !parent.eq_ignore_ascii_case(&name)),
         ..Default::default()
     };
-    crate::instances::register_version_instance(state, instance)
+    crate::instance_scan::register_version_instance(state, instance)
 }
 
 /// PCL's "copy version": copy the version folder to a new folder, rename the
@@ -346,7 +346,7 @@ pub(crate) async fn copy_instance_inner(
     name: Option<&str>,
 ) -> Result<Instance, String> {
     let _guard = state.operation.lock().await;
-    crate::instances::require_no_pending_restore(state, instance_id)?;
+    crate::instance_guards::require_no_pending_restore(state, instance_id)?;
     let data = state.snapshot()?;
     let source = data
         .instances
@@ -369,7 +369,7 @@ pub(crate) async fn copy_instance_inner(
         None => unique_version_folder_name(&root, &format!("{} Copy", source.name), &source.version_id),
     };
     require_non_official_folder_name(state, &data.config, &name)?;
-    crate::instances::require_version_available(state, &root, &name)?;
+    crate::instance_guards::require_version_available(state, &root, &name)?;
     if folder_name_taken(&root, &name) {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
@@ -402,7 +402,7 @@ pub(crate) async fn copy_instance_inner(
     let profile_hash = crate::storage::sha256_bytes(&prepared.profile);
     let directory = crate::storage::display_profile_path(&destination);
     let icon_path = source.icon_path.as_deref().map(|path| {
-        crate::instance_icon::pack_icon_relative(
+        crate::instance_records::pack_icon_relative(
             Path::new(&source.game_directory),
             Path::new(path),
         )
@@ -414,7 +414,7 @@ pub(crate) async fn copy_instance_inner(
     let source_for_record = source.clone();
     let name_for_record = name.clone();
     let registered = state.update(|data| {
-        let id = crate::instances::version_instance_id(&source_for_record.game_folder, &name_for_record);
+        let id = crate::instance_records::version_instance_id(&source_for_record.game_folder, &name_for_record);
         // A stale record for a folder that vanished keeps this id for its
         // 30-day grace period. Replace it instead of storing a duplicate id.
         data.instances.retain(|instance| instance.id != id);
@@ -495,11 +495,11 @@ pub(crate) fn copy_version_folder(
         root,
         &format!("versions/{}", source.version_id),
     )?)?;
-    let files = crate::instances::collect_instance_files_controlled(&source_dir, None)?;
+    let files = crate::file_inventory::collect_instance_files_controlled(&source_dir, None)?;
     let staging_parent = safe_join(root, ".voxelight-staging")?;
     let staging = safe_join(&staging_parent, &format!(".copy-{}", uuid::Uuid::new_v4()))?;
     let mut staging = crate::staging::StagingDirectory::create_locked(staging)?;
-    crate::instances::copy_into_owned_directory(&source_dir, staging.path(), &files)?;
+    crate::file_inventory::copy_into_owned_directory(&source_dir, staging.path(), &files)?;
     let profile_path = staging.path().join(format!("{}.json", source.version_id));
     let bytes = std::fs::read(&profile_path)
         .map_err(|error| format!("复制的实例缺少版本配置：{error}"))?;
@@ -546,7 +546,7 @@ pub(crate) fn copy_version_folder(
                 .map_err(|error| format!("无法整理复制实例的版本配置：{error}"))?;
         }
     }
-    let mut expected: Vec<crate::instances::FileRecord> = files
+    let mut expected: Vec<crate::file_inventory::FileRecord> = files
         .iter()
         .filter(|record| {
             !record.relative.eq_ignore_ascii_case(&format!("{}.json", source.version_id))
@@ -560,7 +560,7 @@ pub(crate) fn copy_version_folder(
             record
         })
         .collect();
-    expected.push(crate::instances::FileRecord {
+    expected.push(crate::file_inventory::FileRecord {
         relative: format!("{name}.json"),
         size: output.len() as u64,
         sha256: crate::storage::sha256_bytes(&output),
@@ -582,13 +582,13 @@ pub(crate) fn copy_version_folder(
             }
         }
     }
-    crate::instances::verify_staged_files(staging.path(), &expected)?;
+    crate::file_inventory::verify_staged_files(staging.path(), &expected)?;
     prepare_isolated_folders(staging.path())?;
     let destination = safe_join(root, &format!("versions/{name}"))?;
     if destination.exists() {
         return Err("实例文件夹名已存在，请换一个名称".into());
     }
-    crate::instances::require_version_available(state, root, name)?;
+    crate::instance_guards::require_version_available(state, root, name)?;
     staging
         .publish(&destination)
         .map_err(|error| format!("无法提交复制实例文件夹：{error}"))?;

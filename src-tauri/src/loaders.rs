@@ -2,11 +2,9 @@
 
 use crate::{
     errors::loaders::{LOADER_BUILD_UNSUPPORTED, OPTIFINE_CHANGED, OPTIFINE_FILENAME_INVALID, OPTIFINE_INVALID, OPTIFINE_NAME_INVALID, OPTIFINE_NOT_JAR, OPTIFINE_ONLINE_UNAVAILABLE, OPTIFINE_OPEN_FAILED, OPTIFINE_READ_FAILED, OPTIFINE_SIZE_INVALID, OPTIFINE_VERSION_MISMATCH_INFIX, OPTIFINE_VERSION_MISMATCH_PREFIX, OPTIFINE_VERSION_MISMATCH_SUFFIX},
-    merged_profile::version_numbers,
-    minecraft::{self, Download},
-    path_grants::{PathGrants, PathUse},
-    state::LauncherState,
+    merged_profile::version_numbers, minecraft, state::LauncherState,
     storage::{safe_join, validate_id},
+    verified_downloads::Download,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -18,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio, sync::Arc, time::Duration,
 };
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 use tokio::io::BufReader;
 
 #[derive(Debug, Clone, Serialize)]
@@ -403,7 +401,7 @@ pub async fn loader_versions(
             } else {
                 "https://meta.quiltmc.org/v3"
             };
-            result = minecraft::fetch_loader_versions(
+            result = crate::metadata_fetch::fetch_loader_versions(
                 state,
                 &format!("{base}/versions/loader/{game_version}"),
                 16 * 1024 * 1024,
@@ -423,7 +421,7 @@ pub async fn loader_versions(
             ).await?;
         }
         "forge" => {
-            result = minecraft::fetch_loader_versions(
+            result = crate::metadata_fetch::fetch_loader_versions(
                 state,
                 "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
                 16 * 1024 * 1024,
@@ -431,7 +429,7 @@ pub async fn loader_versions(
                 accept_mirror,
                 |xml| maven_versions(xml, &format!("{game_version}-"), true),
             ).await?;
-            let promotions = minecraft::fetch_bytes(
+            let promotions = crate::metadata_fetch::fetch_bytes(
                 state.client()?,
                 "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json",
                 2 * 1024 * 1024,
@@ -443,7 +441,7 @@ pub async fn loader_versions(
         }
         "neoforge" => {
             if game_version == "1.20.1" {
-                result = minecraft::fetch_loader_versions(
+                result = crate::metadata_fetch::fetch_loader_versions(
                     state,
                     "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml",
                     16 * 1024 * 1024,
@@ -453,7 +451,7 @@ pub async fn loader_versions(
                 ).await?;
             } else {
                 let official = || async {
-                    let bytes = minecraft::fetch_bytes(
+                    let bytes = crate::metadata_fetch::fetch_bytes(
                         state.client()?,
                         "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge",
                         8 * 1024 * 1024,
@@ -470,7 +468,7 @@ pub async fn loader_versions(
                     Ok(versions)
                 };
                 let xml = || async {
-                    minecraft::fetch_loader_versions(
+                    crate::metadata_fetch::fetch_loader_versions(
                         state,
                         "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
                         16 * 1024 * 1024,
@@ -491,7 +489,7 @@ pub async fn loader_versions(
                 result = Vec::new();
             } else {
                 let url = format!("https://bmclapi2.bangbang93.com/optifine/{game_version}");
-                let bytes = minecraft::fetch_bytes(state.client()?, &url, 4 * 1024 * 1024).await?;
+                let bytes = crate::metadata_fetch::fetch_bytes(state.client()?, &url, 4 * 1024 * 1024).await?;
                 result = optifine_bmclapi_versions(&bytes)?
                     .into_iter()
                     .map(|(_, _, version)| version)
@@ -504,23 +502,6 @@ pub async fn loader_versions(
     result.retain(|version| seen.insert(version.id.clone()));
     order_loader_versions(loader, &mut result);
     Ok(result)
-}
-
-#[tauri::command]
-pub async fn list_loader_versions(
-    state: State<'_, Arc<LauncherState>>,
-    loader: String,
-    game_version: String,
-    request_id: Option<String>,
-) -> Result<Vec<LoaderVersion>, String> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            let mut versions = loader_versions(&state, &loader, &game_version, None).await?;
-            versions.truncate(200);
-            Ok(versions)
-        })
-        .await
 }
 
 fn set_library_artifact(library: &mut Value, artifact: Value) -> Result<(), String> {
@@ -560,10 +541,10 @@ async fn prepare_profile(
         if !crate::merged_profile::rules_allow(library.get("rules")) {
             continue;
         }
-        let artifact = minecraft::resolve_library_download(
+        let artifact = crate::game_libraries::resolve_library_download(
             state, library, libraries, existing_libraries, "official", &crate::sources::identity_url,
         ).await?;
-        let native = minecraft::native_download(library, libraries)?.map(|file| (file, None));
+        let native = crate::game_libraries::native_download(library, libraries)?.map(|file| (file, None));
         for (ordinary, download) in [(true, artifact), (false, native)] {
             let Some((download, sidecar)) = download else { continue };
             let relative = download.path.strip_prefix(libraries)
@@ -573,14 +554,14 @@ async fn prepare_profile(
             // Only a retained profile can rely on extra libraries outside the stage.
             if let Some(cache) = existing_libraries.filter(|_| !download.path.exists()) {
                 let cached = Download { path: safe_join(cache, &relative)?, ..download.clone() };
-                if minecraft::file_valid(&cached).await? {
-                    minecraft::cache_verified_library(sidecar.as_deref(), &download.sha1).await;
+                if crate::verified_downloads::file_valid(&cached).await? {
+                    crate::game_libraries::cache_verified_library(sidecar.as_deref(), &download.sha1).await;
                     continue;
                 }
             }
-            minecraft::ensure_loader_download(state, &download, &source, Some(&state.control)).await?;
+            crate::verified_downloads::ensure_loader_download(state, &download, &source, Some(&state.control)).await?;
             if ordinary {
-                minecraft::cache_verified_library(sidecar.as_deref(), &download.sha1).await;
+                crate::game_libraries::cache_verified_library(sidecar.as_deref(), &download.sha1).await;
                 let size = fs::metadata(&download.path).map_err(|e| e.to_string())?.len();
                 set_library_artifact(library, json!({
                     "path":relative,"url":download.url,"sha1":download.sha1,"size":size
@@ -734,7 +715,7 @@ async fn prepare_loader_profiles(
 fn write_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<String, String> {
     let id = profile["id"].as_str().ok_or("加载器版本 ID 缺失")?;
     validate_id(id)?;
-    crate::instances::require_version_available(state, root, id)?;
+    crate::instance_guards::require_version_available(state, root, id)?;
     let destination = safe_join(root, &format!("versions/{id}/{id}.json"))?;
     fs::create_dir_all(destination.parent().ok_or("版本路径无效")?).map_err(|e| e.to_string())?;
     let mut repaired = None;
@@ -847,7 +828,7 @@ async fn lightweight_loader(
         "https://meta.quiltmc.org/v3"
     };
     let url = format!("{base}/versions/loader/{game_version}/{version}/profile/json");
-    let bytes = controlled_loader_fetch(&state.control, minecraft::fetch_bytes(state.client()?, &url, 8 * 1024 * 1024))
+    let bytes = controlled_loader_fetch(&state.control, crate::metadata_fetch::fetch_bytes(state.client()?, &url, 8 * 1024 * 1024))
         .await
         .map_err(|error| unavailable_version(loader, game_version, version, error))?;
     let mut profile = crate::sources::parse_json(&bytes)?;
@@ -930,7 +911,7 @@ async fn installer_jar(
     };
     let file = format!("{name}-{coordinate}-installer.jar");
     let url = format!("{base}/{coordinate}/{file}");
-    let checksum = controlled_loader_fetch(&state.control, minecraft::fetch_official_installer_sha1(state.client()?, &url))
+    let checksum = controlled_loader_fetch(&state.control, crate::metadata_fetch::fetch_official_installer_sha1(state.client()?, &url))
         .await
         .map_err(|error| unavailable_version(loader, game_version, version, error))?;
     let source = crate::source_select::effective_download_source(state, &state.snapshot()?.config.download_source).await?;
@@ -940,7 +921,7 @@ async fn installer_jar(
         sha1: checksum,
         size: None,
     };
-    minecraft::ensure_loader_download(state, &download, &source, Some(&state.control)).await?;
+    crate::verified_downloads::ensure_loader_download(state, &download, &source, Some(&state.control)).await?;
     Ok(download.path)
 }
 
@@ -952,7 +933,7 @@ async fn read_process_output<R: tokio::io::AsyncRead + Unpin>(
     level: &str,
 ) -> Result<(), String> {
     let mut lines = BufReader::new(reader);
-    while let Some(line) = minecraft::next_process_line(&mut lines).await? {
+    while let Some(line) = crate::process_output::next_process_line(&mut lines).await? {
         crate::launcher_log::log(app, state, level, format!("[{loader} installer] {line}"));
     }
     Ok(())
@@ -1018,7 +999,7 @@ fn installer_command(java: &Path, jar: &Path, stage: &Path, temp: &Path, proxy: 
 /// such: it was withdrawn after the list was read, or a modpack asks for one
 /// that never existed. Any other failure stays as it was.
 fn unavailable_version(loader: &str, game_version: &str, version: &str, error: String) -> String {
-    if !minecraft::missing_on_service(&error) {
+    if !crate::metadata_fetch::missing_on_service(&error) {
         return error;
     }
     loader_version_unavailable(loader, game_version, version, &error)
@@ -1091,7 +1072,7 @@ fn loader_log_message(error: &str) -> String {
 
 /// The journal and task list keep the encoded error; the log keeps the
 /// technical text it always had.
-fn log_loader_error(app: &AppHandle, state: &LauncherState, error: &str) {
+pub(crate) fn log_loader_error(app: &AppHandle, state: &LauncherState, error: &str) {
     let message = loader_log_message(error);
     crate::launcher_log::log(app, state, "error", message);
 }
@@ -1258,14 +1239,14 @@ async fn commit_staged_libraries(
         let relative = file.path.strip_prefix(&source_root).map_err(|_| "加载器依赖路径越界")?
             .to_string_lossy().replace('\\', "/");
         let source = safe_join(&source_root, &relative)?;
-        if !minecraft::file_valid(&file).await? {
+        if !crate::verified_downloads::file_valid(&file).await? {
             return Err("SHA-1 或文件大小校验失败".into());
         }
         if !checked.insert(source.clone()) {
             continue;
         }
         let live = Download { path: safe_join(&destination_root, &relative)?, ..file };
-        if !minecraft::file_valid(&live).await? {
+        if !crate::verified_downloads::file_valid(&live).await? {
             pending.push((source, live));
         }
     }
@@ -1284,7 +1265,7 @@ async fn commit_staged_libraries(
                 Ok::<_, std::io::Error>(part)
             }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
             state.control.checkpoint().await?;
-            if !minecraft::file_valid(&Download { path: temporary, ..live }).await? {
+            if !crate::verified_downloads::file_valid(&Download { path: temporary, ..live }).await? {
                 return Err("SHA-1 或文件大小校验失败".into());
             }
             state.control.checkpoint().await?;
@@ -1297,7 +1278,7 @@ async fn commit_staged_libraries(
             };
             published.0.push((destination.clone(), backup));
             part.publish(&destination).map_err(|e| e.to_string())?;
-            crate::modpacks::pack_update::at(root, "library");
+            crate::test_points::at(root, "library");
         }
         state.control.checkpoint().await?;
         write_profile(state, root, profile)
@@ -1336,7 +1317,7 @@ fn installer_seed_downloads(stage: &Path, profile: &Value) -> Result<(Vec<Downlo
             && url.is_some()
             && artifact["size"].as_u64().is_some()
         {
-            files.push(minecraft::download_from(artifact, &libraries_root, None)?);
+            files.push(crate::verified_downloads::download_from(artifact, &libraries_root, None)?);
         }
     }
     Ok((files, untrusted))
@@ -1348,13 +1329,13 @@ async fn preseed_installer_libraries(state: &LauncherState, stage: &Path, profil
         // Check every explicit artifact path before downloading any of them.
         let (files, untrusted) = installer_seed_downloads(stage, profile)?;
         if untrusted > 0 {
-            minecraft::record_loader_warning(&state.data_dir, &format!(
+            crate::metadata_fetch::record_loader_warning(&state.data_dir, &format!(
                 "{untrusted} installer libraries declare a download address outside the allowlist; the installer fetches them itself"
             ));
         }
         for file in files {
             state.control.checkpoint().await?;
-            minecraft::ensure_loader_download(state, &file, &source, Some(&state.control)).await?;
+            crate::verified_downloads::ensure_loader_download(state, &file, &source, Some(&state.control)).await?;
         }
     }
     Ok(())
@@ -1370,7 +1351,7 @@ pub(crate) async fn stage_verified_base_profile(
     base_json: &Path,
 ) -> Result<(), String> {
     fs::create_dir_all(base_json.parent().ok_or("暂存路径无效")?).map_err(|e| e.to_string())?;
-    let base_bytes = minecraft::verified_profile_bytes(state, root, game_version).await?;
+    let base_bytes = crate::manifests::verified_profile_bytes(state, root, game_version).await?;
     fs::write(base_json, &base_bytes).map_err(|e| e.to_string())
 }
 
@@ -1396,7 +1377,7 @@ fn old_installer_profile(installer: &Value, game_version: &str, version: &str) -
     if install["path"].as_str() != Some(&jar_name) {
         return Err("官方安装器的加载器版本与请求版本不一致".into());
     }
-    let jar_path = minecraft::maven_path(&jar_name)?;
+    let jar_path = crate::game_libraries::maven_path(&jar_name)?;
     let jar_entry = install["filePath"].as_str().ok_or(OLD_INSTALLER_INVALID)?.to_owned();
     validate_id(&jar_entry)?;
     if !jar_entry.ends_with(".jar") {
@@ -1439,7 +1420,7 @@ fn old_installer_profile(installer: &Value, game_version: &str, version: &str) -
         library["sha1"] = checksum.into();
     }
     // The inherited game profile supplies checksums for the native libraries.
-    libraries.retain(|library| !minecraft::native_only(library));
+    libraries.retain(|library| !crate::game_libraries::native_only(library));
     if libraries.iter().filter(|library| library["name"].as_str() == Some(&jar_name)).count() != 1 {
         return Err(OLD_INSTALLER_INVALID.into());
     }
@@ -1537,7 +1518,7 @@ async fn heavyweight_loader(
     )?;
     stage_verified_base_profile(state, root, game_version, &base_json).await?;
     fs::copy(
-        minecraft::prepared_client_jar(base, root, game_version)?,
+        crate::game_libraries::prepared_client_jar(base, root, game_version)?,
         safe_join(
             stage,
             &format!("versions/{game_version}/{game_version}.jar"),
@@ -1547,7 +1528,7 @@ async fn heavyweight_loader(
     fs::write(stage.join("launcher_profiles.json"), b"{\"profiles\":{}}")
         .map_err(|e| e.to_string())?;
     let java =
-        minecraft::select_or_install_java(state, app, &state.snapshot()?.config, base, minecraft::JavaUse::Installer).await?;
+        crate::java_runtimes::select_or_install_java(state, app, &state.snapshot()?.config, base, crate::java_runtimes::JavaUse::Installer).await?;
     crate::launcher_log::log(
         app,
         state,
@@ -1580,7 +1561,7 @@ async fn heavyweight_loader(
 fn installer_library_path(libraries: &Path, library: &Value) -> Result<PathBuf, String> {
     let relative = match library["downloads"]["artifact"]["path"].as_str() {
         Some(path) => path.to_owned(),
-        None => minecraft::maven_path(library["name"].as_str().ok_or("依赖库缺少名称")?)?,
+        None => crate::game_libraries::maven_path(library["name"].as_str().ok_or("依赖库缺少名称")?)?,
     };
     safe_join(libraries, &relative)
 }
@@ -1619,18 +1600,18 @@ fn verify_installer_outputs(stage: &Path, installer: &Value, profile: &Value, ex
             if !crate::merged_profile::rules_allow(library.get("rules")) {
                 continue;
             }
-            if !minecraft::native_only(library) {
+            if !crate::game_libraries::native_only(library) {
                 let path = installer_library_path(&libraries, library)?;
                 if !library_has_download(library) {
                     require(&path)?;
                 }
             }
-            if let Some(native) = minecraft::native_classifier(library)? {
+            if let Some(native) = crate::game_libraries::native_classifier(library)? {
                 if native["url"].as_str().is_none_or(str::is_empty) {
                     let path = native["path"].as_str().ok_or(incomplete)?;
                     require(&safe_join(&libraries, path)?)?;
                 }
-                minecraft::download_from(native, &libraries, None)?;
+                crate::verified_downloads::download_from(native, &libraries, None)?;
             }
         }
     }
@@ -1649,7 +1630,7 @@ fn verify_installer_outputs(stage: &Path, installer: &Value, profile: &Value, ex
             let value = processor_value(installer, output).ok_or(incomplete)?;
             let value = value.replace("{SIDE}", "client").replace('\\', "/");
             let path = if let Some(name) = value.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                safe_join(&libraries, &minecraft::maven_path(name)?)?
+                safe_join(&libraries, &crate::game_libraries::maven_path(name)?)?
             } else if let Some(relative) = value.strip_prefix("{LIBRARY_DIR}/") {
                 safe_join(&libraries, relative)?
             } else {
@@ -1790,7 +1771,7 @@ fn launchwrapper_library_path(stage: &Path, version: &str) -> Result<PathBuf, St
 
 /// Runs OptiFine's own Patcher and writes the profile. Only the local import
 /// calls it: OptiFine is never downloaded (OPTIFINE_ONLINE_UNAVAILABLE).
-async fn install_optifine_from_jar(
+pub(crate) async fn install_optifine_from_jar(
     state: &LauncherState,
     app: &AppHandle,
     jar_path: &Path,
@@ -1813,7 +1794,7 @@ async fn install_optifine_from_jar(
     if staged != *info {
         return Err(OPTIFINE_CHANGED.into());
     }
-    let vanilla_jar = minecraft::prepared_client_jar(base, root, &info.mc_version)?;
+    let vanilla_jar = crate::game_libraries::prepared_client_jar(base, root, &info.mc_version)?;
     if !vanilla_jar.is_file() {
         return Err("缺少对应 Minecraft 版本的客户端 JAR".into());
     }
@@ -1841,7 +1822,7 @@ async fn install_optifine_from_jar(
     }
 
     let java =
-        minecraft::select_or_install_java(state, app, &state.snapshot()?.config, base, minecraft::JavaUse::Installer).await?;
+        crate::java_runtimes::select_or_install_java(state, app, &state.snapshot()?.config, base, crate::java_runtimes::JavaUse::Installer).await?;
     let temp = crate::storage::runtime_temp_directory(stage_path)?;
     let mut command = tokio::process::Command::new(crate::storage::to_process_path(Path::new(&java.path))?);
     crate::processes::restrict_java_environment(&mut command);
@@ -1969,139 +1950,6 @@ fn stage_optifine_installer(
     result
 }
 
-/// The Minecraft version of an OptiFine import is the one its JAR names. An
-/// existing instance must already be on that version, whatever the window
-/// sent; a new version only has to match the version the user picked, if any.
-fn check_optifine_target(
-    state: &LauncherState,
-    current: Option<&crate::models::Instance>,
-    info: &OptifineJarInfo,
-    expected_game_version: Option<&str>,
-) -> Result<(), String> {
-    let target = match current {
-        Some(current) => crate::instances::resolve_instance_game_version(state, current)?,
-        None => match expected_game_version.map(str::trim).filter(|value| !value.is_empty()) {
-            Some(version) => version.to_owned(),
-            None => info.mc_version.clone(),
-        },
-    };
-    if target != info.mc_version {
-        return Err(optifine_version_mismatch(&info.mc_version, &target));
-    }
-    // Importing into an instance switches its loader: refused before the task
-    // starts when the instance's profile is shared, like any other switch.
-    if let Some(current) = current {
-        crate::instance_profiles::require_switchable_instance(state, current, &target)?;
-    }
-    let root = crate::storage::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
-    check_loader_destination(&root, "optifine", &target, &info.edition)
-}
-
-/// `skip_backup` is the window's second, explicit choice after the backup
-/// before switching an instance to OptiFine was refused.
-#[tauri::command]
-pub async fn install_optifine_installer(
-    app: AppHandle,
-    window: tauri::WebviewWindow,
-    grants: State<'_, PathGrants>,
-    state: State<'_, Arc<LauncherState>>,
-    path: String,
-    expected_game_version: Option<String>,
-    instance_id: Option<String>,
-    skip_backup: Option<bool>,
-    request_id: Option<String>,
-) -> crate::errors::AppResult<LoaderInstallResult> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            let source = grants.consume(PathUse::OptifineInstaller, &path, &window)?;
-            let _guard = state
-                .operation
-                .try_lock()
-                .map_err(|_| crate::errors::expected("已有安装或启动准备任务运行"))?;
-            let mut current_instance = None;
-            if let Some(ref id) = instance_id {
-                crate::instances::require_no_pending_restore(&state, id)?;
-                let current = crate::instances::instance(&state.snapshot()?, id)
-                    .map_err(crate::errors::expected)?;
-                crate::resources::require_target_stopped(&state, &current.version_id, Some(id))?;
-                current_instance = Some(current);
-            }
-            let root = minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)
-                .map_err(crate::errors::expected)?;
-            let info = parse_optifine_installer_jar(&source).map_err(crate::errors::expected)?;
-            check_optifine_target(
-                &state,
-                current_instance.as_ref(),
-                &info,
-                expected_game_version.as_deref(),
-            )
-            .map_err(crate::errors::expected)?;
-            let task = state
-                .control
-                .begin_with_display(
-                    "loader",
-                    &info.mc_version,
-                    &format!("安装 OptiFine {}", info.edition),
-                    &format!("OptiFine {}", info.edition),
-                )
-                .map_err(crate::errors::expected)?;
-            let result = async {
-                let install = async {
-                    let (_, base) = minecraft::install(&state, &app, &info.mc_version).await?;
-                    install_optifine_from_jar(&state, &app, &source, &info, &root, &base).await
-                };
-                let Some(current) = current_instance.as_ref() else {
-                    return install.await.map(|version_id| LoaderInstallResult {
-                        version_id,
-                        loader: "optifine".into(),
-                        loader_version: info.edition.clone(),
-                        backup_id: None,
-                    });
-                };
-                // Switching an instance takes its backup before the install starts,
-                // so a refused backup costs nothing.
-                let change = crate::instances::run_loader_switch(
-                    state.inner(),
-                    current,
-                    crate::instances::LoaderSwitchBackup::from_window(skip_backup),
-                    "optifine",
-                    &info.edition,
-                    async { install.await.map(|id| (id, "optifine".to_owned(), info.edition.clone())) },
-                )
-                .await?;
-                if let Some(backup_id) = &change.backup_id {
-                    crate::launcher_log::log(
-                        &app,
-                        &state,
-                        "info",
-                        format!("已为实例 {} 创建加载器切换前备份 {backup_id}", change.instance.id),
-                    );
-                }
-                Ok::<_, String>(LoaderInstallResult {
-                    version_id: change.instance.version_id,
-                    loader: "optifine".into(),
-                    loader_version: info.edition.clone(),
-                    backup_id: change.backup_id,
-                })
-            }
-            .await;
-            state
-                .control
-                .finish(&task, result.as_ref().err().map(String::as_str));
-            if let Err(error) = &result {
-                // A refused backup gives the choice back, so the window can offer to
-                // switch without a backup without asking for the file again.
-                if error.starts_with(crate::errors::instances::LOADER_BACKUP_FAILED_PREFIX) {
-                    grants.restore(PathUse::OptifineInstaller, source.clone(), &window);
-                }
-                log_loader_error(&app, &state, error);
-            }
-            result.map_err(crate::errors::expected)
-        })
-        .await
-}
-
 /// Callers already holding state.operation (e.g. modpack installation) use this.
 pub async fn install_loader_inner(
     state: &LauncherState,
@@ -2127,7 +1975,7 @@ async fn install_loader_resolving(
     let version = resolve_loader_install(state, loader, game_version, loader_version).await?;
     resolved(&version);
     state.control.checkpoint().await?;
-    let root = minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;
+    let root = crate::instance_guards::require_install_root_stopped(state, &state.snapshot()?.config)?;
     let (_, base) = minecraft::install(state, app, game_version).await?;
     let id = match loader {
         "fabric" | "quilt" => lightweight_loader(state, app, loader, game_version, &version, &root).await?,
@@ -2191,44 +2039,7 @@ async fn resolve_loader_install(
     Ok(build)
 }
 
-#[tauri::command]
-pub async fn install_loader(
-    app: AppHandle,
-    state: State<'_, Arc<LauncherState>>,
-    loader: String,
-    game_version: String,
-    loader_version: String,
-    request_id: Option<String>,
-) -> crate::errors::AppResult<LoaderInstallResult> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            refuse_online_optifine(&loader).map_err(crate::errors::expected)?;
-            refuse_unsupported_build(&loader, &game_version, &loader_version).map_err(crate::errors::expected)?;
-            let _guard = state
-                .operation
-                .try_lock()
-                .map_err(|_| "已有安装或启动准备任务运行")?;
-            let task = state.control.begin_recorded(
-                "loader",
-                &game_version,
-                &format!("安装 {loader}"),
-                None,
-                loader_retry(&loader, &game_version, &loader_version),
-            )?;
-            let result = install_loader_recorded(&state, &app, &task, &loader, &game_version, &loader_version).await;
-            state
-                .control
-                .finish(&task, result.as_ref().err().map(String::as_str));
-            if let Err(error) = &result {
-                log_loader_error(&app, &state, error);
-            }
-            result.map_err(crate::errors::expected)
-        })
-        .await
-}
-
-fn loader_retry(loader: &str, game_version: &str, loader_version: &str) -> crate::downloads::RetryRequest {
+pub(crate) fn loader_retry(loader: &str, game_version: &str, loader_version: &str) -> crate::downloads::RetryRequest {
     crate::downloads::RetryRequest::Loader {
         loader: loader.into(),
         game_version: game_version.into(),
@@ -2237,7 +2048,7 @@ fn loader_retry(loader: &str, game_version: &str, loader_version: &str) -> crate
 }
 
 /// Installs a loader for task `task`, recording the version it resolved.
-async fn install_loader_recorded(
+pub(crate) async fn install_loader_recorded(
     state: &LauncherState,
     app: &AppHandle,
     task: &str,
@@ -2273,7 +2084,7 @@ pub(crate) async fn run_queued_loader(
 pub(crate) async fn authlib_injector(state: &LauncherState) -> Result<PathBuf, String> {
     let api = "https://authlib-injector.yushi.moe/artifact/latest.json";
     let metadata = crate::sources::parse_json(
-        &controlled_loader_fetch(&state.control, minecraft::fetch_bytes(state.client()?, api, 1024 * 1024)).await?,
+        &controlled_loader_fetch(&state.control, crate::metadata_fetch::fetch_bytes(state.client()?, api, 1024 * 1024)).await?,
     )?;
     let version = metadata["version"]
         .as_str()
@@ -2304,7 +2115,7 @@ pub(crate) async fn authlib_injector(state: &LauncherState) -> Result<PathBuf, S
     state.control.checkpoint().await?;
     let source = crate::source_select::effective_download_source(state, &state.snapshot()?.config.download_source).await?;
     let expected = expected.to_ascii_lowercase();
-    let (bytes, ()) = controlled_loader_fetch(&state.control, minecraft::fetch_loader_artifact_bytes(state, url, 16 * 1024 * 1024, &source, |bytes| {
+    let (bytes, ()) = controlled_loader_fetch(&state.control, crate::metadata_fetch::fetch_loader_artifact_bytes(state, url, 16 * 1024 * 1024, &source, |bytes| {
         if format!("{:x}", Sha256::digest(bytes)) == expected {
             Ok(())
         } else {

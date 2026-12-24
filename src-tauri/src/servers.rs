@@ -114,7 +114,7 @@ fn target<'a>(
     let root = crate::instance_paths::game_directory(&data.config, version, instance)?;
     if for_write {
         // The game also saves servers.dat in this directory.
-        crate::content::stopped_game_root(state, &root, instance.map(|item| item.id.as_str()))?;
+        crate::instance_guards::stopped_game_root(state, &root, instance.map(|item| item.id.as_str()))?;
     }
     Ok(ServerTarget {
         path: safe_join(&root, "servers.dat")?,

@@ -3,7 +3,6 @@ use super::*;
 use std::io::Write;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
-
 fn scratch() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/server-import-tests")
@@ -371,8 +370,8 @@ fn v2_a_folder_deeper_than_the_copy_allows_is_refused_before_copying() {
 
 #[test]
 fn v2_a_changed_copy_is_named_and_other_copy_errors_pass_through() {
-    assert_eq!(copy_problem(crate::instances::COPY_CHANGED.into()), IMPORT_CHANGED);
-    assert_eq!(copy_problem(crate::instances::COPY_MISMATCH.into()), IMPORT_CHANGED);
+    assert_eq!(copy_problem(crate::file_inventory::COPY_CHANGED.into()), IMPORT_CHANGED);
+    assert_eq!(copy_problem(crate::file_inventory::COPY_MISMATCH.into()), IMPORT_CHANGED);
     assert_eq!(copy_problem("复制实例文件失败：另一个程序正在使用此文件，进程无法访问。 (os error 32)".into()), IMPORT_CHANGED);
     assert_eq!(copy_problem("无法读取实例文件：另一个程序已锁定文件的一部分，进程无法访问。 (os error 33)".into()), IMPORT_CHANGED);
     // A full disk is not something stopping the server would fix.

@@ -1,4 +1,4 @@
-use crate::{minecraft::lwjgl::*, patched_lwjgl::BUILDS, staging::StagingDirectory};
+use crate::{lwjgl::*, patched_lwjgl::BUILDS, staging::StagingDirectory};
 use serde_json::json;
 use std::io::Write;
 
@@ -51,7 +51,7 @@ impl Fixture {
         write_jar(&libraries.join("arm.jar"), "windows/arm64/org/lwjgl/lwjgl.dll");
         write_jar(&libraries.join("x86.jar"), "windows/x86/org/lwjgl/lwjgl.dll");
         write_jar(&root.path().join("versions/game/game.jar"), "net/minecraft/client/main/Main.class");
-        let classpath = super::super::build_classpath(&metadata, root.path(), "game").unwrap();
+        let classpath = crate::game_launch::build_classpath(&metadata, root.path(), "game").unwrap();
         Self {
             root,
             libraries,
@@ -130,7 +130,7 @@ fn child_with_a_different_maven_group_cannot_shadow_mojangs_lwjgl() {
     f.metadata = crate::merged_profile::merge_metadata(&f.metadata, &child).unwrap();
     let other = f.libraries.join("alternative.jar");
     write_jar(&other, "example/Loader.class");
-    f.classpath = super::super::build_classpath(&f.metadata, f.root.path(), "game").unwrap();
+    f.classpath = crate::game_launch::build_classpath(&f.metadata, f.root.path(), "game").unwrap();
     assert!(f.classpath.split(';').next().unwrap().ends_with("alternative.jar"));
     assert_eq!(f.check(), Ok("3.3.3"));
     for entry in ["org/lwjgl/opengl/GL.class", "org/lwjgl/system/jemalloc/JEmalloc.class"] {
@@ -221,7 +221,7 @@ fn checks_the_legacy_extraction_classifier_even_when_it_has_no_classpath_artifac
                     "sha1":"b8d845d37e1bd0571581d411c09238a6aa2d8380"}}}}
         ]
     });
-    f.classpath = super::super::build_classpath(&f.metadata, f.root.path(), "game").unwrap();
+    f.classpath = crate::game_launch::build_classpath(&f.metadata, f.root.path(), "game").unwrap();
     f.repack("lwjgl.dll", b"official dll");
     fs::write(f.root.path().join("lwjgl.dll"), b"official dll").unwrap();
     assert_eq!(f.check(), Ok("3.2.2"));
@@ -319,7 +319,7 @@ fn java_must_report_64_bit() {
     let mut f = Fixture::new();
     for report in ["Java Client VM", "unknown"] {
         let text = format!("openjdk version \"21\"\n{report}");
-        f.java.is_64bit = super::super::parse_java_version_output(&text).unwrap().2;
+        f.java.is_64bit = crate::java_runtimes::parse_java_version_output(&text).unwrap().2;
         assert_eq!(f.check(), Err("Java is not confirmed x64"));
     }
 }
@@ -415,7 +415,7 @@ fn vm_options_file_in_global_options_keeps_the_original() {
 fn vm_options_file_in_effective_instance_options_keeps_the_original() {
     let f = Fixture::new();
     let custom = custom_jvm_arguments(r"-XX:VMOptionsFile=C:\Games\jvm.txt").unwrap();
-    let mut jvm = super::super::launcher_jvm_options(vec![], vec![], &custom, || Ok("tmp".into())).unwrap();
+    let mut jvm = crate::game_launch::launcher_jvm_options(vec![], vec![], &custom, || Ok("tmp".into())).unwrap();
     jvm.extend(f.jvm());
     assert!(jvm.contains(&custom[0]));
     assert_eq!(f.launch().select(&jvm, &[f.build]).err(), Some("existing LWJGL override"));

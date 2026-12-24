@@ -3,9 +3,9 @@
 
 use crate::{
     errors::{AppResult, expected, server_manager::{CONSOLE_TIMEOUT, EULA_NOT_RESTORED, IMPORTED_JAR_MISSING, IMPORTED_RECORD_INVALID, PROCESS_UNVERIFIED, SERVER_STILL_RUNNING, SETTINGS_NOT_RESTORED}},
-    minecraft, staging::StagingDirectory, state::LauncherState,
+    process_identity::{self, Identity, Liveness},
+    staging::StagingDirectory, state::LauncherState,
     storage::{safe_join, validate_id},
-    updates::process::{self, Identity, Liveness},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -194,7 +194,7 @@ fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<
     };
     if let Ok(record) = serde_json::from_slice::<ServerRecord>(&data) {
         if data.len() <= 4096 && record.server_id.eq_ignore_ascii_case(id) && record.pid != 0 && record.created != 0 && record.port != 0 {
-            let liveness = process::liveness(Identity { pid: record.pid, created: record.created });
+            let liveness = process_identity::liveness(Identity { pid: record.pid, created: record.created });
             if let Some(saved) = record.directory.as_ref().filter(|_| liveness != Liveness::Stale) {
                 let dir = server_directory(state, id)?.canonicalize().map_err(|_| PROCESS_UNVERIFIED)?;
                 #[cfg(windows)]
@@ -1475,13 +1475,13 @@ async fn install_jar(
     dir: &Path,
 ) -> Result<Value, String> {
     let metadata =
-        minecraft::official_metadata(state, &definition.version_id, &safe_join(dir, "metadata")?)
+        crate::version_profiles::official_metadata(state, &definition.version_id, &safe_join(dir, "metadata")?)
             .await?;
     if metadata["downloads"]["server"].is_null() {
         return Err("此官方版本没有可下载的 Java 服务端 JAR，请选择另一个版本".into());
     }
     let download =
-        minecraft::download_from(&metadata["downloads"]["server"], dir, Some("server.jar"))?;
+        crate::verified_downloads::download_from(&metadata["downloads"]["server"], dir, Some("server.jar"))?;
     crate::launcher_log::progress(
         app,
         state,
@@ -1494,7 +1494,7 @@ async fn install_jar(
         "下载并校验官方服务端 JAR",
     );
     let source = crate::source_select::effective_download_source(state, &state.snapshot()?.config.download_source).await?;
-    minecraft::ensure_download_with_source_and_control(state, &download, &source, Some(&state.control))
+    crate::verified_downloads::ensure_download_with_source_and_control(state, &download, &source, Some(&state.control))
     .await?;
     definition.jar_sha1 = Some(download.sha1);
     definition.java_major = Some(crate::merged_profile::required_java_major(&metadata));
@@ -1547,7 +1547,7 @@ fn server_java_major(
     }
     let data = state.snapshot().ok()?;
     let metadata_root = safe_join(dir, "metadata").ok()?;
-    if let Some(major) = crate::instances::local_profile_java_major(
+    if let Some(major) = crate::instance_java::local_profile_java_major(
         state,
         &data,
         &metadata_root,
@@ -1555,7 +1555,7 @@ fn server_java_major(
     ) {
         return Some(major);
     }
-    crate::instances::local_version_java_major(state, &data, &definition.version_id)
+    crate::instance_java::local_version_java_major(state, &data, &definition.version_id)
 }
 
 /// The Java majors managed servers need. Servers have no Java setting of their
@@ -1924,15 +1924,15 @@ async fn start_managed_server_inner(
             // An imported server keeps its own JAR; the version's metadata
             // only chooses Java, as for a vanilla server.
             ServerSource::Imported => {
-                let metadata = minecraft::official_metadata(state, &definition.version_id, &safe_join(&dir, "metadata")?).await?;
+                let metadata = crate::version_profiles::official_metadata(state, &definition.version_id, &safe_join(&dir, "metadata")?).await?;
                 definition.java_major = Some(crate::merged_profile::required_java_major(&metadata));
                 save_definition(&dir, &definition)?;
                 metadata
             }
         };
         let config = state.snapshot()?.config;
-        let runtime = minecraft::select_or_install_java(
-            state, &app, &config, &metadata, minecraft::JavaUse::Server(settings.max_memory_mb),
+        let runtime = crate::java_runtimes::select_or_install_java(
+            state, &app, &config, &metadata, crate::java_runtimes::JavaUse::Server(settings.max_memory_mb),
         ).await?;
         let temp = crate::storage::runtime_temp_directory(&dir)?;
         let mut command = Command::new(crate::storage::to_process_path(Path::new(&runtime.path))?);
@@ -2006,7 +2006,7 @@ pub(crate) async fn start_managed_server_for_state(
 }
 
 #[cfg(windows)]
-async fn stop_previous_tree(identity: Identity, held: process::Held) -> Result<(), String> {
+async fn stop_previous_tree(identity: Identity, held: process_identity::Held) -> Result<(), String> {
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 
@@ -2018,7 +2018,7 @@ async fn stop_previous_tree(identity: Identity, held: process::Held) -> Result<(
     }
     let system = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
     // Keep the verified process object alive until the PID-based tree command finishes.
-    if process::wait_held(&held, Duration::ZERO) {
+    if process_identity::wait_held(&held, Duration::ZERO) {
         return Err(crate::errors::SERVER_PROCESS_UNAVAILABLE.into());
     }
     let status = Command::new(system.join("taskkill.exe"))
@@ -2026,14 +2026,14 @@ async fn stop_previous_tree(identity: Identity, held: process::Held) -> Result<(
         .creation_flags(0x08000000)
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .kill_on_drop(true).status().await.map_err(|_| failed)?;
-    if !status.success() || !process::wait_held(&held, Duration::from_secs(5)) {
+    if !status.success() || !process_identity::wait_held(&held, Duration::from_secs(5)) {
         return Err(failed.into());
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
-async fn stop_previous_tree(_: Identity, _: process::Held) -> Result<(), String> {
+async fn stop_previous_tree(_: Identity, _: process_identity::Held) -> Result<(), String> {
     Err(PROCESS_UNVERIFIED.into())
 }
 
@@ -2065,7 +2065,7 @@ pub(crate) async fn stop_managed_server_for_state(
     }
     load_definition(&dir)?;
     let identity = Identity { pid: record.pid, created: record.created };
-    let Some(held) = process::open_alive(identity) else {
+    let Some(held) = process_identity::open_alive(identity) else {
         return match live_record(state, server_id, true)? {
             None => Err(unavailable.into()),
             Some(_) => Err(PROCESS_UNVERIFIED.into()),

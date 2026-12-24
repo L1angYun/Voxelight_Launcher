@@ -1,6 +1,5 @@
-
-use super::*;
-
+use crate::{errors::expected, models::Persisted, resource_downloads::file_sha512, resource_transactions::*};
+use sha2::Digest;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -157,7 +156,7 @@ fn u1264_downgrade_replaces_a_newer_file_and_the_committed_journal_can_rollback(
         file_name: "current.jar".into(), hash: "2026-02-01T00:00:00Z".into(), enabled: true,
         version: Some(version("latest", "current.jar", "2026-02-01T00:00:00Z")),
     }];
-    let pinned = super::super::validate_pinned_version(
+    let pinned = crate::resources::validate_pinned_version(
         version("historical", "historic.jar", "2026-01-01T00:00:00Z"),
         "historical", "project", ResourceKind::Mod, "1.21.1", Some("fabric"),
     ).unwrap();
@@ -575,7 +574,7 @@ fn launch_checks_for_parked_resources_before_preparation() {
         let state = LauncherState::test_fixture(root.join("data"), data, crate::storage::test_client());
         let prepare = || {
             let task = state.control.reserve_launch("fixture", None).unwrap();
-            tauri::async_runtime::block_on(crate::minecraft::with_launch_preparation(
+            tauri::async_runtime::block_on(crate::game_launch::with_launch_preparation(
                 &state, &task, "fixture", None, |_| async { Ok(()) },
             ))
         };
@@ -1166,7 +1165,7 @@ fn direct_writers_guard_recovery_before_creating_or_downloading_resources() {
             "CurseForge",
             curseforge,
             "with_reserved_resource_task",
-            "crate::resources::resource_target(state",
+            "crate::resource_catalog::resource_target(state",
             "let key = service_key(state)?",
         ),
     ] {

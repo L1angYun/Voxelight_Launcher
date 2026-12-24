@@ -1,8 +1,11 @@
 //! Child-only projections. Build evidence from known fields before the provider,
 //! progress stream or report can see any tool output.
-use super::{tools, PermissionTier, ToolContext, INVENTORY, TROUBLESHOOT};
-use crate::resources::LocalResource;
-use serde_json::{json, Value};
+
+use crate::{
+    assistant::delegation::{INVENTORY, PermissionTier, TROUBLESHOOT, ToolContext, tools},
+    resource_catalog::LocalResource,
+};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 pub(super) async fn read(ctx: &ToolContext, name: &str, args: &Value) -> Result<Value, ()> {

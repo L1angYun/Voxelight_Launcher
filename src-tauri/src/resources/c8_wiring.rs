@@ -1,5 +1,14 @@
-
-use crate::{parts::range_server::{RangeServer, Scripted}, resources::*};
+use crate::{
+    errors::resources::{DISCOVER_REQUEST_INVALID, SEARCH_PAGE_LIMIT},
+    models::{Persisted, ResourceVersion},
+    modrinth_api::{TEST_ENDPOINTS, TestEndpoints},
+    parts::range_server::{RangeServer, Scripted},
+    resource_catalog::{PROJECT_VERSION_PAGE, SEARCH_PAGE_SIZE, SearchQuery, next_search_offset},
+    resource_projects::{modrinth_details_for_state, modrinth_versions_page},
+    resource_search::{modrinth_search_query, search_modrinth_for_discover, search_modrinth_for_state},
+    resources::*,
+};
+use std::{fs, path::Path};
 
 fn json(value: serde_json::Value) -> Scripted {
     Scripted::ok(value.to_string().as_bytes(), "\"j\"")
@@ -50,7 +59,7 @@ fn save_curseforge_key(state: &LauncherState) -> String {
 
 #[test]
 fn c8_curseforge_installs_and_updates_go_through_the_journaled_replace() {
-    let resources = crate::storage::executable_source(include_str!("../resources.rs"));
+    let resources = crate::storage::executable_source(include_str!("../resource_updates.rs"));
     let curseforge = crate::storage::executable_source(include_str!("../curseforge.rs"));
     let body = |source: &str, marker: &str| -> String {
         source.split_once(marker).unwrap_or_else(|| panic!("{marker}")).1.split_once("

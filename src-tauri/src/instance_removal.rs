@@ -64,7 +64,7 @@ pub(crate) fn hidden_instances(data: &Persisted) -> Vec<Instance> {
 
 #[tauri::command]
 pub fn restore_instance(state: Shared<'_>, instance_id: String) -> AppResult<Instance> {
-    crate::instances::restore_instance_inner(&state, &instance_id).map_err(expected)
+    crate::instance_restore::restore_instance_inner(&state, &instance_id).map_err(expected)
 }
 
 #[tauri::command]
@@ -81,7 +81,7 @@ pub(crate) fn remove_instance_inner(
         .operation
         .try_lock()
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成后移除实例")?;
-    crate::instances::require_no_pending_restore(state, instance_id)?;
+    crate::instance_guards::require_no_pending_restore(state, instance_id)?;
     state.games.require_instance_stopped(instance_id)?;
     let mut icon = None;
     let instances = state.update(|data| {
@@ -99,7 +99,7 @@ pub(crate) fn remove_instance_inner(
         // Removing a managed registration never deletes saves, mods or any directory.
         Ok(data.instances.clone())
     })?;
-    crate::instances::release_unused_icon(state, icon.as_deref());
+    crate::instance_backups::release_unused_icon(state, icon.as_deref());
     Ok(instances)
 }
 
@@ -184,7 +184,7 @@ pub(crate) fn delete_instance_with_owner(
     let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     let root_identity = crate::storage::canonical_game_directory(&root)?;
     let profile_identity = crate::storage::canonical_game_directory(&state.data_dir)?;
-    crate::instances::require_no_pending_restore(state, instance_id)?;
+    crate::instance_guards::require_no_pending_restore(state, instance_id)?;
     state.games.require_instance_stopped(instance_id)?;
     let directory = if instance.is_version_folder() {
         // Only the version folder itself is deleted: never the root's saves,
@@ -286,7 +286,7 @@ pub(crate) fn delete_instance_with_owner(
         Ok(data.instances.clone())
     });
     let instances = save().or_else(|_| save())?;
-    crate::instances::release_unused_icon(state, instance.icon_path.as_deref());
+    crate::instance_backups::release_unused_icon(state, instance.icon_path.as_deref());
     Ok(instances)
 }
 

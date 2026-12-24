@@ -2,10 +2,13 @@
 
 use crate::{
     archives::{MAX_METADATA, MAX_ZIP_BYTES, archive_relative, extract_zip_controlled, extract_zip_tracking, has_entry, inspect_zip_limits_controlled, open_zip_checked, short_name_shaped, zip_json},
-    errors::modpacks::{CONFLICTING_LOADERS, MANIFEST_FILE_MISSING, MANIFEST_PROJECT_MISSING, MANUAL_DOWNLOAD, MISSING_GAME_VERSION, NOT_MRPACK, NOT_RELEASE, PLATFORM_INTERRUPTED, PLATFORM_REFUSED, PLATFORM_UNREACHABLE, UNSUPPORTED_MMC_FORMAT},
-    instance_icon::{self, PACK_ICON_LIMIT, PACK_ICON_SUBDIRECTORY, PackIconFormat},
-    instances::{self, FileRecord},
+    errors::modpacks::{MANIFEST_FILE_MISSING, MANIFEST_PROJECT_MISSING, MANUAL_DOWNLOAD, NOT_MRPACK, NOT_RELEASE, PLATFORM_INTERRUPTED, PLATFORM_REFUSED, PLATFORM_UNREACHABLE, UNSUPPORTED_MMC_FORMAT},
+    file_inventory::FileRecord, instance_dependencies::dependencies,
+    instance_icon::{self, PACK_ICON_LIMIT, PackIconFormat},
+    instance_records::PACK_ICON_SUBDIRECTORY,
+    managed_pack::{LockedPackFile, MAX_ARCHIVE_BYTES, PackOrigin, hashes, identifier, valid_hash},
     models::Instance,
+    pack_staging::{PACK_STAGING_DIRECTORY, keep_unpublished_stage, pack_staging_directory},
     path_grants::{PathGrants, PathUse},
     state::LauncherState,
     storage::{checked_absolute, safe_join, validate_id},
@@ -17,64 +20,58 @@ use sha1::Sha1;
 use sha2::{Digest, Sha512};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs,
-    io::{Read, Write},
+    fs, io::Read,
     path::{Path, PathBuf},
     sync::Arc, time::Duration,
 };
 use tauri::{AppHandle, State};
 use tokio::io::AsyncWriteExt;
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-#[path = "pack_update.rs"]
-pub(crate) mod pack_update;
-
-const MAX_PACK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const MAX_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const API: &str = "https://api.modrinth.com/v2";
+pub(crate) const MAX_PACK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub(crate) const API: &str = "https://api.modrinth.com/v2";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PackIndex {
-    format_version: u32,
-    game: String,
-    version_id: String,
-    name: String,
+pub(crate) struct PackIndex {
+    pub(crate) format_version: u32,
+    pub(crate) game: String,
+    pub(crate) version_id: String,
+    pub(crate) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    summary: Option<String>,
-    files: Vec<PackFile>,
-    dependencies: BTreeMap<String, String>,
+    pub(crate) summary: Option<String>,
+    pub(crate) files: Vec<PackFile>,
+    pub(crate) dependencies: BTreeMap<String, String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PackFile {
-    path: String,
-    hashes: BTreeMap<String, String>,
-    downloads: Vec<String>,
-    file_size: u64,
+pub(crate) struct PackFile {
+    pub(crate) path: String,
+    pub(crate) hashes: BTreeMap<String, String>,
+    pub(crate) downloads: Vec<String>,
+    pub(crate) file_size: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    env: Option<BTreeMap<String, String>>,
+    pub(crate) env: Option<BTreeMap<String, String>>,
 }
 #[derive(Clone, Deserialize)]
-struct ApiVersion {
-    id: String,
-    project_id: String,
-    name: String,
-    version_number: String,
+pub(crate) struct ApiVersion {
+    pub(crate) id: String,
+    pub(crate) project_id: String,
+    pub(crate) name: String,
+    pub(crate) version_number: String,
     #[serde(default)]
-    game_versions: Vec<String>,
+    pub(crate) game_versions: Vec<String>,
     #[serde(default)]
-    loaders: Vec<String>,
-    date_published: String,
-    files: Vec<ApiFile>,
+    pub(crate) loaders: Vec<String>,
+    pub(crate) date_published: String,
+    pub(crate) files: Vec<ApiFile>,
 }
 #[derive(Clone, Deserialize)]
-struct ApiFile {
-    url: String,
-    filename: String,
+pub(crate) struct ApiFile {
+    pub(crate) url: String,
+    pub(crate) filename: String,
     primary: bool,
-    size: u64,
-    hashes: BTreeMap<String, String>,
+    pub(crate) size: u64,
+    pub(crate) hashes: BTreeMap<String, String>,
 }
 #[derive(Deserialize)]
 struct ApiProject {
@@ -104,27 +101,8 @@ pub struct PackImportResult {
     pub skipped_optional: usize,
     pub warnings: Vec<String>,
 }
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct PackExportResult {
-    pub path: String,
-    pub download_files: usize,
-    pub override_files: usize,
-    pub warnings: Vec<String>,
-}
 
-fn identifier(id: &str) -> Result<(), String> {
-    if id.is_empty()
-        || id.len() > 128
-        || !id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-    {
-        return Err("整合包项目或版本标识无效".into());
-    }
-    Ok(())
-}
-fn allowed_download(value: &str) -> Result<reqwest::Url, String> {
+pub(crate) fn allowed_download(value: &str) -> Result<reqwest::Url, String> {
     let url = reqwest::Url::parse(value).map_err(|_| "整合包下载地址无效")?;
     let allowed = [
         "cdn.modrinth.com",
@@ -148,7 +126,7 @@ fn allowed_download(value: &str) -> Result<reqwest::Url, String> {
     }
     Ok(url)
 }
-fn client(state: &LauncherState, download: bool) -> Result<reqwest::Client, String> {
+pub(crate) fn client(state: &LauncherState, download: bool) -> Result<reqwest::Client, String> {
     let policy = if download {
         crate::request_pacing::redirect_policy(
             |next, _| allowed_download(next).is_ok(),
@@ -228,7 +206,7 @@ async fn keep_project_icon(
     let Some(request) = request else { return };
     let directory = Path::new(&result.instance.game_directory);
     if result.instance.icon_path.as_deref().is_some_and(|path| {
-        instance_icon::pack_icon_relative(directory, Path::new(path)).is_none()
+        crate::instance_records::pack_icon_relative(directory, Path::new(path)).is_none()
     }) {
         return;
     }
@@ -264,15 +242,15 @@ async fn keep_project_icon(
     }
 }
 
-async fn json_response<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, String> {
-    let response = crate::resources::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
+pub(crate) async fn json_response<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, String> {
+    let response = crate::modrinth_api::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
     json_body(response).await
 }
 
 /// Like `json_response`, with something the platform no longer has (404 or
 /// 410) as `None`; every other failure is still an error.
-async fn json_response_or_missing<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<Option<T>, String> {
-    let response = crate::resources::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
+pub(crate) async fn json_response_or_missing<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<Option<T>, String> {
+    let response = crate::modrinth_api::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
     if matches!(response.status().as_u16(), 404 | 410) {
         return Ok(None);
     }
@@ -303,37 +281,13 @@ async fn json_body<T: DeserializeOwned>(response: reqwest::Response) -> Result<T
     }
     serde_json::from_slice(&bytes).map_err(|_| "整合包平台返回的数据格式无效".into())
 }
-fn primary(version: &ApiVersion) -> Result<&ApiFile, String> {
+pub(crate) fn primary(version: &ApiVersion) -> Result<&ApiFile, String> {
     version
         .files
         .iter()
         .find(|f| f.primary)
         .or_else(|| version.files.first())
         .ok_or_else(|| "整合包版本没有下载文件".into())
-}
-fn valid_hash(value: &str, size: usize) -> bool {
-    value.len() == size && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-fn hashes(path: &Path) -> Result<(String, String, u64), String> {
-    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut a = Sha1::new();
-    let mut b = Sha512::new();
-    let mut size = 0;
-    let mut buffer = [0u8; 128 * 1024];
-    loop {
-        let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        size += n as u64;
-        a.update(&buffer[..n]);
-        b.update(&buffer[..n]);
-    }
-    Ok((
-        format!("{:x}", a.finalize()),
-        format!("{:x}", b.finalize()),
-        size,
-    ))
 }
 
 /// Marks a cache hit as used so the startup sweep keeps it for another 30 days.
@@ -352,7 +306,7 @@ fn touch_cache_file(path: &Path) {
     }
 }
 
-struct RemoveOnDrop(PathBuf);
+pub(crate) struct RemoveOnDrop(pub(crate) PathBuf);
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
@@ -363,7 +317,7 @@ impl Drop for RemoveOnDrop {
 /// Earlier versions kept every downloaded `<uuid>.mrpack`. Remove such files
 /// once they are older than `min_age`; a younger one may still be importing in
 /// another launcher that shares this data directory.
-fn sweep_pack_downloads(directory: &Path, min_age: std::time::Duration) {
+pub(crate) fn sweep_pack_downloads(directory: &Path, min_age: std::time::Duration) {
     let Ok(entries) = fs::read_dir(directory) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -415,12 +369,12 @@ fn staged_receipt(
     }
 }
 
-struct VerifiedPackFile {
+pub(crate) struct VerifiedPackFile {
     downloaded: bool,
     sha1: String,
-    sha512: String,
-    sha256: String,
-    size: u64,
+    pub(crate) sha512: String,
+    pub(crate) sha256: String,
+    pub(crate) size: u64,
 }
 
 impl VerifiedPackFile {
@@ -441,7 +395,7 @@ impl VerifiedPackFile {
     }
 }
 
-async fn fetch_verified(
+pub(crate) async fn fetch_verified(
     state: &LauncherState,
     urls: &[String],
     target: &Path,
@@ -748,35 +702,6 @@ async fn stage_copy(
     staged_receipt(target, downloaded, matches)
 }
 
-pub(crate) fn dependencies(
-    values: &BTreeMap<String, String>,
-) -> Result<(String, Option<(String, String)>), String> {
-    let minecraft = values
-        .get("minecraft")
-        .ok_or(MISSING_GAME_VERSION)?
-        .clone();
-    validate_id(&minecraft)?;
-    let mut loader = None;
-    for (key, value) in values {
-        if key == "minecraft" {
-            continue;
-        }
-        let kind = match key.as_str() {
-            "fabric-loader" => "fabric",
-            "quilt-loader" => "quilt",
-            "forge" => "forge",
-            "neoforge" => "neoforge",
-            _ => return Err(format!("整合包要求尚不支持的依赖 {key}")),
-        };
-        if loader.is_some() {
-            return Err(CONFLICTING_LOADERS.into());
-        }
-        validate_id(value)?;
-        loader = Some((kind.into(), value.clone()));
-    }
-    Ok((minecraft, loader))
-}
-
 // An installed pack's lock can still name an unsupported build.
 fn check_incoming_dependencies(values: &BTreeMap<String, String>) -> Result<(), String> {
     let (game, loader) = dependencies(values)?;
@@ -842,7 +767,7 @@ pub(crate) async fn install_dependencies(
 /// the dependencies, at most 20 000 files, safe paths without duplicates, a
 /// valid client environment, sha1 and sha512 on every installed file and at
 /// most 8 GiB in all. The second value counts optional files left out.
-fn pack_selection(index: &PackIndex, optional: bool) -> Result<(Vec<&PackFile>, usize), String> {
+pub(crate) fn pack_selection(index: &PackIndex, optional: bool) -> Result<(Vec<&PackFile>, usize), String> {
     if index.format_version != 1 || index.game != "minecraft" {
         return Err("不支持此 Modrinth 整合包格式或游戏".into());
     }
@@ -953,18 +878,18 @@ async fn extract_pack_overrides(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CurseManifest {
-    manifest_type: String,
-    manifest_version: u32,
-    name: String,
-    minecraft: CurseMinecraft,
+pub(crate) struct CurseManifest {
+    pub(crate) manifest_type: String,
+    pub(crate) manifest_version: u32,
+    pub(crate) name: String,
+    pub(crate) minecraft: CurseMinecraft,
     files: Vec<CurseEntry>,
     #[serde(default)]
     overrides: String,
 }
 
 impl CurseManifest {
-    fn override_prefix(&self) -> Result<&str, String> {
+    pub(crate) fn override_prefix(&self) -> Result<&str, String> {
         let prefix = self.overrides.trim_end_matches('/');
         if !self.overrides.is_empty() {
             archive_relative(prefix)?;
@@ -975,7 +900,7 @@ impl CurseManifest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CurseMinecraft {
+pub(crate) struct CurseMinecraft {
     version: String,
     mod_loaders: Vec<CurseLoader>,
 }
@@ -999,20 +924,20 @@ fn default_true() -> bool {
 }
 
 /// A manifest entry resolved through the API.
-struct CurseResolved {
-    project_id: u64,
-    file_id: u64,
+pub(crate) struct CurseResolved {
+    pub(crate) project_id: u64,
+    pub(crate) file_id: u64,
     /// `<mods|resourcepacks|shaderpacks>/<fileName>` by the project's class
     /// (6, 12, 6552; others refused).
-    path: String,
+    pub(crate) path: String,
     /// Lowercase 40-hex SHA-1.
-    sha1: String,
-    size: u64,
+    pub(crate) sha1: String,
+    pub(crate) size: u64,
     /// None: the launcher may not download it (project not distributable, or
     /// no CDN url).
-    download: Option<String>,
+    pub(crate) download: Option<String>,
     name: String,
-    page: String,
+    pub(crate) page: String,
 }
 
 fn curse_folder(class_id: Option<u64>) -> Result<&'static str, String> {
@@ -1028,7 +953,7 @@ fn curse_folder(class_id: Option<u64>) -> Result<&'static str, String> {
 /// (codes the UI explains: check the network, your own key), a 404 included.
 /// `curseforge_pack_file` maps the selected file's 404 to the version mismatch
 /// itself. Other texts pass through.
-fn cf_platform(error: String) -> String {
+pub(crate) fn cf_platform(error: String) -> String {
     use crate::{
         curseforge::CF_HTTP_FAILED,
         errors::curseforge::{CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND},
@@ -1061,7 +986,7 @@ fn installable(file: &crate::curseforge::PackFile) -> bool {
 
 /// The dependencies of a CurseForge manifest (the loader mapping `curse_into`
 /// always used).
-fn curse_dependencies(minecraft: &CurseMinecraft) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn curse_dependencies(minecraft: &CurseMinecraft) -> Result<BTreeMap<String, String>, String> {
     let mut deps = BTreeMap::from([("minecraft".into(), minecraft.version.clone())]);
     let loaders = &minecraft.mod_loaders;
     if loaders.len() > 1 {
@@ -1090,7 +1015,7 @@ fn curse_dependencies(minecraft: &CurseMinecraft) -> Result<BTreeMap<String, Str
 /// so optional ones are known too). Returns the selected entries (required,
 /// plus optional ones when `optional`), in manifest order, and the lowercase
 /// paths of optional entries left out (only those that resolved).
-async fn resolve_manifest(
+pub(crate) async fn resolve_manifest(
     state: &LauncherState,
     session: &crate::curseforge::CfSession,
     manifest: &CurseManifest,
@@ -1254,7 +1179,7 @@ async fn curse_into(
 
 /// The project and release file a CurseForge modpack install uses, and the URL
 /// of its pack ZIP.
-async fn curseforge_pack_file(
+pub(crate) async fn curseforge_pack_file(
     state: &LauncherState,
     session: &crate::curseforge::CfSession,
     project_id: u64,
@@ -1297,49 +1222,6 @@ async fn curseforge_pack_file(
         return Err(manual_download_error(&[&pack]));
     };
     Ok((project, file, url))
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-enum PackOrigin {
-    Modrinth {
-        project_id: String,
-        version_id: String,
-        version_number: String,
-    },
-    Curseforge {
-        project_id: u64,
-        file_id: u64,
-        version_number: String,
-    },
-}
-
-impl PackOrigin {
-    /// Only the platform's own manifest may carry its origin (a Modrinth index
-    /// wins when both exist).
-    fn matches_archive(&self, modrinth: bool, curse: bool) -> bool {
-        match self {
-            Self::Modrinth { .. } => modrinth,
-            Self::Curseforge { .. } => curse && !modrinth,
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LockedPackFile {
-    path: String,
-    sha1: String,
-    sha512: String,
-    size: u64,
-    /// Set for files of a CurseForge manifest; Modrinth locks omit it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    project_id: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file_id: Option<u64>,
-    /// Used only to match the staged inventory; not part of the lock format.
-    #[serde(skip)]
-    sha256: String,
 }
 
 struct StagedPack {
@@ -1403,7 +1285,7 @@ fn write_import_lock(
         payload["installationId"] = json!(uuid::Uuid::new_v4());
         payload["source"] = serde_json::to_value(origin).map_err(|e| e.to_string())?;
     }
-    pack_update::write_pack_lock(stage, &payload)
+    crate::managed_pack::write_pack_lock(stage, &payload)
 }
 
 #[derive(Deserialize)]
@@ -1532,7 +1414,7 @@ fn multimc_instance_cfg_name(archive: &Path, prefix: &str) -> Option<String> {
 }
 
 fn pack_display_name(name: &str) -> String {
-    let name = crate::adopt::clean_display_name(name);
+    let name = crate::instance_profiles::clean_display_name(name);
     if name.trim().is_empty() {
         "Imported Modpack".into()
     } else {
@@ -1816,47 +1698,6 @@ fn inspect_import_archive(
     Ok(ImportMarkers { personal_only, modrinth, curse, mcbbs_entry, multimc_prefix })
 }
 
-/// Import staging lives beside `versions/`, not inside it: PCL and HMCL list
-/// every folder in `versions/`, and a crash must not leave a fake instance
-/// there. It stays on the same volume so publishing is a rename.
-pub(crate) const PACK_STAGING_DIRECTORY: &str = ".voxelight-staging";
-
-/// A disposable but exclusively owned staging directory for pack extraction.
-pub(crate) fn pack_staging_directory(root: &Path) -> Result<crate::staging::StagingDirectory, String> {
-    let parent = safe_join(root, PACK_STAGING_DIRECTORY)?;
-    std::fs::create_dir_all(&parent)
-        .map_err(|error| format!("无法创建整合包暂存目录：{error}"))?;
-    crate::staging::StagingDirectory::create_locked(safe_join(
-        &parent,
-        &format!(".pack-staging-{}", uuid::Uuid::new_v4()),
-    )?)
-}
-
-/// A complete stage that could not be published is renamed to this prefix
-/// (or, if even that fails, marked with `KEPT_STAGE_MARKER`). The startup
-/// sweep removes only `.pack-staging-*` and `.copy-*` without the marker, so
-/// the folder an error message names is still there after a restart.
-pub(crate) const KEPT_STAGE_PREFIX: &str = ".kept-";
-pub(crate) const KEPT_STAGE_MARKER: &str = ".voxelight-kept";
-
-/// Keep a finished stage the final rename could not publish, and return where
-/// it now is.
-pub(crate) fn keep_unpublished_stage(stage: &Path) -> PathBuf {
-    let name = stage
-        .file_name()
-        .map(|name| name.to_string_lossy().trim_start_matches('.').to_owned())
-        .unwrap_or_default();
-    if let Some(parent) = stage.parent().filter(|_| !name.is_empty()) {
-        if let Ok(kept) = safe_join(parent, &format!("{KEPT_STAGE_PREFIX}{name}")) {
-            if std::fs::rename(stage, &kept).is_ok() {
-                return kept;
-            }
-        }
-    }
-    let _ = std::fs::write(stage.join(KEPT_STAGE_MARKER), b"");
-    stage.to_owned()
-}
-
 /// Publish a finished stage at `target`. A failure keeps the complete stage
 /// out of the startup sweep's reach and reports where it is.
 fn publish_stage(
@@ -1880,12 +1721,12 @@ fn import_folder_name(
 ) -> Result<String, String> {
     // An unfinished restore or pack update keeps its parked folder's name.
     let name = crate::instance_profiles::unique_version_folder_name_unless(root, desired, fallback, |name| {
-        instances::require_version_available(state, root, name).is_err_and(|error| {
+        crate::instance_guards::require_version_available(state, root, name).is_err_and(|error| {
             matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
         })
     });
     crate::instance_profiles::require_non_official_folder_name(state, config, &name)?;
-    instances::require_version_available(state, root, &name)?;
+    crate::instance_guards::require_version_available(state, root, &name)?;
     Ok(name)
 }
 
@@ -2016,7 +1857,7 @@ fn sweep_pack_cache(state: &LauncherState) {
 fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
     sweep_one_shot_downloads(state);
     sweep_pack_cache(state);
-    crate::minecraft::sweep_unused_runtimes(state);
+    crate::runtime_cleanup::sweep_unused_runtimes(state);
     crate::server_manager::import::sweep_import_stages(state);
     let Ok(data) = state.snapshot() else { return };
     let mut swept = std::collections::HashSet::new();
@@ -2024,7 +1865,7 @@ fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
     let pending = std::cell::OnceCell::new();
     let unreferenced = |name: &str| {
         crate::staging::stage_token(name, ".restore-").is_some_and(|token| {
-            pending.get_or_init(|| instances::pending_restore_tokens(state))
+            pending.get_or_init(|| crate::instance_guards::pending_restore_tokens(state))
                 .as_ref().is_some_and(|tokens| !tokens.contains(&token))
         })
     };
@@ -2033,7 +1874,7 @@ fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
             continue;
         };
         if let Ok(parent) = safe_join(&root, PACK_STAGING_DIRECTORY) {
-            instances::sweep_stages(state, &parent, true, |name| {
+            crate::instance_restore::sweep_stages(state, &parent, true, |name| {
                 [".pack-staging-", ".copy-", ".copy-adopt-"].iter()
                     .any(|prefix| crate::staging::stage_token(name, prefix).is_some())
                     || unreferenced(name)
@@ -2041,7 +1882,7 @@ fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
             swept.insert(parent);
         }
         if let Ok(parent) = safe_join(&root, "instances") {
-            instances::sweep_stages(state, &parent, true, |name| {
+            crate::instance_restore::sweep_stages(state, &parent, true, |name| {
                 crate::staging::stage_token(name, ".clone-").is_some() || unreferenced(name)
             });
             swept.insert(parent);
@@ -2053,9 +1894,9 @@ fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
         let Ok(live) = crate::instance_paths::game_directory(&data.config, &item.version_id, Some(item)) else {
             continue;
         };
-        let Ok(parent) = instances::restore_stage_parent(&live) else { continue };
+        let Ok(parent) = crate::instance_guards::restore_stage_parent(&live) else { continue };
         if swept.insert(parent.clone()) {
-            instances::sweep_stages(state, &parent, false, unreferenced);
+            crate::instance_restore::sweep_stages(state, &parent, false, unreferenced);
         }
     }
 }
@@ -2081,7 +1922,7 @@ pub(crate) fn cleanup_stale_pack_staging_at_startup(state: &LauncherState) {
     cleanup_stale_pack_staging_unlocked(state);
     crate::instance_isolation::cleanup_stale_world_copies(state);
     crate::instance_profiles::cleanup_stale_profile_backups(state);
-    crate::resources::recover_interrupted_deletions(state);
+    crate::resource_deletion::recover_interrupted_deletions(state);
 }
 
 /// Test-only record of the thread each startup sweep ran on, keyed by data
@@ -2099,7 +1940,7 @@ pub(crate) fn cleanup_stale_pack_staging(state: &LauncherState) {
     cleanup_stale_pack_staging_unlocked(state);
     crate::instance_isolation::cleanup_stale_world_copies(state);
     crate::instance_profiles::cleanup_stale_profile_backups(state);
-    crate::resources::recover_interrupted_deletions(state);
+    crate::resource_deletion::recover_interrupted_deletions(state);
 }
 
 async fn import_inner(
@@ -2113,13 +1954,13 @@ async fn import_inner(
 ) -> Result<PackImportResult, String> {
     // Every import ends with a version or loader install into the configured
     // root (H06); refuse before staging and downloading instead of at the end.
-    crate::minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;
+    crate::instance_guards::require_install_root_stopped(state, &state.snapshot()?.config)?;
     let source = archive.to_owned();
     let inspect_state = state.clone();
     let markers = tokio::task::spawn_blocking(move || {
-        instances::sync_checkpoint(&inspect_state)?;
+        crate::file_inventory::sync_checkpoint(&inspect_state)?;
         let markers = inspect_import_archive(&source, Some(&inspect_state))?;
-        instances::sync_checkpoint(&inspect_state)?;
+        crate::file_inventory::sync_checkpoint(&inspect_state)?;
         Ok::<_, String>(markers)
     }).await.map_err(|error| error.to_string())??;
     let ImportMarkers { personal_only: personal, modrinth, curse, mcbbs_entry, multimc_prefix } = markers;
@@ -2166,7 +2007,7 @@ async fn import_inner(
     let inventory_state = state.clone();
     let inventory_stage = stage.to_owned();
     let mut inventory = tokio::task::spawn_blocking(move || {
-        instances::collect_files_controlled(&inventory_stage, Some(&inventory_state))
+        crate::file_inventory::collect_files_controlled(&inventory_stage, Some(&inventory_state))
     }).await.map_err(|error| error.to_string())??;
     let expanded = inventory.iter().map(|f| f.size).sum::<u64>();
     let index = &staged.index;
@@ -2176,7 +2017,7 @@ async fn import_inner(
     let lock = write_import_lock(stage, &staged, origin.as_ref(), &inventory, optional)?;
     let online_lock = origin.as_ref().map(|_| lock.sha256.clone());
     inventory.push(lock);
-    let parents = crate::instance_profiles::LoaderParents::before_install(state, &root, &config.game_directory);
+    let parents = crate::loader_parents::LoaderParents::before_install(state, &root, &config.game_directory);
     let (version_id, loader, loader_version) =
         install_dependencies(state, app, &index.dependencies).await?;
     state.control.checkpoint().await?;
@@ -2206,16 +2047,16 @@ async fn import_inner(
     let profile_relative = format!("{folder}.json");
     let profile = fs::read(safe_join(stage, &profile_relative)?).map_err(|e| e.to_string())?;
     let mut expected_inventory = inventory.clone();
-    expected_inventory.push(instances::FileRecord {
+    expected_inventory.push(crate::file_inventory::FileRecord {
         relative: profile_relative,
         size: profile.len() as u64,
         sha256: crate::storage::sha256_bytes(&profile),
     });
-    instances::verify_staged_files(stage, &expected_inventory)?;
-    instances::require_staged_file(stage, &format!("{folder}.json"))?;
-    instances::require_staged_file(stage, ".launcher-pack.json")?;
+    crate::file_inventory::verify_staged_files(stage, &expected_inventory)?;
+    crate::file_inventory::require_staged_file(stage, &format!("{folder}.json"))?;
+    crate::file_inventory::require_staged_file(stage, ".launcher-pack.json")?;
     crate::instance_profiles::prepare_isolated_folders(stage)?;
-    let mut instance = instances::build_version_instance(
+    let mut instance = crate::instance_scan::build_version_instance(
         desired,
         &folder,
         &final_dir,
@@ -2235,11 +2076,11 @@ async fn import_inner(
     // Cancelling while the lock is written must still leave only the disposable stage.
     state.control.checkpoint().await?;
     let task = online_lock.map(|hash| state.control.prepare_pack_install(&instance, hash)).transpose()?;
-    instances::require_directory_available(state, &final_dir)?;
+    crate::instance_guards::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_stage(&mut owned_stage, &final_dir) {
         return Err(format!("{PACK_STAGE_KEPT} {}：{error}", kept.display()));
     }
-    let instance = instances::register_version_instance(state, instance)
+    let instance = crate::instance_scan::register_version_instance(state, instance)
         .map_err(|e| format!("{PACK_FILES_KEPT} {}，登记失败：{e}", final_dir.display()))?;
     if let Some(id) = task {
         // Both online callers fetch an optional icon after this returns.
@@ -2272,14 +2113,14 @@ async fn import_personal_backup(
         let files: Vec<FileRecord> = serde_json::from_value(metadata["files"].clone())
             .map_err(|_| "个人备份缺少文件校验清单")?;
         extract_zip_controlled(&path, &destination, "", &["launcher-backup.json"], Some(&arc))?;
-        if instances::collect_files_controlled(&destination, Some(&arc))? != files {
+        if crate::file_inventory::collect_files_controlled(&destination, Some(&arc))? != files {
             return Err("个人备份内容校验失败，现有实例未改变".into());
         }
         Ok::<_, String>(metadata)
     }).await.map_err(|error| error.to_string())??;
     let old: Instance =
         serde_json::from_value(metadata["instance"].clone()).map_err(|_| "个人备份缺少实例信息")?;
-    let mut backed_up_files: Vec<instances::FileRecord> = serde_json::from_value(metadata["files"].clone())
+    let mut backed_up_files: Vec<crate::file_inventory::FileRecord> = serde_json::from_value(metadata["files"].clone())
         .map_err(|_| "个人备份缺少文件校验清单")?;
     // A version-folder instance's backup carries its own profile (and, for a
     // vanilla folder, its client jar) at the top level. The import writes a
@@ -2295,7 +2136,7 @@ async fn import_personal_backup(
             if loader.is_empty()||loader=="vanilla" {Some(BTreeMap::from([("minecraft".into(),old.version_id.clone())]))}else{None}
         }).ok_or("此旧个人备份缺少加载器依赖元数据，无法保证正确安装。请先在原启动器重新导出带依赖的新备份。")?;
     let parents =
-        crate::instance_profiles::LoaderParents::before_install(state, root, &state.snapshot()?.config.game_directory);
+        crate::loader_parents::LoaderParents::before_install(state, root, &state.snapshot()?.config.game_directory);
     let (version_id, loader, loader_version) = install_dependencies(state, app, &deps).await?;
     state.control.checkpoint().await?;
     let config = state.snapshot()?.config;
@@ -2322,15 +2163,15 @@ async fn import_personal_backup(
     let profile = fs::read(safe_join(owned_stage.path(), &profile_relative)?)
         .map_err(|e| e.to_string())?;
     let mut expected_backup = backed_up_files.clone();
-    expected_backup.push(instances::FileRecord {
+    expected_backup.push(crate::file_inventory::FileRecord {
         relative: profile_relative,
         size: profile.len() as u64,
         sha256: crate::storage::sha256_bytes(&profile),
     });
-    instances::verify_staged_files(owned_stage.path(), &expected_backup)?;
-    instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
+    crate::file_inventory::verify_staged_files(owned_stage.path(), &expected_backup)?;
+    crate::file_inventory::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
     crate::instance_profiles::prepare_isolated_folders(owned_stage.path())?;
-    let mut instance = instances::build_version_instance(
+    let mut instance = crate::instance_scan::build_version_instance(
         desired,
         &folder,
         &final_dir,
@@ -2341,7 +2182,7 @@ async fn import_personal_backup(
     // The loader folder this import installed is hidden behind the instance.
     instance.derived_from = parents.derived_from(&version_id, &folder);
     if let Some(relative) = old.icon_path.as_deref().and_then(|icon| {
-        instance_icon::pack_icon_relative(Path::new(&old.game_directory), Path::new(icon))
+        crate::instance_records::pack_icon_relative(Path::new(&old.game_directory), Path::new(icon))
     }) {
         if instance_icon::read_bounded(&owned_stage.path().join(relative), PACK_ICON_LIMIT)
             .is_some_and(|bytes| PackIconFormat::from_bytes(&bytes).is_some())
@@ -2350,14 +2191,14 @@ async fn import_personal_backup(
         }
     }
     state.control.checkpoint().await?;
-    instances::require_directory_available(state, &final_dir)?;
+    crate::instance_guards::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_stage(owned_stage, &final_dir) {
         return Err(format!(
             "无法提交个人备份，完整暂存目录保留在 {}：{error}",
             kept.display()
         ));
     }
-    let instance = instances::register_version_instance(state, instance).map_err(|error| {
+    let instance = crate::instance_scan::register_version_instance(state, instance).map_err(|error| {
         format!("个人备份已完整保留在 {}，登记失败：{error}", final_dir.display())
     })?;
     Ok(PackImportResult {
@@ -2391,16 +2232,16 @@ fn drop_old_profile_files(stage: &Path, old_id: &str, files: &mut Vec<FileRecord
 }
 
 /// The Modrinth API base; tests point it at a local server.
-fn modrinth_api() -> String {
+pub(crate) fn modrinth_api() -> String {
     #[cfg(test)]
-    if let Some(endpoints) = crate::resources::test_endpoints() {
+    if let Some(endpoints) = crate::modrinth_api::test_endpoints() {
         return endpoints.modrinth_api;
     }
     API.to_owned()
 }
 
 /// The versions of a Modrinth modpack project (it must be a modpack).
-async fn fetch_pack_versions(state: &LauncherState, project_id: &str) -> Result<Vec<ApiVersion>, String> {
+pub(crate) async fn fetch_pack_versions(state: &LauncherState, project_id: &str) -> Result<Vec<ApiVersion>, String> {
     identifier(project_id)?;
     let api = client(state, false)?;
     let base = modrinth_api();
@@ -2419,7 +2260,7 @@ async fn fetch_pack_versions(state: &LauncherState, project_id: &str) -> Result<
 /// when the installed file is gone: the bool), newest first. Up to 10 pages of
 /// 50; stops on a short page or one that holds the installed file. Not wrapped
 /// in `in_task`: the update check is not a task.
-async fn curseforge_pack_versions(
+pub(crate) async fn curseforge_pack_versions(
     state: &LauncherState,
     project_id: u64,
     installed: Option<u64>,
@@ -2752,15 +2593,15 @@ async fn install_modrinth_modpack_body(
         identifier(modpack_version_id)?;
         // The operation lock is held from here to the dependency install, so
         // refusing now is final and saves downloading a pack that cannot install.
-        crate::minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)?;
+        crate::instance_guards::require_install_root_stopped(&state, &state.snapshot()?.config)?;
         let api = client(&state, false)?;
         let project: ApiProject =
-            crate::resources::task_metadata(state, json_response(api.get(format!("{API}/project/{project_id}")))).await?;
+            crate::resource_tasks::task_metadata(state, json_response(api.get(format!("{API}/project/{project_id}")))).await?;
         if project.project_type != "modpack" {
             return Err("所选项目不是整合包".into());
         }
         let version: ApiVersion =
-            crate::resources::task_metadata(state, json_response(api.get(format!("{API}/version/{modpack_version_id}")))).await?;
+            crate::resource_tasks::task_metadata(state, json_response(api.get(format!("{API}/version/{modpack_version_id}")))).await?;
         if version.project_id != project.id {
             return Err("整合包版本不属于所选项目".into());
         }
@@ -2820,7 +2661,7 @@ async fn install_curseforge_modpack_body(
     }
     // The operation lock is held from here to the dependency install, so
     // refusing now is final and saves downloading a pack that cannot install.
-    crate::minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)?;
+    crate::instance_guards::require_install_root_stopped(&state, &state.snapshot()?.config)?;
     // Never a key from the journal: a retry uses the saved or built-in key.
     let session = crate::curseforge::CfSession::new(state, None)?;
     let (project, file, url) = curseforge_pack_file(state, &session, project_id, file_id).await?;
@@ -2859,435 +2700,5 @@ async fn install_curseforge_modpack_body(
     Ok(result)
 }
 
-pub(crate) fn export_dependencies(
-    state: &LauncherState,
-    instance: &Instance,
-) -> Result<BTreeMap<String, String>, String> {
-    instance_dependencies(state, instance)
-        .map_err(|error| format!("{}{error}", crate::errors::EXPORT_DEPENDENCIES_PREFIX))
-}
-
-pub(crate) fn instance_dependencies(
-    state: &LauncherState,
-    instance: &Instance,
-) -> Result<BTreeMap<String, String>, String> {
-    let data = state.snapshot()?;
-    let root = crate::minecraft::metadata_root(&data, Some(instance))?;
-    let mut current = instance.version_id.clone();
-    let mut visited = HashSet::new();
-    let mut loader = None;
-    for _ in 0..16 {
-        if !visited.insert(current.clone()) {
-            return Err("版本继承关系循环".into());
-        }
-        let path = safe_join(&root, &format!("versions/{current}/{current}.json"))?;
-        // Managed vanilla records can name the base directly. Older records may
-        // have only a pack lock and no loader fields.
-        if visited.len() == 1 && !instance.is_version_folder()
-            && matches!(instance.loader.as_str(), "" | "vanilla") && instance.loader_version.is_empty()
-            && matches!(path.try_exists(), Ok(false))
-        {
-            let directory = crate::instance_paths::game_directory(&data.config, &current, Some(instance))?;
-            let local = checked_absolute(&directory.join(".launcher-pack.json"))?;
-            if instance.loader == "vanilla" || !local.try_exists().map_err(|error| error.to_string())? {
-                validate_id(&current)?;
-                return Ok(BTreeMap::from([("minecraft".into(), current)]));
-            }
-            let value: Value = serde_json::from_slice(&fs::read(local).map_err(|e| e.to_string())?)
-                .map_err(|_| "实例整合包元数据无效")?;
-            let deps: BTreeMap<String, String> = serde_json::from_value(value["dependencies"].clone())
-                .map_err(|_| "实例整合包依赖无效")?;
-            if dependencies(&deps)?.0 == current {
-                return Ok(deps);
-            }
-            return Err("实例版本与整合包依赖不一致".into());
-        }
-        let value: Value = serde_json::from_slice(
-            &fs::read(path).map_err(|_| "缺少版本元数据，无法生成准确的整合包依赖")?,
-        )
-        .map_err(|_| "版本元数据无效")?;
-        if !value.is_object() || value.get("inheritsFrom").is_some_and(|parent| !parent.is_string()) {
-            return Err("版本元数据无效".into());
-        }
-        let value = crate::merged_profile::normalized(value);
-        if loader.is_none() {
-            loader = crate::version_context::profile_loader(&value);
-        }
-        match crate::merged_profile::parent(&value, &current) {
-            Some(parent) => {
-                validate_id(parent)?;
-                current = parent.into();
-            }
-            None => {
-                // A complete version has a name of its own; a pack needs the
-                // Minecraft version inside it.
-                let current = crate::merged_profile::contained_version(&value, &root, &current).unwrap_or(current);
-                let mut deps = BTreeMap::from([("minecraft".into(), current.clone())]);
-                let (kind, version) = loader.unwrap_or((&instance.loader, String::new()));
-                // The pack formats have no key for OptiFine.
-                if !matches!(kind, "" | "vanilla" | "optifine") {
-                    let key = match kind {
-                        "fabric" => "fabric-loader",
-                        "quilt" => "quilt-loader",
-                        _ => kind,
-                    };
-                    let mut version = version.as_str();
-                    if version.is_empty() && instance.loader == kind {
-                        version = &instance.loader_version;
-                    }
-                    if version.is_empty() {
-                        return Err("缺少加载器版本，无法生成准确的整合包依赖".into());
-                    }
-                    if matches!(kind, "forge" | "neoforge") {
-                        version = version.strip_prefix(&format!("{current}-")).unwrap_or(version);
-                    }
-                    deps.insert(key.to_owned(), version.to_owned());
-                }
-                dependencies(&deps)?;
-                return Ok(deps);
-            }
-        }
-    }
-    Err("版本继承关系过深".into())
-}
-fn credential_path(relative: &str) -> bool {
-    relative.split('/').any(|part| {
-        let part = part.to_ascii_lowercase();
-        [
-            "account",
-            "token",
-            "secret",
-            "password",
-            "credential",
-            "auth",
-            "cookie",
-            "session",
-        ]
-        .iter()
-        .any(|word| part.contains(word))
-    })
-}
-fn include_shared_config(record: &FileRecord, include_configs: Option<bool>) -> bool {
-    include_configs.unwrap_or(false) && ["config/", "defaultconfigs/", "kubejs/", "scripts/"].iter().any(|prefix| record.relative.starts_with(prefix))
-}
-
-fn without_disabled(value: &str) -> &str {
-    if value.to_ascii_lowercase().ends_with(".disabled") {
-        &value[..value.len() - 9]
-    } else {
-        value
-    }
-}
-fn is_mod(relative: &str) -> bool {
-    relative.starts_with("mods/")
-        && without_disabled(relative)
-            .to_ascii_lowercase()
-            .ends_with(".jar")
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub struct SharedExportOptions {
-    include_configs: bool,
-    include_resource_packs: bool,
-    include_shader_packs: bool,
-    include_saves: bool,
-    include_owned_assets: bool,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ExcludedExportFile {
-    path: String,
-    reason: &'static str,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedExportPreview {
-    download_references: Vec<String>,
-    bundled_files: Vec<String>,
-    excluded_files: Vec<ExcludedExportFile>,
-    fingerprint: String,
-}
-
-struct SharedExportPlan {
-    preview: SharedExportPreview,
-    files: Vec<FileRecord>,
-    index_files: Vec<PackFile>,
-    raw_files: Vec<FileRecord>,
-}
-
-fn shareable_extra(record: &FileRecord, options: SharedExportOptions) -> Result<bool, &'static str> {
-    let name = &record.relative;
-    if credential_path(name) { return Err("credentialName"); }
-    let allow = include_shared_config(record, Some(options.include_configs))
-        || options.include_saves && name.starts_with("saves/");
-    if allow && without_disabled(name).to_ascii_lowercase().ends_with(".jar") {
-        return Err("unmappedJar");
-    }
-    Ok(allow)
-}
-
-async fn build_shared_export_plan(
-    state: &LauncherState,
-    instance: &Instance,
-    root: &Path,
-    options: SharedExportOptions,
-) -> Result<SharedExportPlan, String> {
-    instances::require_no_pending_restore_for(state, instance)?;
-    let root_for_scan = root.to_path_buf();
-    let files = tokio::task::spawn_blocking(move || {
-        instances::collect_instance_files_controlled(&root_for_scan, None)
-    })
-        .await.map_err(|error| error.to_string())??;
-    let mut hash_matches = HashMap::<String, Vec<(FileRecord, String)>>::new();
-    let mut excluded_files = Vec::new();
-    let mut raw_files = Vec::new();
-    for record in &files {
-        let path = &record.relative;
-        if credential_path(path) {
-            excluded_files.push(ExcludedExportFile { path: path.clone(), reason: "credentialName" });
-        } else if is_mod(path)
-            || options.include_resource_packs && path.starts_with("resourcepacks/")
-            || options.include_shader_packs && path.starts_with("shaderpacks/") {
-            state.control.checkpoint().await?;
-            let file = safe_join(root, path)?;
-            let (sha1, sha512, size) = tokio::task::spawn_blocking(move || hashes(&file))
-                .await.map_err(|error| error.to_string())??;
-            if size != record.size { return Err("导出期间资源文件发生变化".into()); }
-            hash_matches.entry(sha512).or_default().push((record.clone(), sha1));
-        } else {
-            match shareable_extra(record, options) {
-                Ok(true) => raw_files.push(record.clone()),
-                Ok(false) => excluded_files.push(ExcludedExportFile { path: path.clone(), reason: "notSelected" }),
-                Err(reason) => excluded_files.push(ExcludedExportFile { path: path.clone(), reason }),
-            }
-        }
-    }
-    let api = client(&state, false)?;
-    let hashes: Vec<_> = hash_matches.keys().cloned().collect();
-    let mut mappings = HashMap::<String, ApiVersion>::new();
-    for chunk in hashes.chunks(100) {
-        let request = api.post(format!("{API}/version_files"))
-            .json(&json!({"algorithm":"sha512","hashes":chunk}));
-        let result: HashMap<String, ApiVersion> = crate::resources::task_metadata(state, json_response(request)).await?;
-        mappings.extend(result);
-    }
-    let mut index_files = Vec::new();
-    for (hash, records) in hash_matches {
-        let mapped = mappings.get(&hash).and_then(|version| version.files.iter()
-            .find(|file| file.hashes.get("sha512").is_some_and(|value| value.eq_ignore_ascii_case(&hash))));
-        for (record, sha1) in records {
-            if let Some(file) = mapped {
-                allowed_download(&file.url)?;
-                index_files.push(PackFile { path: record.relative, hashes: BTreeMap::from([("sha1".into(), sha1), ("sha512".into(), hash.clone())]),
-                    downloads: vec![file.url.clone()], file_size: record.size, env: None });
-            } else if !is_mod(&record.relative) && options.include_owned_assets {
-                raw_files.push(record);
-            } else {
-                excluded_files.push(ExcludedExportFile { path: record.relative, reason: "unmapped" });
-            }
-        }
-    }
-    index_files.sort_by(|a, b| a.path.cmp(&b.path));
-    raw_files.sort_by(|a, b| a.relative.cmp(&b.relative));
-    excluded_files.sort_by(|a, b| a.path.cmp(&b.path));
-    // The confirmation covers export inventory hashes, actual reference URLs
-    // and content choices; a change between approval and export must be shown again.
-    let fingerprint = format!("{:x}", sha2::Sha256::digest(serde_json::to_vec(&(
-        &instance.id, &instance.version_id, options, &files, &index_files, &raw_files, &excluded_files,
-    )).map_err(|error| error.to_string())?));
-    let preview = SharedExportPreview {
-        download_references: index_files.iter().map(|file| file.path.clone()).collect(),
-        bundled_files: std::iter::once("modrinth.index.json".to_owned()).chain(raw_files.iter()
-            .map(|file| format!("overrides/{}", file.relative))).collect(),
-        excluded_files, fingerprint,
-    };
-    Ok(SharedExportPlan { preview, files, index_files, raw_files })
-}
-
-#[tauri::command]
-pub async fn plan_modrinth_export(
-    state: State<'_, Arc<LauncherState>>,
-    instance_id: String,
-    options: SharedExportOptions,
-    request_id: Option<String>,
-) -> crate::errors::AppResult<SharedExportPreview> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            let _operation = state.operation.lock().await;
-            let data = state.snapshot()?;
-            let instance = instances::instance(&data, &instance_id)?;
-            let directory = crate::instance_paths::game_directory(&data.config, &instance.version_id, Some(&instance))?;
-            let root = state.games.require_directory_stopped(&directory, Some(&instance_id), false)?;
-            let task = state.control.begin_with_display("export", &instance_id, "检查共享整合包清单", &instance.name)?;
-            let result = build_shared_export_plan(&state, &instance, &root, options).await;
-            state.control.finish(&task, result.as_ref().err().map(String::as_str));
-            Ok(result?.preview)
-        })
-        .await
-}
-
-#[tauri::command]
-pub async fn export_modrinth_modpack(
-    window: tauri::WebviewWindow,
-    grants: State<'_, PathGrants>,
-    state: State<'_, Arc<LauncherState>>,
-    instance_id: String,
-    output_path: String,
-    name: Option<String>,
-    options: SharedExportOptions,
-    confirmed_fingerprint: String,
-    request_id: Option<String>,
-) -> crate::errors::AppResult<PackExportResult> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            let output = grants.consume(PathUse::PackWrite, &output_path, &window)?;
-            let _operation = state.operation.lock().await;
-            let instance = instances::instance(&state.snapshot()?, &instance_id)?;
-            let task = state.control.begin_with_display(
-                "export",
-                &instance_id,
-                "导出 Modrinth 整合包",
-                &instance.name,
-            )?;
-            let result = export_confirmed_shared_pack(
-                &state,
-                &instance,
-                &output,
-                name,
-                options,
-                &confirmed_fingerprint,
-            )
-            .await;
-            state
-                .control
-                .finish(&task, result.as_ref().err().map(String::as_str));
-            result.map_err(crate::errors::expected)
-        })
-        .await
-}
-
-fn check_export_size(size: u64, limit: u64) -> Result<(), String> {
-    if size > limit {
-        return Err(format!("{}{size}\t{limit}", crate::errors::SHARED_EXPORT_SIZE_PREFIX));
-    }
-    Ok(())
-}
-
-async fn export_confirmed_shared_pack(
-    state: &Arc<LauncherState>,
-    instance: &Instance,
-    output: &Path,
-    name: Option<String>,
-    options: SharedExportOptions,
-    confirmed_fingerprint: &str,
-) -> Result<PackExportResult, String> {
-    let config = state.snapshot()?.config;
-    let directory = crate::instance_paths::game_directory(&config, &instance.version_id, Some(instance))?;
-    let root = state.games.require_directory_stopped(&directory, Some(&instance.id), false)?;
-    let output = checked_absolute(output)?;
-    if output
-        .extension()
-        .and_then(|s| s.to_str())
-        .is_none_or(|s| !s.eq_ignore_ascii_case("mrpack"))
-    {
-        return Err("整合包导出路径须以 .mrpack 结尾".into());
-    }
-    if output.exists() || output.starts_with(&root) {
-        return Err("导出目标已存在或位于实例内部，请另选文件名和目录".into());
-    }
-    let plan = build_shared_export_plan(state, instance, &root, options).await?;
-    if plan.preview.fingerprint != confirmed_fingerprint {
-        return Err("instance.exportPreviewChanged".into());
-    }
-    let SharedExportPlan {
-        preview,
-        files,
-        index_files,
-        raw_files,
-    } = plan;
-    let warnings = preview
-        .excluded_files
-        .iter()
-        .filter(|file| file.reason != "notSelected")
-        .map(|file| file.path.clone())
-        .collect::<Vec<_>>();
-    let index=PackIndex{format_version:1,game:"minecraft".into(),version_id:uuid::Uuid::new_v4().to_string(),name:name.unwrap_or_else(||instance.name.clone()),
-            summary:Some("Exported by VoxelightLauncher; mods are download references, never bundled without permission.".into()),files:index_files,dependencies:export_dependencies(state,instance)?};
-    let metadata = serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?;
-    check_export_size(metadata.len() as u64, MAX_METADATA as u64)?;
-    let bundled = raw_files.iter().map(|file| file.size).sum::<u64>();
-    let downloads = index.files.iter().map(|file| file.file_size).sum::<u64>();
-    for size in raw_files.iter().map(|file| file.size).chain(index.files.iter().map(|file| file.file_size)) {
-        check_export_size(size, MAX_ARCHIVE_BYTES)?;
-    }
-    // The ZIP contains the index, while the installed pack contains its downloads.
-    check_export_size(bundled + metadata.len() as u64, MAX_PACK_BYTES)?;
-    check_export_size(bundled + downloads, MAX_PACK_BYTES)?;
-    pack_selection(&index, false)?;
-    let parent = output.parent().ok_or("导出目录无效")?;
-    checked_absolute(parent)?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let temporary = safe_join(
-        parent,
-        &format!(".mrpack-export-{}.part", uuid::Uuid::new_v4()),
-    )?;
-    let result = PackExportResult {
-        path: crate::storage::display_profile_path(&output),
-        download_files: index.files.len(),
-        override_files: raw_files.len(),
-        warnings,
-    };
-    let state = state.clone();
-    tokio::task::spawn_blocking(move || {
-        instances::sync_checkpoint(&state)?;
-        let file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)
-            .map_err(|e| e.to_string())?;
-        let _cleanup = RemoveOnDrop(temporary.clone());
-        let mut zip = ZipWriter::new(file);
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .unix_permissions(0o644);
-        zip.start_file("modrinth.index.json", options)
-            .map_err(|e| e.to_string())?;
-        zip.write_all(&metadata).map_err(|e| e.to_string())?;
-        for record in &raw_files {
-            instances::sync_checkpoint(&state)?;
-            zip.start_file(
-                format!("overrides/{}", record.relative),
-                options.large_file(record.size >= u32::MAX as u64),
-            )
-            .map_err(|e| e.to_string())?;
-            let input = fs::File::open(safe_join(&root, &record.relative)?).map_err(|e| e.to_string())?;
-            crate::content::copy_content(&state, input, &mut zip)?;
-        }
-        zip.finish()
-            .map_err(|e| e.to_string())?
-            .sync_all()
-            .map_err(|e| e.to_string())?;
-        check_export_size(fs::metadata(&temporary).map_err(|e| e.to_string())?.len(), MAX_ARCHIVE_BYTES)?;
-        inspect_zip_limits_controlled(
-            &temporary, MAX_ARCHIVE_BYTES, MAX_PACK_BYTES, MAX_ARCHIVE_BYTES, Some(&state),
-        )?;
-        let latest = instances::collect_instance_files_controlled(&root, Some(&state))?;
-        if latest != files {
-            return Err("导出期间实例发生变化，请关闭游戏后重试".into());
-        }
-        if output.exists() {
-            return Err("导出期间出现同名文件，现有文件未覆盖".into());
-        }
-        instances::sync_checkpoint(&state)?;
-        crate::storage::publish_archive_file(&temporary, &output).map_err(|e| e.to_string())
-    }).await.map_err(|error| error.to_string())??;
-    Ok(result)
-}
-
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

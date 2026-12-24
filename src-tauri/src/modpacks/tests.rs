@@ -1,8 +1,13 @@
 use crate::{
     archives::{MAX_ZIP_ENTRIES, extract_zip_layer, inspect_zip, inspect_zip_reader, suspicious_ratio},
-    modpacks::*,
+    instance_dependencies::instance_dependencies, modpacks::*,
+    pack_export::{SharedExportOptions, build_shared_export_plan, check_export_size, export_confirmed_shared_pack},
+    pack_staging::{KEPT_STAGE_MARKER, KEPT_STAGE_PREFIX},
     parts::range_server::{RangeServer, Scripted},
+    test_points::hook,
 };
+use std::io::Write;
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 fn zip_in_memory(build: impl FnOnce(&mut ZipWriter<std::io::Cursor<Vec<u8>>>)) -> ZipArchive<std::io::Cursor<Vec<u8>>> {
     let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -397,7 +402,7 @@ fn c6_import_requires_a_modrinth_index_for_online_installs_and_checks_cancel_bef
 const IMPORT_FABRIC: &str = "fabric-loader-0.16.9-1.21.1";
 
 /// An empty game folder under `root` and its launcher state.
-pub(super) fn import_fixture(root: &Path) -> Arc<LauncherState> {
+pub(crate) fn import_fixture(root: &Path) -> Arc<LauncherState> {
     let game = root.join("game");
     fs::create_dir_all(&game).unwrap();
     let mut config = crate::models::Config {
@@ -692,7 +697,7 @@ fn local_pack_imports_use_only_a_valid_icon_at_the_overrides_root() {
             let icon = root.join("game/versions").join(name).join("icon.png");
             assert_eq!(path, Some(icon.as_path()));
             assert_eq!(fs::read(&icon).unwrap(), PACK_ICON_PNG);
-            let record = instances::instance(&state.snapshot().unwrap(), &imported.instance.id).unwrap();
+            let record = crate::instance_guards::instance(&state.snapshot().unwrap(), &imported.instance.id).unwrap();
             assert_eq!(record.icon_path, imported.instance.icon_path);
         } else {
             assert_eq!(path, None);
@@ -735,11 +740,11 @@ fn project_icon_responses_enforce_status_content_and_length_without_failing_inst
     let dir = root.join("game/versions/Installed pack");
     fs::create_dir_all(&dir).unwrap();
     let config = state.snapshot().unwrap().config;
-    let instance = instances::build_version_instance(
+    let instance = crate::instance_scan::build_version_instance(
         "Installed pack", "Installed pack", &dir, &config.game_directory, "fabric", "0.16.9",
     ).unwrap();
     let mut result = PackImportResult {
-        instance: instances::register_version_instance(&state, instance).unwrap(),
+        instance: crate::instance_scan::register_version_instance(&state, instance).unwrap(),
         downloaded: 0,
         skipped_optional: 0,
         warnings: Vec::new(),
@@ -761,15 +766,15 @@ fn project_icon_responses_enforce_status_content_and_length_without_failing_inst
     });
     assert_eq!(fs::read(dir.join("icon.png")).unwrap(), PACK_ICON_PNG);
     assert_eq!(server.count(), 9);
-    let record = instances::instance(&state.snapshot().unwrap(), &result.instance.id).unwrap();
+    let record = crate::instance_guards::instance(&state.snapshot().unwrap(), &result.instance.id).unwrap();
     assert_eq!(record.icon_path, result.instance.icon_path);
     drop(state);
     cleanup(&root);
 }
 
 fn visible_versions(state: &LauncherState) -> Vec<String> {
-    instances::sync_version_instances(state).unwrap();
-    let mut versions: Vec<String> = instances::visible_instances(&state.snapshot().unwrap())
+    crate::instance_scan::sync_version_instances(state).unwrap();
+    let mut versions: Vec<String> = crate::instance_records::visible_instances(&state.snapshot().unwrap())
         .into_iter()
         .map(|instance| instance.version_id)
         .collect();
@@ -792,14 +797,14 @@ fn personal_backup_named_manifest_restores_worlds_and_profile() {
             "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}"#).unwrap();
     fs::write(pack.join(".launcher-pack.json"),
         br#"{"dependencies":{"minecraft":"1.21.1","fabric-loader":"0.16.9"}}"#).unwrap();
-    let record = instances::build_version_instance(
+    let record = crate::instance_scan::build_version_instance(
         "manifest", "manifest", &pack, game.to_str().unwrap(), "fabric", "0.16.9",
     ).unwrap();
-    let record = instances::register_version_instance(&source, record).unwrap();
+    let record = crate::instance_scan::register_version_instance(&source, record).unwrap();
     let output = archive.clone();
     block_on(async move {
         tokio::task::spawn_blocking(move || {
-            instances::export_zip_inner(&source, &record.id, output.to_str().unwrap())
+            crate::instance_export::export_zip_inner(&source, &record.id, output.to_str().unwrap())
         }).await.unwrap().unwrap();
     });
 
@@ -808,7 +813,7 @@ fn personal_backup_named_manifest_restores_worlds_and_profile() {
     let result = block_on(import_inner(None, &target, &archive, None, None, false, None)).unwrap();
     let restored = Path::new(&result.instance.game_directory);
     assert_eq!(fs::read(restored.join("saves/Example/level.dat")).unwrap(), b"level");
-    assert!(instances::profile_is_owned(&target.snapshot().unwrap(), &restored.join("manifest.json")));
+    assert!(crate::instance_records::profile_is_owned(&target.snapshot().unwrap(), &restored.join("manifest.json")));
 }
 
 #[test]
@@ -829,7 +834,7 @@ fn imported_pack_is_isolated_without_a_registration() {
     set_import_install(import_fabric_install(game.clone()));
     block_on(import_inner(None, &state, &archive, None, None, false, None)).unwrap();
     let own = game.join("versions/Pack");
-    assert_eq!(instances::decide_version_isolation(&game, "Pack", false).unwrap(), (true, own.clone()));
+    assert_eq!(crate::instance_scan::decide_version_isolation(&game, "Pack", false).unwrap(), (true, own.clone()));
     assert!(own.join("mods").is_dir() && own.join("saves").is_dir());
 }
 
@@ -860,13 +865,13 @@ fn a_personal_backup_of_a_version_folder_imports_into_a_free_and_a_taken_name() 
     fs::create_dir_all(old_icon.parent().unwrap()).unwrap();
     fs::write(&old_icon, PACK_ICON_PNG).unwrap();
     let game_folder = source.snapshot().unwrap().config.game_directory;
-    let mut record = instances::build_version_instance("Pack", "Pack", &pack, &game_folder, "fabric", "0.16.9").unwrap();
+    let mut record = crate::instance_scan::build_version_instance("Pack", "Pack", &pack, &game_folder, "fabric", "0.16.9").unwrap();
     record.icon_path = Some(old_icon.to_string_lossy().into_owned());
-    let record = instances::register_version_instance(&source, record).unwrap();
+    let record = crate::instance_scan::register_version_instance(&source, record).unwrap();
     let archive = root.join("Pack backup.zip");
     let (exporter, output) = (source.clone(), archive.to_string_lossy().into_owned());
     block_on(async move {
-        tokio::task::spawn_blocking(move || instances::export_zip_inner(&exporter, &record.id, &output)).await
+        tokio::task::spawn_blocking(move || crate::instance_export::export_zip_inner(&exporter, &record.id, &output)).await
     })
     .unwrap()
     .unwrap();
@@ -884,7 +889,7 @@ fn a_personal_backup_of_a_version_folder_imports_into_a_free_and_a_taken_name() 
     assert_eq!(fs::read(restored_icon).unwrap(), PACK_ICON_PNG);
     let profile: Value = serde_json::from_slice(&fs::read(folder.join("Pack.json")).unwrap()).unwrap();
     assert_eq!((profile["id"].as_str(), profile["inheritsFrom"].as_str()), (Some("Pack"), Some("1.21.1")));
-    assert!(instances::profile_is_owned(&target.snapshot().unwrap(), &folder.join("Pack.json")));
+    assert!(crate::instance_records::profile_is_owned(&target.snapshot().unwrap(), &folder.join("Pack.json")));
     assert_eq!(fs::read(folder.join("mods/sodium.jar")).unwrap(), b"mod bytes");
     assert_eq!(fs::read(folder.join("saves/World/level.dat")).unwrap(), b"world bytes");
     // The loader folder this import installed is hidden behind it.
@@ -929,7 +934,7 @@ fn an_imported_pack_hides_only_a_loader_folder_its_own_install_created() {
     // Once the user shows the loader folder it is theirs: a later import
     // that reuses it leaves it visible.
     let parent = state.snapshot().unwrap().instances.into_iter().find(|record| record.version_id == IMPORT_FABRIC).unwrap();
-    instances::restore_instance_inner(&state, &parent.id).unwrap();
+    crate::instance_restore::restore_instance_inner(&state, &parent.id).unwrap();
     set_import_install(import_fabric_install(game.clone()));
     let second = block_on(import_inner(None, &state, &archive, None, None, false, None)).unwrap();
     assert_eq!(second.instance.version_id, "Fixture Pack-2");
@@ -1273,8 +1278,8 @@ fn shared_export_cancelled_during_final_inventory_does_not_publish() {
     let task = state.control.begin("export", &instance.id, "export").unwrap();
     let entry = root.join("saves/Example/level.dat");
     let cancel = state.clone();
-    pack_update::hook(&entry, "entry", || {});
-    pack_update::hook(&entry, "entry", move || cancel.control.cancel(&task));
+    hook(&entry, "entry", || {});
+    hook(&entry, "entry", move || cancel.control.cancel(&task));
     let result = block_on(export_confirmed_shared_pack(
         &state, &instance, &output, None, options, &plan.preview.fingerprint,
     ));
@@ -1536,17 +1541,17 @@ fn portable_exports_use_the_current_loader_and_keep_the_update_baseline() {
     let baseline = r#"{"formatVersion":2,"dependencies":{"minecraft":"1.21.1","fabric-loader":"0.16.9"}}"#;
     let lock = folder.join(".launcher-pack.json");
     fs::write(&lock, baseline).unwrap();
-    let record = instances::build_version_instance(
+    let record = crate::instance_scan::build_version_instance(
         "Pack", "Pack", &folder, game.to_str().unwrap(), "fabric", "0.16.10",
     ).unwrap();
-    let instance = instances::register_version_instance(&state, record).unwrap();
+    let instance = crate::instance_scan::register_version_instance(&state, record).unwrap();
     let personal = root.join("Pack.zip");
     let shared = root.join("Pack.mrpack");
     block_on(async {
         let exporter = state.clone();
         let id = instance.id.clone();
         let path = personal.to_string_lossy().into_owned();
-        tokio::task::spawn_blocking(move || instances::export_zip_inner(&exporter, &id, &path))
+        tokio::task::spawn_blocking(move || crate::instance_export::export_zip_inner(&exporter, &id, &path))
             .await.unwrap().unwrap();
         let options = SharedExportOptions::default();
         let plan = build_shared_export_plan(&state, &instance, &folder, options).await.unwrap();
@@ -1572,7 +1577,7 @@ fn portable_export_can_use_live_libraries_when_the_lock_is_damaged() {
     fs::write(folder.join(".launcher-pack.json"), "{").unwrap();
     fs::write(folder.join("Pack.json"), r#"{"id":"Pack","inheritsFrom":"1.21.1",
             "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.10"}]}"#).unwrap();
-    let instance = instances::build_version_instance(
+    let instance = crate::instance_scan::build_version_instance(
         "Pack", "Pack", &folder, game.to_str().unwrap(), "fabric", "",
     ).unwrap();
     let deps = instance_dependencies(&state, &instance).unwrap();
@@ -1601,7 +1606,7 @@ fn jar_children_use_the_merged_parent_for_resources_and_export() {
         "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}]
     }).to_string()).unwrap();
     fs::write(folder.join("Pack.json"), r#"{"id":"Pack","jar":"Base","libraries":[]}"#).unwrap();
-    let instance = instances::build_version_instance(
+    let instance = crate::instance_scan::build_version_instance(
         "Pack", "Pack", &folder, game.to_str().unwrap(), "vanilla", "",
     ).unwrap();
     assert_eq!(crate::version_context::minecraft_context(&game, "Pack").unwrap(), ("1.20.4".into(), Some("fabric".into())));
@@ -1636,7 +1641,7 @@ fn a_complete_version_exports_the_minecraft_and_loader_versions_it_contains() {
         let expected = BTreeMap::from([
             ("minecraft".to_owned(), "1.20.4".to_owned()), (key.to_owned(), version.to_owned()),
         ]);
-        instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let registered = || state.snapshot().unwrap().instances.into_iter()
             .find(|instance| instance.version_id == "My Pack").unwrap();
         let instance = registered();
@@ -1650,7 +1655,7 @@ fn a_complete_version_exports_the_minecraft_and_loader_versions_it_contains() {
             }
             Ok(())
         }).unwrap();
-        instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         assert_eq!(registered().loader_version, version, "{loader}");
     }
 }
@@ -1726,7 +1731,7 @@ fn import_lock_v2_records_verified_files_final_overrides_and_online_provenance()
             let stage = root.join(if include_optional { "local" } else { "online" });
             fs::create_dir(&stage).unwrap();
             let staged = mrpack_into(&state, &archive, &stage, include_optional).await.unwrap();
-            let inventory = instances::collect_files_controlled(&stage, None).unwrap();
+            let inventory = crate::file_inventory::collect_files_controlled(&stage, None).unwrap();
             write_import_lock(&stage, &staged, origin, &inventory, include_optional).unwrap();
             let lock: Value = serde_json::from_slice(&fs::read(stage.join(".launcher-pack.json")).unwrap()).unwrap();
             assert_eq!(lock["formatVersion"], 2);
@@ -1802,7 +1807,7 @@ fn c1_lock_keeps_only_downloads_whose_staged_bytes_still_match() {
         ],
         override_paths: HashSet::from(["config/same.toml".to_string()]),
     };
-    let inventory = instances::collect_files_controlled(&root, None).unwrap();
+    let inventory = crate::file_inventory::collect_files_controlled(&root, None).unwrap();
     write_import_lock(&root, &staged, None, &inventory, false).unwrap();
     let lock: Value =
         serde_json::from_slice(&fs::read(root.join(".launcher-pack.json")).unwrap()).unwrap();
@@ -1845,7 +1850,7 @@ fn c2_imports_refuse_before_staging_while_a_game_from_the_root_runs() {
         rest.split_once("\n}").unwrap().0.to_owned()
     };
     let import = body("async fn import_inner(");
-    let guard = import.find("crate::minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;").unwrap();
+    let guard = import.find("crate::instance_guards::require_install_root_stopped(state, &state.snapshot()?.config)?;").unwrap();
     assert!(guard < import.find("inspect_import_archive(").unwrap());
     assert!(guard < import.find("pack_staging_directory(&root)?").unwrap());
     // The shared inspection applies the ZIP limits before detection decides
@@ -1873,12 +1878,12 @@ fn c2_imports_refuse_before_staging_while_a_game_from_the_root_runs() {
     let logged = queued.find("if let Some(Err(error)) = result {").unwrap();
     assert!(queued[logged..].contains("crate::launcher_log::log(&app, &state, \"error\", error);"));
     let shared = body("async fn install_modrinth_modpack_body(");
-    let guard = shared.find("crate::minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)?;").unwrap();
+    let guard = shared.find("crate::instance_guards::require_install_root_stopped(&state, &state.snapshot()?.config)?;").unwrap();
     // The journal's ids are checked before the guard and before any URL uses them.
     let ids = [shared.find("identifier(project_id)?;").unwrap(), shared.find("identifier(modpack_version_id)?;").unwrap()];
     assert!(ids.iter().all(|&index| index < guard && index < shared.find("format!(\"{API}/").unwrap()));
     assert!(guard < shared.find("fetch_verified(").unwrap());
-    let loaders = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let loaders = crate::storage::executable_source(include_str!("../loader_commands.rs"));
     let (_, loader) = loaders.split_once("pub async fn install_loader(").unwrap();
     let (loader, _) = loader.split_once("\n}").unwrap();
     assert!(loader.contains("request_ledger"), "the loader command is guarded");
@@ -2604,7 +2609,7 @@ struct C12Endpoints;
 
 impl Drop for C12Endpoints {
     fn drop(&mut self) {
-        crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+        crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
     }
 }
 
@@ -2615,8 +2620,8 @@ fn c12_endpoints(state: &LauncherState, api: &RangeServer) -> C12Endpoints {
             Ok(())
         })
         .unwrap();
-    crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-        *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+    crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+        *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
             modrinth_api: String::new(),
             curseforge_api: format!("http://{}", api.address),
             cdn: "127.0.0.1:1".parse().unwrap(),
@@ -2727,7 +2732,7 @@ fn c12_curseforge_lock_records_file_ids_and_online_source() {
             .await
             .unwrap();
         assert_eq!((online.downloaded, online.skipped), (0, 0), "the cache serves both files");
-        let inventory = instances::collect_files_controlled(&online_stage, None).unwrap();
+        let inventory = crate::file_inventory::collect_files_controlled(&online_stage, None).unwrap();
         let origin = PackOrigin::Curseforge {
             project_id: 900,
             file_id: 9001,
@@ -2767,7 +2772,7 @@ fn c12_curseforge_lock_records_file_ids_and_online_source() {
             .await
             .unwrap();
         assert_eq!((local.downloaded, local.skipped), (0, 1));
-        let inventory = instances::collect_files_controlled(&local_stage, None).unwrap();
+        let inventory = crate::file_inventory::collect_files_controlled(&local_stage, None).unwrap();
         write_import_lock(&local_stage, &local, None, &inventory, false).unwrap();
         let lock: Value =
             serde_json::from_slice(&fs::read(local_stage.join(".launcher-pack.json")).unwrap()).unwrap();
@@ -3219,7 +3224,7 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
     assert!(queued.find("install_curseforge_modpack_body(").unwrap() < queued.find(forget).unwrap());
     let shared = body("async fn install_curseforge_modpack_body(");
     let guard = shared
-        .find("crate::minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)?;")
+        .find("crate::instance_guards::require_install_root_stopped(&state, &state.snapshot()?.config)?;")
         .unwrap();
     let project = shared.find("crate::resource_request::project_id(project_id)?").unwrap();
     let range = shared.find("if file_id == 0 || file_id > u32::MAX as u64").unwrap();
@@ -3535,7 +3540,7 @@ fn a_conversion_directory_error_does_not_exhaust_import_names() {
     let error = import_folder_name(&state, &config, root, "1.19.4", "1.21.1").unwrap_err();
     assert_eq!(error, crate::errors::INSTANCE_OFFICIAL_NAME);
 
-    let error = instances::require_version_available(&state, root, "Pack").unwrap_err();
+    let error = crate::instance_guards::require_version_available(&state, root, "Pack").unwrap_err();
     assert_eq!(import_folder_name(&state, &config, root, "Pack", "1.21.1").unwrap_err(), error);
 }
 

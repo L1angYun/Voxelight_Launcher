@@ -1,11 +1,8 @@
 //! C4c: the update helper, the install gate and the staging sweep.
 
-use crate::updates::{
-    *,
-    helper::{self, Deps, Inputs, Outcome, inputs_from, installer_file_name, run, staging_name, validate_staging},
-    install::{self, Activity, busy_reason},
-    process::{Identity, Liveness},
-    sweep::sweep,
+use crate::{
+    process_identity::{Identity, Liveness},
+    updates::{*, helper::{self, Deps, Inputs, Outcome, inputs_from, installer_file_name, run, staging_name, validate_staging}, install::{self, Activity, busy_reason}, sweep::sweep},
 };
 use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, time::{Duration, SystemTime}};
 
@@ -582,13 +579,13 @@ fn a_hand_off_killed_after_installing_is_cleaned_up_by_a_later_start() {
     owner_file(&stage.directory, Identity { pid: helper_process.id(), created: creation_time(&helper_process) });
 
     // The launcher the installer started (/R) sweeps while the helper still runs.
-    sweep(&root, super::process::liveness, SystemTime::now());
+    sweep(&root, crate::process_identity::liveness, SystemTime::now());
     assert_eq!(stage.names().len(), 4, "a running helper keeps its files: {:?}", stage.names());
 
     helper_process.kill().unwrap();
     helper_process.wait().unwrap();
     // The next start, at once: no age needed for a dead owner.
-    sweep(&root, super::process::liveness, SystemTime::now());
+    sweep(&root, crate::process_identity::liveness, SystemTime::now());
     assert!(!stage.directory.exists(), "left: {:?}", stage.names());
     for name in [helper::HELPER_EXE, helper::OWNER, installer.as_str()] {
         assert!(foreign.join(name).exists(), "{name} outside a staging folder is kept");
@@ -782,7 +779,7 @@ fn the_helper_really_runs_with_only_the_fixed_environment() {
 #[ignore = "a probe, not a test"]
 fn print_the_environment_for_the_installer() {
     // Folders of Windows only: the rest of the environment is private.
-    for (name, value) in super::process::user_environment().unwrap() {
+    for (name, value) in crate::process_identity::user_environment().unwrap() {
         let name = name.to_string_lossy();
         if ["ProgramData", "ALLUSERSPROFILE", "PUBLIC", "ProgramFiles", "SystemDrive", "PSModulePath"].contains(&name.as_ref()) {
             println!("{name}={}", value.to_string_lossy());

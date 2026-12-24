@@ -1,4 +1,3 @@
-
 use crate::{downloads::*, part_store::{Algo, PartKey, PartStore}, state::LauncherState};
 use futures_util::FutureExt;
 use std::sync::{atomic::AtomicBool, mpsc};
@@ -766,7 +765,7 @@ fn check_published_pack(previous: Option<Instance>, recorded_version: &str) {
     assert!(!pending.retryable && pending.result_instance_id.is_none());
     let mut state = LauncherState::test_fixture(journal.0.clone(), data, crate::storage::test_client());
     state.control = restored;
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     let mut saved = state.snapshot().unwrap();
     let scanned = saved.instances.remove(0);
     if has_child {
@@ -790,7 +789,7 @@ fn check_published_pack(previous: Option<Instance>, recorded_version: &str) {
         data.instances[0].hidden = true;
         Ok(())
     }).unwrap();
-    crate::instances::sync_version_instances(&state).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
     assert!(state.snapshot().unwrap().instances[0].hidden);
 }
 

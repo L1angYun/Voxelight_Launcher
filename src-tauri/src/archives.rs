@@ -1,6 +1,6 @@
 //! Reading ZIP archives that came from elsewhere: how many entries, how large, which paths.
 
-use crate::{instances, state::LauncherState, storage::{checked_absolute, safe_join, validate_id}};
+use crate::{state::LauncherState, storage::{checked_absolute, safe_join, validate_id}};
 use serde::de::DeserializeOwned;
 use std::{collections::HashSet, fs, io::{Read, Seek, SeekFrom}, path::Path};
 use zip::ZipArchive;
@@ -258,7 +258,7 @@ pub(crate) fn inspect_zip_reader<R: std::io::Read + std::io::Seek>(
     let mut ratio_total = 0u64;
     let mut seen = HashSet::new();
     for n in 0..zip.len() {
-        if let Some(state) = state { instances::sync_checkpoint(state)?; }
+        if let Some(state) = state { crate::file_inventory::sync_checkpoint(state)?; }
         let file = zip.by_index(n).map_err(|e| e.to_string())?;
         let entry_name = file.name().map_err(|e| e.to_string())?;
         let name = entry_name.trim_end_matches('/');

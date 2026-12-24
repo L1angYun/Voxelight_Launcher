@@ -393,7 +393,7 @@ fn cancelling_an_active_install_after_expiry_preserves_the_download_error() {
                     },
                 };
                 let id = control.reserve_resource(request.clone()).unwrap();
-                crate::resources::with_reserved_resource_task(&ctx.state, &id, request, async {
+                crate::resource_tasks::with_reserved_resource_task(&ctx.state, &id, request, async {
                     assert_eq!(control.list()[0].status, "running");
                     tokio::time::sleep(Duration::from_millis(300)).await;
                     if revoke {

@@ -2,15 +2,12 @@
 //! without a click, the readable details shown on an approval card, and the process-wide
 //! record of issued approvals that a continuation must match before anything runs.
 
-use super::tools::ToolContext;
-use crate::downloads::RetrySnapshot;
+use crate::{assistant::tools::ToolContext, downloads::RetrySnapshot};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256, Sha512};
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
 
 /// Issued approvals expire after this long; an older approval must be asked for again.
 pub(crate) const APPROVAL_TTL: Duration = Duration::from_secs(30 * 60);
@@ -375,7 +372,7 @@ impl<'a> Lookups<'a> {
 
     fn client(&self) -> Option<reqwest::Client> {
         self.client
-            .get_or_init(|| crate::resources::client(&self.ctx.state, false).ok())
+            .get_or_init(|| crate::modrinth_api::client(&self.ctx.state, false).ok())
             .clone()
     }
 }
@@ -387,8 +384,8 @@ async fn modrinth_request(
     body: Option<&Value>,
 ) -> Option<Value> {
     let client = lookups.client()?;
-    let origin = crate::resources::modrinth_origin().ok()?;
-    let url = format!("{}/{endpoint}", crate::resources::modrinth_api());
+    let origin = crate::modrinth_api::modrinth_origin().ok()?;
+    let url = format!("{}/{endpoint}", crate::modrinth_api::modrinth_api());
     let deadline = lookups.deadline;
     let body = body.cloned();
     let request = async move {
@@ -401,7 +398,7 @@ async fn modrinth_request(
             builder = builder.json(&body);
         }
         let mut response = builder.send().await.ok()?;
-        crate::resources::record_modrinth_limit(&origin, &response);
+        crate::modrinth_api::record_modrinth_limit(&origin, &response);
         if !response.status().is_success()
             || response
                 .content_length()
@@ -462,7 +459,7 @@ fn readable_version(found: &Value) -> Option<String> {
 async fn new_modrinth_version(
     lookups: &Lookups<'_>,
     requested: &str,
-    local: Option<&crate::resources::LocalResource>,
+    local: Option<&crate::resource_catalog::LocalResource>,
 ) -> Option<String> {
     let local = local?;
     let hash = local_file_sha512(std::path::Path::new(&local.path))?;
@@ -493,7 +490,7 @@ async fn new_modrinth_version(
 
 async fn new_curseforge_version(
     lookups: &Lookups<'_>,
-    local: Option<&crate::resources::LocalResource>,
+    local: Option<&crate::resource_catalog::LocalResource>,
     file_name: Option<&str>,
     resource_type: Option<&str>,
     new_file_id: Option<u64>,
@@ -655,7 +652,7 @@ async fn describe_update_resource(lookups: &Lookups<'_>, details: &mut Details, 
                     .map(|item| item.version_id)
             });
             match version_id {
-                Some(version_id) => crate::resources::list_local_resources_for_state(
+                Some(version_id) => crate::local_resources::list_local_resources_for_state(
                     &ctx.state,
                     version_id,
                     Some(instance_id.clone()),
@@ -1097,8 +1094,8 @@ mod tests {
 
     /// Points this thread's Modrinth requests at `api`; returns its origin.
     fn use_modrinth(api: &crate::parts::range_server::RangeServer) -> String {
-        crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-            *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+        crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+            *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
                 modrinth_api: format!("http://{}", api.address),
                 curseforge_api: format!("http://{}", api.address),
                 cdn: api.address.parse().unwrap(),
@@ -1162,6 +1159,6 @@ mod tests {
         assert!(!unresolved, "{details:?}");
         assert!(started.elapsed() >= wait - Duration::from_millis(50), "sent before the cooldown ended");
         assert_eq!(api.count(), 1);
-        crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+        crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
     }
 }

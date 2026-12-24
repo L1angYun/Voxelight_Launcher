@@ -7,7 +7,7 @@
 //! Detection reads a few small entries of a JAR or `win_args.txt` and is a default only.
 use crate::{
     errors::server_manager::{IMPORTED_ARGS_MISSING, IMPORT_ARGS_FILE, IMPORT_ARGS_INVALID, IMPORT_CHANGED, IMPORT_INSTALLER, IMPORT_JAR_NAME, IMPORT_LINKS, IMPORT_NEEDS_FOLDER, IMPORT_NOT_JAR, IMPORT_NO_JAR, IMPORT_OWN_DATA, IMPORT_PROPERTIES, IMPORT_PROPERTIES_TEXT, IMPORT_TOO_LARGE},
-    instances::{collect_files_controlled, copy_snapshot_controlled, sync_checkpoint},
+    file_inventory::{collect_files_controlled, copy_snapshot_controlled, sync_checkpoint},
     path_grants::{PathGrants, PathUse},
     server_manager::*, staging::StagingDirectory,
     storage::{checked_absolute, rename_owned_directory, sha256},
@@ -1053,8 +1053,8 @@ fn copy_problem(error: String) -> String {
     // Windows: ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION. Other copy
     // failures, such as a full disk, keep their own message.
     let locked = error.ends_with("(os error 32)") || error.ends_with("(os error 33)");
-    if error == crate::instances::COPY_CHANGED
-        || error == crate::instances::COPY_MISMATCH
+    if error == crate::file_inventory::COPY_CHANGED
+        || error == crate::file_inventory::COPY_MISMATCH
         || (locked && unreadable.iter().any(|prefix| error.starts_with(prefix)))
     {
         IMPORT_CHANGED.into()
@@ -1197,7 +1197,7 @@ fn import_with(
         "eula.txt",
         b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
     )?;
-    let java_major = crate::instances::local_version_java_major(
+    let java_major = crate::instance_java::local_version_java_major(
         state,
         &state.snapshot()?,
         &request.version_id,
@@ -1228,7 +1228,7 @@ fn import_with(
 
 pub(crate) fn sweep_import_stages(state: &LauncherState) {
     if let Ok(root) = servers_root(state) {
-        crate::instances::sweep_stages(state, &root, true, |name| {
+        crate::instance_restore::sweep_stages(state, &root, true, |name| {
             crate::staging::stage_token(name, ".import-").is_some()
         });
     }

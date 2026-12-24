@@ -1,8 +1,17 @@
 //! Resource target planning over metadata collected by the command layer.
 
-use crate::{errors::{AppError, AppResult}, models::ResourceDependency, resource_request::ResourceKind};
+use crate::{
+    errors::{AppError, AppResult},
+    instance_guards::target_running,
+    models::{Instance, ResourceDependency},
+    resource_catalog::ResourceInstall,
+    resource_request::{ResourceKind, ResourceRequest, ResourceTarget as ReservedTarget},
+    state::LauncherState,
+    version_context::{VersionSources, minecraft_context_in},
+};
 use serde::Serialize;
-use std::collections::HashSet;
+use serde_json::Value;
+use std::{collections::HashSet, path::Path};
 
 const MOD_LOADERS: [&str; 4] = ["fabric", "neoforge", "forge", "quilt"];
 
@@ -253,7 +262,6 @@ pub(crate) fn rows(
     planned.into_iter().map(|(row, _)| row).collect()
 }
 
-
 pub(crate) fn build_pinned_plan(
     project_id: &str,
     title: &str,
@@ -418,6 +426,209 @@ fn ordered_games<'a>(
         })
         .map(|(id, _)| id.clone())
         .collect()
+}
+
+/// A test's stand-in for the Minecraft and loader install (never in a release build).
+pub(crate) fn prepared_version() -> Option<String> {
+    #[cfg(test)]
+    return crate::modrinth_api::test_endpoints().and_then(|endpoints| endpoints.prepared_version).inspect(|_| {
+        if let Some(write) = PREPARED_INSTALL.with(|hook| hook.borrow_mut().take()) {
+            write();
+        }
+    });
+    #[cfg(not(test))]
+    None
+}
+
+pub(crate) fn target_candidates(
+    state: &LauncherState,
+) -> AppResult<Vec<crate::resource_targets::TargetCandidate>> {
+    let data = state.snapshot()?;
+    let running = state.games.snapshot()?;
+    let sources = VersionSources::from_data(&data, &state.data_dir);
+    let mut candidates = Vec::new();
+    // Only the active folder's visible instances. Each one resolves its profile
+    // in its own game folder instead of wherever the active root points.
+    for instance in crate::instance_profiles::active_folder_instances(&data) {
+        let instance_root = crate::manifests::metadata_root(&data, Some(&instance)).ok();
+        let context = instance_root
+            .as_deref()
+            .and_then(|root| minecraft_context_in(root, &instance.version_id, Some(&sources)).ok());
+        candidates.push(crate::resource_targets::TargetCandidate {
+            kind: "instance".into(),
+            instance_id: Some(instance.id.clone()),
+            version_id: instance.version_id.clone(),
+            name: instance.name.clone(),
+            game_version: context.as_ref().map(|context| context.0.clone()),
+            loader: context.and_then(|context| context.1),
+            last_played: instance.last_played.clone(),
+            running: target_running(&data, &instance.version_id, Some(&instance.id), &running),
+        });
+    }
+    let root = crate::storage::configured_game_root(Path::new(&data.config.game_directory)).ok();
+    let instance_versions: HashSet<_> = data
+        .instances
+        .iter()
+        .map(|instance| instance.version_id.as_str())
+        .collect();
+    // Loader profiles installed only to publish a named instance are parents,
+    // not separate targets, even when no library record was created for them.
+    let derived_parents: HashSet<&str> = data
+        .instances
+        .iter()
+        .filter_map(|instance| instance.derived_from.as_deref())
+        .collect();
+    for version in crate::installed_versions::scan_versions(&data.config) {
+        if instance_versions.contains(version.id.as_str())
+            || derived_parents.contains(version.id.as_str())
+        {
+            continue;
+        }
+        let context = root.as_deref()
+            .and_then(|root| minecraft_context_in(root, &version.id, Some(&sources)).ok());
+        candidates.push(crate::resource_targets::TargetCandidate {
+            kind: "version".into(),
+            instance_id: None,
+            version_id: version.id.clone(),
+            name: version.id.clone(),
+            game_version: context.as_ref().map(|context| context.0.clone()),
+            loader: context.and_then(|context| context.1),
+            last_played: None,
+            running: target_running(&data, &version.id, None, &running),
+        });
+    }
+    Ok(candidates)
+}
+
+pub(crate) fn manifest_releases(manifest: Result<Value, String>) -> Vec<(String, String)> {
+    let manifest = manifest.ok();
+    manifest
+        .as_ref()
+        .and_then(|manifest| manifest["versions"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|version| {
+            Some((
+                version["id"].as_str()?.to_owned(),
+                version["type"].as_str()?.to_owned(),
+            ))
+        })
+        .collect::<Vec<_>>()
+}
+
+/// A project title often holds a colon or is already an instance here; the
+/// name suggested from it can be used as it is.
+pub(crate) fn with_free_folder_name(
+    state: &LauncherState,
+    mut plan: crate::resource_targets::ResourceTargetPlan,
+) -> crate::resource_targets::ResourceTargetPlan {
+    let root = state.snapshot()
+        .and_then(|data| crate::storage::configured_game_root(Path::new(&data.config.game_directory)));
+    if let (Some(suggestion), Ok(root)) = (&mut plan.suggestion, root) {
+        suggestion.name = crate::instance_profiles::unique_version_folder_name_unless(&root, &suggestion.name, "instance", |name| {
+            // Only a reservation can be resolved by trying another name.
+            // Creation still checks availability and reports any I/O error.
+            crate::instance_guards::require_version_available(state, &root, name).is_err_and(|error| {
+                matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
+            })
+        });
+    }
+    plan
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceInstanceResult {
+    pub instance: Instance,
+    pub install: ResourceInstall,
+}
+
+pub(crate) fn after_create_error(error: AppError, instance: Option<&Instance>) -> AppError {
+    match instance {
+        None => error,
+        Some(instance) => AppError::new("resource.installAfterCreate")
+            .with_param("instanceId", instance.id.clone())
+            .with_param("instanceName", instance.name.clone())
+            .with_param("versionId", instance.version_id.clone())
+            .with_param("causeCode", error.code.clone())
+            .with_detail(error.detail.unwrap_or(error.code)),
+    }
+}
+
+pub(crate) fn resource_create_folder(state: &LauncherState, name: &str, game_version: &str) -> AppResult<String> {
+    let name = crate::storage::validate_version_folder_name(name)?;
+    let config = state.snapshot()?.config;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
+    if name.eq_ignore_ascii_case(game_version) || crate::instance_profiles::folder_name_taken(&root, &name) {
+        return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
+    }
+    crate::instance_profiles::require_non_official_folder_name(state, &config, &name)?;
+    crate::instance_guards::require_version_available(state, &root, &name)?;
+    Ok(name)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the stand-in install writes to the game folder, as the real
+    /// install would (for example a loader folder it creates).
+    pub(crate) static PREPARED_INSTALL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `derived_from` is the loader folder the create's own install produced; it
+/// is hidden behind the new instance like the window's create flow does.
+pub(crate) async fn create_resource_instance_then_install<F, Fut>(
+    state: &LauncherState,
+    task: &str,
+    name: String,
+    version_id: String,
+    derived_from: Option<String>,
+    install: F,
+) -> AppResult<ResourceInstanceResult>
+where
+    F: FnOnce(Instance) -> Fut,
+    Fut: std::future::Future<Output = AppResult<ResourceInstall>>,
+{
+    // This is the registration boundary: a cancelled loader never leaves an instance.
+    state.control.checkpoint().await?;
+    // Create a standard version folder with its own profile, exactly like the
+    // window's create flow, instead of a launcher-managed instances/<uuid>.
+    let instance = crate::instance_creation::create_instance_from_version_impl(
+        state,
+        Some(name),
+        version_id,
+        derived_from,
+    )?;
+    // From here a retry, also one after a crash, installs into this instance
+    // instead of creating a second one. The journal is saved at once.
+    if let Some(crate::downloads::RetryRequest::Resource { request }) = state.control.retry_of(task) {
+        let request = into_instance(request, &instance);
+        state.control.set_retry(task, Some(crate::downloads::RetryRequest::Resource { request }));
+    }
+    let result = async {
+        state.control.checkpoint().await?;
+        install(instance.clone()).await
+    }
+    .await;
+    let install = result.map_err(|error| after_create_error(error, Some(&instance)))?;
+    state.control.record_instance(task, &instance);
+    Ok(ResourceInstanceResult { instance, install })
+}
+
+/// A Create request as an install into the instance it made (other requests unchanged).
+pub(crate) fn into_instance(request: ResourceRequest, instance: &Instance) -> ResourceRequest {
+    match request.target {
+        ReservedTarget::Create { file_id, resource_version_id, .. } => ResourceRequest {
+            target: ReservedTarget::Existing {
+                version_id: instance.version_id.clone(),
+                instance_id: Some(instance.id.clone()),
+                file_id,
+                resource_version_id,
+            },
+            ..request
+        },
+        target => ResourceRequest { target, ..request },
+    }
 }
 
 #[cfg(test)]

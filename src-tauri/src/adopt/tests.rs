@@ -1,5 +1,6 @@
 use crate::{
-    adopt::*, errors::adopt::SOURCE_UNAVAILABLE_PREFIX,
+    adopt::*, disk_space::IMPORT_SPACE_RESERVE,
+    errors::adopt::{SOURCE_NO_SPACE_PREFIX, SOURCE_UNAVAILABLE_PREFIX},
     game_folders::{OPENED_HANDLE_PATH, opened_handle_is_regular},
     models::Persisted,
 };
@@ -734,7 +735,7 @@ fn sparse_import_is_isolated_even_without_a_registration() {
         None, &state, &source, None, None, None, None,
     )).unwrap();
     let id = &result.instance.version_id;
-    let (isolated, directory) = instances::decide_version_isolation(&game, id, false).unwrap();
+    let (isolated, directory) = crate::instance_scan::decide_version_isolation(&game, id, false).unwrap();
     assert!(isolated);
     assert!(directory.join("mods").is_dir() && directory.join("saves").is_dir());
     assert_eq!(fs::read(directory.join("servers.dat")).unwrap(), b"servers");
@@ -872,11 +873,11 @@ fn import_copies_only_game_data_and_never_changes_the_source() {
     let profile: Value = serde_json::from_slice(&fs::read(folder.join("Adopted Prism.json")).unwrap()).unwrap();
     assert_eq!(profile["id"], "Adopted Prism");
     assert_eq!(profile["inheritsFrom"], "1.21.1");
-    assert!(instances::profile_is_owned(&state.snapshot().unwrap(), &folder.join("Adopted Prism.json")));
+    assert!(crate::instance_records::profile_is_owned(&state.snapshot().unwrap(), &folder.join("Adopted Prism.json")));
     assert_eq!(state.snapshot().unwrap().instances.len(), 1);
     // The loader folder the fake install created is visible on disk but
     // hidden behind the imported instance in the list.
-    assert_eq!(instances::visible_instances(&state.snapshot().unwrap()).len(), 1);
+    assert_eq!(crate::instance_records::visible_instances(&state.snapshot().unwrap()).len(), 1);
 
     // Importing again gives a unique folder and leaves the first alone.
     install_vanilla(&game);
@@ -1435,7 +1436,7 @@ fn a_cancelled_import_leaves_no_instance_or_staging_folder() {
     assert_eq!(error, crate::downloads::CANCELLED);
     assert!(state.snapshot().unwrap().instances.is_empty());
     assert!(!game.join("versions/Adopted Prism").exists());
-    let staging = game.join(crate::modpacks::PACK_STAGING_DIRECTORY);
+    let staging = game.join(crate::pack_staging::PACK_STAGING_DIRECTORY);
     assert!(
         !staging.exists() || fs::read_dir(&staging).unwrap().next().is_none(),
         "a cancelled import leaves no staging folder"

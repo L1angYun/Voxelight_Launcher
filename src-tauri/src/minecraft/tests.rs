@@ -1,8 +1,26 @@
 use crate::{
-    instance_paths::version_instance_for_launch, merged_profile::merge_metadata, minecraft::*,
+    game_launch::{append_version_launch_arguments, build_classpath, cancellable_account_check, expand, extract_natives, jvm_response_file, launch_proxy_args, launcher_jvm_options, legacy_session, logging_argument, materialize_legacy_assets, metadata_jvm_arguments, prepare_launch_install_and_java, prepare_natives, read_arguments, with_launch_preparation},
+    game_libraries::{library_download, library_download_with_source, library_download_with_source_resolved, maven_path, resolve_library_download},
+    installed_versions::{scan_versions, scan_versions_at_root, scan_versions_with_data_dir},
+    instance_paths::{game_directory, version_instance_for_launch},
+    java_runtimes::{JAVA_EXECUTABLE, JAVA_RUNTIME_INDEX, JavaConstraint, JavaMismatch, JavaUse, java_constraint, java_install_result, java_major, java_preference_warning, java_probe_command, java_runtime_index, name_java_pin_source, needs_official_install, parse_java_version_output, pick_configured_java, pick_java, validate_java_heap},
+    jvm_arguments::custom_jvm_arguments, launcher_log::graphics_backend_line, lwjgl::lwjgl_load_race,
+    manifests::{cache_manifest, cache_verified_profile, clear_test_active_data_dir, manifest_cache_file, manifest_with_resolver, read_cached_manifests_sync, read_manifest_cache, read_manifest_cache_sync, record_active_data_dir, verified_profile_bytes, verified_profile_path, verify_bytes_against_manifests},
+    merged_profile::{merge_chain, merge_metadata},
+    metadata_fetch::{TransferError, fetch_bytes_candidates_resolved, fetch_bytes_once, fetch_loader_versions_resolved, fetch_official_installer_sha1_resolved, missing_on_service},
+    minecraft::*,
     parts::range_server::{RangeServer, Scripted},
-    sources::{BMCLAPI_HOST, BMCLAPI_ORIGIN, mapped_bmclapi_url, validate_mirror_file_redirect},
+    process_output::next_process_line,
+    quick_play::{append_direct_connect, server_parts},
+    sources::{BMCLAPI_HOST, BMCLAPI_ORIGIN, MAX_MANIFEST_BYTES, METADATA_TOO_LARGE, download_url_candidates, mapped_bmclapi_url, parse_json, parse_manifest, validate_manifest, validate_mirror_file_redirect},
+    storage::{VERSION_PROFILE_BYTES, process_path_text},
+    verified_downloads::{candidate_label, download_once, ensure_download_with_control, ensure_download_with_source_and_control, ensure_download_with_source_and_control_resolved, part_root_for, strict_loader_download},
+    version_profiles::{is_official_id_in_allowed_manifests, move_profile_to_vacant_path, official_metadata, official_metadata_at_paths_with_prefetched, official_metadata_with_resolver, resolve_local_chain, resolve_local_metadata, resolve_metadata_with_source},
 };
+use sha1::Sha1;
+use sha2::Digest;
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use tokio::io::BufReader;
 
 #[test]
 fn custom_jvm_paths_keep_backslashes_and_group_quotes() {
@@ -927,7 +945,7 @@ fn c7_instance_launcher_proxy_mode_reaches_the_response_file() {
 
 #[test]
 fn c7_launch_uses_the_extracted_jvm_option_builders() {
-    let source = crate::storage::executable_source(include_str!("../minecraft.rs"));
+    let source = crate::storage::executable_source(include_str!("../game_launch.rs"));
     let (_, launch) = source.split_once("async fn launch_prepared(").unwrap();
     let (launch, _) = launch.split_once("\n}").unwrap();
     assert!(launch.contains("let managed_proxy_args = launch_proxy_args(&config, instance, &custom)?;"));
@@ -1077,7 +1095,10 @@ fn c2_installs_refuse_while_a_game_from_the_same_root_runs() {
 
 #[test]
 fn c2_every_install_entry_checks_the_root_but_launch_does_not() {
-    let source = crate::storage::executable_source(include_str!("../minecraft.rs"));
+    let source = crate::storage::executable_source(concat!(
+        include_str!("../minecraft.rs"),
+        include_str!("../game_launch.rs"),
+    ));
     let body = |name: &str| {
         let (_, rest) = source.split_once(name).unwrap();
         rest.split_once("\n}").unwrap().0.to_owned()
@@ -1100,7 +1121,7 @@ fn c2_every_install_entry_checks_the_root_but_launch_does_not() {
     assert!(inner.contains("Box::pin(install_loader_resolving(state, app, loader, game_version, loader_version, &|_| {})).await"));
     let (_, loader) = loaders.split_once("async fn install_loader_resolving(").unwrap();
     let (loader, _) = loader.split_once("\n}").unwrap();
-    let checked = loader.find("minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;").unwrap();
+    let checked = loader.find("instance_guards::require_install_root_stopped(state, &state.snapshot()?.config)?;").unwrap();
     assert!(loader.find("resolved(&version);").unwrap() < checked, "the resolved version is recorded before anything is installed");
     assert!(checked < loader.find("minecraft::install(state, app, game_version)").unwrap());
     assert!(checked < loader.find("lightweight_loader(").unwrap());
@@ -1210,12 +1231,12 @@ fn an_owned_profile_at_an_official_id_is_verified_not_trusted() {
         let official = root.join("versions/source-test/source-test.json");
         fs::create_dir_all(official.parent().unwrap()).unwrap();
         fs::write(&official, rewritten).unwrap();
-        crate::instances::remember_owned_profile(&state, &official, rewritten).unwrap();
+        crate::instance_records::remember_owned_profile(&state, &official, rewritten).unwrap();
         let named = root.join("versions/Survival/Survival.json");
         fs::create_dir_all(named.parent().unwrap()).unwrap();
         let named_bytes = br#"{"id":"Survival","inheritsFrom":"source-test"}"#;
         fs::write(&named, named_bytes).unwrap();
-        crate::instances::remember_owned_profile(&state, &named, named_bytes).unwrap();
+        crate::instance_records::remember_owned_profile(&state, &named, named_bytes).unwrap();
         let manifest = manifest_fixture(vec![json!({
             "id": "source-test",
             "url": "https://piston-meta.mojang.com/v1/packages/source-test.json",
@@ -1466,7 +1487,7 @@ fn a_merged_pcl_version_is_launchable_and_is_not_blocked() {
         assert_eq!(scanned.reason, None);
         assert!(scanned.installed && scanned.launchable);
         assert_eq!(scanned.java_major, Some(17));
-        crate::instances::sync_version_instances(&fixture.state).unwrap();
+        crate::instance_scan::sync_version_instances(&fixture.state).unwrap();
         let instance = fixture.state.snapshot().unwrap().instances[0].clone();
         assert_eq!(instance.issue, None);
         assert_eq!(instance.loader, "fabric");
@@ -1634,7 +1655,7 @@ fn a_copied_complete_profile_uses_its_sources_verified_client() {
             "arguments": { "game": ["--username", "${auth_player_name}"] },
             "downloads": { "client": { "url": "https://example.invalid/stale.jar", "sha1": "0".repeat(40) } }
         }).to_string()).unwrap();
-        crate::instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Custom").unwrap();
         crate::instance_creation::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
         let offline = |url: &str| panic!("unexpected request for {url}");
@@ -1664,7 +1685,7 @@ fn a_copy_whose_minecraft_version_nobody_names_starts_as_it_was_written() {
             "downloads": { "client": { "url": "https://piston-data.mojang.com/client.jar",
                 "sha1": format!("{:x}", Sha1::digest(b"client")) } }
         }).to_string()).unwrap();
-        crate::instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Old").unwrap();
         crate::instance_creation::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
         let offline = |url: &str| panic!("unexpected request for {url}");
@@ -1691,11 +1712,11 @@ fn a_rescan_keeps_an_unnamed_launcher_owned_copy_launchable() {
             "downloads": { "client": { "url": "https://piston-data.mojang.com/client.jar",
                 "sha1": format!("{:x}", Sha1::digest(b"client")) } }
         }).to_string()).unwrap();
-        crate::instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Old").unwrap();
         crate::instance_creation::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
 
-        crate::instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let copy = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Second").unwrap();
         assert_eq!(copy.issue, None, "a launcher-owned copy stays launchable after a rescan");
         let task = state.control.reserve_launch("Second", Some(copy.id.clone())).unwrap();
@@ -1718,7 +1739,7 @@ fn a_merged_copy_that_names_no_client_download_uses_the_official_one() {
         });
         // A copy Voxelight made itself: its hash is on record.
         let path = fixture.root.join(format!("versions/{MERGED_ID}/{MERGED_ID}.json"));
-        crate::instances::remember_owned_profile(&fixture.state, &path, &fs::read(&path).unwrap()).unwrap();
+        crate::instance_records::remember_owned_profile(&fixture.state, &path, &fs::read(&path).unwrap()).unwrap();
         let metadata = fixture.prepare().await.unwrap();
         let official: Value = serde_json::from_slice(&fixture.official).unwrap();
         assert_eq!(metadata["downloads"], official["downloads"]);
@@ -3371,7 +3392,7 @@ fn n6_the_scan_reports_a_missing_vanilla_base_as_repairable() {
         // The instance records built from the same scan carry the codes,
         // and a launch of the PCL/HMCL instance is not blocked: launch
         // preparation installs the base, as it did before.
-        crate::instances::sync_version_instances(&state).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
         let snapshot = state.snapshot().unwrap();
         let record = |id: &str| {
             snapshot
@@ -6035,7 +6056,7 @@ fn c11_a_small_game_file_waits_for_a_task_connection() {
 
 #[test]
 fn u0266_a_rejected_strict_mirror_is_recorded_once() {
-    let source = crate::storage::executable_source(include_str!("../minecraft.rs"));
+    let source = crate::storage::executable_source(include_str!("../verified_downloads.rs"));
     let (_, body) = source.split_once("async fn ensure_download_with_policy(").unwrap();
     let (body, _) = body.split_once("\n}").unwrap();
     assert_eq!(body.matches("record_loader_mirror_fallback(").count(), 1);

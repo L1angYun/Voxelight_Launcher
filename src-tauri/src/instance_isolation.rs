@@ -46,7 +46,7 @@ pub(crate) fn set_instance_isolation_inner(
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成后修改实例隔离")?;
     // An unfinished restore or pack update names this game directory; a
     // switch would make its recovery refuse the instance for good.
-    crate::instances::require_no_pending_restore(state, instance_id)?;
+    crate::instance_guards::require_no_pending_restore(state, instance_id)?;
     let data = state.snapshot()?;
     let current = data
         .instances
@@ -187,10 +187,10 @@ pub(crate) fn cleanup_stale_world_copies(state: &LauncherState) {
 /// temporary name and renamed only when complete, so a failure never leaves a
 /// half world that a later retry would treat as already copied.
 pub(crate) fn copy_world_atomically(root: &Path, source: &Path, target: &Path, name: &std::ffi::OsStr) -> Result<(), String> {
-    let files = crate::instances::collect_files(source)?;
-    let stage = crate::modpacks::pack_staging_directory(root)?;
+    let files = crate::file_inventory::collect_files(source)?;
+    let stage = crate::pack_staging::pack_staging_directory(root)?;
     let temporary = stage.path().join("world");
-    crate::instances::copy_snapshot(source, &temporary, &files)?;
+    crate::file_inventory::copy_snapshot(source, &temporary, &files)?;
     std::fs::create_dir_all(target).map_err(|error| format!("无法创建实例存档目录：{error}"))?;
     crate::storage::rename_owned_directory(&temporary, &target.join(name))
         .map_err(|error| format!("无法提交存档 {}：{error}", name.to_string_lossy()))

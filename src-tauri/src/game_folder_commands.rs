@@ -112,7 +112,7 @@ pub(crate) fn list_game_folder_counts_inner(
     state: &LauncherState,
 ) -> AppResult<Vec<GameFolderCount>> {
     let data = state.snapshot()?;
-    let visible = crate::instances::visible_instances(&data);
+    let visible = crate::instance_records::visible_instances(&data);
     let config = data.config.with_folder_availability();
     Ok(config
         .game_folders
@@ -213,7 +213,7 @@ pub(crate) fn remove_game_folder_settings_inner(
             !instance.game_folder.is_empty() && same_game_folder_path(&instance.game_folder, &path)
         }).collect::<Vec<_>>();
         for instance in &instances {
-            crate::instances::require_no_pending_restore_for(state, instance)?;
+            crate::instance_guards::require_no_pending_restore_for(state, instance)?;
         }
         Ok((root, instances))
     })?;
@@ -253,7 +253,7 @@ pub(crate) fn remove_game_folder_settings_inner(
         let Some(icon) = instance.icon_path.as_deref() else {
             continue;
         };
-        if !matches!(crate::instances::icon_is_referenced(state, icon), Ok(false)) {
+        if !matches!(crate::instance_backups::icon_is_referenced(state, icon), Ok(false)) {
             continue;
         }
         let icon = Path::new(icon);
@@ -292,7 +292,7 @@ pub(crate) fn registered_folder(
     if kind == "instance" {
         let id = instance_id.ok_or("未指定实例")?;
         validate_id(id)?;
-        let value = crate::instances::instance(&data, id)?;
+        let value = crate::instance_guards::instance(&data, id)?;
         return crate::instance_paths::game_directory(&data.config, &value.version_id, Some(&value));
     }
     let root = crate::storage::configured_game_root(Path::new(&data.config.game_directory))?;

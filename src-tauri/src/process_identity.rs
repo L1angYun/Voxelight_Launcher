@@ -1,5 +1,6 @@
 //! Process identity for the update hand-off: a process is identified by its
 //! PID plus its creation time, so a reused PID is never mistaken for it.
+
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

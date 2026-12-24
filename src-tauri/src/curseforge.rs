@@ -5,9 +5,11 @@ use crate::{
     errors::{AppResult, DiscoverSource, curseforge::{CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, DEPENDENCY_INSTALL_FIRST, DEPENDENCY_MANUAL_DOWNLOAD, MANUAL_DOWNLOAD, NOT_FOUND}, discover_error, discover_failure, expected},
     mod_metadata::refuse_duplicate_mod,
     models::{ResourceDependency, ResourceProject, ResourceProjectDetails, ResourceVersion},
+    modrinth_api::{Dependency as PlanDependency, FileHashes, ResourceFile, Version},
+    resource_catalog::ResourceInstall,
     resource_request::{ResourceKind, project_id},
     resource_targets::{ManualDownload, ManualReason, ResourceTargetPlan, TargetCandidate, VersionLite},
-    resources::{Dependency as PlanDependency, FileHashes, ResourceFile, ResourceInstall, Version, resource_transactions::{self, DependencySource, InstallEntry, InstallSource, RequiredResolution, StagedFile}},
+    resource_transactions::{self, DependencySource, InstallEntry, InstallSource, RequiredResolution, StagedFile},
     state::LauncherState,
     storage::{safe_join, validate_id},
 };
@@ -27,7 +29,7 @@ use tokio::io::AsyncWriteExt;
 #[path = "curseforge_fingerprint.rs"]
 pub(crate) mod fingerprint;
 
-type ResourceUpdate = crate::resources::resource_transactions::ResourceUpdate;
+type ResourceUpdate = crate::resource_transactions::ResourceUpdate;
 
 const API: &str = "https://api.curseforge.com/v1";
 const MAX_METADATA: usize = 16 * 1024 * 1024;
@@ -48,10 +50,10 @@ struct Pagination {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Project {
-    id: u64,
+    pub(crate) id: u64,
     game_id: u64,
     name: String,
-    slug: String,
+    pub(crate) slug: String,
     #[serde(default)]
     summary: String,
     class_id: Option<u64>,
@@ -97,7 +99,7 @@ fn curseforge_version(file: &CfFile, minecraft: &str) -> ResourceVersion {
 /// A mod version also has to declare the target instance's loader.
 fn apply_loader_compatibility(
     versions: &mut [ResourceVersion],
-    target: Option<&crate::resources::ResourceContext>,
+    target: Option<&crate::resource_catalog::ResourceContext>,
     resource_type: &str,
 ) {
     if resource_type == "mod" {
@@ -137,7 +139,7 @@ fn curseforge_details(
     let versions = files
         .into_iter()
         .filter(|file| client_file(file))
-        .take(crate::resources::PROJECT_VERSION_PAGE)
+        .take(crate::resource_catalog::PROJECT_VERSION_PAGE)
         .map(|file| {
             dependencies.extend(file_dependencies(&file).filter(|dep| {
                 seen.insert((dep.project_id.clone(), dep.kind.clone()))
@@ -180,7 +182,7 @@ fn curseforge_details(
 
 struct CurseforgeSource {
     id: u64,
-    target: Option<crate::resources::ResourceContext>,
+    target: Option<crate::resource_catalog::ResourceContext>,
     key: String,
     client: reqwest::Client,
     /// The game version and loader used to filter the files endpoint.
@@ -199,12 +201,12 @@ async fn curseforge_source(
         ResourceKind::Mod
     } else {
         ResourceKind::parse(resource_type)
-            .map_err(|error| expected(crate::resources::invalid_request(error)))?
+            .map_err(|error| expected(crate::resource_catalog::invalid_request(error)))?
     };
-    let id = project_id(project).map_err(|error| expected(crate::resources::invalid_request(error)))?;
+    let id = project_id(project).map_err(|error| expected(crate::resource_catalog::invalid_request(error)))?;
     let target = version_id
         .filter(|version| !version.is_empty())
-        .and_then(|version| crate::resources::resource_context(state, version, instance_id).ok());
+        .and_then(|version| crate::resource_catalog::resource_context(state, version, instance_id).ok());
     let key = service_key(state).map_err(expected)?;
     let client = api_client(state).map_err(expected)?;
     let filter = target.as_ref().filter(|target| {
@@ -233,7 +235,7 @@ pub(crate) async fn curseforge_details_for_state(
     version_id: Option<String>,
     instance_id: Option<String>,
     resource_type: String,
-) -> AppResult<crate::resources::ProjectDetailsPage> {
+) -> AppResult<crate::resource_catalog::ProjectDetailsPage> {
     let refused = |error| discover_error(DiscoverSource::CurseForge, error);
     let source = curseforge_source(
         state,
@@ -264,7 +266,7 @@ pub(crate) async fn curseforge_details_for_state(
     .await
     .map_err(|error| refused(expected(error)))?;
     let available = files.iter().filter(|file| client_file(file)).count();
-    let has_more_versions = available > crate::resources::PROJECT_VERSION_PAGE
+    let has_more_versions = available > crate::resource_catalog::PROJECT_VERSION_PAGE
         || (files.len() == 50 && raw_total.is_none_or(|total| total > 50));
     let minecraft = source
         .target
@@ -273,7 +275,7 @@ pub(crate) async fn curseforge_details_for_state(
         .unwrap_or("");
     let mut details = curseforge_details(project.data, files, &resource_type, minecraft);
     apply_loader_compatibility(&mut details.versions, source.target.as_ref(), &resource_type);
-    Ok(crate::resources::ProjectDetailsPage {
+    Ok(crate::resource_catalog::ProjectDetailsPage {
         details,
         has_more_versions,
     })
@@ -299,9 +301,9 @@ pub(crate) async fn curseforge_versions_page(
     instance_id: Option<String>,
     resource_type: String,
     offset: Option<u32>,
-) -> AppResult<crate::resources::ResourceVersionPage> {
+) -> AppResult<crate::resource_catalog::ResourceVersionPage> {
     let refused = |error| discover_error(DiscoverSource::CurseForge, error);
-    let offset = crate::resources::version_offset(offset).map_err(refused)?;
+    let offset = crate::resource_catalog::version_offset(offset).map_err(refused)?;
     let source = curseforge_source(
         state,
         &project_id,
@@ -311,7 +313,7 @@ pub(crate) async fn curseforge_versions_page(
     )
     .await
     .map_err(refused)?;
-    let needed = offset + crate::resources::PROJECT_VERSION_PAGE;
+    let needed = offset + crate::resource_catalog::PROJECT_VERSION_PAGE;
     let mut mapped: Vec<ResourceVersion> = Vec::new();
     let mut raw_index = 0_u64;
     let mut raw_total = None;
@@ -351,12 +353,12 @@ pub(crate) async fn curseforge_versions_page(
     let mut versions: Vec<ResourceVersion> = mapped
         .into_iter()
         .skip(offset)
-        .take(crate::resources::PROJECT_VERSION_PAGE)
+        .take(crate::resource_catalog::PROJECT_VERSION_PAGE)
         .collect();
     apply_loader_compatibility(&mut versions, source.target.as_ref(), &resource_type);
     let next = offset + versions.len();
-    Ok(crate::resources::ResourceVersionPage {
-        has_more: next < total && next <= crate::resources::MAX_PROJECT_VERSION_OFFSET,
+    Ok(crate::resource_catalog::ResourceVersionPage {
+        has_more: next < total && next <= crate::resource_catalog::MAX_PROJECT_VERSION_OFFSET,
         versions,
     })
 }
@@ -368,7 +370,7 @@ pub async fn get_curseforge_project_details(
     version_id: Option<String>,
     instance_id: Option<String>,
     resource_type: String,
-) -> AppResult<crate::resources::ProjectDetailsPage> {
+) -> AppResult<crate::resource_catalog::ProjectDetailsPage> {
     curseforge_details_for_state(&state, project_id, version_id, instance_id, resource_type).await
 }
 
@@ -380,7 +382,7 @@ pub async fn get_curseforge_project_versions(
     instance_id: Option<String>,
     resource_type: String,
     offset: Option<u32>,
-) -> AppResult<crate::resources::ResourceVersionPage> {
+) -> AppResult<crate::resource_catalog::ResourceVersionPage> {
     curseforge_versions_page(
         &state,
         project_id,
@@ -561,7 +563,7 @@ fn api_client(state: &LauncherState) -> Result<reqwest::Client, String> {
 /// The CurseForge API base.
 fn curseforge_api() -> String {
     #[cfg(test)]
-    if let Some(endpoints) = crate::resources::test_endpoints() {
+    if let Some(endpoints) = crate::modrinth_api::test_endpoints() {
         return endpoints.curseforge_api;
     }
     API.to_owned()
@@ -1379,15 +1381,15 @@ pub(crate) fn curseforge_search_query(
     offset: Option<u32>,
     limit: Option<u32>,
     sort: Option<&str>,
-) -> Result<(u64, crate::resources::SearchQuery), String> {
-    use crate::resources::invalid_request;
+) -> Result<(u64, crate::resource_catalog::SearchQuery), String> {
+    use crate::resource_catalog::invalid_request;
     if query.len() > 500 || query.chars().any(char::is_control) {
         return Err(invalid_request("搜索内容过长或包含无效字符"));
     }
     let class = class_id(resource_type).map_err(invalid_request)?;
-    let limit = crate::resources::search_limit(limit)?;
-    let offset = crate::resources::search_offset(offset, limit)?;
-    let (sort_field, sort_order) = crate::resources::curseforge_sort(sort)?;
+    let limit = crate::resource_catalog::search_limit(limit)?;
+    let offset = crate::resource_catalog::search_offset(offset, limit)?;
+    let (sort_field, sort_order) = crate::resource_catalog::curseforge_sort(sort)?;
     let mut params = vec![
         ("gameId".into(), "432".into()),
         ("classId".into(), class.to_string()),
@@ -1409,7 +1411,7 @@ pub(crate) fn curseforge_search_query(
     }
     Ok((
         class,
-        crate::resources::SearchQuery {
+        crate::resource_catalog::SearchQuery {
             params,
             offset,
             limit,
@@ -1441,7 +1443,7 @@ pub(crate) async fn search_curseforge_inner(
     let result: Response<Vec<Project>> = api(&client, &key, "mods/search", &request.params).await?;
     let total_hits = result.pagination.map(|page| page.total_count);
     let next_offset =
-        crate::resources::next_search_offset(request.offset, request.limit, result.data.len());
+        crate::resource_catalog::next_search_offset(request.offset, request.limit, result.data.len());
     let hits = result
         .data
         .into_iter()
@@ -1607,7 +1609,7 @@ async fn check_dependencies(
     {
         return Ok(());
     }
-    crate::modpacks::pack_update::require_no_resource_transaction(game_dir)?;
+    crate::resource_transactions::require_no_resource_transaction(game_dir)?;
     let directory = game_dir.to_owned();
     let checkpoint = state.control.blocking_checkpoint();
     let installed = tokio::task::spawn_blocking(move || local_enabled_hashes(&directory, &checkpoint))
@@ -1749,7 +1751,7 @@ async fn download(
     kind: ResourceKind,
     duplicates: Duplicates<'_>,
     reuse: Option<&crate::part_store::Reuse>,
-    progress: Option<&crate::resources::ResourceProgress>,
+    progress: Option<&crate::resource_catalog::ResourceProgress>,
 ) -> Result<StagedFile, String> {
     validate_id(&file.file_name)?;
     if !kind.accepts(&file.file_name) {
@@ -1828,7 +1830,7 @@ async fn download(
             "重定向到非 CurseForge CDN",
         ));
     #[cfg(test)]
-    let builder = match crate::resources::test_endpoints() {
+    let builder = match crate::modrinth_api::test_endpoints() {
         Some(endpoints) => ["mediafilez.forgecdn.net", "edge.forgecdn.net", "media.forgecdn.net"]
             .into_iter()
             .fold(builder, |builder, host| builder.resolve(host, endpoints.cdn)),
@@ -1982,7 +1984,7 @@ async fn download_part(
     expected: &[(u32, String)],
     reuse: Option<&crate::part_store::Reuse>,
     temporary: &Path,
-    progress: Option<&crate::resources::ResourceProgress>,
+    progress: Option<&crate::resource_catalog::ResourceProgress>,
 ) -> Result<bool, String> {
     let key = expected
         .iter()
@@ -2042,7 +2044,7 @@ async fn download_part(
                 part.discard();
             }
         }
-        return Err(crate::resources::transfer_message(error, "CurseForge"));
+        return Err(crate::resource_downloads::transfer_message(error, "CurseForge"));
     }
     let part = slot.take().ok_or("资源下载分片不可用")?;
     let values = (format!("{:x}", sha1.finalize()), format!("{:x}", md5.compute()), file.file_length);
@@ -2296,7 +2298,7 @@ pub(crate) async fn resolve_pinned_targets(
     ResourceKind::parse(resource_type)?;
     let key = service_key(state)?;
     let client = api_client(state)?;
-    pinned_targets(state, &client, &key, project_id, resource_type, file_id, crate::minecraft::manifest(state)).await
+    pinned_targets(state, &client, &key, project_id, resource_type, file_id, crate::manifests::manifest(state)).await
 }
 
 /// The plan for one CurseForge file. A file the launcher must not download
@@ -2312,10 +2314,10 @@ async fn pinned_targets(
 ) -> AppResult<ResourceTargetPlan> {
     let kind = ResourceKind::parse(resource_type)?;
     let (project, file) = get_pinned_file_for_plan(client, key, project_id, resource_type, file_id, kind).await?;
-    let manifest = crate::resources::manifest_releases(manifest.await);
-    let targets = crate::resources::target_candidates(state)?;
+    let manifest = crate::resource_targets::manifest_releases(manifest.await);
+    let targets = crate::resource_targets::target_candidates(state)?;
     let plan = pinned_target_plan(project_id, resource_type, kind, &project, &file, &targets, &manifest);
-    Ok(crate::resources::with_free_folder_name(state, plan))
+    Ok(crate::resource_targets::with_free_folder_name(state, plan))
 }
 
 pub(crate) async fn create_with_pinned_file(
@@ -2323,10 +2325,13 @@ pub(crate) async fn create_with_pinned_file(
     app: Option<&tauri::AppHandle>,
     task_id: &str,
     request: crate::resource_request::ResourceRequest,
-) -> AppResult<crate::resources::ResourceInstanceResult> {
+) -> AppResult<crate::resource_targets::ResourceInstanceResult> {
     use crate::resource_request::ResourceTarget;
-    use crate::resources::{create_resource_instance_then_install, require_resource_stopped, resource_target,
-        with_reserved_resource_task, ResourceProgress};
+    use crate::{
+        resource_catalog::{ResourceProgress, resource_target},
+        resource_deletion::require_resource_stopped, resource_targets::create_resource_instance_then_install,
+        resource_tasks::with_reserved_resource_task,
+    };
     let ResourceTarget::Create { game_version, loader, loader_version, name, file_id: Some(file_id), .. } = request.target.clone() else {
         return Err("请选择要安装的 CurseForge 文件".into());
     };
@@ -2335,7 +2340,7 @@ pub(crate) async fn create_with_pinned_file(
     let (project_id, resource_type) = (project_id.as_str(), resource_type.as_str());
     with_reserved_resource_task(state, task_id, request.clone(), async {
         let kind = ResourceKind::parse(resource_type)?;
-        let name = crate::resources::resource_create_folder(state, name, game_version)?;
+        let name = crate::resource_targets::resource_create_folder(state, name, game_version)?;
         let progress = ResourceProgress::new(app, game_version);
         progress.stage(state, "resource-preflight", "检查资源及必需前置");
         let key = service_key(state)?;
@@ -2364,8 +2369,8 @@ pub(crate) async fn create_with_pinned_file(
         .await?;
         state.control.checkpoint().await?;
         progress.stage(state, "resource-loader", "安装 Minecraft 及加载器");
-        let parents = crate::instance_profiles::LoaderParents::before_active_install(state);
-        let version_id = match crate::resources::prepared_version() {
+        let parents = crate::loader_parents::LoaderParents::before_active_install(state);
+        let version_id = match crate::resource_targets::prepared_version() {
             Some(version_id) => version_id,
             None => {
                 let app = app.ok_or_else(|| crate::errors::AppError::from("创建实例需要启动器窗口"))?;
@@ -2383,7 +2388,7 @@ pub(crate) async fn create_with_pinned_file(
             let version_id = instance.version_id.clone();
             require_resource_stopped(state, &version_id, Some(&instance.id))?;
             let target = resource_target(state, &version_id, Some(&instance.id), kind)?;
-            crate::resources::resource_transactions::require_no_pending(&target.directory)?;
+            crate::resource_transactions::require_no_pending(&target.directory)?;
             progress.stage(state, "resource-plan", "检查资源及必需前置");
             // The instance may share a game root with other files: scan it now
             // so an already-installed dependency is kept instead of downloaded.
@@ -2463,7 +2468,7 @@ async fn prepare_install(
     let installed = if needs_local_identity {
         match local_directory {
             Some(directory) => {
-                crate::modpacks::pack_update::require_no_resource_transaction(directory.parent().ok_or("资源目录无效")?)?;
+                crate::resource_transactions::require_no_resource_transaction(directory.parent().ok_or("资源目录无效")?)?;
                 installed_dependencies(
                     state,
                     client,
@@ -2575,7 +2580,7 @@ async fn install_prepared(
     directory: &Path,
     name: &str,
     kind: ResourceKind,
-    progress: &crate::resources::ResourceProgress,
+    progress: &crate::resource_catalog::ResourceProgress,
     prepared: PreparedInstall,
 ) -> Result<ResourceInstall, String> {
     let PreparedInstall {
@@ -2587,7 +2592,7 @@ async fn install_prepared(
     } = prepared;
     progress.begin_plan(state, entries.iter().map(|entry| (entry.source.1.file_length, entry.keep.is_some())))?;
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
-    let parts = crate::resources::resource_parts(state, directory).map(crate::part_store::Reuse::new);
+    let parts = crate::resource_downloads::resource_parts(state, directory).map(crate::part_store::Reuse::new);
     let reuse = parts.as_ref();
     let install_state = state.clone();
     let progress_ref = progress;
@@ -2624,33 +2629,6 @@ async fn install_prepared(
     .await
 }
 
-#[tauri::command]
-pub async fn install_curseforge_resource(
-    app: tauri::AppHandle,
-    state: State<'_, Arc<LauncherState>>,
-    project_id: String,
-    version_id: String,
-    instance_id: Option<String>,
-    resource_type: String,
-    file_id: Option<u64>,
-    task_id: String,
-    request_id: Option<String>,
-) -> AppResult<ResourceInstall> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            use crate::resource_request::{ResourceRequest, ResourceSource, ResourceTarget};
-            let request = ResourceRequest {
-                source: ResourceSource::Curseforge, project_id, resource_type,
-                target: ResourceTarget::Existing { version_id, instance_id, file_id, resource_version_id: None },
-            };
-            crate::resources::run_resource_request(state.inner(), Some(&app), &task_id, request)
-                .await?
-                .installed()
-        })
-        .await
-}
-
 pub(crate) async fn install_curseforge(
     state: &Arc<LauncherState>,
     app: Option<&tauri::AppHandle>,
@@ -2662,14 +2640,14 @@ pub(crate) async fn install_curseforge(
         return Err("资源文件标识无效".into());
     };
     let (project_id, resource_type, retry) = (request.project_id.clone(), request.resource_type.clone(), request.clone());
-    crate::resources::with_reserved_resource_task(state, task_id, request, async {
+    crate::resource_tasks::with_reserved_resource_task(state, task_id, request, async {
         let id = crate::resource_request::project_id(&project_id)?;
         let kind = ResourceKind::parse(&resource_type)?;
-        crate::resources::require_resource_stopped(state, &version_id, instance_id.as_deref())?;
+        crate::resource_deletion::require_resource_stopped(state, &version_id, instance_id.as_deref())?;
         let target =
-            crate::resources::resource_target(state, &version_id, instance_id.as_deref(), kind)?;
-        crate::resources::resource_transactions::require_no_pending(&target.directory)?;
-        let progress = crate::resources::ResourceProgress::new(app, &version_id);
+            crate::resource_catalog::resource_target(state, &version_id, instance_id.as_deref(), kind)?;
+        crate::resource_transactions::require_no_pending(&target.directory)?;
+        let progress = crate::resource_catalog::ResourceProgress::new(app, &version_id);
         progress.stage(state, "resource-plan", "检查资源及必需前置");
         let key = service_key(state)?;
         let client = api_client(state)?;
@@ -2700,7 +2678,7 @@ pub(crate) async fn install_curseforge(
             let file = newest_release(state, &client, &key, id, &minecraft, loader.as_deref(), None).await
                 .map_err(|error| discover_failure(DiscoverSource::CurseForge, error))?
                 .ok_or_else(|| crate::errors::resources::no_compatible_version(&minecraft, loader.as_deref()))?;
-            crate::resources::pin_retry(state, task_id, &retry, crate::resources::Pin::Curseforge(file.id));
+            crate::resource_catalog::pin_retry(state, task_id, &retry, crate::resource_catalog::Pin::Curseforge(file.id));
             file
         };
         if !compatible(&file, &minecraft, loader.as_deref()) {
@@ -2807,11 +2785,11 @@ async fn replace_with_file(
     enabled: bool,
 ) -> Result<ResourceInstall, String> {
     validate_id(&file.file_name)?;
-    crate::resources::resource_transactions::require_no_pending(directory)?;
+    crate::resource_transactions::require_no_pending(directory)?;
     let installed_name = if enabled { file.file_name.clone() } else { format!("{}.disabled", file.file_name) };
     let projects = vec![format!("cf:{}", project.id)];
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
-    let parts = crate::resources::resource_parts(state, directory).map(crate::part_store::Reuse::new);
+    let parts = crate::resource_downloads::resource_parts(state, directory).map(crate::part_store::Reuse::new);
     let reuse = parts.as_ref();
     let expected = expected_hashes(file)?;
     let (id, (written, replaced)) = resource_transactions::stage_commit_checked(
@@ -2907,7 +2885,7 @@ fn candidate_names(directory: &Path, kind: ResourceKind, skip: &HashSet<String>)
         if skip.contains(&name) {
             continue;
         }
-        let (base, enabled) = crate::resources::resource_file_name(&name);
+        let (base, enabled) = crate::resource_request::resource_file_name(&name);
         if kind.accepts(base) {
             names.push((name.clone(), enabled));
         }
@@ -3222,7 +3200,7 @@ async fn newest_release(
         for file in files {
             let eligible = compatible(&file, minecraft, loader)
                 && current.is_none_or(|current| file.release_type == 1 && file.id != current.id
-                    && crate::resources::published_later(&file.file_date, &current.file_date));
+                    && crate::modrinth_api::published_later(&file.file_date, &current.file_date));
             if eligible && best.as_ref().is_none_or(|best| newer(&file, best)) {
                 best = Some(file);
             }
@@ -3327,13 +3305,13 @@ pub(crate) async fn update_one(
     if !(1..=u64::from(u32::MAX)).contains(&new_file_id) {
         return Err("CurseForge 文件标识无效".into());
     }
-    crate::resources::resource_transactions::require_no_pending(directory)?;
+    crate::resource_transactions::require_no_pending(directory)?;
     if !safe_join(directory, file_name)?.is_file() {
         return Err("待更新资源不存在".into());
     }
     let key = service_key(state)?;
     let client = api_client(state)?;
-    let (_, enabled) = crate::resources::resource_file_name(file_name);
+    let (_, enabled) = crate::resource_request::resource_file_name(file_name);
     let locals = local_files(state, directory, vec![(file_name.to_owned(), enabled)]).await?;
     let identified = in_task(state, identify(&client, &key, &locals)).await?;
     let (mod_id, current) = identified
@@ -3346,7 +3324,7 @@ pub(crate) async fn update_one(
     if file.id == current.id {
         return Err("资源已是选定版本".into());
     }
-    if !crate::resources::published_later(&file.file_date, &current.file_date) {
+    if !crate::modrinth_api::published_later(&file.file_date, &current.file_date) {
         return Err(crate::errors::RESOURCE_NOT_NEWER.into());
     }
     if !compatible(&file, minecraft, loader) {
@@ -3375,7 +3353,7 @@ pub(crate) async fn update_file_label(
     let kind = ResourceKind::parse(resource_type)?;
     let key = service_key(state)?;
     let client = api_client(state)?;
-    let (_, enabled) = crate::resources::resource_file_name(file_name);
+    let (_, enabled) = crate::resource_request::resource_file_name(file_name);
     let locals = local_files(state, directory, vec![(file_name.to_owned(), enabled)]).await?;
     let identified = identify(&client, &key, &locals).await?;
     let (mod_id, _) = identified

@@ -27,7 +27,7 @@ pub async fn scan_versions(state: Shared<'_>, request_id: Option<String>) -> Res
         .once(request_id.as_deref(), async {
             let scan_state = state.inner().clone();
             let report = tokio::task::spawn_blocking(move || {
-                crate::instances::sync_version_instances_reporting(&scan_state)
+                crate::instance_scan::sync_version_instances_reporting(&scan_state)
             })
             .await
             .map_err(|error| format!("扫描实例文件夹失败：{error}"))??;
@@ -38,7 +38,7 @@ pub async fn scan_versions(state: Shared<'_>, request_id: Option<String>) -> Res
 
 #[tauri::command]
 pub async fn detect_java(state: Shared<'_>) -> Result<Vec<JavaRuntime>, String> {
-    Ok(minecraft::detect_java(&state.snapshot()?.config, &state.data_dir).await)
+    Ok(crate::java_runtimes::detect_java(&state.snapshot()?.config, &state.data_dir).await)
 }
 
 #[cfg(test)]
@@ -109,7 +109,7 @@ pub(crate) async fn launch_instance_for_state(
     let task_id = state
         .control
         .reserve_launch(&instance.version_id, Some(instance.id.clone()))?;
-    match minecraft::launch(
+    match crate::game_launch::launch(
         state.clone(),
         app.clone(),
         task_id.clone(),
@@ -167,7 +167,7 @@ pub async fn launch_game(
         .request_ledger
         .once(request_id.as_deref(), async {
             let state = state.inner().clone();
-            match minecraft::launch(
+            match crate::game_launch::launch(
                 state.clone(),
                 app.clone(),
                 task_id,

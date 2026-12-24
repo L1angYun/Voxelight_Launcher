@@ -1,6 +1,4 @@
-
-use super::*;
-
+use crate::{content::*, errors::content::SCREENSHOT_INVALID};
 
 fn root() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -419,7 +417,7 @@ fn world_copy_fallback_removes_only_its_own_unfinished_save() {
     fs::write(stage.join("level.dat"), b"nbt").unwrap();
     let region = stage.join("region/r.0.0.mca");
     fs::write(&region, b"original").unwrap();
-    let files = instances::collect_files(&stage).unwrap();
+    let files = crate::file_inventory::collect_files(&stage).unwrap();
     let blocked = fixture.game.join("blocked");
     fs::write(&blocked, b"no outside staging").unwrap();
     let copy = || copy_world_fallback(&fixture.state, &blocked, &stage, &target, &files);
@@ -433,7 +431,7 @@ fn world_copy_fallback_removes_only_its_own_unfinished_save() {
 
     fs::write(&region, b"original").unwrap();
     copy().unwrap();
-    assert_eq!(instances::collect_files(&target).unwrap(), files);
+    assert_eq!(crate::file_inventory::collect_files(&target).unwrap(), files);
     fs::write(target.join("level.dat"), b"owned by another import").unwrap();
     assert!(copy().is_err());
     assert_eq!(fs::read(target.join("level.dat")).unwrap(), b"owned by another import");
@@ -911,13 +909,13 @@ fn preview_uses_a_verified_private_client_when_the_public_jar_is_modified() {
         );
         let folder = directory.path().join("game/versions/Pack");
         fs::create_dir_all(folder.join(".voxelight-client")).unwrap();
-        let installed = minecraft::Download {
+        let installed = crate::verified_downloads::Download {
             path: folder.join("Pack.jar"),
             url: "https://piston-data.mojang.com/client.jar".into(),
             sha1: format!("{:x}", sha1::Sha1::digest(b"original")),
             size: Some(8),
         };
-        let cached = minecraft::Download {
+        let cached = crate::verified_downloads::Download {
             path: directory.path().join("preview-cache/clients/client.jar"),
             ..installed.clone()
         };
@@ -944,7 +942,7 @@ fn concurrent_preview_misses_fill_once_and_keep_game_cache_untouched() {
         let bytes = fixture.jar_bytes;
         fs::remove_file(&fixture.jar_path).unwrap();
         let digest = format!("{:x}", sha1::Sha1::digest(&bytes));
-        let installed = minecraft::Download {
+        let installed = crate::verified_downloads::Download {
             path: fixture.jar_path,
             url: fixture.client_url,
             sha1: digest.clone(),
@@ -952,7 +950,7 @@ fn concurrent_preview_misses_fill_once_and_keep_game_cache_untouched() {
         };
         let preview = fixture.state.data_dir.join("preview-cache/clients");
         fs::create_dir_all(&preview).unwrap();
-        let cached = minecraft::Download {
+        let cached = crate::verified_downloads::Download {
             path: preview.join(format!("{digest}.jar")),
             ..installed.clone()
         };
@@ -987,7 +985,7 @@ fn preview_extracts_verified_bytes_even_if_installed_path_is_replaced() {
     let fixture = skin_fixture(Some(FIXTURE_PNG), Some(FIXTURE_PNG));
     let mut same_length_corrupt = fixture.jar_bytes.clone();
     same_length_corrupt[0] ^= 1;
-    let installed = minecraft::Download {
+    let installed = crate::verified_downloads::Download {
         path: fixture.jar_path,
         url: fixture.client_url,
         sha1: format!("{:x}", sha1::Sha1::digest(&fixture.jar_bytes)),

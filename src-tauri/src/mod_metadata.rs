@@ -1,4 +1,4 @@
-use crate::{archives::inspect_zip_reader, content::png_preview_data, storage::json_body};
+use crate::{archives::inspect_zip_reader, png_preview::png_preview_data, storage::json_body};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{collections::{BTreeSet, HashMap}, fs::{self, File}, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock}, time::SystemTime};

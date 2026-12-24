@@ -1,4 +1,3 @@
-
 use super::*;
 
 // A refused or broken download ended in "an unexpected error, see the
@@ -531,7 +530,7 @@ fn u7_optifine_loader_switch_and_args_file_errors_have_stable_codes() {
 fn u7_refused_pre_switch_backups_name_their_reason() {
     use crate::{
         errors::instances::{BACKUP_CHANGED, LINKS_REFUSED, TREE_SPECIAL_FILE, TREE_TOO_DEEP, TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES},
-        instances::loader_backup_error,
+        instance_loader::loader_backup_error,
     };
     for (reason, code) in [
         (LINKS_REFUSED, "loader.switchBackupLinks"),
@@ -577,7 +576,8 @@ fn discover_failures_have_their_own_codes_and_keep_launcher_codes() {
     };
     use crate::{
         errors::resources::{MODRINTH_NOT_FOUND, MODRINTH_RATE_LIMITED, MODRINTH_READ_FAILED, MODRINTH_UNREACHABLE},
-        resources::{curseforge_sort, modrinth_search_query, search_limit, search_offset, version_offset},
+        resource_catalog::{curseforge_sort, search_limit, search_offset, version_offset},
+        resource_search::modrinth_search_query,
     };
     use DiscoverSource::{CurseForge, Modrinth};
     let window = search_offset(Some(9977), 24).unwrap_err();

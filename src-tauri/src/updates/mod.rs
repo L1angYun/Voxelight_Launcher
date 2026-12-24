@@ -10,7 +10,6 @@ pub(crate) mod download;
 pub(crate) mod helper;
 pub(crate) mod install;
 pub(crate) mod manifest;
-pub(crate) mod process;
 pub(crate) mod sources;
 pub(crate) mod sweep;
 
@@ -754,8 +753,8 @@ pub(crate) fn hold_idle<'a>(
     service: &'a UpdateService,
     servers: &'a crate::server_manager::ServerRegistry,
     executable: &std::path::Path,
-    me: process::Identity,
-    others: impl Fn(&std::path::Path, Option<process::Identity>) -> Result<bool, String>,
+    me: crate::process_identity::Identity,
+    others: impl Fn(&std::path::Path, Option<crate::process_identity::Identity>) -> Result<bool, String>,
 ) -> AppResult<InstallGate<'a>> {
     use crate::errors::AppError;
     use std::sync::atomic::Ordering;
@@ -830,7 +829,7 @@ pub(crate) async fn install_launcher_update_and_exit(
             let (error_text, logs_text) = (bounded(error_text)?, bounded(logs_text)?);
             let executable = std::env::current_exe().map_err(|_| AppError::new("update.handOffFailed"))?;
             let parent = install::current_identity()?;
-            let gate = hold_idle(&state, &service, &servers, &executable, parent, process::other_users)?;
+            let gate = hold_idle(&state, &service, &servers, &executable, parent, crate::process_identity::other_users)?;
             let mut slot = service.staged.lock().await;
             let (staged, helper_exe) = prepare_hand_off(&state, &mut slot, &executable)?;
             let command = install::helper_command(&helper_exe, &staged.update, parent, &executable, &error_text, &logs_text);

@@ -146,20 +146,20 @@ impl VersionSources {
             .map(|data| data.config.download_source)
             .unwrap_or_else(|_| "official".into());
         Self {
-            manifests: crate::minecraft::read_cached_manifests_sync(&state.data_dir, &source),
+            manifests: crate::manifests::read_cached_manifests_sync(&state.data_dir, &source),
             data_dir: state.data_dir.clone(),
         }
     }
 
     pub(crate) fn from_data(data: &Persisted, data_dir: &Path) -> Self {
         Self {
-            manifests: crate::minecraft::read_cached_manifests_sync(data_dir, &data.config.download_source),
+            manifests: crate::manifests::read_cached_manifests_sync(data_dir, &data.config.download_source),
             data_dir: data_dir.to_path_buf(),
         }
     }
 
     fn official_metadata(&self, root: &Path, id: &str) -> Option<Value> {
-        crate::minecraft::sync_official_profile(root, id, &self.manifests, Some(&self.data_dir))
+        crate::manifests::sync_official_profile(root, id, &self.manifests, Some(&self.data_dir))
     }
 }
 

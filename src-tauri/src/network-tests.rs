@@ -402,12 +402,12 @@ fn c7_new_provider_client_uses_saved_endpoint_without_mutating_existing_client()
     }, crate::storage::test_client());
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let _context = rt.enter();
-    let before = crate::resources::client(&state, false).unwrap();
+    let before = crate::modrinth_api::client(&state, false).unwrap();
     let mut next = config;
     next.proxy_port = port_b;
     let saved = crate::settings::save_config_inner(&state, next).unwrap();
     assert_eq!(saved.proxy_port, port_b);
-    let after = crate::resources::client(&state, false).unwrap();
+    let after = crate::modrinth_api::client(&state, false).unwrap();
     for (client, fixture) in [(&before, "before"), (&after, "after")] {
         let response = rt.block_on(client.head(format!("https://{fixture}.invalid/probe"))
             .timeout(Duration::from_secs(2)).send());

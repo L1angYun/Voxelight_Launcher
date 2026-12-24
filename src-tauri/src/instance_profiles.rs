@@ -1,9 +1,9 @@
 //! The version folder of an instance: its name, and the profile file in it.
 
 use crate::{
-    minecraft,
+    errors::instances::BASE_VERSION_UNKNOWN,
     models::{Config, Instance, Persisted, same_game_folder_path},
-    standalone_fabric, state::LauncherState,
+    state::LauncherState,
     storage::{MAX_FOLDER_BYTES, MAX_FOLDER_CHARS, safe_join, validate_id, validate_version_folder_name},
 };
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Visible instances of the active game folder. Legacy managed records have no
 /// game folder and stay visible everywhere, as before.
 pub(crate) fn active_folder_instances(data: &Persisted) -> Vec<Instance> {
-    crate::instances::visible_instances(data)
+    crate::instance_records::visible_instances(data)
         .into_iter()
         .filter(|instance| {
             instance.game_folder.is_empty()
@@ -39,7 +39,7 @@ pub(crate) fn official_version_name(
     config: &Config,
     name: &str,
 ) -> bool {
-    minecraft::cached_official_version_ids(state, &config.download_source).contains(name)
+    crate::manifests::cached_official_version_ids(state, &config.download_source).contains(name)
 }
 
 /// Copy, conversion and imports may not create a folder whose name is an
@@ -152,7 +152,7 @@ pub(crate) fn write_instance_profile_at(
     let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
     write_instance_profile_bytes(directory, name, &bytes)?;
     let ownership_path = safe_join(&safe_join(root, &format!("versions/{name}"))?, &format!("{name}.json"))?;
-    crate::instances::remember_owned_profile(state, &ownership_path, &bytes)
+    crate::instance_records::remember_owned_profile(state, &ownership_path, &bytes)
 }
 
 pub(crate) fn write_instance_profile_bytes(
@@ -183,7 +183,7 @@ pub(crate) fn write_instance_profile(    state: &LauncherState,
     installed_id: &str,
     loader: &str,
 ) -> Result<(), String> {
-    crate::instances::require_version_available(state, root, name)?;
+    crate::instance_guards::require_version_available(state, root, name)?;
     let directory = safe_join(root, &format!("versions/{name}"))?;
     std::fs::create_dir(&directory)
         .map_err(|error| format!("无法创建实例文件夹（同名文件夹已存在？）：{error}"))?;
@@ -206,7 +206,7 @@ pub(crate) fn rewrite_version_folder_profile(
     loader: &str,
 ) -> Result<String, String> {
     rewrite_version_folder_profile_with(state, instance, installed_id, loader, |_, _, _| Ok(()), |path, bytes| {
-        crate::instances::remember_owned_profile(state, path, bytes)?;
+        crate::instance_records::remember_owned_profile(state, path, bytes)?;
         Ok(instance.version_id.clone())
     })
 }
@@ -397,7 +397,7 @@ pub(crate) fn loader_installer_folder(data: &Persisted, root: &Path, folder: &st
     metadata["officialVanillaBase"].is_string()
         && !loader_version.is_empty()
         && folder.to_ascii_lowercase().contains(&loader_version)
-        && !crate::instances::profile_is_owned(data, &path)
+        && !crate::instance_records::profile_is_owned(data, &path)
 }
 
 /// The version ids the loader installers write: `fabric-loader-<loader>-<mc>`,
@@ -487,7 +487,7 @@ pub(crate) fn write_version_folder_profile_at(
     let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
     replace_profile_bytes(directory, folder, &bytes)?;
     let published = safe_join(&safe_join(root, &format!("versions/{folder}"))?, &format!("{folder}.json"))?;
-    crate::instances::remember_owned_profile(state, &published, &bytes)
+    crate::instance_records::remember_owned_profile(state, &published, &bytes)
 }
 
 pub(crate) fn replace_profile_bytes(directory: &Path, folder: &str, bytes: &[u8]) -> Result<(), String> {
@@ -544,85 +544,6 @@ pub(crate) fn unique_version_folder_name_unless(
         }
     }
     uuid::Uuid::new_v4().to_string()
-}
-
-/// What `versions/` held before an install, and which version folders were
-/// visible instances. A create, import or loader switch hides the loader
-/// folder its install produced behind the named instance it publishes, but
-/// only a folder that install created: an existing one may be the user's own
-/// visible instance or another instance's parent.
-#[derive(Default)]
-pub(crate) struct LoaderParents {
-    known: bool,
-    folders: std::collections::HashSet<String>,
-    visible: std::collections::HashSet<String>,
-    /// For a loader switch: what the instance started with before it.
-    pub(crate) loader: Option<crate::instances::EffectiveLoader>,
-    pub(crate) standalone: Option<standalone_fabric::Update>,
-}
-
-impl LoaderParents {
-    /// Taken before the install starts. An unreadable folder or state hides
-    /// nothing afterwards.
-    pub(crate) fn before_install(state: &LauncherState, root: &Path, game_folder: &str) -> Self {
-        let Ok(data) = state.snapshot() else {
-            return Self::default();
-        };
-        let folders = match safe_join(root, "versions").map(std::fs::read_dir) {
-            Ok(Ok(entries)) => entries
-                .flatten()
-                .filter_map(|entry| entry.file_name().to_str().map(str::to_ascii_lowercase))
-                .collect(),
-            Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
-            _ => return Self::default(),
-        };
-        let visible = data
-            .instances
-            .iter()
-            .filter(|instance| {
-                instance.is_version_folder()
-                    && !instance.hidden
-                    && instance.folder_missing_since.is_none()
-                    && same_game_folder_path(&instance.game_folder, game_folder)
-            })
-            .map(|instance| instance.version_id.to_ascii_lowercase())
-            .collect();
-        Self { known: true, folders, visible, loader: None, standalone: None }
-    }
-
-    /// `before_install` for the active game folder, where every install goes.
-    pub(crate) fn before_active_install(state: &LauncherState) -> Self {
-        let Ok(config) = state.snapshot().map(|data| data.config) else {
-            return Self::default();
-        };
-        match crate::storage::configured_game_root(Path::new(&config.game_directory)) {
-            Ok(root) => Self::before_install(state, &root, &config.game_directory),
-            Err(_) => Self::default(),
-        }
-    }
-
-    /// The `derivedFrom` of the instance in `versions/<folder>/` whose install
-    /// produced `installed_id`: that id when the install created the folder.
-    pub(crate) fn derived_from(&self, installed_id: &str, folder: &str) -> Option<String> {
-        let lower = installed_id.to_ascii_lowercase();
-        (self.known
-            && !installed_id.is_empty()
-            && !installed_id.eq_ignore_ascii_case(folder)
-            && !self.folders.contains(&lower)
-            && !self.visible.contains(&lower))
-        .then(|| installed_id.to_owned())
-    }
-
-    /// Reinstalling the same parent keeps the existing link.
-    pub(crate) fn after_switch(&self, current: &Instance, installed_id: &str) -> Option<String> {
-        if !current.is_version_folder() || current.derived_from.as_deref()
-            .is_some_and(|parent| parent.eq_ignore_ascii_case(installed_id))
-        {
-            current.derived_from.clone()
-        } else {
-            self.derived_from(installed_id, &current.version_id)
-        }
-    }
 }
 
 // A scan can discover the published folder before its registration is saved.
@@ -770,16 +691,16 @@ pub(crate) fn dependant_records(
     root: &Path,
     folder_name: &str,
 ) -> Result<Vec<(String, Option<Instance>, String)>, String> {
-    let root_identity = crate::instances::normalized_folder_identity(&root.to_string_lossy());
+    let root_identity = crate::instance_guards::normalized_folder_identity(&root.to_string_lossy());
     let mut dependants = Vec::new();
-    for folder in crate::instances::version_dependants(root, folder_name)? {
+    for folder in crate::instance_records::version_dependants(root, folder_name)? {
         let record = data
             .instances
             .iter()
             .find(|instance| {
                 instance.is_version_folder()
                     && instance.version_id.eq_ignore_ascii_case(&folder)
-                    && crate::instances::normalized_folder_identity(&instance.game_folder)
+                    && crate::instance_guards::normalized_folder_identity(&instance.game_folder)
                         == root_identity
             })
             .cloned();
@@ -793,7 +714,7 @@ pub(crate) fn dependant_records(
         if instance.is_version_folder()
             || !instance.version_id.eq_ignore_ascii_case(folder_name)
             || (!instance.game_folder.trim().is_empty()
-                && crate::instances::normalized_folder_identity(&instance.game_folder) != root_identity)
+                && crate::instance_guards::normalized_folder_identity(&instance.game_folder) != root_identity)
             || dependants
                 .iter()
                 .any(|(_, record, _)| record.as_ref().is_some_and(|value| value.id == instance.id))
@@ -888,4 +809,39 @@ pub(crate) fn cleanup_stale_profile_backups(state: &LauncherState) {
             }
         }
     }
+}
+
+/// A user-supplied display name: visible characters only, at most 80. The
+/// folder name is sanitized separately by `unique_version_folder_name`.
+pub(crate) fn clean_display_name(desired: &str) -> String {
+    desired.trim().chars().filter(|character| !character.is_control()).take(80).collect()
+}
+
+pub(crate) fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
+        return Err("实例名称须为 1 至 80 个可见字符".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_instance_game_version(
+    state: &LauncherState,
+    current: &Instance,
+) -> Result<String, String> {
+    let config = state.snapshot()?.config;
+    // An unrelated profile in the active folder can have the same name.
+    crate::instance_profiles::require_active_loader_folder(&config, current)
+        .map_err(|_| format!("{}{}", crate::errors::RETRY_OTHER_FOLDER_PREFIX, current.game_folder))?;
+    if let Ok(root) = crate::storage::configured_game_root(Path::new(&config.game_directory)) {
+        if let Ok((game_version, _)) = crate::version_context::context_for_version_for(state, &root, &current.version_id) {
+            validate_id(&game_version)?;
+            return Ok(game_version);
+        }
+    }
+    let current_loader = current.loader.trim().to_ascii_lowercase();
+    if current_loader.is_empty() || current_loader == "vanilla" {
+        validate_id(&current.version_id)?;
+        return Ok(current.version_id.clone());
+    }
+    Err(BASE_VERSION_UNKNOWN.into())
 }

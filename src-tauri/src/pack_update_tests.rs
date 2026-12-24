@@ -1,4 +1,12 @@
-use crate::{modpacks::pack_update::*, parts::range_server::{RangeServer, Scripted}};
+use crate::{
+    managed_pack::parse_lock, pack_lock::MAX_LOCK_BYTES, pack_update::*,
+    parts::range_server::{RangeServer, Scripted},
+    test_points::hook,
+};
+use serde_json::Value;
+use sha1::Sha1;
+use sha2::{Digest, Sha512};
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn hex1(bytes: &[u8]) -> String {
     format!("{:x}", Sha1::digest(bytes))
@@ -97,8 +105,8 @@ struct Api;
 
 impl Api {
     fn at(server: &RangeServer) -> Self {
-        crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-            *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+        crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+            *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
                 modrinth_api: format!("http://{}", server.address),
                 curseforge_api: String::new(),
                 cdn: server.address.parse().unwrap(),
@@ -111,7 +119,7 @@ impl Api {
 
 impl Drop for Api {
     fn drop(&mut self) {
-        crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+        crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
     }
 }
 
@@ -462,7 +470,7 @@ fn c10_an_update_refuses_a_plan_that_no_longer_holds_and_changes_nothing() {
     let _api = Api::at(&api);
     let runtime = runtime();
     let plan = scenario.plan(&runtime, None).unwrap();
-    let live = crate::instances::collect_files(&fixture.live).unwrap();
+    let live = crate::file_inventory::collect_files(&fixture.live).unwrap();
 
     // A choice for a path that is not a conflict.
     let error = scenario.apply(&runtime, &plan, &[ConflictChoice { path: "mods/a.jar".into(), use_upstream: true }]).err().unwrap();
@@ -481,7 +489,7 @@ fn c10_an_update_refuses_a_plan_that_no_longer_holds_and_changes_nothing() {
     let edited = after_edit.iter_mut().find(|record| record.relative == "mods/a.jar").unwrap();
     edited.size = b"changed after the plan".len() as u64;
     edited.sha256 = hex256(b"changed after the plan");
-    assert_eq!(crate::instances::collect_files(&fixture.live).unwrap(), after_edit, "nothing else changed");
+    assert_eq!(crate::file_inventory::collect_files(&fixture.live).unwrap(), after_edit, "nothing else changed");
     assert!(fixture.backups().is_empty(), "no backup was made");
     assert_eq!(fixture.siblings(), ["test"]);
 }
@@ -702,7 +710,7 @@ fn c10_a_new_loader_is_planned_and_an_update_that_cannot_install_it_changes_noth
     let api = RangeServer::new(script);
     let _api = Api::at(&api);
     let runtime = runtime();
-    let before = crate::instances::collect_files(&fixture.live).unwrap();
+    let before = crate::file_inventory::collect_files(&fixture.live).unwrap();
     let plan = runtime.block_on(prepare(&fixture.state, "test", "newver", None)).unwrap().summary();
     let change = plan.dependency_change.as_ref().expect("the loader change is planned");
     assert_eq!(change.from, BTreeMap::from([("minecraft".to_owned(), "1.20.1".to_owned())]));
@@ -713,9 +721,9 @@ fn c10_a_new_loader_is_planned_and_an_update_that_cannot_install_it_changes_noth
         .err()
         .unwrap();
     assert!(error.detail.as_deref().is_some_and(|detail| detail.contains("安装新加载器")), "{error:?}");
-    assert_eq!(crate::instances::collect_files(&fixture.live).unwrap(), before, "nothing changed");
+    assert_eq!(crate::file_inventory::collect_files(&fixture.live).unwrap(), before, "nothing changed");
     assert_eq!(fixture.siblings(), ["test"]);
-    let registered = crate::instances::instance(&fixture.state.snapshot().unwrap(), "test").unwrap();
+    let registered = crate::instance_guards::instance(&fixture.state.snapshot().unwrap(), "test").unwrap();
     assert_eq!((registered.version_id.as_str(), registered.loader.as_str()), ("1.20.1", ""));
 }
 
@@ -755,18 +763,18 @@ fn c10_the_update_runs_its_guards_before_it_writes() {
     assert!(lock < task && task < inner);
     let apply = body("async fn apply_inner(");
     let order = [
-        "instances::pack_update_target(state, &current)?",
+        "instance_pack_update::pack_update_target(state, &current)?",
         "require_no_resource_transaction(&live)?",
         "prepare(state, instance_id, new_version_id, Some(include_optional)).await?",
         "if prepared.fingerprint != fingerprint",
         "chosen_steps(&prepared.plan, choices)?",
         "require_downloadable(&prepared, &steps)?",
         "at(&live, \"stage\")",
-        "instances::stage_pack_update(",
+        "instance_pack_update::stage_pack_update(",
         "require_copy_matches(&prepared.disk, &stage.files)?",
         "fs::remove_file(&target)",
         "write_update_lock(stage.path(), &prepared)?",
-        "instances::commit_pack_update(",
+        "instance_pack_update::commit_pack_update(",
     ];
     let positions: Vec<_> = order.iter().map(|marker| apply.find(marker).unwrap_or_else(|| panic!("{marker}"))).collect();
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{order:?} at {positions:?}");
@@ -801,18 +809,18 @@ fn c10_an_update_waits_for_an_interrupted_content_change() {
         "directory": fixture.live.join("mods").to_string_lossy(),
         "projects": [],
         "beforeExists": true,
-        "before": crate::instances::collect_files(&transaction.join("before")).unwrap(),
+        "before": crate::file_inventory::collect_files(&transaction.join("before")).unwrap(),
         "after": [],
     });
     fs::write(transaction.join("journal.json"), journal.to_string()).unwrap();
-    let before = crate::instances::collect_files(&fixture.live).unwrap();
+    let before = crate::file_inventory::collect_files(&fixture.live).unwrap();
     assert_eq!(scenario.plan(&runtime, None).err().unwrap(), crate::errors::RESOURCE_RECOVERY_REQUIRED, "no plan");
     let error = scenario.apply(&runtime, &plan, &[]).err().unwrap();
     assert_eq!(error.code, "resource.recoveryRequired", "{error:?}");
     assert_eq!(api.count(), 2, "neither asks Modrinth again");
     assert!(fixture.backups().is_empty(), "no backup was made");
     assert_eq!(fixture.siblings(), ["test"]);
-    assert_eq!(crate::instances::collect_files(&fixture.live).unwrap(), before, "nothing changed");
+    assert_eq!(crate::file_inventory::collect_files(&fixture.live).unwrap(), before, "nothing changed");
 }
 
 #[test]
@@ -916,8 +924,8 @@ impl CfApi {
         // A synthetic key of the right shape, assembled here.
         let key = ["$", "2a", "$", "10", "$"].join("") + &"b".repeat(53);
         crate::secrets::save_service_secret(&fixture.data, "curseforge-api-key", &key).unwrap();
-        crate::resources::TEST_ENDPOINTS.with(|endpoints| {
-            *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+        crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
+            *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
                 modrinth_api: String::new(),
                 curseforge_api: format!("http://{}", server.address),
                 cdn: "127.0.0.1:1".parse().unwrap(),
@@ -930,7 +938,7 @@ impl CfApi {
 
 impl Drop for CfApi {
     fn drop(&mut self) {
-        crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+        crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
     }
 }
 
@@ -1151,10 +1159,10 @@ fn c12_a_file_the_launcher_may_not_download_blocks_only_the_steps_that_write_it(
             conflict: false
         }]
     );
-    let before = crate::instances::collect_files(&fixture.live).unwrap();
+    let before = crate::file_inventory::collect_files(&fixture.live).unwrap();
     let error = scenario.apply(&runtime, &plan, &[]).err().unwrap();
     assert_eq!(error.code, "modpack.manualDownloadRequired", "{error:?}");
-    assert_eq!(crate::instances::collect_files(&fixture.live).unwrap(), before, "nothing changed");
+    assert_eq!(crate::file_inventory::collect_files(&fixture.live).unwrap(), before, "nothing changed");
     assert!(fixture.backups().is_empty(), "refused before the backup");
     // The user puts the file in place: the next plan finds it unchanged.
     fixture.write("mods/d.jar", D1);
@@ -1220,13 +1228,13 @@ fn c12_a_restricted_new_version_of_a_conflict_blocks_only_when_chosen() {
             conflict: true
         }]
     );
-    let before = crate::instances::collect_files(&fixture.live).unwrap();
+    let before = crate::file_inventory::collect_files(&fixture.live).unwrap();
     let error = scenario
         .apply(&runtime, &plan, &[ConflictChoice { path: "mods/a.jar".into(), use_upstream: true }])
         .err()
         .unwrap();
     assert_eq!(error.code, "modpack.manualDownloadRequired", "{error:?}");
-    assert_eq!(crate::instances::collect_files(&fixture.live).unwrap(), before, "nothing changed");
+    assert_eq!(crate::file_inventory::collect_files(&fixture.live).unwrap(), before, "nothing changed");
     assert!(fixture.backups().is_empty(), "refused before the backup");
     // Keeping the user's a needs nothing the launcher may not download.
     scenario.apply(&runtime, &plan, &[]).unwrap();
@@ -1291,12 +1299,12 @@ fn c12_a_plan_names_the_curseforge_refusals_it_cannot_get_past() {
     let scenario = CfScenario::new();
     let api = RangeServer::new(vec![cf_reply(cf_project(PACK, 4471, false)), cf_reply(cf_file(PACK, NEW, "pack-2000.zip", &scenario.pack, "2026-02-01T00:00:00Z", 1))]);
     let _api = CfApi::at(&scenario.fixture, &api);
-    let before = crate::instances::collect_files(&scenario.fixture.live).unwrap();
+    let before = crate::file_inventory::collect_files(&scenario.fixture.live).unwrap();
     let error = scenario.plan(&runtime).err().unwrap();
     assert_eq!(error, PACK_NOT_DOWNLOADABLE);
     assert_eq!(crate::errors::expected(error).code, "modpack.packNotDownloadable");
     assert_eq!(api.count(), 2, "refused before any download");
-    assert_eq!(crate::instances::collect_files(&scenario.fixture.live).unwrap(), before);
+    assert_eq!(crate::file_inventory::collect_files(&scenario.fixture.live).unwrap(), before);
 }
 
 #[test]
@@ -1580,7 +1588,7 @@ fn n1_a_loader_change_publishes_the_rewritten_profile_with_the_mods() {
         fixture.state.snapshot().unwrap().instances.iter()
             .find(|instance| instance.version_id == id).unwrap().hidden
     };
-    instances::sync_version_instances(&fixture.state).unwrap();
+    crate::instance_scan::sync_version_instances(&fixture.state).unwrap();
     assert!(hidden(OLD));
     let archive = mrpack_from(
         "2.0",
@@ -1608,7 +1616,7 @@ fn n1_a_loader_change_publishes_the_rewritten_profile_with_the_mods() {
         run_version_update(&fixture, &archive, json!({"minecraft": "1.20.1", "fabric-loader": "0.16"}));
     assert_eq!(done.instance.derived_from.as_deref(), Some(NEW));
     assert!(!hidden(OLD));
-    instances::sync_version_instances(&fixture.state).unwrap();
+    crate::instance_scan::sync_version_instances(&fixture.state).unwrap();
     assert!(hidden(NEW));
     assert_eq!(done.instance.version_id, "Pack", "the folder keeps its identity");
     assert_eq!((done.instance.loader.as_str(), done.instance.loader_version.as_str()), ("fabric", "0.16"));
@@ -1623,7 +1631,7 @@ fn n1_a_loader_change_publishes_the_rewritten_profile_with_the_mods() {
     // and no key for the staging copy is left in state.json.
     let snapshot = fixture.state.snapshot().unwrap();
     assert!(
-        crate::instances::profile_is_owned(&snapshot, &fixture.live.join("Pack.json")),
+        crate::instance_records::profile_is_owned(&snapshot, &fixture.live.join("Pack.json")),
         "the live profile's hash is recorded"
     );
     assert!(
@@ -1735,7 +1743,7 @@ fn h2_a_version_folder_update_rewrites_its_own_profile_and_keeps_its_id() {
         &current,
         &mut after,
         &stage,
-        &crate::instance_profiles::LoaderParents::before_active_install(&state),
+        &crate::loader_parents::LoaderParents::before_active_install(&state),
         (
             "fabric-loader-0.17-1.20.1".into(),
             "fabric".into(),
@@ -1764,7 +1772,7 @@ fn pack_dependencies_follow_the_profile_in_the_instances_own_folder() {
     let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
-    let state = super::super::tests::import_fixture(root.path());
+    let state = crate::modpacks::tests::import_fixture(root.path());
     let game = root.path().join("other");
     let mut instance = Instance {
         version_id: "Pack".into(), game_folder: game.to_string_lossy().into_owned(),
@@ -1792,7 +1800,7 @@ fn pack_dependencies_find_the_build_where_the_launch_takes_it_from() {
     let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
-    let state = super::super::tests::import_fixture(root.path());
+    let state = crate::modpacks::tests::import_fixture(root.path());
     let game = root.path().join("game");
     let instance = Instance { version_id: "Pack".into(), ..Default::default() };
     let recorded = BTreeMap::from([("minecraft".into(), "1.20.1".into()), ("fabric-loader".into(), "0.16.9".into())]);
@@ -1819,7 +1827,7 @@ fn pack_dependencies_accept_the_forge_branch_only_for_the_same_build() {
     let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
-    let state = super::super::tests::import_fixture(root.path());
+    let state = crate::modpacks::tests::import_fixture(root.path());
     let base = root.path().join("game/versions/1.7.10");
     fs::create_dir_all(&base).unwrap();
     fs::write(base.join("1.7.10.json"), br#"{"id":"1.7.10"}"#).unwrap();

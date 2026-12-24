@@ -2,9 +2,21 @@
 
 use crate::{
     content::{QuickPlayWorld, quick_play_icon, quick_play_level, quick_play_world},
-    errors::QUICK_PLAY_UNAVAILABLE as UNAVAILABLE, merged_profile::rules_allow_feature, minecraft::*,
+    errors::{AppResult, QUICK_PLAY_UNAVAILABLE as UNAVAILABLE, expected},
+    game_libraries::{client_jar_path, prepared_client_jar},
+    instance_paths::{game_directory, target_instance},
+    java_runtimes::numeric_release,
+    manifests::{metadata_root, read_cached_manifests_sync},
+    merged_profile::{rules_allow, rules_allow_feature, valid_main_class},
+    models::{Instance, Persisted},
+    state::LauncherState,
+    storage::{safe_join, validate_id},
+    version_profiles::resolve_local_chain_owned,
 };
-use sha2::Sha256;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Arc};
+use tauri::State;
 
 const FEATURE: &str = "is_quick_play_singleplayer";
 const FLAG: &str = "--quickPlaySingleplayer";
@@ -261,6 +273,67 @@ impl Target {
         }
         Ok(())
     }
+}
+
+pub(crate) fn server_parts(address: &str) -> Result<(String, u16), String> {
+    let (host, port) = crate::servers::split_address(address)?;
+    if host.starts_with('-') || host.contains(['"', '\'']) {
+        return Err("服务器地址格式无效".into());
+    }
+    Ok((host, port))
+}
+
+pub(crate) fn append_direct_connect(
+    arguments: &mut Vec<String>,
+    metadata: &Value,
+    address: &str,
+) -> Result<(), String> {
+    let (host, port) = server_parts(address)?;
+    let quick_play = metadata["arguments"]["game"]
+        .as_array()
+        .is_some_and(|values| {
+            values.iter().any(|v| {
+                v["rules"].as_array().is_some_and(|rules| {
+                    rules.iter().any(|rule| {
+                        rule["features"]["is_quick_play_multiplayer"].as_bool() == Some(true)
+                    })
+                })
+            })
+        });
+    if quick_play {
+        let endpoint = if host.contains(':') {
+            format!("[{host}]:{port}")
+        } else {
+            format!("{host}:{port}")
+        };
+        arguments.extend(["--quickPlayMultiplayer".into(), endpoint]);
+    } else {
+        arguments.extend(["--server".into(), host, "--port".into(), port.to_string()]);
+    }
+    Ok(())
+}
+
+/// Launch preparation installs the official base and client jar. These scan
+/// states are exactly what that step repairs; blocking them would turn a
+/// formerly working launch into a dead end. A damaged loader profile or an
+/// impossible main class cannot be fixed by the generic launch installer.
+pub(crate) fn launch_issue_is_repairable(reason: &str) -> bool {
+    matches!(reason, "baseMissing" | "clientJarMissing")
+}
+
+#[tauri::command]
+pub async fn list_quick_play_worlds(
+    state: State<'_, Arc<LauncherState>>,
+    version_id: String,
+    instance_id: Option<String>,
+) -> AppResult<Vec<QuickPlayWorld>> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        list(&state, &version_id, instance_id.as_deref())
+    })
+    .await
+    .map_err(|e| expected(e.to_string()))?
+    .map_err(expected)
 }
 
 #[cfg(test)]

@@ -618,7 +618,7 @@ mod tests {
         ] });
         let merged = with_official(profile, &official);
         let library = &merged["libraries"][0];
-        assert_eq!(crate::minecraft::native_classifier(library).unwrap(), Some(&classifier));
+        assert_eq!(crate::game_libraries::native_classifier(library).unwrap(), Some(&classifier));
         assert_eq!(library["downloads"]["classifiers"]["natives-linux"]["path"], "linux.jar");
         assert_eq!(library["rules"], rules);
         assert_eq!(library["extract"], extract);

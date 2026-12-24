@@ -1,6 +1,10 @@
-
-use super::*;
-
+use crate::{
+    java_runtimes::{JAVA_EXECUTABLE, clean_runtime_stages, create_runtime_stage, java_candidates, java_candidates_with_path, java_constraint, managed_runtime_intact, managed_runtime_root, needs_official_install, pick_intact_java, publish_runtime, verify_runtime_files},
+    minecraft::*,
+};
+use sha1::Sha1;
+use sha2::Digest;
+use std::{path::PathBuf, time::Duration};
 
 #[test]
 fn runtime_stage_cannot_shadow_an_existing_runtime_or_publish_missing_files() {
@@ -38,7 +42,7 @@ fn runtime_stage_cannot_shadow_an_existing_runtime_or_publish_missing_files() {
         assert_eq!(fs::read(&current).unwrap(), b"new");
         assert_eq!(fs::read(live.join("dependency.dll")).unwrap(), b"new");
         assert!(!stage.path().exists());
-        let source = crate::storage::executable_source(include_str!("../minecraft.rs"));
+        let source = crate::storage::executable_source(include_str!("../java_runtimes.rs"));
         let install = source.split_once("async fn install_official_java(").unwrap().1.split_once("\n}").unwrap().0;
         assert!(install.contains("let root = stage.path()"));
         assert!(install.find("verify_runtime_files(").unwrap() < install.find("inspect_java(").unwrap());

@@ -1346,7 +1346,7 @@ fn cancelling_launch_validation_releases_the_refresh_lock() {
             let lock = service.refresh_lock(&record.account_id);
             let task = control.begin("launch", "fixture", "Fixture").unwrap();
             let auth = service.clone();
-            let launch = crate::minecraft::cancellable_account_check(&control, |cancel| async move {
+            let launch = crate::game_launch::cancellable_account_check(&control, |cancel| async move {
                 auth.game_credentials_until_cancelled(&record.account_id, |_: &AuthenticatedAccount| Ok(()), cancel).await
             });
             let cancel = async {
@@ -1673,7 +1673,7 @@ fn follow_paused_launch_allows_another_account_to_refresh() {
         control.set_paused(&task, true);
         let (ready, validated) = tokio::sync::oneshot::channel();
         let auth = service.clone();
-        let launch = crate::minecraft::cancellable_account_check(&control, |cancel| async move {
+        let launch = crate::game_launch::cancellable_account_check(&control, |cancel| async move {
             let credentials = auth.game_credentials_until_cancelled(
                 &first.account_id, |_: &AuthenticatedAccount| Ok(()), cancel,
             ).await?;

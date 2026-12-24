@@ -1,9 +1,9 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use crate::{
-    errors::{AppResult, content::{DATAPACK_EXISTS, DATAPACK_INVALID, DATAPACK_MANIFEST_CONFLICT, DATAPACK_NOT_FOUND, RESOURCE_EXISTS_SUFFIX, RESOURCE_NOT_ZIP_SUFFIX, RESOURCE_TYPE_UNKNOWN_SUFFIX, SCREENSHOT_INVALID, SCREENSHOT_TOO_LARGE}, expected},
-    instances, minecraft,
+    errors::{AppResult, content::{DATAPACK_EXISTS, DATAPACK_INVALID, DATAPACK_MANIFEST_CONFLICT, DATAPACK_NOT_FOUND, RESOURCE_EXISTS_SUFFIX, RESOURCE_NOT_ZIP_SUFFIX, RESOURCE_TYPE_UNKNOWN_SUFFIX, SCREENSHOT_TOO_LARGE}, expected},
+    instance_guards::stopped_game_root,
     path_grants::{PathGrants, PathUse},
-    state::LauncherState,
+    png_preview::png_preview_data, state::LauncherState,
     storage::{retry_transient_io, safe_join, validate_id},
 };
 use serde::{Deserialize, Serialize};
@@ -96,20 +96,6 @@ fn game_root(
     let instance = crate::instance_paths::target_instance(&data, version, instance_id)?;
     let root = crate::instance_paths::game_directory(&data.config, version, instance)?;
     Ok((crate::storage::checked_absolute(&root)?, instance.map(|item| item.id.clone())))
-}
-
-/// The guard of every command that writes into a game directory. Reading one
-/// stays possible while a restore waits to be finished.
-pub(crate) fn stopped_game_root(
-    state: &LauncherState,
-    root: &Path,
-    instance_id: Option<&str>,
-) -> Result<PathBuf, String> {
-    if let Some(id) = instance_id {
-        instances::require_no_pending_restore(state, id)?;
-    }
-    instances::require_directory_available(state, root)?;
-    state.games.require_directory_stopped(root, instance_id, false)
 }
 
 #[derive(Deserialize)]
@@ -281,23 +267,6 @@ fn png_data(path: &Path, limit: u64) -> Result<String, String> {
     png_preview_data(&bytes, 16384)
 }
 
-pub(crate) fn png_preview_data(bytes: &[u8], max_dimension: u32) -> Result<String, String> {
-    if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || &bytes[12..16] != b"IHDR" {
-        return Err(SCREENSHOT_INVALID.into());
-    }
-    let width = u32::from_be_bytes(bytes[16..20].try_into().map_err(|_| "PNG 宽度无效")?);
-    let height = u32::from_be_bytes(bytes[20..24].try_into().map_err(|_| "PNG 高度无效")?);
-    if width == 0
-        || height == 0
-        || width > max_dimension
-        || height > max_dimension
-        || u64::from(width) * u64::from(height) > 64 * 1024 * 1024
-    {
-        return Err(SCREENSHOT_TOO_LARGE.into());
-    }
-    Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
-}
-
 const MAX_SKIN_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
@@ -387,7 +356,7 @@ fn preview_profile_lock(data_dir: &Path) -> Result<Arc<tokio::sync::Mutex<()>>, 
     Ok(lock)
 }
 
-fn open_verified_client(download: &minecraft::Download) -> Result<Option<fs::File>, String> {
+fn open_verified_client(download: &crate::verified_downloads::Download) -> Result<Option<fs::File>, String> {
     use std::io::Seek;
     crate::storage::checked_absolute(&download.path)?;
     let mut file = match fs::File::open(&download.path) {
@@ -411,7 +380,7 @@ fn open_verified_client(download: &minecraft::Download) -> Result<Option<fs::Fil
     Ok(Some(file))
 }
 
-async fn verify_client(file: &minecraft::Download) -> Result<Option<fs::File>, String> {
+async fn verify_client(file: &crate::verified_downloads::Download) -> Result<Option<fs::File>, String> {
     let file = file.clone();
     tokio::task::spawn_blocking(move || open_verified_client(&file))
         .await
@@ -420,8 +389,8 @@ async fn verify_client(file: &minecraft::Download) -> Result<Option<fs::File>, S
 
 async fn preview_client_file(
     state: &LauncherState,
-    installed: &minecraft::Download,
-    cached: &minecraft::Download,
+    installed: &crate::verified_downloads::Download,
+    cached: &crate::verified_downloads::Download,
     fetch: impl std::future::Future<Output = Result<(), String>>,
 ) -> Result<fs::File, String> {
     if let Some(file) = verify_client(installed).await? {
@@ -434,7 +403,7 @@ async fn preview_client_file(
     }
     // A modified public JAR leaves the verified client under the same basename.
     if let Some(name) = installed.path.file_name() {
-        let private = minecraft::Download {
+        let private = crate::verified_downloads::Download {
             path: installed.path.with_file_name(".voxelight-client").join(name),
             ..installed.clone()
         };
@@ -463,12 +432,12 @@ async fn load_default_skin(
     let preview = crate::storage::checked_absolute(&state.data_dir.join("preview-cache"))?;
     let source = crate::source_select::passive_download_source(state, &config.download_source).await?;
     let (source_version, metadata) =
-        minecraft::resolve_preview_metadata(state, version_id, &root, &preview, &source)
+        crate::version_profiles::resolve_preview_metadata(state, version_id, &root, &preview, &source)
             .await
             .map_err(|e| format!("解析角色来源版本失败：{e}"))?;
     // A complete version keeps the client under its own name.
     let folder = metadata["_launcherClientId"].as_str().unwrap_or(&source_version);
-    let installed = minecraft::download_from(
+    let installed = crate::verified_downloads::download_from(
         &metadata["downloads"]["client"],
         &root,
         Some(&format!("versions/{folder}/{folder}.jar")),
@@ -478,14 +447,14 @@ async fn load_default_skin(
         return Err("官方客户端下载必须提供 URL 和有效文件大小".into());
     }
     let cache_name = format!("clients/{}.jar", installed.sha1);
-    let cached = minecraft::Download {
+    let cached = crate::verified_downloads::Download {
         path: safe_join(&preview, &cache_name)?,
         ..installed.clone()
     };
     // Passive preview does not add an active download task, toggle foreground
     // pause/cancel, or write game files. It uses the same bandwidth quota.
     let file = preview_client_file(state, &installed, &cached, async {
-        minecraft::ensure_preview_download(state.client()?, &cached, &state.control)
+        crate::verified_downloads::ensure_preview_download(state.client()?, &cached, &state.control)
             .await
             .map(|_| ())
     })
@@ -711,21 +680,6 @@ pub(crate) async fn toggle_world_datapack_for_state(
 }
 
 #[tauri::command]
-pub async fn list_quick_play_worlds(
-    state: State<'_, Arc<LauncherState>>,
-    version_id: String,
-    instance_id: Option<String>,
-) -> AppResult<Vec<QuickPlayWorld>> {
-    let state = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        minecraft::quick_play::list(&state, &version_id, instance_id.as_deref())
-    })
-    .await
-    .map_err(|e| expected(e.to_string()))?
-    .map_err(expected)
-}
-
-#[tauri::command]
 pub async fn list_worlds(
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
@@ -757,7 +711,7 @@ fn copy_content_checked(
     let mut buffer = [0; 128 * 1024];
     let mut copied = 0;
     loop {
-        instances::sync_checkpoint(state)?;
+        crate::file_inventory::sync_checkpoint(state)?;
         let n = input.read(&mut buffer).map_err(|e| e.to_string())?;
         if n == 0 {
             return Ok(copied);
@@ -773,7 +727,7 @@ fn hash(state: &LauncherState, path: &Path) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0; 128 * 1024];
     loop {
-        instances::sync_checkpoint(state)?;
+        crate::file_inventory::sync_checkpoint(state)?;
         let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
@@ -810,7 +764,7 @@ fn backup_world_inner(
     {
         return Err("世界备份需要保存为 .zip".into());
     }
-    let files = instances::collect_files_controlled(&world, Some(state))?;
+    let files = crate::file_inventory::collect_files_controlled(&world, Some(state))?;
     let total = files.iter().map(|file| file.size).sum();
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temporary = safe_join(
@@ -830,14 +784,14 @@ fn backup_world_inner(
             .unix_permissions(0o644)
             .large_file(true);
         for file in &files {
-            instances::sync_checkpoint(state)?;
+            crate::file_inventory::sync_checkpoint(state)?;
             archive
                 .start_file(format!("{folder}/{}", file.relative), options)
                 .map_err(|e| e.to_string())?;
             let source = fs::File::open(safe_join(&world, &file.relative)?).map_err(|e| e.to_string())?;
             copy_content(state, source, &mut archive)?;
         }
-        instances::sync_checkpoint(state)?;
+        crate::file_inventory::sync_checkpoint(state)?;
         archive
             .start_file(WORLD_MANIFEST, options)
             .map_err(|e| e.to_string())?;
@@ -851,13 +805,13 @@ fn backup_world_inner(
             .sync_all()
             .map_err(|e| e.to_string())?;
         inspect_world_archive_structure(&temporary)?;
-        if instances::collect_files_controlled(&world, Some(state))? != files {
+        if crate::file_inventory::collect_files_controlled(&world, Some(state))? != files {
             return Err("备份期间世界发生变化，请退出游戏后重试；原世界未改变".into());
         }
         if output.exists() {
             return Err("备份期间出现同名目标文件，未覆盖".into());
         }
-        instances::sync_checkpoint(state)?;
+        crate::file_inventory::sync_checkpoint(state)?;
         crate::storage::publish_archive_file(&temporary, &output)
             .map_err(|error| format!("无法提交备份：{error}"))?;
         Ok(WorldBackup {
@@ -1032,12 +986,12 @@ fn copy_world_files(
     state: &LauncherState,
     source: &Path,
     target: &Path,
-    files: &[instances::FileRecord],
+    files: &[crate::file_inventory::FileRecord],
 ) -> Result<(), String> {
     // Minecraft treats level.dat as the publication marker, even during a fallback copy.
     let pending = safe_join(target, &format!(".world-import-{}.part", uuid::Uuid::new_v4()))?;
     for file in files {
-        instances::sync_checkpoint(state)?;
+        crate::file_inventory::sync_checkpoint(state)?;
         let from = safe_join(source, &file.relative)?;
         let to = if file.relative == "level.dat" {
             pending.clone()
@@ -1051,14 +1005,14 @@ fn copy_world_files(
         output.sync_all().map_err(|e| e.to_string())?;
         drop(output);
         if copied != file.size || hash(state, &to)? != file.sha256 {
-            return Err(instances::COPY_MISMATCH.into());
+            return Err(crate::file_inventory::COPY_MISMATCH.into());
         }
     }
-    if instances::collect_files_controlled(source, Some(state))? != files {
-        return Err(instances::COPY_CHANGED.into());
+    if crate::file_inventory::collect_files_controlled(source, Some(state))? != files {
+        return Err(crate::file_inventory::COPY_CHANGED.into());
     }
     let level = safe_join(target, "level.dat")?;
-    instances::sync_checkpoint(state)?;
+    crate::file_inventory::sync_checkpoint(state)?;
     crate::storage::publish_archive_file(&pending, &level).map_err(|e| e.to_string())
 }
 
@@ -1067,12 +1021,12 @@ fn copy_world_fallback(
     root: &Path,
     source: &Path,
     destination: &Path,
-    files: &[instances::FileRecord],
+    files: &[crate::file_inventory::FileRecord],
 ) -> Result<(), String> {
     let outside = safe_join(root, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
     if let Ok(mut staged) = crate::staging::StagingDirectory::create(outside) {
         copy_world_files(state, source, staged.path(), files)?;
-        instances::sync_checkpoint(state)?;
+        crate::file_inventory::sync_checkpoint(state)?;
         if crate::storage::rename_owned_directory(staged.path(), destination).is_ok() {
             staged.preserve();
             return Ok(());
@@ -1128,7 +1082,7 @@ fn import_world_inner(
         );
     }
     let destination = safe_join(&saves, &folder)?;
-    crate::adopt::require_import_space(expanded_bytes, instances::available_space(&root))?;
+    crate::disk_space::require_import_space(expanded_bytes, crate::disk_space::available_space(&root))?;
     // Keep unfinished worlds outside saves, on the same volume.
     let stage = safe_join(root, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
     let mut staged = crate::staging::StagingDirectory::create(stage)?;
@@ -1147,7 +1101,7 @@ fn import_world_inner(
     let mut written = 0u64;
     let mut next_space_check = 0u64;
     for index in 0..archive.len() {
-        instances::sync_checkpoint(state)?;
+        crate::file_inventory::sync_checkpoint(state)?;
         let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
         let entry_name = entry.name().map_err(|e| e.to_string())?;
         let Some(relative) = entry_name.strip_prefix(&prefix).map(str::to_owned) else {
@@ -1176,9 +1130,9 @@ fn import_world_inner(
                 if written >= next_space_check {
                     next_space_check = written.saturating_add(4 * 1024 * 1024);
                     let remaining = expanded_bytes.saturating_sub(written);
-                    crate::adopt::require_import_space(
+                    crate::disk_space::require_import_space(
                         remaining,
-                        instances::available_space(&root),
+                        crate::disk_space::available_space(&root),
                     )?;
                 }
                 Ok(())
@@ -1195,19 +1149,19 @@ fn import_world_inner(
         }
         output.sync_all().map_err(|e| e.to_string())?;
     }
-    instances::sync_checkpoint(state)?;
+    crate::file_inventory::sync_checkpoint(state)?;
     let mut world = world_info(staged.path(), &folder)?;
     if let Some(error) = world.error.take() {
         return Err(error);
     }
-    instances::sync_checkpoint(state)?;
+    crate::file_inventory::sync_checkpoint(state)?;
     fs::create_dir_all(&saves).map_err(|e| e.to_string())?;
     if destination.exists() {
         staged.preserve();
         return Err("导入期间出现同名世界，未覆盖；暂存副本保留".into());
     }
     if let Err(error) = crate::storage::rename_owned_directory(staged.path(), &destination) {
-        let files = instances::collect_files_controlled(staged.path(), Some(state))?;
+        let files = crate::file_inventory::collect_files_controlled(staged.path(), Some(state))?;
         if let Err(copy_error) = copy_world_fallback(state, root, staged.path(), &destination, &files) {
             if copy_error == crate::downloads::CANCELLED {
                 return Err(copy_error);
@@ -1354,7 +1308,7 @@ fn import_verified_files<T>(
             entries.push(inspect(item, &temporary)?);
         }
         for (item, (temporary, _)) in plan.iter().zip(&staged) {
-            instances::sync_checkpoint(state)?;
+            crate::file_inventory::sync_checkpoint(state)?;
             crate::storage::publish_archive_file(temporary, &item.destination).map_err(|e| {
                 if item.destination.exists() { exists(&item.name) } else { e.to_string() }
             })?;
@@ -1512,7 +1466,7 @@ pub async fn import_local_resources(
             let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
             for folder in folders {
                 let directory = safe_join(&root, folder)?;
-                crate::resources::resource_transactions::require_no_pending(&directory)?;
+                crate::resource_transactions::require_no_pending(&directory)?;
             }
             let task = state
                 .control

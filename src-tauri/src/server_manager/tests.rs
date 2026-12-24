@@ -1,4 +1,4 @@
-use super::*;
+use crate::{process_identity as process, server_manager::*};
 
 #[test]
 fn c7_server_proxy_follows_the_global_game_mode_and_refuses_tls() {
@@ -94,7 +94,7 @@ fn v2_an_imported_server_runs_its_own_jar_and_never_the_vanilla_install() {
     // The whole imported arm, up to the end of the match.
     let imported = start.split_once("ServerSource::Imported =>").expect("an imported branch").1;
     let imported = imported.split_once("\n        };").expect("the end of the match").0;
-    assert!(imported.contains("minecraft::official_metadata("), "{imported}");
+    assert!(imported.contains("version_profiles::official_metadata("), "{imported}");
     assert!(!imported.contains("install_jar("), "{imported}");
     assert!(start.split_once("ServerSource::Vanilla =>").unwrap().1.split_once(',').unwrap().0.contains("install_jar("));
     assert!(start.contains("launch_args_in_dir(&definition, &settings, &dir)?"));

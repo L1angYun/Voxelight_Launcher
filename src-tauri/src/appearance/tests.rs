@@ -1,4 +1,4 @@
-use crate::{appearance::*, models::Persisted};
+use crate::{appearance::*, models::Persisted, settings::apply_preset_settings};
 
 #[test]
 fn portable_preset_omits_local_and_ignored_settings() {

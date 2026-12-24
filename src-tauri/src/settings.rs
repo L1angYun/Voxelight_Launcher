@@ -279,7 +279,7 @@ pub(crate) fn save_imported_preset_settings(
     settings: &serde_json::Map<String, Value>,
 ) -> Result<Config, String> {
     let mut config = state.snapshot()?.config;
-    crate::appearance::apply_preset_settings(&mut config, settings)?;
+    apply_preset_settings(&mut config, settings)?;
     save_config_candidate(state, config, None, false, Some(settings))
 }
 
@@ -427,7 +427,7 @@ pub(crate) fn save_config_candidate(
             // Apply under the final state lock on top of the latest saved
             // config so changes made while an import ran are not reverted.
             let mut latest = data.config.clone();
-            crate::appearance::apply_preset_settings(&mut latest, settings)?;
+            apply_preset_settings(&mut latest, settings)?;
             validate_rebased_config(state, &mut latest, &data.config)?;
             config = latest;
         }
@@ -541,4 +541,35 @@ thread_local! {
 /// Tells a field set to null from one the patch leaves alone.
 pub(crate) fn named<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(value: D) -> Result<Option<Option<T>>, D::Error> {
     serde::Deserialize::deserialize(value).map(Some)
+}
+
+// New settings stay local until they are known to be portable.
+pub(crate) fn portable_setting(name: &str) -> bool {
+    matches!(name,
+        "maxMemoryMb" | "memoryMode" | "minMemoryMb" | "versionIsolation" | "javaAutoDownload"
+        | "downloadConcurrency" | "downloadLimitKib" | "downloadSource" | "screenWidth" | "screenHeight"
+        | "theme" | "language" | "accentColor" | "accentSource" | "effects" | "worldScene"
+        | "worldMaterial" | "soundEnabled" | "notificationsEnabled" | "ambientLightEnabled" | "ambientLightIntensity"
+        | "backgroundBlur" | "backgroundDim" | "backgroundDrift" | "backgroundWorld" | "defaultSkin"
+    )
+}
+
+pub(crate) fn apply_preset_settings(
+    config: &mut Config,
+    settings: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let mut value = serde_json::to_value(&*config).map_err(|e| e.to_string())?;
+    let fields = value.as_object_mut().ok_or("config 必须是对象")?;
+    for (name, setting) in settings {
+        if portable_setting(name) {
+            fields.insert(name.clone(), setting.clone());
+        }
+    }
+    let mut applied: Config = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    // Folder availability is a scan result, not a saved setting.
+    for (after, before) in applied.game_folders.iter_mut().zip(&config.game_folders) {
+        after.available = before.available;
+    }
+    *config = applied;
+    Ok(())
 }

@@ -3,7 +3,7 @@ use crate::{
     errors::{AppResult, expected},
     models::Config,
     path_grants::{PathGrants, PathUse},
-    state::LauncherState,
+    settings::portable_setting, state::LauncherState,
 };
 use std::{fs, io::Write, path::Path, sync::Arc};
 use tauri::State;
@@ -80,17 +80,6 @@ pub fn set_launcher_background(
     set_launcher_background_inner(state.inner().as_ref(), path).map(Config::with_folder_availability).map_err(expected)
 }
 
-// New settings stay local until they are known to be portable.
-fn portable_setting(name: &str) -> bool {
-    matches!(name,
-        "maxMemoryMb" | "memoryMode" | "minMemoryMb" | "versionIsolation" | "javaAutoDownload"
-        | "downloadConcurrency" | "downloadLimitKib" | "downloadSource" | "screenWidth" | "screenHeight"
-        | "theme" | "language" | "accentColor" | "accentSource" | "effects" | "worldScene"
-        | "worldMaterial" | "soundEnabled" | "notificationsEnabled" | "ambientLightEnabled" | "ambientLightIntensity"
-        | "backgroundBlur" | "backgroundDim" | "backgroundDrift" | "backgroundWorld" | "defaultSkin"
-    )
-}
-
 pub(crate) fn export_launcher_config_inner(
     state: &LauncherState,
     path: String,
@@ -159,26 +148,6 @@ fn read_config_preset(
         }
     }
     Ok(settings)
-}
-
-pub(crate) fn apply_preset_settings(
-    config: &mut Config,
-    settings: &serde_json::Map<String, serde_json::Value>,
-) -> Result<(), String> {
-    let mut value = serde_json::to_value(&*config).map_err(|e| e.to_string())?;
-    let fields = value.as_object_mut().ok_or("config 必须是对象")?;
-    for (name, setting) in settings {
-        if portable_setting(name) {
-            fields.insert(name.clone(), setting.clone());
-        }
-    }
-    let mut applied: Config = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    // Folder availability is a scan result, not a saved setting.
-    for (after, before) in applied.game_folders.iter_mut().zip(&config.game_folders) {
-        after.available = before.available;
-    }
-    *config = applied;
-    Ok(())
 }
 
 #[derive(Clone, serde::Serialize)]

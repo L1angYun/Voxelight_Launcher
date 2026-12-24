@@ -12,47 +12,78 @@ mod connections;
 mod content;
 mod curseforge;
 mod curseforge_key;
+mod disk_space;
 mod download_commands;
 mod download_io;
 mod downloads;
 mod errors;
+mod file_inventory;
 mod game_folder_commands;
 mod game_folders;
+mod game_launch;
+mod game_libraries;
 mod game_window;
 mod game_process;
+mod installed_versions;
+mod instance_backups;
+mod instance_conversion;
 mod instance_creation;
+mod instance_dependencies;
+mod instance_export;
+mod instance_guards;
 mod instance_icon;
 mod instance_isolation;
+mod instance_java;
+mod instance_loader;
+mod instance_pack_update;
 mod instance_paths;
 mod instance_profiles;
+mod instance_records;
 mod instance_removal;
+mod instance_restore;
+mod instance_scan;
 mod instances;
 mod integrity;
+mod java_runtimes;
 mod jvm_arguments;
 mod launch_commands;
 mod launch_files;
 mod launcher_log;
 mod launcher_reset;
+mod loader_commands;
+mod loader_parents;
 mod loader_switch;
 mod loaders;
+mod local_resources;
+mod lwjgl;
+mod managed_pack;
+mod manifests;
 mod minecraft;
 mod memory;
 mod merged_profile;
+mod metadata_fetch;
 mod models;
 mod mod_metadata;
 mod modpacks;
+mod modrinth_api;
 mod nbt;
 mod network;
 mod network_check;
 mod network_commands;
 mod notifications;
+mod pack_export;
 mod pack_lock;
+mod pack_staging;
+mod pack_update;
 mod pack_update_plan;
 mod part_store;
 mod parts;
 mod patched_lwjgl;
 mod path_grants;
 mod platform;
+mod png_preview;
+mod process_identity;
+mod quick_play;
 mod request_ledger;
 mod request_pacing;
 mod process_output;
@@ -60,10 +91,19 @@ mod processes;
 mod proxy_detection;
 mod recycle_bin;
 mod redaction;
+mod resource_catalog;
+mod resource_deletion;
+mod resource_downloads;
+mod resource_projects;
 mod resource_request;
+mod resource_search;
 mod resource_targets;
+mod resource_tasks;
+mod resource_transactions;
+mod resource_updates;
 mod resources;
 mod running_games;
+mod runtime_cleanup;
 mod secrets;
 mod server_manager;
 mod servers;
@@ -75,9 +115,12 @@ mod standalone_fabric;
 mod state;
 mod storage;
 pub mod system_drive;
+mod test_points;
 mod turn_signal;
 mod updates;
+mod verified_downloads;
 mod version_context;
+mod version_profiles;
 mod weather;
 
 use std::{fs, path::Path};
@@ -347,62 +390,62 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             path_grants::choose_launcher_path,
             commands::bootstrap,
-            crate::settings::get_config,
+            settings::get_config,
             patched_lwjgl::get_patched_lwjgl_info,
-            crate::settings::mark_patched_lwjgl_notice_shown,
+            settings::mark_patched_lwjgl_notice_shown,
             memory::get_memory_overview,
-            crate::settings::save_config,
-            crate::settings::set_tour_completed,
-            crate::settings::save_appearance_config,
-            crate::launcher_reset::reset_launcher_state,
-            crate::launch_commands::list_versions,
-            crate::launch_commands::scan_versions,
-            crate::launch_commands::detect_java,
-            crate::instance_creation::create_instance,
-            crate::instance_creation::create_game_instance,
-            crate::instance_creation::create_instance_from_version,
-            crate::instance_creation::copy_instance,
-            crate::instance_creation::suggest_instance_name,
-            crate::instance_removal::delete_instance,
-            crate::instance_removal::list_instance_dependants,
-            crate::instance_removal::list_hidden_instances,
-            instances::list_interrupted_instances,
-            crate::instance_removal::restore_instance,
-            crate::instance_isolation::set_instance_isolation,
-            crate::game_folder_commands::set_active_game_folder,
-            crate::game_folder_commands::open_game_folder,
-            crate::game_folder_commands::list_game_folder_counts,
-            crate::game_folder_commands::remove_game_folder_settings,
+            settings::save_config,
+            settings::set_tour_completed,
+            settings::save_appearance_config,
+            launcher_reset::reset_launcher_state,
+            launch_commands::list_versions,
+            launch_commands::scan_versions,
+            launch_commands::detect_java,
+            instance_creation::create_instance,
+            instance_creation::create_game_instance,
+            instance_creation::create_instance_from_version,
+            instance_creation::copy_instance,
+            instance_creation::suggest_instance_name,
+            instance_removal::delete_instance,
+            instance_removal::list_instance_dependants,
+            instance_removal::list_hidden_instances,
+            instance_restore::list_interrupted_instances,
+            instance_removal::restore_instance,
+            instance_isolation::set_instance_isolation,
+            game_folder_commands::set_active_game_folder,
+            game_folder_commands::open_game_folder,
+            game_folder_commands::list_game_folder_counts,
+            game_folder_commands::remove_game_folder_settings,
             adopt::list_launcher_sources,
             adopt::inspect_launcher_source,
             adopt::import_launcher_instance,
             adopt::dismiss_launcher_suggestion,
-            crate::instance_removal::remove_instance,
-            crate::auth_commands::add_offline_account,
-            crate::auth_commands::select_account,
-            crate::auth_commands::remove_account,
-            crate::launch_commands::install_version,
-            crate::launch_commands::launch_game,
-            crate::game_folder_commands::open_folder,
-            crate::auth_commands::start_microsoft_login,
+            instance_removal::remove_instance,
+            auth_commands::add_offline_account,
+            auth_commands::select_account,
+            auth_commands::remove_account,
+            launch_commands::install_version,
+            launch_commands::launch_game,
+            game_folder_commands::open_folder,
+            auth_commands::start_microsoft_login,
             resources::install_resource,
             resources::resolve_resource_targets,
             resources::create_instance_for_resource,
             resources::get_resource_context,
-            resources::get_modrinth_project_details,
-            resources::get_modrinth_project_versions,
+            resource_projects::get_modrinth_project_details,
+            resource_projects::get_modrinth_project_versions,
             curseforge::get_curseforge_project_details,
             curseforge::get_curseforge_project_versions,
-            resources::list_local_resources,
-            resources::read_local_mod_icon,
-            resources::toggle_resource,
-            resources::delete_local_resources,
-            resources::check_resource_updates,
-            resources::cancel_resource_checks,
-            resources::update_resource,
-            resources::list_resource_update_history,
-            resources::rollback_resource_update,
-            resources::recover_resource_update,
+            local_resources::list_local_resources,
+            local_resources::read_local_mod_icon,
+            local_resources::toggle_resource,
+            local_resources::delete_local_resources,
+            resource_updates::check_resource_updates,
+            resource_updates::cancel_resource_checks,
+            resource_updates::update_resource,
+            resource_updates::list_resource_update_history,
+            resource_updates::rollback_resource_update,
+            resource_updates::recover_resource_update,
             auth_commands::begin_microsoft_login,
             auth_commands::poll_microsoft_login,
             auth_commands::cancel_auth_login,
@@ -416,8 +459,8 @@ pub fn run() {
             auth_commands::select_account_cape,
             auth_commands::set_service_secret,
             auth_commands::get_service_status,
-            crate::network_commands::test_proxy_connection,
-            crate::network_commands::detect_local_proxies,
+            network_commands::test_proxy_connection,
+            network_commands::detect_local_proxies,
             source_select::get_download_source_verdict,
             updates::check_launcher_update,
             updates::get_launcher_update_state,
@@ -425,41 +468,41 @@ pub fn run() {
             updates::download_launcher_update,
             updates::cancel_launcher_update,
             updates::install_launcher_update_and_exit,
-            crate::network_commands::set_proxy_credentials,
-            loaders::list_loader_versions,
-            loaders::install_loader,
-            loaders::install_optifine_installer,
-            crate::download_commands::reserve_launch_task,
-            resources::reserve_resource_task,
-            crate::download_commands::list_download_tasks,
-            crate::download_commands::set_download_paused,
-            crate::download_commands::cancel_download_task,
-            crate::download_commands::queue_install,
-            crate::download_commands::retry_download_task,
-            crate::download_commands::retry_failed_downloads,
-            crate::download_commands::clear_unfinished_downloads,
-            crate::download_commands::clear_download_history,
+            network_commands::set_proxy_credentials,
+            loader_commands::list_loader_versions,
+            loader_commands::install_loader,
+            loader_commands::install_optifine_installer,
+            download_commands::reserve_launch_task,
+            resource_tasks::reserve_resource_task,
+            download_commands::list_download_tasks,
+            download_commands::set_download_paused,
+            download_commands::cancel_download_task,
+            download_commands::queue_install,
+            download_commands::retry_download_task,
+            download_commands::retry_failed_downloads,
+            download_commands::clear_unfinished_downloads,
+            download_commands::clear_download_history,
             instances::update_instance,
             instance_icon::choose_instance_icon,
             instance_icon::read_instance_icon,
-            instances::convert_managed_instance,
-            instances::recover_instance_conversion,
-            instances::change_instance_loader,
-            instances::backup_instance,
-            instances::list_instance_backups,
-            instances::restore_instance_backup,
-            instances::recover_instance_restore,
-            instances::export_instance_zip,
+            instance_conversion::convert_managed_instance,
+            instance_conversion::recover_instance_conversion,
+            instance_loader::change_instance_loader,
+            instance_backups::backup_instance,
+            instance_backups::list_instance_backups,
+            instance_restore::restore_instance_backup,
+            instance_restore::recover_instance_restore,
+            instance_export::export_instance_zip,
             modpacks::list_modpack_versions,
             modpacks::list_curseforge_modpack_versions,
-            modpacks::pack_update::check_modpack_update,
-            modpacks::pack_update::plan_modpack_update,
-            modpacks::pack_update::apply_modpack_update,
+            pack_update::check_modpack_update,
+            pack_update::plan_modpack_update,
+            pack_update::apply_modpack_update,
             modpacks::import_modpack,
             modpacks::install_modrinth_modpack,
             modpacks::install_curseforge_modpack,
-            modpacks::plan_modrinth_export,
-            modpacks::export_modrinth_modpack,
+            pack_export::plan_modrinth_export,
+            pack_export::export_modrinth_modpack,
             processes::list_running_games,
             processes::stop_game,
             processes::diagnose_instance,
@@ -481,10 +524,10 @@ pub fn run() {
             server_manager::read_managed_server_logs,
             server_manager::import::inspect_server_import,
             server_manager::import::import_managed_server,
-            minecraft::install_java,
+            java_runtimes::install_java,
             content::get_default_skin,
             content::list_worlds,
-            content::list_quick_play_worlds,
+            quick_play::list_quick_play_worlds,
             content::backup_world,
             content::import_world,
             content::list_world_datapacks,
@@ -494,9 +537,9 @@ pub fn run() {
             content::list_screenshots,
             content::read_screenshot,
             content::import_local_resources,
-            resources::search_modrinth,
+            resource_search::search_modrinth,
             curseforge::search_curseforge,
-            curseforge::install_curseforge_resource,
+            resources::install_curseforge_resource,
             appearance::get_launcher_background,
             appearance::set_launcher_background,
             appearance::export_launcher_config,
