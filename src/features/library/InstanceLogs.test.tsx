@@ -236,8 +236,14 @@ describe("instance logs workspace", () => {
     });
     await analyze();
     expect(openDialog()).toBeNull();
-    const alert = container.querySelector(".vx-logs > .vx-collapse [role=alert]")!;
-    expect(alert).not.toBeNull();
+    const failure = () => container.querySelector(".vx-logs > .vx-collapse [role=alert]");
+    expect(failure()).not.toBeNull();
+    // The next start makes that answer stale as well.
+    launcher.last = "next";
+    await render();
+    expect(failure()).toBeNull();
+    await analyze();
+    const alert = failure()!;
 
     commandMock.mockImplementation(normal);
     await act(async () => { alert.querySelector("button")!.click(); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });

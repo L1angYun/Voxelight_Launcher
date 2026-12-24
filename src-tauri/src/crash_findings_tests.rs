@@ -117,8 +117,14 @@ fn names_missing_forge_mods() {
 #[test]
 fn names_the_jar_that_is_incomplete() {
     let pack = Pack::new().fabric("whole.jar", "whole", "Whole", &[]);
-    let logged = pack.log("[16:52:47] [main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: net.fabricmc.loader.impl.discovery.ModResolutionException: Mod discovery failed!\n\tat net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:63)\nCaused by: java.lang.RuntimeException: Error analyzing [E:\\game\\Aurora 湖畔\\mods\\entityculling-fabric-1.6.2.jar]: java.util.zip.ZipException: zip END header not found\n");
+    let half = pack.game().join("mods/entityculling-fabric-1.6.2.jar");
+    std::fs::write(&half, b"PK\x03\x04 only the beginning").unwrap();
+    let analyzed = "[16:52:47] [main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: net.fabricmc.loader.impl.discovery.ModResolutionException: Mod discovery failed!\n\tat net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:63)\nCaused by: java.lang.RuntimeException: Error analyzing [E:\\game\\Aurora 湖畔\\mods\\entityculling-fabric-1.6.2.jar]: java.util.zip.ZipException: zip END header not found\n";
+    let logged = pack.log(analyzed);
     assert_eq!((cause(&logged), subject(&logged)), (Some(Cause::BrokenJar), "entityculling-fabric-1.6.2.jar"));
+    // A library, or a file the player has already removed. "Delete this mod" would lead nowhere.
+    std::fs::remove_file(half).unwrap();
+    assert_eq!(cause(&pack.log(analyzed)), None);
 
     // Forge can stop without a word. The files themselves still tell.
     let quiet = "[main/INFO]: ModLauncher running\n[main/INFO]: ModLauncher starting\n";
@@ -220,6 +226,16 @@ fn tells_the_kinds_of_memory_apart() {
     let run = |text: &str, args: &str| explained(find(&Evidence { log: text, jvm_arguments: args, ..Default::default() }, pack.game())).unwrap();
     let metaspace = run("[16:50:23] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.OutOfMemoryError: Metaspace\n", "-XX:+UseG1GC -XX:MaxMetaspaceSize=96m");
     assert_eq!((metaspace.cause, metaspace.subject.as_deref()), (Cause::JavaOption, Some("-XX:MaxMetaspaceSize=96m")));
+    // Nobody set a limit, so the system had no more to give.
+    for area in ["Metaspace", "Compressed class space"] {
+        let found = run(&format!("[16:50:23] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.OutOfMemoryError: {area}\n"), "-XX:+UseG1GC");
+        assert_eq!((found.cause, found.subject), (Cause::SystemMemory, None), "{area}");
+    }
+    // More memory does not help code that asks for an impossible array.
+    let array = "[16:53:21] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.OutOfMemoryError: Requested array size exceeds VM limit\n";
+    assert_eq!(find(&Evidence { log: array, ..Default::default() }, pack.game()), None);
+    let asked = run(&format!("{array}\tat net.smarttex.SmartTextureCache.grow(SmartTextureCache.java:17)\n"), "");
+    assert_eq!((asked.cause, asked.subject.as_deref()), (Cause::ModFailed, Some("Smart Texture Cache")));
     let heap = run("[16:53:21] [Render thread/ERROR]: Out of memory\njava.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.class_310.method_1574(class_310.java:1957)\n", "");
     assert_eq!((heap.cause, heap.subject), (Cause::HeapMemory, None));
     let leak = run("[16:53:21] [Render thread/ERROR]: Out of memory\njava.lang.OutOfMemoryError: Java heap space\n\tat net.smarttex.SmartTextureCache.lambda$onInitializeClient$0(SmartTextureCache.java:17) ~[texturecache.jar:?]\n\tat net.smarttex.SmartTextureCache$$Lambda$4269/0x0000015f01bce000.onEndTick(Unknown Source) ~[?:?]\n", "");
@@ -398,6 +414,11 @@ fn the_loaders_advice_is_not_turned_around() {
     assert_eq!(cause(&advice("Replace mod 'Fabric API' (fabric-api) 0.80.0 with version 0.92.0 or later.")), Some(Cause::FabricApi));
     let forge = |range: &str| pack.log(&format!("[main/ERROR]: Missing or unsupported mandatory dependencies:\n\tMod ID: 'forge', Requested by: 'example', Expected range: '{range}', Actual version: '47.4.0'\n"));
     assert_eq!((cause(&forge("[47.5,)")), cause(&forge("(,47.3.6)")), cause(&forge("[47.0,47.3]"))), (Some(Cause::LoaderVersion), Some(Cause::LoaderAdvice), Some(Cause::LoaderAdvice)));
+    // An upper limit, or "newer than", is not "this version or newer" either.
+    for range in ["[47.5,48)", "(47.5,)", "[47.5]"] { assert_eq!(cause(&forge(range)), Some(Cause::LoaderAdvice), "{range}"); }
+    let wanted = |text: &str| cause(&pack.report(&format!("\tFailure message: Mod example requires forge {text}\n\t\tCurrently, forge is 47.4.0\n")));
+    assert_eq!(wanted("47.5 or above"), Some(Cause::LoaderVersion));
+    for text in ["above 47.5", "47.5 or above, and below 48", "between 47.5 (inclusive) and 48 (exclusive)", "47.5"] { assert_eq!(wanted(text), Some(Cause::LoaderAdvice), "{text}"); }
     let old = pack.log("[main/INFO]: start\nException in thread \"main\" net.fabricmc.loader.discovery.ModResolutionException: Mod aurora conflicts with fabric @ 0.40\n");
     assert_eq!(cause(&old), Some(Cause::LoaderAdvice));
 }
@@ -464,4 +485,56 @@ fn real_cases() {
         let found = explained(find(&Evidence { report: &report, log: &log, output: &output, native: &native, jvm_arguments: &args }, &game));
         println!("{}\t{}", case.file_name().unwrap().to_string_lossy(), serde_json::to_string(&found).unwrap());
     }
+}
+
+#[test]
+fn what_players_write_is_not_a_failure() {
+    let pack = Pack::new();
+    let calm: String = (0..12).map(|i| format!("[16:49:{:02}] [Render thread/INFO]: Created: 256x256x4 atlas {i}\n", i + 5)).collect();
+    for said in [
+        "[16:49:01] [Render thread/INFO]: [CHAT] <Aurora> Minecraft has crashed! OutOfMemoryError",
+        "[16:49:01] [Render thread/INFO]: [System] [CHAT] Welcome!\nMinecraft has crashed! OutOfMemoryError",
+        "[16:49:01] [Render thread/INFO] [minecraft/ChatComponent]: [CHAT] Game crashed! OutOfMemoryError",
+        "[16:49:01] [Server thread/INFO]: <Aurora> Minecraft has crashed! OutOfMemoryError",
+        "[16:49:01] [Server thread/INFO]: [Not Secure] <Aurora> Minecraft has crashed! OutOfMemoryError",
+    ] {
+        assert_eq!(cause(&pack.log(&format!("{said}\n{calm}"))), Some(Cause::NoError), "{said}");
+        let real = "[16:50:00] [Render thread/ERROR]: Out of memory\njava.lang.OutOfMemoryError: Java heap space\n";
+        assert_eq!(cause(&pack.log(&format!("{said}\n{calm}{real}"))), Some(Cause::HeapMemory), "{said}");
+    }
+}
+
+#[test]
+fn a_file_named_by_a_log_is_short_and_stays_in_the_game_folder() {
+    let pack = Pack::new();
+    let config = |name: &str| pack.report(&format!("ConfigLoadingException: Failed loading config file {name} of type COMMON for modid example\nCaused by: ParsingException: Not enough data available\n"));
+    assert_eq!(config("aurora/client.toml").unwrap().file.as_deref(), Some("config/aurora/client.toml"));
+    for name in ["../../outside.toml", "..\\outside.toml", "C:\\Windows\\win.ini", "/etc/passwd", "aurora/../../x.toml"] { assert_ne!(cause(&config(name)), Some(Cause::BrokenConfig), "{name}"); }
+    let long = "a".repeat(5_000);
+    let path = pack.game().join("config").join(&long);
+    for found in [
+        config(&format!("{long}.toml")),
+        pack.report(&format!("java.nio.file.AccessDeniedException: {}\n", path.display())),
+        pack.report(&format!("\tMod File: E:\\game\\mods\\{long}.jar\n\tFailure message: Example (example) has failed to load correctly\n")),
+    ] {
+        let found = found.unwrap();
+        assert!(found.file.as_deref().is_some_and(|file| file.chars().count() <= 161), "{found:?}");
+    }
+}
+
+#[test]
+fn an_option_leaves_the_launcher_without_its_value() {
+    let pack = Pack::new();
+    let lost = "[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path\n";
+    let own = find(&Evidence { log: lost, jvm_arguments: "-Dorg.lwjgl.librarypath=D:\\Aurora\\Private", ..Default::default() }, pack.game()).unwrap();
+    // The player sees what they wrote.
+    assert_eq!(own.subject.as_deref(), Some("-Dorg.lwjgl.librarypath=D:\\Aurora\\Private"));
+    assert_eq!(own.shared().subject.as_deref(), Some("-Dorg.lwjgl.librarypath"));
+    let option = |text: &str| Finding::about(Cause::JavaOption, text).shared().subject.unwrap();
+    for kept in ["-XX:MaxMetaspaceSize=96m", "-XX:+UseZGCC", "-Xmx512m"] { assert_eq!(option(kept), kept); }
+    assert_eq!(option("-XX:HeapDumpPath=D:\\Aurora\\dump.hprof"), "-XX:HeapDumpPath");
+    assert_eq!(option("-javaagent:D:\\Aurora\\agent.jar"), "-javaagent");
+    // Other findings name what the log says.
+    let found = Finding::about(Cause::ModFailed, "Aurora = Tools");
+    assert_eq!(found.shared(), found);
 }

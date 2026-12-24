@@ -194,7 +194,7 @@ describe("LumenContext", () => {
     expect(latest.open).toBe(false);
     expect(latest.wakeRequest).toBeNull();
 
-    await publishNotice({ kind: "error", code: "game.crashed", params: { ...race, name: "Pack" } });
+    await publishNotice({ kind: "error", code: "game.crashed", params: { ...race, name: "Pack", instanceId: "pack" } });
     expect(latest.open).toBe(true);
     expect(latest.wakeRequest?.autoSend).toBe(true);
     await act(async () => latest.closeLumen());
@@ -203,7 +203,7 @@ describe("LumenContext", () => {
     expect(latest.wakeRequest).toBeNull();
   });
 
-  it("wakes on an unnamed crash but ignores clean, unknown, and requested exits", async () => {
+  it("leaves a crash of an unknown instance to its notice, and ignores clean, unknown and requested exits", async () => {
     commandMock.mockResolvedValue(readyStatus);
     await mountProvider();
     expect(latest.managed).toBe(true);
@@ -212,9 +212,10 @@ describe("LumenContext", () => {
     await publishNotice({ kind: "info", code: "game.exited", params: { code: 1, requestedStop: true } });
     expect(latest.open).toBe(false);
     expect(latest.wakeRequest).toBeNull();
+    // Nothing says which instance it was, so the check could not keep to it.
     await publishNotice({ kind: "error", code: "game.exited", params: { code: -1 } });
-    expect(latest.open).toBe(true);
-    expect(latest.wakeRequest?.autoSend).toBe(true);
+    expect(latest.open).toBe(false);
+    expect(latest.wakeRequest).toBeNull();
   });
 
   it("names the crashed instance to the user but never puts a pack's title in the prompt", async () => {
@@ -240,11 +241,11 @@ describe("LumenContext", () => {
     await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, name: "Aurora", instanceId: "original" } });
     expect(latest.wakeRequest).toMatchObject({ autoSend: true, crashInstanceId: "original" });
     expect(latest.writableInstanceId).toBeUndefined();
-    await publishNotice({ kind: "error", code: "game.exited", params: { code: 1 } });
+    await publishNotice({ kind: "error", code: "game.exited", params: { code: 1, instanceId: "second" } });
     expect(latest.wakeRequest?.crashInstanceId).toBe("original");
     const first = latest.consumeWakeRequest;
     await act(async () => first());
-    expect(latest.wakeRequest?.crashInstanceId).toBeUndefined();
+    expect(latest.wakeRequest?.crashInstanceId).toBe("second");
     // A delayed acknowledgement from the first dialog cannot consume the next wake.
     await act(async () => first());
     expect(latest.wakeRequest?.id).toBe(2);
@@ -288,7 +289,7 @@ describe("LumenContext", () => {
     commandMock.mockResolvedValue(readyStatus);
     await mountProvider();
     const patchedLwjgl = { version: "3.3.3", sha256: "c6e8", persisted: true };
-    const crash = (params: Record<string, unknown>) => publishNotice({ kind: "error", code: "game.crashed", params });
+    const crash = (params: Record<string, unknown>) => publishNotice({ kind: "error", code: "game.crashed", params: { instanceId: "pack", ...params } });
     await crash({ code: null });
     await crash({ code: null, patchedLwjgl: {} });
     await crash({ code: null, patchedLwjgl, requestedStop: true });
@@ -308,14 +309,14 @@ describe("LumenContext", () => {
     await mountProvider();
     expect(latest.configured).toBe(true);
     expect(latest.proactive).toBe(false);
-    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1 } });
+    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, instanceId: "pack" } });
     expect(latest.open).toBe(false);
 
     commandMock.mockResolvedValue(readyStatus);
     await act(async () => { await latest.refreshStatus(); });
     expect(latest.proactive).toBe(true);
     expect(latest.open).toBe(false);
-    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1 } });
+    await publishNotice({ kind: "error", code: "game.crashed", params: { code: 1, instanceId: "pack" } });
     expect(latest.open).toBe(true);
   });
 });

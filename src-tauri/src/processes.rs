@@ -779,6 +779,11 @@ pub struct Diagnosis {
 }
 
 impl Diagnosis {
+    /// What leaves this computer: Lumen's answer from the tool, and a saved report.
+    pub(crate) fn shared(mut self) -> Self {
+        self.finding = self.finding.as_ref().map(Finding::shared);
+        self
+    }
     pub(crate) fn has_repair_target(&self) -> bool {
         match &self.finding {
             Some(finding) => finding.cause.repairable(),
@@ -794,7 +799,8 @@ fn classify(text: &str) -> DiagnosisKind {
     // Hardware and runtime inventory can name a working OpenGL backend
     // after an unrelated exception. Only classify the failure section.
     let lower = text.split("-- System Details --").next().unwrap_or_default().to_ascii_lowercase();
-    if lower.contains("outofmemoryerror") || lower.contains("could not reserve enough space") {
+    let exhausted = lower.split("outofmemoryerror").skip(1).any(|rest| !rest.starts_with(": requested array size"));
+    if exhausted || lower.contains("could not reserve enough space") {
         DiagnosisKind::Memory
     } else if lower.contains("unsupportedclassversionerror") || lower.contains("class file version")
     {
@@ -1319,7 +1325,7 @@ fn diagnostic_export_text(
         return Err(crate::errors::AppError::new("diagnostics.changed"));
     }
     // Render this exact checked value, even if more lines arrive during export.
-    let diagnosis = current.diagnosis;
+    let diagnosis = current.diagnosis.shared();
     Ok(render_diagnostic_report_for_locale(
         &diagnosis.topic,
         diagnosis.finding.as_ref(),

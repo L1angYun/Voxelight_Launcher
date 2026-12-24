@@ -73,7 +73,12 @@ impl Finding {
         Self { subject: Some(clip(&subject.into(), 160)), ..Self::new(cause) }
     }
     fn of_mod(cause: Cause, owner: &ModFile) -> Self {
-        Self { file: Some(owner.file.clone()).filter(|file| !file.is_empty()), ..Self::about(cause, owner.name.clone()) }
+        let found = Self::about(cause, owner.name.clone());
+        if owner.file.is_empty() { found } else { found.in_file(&owner.file) }
+    }
+    fn in_file(mut self, file: &str) -> Self {
+        self.file = Some(clip(file, 160));
+        self
     }
     fn detail(mut self, detail: Option<String>) -> Self {
         self.detail = detail.map(|text| clip(&text, 160));
@@ -82,6 +87,13 @@ impl Finding {
     fn items(mut self, items: Vec<String>) -> Self {
         self.items = items.into_iter().map(|line| clip(&line, 400)).take(8).collect();
         self
+    }
+    /// The same finding for Lumen and for a saved report. A Java argument can hold
+    /// a folder or a key, so it goes out without its value.
+    pub(crate) fn shared(&self) -> Self {
+        let mut told = self.clone();
+        if told.cause == Cause::JavaOption { told.subject = told.subject.map(|option| option_name(&option).to_owned()); }
+        told
     }
     /// The text that explains it, in `library:diagnosis`. A text only names what is known here.
     pub(crate) fn topic(&self) -> String {
@@ -219,6 +231,11 @@ const FATAL: [&str; 18] = [
     "The game failed to start because",
 ];
 
+/// What players and servers write, and what commands answer. It can contain any words.
+fn said(record: &str) -> bool {
+    record.contains("[CHAT] ") || (record.contains("[Server thread/INFO") && !record.contains("]: [STD"))
+}
+
 /// From the record that reports the end of the game to the end of the log.
 fn fatal_part(log: &str) -> &str {
     let Some(start) = failure_start(log) else { return "" };
@@ -236,11 +253,13 @@ fn fatal_part(log: &str) -> &str {
 /// The first such record counts: everything after it is a consequence.
 fn failure_start(log: &str) -> Option<usize> {
     let mut at = 0;
-    let mut record = 0;
+    let (mut record, mut chat) = (0, false);
     for line in log.split_inclusive('\n') {
-        if starts_record(line) { record = at; }
-        if FATAL.iter().any(|mark| line.contains(mark)) || java_message(line) {
-            return Some(record);
+        if starts_record(line) { (record, chat) = (at, said(line)); }
+        // Java writes to the same output without a time or a name in front.
+        let raw = java_message(line) || line.starts_with("Exception in thread \"") || line.starts_with("---- Minecraft Crash Report ----");
+        if raw || (!chat && FATAL.iter().any(|mark| line.contains(mark))) {
+            return Some(if chat { at } else { record });
         }
         at += line.len();
     }
@@ -310,6 +329,11 @@ fn plain(text: &str) -> String {
 
 fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path).trim()
+}
+
+/// A path from a log that cannot lead out of the folder it belongs to.
+fn stays_inside(path: &str) -> bool {
+    path.split(['/', '\\']).all(|part| !matches!(part, "" | "." | "..") && !part.contains(':'))
 }
 
 fn has_any(text: &str, marks: &[&str]) -> bool {
@@ -418,16 +442,16 @@ impl Mods {
         self.by_id(id).unwrap_or_else(|| ModFile { ids: vec![id.to_owned()], name: id.to_owned(), file: String::new(), several: false })
     }
 
-    /// Whether this JAR is here and shows no damage.
-    fn intact(&self, name: &str) -> bool {
+    /// Whether this JAR is here and its content is wrong. One that cannot be opened may be whole.
+    fn is_damaged(&self, name: &str) -> bool {
         let Some((_, path)) = self.paths().into_iter().find(|(file, _)| file.eq_ignore_ascii_case(name)) else { return false };
-        let Ok(file) = std::fs::File::open(path) else { return true };
+        let Ok(file) = std::fs::File::open(path) else { return false };
         let mut zip = match zip::ZipArchive::new(file) {
             Ok(zip) => zip,
-            Err(error) => return !damage(&error),
+            Err(error) => return damage(&error),
         };
         let mut left = 256 << 20;
-        (0..zip.len()).all(|i| match zip.by_index(i) {
+        !(0..zip.len()).all(|i| match zip.by_index(i) {
             Ok(entry) => match std::io::copy(&mut entry.take(left), &mut std::io::sink()) {
                 Ok(read) => { left -= read; true }
                 Err(error) => error.raw_os_error().is_some(),
@@ -464,6 +488,22 @@ fn own_arguments(arguments: &str) -> impl Iterator<Item = &str> {
 fn own_option(arguments: &str, kind: &[&str], part: &str) -> Option<String> {
     own_arguments(arguments)
         .find(|word| kind.iter().any(|start| word.starts_with(start)) && word.contains(part)).map(str::to_owned)
+}
+
+/// An argument without its value. A size after `-XX:` says nothing private and helps.
+fn option_name(option: &str) -> &str {
+    let value = match option.strip_prefix("-XX:") {
+        Some(rest) => rest.find('=').map(|at| at + 4),
+        None => option.find(['=', ':']).filter(|_| option.starts_with('-')),
+    };
+    let size = |text: &str| {
+        let digits = text.trim_end_matches(['k', 'K', 'm', 'M', 'g', 'G', 't', 'T']);
+        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+    };
+    match value {
+        Some(at) if !(option.starts_with("-XX:") && size(&option[at + 1..])) => &option[..at],
+        _ => option,
+    }
 }
 
 /// Java stopped before the game's own code ran.
@@ -660,6 +700,11 @@ fn push_new(list: &mut Vec<String>, value: impl Into<String>) {
     if list.len() < 64 && !value.is_empty() && !list.contains(&value) { list.push(value); }
 }
 
+/// The version in `[47.3.6,)`. No other range means "this version or newer".
+fn or_newer(range: &str) -> Option<String> {
+    version_in(range.trim().strip_prefix('[')?.strip_suffix(')')?.trim_end().strip_suffix(',')?)
+}
+
 fn forge_message(text: &str, mods: &Mods) -> Option<Finding> {
     let (mut needs, mut items, mut wrong) = (Vec::new(), Vec::new(), Vec::new());
     let mut loader: Option<(&'static str, Option<String>)> = None;
@@ -669,8 +714,7 @@ fn forge_message(text: &str, mods: &Mods) -> Option<Finding> {
         let by = between(line, "Requested by: '", "'").unwrap_or_default();
         push_new(&mut items, line.trim());
         if let Some(name) = loader_name(id) {
-            // `[47.3.6,)` starts with the lowest version, `(,47.3.6)` has none.
-            let lowest = between(line, "Expected range: '", "'").and_then(|range| version_in(range.split(',').next()?));
+            let lowest = between(line, "Expected range: '", "'").and_then(or_newer);
             let now = between(line, "Actual version: '", "'").unwrap_or_default();
             loader.get_or_insert((name, lowest.filter(|lowest| numbers(lowest) > numbers(now))));
         } else if platform_id(id) { push_new(&mut wrong, by); } else { push_new(&mut needs, id); }
@@ -688,7 +732,7 @@ fn forge_message(text: &str, mods: &Mods) -> Option<Finding> {
             let id = needed.split_whitespace().next().unwrap_or_default();
             push_new(&mut items, shown);
             if let Some(name) = loader_name(id) {
-                loader.get_or_insert((name, version_in(needed).filter(|_| !has_any(needed, &["below", "between"]))));
+                loader.get_or_insert((name, version_in(needed).filter(|_| needed.contains(" or above") && !has_any(needed, &["below", "between"]))));
             } else if platform_id(id) { push_new(&mut wrong, mod_name); } else { push_new(&mut needs, id); }
         }
     }
@@ -731,7 +775,7 @@ fn forge_failure(text: &str, mods: &Mods) -> Option<Finding> {
         let name = message.split(" (").next().filter(|name| id.is_some() && name.len() < 60);
         Some(match (owner, jar) {
             (Some(owner), _) => Finding::of_mod(Cause::ModFailed, &owner),
-            (None, Some(jar)) => Finding { file: Some(jar.clone()), ..Finding::about(Cause::ModFailed, name.unwrap_or(&jar)) },
+            (None, Some(jar)) => Finding::about(Cause::ModFailed, name.unwrap_or(&jar)).in_file(&jar),
             (None, None) => Finding::about(Cause::ModFailed, name?),
         }.items(vec![message.clone()]))
     })
@@ -759,7 +803,7 @@ fn old_forge_message(text: &str) -> Option<Finding> {
 }
 
 fn damaged(name: String) -> Finding {
-    Finding { file: Some(name.clone()), ..Finding::about(Cause::BrokenJar, name) }
+    Finding::about(Cause::BrokenJar, name.as_str()).in_file(&name)
 }
 
 fn broken_jar(text: &str, mods: &Mods) -> Option<Finding> {
@@ -777,7 +821,7 @@ fn broken_jar(text: &str, mods: &Mods) -> Option<Finding> {
         return if has_any(text, &ARCHIVE) { mods.broken().map(damaged) } else { None };
     };
     let name = file_name(path).to_owned();
-    (name.ends_with(".jar") && !mods.intact(&name)).then(|| damaged(name))
+    (name.ends_with(".jar") && mods.is_damaged(&name)).then(|| damaged(name))
 }
 
 // ---------------------------------------------------------------- exceptions
@@ -788,15 +832,17 @@ const DISK_FULL: [&str; 9] = ["No space left on device", "There is not enough sp
 /// Causes outside a mod's code: the disk, memory, Java, a settings file, the driver.
 fn surroundings(text: &str, arguments: &str, mods: &Mods, game: &Path) -> Option<Finding> {
     if has_any(text, &DISK_FULL) { return Some(Finding::new(Cause::DiskFull)); }
-    if text.contains("OutOfMemoryError") { return Some(out_of_memory(text, arguments, mods)); }
+    // An impossible array is a mistake in the code that asked for it.
+    if text.contains("OutOfMemoryError") && !text.contains("Requested array size exceeds VM limit") { return Some(out_of_memory(text, arguments, mods)); }
     if let Some(found) = wrong_java(text, mods) { return Some(found); }
     // A file that cannot be opened need not be damaged.
     if let Some(found) = denied(text, game) { return Some(found); }
-    if let Some(name) = between(text, "Failed loading config file ", " of type ") {
+    if let Some(name) = between(text, "Failed loading config file ", " of type ").filter(|name| stays_inside(name)) {
         let id = after(text, " for modid ").map(|rest| words(first_line(rest)).next().unwrap_or_default().to_owned());
         let owner = id.as_deref().map(|id| mods.known(id).name);
         let server = text.contains(" of type SERVER ");
-        return Some(Finding { file: Some(if server { name.to_owned() } else { format!("config/{name}") }), ..Finding::about(Cause::BrokenConfig, name) }.detail(owner));
+        let file = if server { name.to_owned() } else { format!("config/{name}") };
+        return Some(Finding::about(Cause::BrokenConfig, name).in_file(&file).detail(owner));
     }
     if let Some(found) = native_library(text, arguments) { return Some(found); }
     if has_any(text, &["GLFW error 65542", "GLFW error 65543", "The driver does not appear to support OpenGL", "Pixel format not accelerated"]) {
@@ -830,11 +876,11 @@ fn code(text: &str, mods: &Mods, game: &Path) -> Option<Finding> {
 
 fn out_of_memory(text: &str, arguments: &str, mods: &Mods) -> Finding {
     let limited = |part: &str| own_option(arguments, &["-XX:"], part).map(|option| Finding::about(Cause::JavaOption, option));
-    if text.contains("OutOfMemoryError: Metaspace") {
-        return limited("MaxMetaspaceSize").unwrap_or_else(|| Finding::about(Cause::JavaOption, "-XX:MaxMetaspaceSize")).detail(Some("Metaspace".into()));
-    }
-    if text.contains("OutOfMemoryError: Compressed class space") {
-        return limited("CompressedClassSpaceSize").unwrap_or_else(|| Finding::about(Cause::JavaOption, "-XX:CompressedClassSpaceSize")).detail(Some("Compressed class space".into()));
+    for (area, limit) in [("Metaspace", "MaxMetaspaceSize"), ("Compressed class space", "CompressedClassSpaceSize")] {
+        if text.contains(&format!("OutOfMemoryError: {area}")) {
+            // Without a limit of the player's own, the system had no more to give.
+            return limited(limit).map_or_else(|| Finding::new(Cause::SystemMemory), |found| found.detail(Some(area.into())));
+        }
     }
     if text.contains("direct buffer memory") || text.contains("Direct buffer memory") {
         if let Some(found) = limited("MaxDirectMemorySize") { return found.detail(Some("Direct buffer memory".into())); }
@@ -887,9 +933,9 @@ fn denied(text: &str, game: &Path) -> Option<Finding> {
     // Two paths are separated by an arrow, a reason by a colon after a space.
     let path = line.split(" -> ").next().unwrap_or(line).trim();
     let path = path.split(": ").next().unwrap_or(path).trim();
-    let inside = Path::new(path).strip_prefix(game).ok().map(|rest| rest.to_string_lossy().replace('\\', "/")).filter(|rest| !rest.is_empty());
+    let inside = Path::new(path).strip_prefix(game).ok().map(|rest| rest.to_string_lossy().replace('\\', "/")).filter(|rest| stays_inside(rest));
     let shown = inside.unwrap_or_else(|| file_name(path).to_owned());
-    Some(Finding { file: Some(shown.clone()), ..Finding::about(Cause::NoAccess, shown) })
+    Some(Finding::about(Cause::NoAccess, shown.as_str()).in_file(&shown))
 }
 
 fn mixin(text: &str, mods: &Mods) -> Option<Finding> {
@@ -922,7 +968,7 @@ fn damaged_config(text: &str, id: &str, mods: &Mods, game: &Path) -> Option<Find
         if bad { files.push(name); }
     }
     let [name] = &files[..] else { return None };
-    Some(Finding { file: Some(format!("config/{name}")), ..Finding::about(Cause::BrokenConfig, file_name(name)) }.detail(Some(mods.known(id).name)))
+    Some(Finding::about(Cause::BrokenConfig, file_name(name)).in_file(&format!("config/{name}")).detail(Some(mods.known(id).name)))
 }
 
 /// A settings file of a sensible size. Links are not followed.

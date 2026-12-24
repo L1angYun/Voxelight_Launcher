@@ -92,6 +92,24 @@ fn patched_lwjgl_survives_assistant_log_and_diagnosis_tail_limits() {
 }
 
 #[test]
+fn a_private_java_argument_stays_in_the_launcher() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (root, ctx) = fixture_context();
+        std::fs::write(root.path().join("game/instances/inst-1/logs/latest.log"),
+            "[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path\n").unwrap();
+        ctx.state.update(|data| {
+            data.instances[0].jvm_arguments = Some("-Dorg.lwjgl.librarypath=D:\\Aurora\\Private".into());
+            Ok(())
+        }).unwrap();
+        let report = tools::execute_tool(
+            &ctx, "diagnose_instance", &json!({"instanceId":"inst-1"}), tools::PermissionTier::ReadOnly, false,
+        ).await.unwrap();
+        assert_eq!((&report["finding"]["cause"], &report["finding"]["subject"]), (&json!("javaOption"), &json!("-Dorg.lwjgl.librarypath")));
+        assert!(!report.to_string().contains("Private"), "{report}");
+    });
+}
+
+#[test]
 fn a_crash_check_lists_versions_and_leaves_descriptions_out() {
     use std::io::Write;
     tokio::runtime::Runtime::new().unwrap().block_on(async {

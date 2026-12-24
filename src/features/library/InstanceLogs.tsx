@@ -105,6 +105,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     if (!latestGame) return;
     analysis.current += 1;
     setAnalyzing(false);
+    setAnalysisError("");
     setDiagnosis(null);
     setDiagnosisOpen(false);
   }, [latestGame]);

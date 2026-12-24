@@ -165,17 +165,18 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     lastNotice.current = notice;
     if (!configured || !proactive || !desktop || !isGameCrash(notice)) return;
     const { code: exitCode, instanceId, name, hint, patchedLwjgl } = notice.params ?? {};
+    // The check may see the crashed instance only, so it needs to know which one.
+    if (typeof instanceId !== "string") return;
     const code = typeof exitCode === "number" ? exitCode : "—";
     if (document.querySelector("dialog[open]:not(.vx-assistant-dialog), .vx-tour[data-present='true']")) return;
     const instance = data.instances.find((item) => item.id === instanceId);
-    const crashInstanceId = typeof instanceId === "string" ? instanceId : undefined;
     const target = instance?.name ?? (typeof name === "string" ? name : "Minecraft");
     openLumen({
       reason: t("shell:assistant.wake.crashReason", { target, code }),
-      crashInstanceId,
-      instanceId: crashInstanceId,
+      crashInstanceId: instanceId,
+      instanceId,
       instanceName: target,
-      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(crashInstanceId), code }), hint, patchedLwjgl, t),
+      prompt: withKnownCause(t("shell:assistant.wake.crashPrompt", { target: assistantTarget(instanceId), code }), hint, patchedLwjgl, t),
       autoSend: true,
     });
   }, [notice, configured, proactive, data.instances, openLumen, t]);

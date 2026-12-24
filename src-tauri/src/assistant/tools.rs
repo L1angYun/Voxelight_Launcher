@@ -1711,7 +1711,8 @@ async fn run_tool(
                 crate::processes::diagnose_instance_inner(&state, version_id, Some(id))
             })
             .await?
-            .map_err(ToolExecError::Failed)?;
+            .map_err(ToolExecError::Failed)?
+            .shared();
             let start = optional_u32(args, "startChar")?;
             let expected = optional_string(args, "windowId")?;
             if start.is_some() && expected.is_none() {

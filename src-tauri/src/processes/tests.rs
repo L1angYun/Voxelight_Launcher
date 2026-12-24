@@ -412,6 +412,20 @@ fn patched_lwjgl_disclosure_is_scoped_to_its_session_in_a_shared_directory() {
 }
 
 #[test]
+fn an_exported_report_names_an_option_without_its_value() {
+    let fixture = patched_session(Some(b"[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path\n"));
+    fixture.state.update(|data| {
+        for row in &mut data.instances { row.jvm_arguments = Some("-Dorg.lwjgl.librarypath=D:\\Aurora\\Private".into()); }
+        Ok(())
+    }).unwrap();
+    let shown = reviewed_diagnosis(&fixture.state, "1.21.1", Some("pack")).unwrap();
+    let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), &shown.review_hash, "now").unwrap();
+    fixture.cleanup();
+    assert!(shown.diagnosis.finding.unwrap().subject.unwrap().ends_with("Private"));
+    assert!(report.contains("-Dorg.lwjgl.librarypath") && !report.contains("Private"), "{report}");
+}
+
+#[test]
 fn repeated_shared_launch_does_not_move_the_first_sessions_boundary() {
     let fixture = patched_session(Some(b"other game log"));
     let reports = fixture.game.join("crash-reports");
@@ -1841,6 +1855,8 @@ fn diagnostics_identify_jvm_and_mod_failures_and_redact_credentials() {
     assert_eq!(classify("ModResolutionException"), DiagnosisKind::Mods);
     assert_eq!(classify("GLFW error"), DiagnosisKind::Graphics);
     assert_eq!(classify("AccessDeniedException"), DiagnosisKind::Directory);
+    // The code asked for an impossible array. More memory would not help.
+    assert_eq!(classify("java.lang.OutOfMemoryError: Requested array size exceeds VM limit"), DiagnosisKind::Unknown);
     assert_eq!(classify("Unclassified fixture"), DiagnosisKind::Unknown);
     assert_eq!(classify(""), DiagnosisKind::Empty);
     let value = redact("access_token=secret123 Authorization: Bearer123 password=private");

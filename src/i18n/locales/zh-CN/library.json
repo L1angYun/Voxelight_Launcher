@@ -482,7 +482,7 @@
                                         "title":  "缺少 Fabric API",
                                         "reason":  "有模组需要 Fabric API，但没有安装，或版本太旧",
                                         "firstSuggestion":  "安装适合当前 Minecraft 版本的 Fabric API",
-                                        "secondSuggestion":  "已经装了的话，把它更新到最新版本"
+                                        "secondSuggestion":  "已经装了的话，更新它"
                                     },
                       "loaderVersion":  {
                                             "title":  "{{subject}} 版本不符",
