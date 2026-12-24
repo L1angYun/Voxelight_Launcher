@@ -22,18 +22,20 @@ struct Reply {
     length: Option<Option<u64>>,
     /// A body in parts: (delay before the part in ms, the part). Replaces `body`.
     chunks: Option<Vec<(u64, Result<Vec<u8>, FetchError>)>>,
+    /// No answer at all: what the connection reported.
+    refused: Option<&'static str>,
 }
 
 fn ok(body: serde_json::Value) -> Reply {
-    Reply { status: 200, location: None, headers: vec![], body: body.to_string().into_bytes(), delay: Duration::ZERO, length: None, chunks: None }
+    Reply { status: 200, location: None, headers: vec![], body: body.to_string().into_bytes(), delay: Duration::ZERO, length: None, chunks: None, refused: None }
 }
 
 fn status(code: u16) -> Reply {
-    Reply { status: code, location: None, headers: vec![], body: vec![], delay: Duration::ZERO, length: None, chunks: None }
+    Reply { status: code, location: None, headers: vec![], body: vec![], delay: Duration::ZERO, length: None, chunks: None, refused: None }
 }
 
 fn moved(to: &str) -> Reply {
-    Reply { status: 302, location: Some(to.into()), headers: vec![], body: vec![], delay: Duration::ZERO, length: None, chunks: None }
+    Reply { status: 302, location: Some(to.into()), headers: vec![], body: vec![], delay: Duration::ZERO, length: None, chunks: None, refused: None }
 }
 
 fn delayed(reply: Reply, ms: u64) -> Reply {
@@ -78,6 +80,7 @@ impl Transport for Fake {
             if !reply.delay.is_zero() {
                 tokio::time::sleep(reply.delay).await;
             }
+            if let Some(error) = reply.refused { return Err(error.into()); }
             let header = |name: &str| reply.headers.iter().find(|(key, _)| *key == name).map(|(_, value)| value.clone());
             Ok(Response {
                 status: reply.status,
@@ -664,6 +667,8 @@ fn a_failed_beta_fallback_still_reports_the_exhausted_api_quota() {
         (vec![(FEED, feed(&[tag])), (&manifest, status(404))], "HTTP 404"),
         (vec![(FEED, feed(&[tag])), (&manifest, ok(release_json("v99.0.0-beta.3", SHA, 5)))], "发布标签与跳转链不一致"),
         (vec![(FEED, delayed(feed(&[tag]), 60_000))], super::checker::TIMED_OUT),
+        // An answer older than this very build cannot say that nothing newer exists.
+        (vec![(FEED, feed(&["v0.1.0", "v0.2.0-beta.1"]))], "早于当前版本"),
     ] {
         let fake = Fake::with(routes);
         let limit = RateLimit::default();
@@ -673,6 +678,17 @@ fn a_failed_beta_fallback_still_reports_the_exhausted_api_quota() {
         assert!(error.starts_with(checker::QUOTA_EXHAUSTED) && error.contains(cause), "{cause}: {error}");
         let app_error = check_error(error.clone());
         assert_eq!((app_error.code.as_str(), app_error.detail), ("update.rateLimited", Some(error)));
+        fake.done();
+    }
+}
+
+#[test]
+fn a_proxy_failure_behind_the_quota_is_reported_as_one() {
+    let proxy = "proxy.authentication";
+    for (channel, api, other) in [(Channel::Beta, API_RELEASES, FEED), (Channel::Stable, API_LATEST, MANIFEST_LATEST)] {
+        let fake = Fake::with(vec![(api, exhausted()), (other, Reply { refused: Some(proxy), ..status(200) })]);
+        let error = run(check_channel(&fake, Preference::GitHub, channel, None, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+        assert_eq!(check_error(error).code, proxy);
         fake.done();
     }
 }

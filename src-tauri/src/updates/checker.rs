@@ -140,6 +140,8 @@ async fn read_github(
     };
     // As in HSR, a failed fallback still reports the quota diagnosis and when it ends.
     in_time(Source::GitHub, GITHUB_DEADLINE, fallback).await.map(Answer::Release).map_err(|error| {
+        // A proxy that refuses is the cause to solve, and waiting for the quota would not.
+        if crate::errors::network::Error::is_code(&error) { return error; }
         let local = until.with_timezone(&chrono::Local).format("%H:%M");
         format!("{QUOTA_EXHAUSTED}（{local} 后恢复），改读更新信息也失败：{error}")
     })
@@ -154,6 +156,9 @@ async fn read_github_feed(transport: &dyn Transport, channel: Channel) -> Result
     }
     let feed = read_body(response, MAX_RELEASE_LIST_BYTES).await?;
     let tag = newest_feed_tag(&String::from_utf8_lossy(&feed)).ok_or("GitHub 发布订阅里没有可用的发布版本")?;
+    if super::manifest::parse_semver(&tag).is_none_or(|version| version < super::current_semver()) {
+        return Err("GitHub 发布订阅里的最新发布早于当前版本，无法确认最新测试版".into());
+    }
     read_tagged_manifest(transport, Source::GitHub, &tag, channel).await
 }
 
