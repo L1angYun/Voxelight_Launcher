@@ -4,6 +4,7 @@
 //! release" link when rate limited), checked at the same time in Auto mode.
 //! Every request is made here in Rust, through the user's proxy, with no
 //! automatic redirects.
+
 pub(crate) mod checker;
 pub(crate) mod download;
 pub(crate) mod helper;
@@ -13,16 +14,15 @@ pub(crate) mod process;
 pub(crate) mod sources;
 pub(crate) mod sweep;
 
-use crate::errors::AppResult;
-use crate::storage::LauncherState;
+use crate::{errors::AppResult, state::LauncherState};
 use futures_util::{FutureExt, StreamExt};
-use manifest::{parse_semver, Release, SemVer};
-#[cfg(test)]
-use manifest::Version;
+use manifest::{Release, SemVer, parse_semver};
 use serde::Serialize;
 use sources::{Request, Response, Transport};
 use std::sync::Arc;
 
+#[cfg(test)]
+use manifest::Version;
 pub(crate) const GITHUB_REPO: &str = "/L1angYun/Voxelight_Launcher";
 pub(crate) const GITEE_REPO: &str = "/L1angyun/Voxelight_Launcher";
 pub(crate) const API_LATEST: &str = "https://api.github.com/repos/L1angYun/Voxelight_Launcher/releases/latest";
@@ -193,7 +193,7 @@ impl HttpTransport {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(10))
             .user_agent(concat!("VoxelightLauncher/", env!("CARGO_PKG_VERSION"), " (updater)"));
-        crate::network::for_state_builder(state, builder)?
+        crate::state::for_state_builder(state, builder)?
             .build()
             .map(Self)
             .map_err(|_| "无法建立更新网络客户端".into())

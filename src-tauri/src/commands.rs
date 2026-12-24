@@ -1,15 +1,11 @@
 use crate::{
     client_id::builtin_client_id,
-    errors::{expected, AppResult},
-    minecraft,
-    models::*,
-    storage::{offline_uuid, safe_join, valid_username, validate_id, LauncherState},
+    errors::{AppResult, expected},
+    minecraft, models::*, state::LauncherState,
+    storage::{MAX_FOLDER_BYTES, MAX_FOLDER_CHARS, offline_uuid, safe_join, valid_username, validate_id, validate_version_folder_name},
 };
-use serde_json::{json, Value};
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use serde_json::{Value, json};
+use std::{path::{Path, PathBuf}, sync::Arc};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -216,7 +212,7 @@ pub struct AppearancePatch {
     world_material: Option<String>,
     world_weather: Option<String>,
     #[serde(default, deserialize_with = "named")]
-    weather_place: Option<Option<crate::weather::WeatherPlace>>,
+    weather_place: Option<Option<crate::models::WeatherPlace>>,
     accent_source: Option<String>,
     accent_color: Option<String>,
     sound_enabled: Option<bool>,
@@ -751,7 +747,7 @@ fn game_folder_to_open(config: &Config, path: &str) -> Result<PathBuf, String> {
     {
         return Err(crate::errors::GAME_FOLDER_NOT_FOUND.into());
     }
-    crate::processes::configured_game_root(Path::new(path)).map_err(|error| {
+    crate::storage::configured_game_root(Path::new(path)).map_err(|error| {
         eprintln!("[voxelight/game-folders] unusable folder {path}: {error}");
         format!(
             "{}{}",
@@ -950,7 +946,7 @@ pub async fn detect_java(state: Shared<'_>) -> Result<Vec<JavaRuntime>, String> 
 
 #[cfg(test)]
 fn installed_loader(config: &Config, version_id: &str) -> (String, String) {
-    let Ok(root) = crate::processes::configured_game_root(Path::new(&config.game_directory)) else {
+    let Ok(root) = crate::storage::configured_game_root(Path::new(&config.game_directory)) else {
         return ("vanilla".into(), String::new());
     };
     crate::resources::loader_context(&root, version_id)
@@ -994,19 +990,6 @@ pub(crate) fn validate_instance_name(name: &str) -> Result<String, String> {
         return Err("实例名需要为 1–80 个可显示字符".into());
     }
     Ok(name)
-}
-
-const MAX_FOLDER_CHARS: usize = 64;
-const MAX_FOLDER_BYTES: usize = crate::storage::MAX_ID_BYTES - ".json".len();
-
-/// The folder name must also fit the matching profile filename.
-pub(crate) fn validate_version_folder_name(name: &str) -> Result<String, String> {
-    let name = name.trim();
-    if name.contains(';') || name.len() > MAX_FOLDER_BYTES || name.chars().count() > MAX_FOLDER_CHARS {
-        return Err(crate::errors::INSTANCE_FOLDER_NAME_INVALID.into());
-    }
-    validate_id(name).map_err(|_| crate::errors::INSTANCE_FOLDER_NAME_INVALID.to_owned())?;
-    Ok(name.to_owned())
 }
 
 /// Shared by every path that creates a `versions/<folder>`: a named instance
@@ -1198,8 +1181,8 @@ pub(crate) fn rewrite_version_folder_profile_with<T>(
     commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&instance.game_folder))
-        .or_else(|_| crate::processes::configured_game_root(Path::new(&config.game_directory)))?;
+    let root = crate::storage::configured_game_root(Path::new(&instance.game_folder))
+        .or_else(|_| crate::storage::configured_game_root(Path::new(&config.game_directory)))?;
     let folder = &instance.version_id;
     let profile = version_folder_profile_value(state, &root, folder, installed_id, loader)?;
     replace_version_folder_profile(&root, folder, &profile, prepare, commit)
@@ -1218,7 +1201,7 @@ pub(crate) fn refresh_loader_libraries(
     let folder = &instance.version_id;
     let installed = version_folder_profile_value(state, root, folder, installed_id, loader)?;
     let path = safe_join(root, &format!("versions/{folder}/{folder}.json"))?;
-    let mut profile = crate::minecraft::parse_json(&crate::minecraft::read_local_profile(&path, folder)?)?;
+    let mut profile = crate::minecraft::parse_json(&crate::storage::read_local_profile(&path, folder)?)?;
     let before = profile.clone();
     if let (Some(own), Some(fresh)) = (profile["libraries"].as_array_mut(), installed["libraries"].as_array()) {
         // Old profiles list a JAR and its natives under one name.
@@ -1262,12 +1245,12 @@ fn replace_checked_profile<T>(
     let directory = safe_join(root, &format!("versions/{folder}"))?;
     let path = safe_join(&directory, &format!("{folder}.json"))?;
     let existing = std::fs::read(&path).map_err(|error| format!("无法读取实例版本配置：{error}"))?;
-    if expected.is_some_and(|hash| crate::instances::sha256_bytes(&existing) != hash) {
+    if expected.is_some_and(|hash| crate::storage::sha256_bytes(&existing) != hash) {
         return Err(crate::errors::STORAGE_STATE_CHANGED.into());
     }
     let current: Value = serde_json::from_slice(&existing)
         .map_err(|error| format!("实例版本配置无效：{error}"))?;
-    if !current["id"].as_str().is_some_and(|id| crate::instances::same_version_folder(root, id, folder)) {
+    if !current["id"].as_str().is_some_and(|id| crate::models::same_version_folder(root, id, folder)) {
         return Err("实例版本配置的 ID 与其文件夹不一致，已保留原文件".into());
     }
     let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
@@ -1303,8 +1286,8 @@ pub(crate) fn rewrite_version_folder_profile_at(
     let folder = instance.version_id.clone();
     validate_version_folder_name(&folder)?;
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&instance.game_folder))
-        .or_else(|_| crate::processes::configured_game_root(Path::new(&config.game_directory)))?;
+    let root = crate::storage::configured_game_root(Path::new(&instance.game_folder))
+        .or_else(|_| crate::storage::configured_game_root(Path::new(&config.game_directory)))?;
     let profile = version_folder_profile_value(state, &root, &folder, installed_id, loader)?;
     write_version_folder_profile_at(state, &root, directory, &folder, &profile)?;
     Ok(folder)
@@ -1438,7 +1421,7 @@ pub(crate) fn require_switchable_instance(
     }
     let config = state.snapshot()?.config;
     require_active_loader_folder(&config, instance)?;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     require_child_version(&root, &instance.version_id)?;
     require_own_version_profile(state, &root, &instance.version_id, base)
 }
@@ -1534,7 +1517,7 @@ pub async fn suggest_instance_name(
 ) -> AppResult<String> {
     validate_id(&game_version).map_err(expected)?;
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))
         .map_err(expected)?;
     Ok(default_instance_name(&root, &game_version, &loader))
 }
@@ -1645,7 +1628,7 @@ impl LoaderParents {
         let Ok(config) = state.snapshot().map(|data| data.config) else {
             return Self::default();
         };
-        match crate::processes::configured_game_root(Path::new(&config.game_directory)) {
+        match crate::storage::configured_game_root(Path::new(&config.game_directory)) {
             Ok(root) => Self::before_install(state, &root, &config.game_directory),
             Err(_) => Self::default(),
         }
@@ -1753,7 +1736,7 @@ where
         let derived_from = parents.derived_from(&installed_id, &name);
         state.update(|data| {
             if let Some(existing) = data.instances.iter_mut().find(|instance| {
-                crate::instances::matches_version_folder(instance, &config.game_directory, &name)
+                crate::models::matches_version_folder(instance, &config.game_directory, &name)
             }) {
                 existing.hidden = false;
                 existing.folder_missing_since = None;
@@ -1840,7 +1823,7 @@ pub(crate) fn create_instance_from_version_impl(
 ) -> Result<Instance, String> {
     validate_id(&version_id)?;
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     // Creating a new folder from an installed profile only reads the shared
     // versions/ tree. Other instances may keep running; only an operation on
     // the same folder needs its game stopped.
@@ -1924,8 +1907,8 @@ pub(crate) async fn copy_instance_inner(
         return crate::instances::clone_instance_for_state_locked(state, instance_id.to_owned(), clone_name)
             .await;
     }
-    let root = crate::processes::configured_game_root(Path::new(&source.game_folder))
-        .or_else(|_| crate::processes::configured_game_root(Path::new(&data.config.game_directory)))?;
+    let root = crate::storage::configured_game_root(Path::new(&source.game_folder))
+        .or_else(|_| crate::storage::configured_game_root(Path::new(&data.config.game_directory)))?;
     let name = match name.filter(|name| !name.trim().is_empty()) {
         Some(name) => validate_version_folder_name(name)?,
         None => unique_version_folder_name(&root, &format!("{} Copy", source.name), &source.version_id),
@@ -1936,7 +1919,7 @@ pub(crate) async fn copy_instance_inner(
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
     state.games.require_instance_stopped(instance_id)?;
-    let source_dir = crate::instances::checked_absolute(&safe_join(
+    let source_dir = crate::storage::checked_absolute(&safe_join(
         &root,
         &format!("versions/{}", source.version_id),
     )?)?;
@@ -1960,8 +1943,8 @@ pub(crate) async fn copy_instance_inner(
     .await
     .map_err(|error| format!("复制实例任务异常：{error}"))??;
     let profile_path = destination.join(format!("{name}.json"));
-    let owned_key = crate::instances::owned_profile_key(&profile_path);
-    let profile_hash = crate::instances::sha256_bytes(&prepared.profile);
+    let owned_key = crate::loader_switch::owned_profile_key(&profile_path);
+    let profile_hash = crate::storage::sha256_bytes(&prepared.profile);
     let directory = crate::storage::display_profile_path(&destination);
     let icon_path = source.icon_path.as_deref().map(|path| {
         crate::instance_icon::pack_icon_relative(
@@ -2062,14 +2045,14 @@ fn copy_version_folder(
     root: &Path,
     name: &str,
 ) -> Result<CopiedVersionFolder, String> {
-    let source_dir = crate::instances::checked_absolute(&safe_join(
+    let source_dir = crate::storage::checked_absolute(&safe_join(
         root,
         &format!("versions/{}", source.version_id),
     )?)?;
     let files = crate::instances::collect_instance_files_controlled(&source_dir, None)?;
     let staging_parent = safe_join(root, ".voxelight-staging")?;
     let staging = safe_join(&staging_parent, &format!(".copy-{}", uuid::Uuid::new_v4()))?;
-    let mut staging = crate::instances::StagingDirectory::create_locked(staging)?;
+    let mut staging = crate::staging::StagingDirectory::create_locked(staging)?;
     crate::instances::copy_into_owned_directory(&source_dir, staging.path(), &files)?;
     let profile_path = staging.path().join(format!("{}.json", source.version_id));
     let bytes = std::fs::read(&profile_path)
@@ -2134,7 +2117,7 @@ fn copy_version_folder(
     expected.push(crate::instances::FileRecord {
         relative: format!("{name}.json"),
         size: output.len() as u64,
-        sha256: crate::instances::sha256_bytes(&output),
+        sha256: crate::storage::sha256_bytes(&output),
     });
     #[cfg(test)]
     {
@@ -2307,7 +2290,7 @@ pub(crate) fn list_instance_dependants_inner(
     if !instance.is_version_folder() {
         return Ok(Vec::new());
     }
-    let root = crate::processes::configured_game_root(Path::new(&instance.game_folder))?;
+    let root = crate::storage::configured_game_root(Path::new(&instance.game_folder))?;
     dependant_names(&data, &root, &instance.version_id)
 }
 
@@ -2521,16 +2504,16 @@ pub(crate) fn delete_instance_with_owner(
         .cloned()
         .ok_or_else(|| crate::errors::INSTANCE_FOLDER_UNSAFE.to_string())?;
     let config = data.config.clone();
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
-    let root_identity = crate::processes::canonical_game_directory(&root)?;
-    let profile_identity = crate::processes::canonical_game_directory(&state.data_dir)?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
+    let root_identity = crate::storage::canonical_game_directory(&root)?;
+    let profile_identity = crate::storage::canonical_game_directory(&state.data_dir)?;
     crate::instances::require_no_pending_restore(state, instance_id)?;
     state.games.require_instance_stopped(instance_id)?;
     let directory = if instance.is_version_folder() {
         // Only the version folder itself is deleted: never the root's saves,
         // libraries or assets.
-        let owning_root = crate::processes::configured_game_root(Path::new(&instance.game_folder))?;
-        let directory = crate::instances::checked_absolute(&safe_join(
+        let owning_root = crate::storage::configured_game_root(Path::new(&instance.game_folder))?;
+        let directory = crate::storage::checked_absolute(&safe_join(
             &owning_root,
             &format!("versions/{}", instance.version_id),
         )?)?;
@@ -2571,12 +2554,12 @@ pub(crate) fn delete_instance_with_owner(
             .require_directory_stopped(&directory, Some(instance_id), false)?;
         directory
     } else {
-        let directory = crate::instances::checked_absolute(Path::new(&instance.game_directory))?;
-        let identity = crate::processes::canonical_game_directory(&directory)?;
-        let instances_dir = crate::processes::canonical_game_directory(
+        let directory = crate::storage::checked_absolute(Path::new(&instance.game_directory))?;
+        let identity = crate::storage::canonical_game_directory(&directory)?;
+        let instances_dir = crate::storage::canonical_game_directory(
             &safe_join(&root, "instances").map_err(|error| format!("{error}"))?,
         )?;
-        let relative = crate::processes::directory_tail(&identity, &instances_dir)
+        let relative = crate::storage::directory_tail(&identity, &instances_dir)
             .ok_or_else(|| crate::errors::INSTANCE_FOLDER_UNSAFE.to_string())?;
         let mut components = relative.components();
         let one_component = matches!(components.next(), Some(std::path::Component::Normal(_)))
@@ -2584,7 +2567,7 @@ pub(crate) fn delete_instance_with_owner(
         if !one_component
             || identity == root_identity
             || identity == profile_identity
-            || crate::processes::directory_tail(&identity, &root_identity)
+            || crate::storage::directory_tail(&identity, &root_identity)
                 .is_some_and(|tail| {
                     let first = tail
                         .components()
@@ -2621,7 +2604,7 @@ pub(crate) fn delete_instance_with_owner(
     let save = || state.update(|data| {
         data.instances.retain(|item| item.id != instance_id);
         if let Some(parent) = &instance.derived_from {
-            crate::instances::release_loader_parent(data, parent, &instance.game_folder);
+            crate::loader_switch::release_loader_parent(data, parent, &instance.game_folder);
         }
         Ok(data.instances.clone())
     });
@@ -2633,7 +2616,7 @@ pub(crate) fn delete_instance_with_owner(
 /// A stored display path is absolute; validate it the same way before using it
 /// in a running-game check.
 fn stored_path(value: &str) -> Result<PathBuf, String> {
-    crate::instances::checked_absolute(Path::new(value))
+    crate::storage::checked_absolute(Path::new(value))
 }
 
 #[cfg(test)]
@@ -2963,13 +2946,13 @@ pub(crate) fn set_instance_isolation_inner(
         return Err("只有版本文件夹实例可以切换游戏目录".into());
     }
     let config = data.config.clone();
-    let root = crate::processes::configured_game_root(Path::new(&current.game_folder))
-        .or_else(|_| crate::processes::configured_game_root(Path::new(&config.game_directory)))?;
-    let version_dir = crate::instances::checked_absolute(&safe_join(
+    let root = crate::storage::configured_game_root(Path::new(&current.game_folder))
+        .or_else(|_| crate::storage::configured_game_root(Path::new(&config.game_directory)))?;
+    let version_dir = crate::storage::checked_absolute(&safe_join(
         &root,
         &format!("versions/{}", current.version_id),
     )?)?;
-    let current_directory = crate::minecraft::game_directory(&config, &current.version_id, Some(&current))?;
+    let current_directory = crate::instance_paths::game_directory(&config, &current.version_id, Some(&current))?;
     state
         .games
         .require_directory_stopped(&current_directory, Some(instance_id), false)?;
@@ -3005,11 +2988,11 @@ pub(crate) fn set_instance_isolation_inner(
 /// copied to a temporary name and renamed only when complete, so a full disk or
 /// a cancelled copy never leaves a half world that a retry would skip.
 fn copy_shared_worlds(root: &Path, version_dir: &Path) -> Result<(), String> {
-    let shared = crate::instances::checked_absolute(&safe_join(root, "saves")?)?;
+    let shared = crate::storage::checked_absolute(&safe_join(root, "saves")?)?;
     if !shared.is_dir() {
         return Ok(());
     }
-    let target = crate::instances::checked_absolute(&safe_join(version_dir, "saves")?)?;
+    let target = crate::storage::checked_absolute(&safe_join(version_dir, "saves")?)?;
     let mut copied = 0;
     for entry in std::fs::read_dir(&shared).map_err(|error| format!("无法读取共享存档：{error}"))? {
         if copied >= 2000 {
@@ -3039,7 +3022,7 @@ pub(crate) fn cleanup_stale_world_copies(state: &LauncherState) {
         return;
     };
     for folder in config.game_folder_roots() {
-        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
+        let Ok(root) = crate::storage::configured_game_root(Path::new(&folder)) else {
             continue;
         };
         let Ok(versions) = safe_join(&root, "versions") else {
@@ -3052,7 +3035,7 @@ pub(crate) fn cleanup_stale_world_copies(state: &LauncherState) {
             let Ok(metadata) = std::fs::symlink_metadata(version.path()) else {
                 continue;
             };
-            if !metadata.is_dir() || crate::instances::checked_absolute(&version.path()).is_err() {
+            if !metadata.is_dir() || crate::storage::checked_absolute(&version.path()).is_err() {
                 continue;
             }
             let name = version.file_name();
@@ -3071,10 +3054,10 @@ pub(crate) fn cleanup_stale_world_copies(state: &LauncherState) {
             for entry in copies.flatten() {
                 let name = entry.file_name();
                 let path = entry.path();
-                if crate::instances::stage_token(&name.to_string_lossy(), ".voxelight-world-").is_none()
-                    || crate::instances::checked_absolute(&path).is_err()
+                if crate::staging::stage_token(&name.to_string_lossy(), ".voxelight-world-").is_none()
+                    || crate::storage::checked_absolute(&path).is_err()
                     || !path.is_dir()
-                    || !crate::instances::old_stage(&path)
+                    || !crate::staging::old_stage(&path)
                 {
                     continue;
                 }
@@ -3103,7 +3086,7 @@ pub(crate) fn keep_profile_backup(
     source: &Path,
 ) -> Result<PathBuf, String> {
     validate_id(id)?;
-    let folder = crate::instances::checked_absolute(&data_dir.join(PROFILE_BACKUP_FOLDER))?;
+    let folder = crate::storage::checked_absolute(&data_dir.join(PROFILE_BACKUP_FOLDER))?;
     std::fs::create_dir_all(&folder).map_err(|error| format!("无法创建版本配置备份目录：{error}"))?;
     let target = safe_join(&folder, &format!("{id}-{token}.json"))?;
     std::fs::copy(source, &target).map_err(|error| format!("无法备份版本配置：{error}"))?;
@@ -3125,7 +3108,7 @@ pub(crate) fn cleanup_stale_profile_backups(state: &LauncherState) {
         return;
     };
     for folder in config.game_folder_roots() {
-        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
+        let Ok(root) = crate::storage::configured_game_root(Path::new(&folder)) else {
             continue;
         };
         let Ok(versions) = safe_join(&root, "versions") else {
@@ -3169,7 +3152,7 @@ fn copy_world_atomically(root: &Path, source: &Path, target: &Path, name: &std::
     let temporary = stage.path().join("world");
     crate::instances::copy_snapshot(source, &temporary, &files)?;
     std::fs::create_dir_all(target).map_err(|error| format!("无法创建实例存档目录：{error}"))?;
-    crate::instances::rename_owned_directory(&temporary, &target.join(name))
+    crate::storage::rename_owned_directory(&temporary, &target.join(name))
         .map_err(|error| format!("无法提交存档 {}：{error}", name.to_string_lossy()))
 }
 
@@ -3470,8 +3453,8 @@ pub(crate) async fn reset_launcher_state_inner(
     }
     let shared_for_clear = state.clone();
     let cleared = tokio::task::spawn_blocking(move || {
-        let game_root = crate::processes::configured_game_root(Path::new(&old_game_dir)).ok();
-        let stores = crate::parts::startup_stores(&shared_for_clear.data_dir, game_root.as_deref());
+        let game_root = crate::storage::configured_game_root(Path::new(&old_game_dir)).ok();
+        let stores = crate::part_store::startup_stores(&shared_for_clear.data_dir, game_root.as_deref());
         shared_for_clear.control.clear_all_history(&stores)
     })
     .await;
@@ -3592,13 +3575,13 @@ fn registered_folder(
     state: &LauncherState, kind: &str, version_id: Option<&str>, instance_id: Option<&str>,
 ) -> Result<PathBuf, String> {
     if kind == "logs" {
-        return crate::instances::checked_absolute(&safe_join(&state.data_dir, "logs")?);
+        return crate::storage::checked_absolute(&safe_join(&state.data_dir, "logs")?);
     }
     let data = state.snapshot()?;
     if kind == "gameLogs" {
         let version = version_id.ok_or("未指定版本")?;
-        let instance = minecraft::target_instance(&data, version, instance_id)?;
-        let directory = minecraft::game_directory(&data.config, version, instance)?;
+        let instance = crate::instance_paths::target_instance(&data, version, instance_id)?;
+        let directory = crate::instance_paths::game_directory(&data.config, version, instance)?;
         let logs = safe_join(&directory, "logs")?;
         return Ok(if logs.is_dir() { logs } else { directory });
     }
@@ -3606,9 +3589,9 @@ fn registered_folder(
         let id = instance_id.ok_or("未指定实例")?;
         validate_id(id)?;
         let value = crate::instances::instance(&data, id)?;
-        return minecraft::game_directory(&data.config, &value.version_id, Some(&value));
+        return crate::instance_paths::game_directory(&data.config, &value.version_id, Some(&value));
     }
-    let root = crate::processes::configured_game_root(Path::new(&data.config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&data.config.game_directory))?;
     let directory = match kind {
         "game" => root,
         "instances" => safe_join(&root, "instances")?,
@@ -3619,7 +3602,7 @@ fn registered_folder(
         }
         _ => return Err("不支持的文件夹类型".into()),
     };
-    crate::instances::checked_absolute(&directory)
+    crate::storage::checked_absolute(&directory)
 }
 
 #[tauri::command]

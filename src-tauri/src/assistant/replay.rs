@@ -2,10 +2,11 @@
 //! The ordinary response carries only metadata. Display text is a separate,
 //! bounded projection, never an input to replay or tool dispatch.
 
-use super::profiles::ModelProfile;
+use crate::models::assistant::ModelProfile;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
+
 
 const INVALID: &str = "assistant.invalidReplay";
 const MAX_DISPLAY_BYTES: usize = 32 * 1024;
@@ -115,7 +116,7 @@ pub(super) fn display_text(raw: &str) -> Option<String> {
             matches!(c, '\n' | '\t') || (!c.is_control() && !invisible)
         })
         .collect();
-    let cleaned = crate::processes::redact(plain.trim());
+    let cleaned = crate::redaction::redact(plain.trim());
     let mut end = cleaned.len().min(MAX_DISPLAY_BYTES);
     while !cleaned.is_char_boundary(end) {
         end -= 1;

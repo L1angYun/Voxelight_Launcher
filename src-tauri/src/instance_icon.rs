@@ -1,12 +1,12 @@
 use crate::{
-    instances,
-    models::Instance,
-    path_grants::{choose_launcher_path, PathGrants, PathUse},
-    storage::{self, LauncherState},
+    instances, models::Instance,
+    path_grants::{PathGrants, PathUse, choose_launcher_path},
+    state::LauncherState, storage,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{fs, io::Read, path::Path, sync::Arc};
 use tauri::State;
+
 
 pub(crate) const PACK_ICON_LIMIT: usize = 512 * 1024;
 pub(crate) const PACK_ICON_SUBDIRECTORY: &str = ".voxelight-icon";
@@ -171,7 +171,7 @@ fn webp_image(bytes: &[u8]) -> Option<()> {
 }
 
 pub(crate) fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
-    let path = instances::checked_absolute(path).ok()?;
+    let path = crate::storage::checked_absolute(path).ok()?;
     let metadata = fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > limit as u64 {
         return None;
@@ -212,7 +212,7 @@ fn folder_icon(record: &Instance) -> Option<String> {
     if !record.is_version_folder() {
         return None;
     }
-    let root = crate::processes::configured_game_root(Path::new(&record.game_folder)).ok()?;
+    let root = crate::storage::configured_game_root(Path::new(&record.game_folder)).ok()?;
     let folder = storage::safe_join(&root, &format!("versions/{}", record.version_id)).ok()?;
     // PCL names every format Logo.png; HMCL and most packs use icon.*.
     ["PCL/Logo.png", "icon.png", "icon.jpg", "icon.jpeg", "icon.webp"]
@@ -333,7 +333,7 @@ mod tests {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/instance-icon-tests");
         fs::create_dir_all(&fixtures).unwrap();
         let owned =
-            instances::StagingDirectory::create(fixtures.join(uuid::Uuid::new_v4().to_string()))
+            crate::staging::StagingDirectory::create(fixtures.join(uuid::Uuid::new_v4().to_string()))
                 .unwrap();
         let root = owned.path();
         let data_dir = root.join("data");
@@ -392,7 +392,7 @@ mod tests {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/instance-icon-tests");
         fs::create_dir_all(&fixtures).unwrap();
         let owned =
-            instances::StagingDirectory::create(fixtures.join(uuid::Uuid::new_v4().to_string()))
+            crate::staging::StagingDirectory::create(fixtures.join(uuid::Uuid::new_v4().to_string()))
                 .unwrap();
         let game = owned.path().join("game");
         let png = include_bytes!("../icons/32x32.png").as_slice();

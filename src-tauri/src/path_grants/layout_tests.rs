@@ -1,9 +1,10 @@
 
 use super::*;
 
+
 #[test]
 fn game_folders_refuse_nesting_and_the_launcher_data_directory() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -35,7 +36,7 @@ fn game_folders_refuse_nesting_and_the_launcher_data_directory() {
 
 #[test]
 fn a_game_folder_candidate_must_hold_versions_be_empty_or_look_like_one() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -61,7 +62,7 @@ fn a_game_folder_candidate_must_hold_versions_be_empty_or_look_like_one() {
 
 #[test]
 fn a_relocated_legacy_modrinth_profile_is_refused_as_a_writable_game_folder() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),

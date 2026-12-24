@@ -1,32 +1,24 @@
 //! Modrinth installation and resource management share the launcher's game directory rules.
+
 use crate::{
-    downloads::{ResourceRequest, ResourceSource, ResourceTarget as ReservedTarget, CANCELLED},
-    errors::{expected, AppError, AppResult},
-    models::{
-        Instance, Persisted, ResourceDependency, ResourceProject, ResourceProjectDetails,
-        ResourceVersion,
-    },
-    storage::{safe_join, validate_id, LauncherState},
+    downloads::CANCELLED,
+    errors::{AppError, AppResult, expected, resources::{DISCOVER_REQUEST_INVALID, MODRINTH_NOT_FOUND, MODRINTH_RATE_LIMITED, MODRINTH_READ_FAILED, MODRINTH_UNREACHABLE, SEARCH_PAGE_LIMIT, VERSION_PAGE_LIMIT, no_compatible_version}},
+    models::{Instance, Persisted, ResourceDependency, ResourceProject, ResourceProjectDetails, ResourceVersion},
+    resource_request::{ResourceKind, ResourceRequest, ResourceSource, ResourceTarget as ReservedTarget, identifier, validate_resource_request},
+    state::LauncherState,
+    storage::{linked, safe_join, validate_id},
 };
 use futures_util::StreamExt;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha512};
 use std::{
-    collections::HashSet,
-    fs,
-    future::Future,
-    io::Read,
+    collections::HashSet, fs, future::Future, io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
+    sync::Arc, time::Duration,
 };
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
-use crate::errors::resources::{
-    DISCOVER_REQUEST_INVALID, MODRINTH_NOT_FOUND, MODRINTH_RATE_LIMITED, MODRINTH_READ_FAILED,
-    MODRINTH_UNREACHABLE, SEARCH_PAGE_LIMIT, VERSION_PAGE_LIMIT,
-};
 
 #[path = "resource_transactions.rs"]
 pub(crate) mod resource_transactions;
@@ -34,53 +26,6 @@ pub(crate) mod resource_transactions;
 const API: &str = "https://api.modrinth.com/v2";
 const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
 const MAX_RESOURCE_BYTES: u64 = 1024 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ResourceKind {
-    Mod,
-    ResourcePack,
-    Shader,
-}
-
-impl ResourceKind {
-    pub(crate) fn parse(value: &str) -> Result<Self, String> {
-        match value {
-            "mod" => Ok(Self::Mod),
-            "resourcepack" => Ok(Self::ResourcePack),
-            "shader" => Ok(Self::Shader),
-            "modpack" => Err("整合包需要解析清单、依赖及覆盖文件，当前不能直接安装。请使用专门的整合包导入流程。".into()),
-            _ => Err("不支持的资源类型".into()),
-        }
-    }
-
-    pub(crate) fn folder(self) -> &'static str {
-        match self {
-            Self::Mod => "mods",
-            Self::ResourcePack => "resourcepacks",
-            Self::Shader => "shaderpacks",
-        }
-    }
-
-    fn project_type(self) -> &'static str {
-        match self {
-            Self::Mod => "mod",
-            Self::ResourcePack => "resourcepack",
-            Self::Shader => "shader",
-        }
-    }
-
-    fn extension(self) -> &'static str {
-        if self == Self::Mod {
-            ".jar"
-        } else {
-            ".zip"
-        }
-    }
-
-    pub(crate) fn accepts(self, name: &str) -> bool {
-        name.to_ascii_lowercase().ends_with(self.extension())
-    }
-}
 
 #[derive(Deserialize)]
 struct Project {
@@ -285,13 +230,13 @@ pub(crate) fn resource_directory(
     // A request that names only a version still means the instance of that
     // version, exactly like launch. Otherwise a shared instance would receive
     // files in the version folder (or the reverse) depending on a global flag.
-    let instance = crate::minecraft::target_instance(data, version_id, instance_id)?;
+    let instance = crate::instance_paths::target_instance(data, version_id, instance_id)?;
     if let Some(instance) = instance {
         if instance.version_id != version_id {
             return Err("所选实例和 Minecraft 版本不一致，请重新选择".into());
         }
     }
-    let game_directory = crate::minecraft::game_directory(&data.config, version_id, instance)?;
+    let game_directory = crate::instance_paths::game_directory(&data.config, version_id, instance)?;
     reject_links(&game_directory)?;
     safe_join(&game_directory, kind.folder())
 }
@@ -307,29 +252,6 @@ fn reject_links(path: &Path) -> Result<(), String> {
                 return Err("资源目录包含符号链接或目录联接，拒绝访问外部目标".into());
             }
         }
-    }
-    Ok(())
-}
-
-pub(crate) fn linked(metadata: &fs::Metadata) -> bool {
-    let is_link = metadata.file_type().is_symlink();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        return is_link || metadata.file_attributes() & 0x400 != 0;
-    }
-    #[cfg(not(windows))]
-    is_link
-}
-
-fn identifier(value: &str) -> Result<(), String> {
-    if value.is_empty()
-        || value.len() > 128
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err("Modrinth 项目标识无效".into());
     }
     Ok(())
 }
@@ -424,7 +346,7 @@ pub(super) fn client(state: &LauncherState, download: bool) -> Result<reqwest::C
         Some(endpoints) => builder.resolve("cdn.modrinth.com", endpoints.cdn),
         None => builder,
     };
-    crate::network::for_state_builder(state, builder)?
+    crate::state::for_state_builder(state, builder)?
         .build()
         .map_err(|_| "无法建立 Modrinth 网络客户端".into())
 }
@@ -432,7 +354,7 @@ pub(super) fn client(state: &LauncherState, download: bool) -> Result<reqwest::C
 /// The Modrinth API origin. Discover, installs and Lumen's approval cards share its cooldown.
 pub(crate) fn modrinth_origin() -> Result<String, String> {
     let base = reqwest::Url::parse(&modrinth_api()).map_err(|_| MODRINTH_UNREACHABLE)?;
-    Ok(crate::parts::origin(&base))
+    Ok(crate::sources::origin(&base))
 }
 
 /// Keeps the wait a 429 or 503 answer asks for, for every later Modrinth request. True when
@@ -986,7 +908,7 @@ fn inheritance(
         }
         let bytes = fs::read(&path).map_err(|_| "无法读取 Minecraft 版本信息")?;
         #[cfg(test)]
-        crate::minecraft::note_profile_read(&path);
+        crate::storage::note_profile_read(&path);
         let json: Value = serde_json::from_slice(&bytes)
             .map(crate::merged_profile::normalized)
             .map_err(|_| "Minecraft 版本 JSON 无效")?;
@@ -1086,7 +1008,7 @@ pub(crate) fn detect_loader(json: &Value) -> Option<&'static str> {
 
 /// The version of `loader` a profile names: in the launcher's own metadata,
 /// in its libraries, or in the arguments Forge and NeoForge start with.
-fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a str> {
+pub(crate) fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a str> {
     // The library is what starts. Only Fabric and Quilt name it exactly like the build.
     let exact = matches!(loader, "fabric" | "quilt");
     let recorded = profile["launcherMetadata"]["loaderVersion"].as_str();
@@ -1190,19 +1112,19 @@ impl From<&str> for DownloadAttemptError {
 /// startup), so a part is never inside a staged copy and outlives a failed or
 /// cancelled install. None when the folder is elsewhere: those files download
 /// in one go, as before.
-pub(crate) fn resource_parts(state: &LauncherState, directory: &Path) -> Option<crate::parts::PartStore> {
+pub(crate) fn resource_parts(state: &LauncherState, directory: &Path) -> Option<crate::part_store::PartStore> {
     let data = state.snapshot().ok()?;
-    let game_root = crate::processes::configured_game_root(Path::new(&data.config.game_directory)).ok();
+    let game_root = crate::storage::configured_game_root(Path::new(&data.config.game_directory)).ok();
     let root = game_root
         .into_iter()
         .chain(std::iter::once(state.data_dir.clone()))
-        .find(|root| root.is_absolute() && crate::processes::directory_tail(directory, root).is_some())?;
+        .find(|root| root.is_absolute() && crate::storage::directory_tail(directory, root).is_some())?;
     let folder = root.join(".launcher-temp").join("parts");
     if root != state.data_dir {
         // Cleaned at startup even after the game directory setting changes.
-        crate::parts::remember(&state.data_dir, &folder);
+        crate::part_store::remember(&state.data_dir, &folder);
     }
-    Some(crate::parts::PartStore::new(folder))
+    Some(crate::part_store::PartStore::new(folder))
 }
 
 /// The message for a failed part transfer: the launcher's own wording for an
@@ -1243,8 +1165,8 @@ async fn download_resumable(
     url: &reqwest::Url,
     directory: &Path,
     expected: &str,
-    parts: &crate::parts::Reuse,
-    key: &crate::parts::PartKey,
+    parts: &crate::part_store::Reuse,
+    key: &crate::part_store::PartKey,
     client: &reqwest::Client,
     progress: Option<&ResourceProgress>,
 ) -> Result<Option<PathBuf>, String> {
@@ -1253,7 +1175,7 @@ async fn download_resumable(
     let open = || parts.store().open(key, file.size).ok().flatten();
     let Some(part) = open() else { return Ok(None) };
     let mut slot = Some(part);
-    let origin = crate::parts::origin(url);
+    let origin = crate::sources::origin(url);
     let control = &state.control;
     let untrusted = std::sync::atomic::AtomicBool::new(false);
     let (mut tries, mut failures) = (0, 0);
@@ -1267,10 +1189,10 @@ async fn download_resumable(
             let Some(part) = open() else { return Err(transfer_message(last, "Modrinth")) };
             slot = Some(part);
         }
-        if !slot.as_ref().is_some_and(crate::parts::ResumablePart::complete) {
-            crate::request_pacing::wait_for_download(control, &origin, MODRINTH_RATE_LIMITED).await?;
+        if !slot.as_ref().is_some_and(crate::part_store::ResumablePart::complete) {
+            crate::download_io::wait_for_download(control, &origin, MODRINTH_RATE_LIMITED).await?;
         }
-        let before = slot.as_ref().map(crate::parts::ResumablePart::mark);
+        let before = slot.as_ref().map(crate::part_store::ResumablePart::mark);
         let mut hash = Sha512::new();
         // Progress follows the bytes in place (segments land out of order),
         // not the in-order hash.
@@ -1301,7 +1223,7 @@ async fn download_resumable(
                     reject_links(directory)?;
                     state.control.checkpoint().await?;
                     let checked = safe_join(directory, &file.filename)?;
-                    crate::parts::publish_new_off_task(part, &checked)
+                    crate::part_store::publish_new_off_task(part, &checked)
                         .await
                         .map_err(|_| "下载期间出现同名文件或无法移入目标目录，已保留原文件，请重新检查资源目录")?;
                     // Back to its part if the stage is not committed.
@@ -1321,13 +1243,13 @@ async fn download_resumable(
         }
         // A cancel ends here; anything else may be tried again.
         state.control.checkpoint().await?;
-        if error == crate::parts::OVERRUN {
+        if error == crate::part_store::OVERRUN {
             // Bytes from an answer longer than the file are not continued.
             if let Some(part) = slot.take() {
                 part.discard();
             }
         }
-        let after = slot.as_ref().map(crate::parts::ResumablePart::mark);
+        let after = slot.as_ref().map(crate::part_store::ResumablePart::mark);
         if !crate::parts::progressed(before.as_ref(), after.as_ref()) {
             failures += 1;
         }
@@ -1335,7 +1257,7 @@ async fn download_resumable(
         let settled = error == crate::errors::network::Error::Authentication.code()
             || refused(&error)
             || error == crate::parts::SIZE_MISMATCH
-            || error == crate::parts::OVERRUN
+            || error == crate::part_store::OVERRUN
             || untrusted.load(std::sync::atomic::Ordering::SeqCst);
         if settled || failures >= RESOURCE_FAILURES || tries >= RESOURCE_TRIES {
             return Err(transfer_message(error, "Modrinth"));
@@ -1356,7 +1278,7 @@ async fn download_verified_progress(
     state: &LauncherState,
     file: &ResourceFile,
     directory: &Path,
-    parts: Option<&crate::parts::Reuse>,
+    parts: Option<&crate::part_store::Reuse>,
     kind: ResourceKind,
     client: reqwest::Client,
     progress: Option<&ResourceProgress>,
@@ -1413,15 +1335,15 @@ async fn download_verified_progress(
     }
     // 1 MiB or more: through a part outside the staged copy, so a failed or
     // cancelled install leaves it for the next one (U0266).
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &expected, file.size)
-        .filter(|_| file.size >= crate::parts::RESUME_MIN);
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &expected, file.size)
+        .filter(|_| file.size >= crate::part_store::RESUME_MIN);
     if let (Some(parts), Some(key)) = (parts, key.as_ref()) {
         if let Some(path) = download_resumable(state, file, &url, directory, &expected, parts, key, &client, progress).await? {
             return Ok(path);
         }
     }
     let mut last_error = "下载 Modrinth 资源失败，请重试".to_owned();
-    let origin = crate::parts::origin(&url);
+    let origin = crate::sources::origin(&url);
     for attempt in 0..3 {
         state.control.checkpoint().await?;
         let temp = safe_join(
@@ -1432,7 +1354,7 @@ async fn download_verified_progress(
             let mut part = crate::download_io::DownloadPart::create(temp)
                 .map_err(|_| "无法创建资源临时文件")?;
             let _connection = loop {
-                crate::request_pacing::wait_for_download(&state.control, &origin, MODRINTH_RATE_LIMITED).await?;
+                crate::download_io::wait_for_download(&state.control, &origin, MODRINTH_RATE_LIMITED).await?;
                 let permit = state.control.connection().await?;
                 if crate::request_pacing::cooldown(&origin).is_none() {
                     break permit;
@@ -1561,7 +1483,7 @@ pub(crate) fn resource_target(
     kind: ResourceKind,
 ) -> AppResult<ResourceTarget> {
     let data = state.snapshot()?;
-    let instance = crate::minecraft::target_instance(&data, version_id, instance_id)?;
+    let instance = crate::instance_paths::target_instance(&data, version_id, instance_id)?;
     let directory = resource_directory(&data, version_id, instance_id, kind)?;
     let root = crate::minecraft::metadata_root(&data, instance)?;
     let (minecraft, detected_loader) = context_for_version_for(state, &root, version_id)?;
@@ -1639,7 +1561,7 @@ pub(crate) fn resource_context(
     instance_id: Option<&str>,
 ) -> AppResult<ResourceContext> {
     let data = state.snapshot()?;
-    let instance = crate::minecraft::target_instance(&data, version_id, instance_id)?;
+    let instance = crate::instance_paths::target_instance(&data, version_id, instance_id)?;
     resource_directory(&data, version_id, instance_id, ResourceKind::Mod)?;
     let root = crate::minecraft::metadata_root(&data, instance)?;
     let (game_version, loader) = context_for_version_for(state, &root, version_id)?;
@@ -1647,16 +1569,6 @@ pub(crate) fn resource_context(
         game_version,
         loader,
     })
-}
-
-pub(crate) fn no_compatible_version(game: &str, loader: Option<&str>) -> AppError {
-    AppError::new("resource.noCompatibleVersion")
-        .with_param("gameVersion", game)
-        .with_param("loader", loader.unwrap_or("vanilla"))
-        .with_detail(format!(
-            "没有适用于 Minecraft {game} / {} 的兼容版本",
-            loader.unwrap_or("vanilla")
-        ))
 }
 
 fn version_lite(version: &Version) -> crate::resource_targets::VersionLite {
@@ -1674,18 +1586,18 @@ fn target_running(
     data: &Persisted,
     version_id: &str,
     instance_id: Option<&str>,
-    running: &[crate::processes::RunningGame],
+    running: &[crate::running_games::RunningGame],
 ) -> bool {
-    let instance = crate::minecraft::target_instance(data, version_id, instance_id)
+    let instance = crate::instance_paths::target_instance(data, version_id, instance_id)
         .ok()
         .flatten();
-    let directory = crate::minecraft::game_directory(&data.config, version_id, instance)
-        .and_then(|path| crate::processes::canonical_game_directory(&path)).ok();
+    let directory = crate::instance_paths::game_directory(&data.config, version_id, instance)
+        .and_then(|path| crate::storage::canonical_game_directory(&path)).ok();
     running.iter().any(|game| {
         (instance_id.is_some() && game.instance_id.as_deref() == instance_id)
             || directory
                 .as_ref()
-                .is_some_and(|directory| crate::processes::same_canonical_directory(directory, Path::new(&game.game_directory)))
+                .is_some_and(|directory| crate::storage::same_canonical_directory(directory, Path::new(&game.game_directory)))
     })
 }
 
@@ -1700,8 +1612,8 @@ pub(crate) fn require_resource_stopped(
         crate::instances::require_no_pending_restore(state, &id)?;
     }
     let data = state.snapshot()?;
-    let instance = crate::minecraft::target_instance(&data, version_id, instance_id)?;
-    let game = crate::minecraft::game_directory(&data.config, version_id, instance)?;
+    let instance = crate::instance_paths::target_instance(&data, version_id, instance_id)?;
+    let game = crate::instance_paths::game_directory(&data.config, version_id, instance)?;
     recover_game_deletions(state, &game)?;
     Ok(())
 }
@@ -1714,9 +1626,9 @@ pub(crate) fn require_target_stopped(
     instance_id: Option<&str>,
 ) -> AppResult<Option<String>> {
     let data = state.snapshot()?;
-    let instance = crate::minecraft::target_instance(&data, version_id, instance_id)
+    let instance = crate::instance_paths::target_instance(&data, version_id, instance_id)
         .map_err(|error| crate::errors::expected(error))?;
-    let directory = crate::minecraft::game_directory(&data.config, version_id, instance)?;
+    let directory = crate::instance_paths::game_directory(&data.config, version_id, instance)?;
     if instance.is_none() {
         crate::instances::require_version_available(state, Path::new(&data.config.game_directory), version_id)?;
     }
@@ -1749,7 +1661,7 @@ pub(crate) fn target_candidates(
             running: target_running(&data, &instance.version_id, Some(&instance.id), &running),
         });
     }
-    let root = crate::processes::configured_game_root(Path::new(&data.config.game_directory)).ok();
+    let root = crate::storage::configured_game_root(Path::new(&data.config.game_directory)).ok();
     let instance_versions: HashSet<_> = data
         .instances
         .iter()
@@ -1902,7 +1814,7 @@ pub(crate) fn with_free_folder_name(
     mut plan: crate::resource_targets::ResourceTargetPlan,
 ) -> crate::resource_targets::ResourceTargetPlan {
     let root = state.snapshot()
-        .and_then(|data| crate::processes::configured_game_root(Path::new(&data.config.game_directory)));
+        .and_then(|data| crate::storage::configured_game_root(Path::new(&data.config.game_directory)));
     if let (Some(suggestion), Ok(root)) = (&mut plan.suggestion, root) {
         suggestion.name = crate::commands::unique_version_folder_name_unless(&root, &suggestion.name, "instance", |name| {
             // Only a reservation can be resolved by trying another name.
@@ -1953,56 +1865,10 @@ pub async fn reserve_resource_task(
         .await
 }
 
-pub(crate) fn validate_resource_request(request: &ResourceRequest) -> AppResult<()> {
-    let kind = ResourceKind::parse(&request.resource_type)?;
-    match request.source {
-        ResourceSource::Modrinth => identifier(&request.project_id)?,
-        ResourceSource::Curseforge => { crate::curseforge::project_id(&request.project_id)?; }
-    }
-    match &request.target {
-        ReservedTarget::Existing { version_id, instance_id, file_id, resource_version_id } => {
-            validate_id(version_id)?;
-            if let Some(instance_id) = instance_id { validate_id(instance_id)?; }
-            if let Some(pinned) = resource_version_id {
-                if request.source != ResourceSource::Modrinth || file_id.is_some() {
-                    return Err("资源文件标识无效".into());
-                }
-                identifier(pinned)?;
-            }
-            if let Some(file) = file_id {
-                if request.source != ResourceSource::Curseforge || !(1..=u64::from(u32::MAX)).contains(file) {
-                    return Err("资源文件标识无效".into());
-                }
-            }
-        }
-        ReservedTarget::Create { game_version, loader, loader_version, name, resource_version_id, file_id } => {
-            match request.source {
-                ResourceSource::Modrinth if file_id.is_none() => {
-                    if let Some(id) = resource_version_id { identifier(id)?; }
-                }
-                ResourceSource::Curseforge if resource_version_id.is_none() && file_id.is_some_and(|id| (1..=u64::from(u32::MAX)).contains(&id)) => {}
-                _ => return Err("资源文件标识无效".into()),
-            }
-            validate_id(game_version)?;
-            validate_id(loader)?;
-            if !["fabric", "quilt", "forge", "neoforge"].contains(&loader.as_str())
-                && !(loader == "vanilla" && kind != ResourceKind::Mod)
-            {
-                return Err(no_compatible_version(game_version, Some(loader)));
-            }
-            if let Some(version) = loader_version.as_deref().filter(|version| !version.is_empty()) {
-                validate_id(version)?;
-            }
-            crate::commands::validate_version_folder_name(name)?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn resource_create_folder(state: &LauncherState, name: &str, game_version: &str) -> AppResult<String> {
-    let name = crate::commands::validate_version_folder_name(name)?;
+    let name = crate::storage::validate_version_folder_name(name)?;
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     if name.eq_ignore_ascii_case(game_version) || crate::commands::folder_name_taken(&root, &name) {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
@@ -3109,7 +2975,7 @@ fn recover_resource_update_inner(
     instance_id: Option<&str>,
     kind: ResourceKind,
     update_id: &str,
-    running: &[crate::processes::RunningGame],
+    running: &[crate::running_games::RunningGame],
 ) -> AppResult<resource_transactions::RollbackResult> {
     let data = state.snapshot()?;
     let directory = resource_directory(&data, version_id, instance_id, kind)?;
@@ -3117,7 +2983,7 @@ fn recover_resource_update_inner(
         return Err(AppError::new(crate::errors::RESOURCE_RECOVERY_RUNNING)
             .with_detail("此目标的游戏仍在运行，请先退出游戏再恢复资源。"));
     }
-    if let Some(instance) = crate::minecraft::target_instance(&data, version_id, instance_id)? {
+    if let Some(instance) = crate::instance_paths::target_instance(&data, version_id, instance_id)? {
         crate::instances::require_no_pending_restore(state, &instance.id)?;
     } else {
         crate::instances::require_version_available(state, Path::new(&data.config.game_directory), version_id)?;
@@ -3225,7 +3091,7 @@ pub(crate) async fn list_local_resources_for_state(
 }
 
 fn move_toggled_resource(source: &Path, target: &Path) -> Result<(), String> {
-    crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(source, target))
+    crate::storage::retry_transient_io(|| crate::storage::publish_archive_file(source, target))
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::AlreadyExists || target.exists() {
                 same_name_error(&target.file_name().unwrap_or_default().to_string_lossy())
@@ -3484,7 +3350,7 @@ async fn delete_local_resources_inner(
             return Ok(DeleteResourcesResult { deleted: file_names });
         }
         delete_batch_using(&logs, &paths, &file_names, &folders, |from, to| {
-            crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(from, to))
+            crate::storage::retry_transient_io(|| crate::storage::publish_archive_file(from, to))
         })?;
         Ok(DeleteResourcesResult { deleted: file_names })
     })
@@ -3517,7 +3383,7 @@ fn write_delete_intent(path: &Path, intent: &DeleteIntent) -> std::io::Result<fs
     file.lock()?;
     file.write_all(&serde_json::to_vec(intent)?)?;
     file.sync_all()?;
-    crate::instances::publish_archive_file(&temporary, path)?;
+    crate::storage::publish_archive_file(&temporary, path)?;
     Ok(file)
 }
 
@@ -3629,14 +3495,14 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
     let Ok(data) = state.snapshot() else { return };
     let mut games = HashSet::new();
     for folder in data.config.game_folder_roots() {
-        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else { continue };
+        let Ok(root) = crate::storage::configured_game_root(Path::new(&folder)) else { continue };
         if let Ok(entries) = fs::read_dir(root.join("versions")) {
             games.extend(entries.flatten().map(|entry| entry.path()));
         }
         games.insert(root);
     }
     for item in &data.instances {
-        if let Ok(directory) = crate::minecraft::game_directory(&data.config, &item.version_id, Some(item)) {
+        if let Ok(directory) = crate::instance_paths::game_directory(&data.config, &item.version_id, Some(item)) {
             games.insert(directory);
         }
     }
@@ -3658,7 +3524,7 @@ fn deletion_stages(game: &Path, include_unpublished: bool) -> Result<Vec<PathBuf
         };
         for entry in entries {
             let entry = entry.map_err(|_| crate::errors::RESOURCE_RECOVERY_REQUIRED)?;
-            if entry.file_name().to_str().and_then(|name| crate::instances::stage_token(name, DELETE_STAGE_PREFIX)).is_none() {
+            if entry.file_name().to_str().and_then(|name| crate::staging::stage_token(name, DELETE_STAGE_PREFIX)).is_none() {
                 continue;
             }
             let stage = entry.path();
@@ -3792,7 +3658,7 @@ fn recover_deletion(stage: &Path) -> Result<(), String> {
             // Never over a file that appeared at the original path since.
             let destination = game.join(&entry.folder).join(&entry.name);
             reject_links(&destination)?;
-            crate::instances::publish_archive_file(&staged, &destination)
+            crate::storage::publish_archive_file(&staged, &destination)
         };
         if reclaimed.is_err() {
             retained.push(staged.display().to_string());

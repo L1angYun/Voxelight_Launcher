@@ -1,14 +1,12 @@
 
-use super::*;
-use crate::models::{Account, Instance, Persisted};
+use crate::{assistant::*, models::{Account, Instance, Persisted}};
 use serde_json::json;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::{io::{Read, Write}, net::TcpStream};
 
 /// The staging directory comes first, so `let (_root, ctx)` drops the
 /// context, and with it the profile lock, before the directory is removed.
-fn fixture_context() -> (crate::instances::StagingDirectory, tools::ToolContext) {
-    let root = crate::instances::StagingDirectory::create(
+fn fixture_context() -> (crate::staging::StagingDirectory, tools::ToolContext) {
+    let root = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/assistant-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -611,8 +609,8 @@ fn retained_legacy_status_drives_the_existing_confirm_and_clear_actions() {
     assert_eq!(elsewhere.legacy_key_origin.as_deref(), Some(origin));
     profiles::edit(&ctx.state, profiles::Change::Update {
         id: elsewhere.profile_id, revision: elsewhere.revision,
-        route: profiles::Route::from_endpoint("openai", origin).unwrap(),
-        model: "deepseek-flash".into(), thinking: profiles::Effort::Auto, reuse_key: false,
+        route: crate::models::assistant::Route::from_endpoint("openai", origin).unwrap(),
+        model: "deepseek-flash".into(), thinking: crate::models::assistant::Effort::Auto, reuse_key: false,
     }).unwrap();
     let matching = build_status(&ctx.state, &mcp).unwrap();
     assert!(matching.legacy_recovery && matching.api_key_unconfirmed && !matching.ready);
@@ -852,9 +850,9 @@ fn u7_mcp_stop_never_deadlocks_while_operation_lock_is_held_and_bare_bearer_reda
         let _ = client_task.join();
 
         // Bare Bearer tokens (both bare and quoted) must be redacted.
-        let redacted = crate::processes::redact("token leaked: Bearer eyJhbGciOiJIUzI1NiJ9.secret");
+        let redacted = crate::redaction::redact("token leaked: Bearer eyJhbGciOiJIUzI1NiJ9.secret");
         assert!(!redacted.contains("eyJhbGciOiJIUzI1NiJ9.secret"));
-        let quoted_redacted = crate::processes::redact(r#"token leaked: Bearer "quoted-secret-token""#);
+        let quoted_redacted = crate::redaction::redact(r#"token leaked: Bearer "quoted-secret-token""#);
         assert!(!quoted_redacted.contains("quoted-secret-token"));
     });
 }
@@ -1573,11 +1571,11 @@ fn queued_jar(state: &LauncherState) -> std::path::PathBuf {
 /// The launcher's queued resource install, as install_modrinth_resource runs it, with a
 /// local file in place of the download.
 async fn queued_resource_install(state: &Arc<LauncherState>) -> Result<(), tools::ToolExecError> {
-    let request = crate::downloads::ResourceRequest {
-        source: crate::downloads::ResourceSource::Modrinth,
+    let request = crate::resource_request::ResourceRequest {
+        source: crate::resource_request::ResourceSource::Modrinth,
         project_id: "AANobbMI".into(),
         resource_type: "mod".into(),
-        target: crate::downloads::ResourceTarget::Existing {
+        target: crate::resource_request::ResourceTarget::Existing {
             version_id: "1.21.1".into(),
             instance_id: Some("inst-1".into()),
             file_id: None,
@@ -1780,7 +1778,7 @@ fn mcp_stop_cancels_the_tasks_its_calls_left_waiting() {
         let retry_branch = &retry_branch[..retry_branch.find("\"clear_unfinished_downloads\" => {").unwrap()];
         let queued = retry_branch.find("for (id, request) in queued").unwrap();
         let track = retry_branch.find("session.track_queued(control, &id);").unwrap();
-        let spawn = retry_branch.find("crate::downloads::spawn_retry(").unwrap();
+        let spawn = retry_branch.find("crate::download_commands::spawn_retry(").unwrap();
         assert!(queued < track && track < spawn);
     });
 }
@@ -2067,11 +2065,11 @@ fn mcp_stop_preserves_a_ui_reservation_for_the_same_project() {
         let write = tools::run_queued_write(&ctx, "install_modrinth_resource", FULL_ACCESS, async move {
             let ui = state.clone();
             let id = std::thread::spawn(move || {
-                ui.control.reserve_resource(crate::downloads::ResourceRequest {
-                    source: crate::downloads::ResourceSource::Modrinth,
+                ui.control.reserve_resource(crate::resource_request::ResourceRequest {
+                    source: crate::resource_request::ResourceSource::Modrinth,
                     project_id: "AANobbMI".into(),
                     resource_type: "mod".into(),
-                    target: crate::downloads::ResourceTarget::Existing {
+                    target: crate::resource_request::ResourceTarget::Existing {
                         version_id: "1.21.1".into(),
                         instance_id: Some("inst-2".into()),
                         file_id: None,

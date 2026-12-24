@@ -1,27 +1,17 @@
-use crate::path_grants::{PathGrants, PathUse};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use crate::{
-    errors::{expected, AppResult},
+    errors::{AppResult, content::{DATAPACK_EXISTS, DATAPACK_INVALID, DATAPACK_MANIFEST_CONFLICT, DATAPACK_NOT_FOUND, RESOURCE_EXISTS_SUFFIX, RESOURCE_NOT_ZIP_SUFFIX, RESOURCE_TYPE_UNKNOWN_SUFFIX, SCREENSHOT_INVALID, SCREENSHOT_TOO_LARGE}, expected},
     instances, minecraft,
-    storage::{retry_transient_io, safe_join, validate_id, LauncherState},
+    path_grants::{PathGrants, PathUse},
+    state::LauncherState,
+    storage::{retry_transient_io, safe_join, validate_id},
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::{HashSet, VecDeque},
-    fs,
-    io::{Read, Write},
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::{HashSet, VecDeque}, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::Arc};
 use tauri::{AppHandle, State};
-use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
-use crate::errors::content::{
-    DATAPACK_EXISTS, DATAPACK_INVALID, DATAPACK_MANIFEST_CONFLICT, DATAPACK_NOT_FOUND,
-    RESOURCE_EXISTS_SUFFIX, RESOURCE_NOT_ZIP_SUFFIX, RESOURCE_TYPE_UNKNOWN_SUFFIX, SCREENSHOT_INVALID,
-    SCREENSHOT_TOO_LARGE,
-};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MAX_WORLD_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_WORLD_FILES: usize = 100_000;
@@ -103,9 +93,9 @@ fn game_root(
     let data = state.snapshot()?;
     // The same resolution as launch: a version-only caller still means the
     // instance of that version, so its stored isolation decides the folder.
-    let instance = minecraft::target_instance(&data, version, instance_id)?;
-    let root = minecraft::game_directory(&data.config, version, instance)?;
-    Ok((instances::checked_absolute(&root)?, instance.map(|item| item.id.clone())))
+    let instance = crate::instance_paths::target_instance(&data, version, instance_id)?;
+    let root = crate::instance_paths::game_directory(&data.config, version, instance)?;
+    Ok((crate::storage::checked_absolute(&root)?, instance.map(|item| item.id.clone())))
 }
 
 /// The guard of every command that writes into a game directory. Reading one
@@ -239,9 +229,9 @@ fn check_level_nbt(mut input: &[u8]) -> Option<()> {
 }
 
 fn level_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    instances::checked_absolute(path)?;
+    crate::storage::checked_absolute(path)?;
     let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if !metadata.is_file() || crate::resources::linked(&metadata) {
+    if !metadata.is_file() || crate::storage::linked(&metadata) {
         return Err("世界目录缺少 level.dat".into());
     }
     if metadata.len() > MAX_NBT_BYTES as u64 {
@@ -282,7 +272,7 @@ fn parse_level(bytes: Vec<u8>) -> Result<LevelData, String> {
 }
 
 fn png_data(path: &Path, limit: u64) -> Result<String, String> {
-    instances::checked_absolute(path)?;
+    crate::storage::checked_absolute(path)?;
     let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > limit {
         return Err(SCREENSHOT_TOO_LARGE.into());
@@ -399,7 +389,7 @@ fn preview_profile_lock(data_dir: &Path) -> Result<Arc<tokio::sync::Mutex<()>>, 
 
 fn open_verified_client(download: &minecraft::Download) -> Result<Option<fs::File>, String> {
     use std::io::Seek;
-    instances::checked_absolute(&download.path)?;
+    crate::storage::checked_absolute(&download.path)?;
     let mut file = match fs::File::open(&download.path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -469,8 +459,8 @@ async fn load_default_skin(
         _ => return Err("默认角色仅支持 steve 或 alex".into()),
     };
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
-    let preview = instances::checked_absolute(&state.data_dir.join("preview-cache"))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
+    let preview = crate::storage::checked_absolute(&state.data_dir.join("preview-cache"))?;
     let source = crate::source_select::passive_download_source(state, &config.download_source).await?;
     let (source_version, metadata) =
         minecraft::resolve_preview_metadata(state, version_id, &root, &preview, &source)
@@ -538,7 +528,7 @@ fn tree_size(root: &Path) -> Result<u64, String> {
     while let Some(directory) = queue.pop_front() {
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
-            let path = instances::checked_absolute(&entry.path())?;
+            let path = crate::storage::checked_absolute(&entry.path())?;
             let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
             count += 1;
             if count > MAX_WORLD_FILES {
@@ -804,11 +794,11 @@ fn backup_world_inner(
     if !safe_join(&world, "level.dat")?.is_file() {
         return Err("世界目录缺少 level.dat".into());
     }
-    let output = instances::checked_absolute(&crate::storage::to_process_path(output)?)?;
+    let output = crate::storage::checked_absolute(&crate::storage::to_process_path(output)?)?;
     let parent = output.parent().ok_or("备份目录无效")?;
-    let parent_identity = crate::processes::canonical_game_directory(parent)?;
-    let world_identity = crate::processes::canonical_game_directory(&world)?;
-    if crate::processes::directory_tail(&parent_identity, &world_identity).is_some() {
+    let parent_identity = crate::storage::canonical_game_directory(parent)?;
+    let world_identity = crate::storage::canonical_game_directory(&world)?;
+    if crate::storage::directory_tail(&parent_identity, &world_identity).is_some() {
         return Err("备份文件不能写入正在备份的世界目录".into());
     }
     if output.exists() {
@@ -868,7 +858,7 @@ fn backup_world_inner(
             return Err("备份期间出现同名目标文件，未覆盖".into());
         }
         instances::sync_checkpoint(state)?;
-        instances::publish_archive_file(&temporary, &output)
+        crate::storage::publish_archive_file(&temporary, &output)
             .map_err(|error| format!("无法提交备份：{error}"))?;
         Ok(WorldBackup {
             path: output.to_string_lossy().into_owned(),
@@ -950,7 +940,7 @@ fn inspect_world_archive_limits_plan(
     max_bytes: u64,
     check_ratio: bool,
 ) -> Result<(String, u64), String> {
-    instances::checked_absolute(path)?;
+    crate::storage::checked_absolute(path)?;
     let zip_size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     if zip_size > MAX_WORLD_BYTES + MAX_WORLD_MANIFEST_BYTES {
         return Err("世界 ZIP 超过 32 GiB".into());
@@ -1069,7 +1059,7 @@ fn copy_world_files(
     }
     let level = safe_join(target, "level.dat")?;
     instances::sync_checkpoint(state)?;
-    instances::publish_archive_file(&pending, &level).map_err(|e| e.to_string())
+    crate::storage::publish_archive_file(&pending, &level).map_err(|e| e.to_string())
 }
 
 fn copy_world_fallback(
@@ -1080,17 +1070,17 @@ fn copy_world_fallback(
     files: &[instances::FileRecord],
 ) -> Result<(), String> {
     let outside = safe_join(root, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
-    if let Ok(mut staged) = instances::StagingDirectory::create(outside) {
+    if let Ok(mut staged) = crate::staging::StagingDirectory::create(outside) {
         copy_world_files(state, source, staged.path(), files)?;
         instances::sync_checkpoint(state)?;
-        if instances::rename_owned_directory(staged.path(), destination).is_ok() {
+        if crate::storage::rename_owned_directory(staged.path(), destination).is_ok() {
             staged.preserve();
             return Ok(());
         }
     }
 
     // Some Windows volumes refuse directory renames even for a fresh staging directory.
-    let mut owned = instances::StagingDirectory::create(destination.to_owned())?;
+    let mut owned = crate::staging::StagingDirectory::create(destination.to_owned())?;
     copy_world_files(state, source, owned.path(), files)?;
     owned.preserve();
     Ok(())
@@ -1141,7 +1131,7 @@ fn import_world_inner(
     crate::adopt::require_import_space(expanded_bytes, instances::available_space(&root))?;
     // Keep unfinished worlds outside saves, on the same volume.
     let stage = safe_join(root, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
-    let mut staged = instances::StagingDirectory::create(stage)?;
+    let mut staged = crate::staging::StagingDirectory::create(stage)?;
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     crate::modpacks::preflight_zip_file(
         &mut file,
@@ -1216,7 +1206,7 @@ fn import_world_inner(
         staged.preserve();
         return Err("导入期间出现同名世界，未覆盖；暂存副本保留".into());
     }
-    if let Err(error) = instances::rename_owned_directory(staged.path(), &destination) {
+    if let Err(error) = crate::storage::rename_owned_directory(staged.path(), &destination) {
         let files = instances::collect_files_controlled(staged.path(), Some(state))?;
         if let Err(copy_error) = copy_world_fallback(state, root, staged.path(), &destination, &files) {
             if copy_error == crate::downloads::CANCELLED {
@@ -1256,7 +1246,7 @@ pub async fn import_world(
             let path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldRead, &path, &window)?);
             let _guard = state.operation.lock().await;
             let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
-            let path = instances::checked_absolute(Path::new(&path))?;
+            let path = crate::storage::checked_absolute(Path::new(&path))?;
             if !path
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
@@ -1365,7 +1355,7 @@ fn import_verified_files<T>(
         }
         for (item, (temporary, _)) in plan.iter().zip(&staged) {
             instances::sync_checkpoint(state)?;
-            instances::publish_archive_file(temporary, &item.destination).map_err(|e| {
+            crate::storage::publish_archive_file(temporary, &item.destination).map_err(|e| {
                 if item.destination.exists() { exists(&item.name) } else { e.to_string() }
             })?;
             published += 1;
@@ -1437,7 +1427,7 @@ fn plan_local_imports(root: &Path, paths: &[String], resource_type: &str) -> Res
     let mut destinations = HashSet::new();
     let mixed = mixed_local_import(paths);
     for path in paths {
-        let source = instances::checked_absolute(Path::new(path))?;
+        let source = crate::storage::checked_absolute(Path::new(path))?;
         let metadata = fs::metadata(&source).map_err(|e| e.to_string())?;
         if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 * 1024 {
             return Err("本地资源必须为不超过 2 GiB 的普通文件".into());
@@ -1574,7 +1564,7 @@ fn reject_path_links(path: &Path) -> Result<(), String> {
     }
     for component in path.ancestors() {
         if let Ok(metadata) = fs::symlink_metadata(component) {
-            if crate::resources::linked(&metadata) {
+            if crate::storage::linked(&metadata) {
                 return Err("资源路径不安全".into());
             }
         }
@@ -1591,7 +1581,7 @@ fn world_datapacks_dir(root: &Path, world_folder: &str) -> Result<PathBuf, Strin
     reject_path_links(&world)?;
     let level = safe_join(&world, "level.dat")?;
     let level_meta = fs::symlink_metadata(&level).map_err(|_| "世界目录缺少 level.dat".to_string())?;
-    if crate::resources::linked(&level_meta) || !level_meta.is_file() {
+    if crate::storage::linked(&level_meta) || !level_meta.is_file() {
         return Err("世界目录缺少 level.dat".into());
     }
     let datapacks = safe_join(&world, "datapacks")?;
@@ -1722,7 +1712,7 @@ fn dir_size_bounded(root: &Path) -> Result<u64, String> {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error.to_string()),
             };
-            if crate::resources::linked(&meta) {
+            if crate::storage::linked(&meta) {
                 continue;
             }
             count += 1;
@@ -1759,7 +1749,7 @@ impl DirManifests {
     }
 
     fn plain(meta: Option<&fs::Metadata>) -> Option<&fs::Metadata> {
-        meta.filter(|stat| !crate::resources::linked(stat) && stat.is_file())
+        meta.filter(|stat| !crate::storage::linked(stat) && stat.is_file())
     }
 
     /// Whether the game loads the folder: it has a plain `pack.mcmeta`.
@@ -1796,7 +1786,7 @@ fn read_datapack_entry(path: &Path, file_name: &str) -> Result<Option<WorldDatap
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
-    if crate::resources::linked(&meta) {
+    if crate::storage::linked(&meta) {
         return Ok(None);
     }
     let lower = file_name.to_ascii_lowercase();
@@ -1878,7 +1868,7 @@ fn remove_datapack_dir(dir: &Path) -> Result<(), String> {
             return Err("资源路径不安全".into());
         }
         let meta = fs::symlink_metadata(&current).map_err(|e| e.to_string())?;
-        if crate::resources::linked(&meta) || !meta.is_dir() {
+        if crate::storage::linked(&meta) || !meta.is_dir() {
             return Err("资源路径不安全".into());
         }
         dirs.push(current.clone());
@@ -1894,7 +1884,7 @@ fn remove_datapack_dir(dir: &Path) -> Result<(), String> {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error.to_string()),
             };
-            if crate::resources::linked(&entry_meta) {
+            if crate::storage::linked(&entry_meta) {
                 return Err("资源路径不安全".into());
             }
             if files.len() + dirs.len() >= MAX_DATAPACK_DIR_FILES {
@@ -1924,7 +1914,7 @@ fn list_world_datapacks_in_root(root: &Path, world_folder: &str) -> Result<Vec<W
         return Ok(Vec::new());
     }
     let meta = fs::symlink_metadata(&datapacks).map_err(|e| e.to_string())?;
-    if crate::resources::linked(&meta) || !meta.is_dir() {
+    if crate::storage::linked(&meta) || !meta.is_dir() {
         return Err("资源路径不安全".into());
     }
     let mut items = Vec::new();
@@ -1970,16 +1960,16 @@ fn import_world_datapacks_in_root(
     let datapacks = world_datapacks_dir(root, world_folder)?;
     if datapacks.exists() {
         let meta = fs::symlink_metadata(&datapacks).map_err(|e| e.to_string())?;
-        if crate::resources::linked(&meta) || !meta.is_dir() {
+        if crate::storage::linked(&meta) || !meta.is_dir() {
             return Err("资源路径不安全".into());
         }
     }
     let mut plan = Vec::with_capacity(paths.len());
     let mut seen = HashSet::new();
     for raw in paths {
-        let source = instances::checked_absolute(Path::new(&raw))?;
+        let source = crate::storage::checked_absolute(Path::new(&raw))?;
         let meta = fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
-        if crate::resources::linked(&meta)
+        if crate::storage::linked(&meta)
             || !meta.is_file()
             || meta.len() > 2 * 1024 * 1024 * 1024
         {

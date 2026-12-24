@@ -1,5 +1,4 @@
-use super::*;
-use crate::{instances::StagingDirectory, patched_lwjgl::BUILDS};
+use crate::{minecraft::lwjgl::*, patched_lwjgl::BUILDS, staging::StagingDirectory};
 use serde_json::json;
 use std::io::Write;
 

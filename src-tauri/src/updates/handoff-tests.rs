@@ -1,12 +1,13 @@
 //! C4c: the update helper, the install gate and the staging sweep.
-use super::helper::{self, inputs_from, installer_file_name, run, staging_name, validate_staging, Deps, Inputs, Outcome};
-use super::install::{self, busy_reason, Activity};
-use super::process::{Identity, Liveness};
-use super::sweep::sweep;
-use super::*;
-use std::cell::RefCell;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+
+use crate::updates::{
+    *,
+    helper::{self, Deps, Inputs, Outcome, inputs_from, installer_file_name, run, staging_name, validate_staging},
+    install::{self, Activity, busy_reason},
+    process::{Identity, Liveness},
+    sweep::sweep,
+};
+use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, time::{Duration, SystemTime}};
 
 const BYTES: &[u8] = b"installer for the hand-off";
 
@@ -17,14 +18,14 @@ fn sha(bytes: &[u8]) -> String {
 
 /// A fake updates root with one staged installer.
 struct Stage {
-    root: crate::instances::StagingDirectory,
+    root: crate::staging::StagingDirectory,
     directory: PathBuf,
     installer: PathBuf,
 }
 
 impl Stage {
     fn new() -> Self {
-        let root = crate::instances::StagingDirectory::create(
+        let root = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/update-handoff-tests").join(uuid::Uuid::new_v4().simple().to_string()),
         )
         .unwrap();
@@ -201,8 +202,6 @@ fn hand_off_values_are_validated() {
         assert!(inputs_from(values(&[bad])).is_err(), "{bad:?}");
     }
 }
-
-use std::collections::HashMap;
 
 #[test]
 fn staging_identity_is_exact() {

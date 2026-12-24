@@ -1,6 +1,7 @@
 
 use super::*;
 
+
 /// The size of the future a command returns, without running it.
 fn command_future_size<F, Fut>(_: F) -> usize
 where
@@ -31,7 +32,7 @@ fn the_launch_command_is_small_enough_to_build_on_the_main_thread() {
 
 #[test]
 fn c5_logs_folder_does_not_depend_on_unavailable_game_directory() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/command-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -59,7 +60,7 @@ fn c5_logs_folder_does_not_depend_on_unavailable_game_directory() {
 
 #[test]
 fn r4_open_folder_and_launch_use_the_same_registered_external_instance() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/command-tests")
             .join(uuid::Uuid::new_v4().to_string())
     ).unwrap();
@@ -77,7 +78,7 @@ fn r4_open_folder_and_launch_use_the_same_registered_external_instance() {
         Persisted { config: config.clone(), instances: vec![instance.clone()], ..Default::default() },
         crate::storage::test_client()
     );
-    let launch = minecraft::game_directory(&config, &instance.version_id, Some(&instance)).unwrap();
+    let launch = crate::instance_paths::game_directory(&config, &instance.version_id, Some(&instance)).unwrap();
     assert_eq!(registered_folder(&state, "instance", None, Some(&instance.id)).unwrap(), launch);
     assert!(registered_folder(&state, "instance", None, Some("unknown")).is_err());
 }
@@ -259,8 +260,8 @@ fn default_skin_validation_accepts_only_steve_and_alex() {
     }
 }
 
-fn reset_fixture() -> (crate::instances::StagingDirectory, LauncherState) {
-    let root = crate::instances::StagingDirectory::create(
+fn reset_fixture() -> (crate::staging::StagingDirectory, LauncherState) {
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/command-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -291,7 +292,7 @@ struct ResetFixture {
     auth: crate::auth::AuthService,
     servers: crate::server_manager::ServerRegistry,
     mcp: crate::assistant::McpService,
-    root: crate::instances::StagingDirectory,
+    root: crate::staging::StagingDirectory,
 }
 
 impl ResetFixture {
@@ -531,11 +532,11 @@ fn clear_all_history_refuses_running_queued_and_paused_jobs() {
     }
 }
 
-fn fixture_part_key() -> crate::parts::PartKey {
-    crate::parts::PartKey::new(crate::parts::Algo::Sha1, &format!("{:040x}", 7), 11).unwrap()
+fn fixture_part_key() -> crate::part_store::PartKey {
+    crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &format!("{:040x}", 7), 11).unwrap()
 }
 
-fn write_part_triple(folder: &Path) -> crate::parts::PartKey {
+fn write_part_triple(folder: &Path) -> crate::part_store::PartKey {
     let key = fixture_part_key();
     std::fs::write(key.file(folder, "part"), vec![0x5a; 11]).unwrap();
     std::fs::write(key.file(folder, "json"), b"{}").unwrap();
@@ -552,7 +553,7 @@ fn clear_all_history_removes_only_exact_part_names_and_keeps_game_files() {
     let key = write_part_triple(&parts);
     std::fs::write(parts.join("notes.part"), b"keep").unwrap();
     std::fs::write(parts.join(format!("{stem}.txt")), b"keep").unwrap();
-    let store = crate::parts::PartStore::new(parts.clone());
+    let store = crate::part_store::PartStore::new(parts.clone());
     let cleared = state.control.clear_all_history(std::slice::from_ref(&store)).unwrap();
     assert_eq!(cleared.bytes, 11);
     for extension in ["part", "json", "lock"] {
@@ -588,9 +589,9 @@ fn clear_all_history_does_not_follow_a_junctioned_parts_folder() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert!(key.file(&link, "part").is_file(), "the junction reaches the part");
-    let stores = crate::parts::startup_stores(
+    let stores = crate::part_store::startup_stores(
         &state.data_dir,
-        crate::processes::configured_game_root(Path::new(
+        crate::storage::configured_game_root(Path::new(
             &state.snapshot().unwrap().config.game_directory,
         ))
         .ok()

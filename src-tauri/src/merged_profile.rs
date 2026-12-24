@@ -9,9 +9,11 @@ use std::{collections::HashMap, io::Read, path::Path};
 use serde_json::{json, Value};
 
 use crate::{
-    minecraft::{library_key, merge_metadata, required_java_major, rules_allow, valid_sha1},
+    minecraft::{library_key, merge_metadata, required_java_major, rules_allow},
+    sources::valid_sha1,
     storage::{safe_join, validate_id},
 };
+
 
 /// Every Minecraft version is started with the player's name, so an argument
 /// list without it belongs to a loader that expects a vanilla parent.

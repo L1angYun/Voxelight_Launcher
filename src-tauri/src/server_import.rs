@@ -5,19 +5,12 @@
 //! NeoForge folders without a shim JAR, with tokens parsed and validated from the canonical
 //! `libraries/net/{minecraftforge,neoforged}/.../win_args.txt` file (never via `.bat`/`.sh`).
 //! Detection reads a few small entries of a JAR or `win_args.txt` and is a default only.
-use super::*;
 use crate::{
-    instances::{
-        checked_absolute, collect_files_controlled, copy_snapshot_controlled, rename_owned_directory,
-        sha256, sync_checkpoint, StagingDirectory,
-    },
+    errors::server_manager::{IMPORTED_ARGS_MISSING, IMPORT_ARGS_FILE, IMPORT_ARGS_INVALID, IMPORT_CHANGED, IMPORT_INSTALLER, IMPORT_JAR_NAME, IMPORT_LINKS, IMPORT_NEEDS_FOLDER, IMPORT_NOT_JAR, IMPORT_NO_JAR, IMPORT_OWN_DATA, IMPORT_PROPERTIES, IMPORT_PROPERTIES_TEXT, IMPORT_TOO_LARGE},
+    instances::{collect_files_controlled, copy_snapshot_controlled, sha256, sync_checkpoint},
     path_grants::{PathGrants, PathUse},
-};
-use crate::errors::server_manager::IMPORTED_ARGS_MISSING;
-use crate::errors::server_manager::{
-    IMPORT_ARGS_FILE, IMPORT_ARGS_INVALID, IMPORT_CHANGED, IMPORT_INSTALLER, IMPORT_JAR_NAME, IMPORT_LINKS,
-    IMPORT_NEEDS_FOLDER, IMPORT_NOT_JAR, IMPORT_NO_JAR, IMPORT_OWN_DATA, IMPORT_PROPERTIES,
-    IMPORT_PROPERTIES_TEXT, IMPORT_TOO_LARGE,
+    server_manager::*, staging::StagingDirectory,
+    storage::{checked_absolute, rename_owned_directory},
 };
 
 const ENTRY_LIMIT: u64 = 64 * 1024;
@@ -1236,7 +1229,7 @@ fn import_with(
 pub(crate) fn sweep_import_stages(state: &LauncherState) {
     if let Ok(root) = servers_root(state) {
         crate::instances::sweep_stages(state, &root, true, |name| {
-            crate::instances::stage_token(name, ".import-").is_some()
+            crate::staging::stage_token(name, ".import-").is_some()
         });
     }
 }

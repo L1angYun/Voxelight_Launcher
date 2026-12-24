@@ -1,10 +1,12 @@
 //! A resource transaction stages a complete directory and preserves its previous contents.
-use super::*;
-use crate::instances::{checked_absolute, collect_files, rename_owned_directory, FileRecord};
-use crate::storage::retry_transient_io;
+
+use crate::{
+    instances::{FileRecord, collect_files},
+    resources::*,
+    storage::{checked_absolute, rename_owned_directory, retry_transient_io},
+};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{self, BufRead, BufReader, ErrorKind};
+use std::{collections::{HashMap, HashSet, VecDeque}, io::{self, BufRead, BufReader, ErrorKind}};
 
 #[derive(Clone)]
 struct LocalEntry {
@@ -562,7 +564,7 @@ pub(crate) async fn install_entries<T, F, Fut>(
     entries: Vec<InstallEntry<T>>,
     kind: ResourceKind,
     progress: Option<&ResourceProgress>,
-    reuse: Option<&crate::parts::Reuse>,
+    reuse: Option<&crate::part_store::Reuse>,
     download: F,
 ) -> Result<ResourceInstall, String>
 where
@@ -1482,7 +1484,7 @@ async fn install_from_scan(
         });
     }
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
-    let parts = super::resource_parts(state, directory).map(crate::parts::Reuse::new);
+    let parts = super::resource_parts(state, directory).map(crate::part_store::Reuse::new);
     let reuse = parts.as_ref();
     let install_state = state.clone();
     let download = move |version: Version, next: PathBuf, _: PathBuf| {
@@ -1532,8 +1534,8 @@ async fn install_from_scan(
 /// copy, so a failure or cancel before then removes it.
 /// Renames a verified download inside the stage; the stage's list of
 /// verified downloads follows it.
-fn rename_staged(from: &Path, to: &Path, reuse: Option<&crate::parts::Reuse>) -> Result<(), String> {
-    crate::instances::publish_archive_file(from, to).map_err(|e| e.to_string())?;
+fn rename_staged(from: &Path, to: &Path, reuse: Option<&crate::part_store::Reuse>) -> Result<(), String> {
+    crate::storage::publish_archive_file(from, to).map_err(|e| e.to_string())?;
     if let Some(reuse) = reuse {
         reuse.moved(from, to);
     }
@@ -1547,7 +1549,7 @@ pub(crate) async fn stage_commit_checked<T, F, Fut>(
     name: &str,
     projects: Vec<String>,
     progress: Option<&ResourceProgress>,
-    reuse: Option<&crate::parts::Reuse>,
+    reuse: Option<&crate::part_store::Reuse>,
     matches_plan: impl FnOnce(&[FileRecord], &[FileRecord], &Path) -> bool,
     apply: F,
 ) -> Result<(String, T), String>
@@ -1563,7 +1565,7 @@ where
     sweep_unjournaled(&root, std::time::Duration::from_secs(24 * 60 * 60));
     let id = uuid::Uuid::new_v4().to_string();
     let transaction = safe_join(&root, &id)?;
-    let mut owned = crate::instances::StagingDirectory::create(transaction.clone())?;
+    let mut owned = crate::staging::StagingDirectory::create(transaction.clone())?;
     let next = safe_join(&transaction, "next")?;
     let before_exists = directory.exists();
     let before = inventory(directory)?;

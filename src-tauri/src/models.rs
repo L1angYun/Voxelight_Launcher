@@ -1,4 +1,8 @@
+use crate::storage::safe_join;
+use std::path::Path;
 use serde::{Deserialize, Serialize};
+
+pub(crate) mod assistant;
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
@@ -62,7 +66,7 @@ pub struct Config {
     pub world_weather: String,
     /// The town whose weather "local" shows. None asks Windows for the position.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub weather_place: Option<crate::weather::WeatherPlace>,
+    pub weather_place: Option<WeatherPlace>,
     pub accent_source: String,
     pub sound_enabled: bool,
     pub notifications_enabled: bool,
@@ -90,7 +94,7 @@ pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tour_version: Option<String>,
     #[serde(default, deserialize_with = "crate::assistant::profiles::deserialize_config", skip_serializing_if = "Option::is_none")]
-    pub assistant: Option<crate::assistant::profiles::AssistantConfigV2>,
+    pub assistant: Option<crate::models::assistant::AssistantConfigV2>,
     /// Built-in assistant provider: "openai" (OpenAI-compatible) or "anthropic".
     pub assistant_provider: String,
     /// Optional custom API base URL (HTTPS, or loopback HTTP for local models).
@@ -220,7 +224,7 @@ impl Config {
 
     pub(crate) fn with_folder_availability(mut self) -> Self {
         let paths: Vec<String> = self.game_folders.iter().map(|folder| folder.path.clone()).collect();
-        for (folder, gone) in self.game_folders.iter_mut().zip(crate::instances::game_folders_disconnected(&paths)) {
+        for (folder, gone) in self.game_folders.iter_mut().zip(crate::game_folders::game_folders_disconnected(&paths)) {
             folder.available = !gone;
         }
         self
@@ -372,7 +376,7 @@ pub(crate) fn same_game_folder_path(left: &str, right: &str) -> bool {
         return true;
     }
     let canonical = |path: &str| {
-        crate::processes::canonical_existing_ancestor(std::path::Path::new(path.trim()))
+        crate::storage::canonical_existing_ancestor(std::path::Path::new(path.trim()))
             .ok()
             .map(|path| folder_spelling(&path.to_string_lossy()))
     };
@@ -470,8 +474,8 @@ pub struct Instance {
     pub created_at: String,
     pub last_played: Option<String>,
     /// The build used by the last start, including when the launcher has since updated.
-    #[serde(default, deserialize_with = "crate::processes::PatchedLwjgl::deserialize_optional", skip_serializing_if = "Option::is_none")]
-    pub last_patched_lwjgl: Option<crate::processes::PatchedLwjgl>,
+    #[serde(default, deserialize_with = "crate::launch_files::PatchedLwjgl::deserialize_optional", skip_serializing_if = "Option::is_none")]
+    pub last_patched_lwjgl: Option<crate::launch_files::PatchedLwjgl>,
     /// Only this build is blocked. A replacement can be tried automatically.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_patched_lwjgl_sha256: Option<String>,
@@ -554,7 +558,7 @@ pub struct Persisted {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub shared_session_ends: std::collections::BTreeMap<String, chrono::DateTime<chrono::Utc>>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub(crate) session_files: std::collections::BTreeMap<String, crate::processes::SessionFiles>,
+    pub(crate) session_files: std::collections::BTreeMap<String, crate::launch_files::SessionFiles>,
     /// Seconds already included in play time while a running record can be replayed.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub credited_game_seconds: std::collections::BTreeMap<String, u64>,
@@ -565,7 +569,7 @@ pub struct Persisted {
     pub owned_profiles: std::collections::BTreeMap<String, String>,
     /// Profile replacements that have not yet committed their registration.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub(crate) pending_loader_switches: std::collections::BTreeMap<String, crate::instances::LoaderSwitchIntent>,
+    pub(crate) pending_loader_switches: std::collections::BTreeMap<String, LoaderSwitchIntent>,
     /// The highest stable launcher version any update source has reported, so a
     /// source frozen on an older release is noticed (never offered).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -712,6 +716,70 @@ pub struct LaunchResult {
     pub pid: u32,
     pub version_id: String,
     pub game_directory: String,
+}
+
+/// A town the player chose. Without one, Windows says where this computer is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherPlace {
+    pub name: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+impl WeatherPlace {
+    pub(crate) fn valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && self.name.chars().count() <= 80
+            && on_earth(self.latitude, self.longitude)
+    }
+}
+
+pub(crate) fn on_earth(latitude: f64, longitude: f64) -> bool {
+    (-90. ..=90.).contains(&latitude) && (-180. ..=180.).contains(&longitude)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LoaderSwitchIntent {
+    pub(crate) profile: String,
+    pub(crate) original: String,
+    pub(crate) replacement: String,
+    pub(crate) loader: String,
+    pub(crate) loader_version: String,
+    pub(crate) derived_from: Option<String>,
+}
+
+pub(crate) fn matches_version_folder(record: &Instance, folder: &str, version: &str) -> bool {
+    record.is_version_folder()
+        && crate::models::same_game_folder_path(&record.game_folder, folder)
+        && same_version_folder(Path::new(folder), &record.version_id, version)
+}
+
+/// An old spelling is valid only if both names still resolve to one directory.
+pub(crate) fn same_version_folder(root: &Path, id: &str, version: &str) -> bool {
+    if id == version {
+        return true;
+    }
+    if !cfg!(windows) {
+        return false;
+    }
+    let same_name = if id.is_ascii() && version.is_ascii() {
+        id.eq_ignore_ascii_case(version)
+    } else {
+        id.chars().flat_map(char::to_uppercase).eq(version.chars().flat_map(char::to_uppercase))
+    };
+    if !same_name {
+        return false;
+    }
+    // Case-sensitive directories can contain both spellings.
+    let identity = |name: &str| {
+        safe_join(root, &format!("versions/{name}"))
+            .ok()?
+            .canonicalize()
+            .ok()
+    };
+    identity(version).is_some_and(|path| identity(id) == Some(path))
 }
 
 #[cfg(test)]

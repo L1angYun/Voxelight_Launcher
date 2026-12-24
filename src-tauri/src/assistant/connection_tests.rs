@@ -1,13 +1,16 @@
 //! On-screen settings against loopback providers.
 
-use super::run_turn_tests::{block_on, fixture, read_http_with_headers, user_turn, write_json};
-use super::*;
-use crate::assistant::{connection, profiles};
-use crate::{storage::LauncherState, errors::AppResult};
+use Reply::{Json, Raw};
+use crate::{
+    assistant::{ASSISTANT_SECRET_KEY, connection, llm::{*, run_turn_tests::{block_on, fixture, read_http_with_headers, user_turn, write_json}}, profiles, save_key},
+    errors::{AppResult, assistant::classify_failure},
+    state::LauncherState,
+};
+use std::{io::Write, net::{TcpListener, TcpStream}, sync::mpsc};
 
 fn target(state: &LauncherState, provider: &str, base: &str, model: &str) -> Result<profiles::Snapshot, String> {
     let snapshot = profiles::default_snapshot(state)?;
-    let route = profiles::Route::from_endpoint(provider, base)?;
+    let route = crate::models::assistant::Route::from_endpoint(provider, base)?;
     profiles::draft(state, &snapshot.profile.id, snapshot.profile.revision, route, model.into())
 }
 
@@ -18,13 +21,6 @@ async fn list_models(state: &LauncherState, provider: &str, base: &str) -> AppRe
 async fn test_connection(state: &LauncherState, provider: &str, base: &str, model: &str) -> AppResult<crate::assistant::AssistantConnectionReport> {
     connection::test_connection(state, &target(state, provider, base, model)?).await
 }
-use crate::assistant::{save_key, ASSISTANT_SECRET_KEY};
-use std::io::Write;
-use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc;
-use Reply::{Json, Raw};
-use crate::errors::assistant::classify_failure;
-
 const KEY: &str = "Lumen-fixture-Check42";
 
 #[test]
@@ -578,7 +574,7 @@ fn signal_and_verified_exchange_are_independent() {
 
 #[test]
 fn only_an_explicit_initial_rejection_spends_a_baseline_request() {
-    use crate::assistant::{controls,profiles::Effort};
+    use crate::{assistant::controls, models::assistant::Effort};
     for (status,reason,retry) in [
         (400,"Unsupported parameter: reasoning_effort",true),
         (422,"Invalid reasoning_effort: high",true),
@@ -623,7 +619,7 @@ fn accepted_control_can_have_no_observable_effect() {
     let server=Provider::start(vec![Json(200,json!([])),Json(200,json!({"choices":[{"message":{"content":"OK"}}]}))]);
     let (_root,ctx)=fixture("openai",server.port,"readOnly");
     let mut target=profiles::default_snapshot(&ctx.state).unwrap();
-    target.profile.thinking=profiles::Effort::High;
+    target.profile.thinking=crate::models::assistant::Effort::High;
     let report=block_on(connection::probe(&ctx.state,&target,json!({"reasoning_effort":"high"}))).unwrap();
     assert_eq!(report.field_accepted,Some(true));
     assert!(report.ok && report.reachable == Some(true) && !report.signal_observed && !report.tool_exchange_verified);
@@ -681,7 +677,7 @@ fn auto_baseline_rejects_invalid_calls_and_never_verifies_an_exchange() {
         ]);
         let (_root, ctx) = fixture("openai", server.port, "readOnly");
         let mut target = profiles::default_snapshot(&ctx.state).unwrap();
-        target.profile.thinking = profiles::Effort::High;
+        target.profile.thinking = crate::models::assistant::Effort::High;
         let report = block_on(connection::probe(&ctx.state, &target, json!({"reasoning_effort":"high"}))).unwrap();
         assert_eq!(report.baseline_accepted, Some(accepted));
         assert!(!report.tool_result_submitted && !report.tool_exchange_verified);
@@ -704,10 +700,10 @@ fn openrouter_text_probes_require_an_upstream_including_on_auto() {
             let server = Provider::start(replies);
             let (_root, ctx) = fixture("openai", server.port, "readOnly");
             let mut target = profiles::default_snapshot(&ctx.state).unwrap();
-            target.profile.route = profiles::Route::Preset {
+            target.profile.route = crate::models::assistant::Route::Preset {
                 preset_id: "openrouter".into(), plan: false, style: "openai".into(), base_url: server.origin.clone(),
             };
-            target.profile.thinking = profiles::Effort::High;
+            target.profile.thinking = crate::models::assistant::Effort::High;
             let report = block_on(connection::probe(&ctx.state, &target, json!({"reasoning_effort":"high"}))).unwrap();
             assert_eq!(report.ok, identified && !baseline);
             assert_eq!(report.baseline_accepted, baseline.then_some(identified));
@@ -724,7 +720,7 @@ fn empty_baseline_does_not_confirm_automatic_mode() {
     ]);
     let (_root, ctx) = fixture("openai", server.port, "readOnly");
     let mut target = profiles::default_snapshot(&ctx.state).unwrap();
-    target.profile.thinking = profiles::Effort::High;
+    target.profile.thinking = crate::models::assistant::Effort::High;
     let report = block_on(connection::probe(&ctx.state, &target, json!({"reasoning_effort":"high"}))).unwrap();
     assert_eq!(report.baseline_accepted, Some(false));
 }

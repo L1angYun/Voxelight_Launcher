@@ -1,5 +1,6 @@
 //! A child has a private provider exchange and a separate read-only dispatcher.
 //! It never enters the root's tool loop, approval registry or session history.
+
 use super::{
     child_budget::Budget,
     controls,
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Instant;
 use tauri::Emitter;
+
 
 #[path = "child_evidence.rs"]
 mod evidence;
@@ -599,7 +601,7 @@ impl Child<'_> {
                 .key_for(&self.ctx.state, &url)
                 .map_err(|_| State::Cancelled)?;
             let key = key.as_deref();
-            if key.is_none() && !super::is_loopback_url(&url) {
+            if key.is_none() && !crate::models::assistant::is_loopback_url(&url) {
                 return Err(State::Denied);
             }
             self.progress.emit(

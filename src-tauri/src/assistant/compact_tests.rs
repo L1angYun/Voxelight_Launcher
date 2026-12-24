@@ -1,6 +1,6 @@
-use super::*;
-use crate::assistant::llm::run_turn_tests::{
-    block_on, fixture, openai_calls, openai_text, MockProvider,
+use crate::assistant::{
+    llm::run_turn_tests::{MockProvider, block_on, fixture, openai_calls, openai_text},
+    session::*,
 };
 use serde_json::json;
 
@@ -340,10 +340,7 @@ fn explicit_structured_provider_error_in_success_envelope_can_rebuild_once() {
 
 #[test]
 fn only_plain_independent_read_groups_can_fold_during_an_active_turn() {
-    use crate::assistant::{
-        compact::{fit, Phase},
-        profiles::Route,
-    };
+    use crate::{assistant::compact::{Phase, fit}, models::assistant::Route};
     let (_root, ctx) = fixture("openai", 9, "controlled");
     let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
     let read = json!({"role":"assistant","tool_calls":[

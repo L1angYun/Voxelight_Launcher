@@ -148,6 +148,7 @@ fn r4_forge_installer_passes_ordinary_java_jar_stage_and_temp_paths() {
 
 use super::*;
 
+
 #[test]
 fn only_a_file_the_publisher_does_not_have_reads_as_a_missing_version() {
     let missing = "下载服务返回错误：HTTP status client error (400 Bad Request) for url (https://meta.fabricmc.net/v2/versions/loader/1.21.1/0.0.1/profile/json)".to_string();
@@ -970,8 +971,8 @@ fn staged_loader_rejects_corrupt_generated_and_processor_libraries_before_public
     });
 }
 
-fn installer_stage() -> crate::instances::StagingDirectory {
-    crate::instances::StagingDirectory::create(
+fn installer_stage() -> crate::staging::StagingDirectory {
+    crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap()
 }
@@ -1461,7 +1462,7 @@ fn old_installer_is_published_with_verified_libraries_and_its_profile() {
         "loader": "forge", "loaderVersion": OLD_FORGE, "officialVanillaBase": "1.8.9", "installer": "installer.jar"
     }));
     for library in written["libraries"].as_array().unwrap() {
-        assert!(minecraft::valid_sha1(library["downloads"]["artifact"]["sha1"].as_str().unwrap()), "{library}");
+        assert!(crate::sources::valid_sha1(library["downloads"]["artifact"]["sha1"].as_str().unwrap()), "{library}");
     }
     // Installing again finds the same build and keeps the profile.
     assert!(existing_loader_profile(&game, &written).unwrap().is_some());
@@ -1796,7 +1797,7 @@ fn old_forge_defers_the_installer_proxy_check_until_java_is_needed() {
 
 #[test]
 fn a_complete_installer_destination_is_refused_before_fetching_versions() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let state = loader_state(holder.path(), crate::storage::test_client());
@@ -1863,7 +1864,7 @@ fn legacy_forge_preflight_defers_to_the_installer_declared_destination() {
 
 #[test]
 fn loader_publication_preserves_a_complete_destination_in_patches() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let state = loader_state(holder.path(), crate::storage::test_client());
@@ -2253,7 +2254,7 @@ fn u7_optifine_versions_sort_by_build_letter_not_digits_alone() {
 
 #[test]
 fn pending_conversion_protects_its_profile_from_loader_publication() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let state = loader_state(holder.path(), crate::storage::test_client());
@@ -2276,7 +2277,7 @@ fn pending_conversion_protects_its_profile_from_loader_publication() {
 
 #[test]
 fn write_profile_preserves_compatible_customizations_and_repairs_mismatches() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/instance-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -2357,7 +2358,7 @@ fn installer_and_patcher_start_only_through_the_cancel_gate() {
 
 #[test]
 fn l2_a_replaced_loader_profile_is_kept_in_the_data_folder_not_in_versions() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/instance-tests")
             .join(uuid::Uuid::new_v4().to_string()),

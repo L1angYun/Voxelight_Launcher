@@ -1,5 +1,6 @@
 use crate::models::{Config, Instance};
 
+
 pub(crate) fn effective_mode<'a>(config: &'a Config, instance: Option<&'a Instance>) -> &'a str {
     if let Some(instance) = instance {
         if let Some(mode) = instance.memory_mode.as_deref() {
@@ -84,9 +85,6 @@ fn request(loader: Option<&str>, enabled_mods: usize) -> u32 {
 }
 
 pub(crate) const MAX_32BIT_HEAP_MB: u32 = 1024;
-/// A 32-bit process on 64-bit Windows can reserve about 1.5 GB in one piece, so a chosen
-/// heap up to that still starts. Only the automatic value stays at the safer limit above.
-pub(crate) const MAX_32BIT_CHOSEN_HEAP_MB: u32 = 1536;
 
 pub(crate) fn auto_heap_mb(
     snapshot: Option<MemorySnapshot>,
@@ -260,12 +258,12 @@ pub(crate) fn memory_overview_from_snapshot(
         data.instances.iter().find(|row| row.id == id).ok_or("实例不存在")
     }).transpose()?;
     let (loader, mods) = if let Some(instance) = instance {
-        let installed = crate::processes::configured_game_root(std::path::Path::new(&data.config.game_directory))
+        let installed = crate::storage::configured_game_root(std::path::Path::new(&data.config.game_directory))
             .ok()
             .and_then(|root| crate::resources::version_context(&root, &instance.version_id).ok())
             .and_then(|(_, loader)| loader);
         let mods = crate::resources::resource_directory(data, &instance.version_id,
-            Some(&instance.id), crate::resources::ResourceKind::Mod)
+            Some(&instance.id), crate::resource_request::ResourceKind::Mod)
             .and_then(|directory| crate::resources::count_enabled_mods(&directory));
         (overview_loader(&instance.loader, installed), mods)
     } else {
@@ -307,7 +305,7 @@ pub(crate) fn assistant_memory_overview(
 
 #[tauri::command]
 pub(crate) async fn get_memory_overview(
-    state: tauri::State<'_, std::sync::Arc<crate::storage::LauncherState>>,
+    state: tauri::State<'_, std::sync::Arc<crate::state::LauncherState>>,
     instance_id: Option<String>,
 ) -> Result<MemoryOverview, String> {
     let data = state.snapshot()?;

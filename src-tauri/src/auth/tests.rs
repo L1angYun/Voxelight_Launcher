@@ -1,5 +1,7 @@
 
 use super::*;
+
+
 type Step = Box<dyn FnOnce(AuthRequest) -> Result<AuthResponse, String> + Send>;
 #[derive(Default)]
 struct MemorySecrets {
@@ -96,19 +98,19 @@ fn service(steps: Vec<Step>) -> (AuthService, Arc<MockTransport>, Arc<MemorySecr
     )
 }
 
-fn account_transaction_state() -> crate::storage::LauncherState {
+fn account_transaction_state() -> crate::state::LauncherState {
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/account-probes")
         .join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(&directory).unwrap();
-    crate::storage::LauncherState::test_fixture(
+    crate::state::LauncherState::test_fixture(
         directory,
         crate::models::Persisted::default(),
         crate::storage::test_client(),
     )
 }
 
-fn cleanup_account_transaction_state(state: crate::storage::LauncherState) {
+fn cleanup_account_transaction_state(state: crate::state::LauncherState) {
     let directory = state.data_dir.clone();
     drop(state);
     std::fs::remove_dir_all(directory).unwrap();
@@ -540,7 +542,7 @@ fn builtin_device_login_keeps_persisted_and_exported_config_free_of_builtin_id()
         let game_dir = root.join("game");
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&game_dir).unwrap();
-        let state = crate::storage::LauncherState::test_fixture(
+        let state = crate::state::LauncherState::test_fixture(
             data_dir.clone(),
             crate::models::Persisted {
                 config: crate::models::Config {
@@ -1633,7 +1635,7 @@ fn the_saved_token_of_an_earlier_session_is_masked_in_its_game_log() {
     let (auth, _, _) = service(vec![]);
     auth.save_record(&record).unwrap();
     let line = "server rejected fx-opaque-71";
-    assert_eq!(crate::processes::redact(line), line);
+    assert_eq!(crate::redaction::redact(line), line);
     let account = crate::models::Account {
         id: record.account_id.clone(),
         uuid: PROFILE_ID.into(),
@@ -1641,7 +1643,7 @@ fn the_saved_token_of_an_earlier_session_is_masked_in_its_game_log() {
         ..Default::default()
     };
     auth.register_saved_tokens(&[account]);
-    assert_eq!(crate::processes::redact(line), "server rejected <redacted>");
+    assert_eq!(crate::redaction::redact(line), "server rejected <redacted>");
 }
 
 #[test]
@@ -1761,7 +1763,7 @@ fn signing_in_again_replaces_a_credential_this_windows_user_cannot_read() {
 
 #[test]
 fn a_crash_between_the_token_and_the_profile_leaves_a_cleanup_record() {
-    struct Crash<'a>(&'a crate::storage::LauncherState);
+    struct Crash<'a>(&'a crate::state::LauncherState);
     impl LoginCommit for Crash<'_> {
         fn reserve(&self, account_id: &str) -> Result<(), String> {
             crate::auth_commands::SaveLogin(self.0).reserve(account_id)

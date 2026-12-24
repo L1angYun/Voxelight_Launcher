@@ -1,16 +1,13 @@
 //! Root-turn answer snapshots. Only provider text reaches the preview. The
 //! assembled private message still has to pass replay and tool admission.
-use super::{
-    check_provider_body, transport_failure, AssistantFailure, ProviderTurn, ToolContext,
-    ASSISTANT_EMPTY_REPLY, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL, MAX_RESPONSE_BYTES,
+
+use crate::assistant::{
+    llm::{ASSISTANT_EMPTY_REPLY, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL, AssistantFailure, MAX_RESPONSE_BYTES, ProviderTurn, ToolContext, check_provider_body, transport_failure},
+    replay, session,
 };
-use crate::assistant::{replay, session};
 use serde::Serialize;
-use serde_json::{json, Value};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::{Duration, Instant}};
 use tauri::Emitter;
 
 const INTERVAL: Duration = Duration::from_millis(40);
@@ -64,7 +61,7 @@ impl Answer {
         if self.signal.stopped() || self.signal.expired() {
             return;
         }
-        let text = crate::processes::redact(text);
+        let text = crate::redaction::redact(text);
         if text == self.last || !(self.current)() {
             return;
         }

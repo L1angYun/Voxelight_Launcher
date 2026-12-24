@@ -1,15 +1,12 @@
 //! Bundled Windows x64 core libraries. Keep the pins independent of hashes.json
 //! so a change to the manifest or a binary cannot silently change launch policy.
+
 use crate::{
-    instances::{sha256, sha256_bytes, validate_absolute_syntax},
-    storage::{display_profile_path, safe_join, to_process_path, LauncherState},
+    instances::sha256, launch_files::source_url, state::LauncherState,
+    storage::{display_profile_path, safe_join, sha256_bytes, to_process_path, validate_absolute_syntax},
 };
 use serde::Serialize;
-use std::{
-    fs,
-    io::{self, Write},
-    path::{Path, PathBuf},
-};
+use std::{fs, io::{self, Write}, path::{Path, PathBuf}};
 
 const DIRECTORY: &str = "patched-lwjgl";
 
@@ -95,10 +92,6 @@ pub(crate) static BUILDS: &[Build] = &[
         bytes: include_bytes!("../../third-party/lwjgl/windows-x64/3.3.3/lwjgl.dll"),
     },
 ];
-
-pub(crate) fn source_url() -> String {
-    concat!(env!("CARGO_PKG_REPOSITORY"), "/tree/main/third-party/lwjgl").to_owned()
-}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

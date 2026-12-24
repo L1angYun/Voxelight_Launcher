@@ -5,9 +5,7 @@
 
 use crate::{
     downloads::{AdmissionCheck, DownloadControl, RetrySnapshot},
-    processes::GameRegistry,
-    server_manager::ServerRegistry,
-    storage::LauncherState,
+    running_games::GameRegistry, server_manager::ServerRegistry, state::LauncherState,
 };
 pub(super) use crate::downloads::TurnReservations;
 use serde::{Deserialize, Serialize};
@@ -22,6 +20,7 @@ use std::{
     },
     task::{Context, Poll, Wake, Waker},
 };
+
 
 /// Returned when an action that refuses to wait finds the operation lock taken.
 pub(crate) const OPERATION_BUSY: &str = "已有安装或启动准备任务运行，请等待完成";
@@ -1260,7 +1259,7 @@ pub(super) fn loader_change_summary(change: &crate::instances::InstanceLoaderCha
 /// every string of a tool result before it leaves the launcher.
 fn redact_strings(value: &mut Value) {
     match value {
-        Value::String(text) => *text = crate::processes::redact(text),
+        Value::String(text) => *text = crate::redaction::redact(text),
         Value::Array(items) => items.iter_mut().for_each(redact_strings),
         Value::Object(map) => {
             // PAC subscription paths are private to the settings page.
@@ -1277,9 +1276,9 @@ fn redact_strings(value: &mut Value) {
 
 #[test]
 fn proxy_tool_returns_only_the_pac_origin_and_settings_keep_the_path() {
-    let report = crate::network::LocalProxyReport {
+    let report = crate::network_commands::LocalProxyReport {
         system_proxy: None,
-        auto_config_url: crate::network::sanitize_pac_url("https://proxy.invalid:8181/pac/subscription/profile.pac?x=1#here"),
+        auto_config_url: crate::network_commands::sanitize_pac_url("https://proxy.invalid:8181/pac/subscription/profile.pac?x=1#here"),
         candidates: vec![],
     };
     let mut result = json!(report);
@@ -1392,13 +1391,13 @@ async fn execute_tool_inner(
             Ok(value)
         }
         Err(ToolExecError::UnknownTool(message)) => {
-            Err(ToolExecError::UnknownTool(crate::processes::redact(&message)))
+            Err(ToolExecError::UnknownTool(crate::redaction::redact(&message)))
         }
         Err(ToolExecError::PermissionDenied(message)) => {
-            Err(ToolExecError::PermissionDenied(crate::processes::redact(&message)))
+            Err(ToolExecError::PermissionDenied(crate::redaction::redact(&message)))
         }
         Err(ToolExecError::Failed(message)) => {
-            Err(ToolExecError::Failed(crate::processes::redact(&message)))
+            Err(ToolExecError::Failed(crate::redaction::redact(&message)))
         }
     }
 }
@@ -1646,7 +1645,7 @@ async fn run_tool(
                 // Both offsets refer to this exact redacted window. Never hash
                 // the local path or the original, unredacted file.
                 let bytes = serde_json::to_vec(&(&id, log.truncated, &log.lines)).map_err(|e| e.to_string())?;
-                Ok((log, crate::instances::sha256_bytes(&bytes)))
+                Ok((log, crate::storage::sha256_bytes(&bytes)))
             })
             .await
             .map_err(|error| ToolExecError::Failed(format!("Log read failed: {error}")))?
@@ -1716,7 +1715,7 @@ async fn run_tool(
         }
         "detect_local_proxies" => {
             let exclude: Vec<u16> = ctx.mcp_port.into_iter().collect();
-            let report = crate::network::detect_local_proxies_inner(&exclude).await;
+            let report = crate::network_commands::detect_local_proxies_inner(&exclude).await;
             serde_json::to_value(&report).map_err(|error| ToolExecError::Failed(error.to_string()))
         }
         "search_modrinth" => {
@@ -2114,7 +2113,7 @@ async fn run_tool(
                     turn.reservations.track(control, &id, turn.deadline());
                 }
                 ids.push(id.clone());
-                crate::downloads::spawn_retry(app.clone(), ctx.state.clone(), id, request);
+                crate::download_commands::spawn_retry(app.clone(), ctx.state.clone(), id, request);
             }
             Ok(json!({ "ids": ids, "skipped": skipped.len(), "skippedIds": skipped }))
         }
@@ -2129,7 +2128,7 @@ async fn run_tool(
             let decided = Arc::new(AtomicBool::new(false));
             let worker_decided = decided.clone();
             let mut worker = tokio::task::spawn_blocking(move || {
-                crate::downloads::clear_unfinished_downloads_for_state(&state, || {
+                crate::download_commands::clear_unfinished_downloads_for_state(&state, || {
                     !worker_decided.swap(true, Ordering::AcqRel)
                         && mcp.as_ref().is_none_or(McpSession::is_current)
                         && !turn.as_ref().is_some_and(|turn| turn.stopped())

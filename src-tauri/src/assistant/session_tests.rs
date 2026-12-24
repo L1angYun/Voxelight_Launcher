@@ -1,6 +1,6 @@
-use super::*;
-use crate::assistant::llm::run_turn_tests::{
-    block_on, cid, fixture, openai_calls, openai_text, MockProvider,
+use crate::assistant::{
+    llm::run_turn_tests::{MockProvider, block_on, cid, fixture, openai_calls, openai_text},
+    session::*,
 };
 use serde_json::json;
 
@@ -519,7 +519,7 @@ fn a_fresh_session_can_use_auto_without_changing_the_saved_setting() {
     let (_root, ctx) = fixture("openai", 9, "fullAccess");
     let store = Sessions::default();
     let mut snapshot = profiles::default_snapshot(&ctx.state).unwrap();
-    snapshot.profile.thinking = profiles::Effort::High;
+    snapshot.profile.thinking = crate::models::assistant::Effort::High;
     let id = store
         .open_with("main", snapshot.clone(), false, true)
         .unwrap();
@@ -532,9 +532,9 @@ fn a_fresh_session_can_use_auto_without_changing_the_saved_setting() {
             .snapshot
             .profile
             .thinking,
-        profiles::Effort::Auto
+        crate::models::assistant::Effort::Auto
     );
-    assert_eq!(snapshot.profile.thinking, profiles::Effort::High);
+    assert_eq!(snapshot.profile.thinking, crate::models::assistant::Effort::High);
 }
 
 #[test]
@@ -622,7 +622,7 @@ fn auto_retry_keeps_the_diagnosis_in_the_destination_session() {
     let run = |input| block_on(store.run("main", &ctx, input));
     run(Input::Wake(serde_json::from_value(json!({"sessionId":wake,"prompt":"Diagnose inst-1"})).unwrap())).unwrap();
     // The loopback route accepts Auto only.
-    snapshot.profile.thinking = profiles::Effort::High;
+    snapshot.profile.thinking = crate::models::assistant::Effort::High;
     let id = store.open("main", snapshot).unwrap();
     let refused = run(Input::Start(serde_json::from_value(json!({
         "sessionId":id,"afterWake":wake,"prompt":"How do I fix that?"

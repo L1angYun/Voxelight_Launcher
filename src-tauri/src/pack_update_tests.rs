@@ -1,5 +1,4 @@
-use super::*;
-use crate::parts::range_server::{RangeServer, Scripted};
+use crate::{modpacks::pack_update::*, parts::range_server::{RangeServer, Scripted}};
 
 fn hex1(bytes: &[u8]) -> String {
     format!("{:x}", Sha1::digest(bytes))
@@ -14,7 +13,7 @@ fn hex256(bytes: &[u8]) -> String {
 /// A launcher with one instance, `test`, under `<root>/game/instances/test`,
 /// on vanilla 1.20.1, and the Modrinth API pointed at a local server.
 struct Fixture {
-    _root: crate::instances::StagingDirectory,
+    _root: crate::staging::StagingDirectory,
     state: Arc<LauncherState>,
     live: PathBuf,
     data: PathBuf,
@@ -22,7 +21,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = crate::instances::StagingDirectory::create(
+        let root = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
         )
         .unwrap();
@@ -1322,7 +1321,7 @@ fn c12_the_check_offers_newer_releases_of_a_curseforge_pack() {
 /// A modpack installed as `versions/Pack/`, with its old loader profile and the
 /// local API fixture. This is the real update target, not a managed instance.
 struct VersionUpdateFixture {
-    holder: crate::instances::StagingDirectory,
+    holder: crate::staging::StagingDirectory,
     root: PathBuf,
     state: Arc<LauncherState>,
     live: PathBuf,
@@ -1332,7 +1331,7 @@ struct VersionUpdateFixture {
 
 impl VersionUpdateFixture {
     fn new(loader: Option<(&str, &str)>) -> Self {
-        let holder = crate::instances::StagingDirectory::create(
+        let holder = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/pack-update-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
@@ -1674,7 +1673,7 @@ fn n1_a_minecraft_version_change_publishes_the_rewritten_profile_with_the_mods()
 
 #[test]
 fn h2_a_version_folder_update_rewrites_its_own_profile_and_keeps_its_id() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/pack-update-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -1762,7 +1761,7 @@ fn h2_a_version_folder_update_rewrites_its_own_profile_and_keeps_its_id() {
 
 #[test]
 fn pack_dependencies_follow_the_profile_in_the_instances_own_folder() {
-    let root = instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let state = super::super::tests::import_fixture(root.path());
@@ -1790,7 +1789,7 @@ fn pack_dependencies_follow_the_profile_in_the_instances_own_folder() {
 
 #[test]
 fn pack_dependencies_find_the_build_where_the_launch_takes_it_from() {
-    let root = instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let state = super::super::tests::import_fixture(root.path());
@@ -1817,7 +1816,7 @@ fn pack_dependencies_find_the_build_where_the_launch_takes_it_from() {
 
 #[test]
 fn pack_dependencies_accept_the_forge_branch_only_for_the_same_build() {
-    let root = instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let state = super::super::tests::import_fixture(root.path());
@@ -1848,7 +1847,7 @@ fn pack_dependencies_accept_the_forge_branch_only_for_the_same_build() {
 #[test]
 fn pack_dependencies_use_verified_vanilla_metadata_when_an_official_folder_was_replaced() {
     use sha1::Digest as _;
-    let holder = instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let game = holder.path().join("game");

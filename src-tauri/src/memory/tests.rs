@@ -1,6 +1,7 @@
 
 use super::*;
 
+
 #[test]
 fn u1675_system_memory_reports_plausible_values() {
     #[cfg(windows)]
@@ -259,7 +260,7 @@ fn lumen_is_told_which_game_a_memory_recommendation_is_for() {
 
 #[test]
 fn lumen_is_told_when_an_automatic_recommendation_is_only_a_fallback() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/memory-overview-tests")
             .join(uuid::Uuid::new_v4().to_string()),

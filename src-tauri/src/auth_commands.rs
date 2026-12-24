@@ -1,16 +1,15 @@
 use base64::Engine as _;
-use crate::path_grants::{PathGrants, PathUse};
 use crate::{
-    auth::{
-        AuthService, AuthenticatedAccount, AuthlibLogin, DeviceLogin, DevicePoll, PlayerProfile,
-    },
+    auth::{AuthService, AuthenticatedAccount, AuthlibLogin, DeviceLogin, DevicePoll, PlayerProfile},
     client_id::{builtin_client_id, resolve_client_id},
-    errors::{expected, AppResult},
+    errors::{AppResult, expected},
     models::{Account, Config},
-    storage::LauncherState,
+    path_grants::{PathGrants, PathUse},
+    state::LauncherState,
 };
 use std::sync::Arc;
 use tauri::{Emitter, State};
+
 pub(crate) fn remember(state: &LauncherState, value: &AuthenticatedAccount) -> Result<(), String> {
     state.update(|data| {
         data.pending_credential_removals.remove(&value.id);
@@ -432,7 +431,7 @@ mod tests {
 
     #[test]
     fn unreadable_curseforge_key_keeps_other_service_status_available() {
-        let root = crate::instances::StagingDirectory::create(
+        let root = crate::staging::StagingDirectory::create(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
@@ -486,7 +485,7 @@ mod tests {
 
     #[test]
     fn u3_skin_preview_validates_png_signature_and_encodes_data_url() {
-        let root = crate::instances::StagingDirectory::create(
+        let root = crate::staging::StagingDirectory::create(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/core-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
@@ -506,7 +505,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn curseforge_key_saves_replaces_and_clears_while_operation_is_held() {
-        let root = crate::instances::StagingDirectory::create(
+        let root = crate::staging::StagingDirectory::create(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/core-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
@@ -531,7 +530,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn curseforge_key_save_does_not_wait_for_assistant_key_lock() {
-        let root = crate::instances::StagingDirectory::create(
+        let root = crate::staging::StagingDirectory::create(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/core-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
@@ -561,7 +560,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn curseforge_key_save_waits_for_the_reset_secret_folder_lock() {
-        let root = crate::instances::StagingDirectory::create(
+        let root = crate::staging::StagingDirectory::create(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/core-tests")
                 .join(uuid::Uuid::new_v4().to_string()),

@@ -1,7 +1,9 @@
 
-use super::*;
+use crate::{
+    errors::instances::backup_space_shortfall, instances::*, loader_switch::recover_loader_switches,
+    staging::make_directory_old,
+};
 use std::io::Cursor;
-use crate::errors::instances::backup_space_shortfall;
 
 fn fixture_folder(prefix: &str) -> StagingDirectory {
     StagingDirectory::create(
@@ -195,7 +197,7 @@ fn completed_clone_identifies_the_new_instance() {
     fs::write(source.join("options.txt"), b"test").unwrap();
     let mut original = backup_manifest("source", &source, vec![]).instance;
     original.last_played = Some("2026-12-01T10:00:00Z".into());
-    original.last_patched_lwjgl = Some(crate::processes::PatchedLwjgl {
+    original.last_patched_lwjgl = Some(crate::launch_files::PatchedLwjgl {
         version: "3.3.1".into(),
         sha256: "a".repeat(64),
     });
@@ -238,7 +240,7 @@ fn a3_clone_omits_only_top_level_launcher_scratch() {
 
 #[test]
 fn c3_restore_target_refuses_a_running_root() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     assert!(restore_target(&fixture.state, &fixture.instance).is_ok());
     fixture.mark_running();
     let error = restore_target(&fixture.state, &fixture.instance).unwrap_err();
@@ -247,7 +249,7 @@ fn c3_restore_target_refuses_a_running_root() {
 
 #[test]
 fn a4_same_root_blocks_instance_backup_personal_export_and_clone() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let original = fixture.game.join("user-option.txt");
     fs::write(&original, b"user bytes").unwrap();
     fixture.mark_running();
@@ -1033,7 +1035,7 @@ fn check_parked_name(name: &str, candidate: &str) {
         version_type: "release".into(), date_published: String::new(),
     };
     let plan = crate::resource_targets::build_plan(
-        "project", candidate, "mod", crate::resources::ResourceKind::Mod, &[], &[version],
+        "project", candidate, "mod", crate::resource_request::ResourceKind::Mod, &[], &[version],
         &[("1.21.1".into(), "release".into())],
     );
     let suggestion = crate::resources::with_free_folder_name(&state, plan).suggestion.unwrap();
@@ -1089,7 +1091,7 @@ fn c10_prepare_intent_with(
             manifest_sha256,
         },
     };
-    stage.staging.save_intent(state, &folder, &intent, &expected).unwrap();
+    save_intent(&mut stage.staging, state, &folder, &intent, &expected).unwrap();
     (stage, intent)
 }
 
@@ -1254,7 +1256,7 @@ fn startup_finishes_cleanup_after_the_update_intent_is_gone() {
     let lock = stage.path().with_extension("lock");
     fs::remove_file(pack_manifest_path(&stage.folder, stage.token).unwrap()).unwrap();
     // A killed process releases the handle without running Drop.
-    drop(stage.staging.2.take());
+    stage.staging.unlock();
     assert!(stage.paths.previous.is_dir() && lock.is_file());
     crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
     assert!(!stage.paths.previous.exists());
@@ -1267,7 +1269,7 @@ fn startup_finishes_cleanup_after_the_update_intent_is_gone() {
 fn startup_cleanup_ignores_what_an_earlier_game_left_in_the_old_copy() {
     let (_root, state, mut stage, _) = published_update();
     fs::remove_file(pack_manifest_path(&stage.folder, stage.token).unwrap()).unwrap();
-    drop(stage.staging.2.take());
+    stage.staging.unlock();
     // Launcher scratch is never part of a backup, and every started instance has some.
     for kind in ["run", "natives"] {
         let scratch = stage.paths.previous.join(format!(".launcher-temp/{kind}-{}", Uuid::new_v4()));
@@ -1282,7 +1284,7 @@ fn startup_cleanup_ignores_what_an_earlier_game_left_in_the_old_copy() {
 fn startup_keeps_the_old_copy_once_the_new_one_was_written() {
     let (_root, state, mut stage, _) = published_update();
     fs::remove_file(pack_manifest_path(&stage.folder, stage.token).unwrap()).unwrap();
-    drop(stage.staging.2.take());
+    stage.staging.unlock();
     // Same bytes, but written after the swap: only a full hash at every start could
     // tell, and this runs before the window shows the library.
     let world = stage.paths.live.join("saves/world/level.dat");
@@ -1296,7 +1298,7 @@ fn startup_removes_the_lock_if_only_the_lock_remains() {
     let (_root, state, mut stage, _) = published_update();
     let lock = stage.path().with_extension("lock");
     fs::remove_dir_all(&stage.paths.previous).unwrap();
-    drop(stage.staging.2.take());
+    stage.staging.unlock();
     assert!(lock.is_file());
     crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
     assert!(!lock.exists());
@@ -1310,10 +1312,10 @@ fn startup_keeps_restored_files_until_the_backup_can_replace_them() {
     let lock = paths.stage.with_extension("lock");
     clear_intent(&folder).unwrap();
     let mut stage = StagingDirectory::create_locked(paths.stage.clone()).unwrap();
-    stage.save_intent(&state, &folder, &intent, &after.files).unwrap();
+    save_intent(&mut stage, &state, &folder, &intent, &after.files).unwrap();
     fs::remove_dir(&paths.stage).unwrap();
     clear_intent(&folder).unwrap();
-    drop(stage.2.take());
+    stage.unlock();
 
     // This fixture's ZIP has the right manifest but no file data.
     crate::modpacks::cleanup_stale_pack_staging(&state);
@@ -1340,7 +1342,7 @@ fn startup_leaves_an_uncertain_swap_alone() {
         assert_eq!(fs::read(paths.previous.join("saves/world/level.dat")).unwrap(), b"world");
     };
     keep();
-    drop(stage.staging.2.take());
+    stage.staging.unlock();
     let other = backup_folder(&state, "other").unwrap();
     fs::create_dir_all(&other).unwrap();
     write_intent(&other, &intent).unwrap();
@@ -1397,7 +1399,7 @@ fn startup_leaves_an_uncertain_swap_alone() {
 #[test]
 fn startup_does_not_follow_links_or_guess_restore_names() {
     let (root, state, mut stage, _) = published_update();
-    drop(stage.staging.2.take());
+    stage.staging.unlock();
     let paths = &stage.paths;
     let lock = paths.stage.with_extension("lock");
     let moved = root.path().join("moved");
@@ -4103,7 +4105,7 @@ fn a_taken_full_length_name_stays_within_the_folder_rules() {
     current.name = name.clone();
     let chosen = conversion_target_name(&root, &current, "1.21.1", None).unwrap();
     assert_eq!(chosen, format!("{}-2", "a".repeat(62)));
-    assert!(crate::commands::validate_version_folder_name(&chosen).is_ok());
+    assert!(crate::storage::validate_version_folder_name(&chosen).is_ok());
 }
 
 #[test]
@@ -4473,8 +4475,8 @@ fn a_managed_instance_converts_with_a_backup_and_moves_its_game_data() {
     assert!(converted.isolated);
     let target = root.join("versions/Legacy Pack");
     assert_eq!(
-        crate::processes::canonical_game_directory(Path::new(&converted.game_directory)).unwrap(),
-        crate::processes::canonical_game_directory(&target).unwrap()
+        crate::storage::canonical_game_directory(Path::new(&converted.game_directory)).unwrap(),
+        crate::storage::canonical_game_directory(&target).unwrap()
     );
     assert!(!source.exists(), "the old managed folder is removed after the move");
     assert!(target.join("mods/sodium.jar").is_file());
@@ -4949,7 +4951,7 @@ fn path_choice_change_treats_old_verbatim_spelling_as_unchanged() {
 #[cfg(windows)]
 #[test]
 fn chosen_java_path_is_stored_without_verbatim_prefix() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/instance-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -5149,29 +5151,29 @@ fn library_refresh_reads_each_version_profile_only_once() {
         crate::storage::test_client(),
     );
 
-    crate::minecraft::reset_profile_reads();
+    crate::storage::reset_profile_reads();
     let started = std::time::Instant::now();
     let mut scan_reads = Vec::new();
     sync_version_instances_using(&state, || {
-        scan_reads = crate::minecraft::take_profile_reads();
+        scan_reads = crate::storage::take_profile_reads();
     })
     .unwrap();
     let first = started.elapsed();
-    let update_reads = crate::minecraft::take_profile_reads();
+    let update_reads = crate::storage::take_profile_reads();
 
     let mut steady = Vec::new();
     let mut steady_update_reads = 0;
     let mut steady_scan_reads = Vec::new();
     for _ in 0..5 {
-        crate::minecraft::reset_profile_reads();
+        crate::storage::reset_profile_reads();
         let started = std::time::Instant::now();
         let mut reads = Vec::new();
         sync_version_instances_using(&state, || {
-            reads = crate::minecraft::take_profile_reads();
+            reads = crate::storage::take_profile_reads();
         })
         .unwrap();
         steady.push(started.elapsed());
-        steady_update_reads += crate::minecraft::take_profile_reads().len();
+        steady_update_reads += crate::storage::take_profile_reads().len();
         steady_scan_reads = reads;
     }
     steady.sort();

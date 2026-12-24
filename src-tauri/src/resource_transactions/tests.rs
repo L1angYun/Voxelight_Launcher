@@ -1,5 +1,7 @@
 
 use super::*;
+
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/resource-transaction-tests")
@@ -276,14 +278,14 @@ fn c9_a_renamed_download_stays_listed_for_its_part() {
     let next = root.join("next");
     fs::create_dir_all(&next).unwrap();
     let bytes = b"a verified download".to_vec();
-    let key = crate::parts::PartKey::new(
-        crate::parts::Algo::Sha1,
+    let key = crate::part_store::PartKey::new(
+        crate::part_store::Algo::Sha1,
         &format!("{:x}", <sha1::Sha1 as sha1::Digest>::digest(&bytes)),
         bytes.len() as u64,
     )
     .unwrap();
-    let store = crate::parts::PartStore::new(root.join("parts"));
-    let reuse = crate::parts::Reuse::new(store.clone());
+    let store = crate::part_store::PartStore::new(root.join("parts"));
+    let reuse = crate::part_store::Reuse::new(store.clone());
     let installed = next.join("mod.jar");
     let target = next.join("mod.jar.disabled");
     fs::write(&installed, &bytes).unwrap();
@@ -420,7 +422,7 @@ fn modrinth_disabled_update_checks_conflicts_with_the_preserved_enabled_copy() {
 fn follow_c34_modrinth_refuses_unplanned_duplicates_in_the_remaining_stage() {
     use std::io::Write;
     for known in [false, true] {
-        let holder = crate::instances::StagingDirectory::create(root()).unwrap();
+        let holder = crate::staging::StagingDirectory::create(root()).unwrap();
         let directory = holder.path().join("mods");
         fs::create_dir_all(&directory).unwrap();
         let path = directory.join("bundle.jar");
@@ -468,7 +470,7 @@ fn c34_modrinth_reuse_cannot_drop_an_id_from_the_parked_jar() {
 
 fn check_modrinth_bundle(bundle: &str, single: &str) {
     use std::io::Write;
-    let holder = crate::instances::StagingDirectory::create(root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(root()).unwrap();
     let directory = holder.path().join("mods");
     fs::create_dir(&directory).unwrap();
     for (name, declarations) in [

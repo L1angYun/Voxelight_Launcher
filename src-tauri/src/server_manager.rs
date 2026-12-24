@@ -1,10 +1,10 @@
 //! Independently installed vanilla servers, and imported third-party server
 //! software. This registry never controls arbitrary PIDs or the game registry.
+
 use crate::{
-    errors::{expected, AppResult},
-    instances::StagingDirectory,
-    minecraft,
-    storage::{safe_join, validate_id, LauncherState},
+    errors::{AppResult, expected, server_manager::{CONSOLE_TIMEOUT, EULA_NOT_RESTORED, IMPORTED_JAR_MISSING, IMPORTED_RECORD_INVALID, PROCESS_UNVERIFIED, SERVER_STILL_RUNNING, SETTINGS_NOT_RESTORED}},
+    minecraft, staging::StagingDirectory, state::LauncherState,
+    storage::{safe_join, validate_id},
     updates::process::{self, Identity, Liveness},
 };
 use serde::{Deserialize, Serialize};
@@ -15,10 +15,7 @@ use std::{
     io::{Read, Seek, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
-    },
+    sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, State};
@@ -26,10 +23,6 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::mpsc,
-};
-use crate::errors::server_manager::{
-    CONSOLE_TIMEOUT, EULA_NOT_RESTORED, IMPORTED_JAR_MISSING, IMPORTED_RECORD_INVALID, PROCESS_UNVERIFIED,
-    SERVER_STILL_RUNNING, SETTINGS_NOT_RESTORED,
 };
 
 const EULA_URL: &str = "https://www.minecraft.net/en-us/eula";
@@ -1793,7 +1786,7 @@ fn set_aside_eula(path: &Path) -> std::io::Result<()> {
     if path.try_exists()? {
         let mut saved = path.as_os_str().to_owned();
         saved.push(format!(".saved-{}", uuid::Uuid::new_v4()));
-        crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(path, Path::new(&saved)))?;
+        crate::storage::retry_transient_io(|| crate::storage::publish_archive_file(path, Path::new(&saved)))?;
     }
     Ok(())
 }
@@ -1863,7 +1856,7 @@ fn save_eula(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
     // consumes it atomically, even if a scanner prevents backup cleanup.
     set_aside_eula(&backup).map_err(|_| "无法替换服务端配置")?;
     for (file, path) in [(&mut rollback, backup), (&mut config, pending)] {
-        crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(&file.temp, &path))
+        crate::storage::retry_transient_io(|| crate::storage::publish_archive_file(&file.temp, &path))
             .map_err(|_| "无法替换服务端配置")?;
         file.temp = path;
     }
@@ -2235,7 +2228,7 @@ fn redact_console_line(text: &str, truncated: bool) -> String {
     // Some plugins take both the old and new password, or ask for confirmation.
     let safe = match PASSWORD_COMMAND.find(text) {
         Some(prefix) => format!("{}[已隐藏]", prefix.as_str()),
-        None => crate::processes::redact(text),
+        None => crate::redaction::redact(text),
     };
     let mut chars = safe.chars().filter(|c| !c.is_control() || *c == '\t');
     let mut kept: String = chars.by_ref().take(LINE_CHARS).collect();

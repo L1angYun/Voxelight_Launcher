@@ -1,5 +1,7 @@
 
 use super::*;
+
+
 fn root() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/content-tests")
@@ -35,7 +37,7 @@ fn a4_world_writers_check_running_before_writing_and_after_taking_the_lock() {
         assert!(lock < resolve && resolve < guard && guard < spawn, "{command}");
         assert!(body.contains("let (root, instance_id) = game_root("), "{command}");
         if command == "import_world" {
-            let validate = body.find("instances::checked_absolute(Path::new(&path))").unwrap();
+            let validate = body.find("checked_absolute(Path::new(&path))").unwrap();
             assert!(resolve < validate && validate < guard, "ZIP validation precedes detection");
         }
     }
@@ -56,7 +58,7 @@ fn a4_world_writers_check_running_before_writing_and_after_taking_the_lock() {
 
 #[test]
 fn a4_same_root_blocks_world_backup_before_creating_the_output_directory() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/Existing");
     fs::create_dir_all(&world).unwrap();
     fs::write(world.join("level.dat"), b"owned world bytes").unwrap();
@@ -159,7 +161,7 @@ fn gzip_world_metadata_is_read_without_changing_original() {
 }
 #[test]
 fn unsupported_names_do_not_hide_worlds_or_screenshots() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let saves = fixture.game.join("saves");
     let screenshots = fixture.game.join("screenshots");
     let unsupported = "界".repeat(54);
@@ -360,7 +362,7 @@ fn cancellation_during_a_copy_stops_before_the_next_chunk_or_publication() {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let state = &fixture.state;
     for size in [1, 256 * 1024] {
         let id = state.control.begin("world-backup", "World", "Backup").unwrap();
@@ -376,7 +378,7 @@ fn cancellation_during_a_copy_stops_before_the_next_chunk_or_publication() {
 fn cancelled_world_import_removes_its_stage() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let path = fixture.root().join("world.zip");
     write_zip_file(&path, &[("World/level.dat", b"nbt")]);
     fs::create_dir_all(fixture.game.join("saves/Existing")).unwrap();
@@ -392,7 +394,7 @@ fn cancelled_world_import_removes_its_stage() {
 fn failed_world_import_cleans_up_after_extracting_level_data() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let path = fixture.root().join("world.zip");
     write_zip_file(&path, &[("World/level.dat", b"nbt"), ("World/region/data", b"region bytes")]);
     let mut zip = fs::read(&path).unwrap();
@@ -410,7 +412,7 @@ fn failed_world_import_cleans_up_after_extracting_level_data() {
 fn world_copy_fallback_removes_only_its_own_unfinished_save() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let stage = fixture.game.join("saves/.world-import-test");
     let target = fixture.game.join("saves/Imported");
     fs::create_dir_all(stage.join("region")).unwrap();
@@ -422,7 +424,7 @@ fn world_copy_fallback_removes_only_its_own_unfinished_save() {
     fs::write(&blocked, b"no outside staging").unwrap();
     let copy = || copy_world_fallback(&fixture.state, &blocked, &stage, &target, &files);
     fs::write(&region, b"modified").unwrap();
-    let unfinished = instances::StagingDirectory::create(fixture.game.join("unfinished")).unwrap();
+    let unfinished = crate::staging::StagingDirectory::create(fixture.game.join("unfinished")).unwrap();
     assert!(copy_world_files(&fixture.state, &stage, unfinished.path(), &files).is_err());
     assert!(!unfinished.path().join("level.dat").exists());
     assert!(copy().is_err());
@@ -537,7 +539,7 @@ fn world_backup_accepts_highly_compressible_files_but_import_still_refuses_ratio
 fn failed_world_backup_removes_its_part_file() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/Existing");
     fs::create_dir_all(&world).unwrap();
     fs::write(world.join("level.dat"), b"owned world bytes").unwrap();
@@ -901,7 +903,7 @@ fn concurrent_default_skin_requests_do_not_enroll_background_work_in_foreground_
 #[test]
 fn preview_uses_a_verified_private_client_when_the_public_jar_is_modified() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let directory = instances::StagingDirectory::create(
+        let directory = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
         let state = LauncherState::test_fixture(
@@ -1032,7 +1034,7 @@ fn write_zip_file(path: &Path, entries: &[(&str, &[u8])]) {
 fn local_import_existing_file_reports_its_name() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let source = fixture.root().join("Aurora.jar");
     write_zip_file(&source, &[("fabric.mod.json", b"{}")]);
     let paths = [source.to_string_lossy().into_owned()];
@@ -1050,7 +1052,7 @@ fn local_import_existing_file_reports_its_name() {
 
 #[test]
 fn dropped_files_go_to_the_folder_of_what_they_are() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let files = fixture.root().join("dropped");
     fs::create_dir_all(&files).unwrap();
     let make = |name: &str, entries: &[(&str, &[u8])]| {
@@ -1082,7 +1084,7 @@ fn dropped_files_go_to_the_folder_of_what_they_are() {
 fn local_import_failure_leaves_no_part_of_the_batch() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let paths = ["first.jar", "later.jar"].map(|name| {
         let path = fixture.root().join(name);
         write_zip_file(&path, &[("fabric.mod.json", b"{}")]);
@@ -1098,7 +1100,7 @@ fn local_import_failure_leaves_no_part_of_the_batch() {
 fn local_import_publication_conflict_keeps_only_the_racing_file() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let paths = ["first.jar", "later.jar"].map(|name| {
         let path = fixture.root().join(name);
         write_zip_file(&path, &[("fabric.mod.json", b"{}")]);
@@ -1119,7 +1121,7 @@ fn local_import_publication_conflict_keeps_only_the_racing_file() {
 
 #[test]
 fn mixed_import_preserves_the_selected_zip_category() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let paths = ["mod.jar", "pack.zip"].map(|name| {
         let path = fixture.root().join(name);
         write_zip_file(&path, &[("pack.mcmeta", b"{}")]);
@@ -1136,7 +1138,7 @@ fn mixed_import_preserves_the_selected_zip_category() {
 fn local_import_cleans_temps_on_last_check_and_never_overwrites_a_racing_file() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let state = &fixture.state;
     let source = fixture.root().join("source.jar");
     let target = fixture.game.join("target.jar");
@@ -1183,7 +1185,7 @@ fn local_import_cleans_temps_on_last_check_and_never_overwrites_a_racing_file() 
 fn rejected_datapack_entry_leaves_no_part_of_the_batch() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/World");
     fs::create_dir_all(world.join("datapacks")).unwrap();
     fs::write(world.join("level.dat"), b"nbt").unwrap();
@@ -1201,7 +1203,7 @@ fn rejected_datapack_entry_leaves_no_part_of_the_batch() {
 fn datapack_import_requires_bounded_pack_objects_but_listing_is_tolerant() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/World");
     let packs = world.join("datapacks");
     fs::create_dir_all(&packs).unwrap();
@@ -1232,7 +1234,7 @@ fn u2_datapacks_list_import_toggle_and_delete_roundtrip() {
         .unwrap()
         .block_on(async {
             tokio::task::spawn_blocking(move || {
-                let fixture = crate::storage::SameRootFixture::new();
+                let fixture = crate::state::SameRootFixture::new();
                 let world = fixture.game.join("saves/Survival");
                 fs::create_dir_all(world.join("datapacks")).unwrap();
                 fs::write(world.join("level.dat"), b"level").unwrap();
@@ -1458,7 +1460,7 @@ fn datapack_states(world: &Path) {
 
 #[test]
 fn u2_listing_datapacks_changes_nothing_and_reports_what_the_game_loads() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/States");
     datapack_states(&world);
     let before = tree_snapshot(&world);
@@ -1486,7 +1488,7 @@ fn u2_listing_datapacks_changes_nothing_and_reports_what_the_game_loads() {
 
 #[test]
 fn u2_datapack_toggle_repairs_every_half_state_and_refuses_two_manifests() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/States");
     datapack_states(&world);
     let packs = world.join("datapacks");
@@ -1537,7 +1539,7 @@ fn u2_datapack_toggle_repairs_every_half_state_and_refuses_two_manifests() {
 #[test]
 fn u2_datapack_toggle_undoes_the_manifest_rename_when_the_folder_cannot_move() {
     use std::os::windows::fs::OpenOptionsExt;
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/Held");
     fs::create_dir_all(world.join("datapacks")).unwrap();
     fs::write(world.join("level.dat"), b"level").unwrap();
@@ -1568,7 +1570,7 @@ fn u2_datapack_toggle_undoes_the_manifest_rename_when_the_folder_cannot_move() {
 
 #[test]
 fn u2_a_scanner_copy_does_not_change_a_datapack_scan_or_toggle() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/Scan");
     fs::create_dir_all(world.join("datapacks")).unwrap();
     fs::write(world.join("level.dat"), b"level").unwrap();
@@ -1606,7 +1608,7 @@ fn a_transient_sharing_violation_is_retried_and_a_persistent_one_surfaces() {
 
 #[test]
 fn u2_datapacks_refuse_running_game_and_linked_directories() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let world = fixture.game.join("saves/WorldA");
     fs::create_dir_all(&world).unwrap();
     fs::write(world.join("level.dat"), b"level").unwrap();

@@ -1,9 +1,10 @@
 //! Per-child send admission. No request borrows from another child or the
 //! parent's answer budget. Count replayed tokens again on every send.
 
-use super::{controls, profiles::ModelProfile};
+use crate::{assistant::controls, models::assistant::ModelProfile};
 use serde_json::Value;
 use std::time::{Duration, Instant};
+
 
 const REQUESTS: u64 = 3;
 const INPUT: u64 = 12_288;
@@ -21,7 +22,7 @@ fn output_field(profile: &ModelProfile) -> Option<&'static str> {
     route.validate().ok()?;
     let patch = controls::resolve_controls(profile, profile.thinking).ok()?;
     #[cfg(test)]
-    if reqwest::Url::parse(route.base_url()).is_ok_and(|url| super::is_loopback_url(&url)) {
+    if reqwest::Url::parse(route.base_url()).is_ok_and(|url| crate::models::assistant::is_loopback_url(&url)) {
         return Some("max_tokens");
     }
     if route.plan()
@@ -146,7 +147,7 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistant::profiles::{Effort::*, Route};
+    use crate::models::assistant::{Effort::*, Route};
     use serde_json::json;
 
     fn fixture(style: &str, base: &str, model: &str) -> ModelProfile {

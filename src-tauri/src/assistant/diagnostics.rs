@@ -1,7 +1,9 @@
 //! Model-visible pages of already redacted diagnostic data. Budget the
 //! escaped JSON sent on the wire, including when several tools share a turn.
+
 use super::llm::embedded_bytes;
 use serde_json::{json, Value};
+
 
 pub(super) fn cost(ch: char) -> usize {
     match ch {
@@ -78,7 +80,7 @@ pub(super) fn report_page(
 ) -> Result<(), String> {
     // Bind the cursor to the complete redacted window before slicing or budgeting.
     let bytes = serde_json::to_vec(&(instance_id, &*value)).map_err(|e| e.to_string())?;
-    let window = crate::instances::sha256_bytes(&bytes);
+    let window = crate::storage::sha256_bytes(&bytes);
     if expected.is_some_and(|id| id != window) {
         return Err("诊断窗口已变化，请丢弃旧分页并重新读取。".into());
     }

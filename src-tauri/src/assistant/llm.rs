@@ -5,20 +5,17 @@
 //! turn started by the launcher runs read-only.
 
 use crate::{
-    assistant::{AssistantFailure, approval::{self, ApprovalDetail, ApprovalReason, TurnBinding}, compact::{self, Phase}, is_loopback_url, tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier}, validate_base_url},
+    assistant::{AssistantFailure, approval::{self, ApprovalDetail, ApprovalReason, TurnBinding}, compact::{self, Phase}, tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier}},
     errors::assistant::{ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE, ASSISTANT_EMPTY_REPLY, ASSISTANT_INVALID_BASE_URL, ASSISTANT_MODEL_REQUIRED, ASSISTANT_PROVIDER_ERROR, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL},
+    models::{Config, assistant::{effective_base_url, is_loopback_url, validate_base_url}},
 };
-use crate::models::Config;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use serde_json::{Value, json};
+use std::{collections::HashSet, time::{Duration, Instant}};
 
 #[path = "stream.rs"]
 mod stream;
 
-pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_TOOL_ROUNDS: usize = 5;
 pub(super) const MAX_RESPONSE_CALLS: usize = 16;
@@ -194,18 +191,6 @@ impl std::fmt::Debug for ProviderTurn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("ProviderTurn") }
 }
 
-pub fn effective_base_url(provider: &str, configured: &str) -> String {
-    let trimmed = configured.trim();
-    if !trimmed.is_empty() {
-        return trimmed.to_owned();
-    }
-    if provider == "anthropic" {
-        DEFAULT_ANTHROPIC_BASE_URL.to_owned()
-    } else {
-        DEFAULT_OPENAI_BASE_URL.to_owned()
-    }
-}
-
 pub fn resolve_endpoint_url(provider: &str, base: &str) -> Result<reqwest::Url, String> {
     let base_url = validate_base_url(base).map_err(|_| ASSISTANT_INVALID_BASE_URL.to_owned())?;
     let trimmed = base_url.as_str().trim_end_matches('/');
@@ -252,7 +237,7 @@ pub(super) fn build_http_client(
 }
 
 pub(super) fn sanitize_error(text: &str, api_key: Option<&str>) -> String {
-    let mut cleaned = crate::processes::redact(text);
+    let mut cleaned = crate::redaction::redact(text);
     if let Some(key) = api_key.filter(|value| !value.is_empty()) {
         cleaned = cleaned.replace(key, "[redacted]");
     }
@@ -705,7 +690,7 @@ async fn before_deadline<T>(
 
 pub(super) fn chat_request(
     client: &reqwest::Client,
-    profile: &super::profiles::ModelProfile,
+    profile: &crate::models::assistant::ModelProfile,
     url: &reqwest::Url,
     provider_messages: &[Value],
     specs: &[ToolSpec],
@@ -717,7 +702,7 @@ pub(super) fn chat_request(
 }
 
 pub(super) fn chat_payload(
-    profile: &super::profiles::ModelProfile,
+    profile: &crate::models::assistant::ModelProfile,
     provider_messages: &[Value],
     specs: &[ToolSpec],
     upstream: Option<&str>,
@@ -818,7 +803,7 @@ async fn send_json_inner(
             });
         }
         if let Some((snapshot, patch)) = initial {
-            if snapshot.profile.thinking != super::profiles::Effort::Auto && matches!(status.as_u16(),400|422) {
+            if snapshot.profile.thinking != crate::models::assistant::Effort::Auto && matches!(status.as_u16(),400|422) {
                 let body = error_body();
                 if super::controls::option_rejected(status.as_u16(),&body,patch) {
                     super::controls::reject(snapshot);
@@ -926,7 +911,7 @@ async fn send_provider_request(
 
 // JSON fallbacks and reassembled events must pass the same replay and tool gates.
 fn parse_provider_turn(
-    profile: &super::profiles::ModelProfile,
+    profile: &crate::models::assistant::ModelProfile,
     parsed: &Value,
     status: u16,
     api_key: Option<&str>,
@@ -1211,7 +1196,7 @@ pub(super) async fn run_with_stream(
     let api_key = snapshot.key_for(&ctx.state, &url)?;
     if let Some(key) = &api_key {
         // Anything that echoes the key back (a provider error, a log) is masked by value.
-        crate::processes::register_secret(key);
+        crate::redaction::register_secret(key);
     }
     if api_key.is_none() && !is_loopback_url(&url) {
         return Err(ASSISTANT_API_KEY_REQUIRED.to_owned());

@@ -9,6 +9,17 @@
 //! to known locations and a deadline, and a copy never follows a link out of
 //! the source instance and refuses a source inside the launcher's data folder.
 
+use crate::{
+    errors::{AppError, AppResult, adopt::{SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX, SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS, SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_NO_SPACE_PREFIX, SOURCE_OVERLAPS_GAME_FOLDER, SOURCE_REQUIRES_LOADER_VERSION, SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY, SOURCE_UNAVAILABLE_PREFIX, SOURCE_UNSUPPORTED}},
+    game_folders::is_scannable_local_path, instances,
+    models::{Config, Instance},
+    path_grants::{PathGrants, PathUse},
+    staging::StagingDirectory,
+    storage::{checked_absolute, retry_transient_io, safe_join},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
@@ -17,26 +28,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
-
-use crate::{
-    errors::{AppError, AppResult},
-    instances::{self, checked_absolute, StagingDirectory},
-    models::{Config, Instance},
-    path_grants::{PathGrants, PathUse},
-    storage::{retry_transient_io, safe_join},
-};
-use crate::errors::adopt::{
-    SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX,
-    SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS,
-    SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_NO_SPACE_PREFIX, SOURCE_OVERLAPS_GAME_FOLDER,
-    SOURCE_REQUIRES_LOADER_VERSION, SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY,
-    SOURCE_UNAVAILABLE_PREFIX, SOURCE_UNSUPPORTED,
-};
 
 const MIB: u64 = 1024 * 1024;
 /// A scan may not spend longer than this on any one request.
@@ -171,7 +163,7 @@ fn source_metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
 /// explicitly picked may live behind one, so resolve the root first exactly as
 /// configured game folders are resolved, then only inspect its children.
 fn resolve_root(path: &Path) -> Result<PathBuf, String> {
-    let root = crate::processes::configured_game_root(path).map_err(|_| SOURCE_NOT_FOUND.to_owned())?;
+    let root = crate::storage::configured_game_root(path).map_err(|_| SOURCE_NOT_FOUND.to_owned())?;
     if !root.is_dir() {
         return Err(SOURCE_NOT_FOUND.into());
     }
@@ -413,39 +405,6 @@ fn child_directories(parent: &Path, deadline: Instant) -> Vec<PathBuf> {
     children
 }
 
-/// A path the automatic scan may touch. UNC shares, device names and mapped
-/// network drives are refused: probing an offline share at startup can block
-/// the whole scan and would authenticate against whatever host the config
-/// names. A network folder can still be chosen through the native picker.
-pub(crate) fn is_scannable_local_path(path: &Path) -> bool {
-    if !path.is_absolute() {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        let Some(Component::Prefix(prefix)) = path.components().next() else {
-            return false;
-        };
-        let drive = match prefix.kind() {
-            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter,
-            _ => return false,
-        };
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetDriveTypeW(root_path: *const u16) -> u32;
-        }
-        const DRIVE_REMOTE: u32 = 4;
-        let root = [drive as u16, ':' as u16, '\\' as u16, 0];
-        // Keep local fixed/removable drives; only a network mapping is refused.
-        return unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_REMOTE;
-    }
-    #[cfg(not(windows))]
-    {
-        true
-    }
-}
-
 fn absolute_string(value: &str) -> Option<PathBuf> {
     let path = PathBuf::from(value.trim());
     (path.is_absolute() && is_scannable_local_path(&path)).then_some(path)
@@ -576,7 +535,7 @@ pub(crate) fn scan_launcher_sources(
         .iter()
         .take_while(|_| Instant::now() <= deadline)
         .filter(|root| is_scannable_local_path(Path::new(root)))
-        .filter_map(|root| crate::processes::configured_game_root(Path::new(root)).ok())
+        .filter_map(|root| crate::storage::configured_game_root(Path::new(root)).ok())
         .collect();
     let already_listed = |path: &Path| {
         let display = crate::storage::display_profile_path(path);
@@ -615,7 +574,7 @@ pub(crate) fn scan_launcher_sources(
         if Instant::now() > deadline || out.len() >= MAX_SUGGESTIONS {
             break;
         }
-        let Ok(root) = crate::processes::configured_game_root(&candidate) else {
+        let Ok(root) = crate::storage::configured_game_root(&candidate) else {
             continue;
         };
         if already_listed(&root) || is_foreign_instance_tree(&root) {
@@ -656,7 +615,7 @@ pub(crate) fn scan_launcher_sources(
         if Instant::now() > deadline || out.len() >= MAX_SUGGESTIONS {
             break;
         }
-        let Ok(root) = crate::processes::configured_game_root(&candidate) else {
+        let Ok(root) = crate::storage::configured_game_root(&candidate) else {
             continue;
         };
         if resolved_configured.iter().any(|configured| {
@@ -693,7 +652,7 @@ fn prism_data_root(root: &Path) -> Result<PathBuf, String> {
             return Err(SOURCE_LINKS.into());
         }
         if metadata.is_dir() {
-            return crate::processes::configured_game_root(&candidate)
+            return crate::storage::configured_game_root(&candidate)
                 .map_err(|error| unavailable_at(&candidate, error));
         }
     }
@@ -1216,7 +1175,7 @@ fn classify_resolved(root: &Path, deadline: Instant) -> Result<LauncherSource, S
             if count_version_folders(&nested, deadline) == 0 {
                 continue;
             }
-            if let Ok(nested) = crate::processes::configured_game_root(&nested) {
+            if let Ok(nested) = crate::storage::configured_game_root(&nested) {
                 let display = crate::storage::display_profile_path(&nested);
                 return Ok(LauncherSource {
                     path: display.clone(),
@@ -1269,7 +1228,7 @@ fn classify_resolved(root: &Path, deadline: Instant) -> Result<LauncherSource, S
 pub(crate) fn classify_source(path: &Path, data_dir: Option<&Path>) -> Result<LauncherSource, String> {
     let root = resolve_root(path)?;
     if let Some(data_dir) = data_dir {
-        let data_dir = crate::processes::configured_game_root(data_dir).unwrap_or_else(|_| data_dir.to_owned());
+        let data_dir = crate::storage::configured_game_root(data_dir).unwrap_or_else(|_| data_dir.to_owned());
         if path_within(&root, &data_dir) || path_within(&data_dir, &root) {
             return Err(SOURCE_INSIDE_DATA.into());
         }
@@ -1351,7 +1310,7 @@ impl ImportProgress {
 
     fn emit(
         &self,
-        state: &crate::storage::LauncherState,
+        state: &crate::state::LauncherState,
         stage: &str,
         completed: usize,
         total: usize,
@@ -1375,7 +1334,7 @@ impl ImportProgress {
         }
     }
 
-    fn stage(&self, state: &crate::storage::LauncherState, stage: &str, message: &str) {
+    fn stage(&self, state: &crate::state::LauncherState, stage: &str, message: &str) {
         self.emit(state, stage, 0, 0, 0, 0, message);
     }
 }
@@ -1392,7 +1351,7 @@ fn too_large(bytes: u64) -> String {
 
 fn inventory_source(
     root: &Path,
-    state: Option<&crate::storage::LauncherState>,
+    state: Option<&crate::state::LauncherState>,
 ) -> Result<SourceInventory, String> {
     checked_absolute(root).map_err(|_| SOURCE_LINKS.to_owned())?;
     if source_metadata(root)?.is_none_or(|metadata| !metadata.is_dir()) {
@@ -1432,7 +1391,7 @@ fn inventory_source(
         depth: usize,
         files: &mut Vec<instances::FileRecord>,
         skipped: &mut SkippedEntries,
-        state: Option<&crate::storage::LauncherState>,
+        state: Option<&crate::state::LauncherState>,
         record: &mut dyn FnMut(&Path, &str, u64, &mut Vec<instances::FileRecord>) -> Result<(), String>,
     ) -> Result<(), String> {
         if depth > MAX_IMPORT_DEPTH {
@@ -1529,7 +1488,7 @@ pub(crate) fn require_import_space(needed: u64, available: Option<u64>) -> Resul
 }
 
 fn copy_source_files(
-    state: &crate::storage::LauncherState,
+    state: &crate::state::LauncherState,
     root: &Path,
     stage: &Path,
     files: &[instances::FileRecord],
@@ -1669,7 +1628,7 @@ fn clipped_display_name(desired: &str, fallback: &LauncherSource) -> String {
 /// downloads-queue task; this function only stages, verifies and publishes.
 pub(crate) async fn import_launcher_source_inner(
     app: Option<&AppHandle>,
-    state: &Arc<crate::storage::LauncherState>,
+    state: &Arc<crate::state::LauncherState>,
     source_path: &Path,
     requested_name: Option<String>,
     version: Option<String>,
@@ -1809,7 +1768,7 @@ pub(crate) async fn import_launcher_source_inner(
     expected.push(instances::FileRecord {
         relative: profile_relative,
         size: profile.len() as u64,
-        sha256: instances::sha256_bytes(&profile),
+        sha256: crate::storage::sha256_bytes(&profile),
     });
     instances::verify_staged_files(owned_stage.path(), &expected)?;
     instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
@@ -1875,7 +1834,7 @@ fn publish_import_stage(
 pub async fn list_launcher_sources(
     window: WebviewWindow,
     grants: State<'_, PathGrants>,
-    state: State<'_, Arc<crate::storage::LauncherState>>,
+    state: State<'_, Arc<crate::state::LauncherState>>,
 ) -> AppResult<Vec<LauncherSuggestion>> {
     let config = state.snapshot()?.config;
     let data_dir = state.data_dir.clone();
@@ -1913,7 +1872,7 @@ fn grant_launcher_suggestions(
 pub async fn inspect_launcher_source(
     window: WebviewWindow,
     grants: State<'_, PathGrants>,
-    state: State<'_, Arc<crate::storage::LauncherState>>,
+    state: State<'_, Arc<crate::state::LauncherState>>,
     path: String,
 ) -> AppResult<LauncherSource> {
     let resolved = grants
@@ -1971,7 +1930,7 @@ pub async fn import_launcher_instance(
     app: AppHandle,
     window: WebviewWindow,
     grants: State<'_, PathGrants>,
-    state: State<'_, Arc<crate::storage::LauncherState>>,
+    state: State<'_, Arc<crate::state::LauncherState>>,
     path: String,
     name: Option<String>,
     game_version: Option<String>,
@@ -2026,7 +1985,7 @@ pub async fn import_launcher_instance(
 /// Hide a suggestion. Only Voxelight's own data folder is written.
 #[tauri::command]
 pub async fn dismiss_launcher_suggestion(
-    state: State<'_, Arc<crate::storage::LauncherState>>,
+    state: State<'_, Arc<crate::state::LauncherState>>,
     path: String,
     request_id: Option<String>,
 ) -> AppResult<()> {

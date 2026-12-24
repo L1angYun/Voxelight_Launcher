@@ -1,8 +1,8 @@
-use super::*;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::thread;
-use std::time::Duration;
+use crate::{
+    network::*,
+    network_commands::{detect_env_proxies, parse_proxy_uri, parse_windows_proxy_server, probe_local_http_proxy, proxy_connect_status, proxy_connect_status_is_proxy, sanitize_pac_url, set_proxy_credentials_inner, store_endpoint_credentials, test_proxy_connection_inner},
+};
+use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, thread, time::Duration};
 
 #[test]
 fn c7_loaded_proxy_host_drops_userinfo_but_stays_custom() {
@@ -21,7 +21,7 @@ fn c7_loaded_proxy_host_drops_userinfo_but_stays_custom() {
 
 #[test]
 fn c7_abandoned_credentials_survive_only_a_mode_change() {
-    let dir = crate::instances::StagingDirectory::create(
+    let dir = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/proxy-credential-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -290,7 +290,7 @@ fn c7_none_connects_directly_to_loopback_without_forwarding_credentials() {
 #[cfg(windows)]
 #[test]
 fn c7_proxy_credentials_are_dpapi_protected_and_bound_to_the_saved_endpoint() {
-    use crate::instances::StagingDirectory;
+    use crate::staging::StagingDirectory;
     let directory = StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/c7-tests")
@@ -363,8 +363,8 @@ fn c7_proxy_credentials_are_dpapi_protected_and_bound_to_the_saved_endpoint() {
 #[test]
 fn c7_new_provider_client_uses_saved_endpoint_without_mutating_existing_client() {
     use crate::models::{Config, Persisted};
-    use crate::storage::LauncherState;
-    let tmp = crate::instances::StagingDirectory::create(
+    use crate::state::LauncherState;
+    let tmp = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/network-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -423,7 +423,7 @@ fn c7_new_provider_client_uses_saved_endpoint_without_mutating_existing_client()
 #[test]
 fn abandoned_proxy_credentials_are_never_reused() {
     use crate::models::{Config, Persisted};
-    use crate::storage::LauncherState;
+    use crate::state::LauncherState;
     fn proxy() -> (u16, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -444,7 +444,7 @@ fn abandoned_proxy_credentials_are_never_reused() {
     let record = "{\"username\":\"fixture-user\",\"password\":\"fixture-pass\"}";
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     for saved_here in [true, false] {
-        let tmp = crate::instances::StagingDirectory::create(
+        let tmp = crate::staging::StagingDirectory::create(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/network-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
@@ -501,8 +501,8 @@ fn files_below(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[test]
 fn c7_credentials_never_reach_state_ipc_or_java_arguments() {
     use crate::models::{Config, Persisted};
-    use crate::storage::LauncherState;
-    let dir = crate::instances::StagingDirectory::create(
+    use crate::state::LauncherState;
+    let dir = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/c7-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -541,7 +541,7 @@ fn c7_credentials_never_reach_state_ipc_or_java_arguments() {
     assert!(files.iter().any(|file| file.file_name().is_some_and(|name| name == "state.json")));
     for file in files {
         // The profile lock is held open by the state and carries no data.
-        if file.file_name().is_some_and(|name| name == crate::storage::PROFILE_LOCK) {
+        if file.file_name().is_some_and(|name| name == crate::state::PROFILE_LOCK) {
             continue;
         }
         let bytes = std::fs::read(&file).unwrap();

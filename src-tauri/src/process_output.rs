@@ -131,7 +131,7 @@ fn append_limited(directory: &Path, record: &[u8], shard_limit: u64) -> io::Resu
     if record.len() as u64 > shard_limit {
         return Err(io::Error::other("bad log size limit"));
     }
-    crate::instances::checked_absolute(directory).map_err(io::Error::other)?;
+    crate::storage::checked_absolute(directory).map_err(io::Error::other)?;
     fs::create_dir_all(directory)?;
     let current = directory.join("launcher-current.log");
     let length = ordinary(&current)?.unwrap_or(0);
@@ -180,7 +180,7 @@ pub(crate) fn encode_args(content: &str, code_page: u32) -> Option<Vec<u8>> {
 }
 
 pub(crate) struct LaunchScratch {
-    dir: crate::instances::StagingDirectory,
+    dir: crate::staging::StagingDirectory,
     in_use: bool,
 }
 
@@ -189,7 +189,7 @@ impl LaunchScratch {
         let root = crate::storage::runtime_temp_directory(game)?;
         let path = crate::storage::safe_join(&root, &format!("run-{}", uuid::Uuid::new_v4()))?;
         Ok(Self {
-            dir: crate::instances::StagingDirectory::create(path)?,
+            dir: crate::staging::StagingDirectory::create(path)?,
             in_use: false,
         })
     }
@@ -216,7 +216,7 @@ impl LaunchScratch {
                         || !entry
                             .file_name()
                             .to_str()
-                            .is_some_and(|name| crate::instances::stage_token(name, "run-").is_some())
+                            .is_some_and(|name| crate::staging::stage_token(name, "run-").is_some())
                 })
             })
         })

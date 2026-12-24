@@ -1,9 +1,9 @@
 
-use super::*;
+use crate::{parts::range_server::{RangeServer, Scripted}, resources::*};
 
 #[test]
 fn c5_count_enabled_mods_counts_only_enabled_top_level_jar_files() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/mod-count-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -35,7 +35,7 @@ fn c5_count_enabled_mods_counts_only_enabled_top_level_jar_files() {
 
 #[test]
 fn a4_same_root_blocks_reserved_mod_install_before_writing_in_the_target() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     let instance = &fixture.instance;
     let directory =
         resource_directory(&fixture.state.snapshot().unwrap(), &instance.version_id, Some(&instance.id), ResourceKind::Mod)
@@ -148,8 +148,8 @@ fn a4_resource_writers_take_the_operation_lock_and_check_running_before_the_writ
     assert!(turn < wrapper.find("task.await").unwrap());
 }
 
-fn u2_delete_fixture(kind: ResourceKind) -> (crate::storage::SameRootFixture, PathBuf) {
-    let fixture = crate::storage::SameRootFixture::new();
+fn u2_delete_fixture(kind: ResourceKind) -> (crate::state::SameRootFixture, PathBuf) {
+    let fixture = crate::state::SameRootFixture::new();
     let directory = resource_directory(
         &fixture.state.snapshot().unwrap(),
         &fixture.instance.version_id,
@@ -162,7 +162,7 @@ fn u2_delete_fixture(kind: ResourceKind) -> (crate::storage::SameRootFixture, Pa
 }
 
 fn u2_delete_names(
-    fixture: &crate::storage::SameRootFixture,
+    fixture: &crate::state::SameRootFixture,
     kind: ResourceKind,
     file_names: Vec<String>,
 ) -> AppResult<DeleteResourcesResult> {
@@ -179,7 +179,7 @@ fn u2_delete_names(
 }
 
 fn u2_delete(
-    fixture: &crate::storage::SameRootFixture,
+    fixture: &crate::state::SameRootFixture,
     kind: ResourceKind,
     names: &[&str],
 ) -> AppResult<DeleteResourcesResult> {
@@ -337,7 +337,7 @@ fn c10_a_batch_deletion_stopped_midway_is_put_back_at_startup() {
             if moves.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
                 panic!("the launcher exited");
             }
-            crate::instances::publish_archive_file(from, to)
+            crate::storage::publish_archive_file(from, to)
         })
     }));
     assert!(exited.is_err());
@@ -455,7 +455,7 @@ fn c10_the_startup_recovery_leaves_a_running_batch_deletion_alone() {
             recover_interrupted_deletions(&fixture.state);
             assert!(!directory.join("A.jar").exists(), "a running batch is not put back");
         }
-        crate::instances::publish_archive_file(from, to)
+        crate::storage::publish_archive_file(from, to)
     })
     .unwrap();
     assert_eq!(crate::parts::file_count(&directory), 0);
@@ -472,7 +472,7 @@ fn c10_a_committed_batch_deletion_finishes_its_cleanup_at_startup() {
     let held = std::cell::RefCell::new(Vec::new());
     // A scanner keeps the staged B.jar open, so the cleanup cannot delete it.
     delete_batch_using(&fixture.state.data_dir.join("logs"), &paths, &names, &HashSet::from(["mods"]), |from, to| {
-        crate::instances::publish_archive_file(from, to)?;
+        crate::storage::publish_archive_file(from, to)?;
         if to.ends_with("B.jar") {
             held.borrow_mut().push(fs::OpenOptions::new().read(true).share_mode(1).open(to)?);
         }
@@ -1243,7 +1243,7 @@ fn m5_a_version_only_resource_target_uses_the_stored_isolation() {
 
 #[test]
 fn m5_planner_targets_only_visible_instances_of_the_active_folder() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/resource-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -1485,7 +1485,7 @@ fn explicit_recovery_refuses_a_running_version_directory_without_moving_files() 
     let (root, state) = resource_fixture();
     let data = state.snapshot().unwrap();
     let game_directory =
-        crate::minecraft::game_directory(&data.config, "fabric-test", None).unwrap();
+        crate::instance_paths::game_directory(&data.config, "fabric-test", None).unwrap();
     let directory = resource_directory(&data, "fabric-test", None, ResourceKind::Mod).unwrap();
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("mod.jar"), b"original").unwrap();
@@ -1510,7 +1510,7 @@ fn explicit_recovery_refuses_a_running_version_directory_without_moving_files() 
         .unwrap(),
     )
     .unwrap();
-    let games = [crate::processes::RunningGame {
+    let games = [crate::running_games::RunningGame {
         game_id: "fixture-game".into(),
         pid: 7,
         version_id: "another-view".into(),
@@ -1554,8 +1554,8 @@ fn running_version_directory_protects_shared_game_files() {
     let mut data = state.snapshot().unwrap();
     data.config.version_isolation = true;
     let directory =
-        crate::minecraft::game_directory(&data.config, "fabric-test", None).unwrap();
-    let games = vec![crate::processes::RunningGame {
+        crate::instance_paths::game_directory(&data.config, "fabric-test", None).unwrap();
+    let games = vec![crate::running_games::RunningGame {
         game_id: "fixture-game".into(),
         pid: 7,
         version_id: "fabric-test".into(),
@@ -2018,7 +2018,7 @@ fn inherited_fabric_versions_resolve_the_vanilla_target_and_reject_cycles() {
 #[test]
 fn resource_context_uses_verified_vanilla_metadata_when_an_official_folder_was_replaced() {
     use sha1::Digest as _;
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/resource-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -2118,8 +2118,6 @@ fn modrinth_details_preserve_real_fields_and_unknown_dependency_types() {
 }
 
 // ---- C7: one request path, test endpoints and resource retry -------------
-
-use crate::parts::range_server::{RangeServer, Scripted};
 
 /// Points this thread's Modrinth and CurseForge clients at loopback servers,
 /// with no proxy (a system proxy on the test machine cannot reach them).
@@ -3187,7 +3185,7 @@ fn u0256_a_pinned_shader_create_accepts_the_version_a_latest_run_chose() {
 fn c7_every_resource_install_takes_the_one_request_path() {
     let resources = crate::storage::executable_source(include_str!("../resources.rs"));
     let curseforge = crate::storage::executable_source(include_str!("../curseforge.rs"));
-    let downloads = crate::storage::executable_source(include_str!("../downloads.rs"));
+    let downloads = crate::storage::executable_source(include_str!("../download_commands.rs"));
     let body = |source: &str, marker: &str| -> String {
         source.split_once(marker).unwrap_or_else(|| panic!("{marker}")).1.split_once("\n}").unwrap().0.to_owned()
     };
@@ -6521,7 +6519,7 @@ fn c9_download(
     label: &str,
     bytes: &[u8],
     cdn: &RangeServer,
-    reuse: Option<&crate::parts::Reuse>,
+    reuse: Option<&crate::part_store::Reuse>,
 ) -> (Result<PathBuf, String>, PathBuf) {
     let state = LauncherState::test_fixture(root.join(format!("data-{label}")), Persisted::default(), crate::storage::test_client());
     let directory = root.join(format!("next-{label}"));
@@ -6549,11 +6547,11 @@ fn c9_bytes() -> Vec<u8> {
 #[test]
 fn modrinth_proxy_authentication_ends_small_and_resumable_downloads_immediately() {
     let (root, state) = resource_fixture();
-    let parts = crate::parts::Reuse::new(crate::parts::PartStore::new(root.join("parts")));
+    let parts = crate::part_store::Reuse::new(crate::part_store::PartStore::new(root.join("parts")));
     let runtime = c8_runtime();
     let mut outcomes = Vec::new();
     for tunnel in [true, false] {
-        for size in [3, crate::parts::RESUME_MIN] {
+        for size in [3, crate::part_store::RESUME_MIN] {
             let proxy = RangeServer::repeating(vec![Scripted::status(407)]);
             let builder = reqwest::Client::builder();
             let (client, url) = if tunnel {
@@ -6587,7 +6585,7 @@ fn modrinth_cooldown_applies_to_one_shot_and_resumable_requests() {
     ]);
     let (first, _) = c9_download(&root, "small", &bytes[..20], &cdn, None);
     assert_eq!(first.unwrap_err(), MODRINTH_RATE_LIMITED);
-    let parts = crate::parts::Reuse::new(crate::parts::PartStore::new(root.join("parts")));
+    let parts = crate::part_store::Reuse::new(crate::part_store::PartStore::new(root.join("parts")));
     let (second, _) = c9_download(&root, "large", &bytes, &cdn, Some(&parts));
     assert_eq!(second.unwrap_err(), MODRINTH_RATE_LIMITED);
     assert_eq!(cdn.count(), 1);
@@ -6599,18 +6597,18 @@ fn modrinth_cooldown_applies_to_one_shot_and_resumable_requests() {
 fn c9_a_large_modrinth_file_retries_only_what_a_retry_can_change() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/resource-tests").join(uuid::Uuid::new_v4().to_string());
     let bytes = c9_bytes();
-    let store = |label: &str| crate::parts::PartStore::new(root.join(format!("parts-{label}")));
+    let store = |label: &str| crate::part_store::PartStore::new(root.join(format!("parts-{label}")));
     let empty = |label: &str| c9_tree(&root.join(format!("parts-{label}"))).is_empty();
 
     // A 404 ends at once.
     let cdn = RangeServer::new(vec![Scripted::status(404), Scripted::ranged(&bytes, "\"a\"")]);
-    let (result, _) = c9_download(&root, "404", &bytes, &cdn, Some(&crate::parts::Reuse::new(store("404"))));
+    let (result, _) = c9_download(&root, "404", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store("404"))));
     assert_eq!(result.unwrap_err(), "Modrinth 资源下载失败（HTTP 404）");
     assert_eq!(cdn.count(), 1);
 
     // A 5xx is tried three times.
     let cdn = RangeServer::new(vec![Scripted::status(503), Scripted::status(503), Scripted::status(503), Scripted::ranged(&bytes, "\"b\"")]);
-    let (result, _) = c9_download(&root, "503", &bytes, &cdn, Some(&crate::parts::Reuse::new(store("503"))));
+    let (result, _) = c9_download(&root, "503", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store("503"))));
     assert_eq!(result.unwrap_err(), "Modrinth 资源下载失败（HTTP 503）");
     assert_eq!(cdn.count(), 3);
 
@@ -6620,40 +6618,40 @@ fn c9_a_large_modrinth_file_retries_only_what_a_retry_can_change() {
     script.extend((0..3).map(|_| Scripted::ranged(&bytes, "\"c\"").cut(cut)));
     script.push(Scripted::ranged(&bytes, "\"c\""));
     let cdn = RangeServer::new(script);
-    let (result, directory) = c9_download(&root, "cuts", &bytes, &cdn, Some(&crate::parts::Reuse::new(store("cuts"))));
+    let (result, directory) = c9_download(&root, "cuts", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store("cuts"))));
     assert_eq!(fs::read(result.unwrap()).unwrap(), bytes);
     assert_eq!(cdn.count(), 5);
     assert_eq!(cdn.header(4, "range").as_deref(), Some(format!("bytes={}-", 4 * cut).as_str()));
     assert_eq!(c9_tree(&directory), ["big.jar"]);
     assert!(empty("cuts"));
     // Had the stage failed, the verified file goes back to its part, complete.
-    let reuse = crate::parts::Reuse::new(store("kept"));
+    let reuse = crate::part_store::Reuse::new(store("kept"));
     let cdn = RangeServer::new(vec![Scripted::ok(&bytes, "\"k\"")]);
     let (result, directory) = c9_download(&root, "kept", &bytes, &cdn, Some(&reuse));
     assert!(result.is_ok());
     reuse.restore();
     assert!(c9_tree(&directory).is_empty(), "{:?}", c9_tree(&directory));
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), bytes.len() as u64).unwrap();
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), bytes.len() as u64).unwrap();
     assert!(store("kept").open(&key, bytes.len() as u64).unwrap().unwrap().complete());
 
     // A declared size that disagrees with the metadata ends at once.
     let cdn = RangeServer::new(vec![Scripted::ok(&bytes[..bytes.len() - 1], "\"d\""), Scripted::ranged(&bytes, "\"d\"")]);
-    let (result, _) = c9_download(&root, "size", &bytes, &cdn, Some(&crate::parts::Reuse::new(store("size"))));
+    let (result, _) = c9_download(&root, "size", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store("size"))));
     assert_eq!(result.unwrap_err(), crate::parts::SIZE_MISMATCH);
     assert_eq!(cdn.count(), 1);
 
     // So does a body longer than the file, and its bytes are not kept.
     let longer = [bytes.as_slice(), b"extra"].concat();
     let cdn = RangeServer::new(vec![Scripted::ok(&longer, "\"e\"").without_length(), Scripted::ranged(&bytes, "\"e\"")]);
-    let (result, directory) = c9_download(&root, "overrun", &bytes, &cdn, Some(&crate::parts::Reuse::new(store("overrun"))));
-    assert_eq!(result.unwrap_err(), crate::parts::OVERRUN);
+    let (result, directory) = c9_download(&root, "overrun", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store("overrun"))));
+    assert_eq!(result.unwrap_err(), crate::part_store::OVERRUN);
     assert_eq!(cdn.count(), 1);
     assert!(empty("overrun"), "{:?}", c9_tree(&root.join("parts-overrun")));
     assert!(c9_tree(&directory).is_empty());
 
     // A connection the library reports in English gets the launcher's wording.
     let gone = RangeServer::new(Vec::new());
-    let (result, _) = c9_download(&root, "gone", &bytes, &gone, Some(&crate::parts::Reuse::new(store("gone"))));
+    let (result, _) = c9_download(&root, "gone", &bytes, &gone, Some(&crate::part_store::Reuse::new(store("gone"))));
     let error = result.unwrap_err();
     assert!(!error.is_ascii() && error.starts_with("Modrinth "), "{error}");
     fs::remove_dir_all(&root).unwrap();
@@ -6676,12 +6674,12 @@ fn c9_the_parts_folder_of_a_game_root_is_found_from_the_live_folder_and_remember
     let store = resource_parts(&state, &game.join("versions/fabric-test/mods")).expect("inside the game root");
     assert_eq!(tail(store.root()), ["parts", ".launcher-temp", "game"]);
     // Cleaned at startup even when the game root is set elsewhere later.
-    let swept: Vec<_> = crate::parts::startup_stores(&state.data_dir, None).iter().map(|store| store.root().to_path_buf()).collect();
+    let swept: Vec<_> = crate::part_store::startup_stores(&state.data_dir, None).iter().map(|store| store.root().to_path_buf()).collect();
     assert!(swept.contains(&store.root().to_path_buf()), "{swept:?}");
     // The data directory's own folder is swept anyway and is not recorded.
     let inside = resource_parts(&state, &root.join("data").join("mods")).expect("inside the data directory");
     assert_eq!(inside.root(), root.join("data").join(".launcher-temp").join("parts"));
-    assert_eq!(crate::parts::startup_stores(&state.data_dir, None).len(), 3);
+    assert_eq!(crate::part_store::startup_stores(&state.data_dir, None).len(), 3);
     let record = fs::read_to_string(root.join("data").join(".launcher-temp").join("part-folders.json")).unwrap();
     assert_eq!(serde_json::from_str::<Vec<PathBuf>>(&record).unwrap(), [store.root().to_path_buf()]);
     // Elsewhere: no part, the one-go download.
@@ -6695,8 +6693,8 @@ fn c9_a_part_that_cannot_be_had_again_ends_the_download_with_its_tries() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/resource-tests").join(uuid::Uuid::new_v4().to_string());
     let bytes = c9_bytes();
     let size = bytes.len() as u64;
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), size).unwrap();
-    let store = crate::parts::PartStore::new(root.join("parts"));
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), size).unwrap();
+    let store = crate::part_store::PartStore::new(root.join("parts"));
     // Bytes of the right length that fail the hash, as often as asked.
     let wrong: Vec<u8> = bytes.iter().map(|byte| byte ^ 0x5A).collect();
     let cdn = RangeServer::new((0..4).map(|_| Scripted::ok(&wrong, "\"g\"")).collect());
@@ -6722,7 +6720,7 @@ fn c9_a_part_that_cannot_be_had_again_ends_the_download_with_its_tries() {
             }
         })
     };
-    let (result, directory) = c9_download(&root, "taken", &bytes, &cdn, Some(&crate::parts::Reuse::new(store.clone())));
+    let (result, directory) = c9_download(&root, "taken", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store.clone())));
     assert!(taken_rx.recv_timeout(Duration::from_secs(1)).is_ok(), "the other download took the part");
     release_tx.send(()).unwrap();
     other.join().unwrap();
@@ -6736,17 +6734,17 @@ fn c9_a_part_that_cannot_be_had_again_ends_the_download_with_its_tries() {
 fn c9_a_resumed_part_that_fails_the_hash_is_thrown_away_and_downloaded_again() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/resource-tests").join(uuid::Uuid::new_v4().to_string());
     let bytes = c9_bytes();
-    let store = crate::parts::PartStore::new(root.join("parts"));
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), bytes.len() as u64).unwrap();
+    let store = crate::part_store::PartStore::new(root.join("parts"));
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), bytes.len() as u64).unwrap();
     let cdn = RangeServer::new(vec![Scripted::ranged(&bytes, "\"w\""), Scripted::ranged(&bytes, "\"w\"")]);
     // A part from this origin whose first MiB is wrong.
     let mut part = store.open(&key, bytes.len() as u64).unwrap().unwrap();
-    let origin = crate::parts::origin(&reqwest::Url::parse(&c9_url(&cdn)).unwrap());
-    part.restart(crate::parts::Validator { origin, etag: Some("\"w\"".into()), last_modified: None }).unwrap();
+    let origin = crate::sources::origin(&reqwest::Url::parse(&c9_url(&cdn)).unwrap());
+    part.restart(crate::part_store::Validator { origin, etag: Some("\"w\"".into()), last_modified: None }).unwrap();
     part.append(&vec![0xAA; C9_MIB]).unwrap();
     part.sync().unwrap();
     drop(part);
-    let (result, directory) = c9_download(&root, "wrong", &bytes, &cdn, Some(&crate::parts::Reuse::new(store.clone())));
+    let (result, directory) = c9_download(&root, "wrong", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store.clone())));
     assert_eq!(fs::read(result.unwrap()).unwrap(), bytes);
     assert_eq!(cdn.header(0, "range").as_deref(), Some(format!("bytes={C9_MIB}-").as_str()), "the kept bytes were tried");
     assert_eq!(cdn.header(1, "range"), None, "then the whole file");
@@ -6759,15 +6757,15 @@ fn c9_a_resumed_part_that_fails_the_hash_is_thrown_away_and_downloaded_again() {
 fn c9_a_part_that_cannot_be_used_means_the_one_go_download() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/resource-tests").join(uuid::Uuid::new_v4().to_string());
     let bytes = c9_bytes();
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), bytes.len() as u64).unwrap();
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), bytes.len() as u64).unwrap();
     // Held by another download: that part is left alone.
-    let store = crate::parts::PartStore::new(root.join("parts"));
+    let store = crate::part_store::PartStore::new(root.join("parts"));
     let mut held = store.open(&key, bytes.len() as u64).unwrap().unwrap();
-    held.restart(crate::parts::Validator { origin: "http://other.example".into(), etag: None, last_modified: None }).unwrap();
+    held.restart(crate::part_store::Validator { origin: "http://other.example".into(), etag: None, last_modified: None }).unwrap();
     held.append(&bytes[..1000]).unwrap();
     held.sync().unwrap();
     let cdn = RangeServer::new(vec![Scripted::ok(&bytes, "\"h\"")]);
-    let (result, directory) = c9_download(&root, "held", &bytes, &cdn, Some(&crate::parts::Reuse::new(store.clone())));
+    let (result, directory) = c9_download(&root, "held", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store.clone())));
     assert_eq!(fs::read(result.unwrap()).unwrap(), bytes);
     assert_eq!(cdn.header(0, "range"), None);
     assert_eq!(c9_tree(&directory), ["big.jar"], "nothing but the file in the folder");
@@ -6777,9 +6775,9 @@ fn c9_a_part_that_cannot_be_used_means_the_one_go_download() {
     drop(kept);
     // A parts folder that cannot be created.
     fs::write(root.join("blocker"), b"a file where the folder would be").unwrap();
-    let blocked = crate::parts::PartStore::new(root.join("blocker").join("parts"));
+    let blocked = crate::part_store::PartStore::new(root.join("blocker").join("parts"));
     let cdn = RangeServer::new(vec![Scripted::ok(&bytes, "\"b\"")]);
-    let (result, directory) = c9_download(&root, "blocked", &bytes, &cdn, Some(&crate::parts::Reuse::new(blocked)));
+    let (result, directory) = c9_download(&root, "blocked", &bytes, &cdn, Some(&crate::part_store::Reuse::new(blocked)));
     assert_eq!(fs::read(result.unwrap()).unwrap(), bytes);
     assert_eq!(c9_tree(&directory), ["big.jar"]);
     // Another file already under that name is refused before any download.
@@ -6787,7 +6785,7 @@ fn c9_a_part_that_cannot_be_used_means_the_one_go_download() {
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("big.jar"), b"user bytes").unwrap();
     let cdn = RangeServer::new(vec![Scripted::ok(&bytes, "\"t\"")]);
-    let (result, _) = c9_download(&root, "taken", &bytes, &cdn, Some(&crate::parts::Reuse::new(store)));
+    let (result, _) = c9_download(&root, "taken", &bytes, &cdn, Some(&crate::part_store::Reuse::new(store)));
     assert!(result.is_err());
     assert_eq!(cdn.count(), 0);
     assert_eq!(fs::read(directory.join("big.jar")).unwrap(), b"user bytes");
@@ -6821,9 +6819,9 @@ fn c9_a_curseforge_update_that_fails_after_its_download_keeps_the_verified_file(
     assert!(error.detail.as_deref().is_some_and(|detail| detail.contains("已存在同名的停用文件")), "{error:?}");
     assert_eq!(c8_snapshot(&directory), before);
     assert!(journals(&state).is_empty());
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &format!("{:x}", sha1::Sha1::digest(&new_bytes)), size).unwrap();
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &format!("{:x}", sha1::Sha1::digest(&new_bytes)), size).unwrap();
     assert!(
-        crate::parts::PartStore::new(c9_parts(&root)).open(&key, size).unwrap().unwrap().complete(),
+        crate::part_store::PartStore::new(c9_parts(&root)).open(&key, size).unwrap().unwrap().complete(),
         "the verified file went back to its part"
     );
     fs::remove_file(directory.join("new.jar.disabled")).unwrap();
@@ -6844,8 +6842,8 @@ fn c9_a_cancel_after_the_downloads_hands_them_back_to_their_parts() {
     fs::write(directory.join("kept.jar"), b"live file").unwrap();
     let bytes = c9_bytes();
     let size = bytes.len() as u64;
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), size).unwrap();
-    let reuse = crate::parts::Reuse::new(crate::parts::PartStore::new(c9_parts(&root)));
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &format!("{:x}", Sha512::digest(&bytes)), size).unwrap();
+    let reuse = crate::part_store::Reuse::new(crate::part_store::PartStore::new(c9_parts(&root)));
     let task = state.control.begin("resource", "fixture", "Fixture").unwrap();
     let (reused, shared, verified, part_key, cancelled) = (&reuse, &state, &bytes, &key, &task);
     // The downloads are in place, then the install is cancelled at the
@@ -6872,7 +6870,7 @@ fn c9_a_cancel_after_the_downloads_hands_them_back_to_their_parts() {
     assert!(journals(&state).is_empty());
     let history = directory.parent().unwrap().join(".launcher-resource-history");
     assert!(c9_tree(&history).is_empty(), "{:?}", c9_tree(&history));
-    let mut part = crate::parts::PartStore::new(c9_parts(&root)).open(&key, size).unwrap().unwrap();
+    let mut part = crate::part_store::PartStore::new(c9_parts(&root)).open(&key, size).unwrap().unwrap();
     assert!(part.complete(), "the verified file is a complete part");
     let mut kept = Vec::new();
     part.hash_prefix(|chunk| kept.extend_from_slice(chunk)).unwrap();
@@ -6927,11 +6925,11 @@ fn c9_a_resumed_curseforge_part_that_fails_the_hash_is_thrown_away() {
     let new_file = curseforge_file(18001, "new.jar", 2, &cdn, &new_bytes);
     let api = RangeServer::new(vec![c8_fingerprint_answer(current), curseforge_project(), json(serde_json::json!({"data": new_file}))]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &format!("{:x}", sha1::Sha1::digest(&new_bytes)), size).unwrap();
-    let store = crate::parts::PartStore::new(c9_parts(&root));
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &format!("{:x}", sha1::Sha1::digest(&new_bytes)), size).unwrap();
+    let store = crate::part_store::PartStore::new(c9_parts(&root));
     let mut part = store.open(&key, size).unwrap().unwrap();
-    let origin = crate::parts::origin(&reqwest::Url::parse(new_file["downloadUrl"].as_str().unwrap()).unwrap());
-    part.restart(crate::parts::Validator { origin, etag: Some("\"x\"".into()), last_modified: None }).unwrap();
+    let origin = crate::sources::origin(&reqwest::Url::parse(new_file["downloadUrl"].as_str().unwrap()).unwrap());
+    part.restart(crate::part_store::Validator { origin, etag: Some("\"x\"".into()), last_modified: None }).unwrap();
     part.append(&vec![0x55; C9_MIB]).unwrap();
     part.sync().unwrap();
     drop(part);

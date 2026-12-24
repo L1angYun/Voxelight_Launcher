@@ -1,17 +1,12 @@
-use super::checker::{check, check_channel, classify, classify_semver, select, Answer, Offer, RateLimit};
-use super::manifest::{
-    display_version, parse_release, parse_release_for_channel, parse_running_version, parse_semver, parse_version,
-    pick_gitee_release, pick_gitee_release_for_channel, pick_github_release, strict_json, truncate_notes, Package,
-    PreReleaseStage,
-    Release, SemVer,
+use crate::updates::{
+    *,
+    checker::{Answer, Offer, RateLimit, check, check_channel, classify, classify_semver, select},
+    manifest::{Package, PreReleaseStage, Release, SemVer, display_version, parse_release, parse_release_for_channel, parse_running_version, parse_semver, parse_version, pick_gitee_release, pick_gitee_release_for_channel, pick_github_release, strict_json, truncate_notes},
+    sources::{FetchError, Location, Request, Response, Transport, get_file, manifest_location_tag, validate_location},
 };
-use super::sources::{get_file, manifest_location_tag, validate_location, FetchError, Location, Request, Response, Transport};
-use super::*;
 use futures_util::future::BoxFuture;
 use serde_json::json;
-use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::{collections::HashMap, sync::Mutex, time::{Duration, Instant}};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -673,7 +668,7 @@ fn github_requests_use_the_pinned_api_version() {
 
 #[test]
 fn transport_errors_never_contain_the_requested_url() {
-    let dir = crate::instances::StagingDirectory::create(
+    let dir = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/update-tests").join(uuid::Uuid::new_v4().to_string()),
     )
     .unwrap();
@@ -990,7 +985,7 @@ fn only_a_strictly_higher_version_than_current_and_highest_seen_is_offered() {
 
 #[test]
 fn a_check_records_the_highest_version_seen_and_flags_a_frozen_source() {
-    let dir = crate::instances::StagingDirectory::create(
+    let dir = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/update-tests").join(uuid::Uuid::new_v4().to_string()),
     )
     .unwrap();
@@ -1014,7 +1009,7 @@ fn a_check_records_the_highest_version_seen_and_flags_a_frozen_source() {
 
 #[test]
 fn the_general_save_and_preset_import_keep_the_update_preferences() {
-    let dir = crate::instances::StagingDirectory::create(
+    let dir = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/update-tests").join(uuid::Uuid::new_v4().to_string()),
     )
     .unwrap();
@@ -1099,12 +1094,12 @@ fn body(bytes: &[u8]) -> Reply {
     Reply { body: bytes.to_vec(), ..status(200) }
 }
 
-struct Root(crate::instances::StagingDirectory);
+struct Root(crate::staging::StagingDirectory);
 
 impl Root {
     fn new() -> Self {
         Self(
-            crate::instances::StagingDirectory::create(
+            crate::staging::StagingDirectory::create(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("target/update-download-tests")
                     .join(uuid::Uuid::new_v4().to_string()),
@@ -1455,7 +1450,7 @@ fn digests_compare_exactly_and_locations_follow_the_preference() {
 
 #[test]
 fn the_download_uses_only_the_offered_package_and_reuses_a_staged_one() {
-    let dir = crate::instances::StagingDirectory::create(
+    let dir = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/update-tests").join(uuid::Uuid::new_v4().to_string()),
     )
     .unwrap();
@@ -1514,8 +1509,8 @@ fn the_download_uses_only_the_offered_package_and_reuses_a_staged_one() {
     drop(state);
 }
 
-fn preference_fixture(source: &str) -> (crate::instances::StagingDirectory, LauncherState) {
-    let dir = crate::instances::StagingDirectory::create(
+fn preference_fixture(source: &str) -> (crate::staging::StagingDirectory, LauncherState) {
+    let dir = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/update-tests").join(uuid::Uuid::new_v4().to_string()),
     )
     .unwrap();

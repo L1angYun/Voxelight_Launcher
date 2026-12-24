@@ -1,33 +1,29 @@
 //! Standards-based Modrinth and CurseForge pack import/export into new instances.
-use crate::path_grants::{PathGrants, PathUse};
+
 use crate::{
-    instance_icon::{self, PackIconFormat, PACK_ICON_LIMIT, PACK_ICON_SUBDIRECTORY},
-    instances::{self, checked_absolute, FileRecord},
+    errors::modpacks::{CONFLICTING_LOADERS, MANIFEST_FILE_MISSING, MANIFEST_PROJECT_MISSING, MANUAL_DOWNLOAD, MISSING_GAME_VERSION, NOT_MRPACK, NOT_RELEASE, PLATFORM_INTERRUPTED, PLATFORM_REFUSED, PLATFORM_UNREACHABLE, UNSUPPORTED_MMC_FORMAT},
+    instance_icon::{self, PACK_ICON_LIMIT, PACK_ICON_SUBDIRECTORY, PackIconFormat},
+    instances::{self, FileRecord},
     models::Instance,
-    storage::{safe_join, validate_id, LauncherState},
+    path_grants::{PathGrants, PathUse},
+    state::LauncherState,
+    storage::{checked_absolute, safe_join, validate_id},
 };
 use futures_util::StreamExt;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha512};
-use std::path::PathBuf;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{Read, Seek, SeekFrom, Write},
-    path::Path,
-    sync::Arc,
-    time::Duration,
+    path::{Path, PathBuf},
+    sync::Arc, time::Duration,
 };
 use tauri::{AppHandle, State};
 use tokio::io::AsyncWriteExt;
-use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
-use crate::errors::modpacks::{
-    CONFLICTING_LOADERS, MANIFEST_FILE_MISSING, MANIFEST_PROJECT_MISSING, MANUAL_DOWNLOAD,
-    MISSING_GAME_VERSION, NOT_MRPACK, NOT_RELEASE, PLATFORM_INTERRUPTED, PLATFORM_REFUSED,
-    PLATFORM_UNREACHABLE, UNSUPPORTED_MMC_FORMAT,
-};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 #[path = "pack_update.rs"]
 pub(crate) mod pack_update;
@@ -172,7 +168,7 @@ fn client(state: &LauncherState, download: bool) -> Result<reqwest::Client, Stri
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(if download { 900 } else { 60 }))
         .redirect(policy);
-    crate::network::for_state_builder(state, builder)?
+    crate::state::for_state_builder(state, builder)?
         .build()
         .map_err(|_| "无法创建整合包网络客户端".into())
 }
@@ -496,11 +492,11 @@ async fn fetch_verified(
     let network = client(&state, true)?;
     // Parts of 1 MiB or more continue across attempts, cancels and restarts
     // (U0266); a part held by another download falls back to a part of our own.
-    let parts = crate::parts::PartStore::new(cache_root.join(".parts"));
-    let key = if size >= crate::parts::RESUME_MIN {
+    let parts = crate::part_store::PartStore::new(cache_root.join(".parts"));
+    let key = if size >= crate::part_store::RESUME_MIN {
         match (sha512, sha1) {
-            (Some(hex), _) => crate::parts::PartKey::new(crate::parts::Algo::Sha512, hex, size),
-            (None, Some(hex)) => crate::parts::PartKey::new(crate::parts::Algo::Sha1, hex, size),
+            (Some(hex), _) => crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, hex, size),
+            (None, Some(hex)) => crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, hex, size),
             (None, None) => None,
         }
     } else {
@@ -525,8 +521,8 @@ const MAX_PACK_FILE_TRIES: usize = 12;
 /// One modpack file on its way into the content-addressed cache.
 struct PackFileDownload<'a> {
     network: &'a reqwest::Client,
-    parts: &'a crate::parts::PartStore,
-    key: Option<&'a crate::parts::PartKey>,
+    parts: &'a crate::part_store::PartStore,
+    key: Option<&'a crate::part_store::PartKey>,
     cache_root: &'a Path,
     cache: &'a Path,
     size: u64,
@@ -549,7 +545,7 @@ impl PackFileDownload<'_> {
         let mut last_error = rejected.unwrap_or_else(|| "整合包没有受支持的下载地址".to_owned());
         let mut written_here = false;
         for (index, url) in urls.iter().enumerate() {
-            let origin = crate::parts::origin(url);
+            let origin = crate::sources::origin(url);
             // A server that asked to wait: another URL is tried at once, the
             // last one waits out a short wait.
             let budget = if index + 1 < urls.len() { Duration::ZERO } else { crate::request_pacing::RETRY_BUDGET };
@@ -562,14 +558,14 @@ impl PackFileDownload<'_> {
                 }
                 let protect = written_here && slot.as_ref().is_some_and(|part| part.holds_bytes_from_another(&origin));
                 // A complete part is verified and published without a request.
-                if protect || !slot.as_ref().is_some_and(crate::parts::ResumablePart::complete) {
+                if protect || !slot.as_ref().is_some_and(crate::part_store::ResumablePart::complete) {
                     let wait = crate::request_pacing::wait_for_origin(&origin, budget);
                     if let Err(failure) = control.during_cancellable_io(wait).await? {
                         last_error = format!("整合包文件下载失败（HTTP {}）", failure.status);
                         break;
                     }
                 }
-                let before = slot.as_ref().map(crate::parts::ResumablePart::mark);
+                let before = slot.as_ref().map(crate::part_store::ResumablePart::mark);
                 let result = if slot.is_some() && !protect {
                     match fetch_part(self.network, url, &mut slot, self.size, control, check).await {
                         Ok(values) => self.publish_part(&mut slot, &values, matches).await,
@@ -589,7 +585,7 @@ impl PackFileDownload<'_> {
                     Err(error) if error == crate::errors::network::Error::Authentication.code() => return Err(error),
                     Err(error) => error,
                 };
-                let after = slot.as_ref().map(crate::parts::ResumablePart::mark);
+                let after = slot.as_ref().map(crate::part_store::ResumablePart::mark);
                 let progressed = crate::parts::progressed(before.as_ref(), after.as_ref());
                 written_here = slot.is_some() && (written_here || crate::parts::wrote(before.as_ref(), after.as_ref()));
                 let discarded = before.is_some() && slot.is_none();
@@ -611,7 +607,7 @@ impl PackFileDownload<'_> {
     /// Checks the whole part and moves it into the cache; a part that fails is discarded.
     async fn publish_part(
         &self,
-        slot: &mut Option<crate::parts::ResumablePart>,
+        slot: &mut Option<crate::part_store::ResumablePart>,
         values: &(String, String, u64),
         matches: &(dyn Fn(&(String, String, u64)) -> bool + Sync),
     ) -> Result<(), String> {
@@ -621,7 +617,7 @@ impl PackFileDownload<'_> {
             return Err("整合包文件哈希或大小校验失败".into());
         }
         checked_absolute(self.cache)?;
-        crate::parts::publish_off_task(part, self.cache).await.map_err(|e| e.to_string())
+        crate::part_store::publish_off_task(part, self.cache).await.map_err(|e| e.to_string())
     }
 }
 
@@ -642,7 +638,7 @@ impl crate::parts::Hooks for &crate::downloads::DownloadControl {
     async fn wait_for_stall(&self) {
         crate::downloads::DownloadControl::wait_for_stall(self).await
     }
-    fn connections(&self) -> Option<&crate::downloads::Connections> {
+    fn connections(&self) -> Option<&crate::connections::Connections> {
         Some(crate::downloads::DownloadControl::connections(self))
     }
 }
@@ -658,7 +654,7 @@ fn trusted_response(response: &reqwest::Response) -> Result<(), String> {
 async fn fetch_part(
     network: &reqwest::Client,
     url: &reqwest::Url,
-    slot: &mut Option<crate::parts::ResumablePart>,
+    slot: &mut Option<crate::part_store::ResumablePart>,
     size: u64,
     control: &crate::downloads::DownloadControl,
     check: &ResponseCheck,
@@ -687,7 +683,7 @@ async fn fetch_whole(
 ) -> Result<(String, String, u64), String> {
     use crate::parts::within_stall;
     let request = network.get(url.clone()).timeout(crate::parts::TRANSFER_TIMEOUT);
-    let origin = crate::parts::origin(url);
+    let origin = crate::sources::origin(url);
     let _connection = crate::parts::connection(&control).await?;
     // Another request may have been asked to wait while this one waited for its connection.
     if let Some(failure) = crate::request_pacing::cooldown(&origin) {
@@ -702,7 +698,7 @@ async fn fetch_whole(
     if !response.status().is_success() {
         // The wait the server asks for holds for every later request to it.
         let failure = crate::request_pacing::HttpFailure::from_response(&response);
-        failure.record(&crate::parts::origin(response.url()), Duration::from_millis(500));
+        failure.record(&crate::sources::origin(response.url()), Duration::from_millis(500));
         return Err(format!("整合包文件下载失败（HTTP {}）", failure.status));
     }
     check(&response)?;
@@ -2227,11 +2223,11 @@ fn inspect_import_archive(
 pub(crate) const PACK_STAGING_DIRECTORY: &str = ".voxelight-staging";
 
 /// A disposable but exclusively owned staging directory for pack extraction.
-pub(crate) fn pack_staging_directory(root: &Path) -> Result<instances::StagingDirectory, String> {
+pub(crate) fn pack_staging_directory(root: &Path) -> Result<crate::staging::StagingDirectory, String> {
     let parent = safe_join(root, PACK_STAGING_DIRECTORY)?;
     std::fs::create_dir_all(&parent)
         .map_err(|error| format!("无法创建整合包暂存目录：{error}"))?;
-    instances::StagingDirectory::create_locked(safe_join(
+    crate::staging::StagingDirectory::create_locked(safe_join(
         &parent,
         &format!(".pack-staging-{}", uuid::Uuid::new_v4()),
     )?)
@@ -2265,7 +2261,7 @@ pub(crate) fn keep_unpublished_stage(stage: &Path) -> PathBuf {
 /// Publish a finished stage at `target`. A failure keeps the complete stage
 /// out of the startup sweep's reach and reports where it is.
 fn publish_stage(
-    stage: &mut instances::StagingDirectory,
+    stage: &mut crate::staging::StagingDirectory,
     target: &Path,
 ) -> Result<(), (PathBuf, String)> {
     stage
@@ -2302,14 +2298,14 @@ fn sweep_one_shot_downloads(state: &LauncherState) {
     for entry in entries.flatten() {
         let owned = entry.file_name().to_str()
             .and_then(|name| name.strip_suffix(".part"))
-            .and_then(|stem| instances::stage_token(stem, ".pack-download-")).is_some();
+            .and_then(|stem| crate::staging::stage_token(stem, ".pack-download-")).is_some();
         let path = entry.path();
-        if !owned || !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && !crate::resources::linked(&meta))
+        if !owned || !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && !crate::storage::linked(&meta))
         {
             continue;
         }
         let Ok(file) = fs::OpenOptions::new().write(true).open(&path) else { continue };
-        if file.try_lock().is_ok() && instances::old_stage(&path) {
+        if file.try_lock().is_ok() && crate::staging::old_stage(&path) {
             let _ = fs::remove_file(&path);
         }
     }
@@ -2327,7 +2323,7 @@ fn cache_file_name(name: &str) -> bool {
 }
 
 fn ordinary_cache_file(metadata: &fs::Metadata) -> bool {
-    metadata.is_file() && !crate::resources::linked(metadata)
+    metadata.is_file() && !crate::storage::linked(metadata)
 }
 
 /// Removes one cache entry only while no other handle has it open. A file a
@@ -2428,26 +2424,26 @@ fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
     // An unreadable intent can refer to any restore stage.
     let pending = std::cell::OnceCell::new();
     let unreferenced = |name: &str| {
-        instances::stage_token(name, ".restore-").is_some_and(|token| {
+        crate::staging::stage_token(name, ".restore-").is_some_and(|token| {
             pending.get_or_init(|| instances::pending_restore_tokens(state))
                 .as_ref().is_some_and(|tokens| !tokens.contains(&token))
         })
     };
     for folder in data.config.game_folder_roots() {
-        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
+        let Ok(root) = crate::storage::configured_game_root(Path::new(&folder)) else {
             continue;
         };
         if let Ok(parent) = safe_join(&root, PACK_STAGING_DIRECTORY) {
             instances::sweep_stages(state, &parent, true, |name| {
                 [".pack-staging-", ".copy-", ".copy-adopt-"].iter()
-                    .any(|prefix| instances::stage_token(name, prefix).is_some())
+                    .any(|prefix| crate::staging::stage_token(name, prefix).is_some())
                     || unreferenced(name)
             });
             swept.insert(parent);
         }
         if let Ok(parent) = safe_join(&root, "instances") {
             instances::sweep_stages(state, &parent, true, |name| {
-                instances::stage_token(name, ".clone-").is_some() || unreferenced(name)
+                crate::staging::stage_token(name, ".clone-").is_some() || unreferenced(name)
             });
             swept.insert(parent);
         }
@@ -2455,7 +2451,7 @@ fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
     // A managed instance can live outside the configured roots. Only a lock
     // establishes ownership of a stage in an arbitrary parent directory.
     for item in data.instances.iter().filter(|item| !item.is_version_folder()) {
-        let Ok(live) = crate::minecraft::game_directory(&data.config, &item.version_id, Some(item)) else {
+        let Ok(live) = crate::instance_paths::game_directory(&data.config, &item.version_id, Some(item)) else {
             continue;
         };
         let Ok(parent) = instances::restore_stage_parent(&live) else { continue };
@@ -2529,7 +2525,7 @@ async fn import_inner(
     }).await.map_err(|error| error.to_string())??;
     let ImportMarkers { personal_only: personal, modrinth, curse, mcbbs_entry, multimc_prefix } = markers;
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     let versions = safe_join(&root, "versions")?;
     tokio::fs::create_dir_all(&versions)
         .await
@@ -2614,7 +2610,7 @@ async fn import_inner(
     expected_inventory.push(instances::FileRecord {
         relative: profile_relative,
         size: profile.len() as u64,
-        sha256: instances::sha256_bytes(&profile),
+        sha256: crate::storage::sha256_bytes(&profile),
     });
     instances::verify_staged_files(stage, &expected_inventory)?;
     instances::require_staged_file(stage, &format!("{folder}.json"))?;
@@ -2661,7 +2657,7 @@ async fn import_personal_backup(
     app: Option<&AppHandle>,
     state: &Arc<LauncherState>,
     archive: &Path,
-    owned_stage: &mut instances::StagingDirectory,
+    owned_stage: &mut crate::staging::StagingDirectory,
     root: &Path,
     name: Option<String>,
 ) -> Result<PackImportResult, String> {
@@ -2730,7 +2726,7 @@ async fn import_personal_backup(
     expected_backup.push(instances::FileRecord {
         relative: profile_relative,
         size: profile.len() as u64,
-        sha256: instances::sha256_bytes(&profile),
+        sha256: crate::storage::sha256_bytes(&profile),
     });
     instances::verify_staged_files(owned_stage.path(), &expected_backup)?;
     instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
@@ -2930,7 +2926,7 @@ pub async fn list_curseforge_modpack_versions(
     state: State<'_, Arc<LauncherState>>,
     project_id: String,
 ) -> crate::errors::AppResult<Vec<ModpackVersion>> {
-    let project_id = crate::curseforge::project_id(&project_id)?;
+    let project_id = crate::resource_request::project_id(&project_id)?;
     Ok(curseforge_pack_versions(&state, project_id, None).await?.0)
 }
 #[tauri::command]
@@ -3061,7 +3057,7 @@ pub async fn install_curseforge_modpack(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
-            crate::curseforge::project_id(&project_id)?;
+            crate::resource_request::project_id(&project_id)?;
             if file_id == 0 || file_id > u32::MAX as u64 {
                 return Err("CurseForge 文件标识超出范围".into());
             }
@@ -3219,7 +3215,7 @@ async fn install_curseforge_modpack_body(
 ) -> Result<PackImportResult, String> {
     // A retried install reads these from the journal on disk, so both callers
     // pass this check before any request is built from them.
-    let project_id = crate::curseforge::project_id(project_id)?;
+    let project_id = crate::resource_request::project_id(project_id)?;
     if file_id == 0 || file_id > u32::MAX as u64 {
         return Err("CurseForge 文件标识超出范围".into());
     }
@@ -3292,7 +3288,7 @@ pub(crate) fn instance_dependencies(
             && matches!(instance.loader.as_str(), "" | "vanilla") && instance.loader_version.is_empty()
             && matches!(path.try_exists(), Ok(false))
         {
-            let directory = crate::minecraft::game_directory(&data.config, &current, Some(instance))?;
+            let directory = crate::instance_paths::game_directory(&data.config, &current, Some(instance))?;
             let local = checked_absolute(&directory.join(".launcher-pack.json"))?;
             if instance.loader == "vanilla" || !local.try_exists().map_err(|error| error.to_string())? {
                 validate_id(&current)?;
@@ -3525,7 +3521,7 @@ pub async fn plan_modrinth_export(
             let _operation = state.operation.lock().await;
             let data = state.snapshot()?;
             let instance = instances::instance(&data, &instance_id)?;
-            let directory = crate::minecraft::game_directory(&data.config, &instance.version_id, Some(&instance))?;
+            let directory = crate::instance_paths::game_directory(&data.config, &instance.version_id, Some(&instance))?;
             let root = state.games.require_directory_stopped(&directory, Some(&instance_id), false)?;
             let task = state.control.begin_with_display("export", &instance_id, "检查共享整合包清单", &instance.name)?;
             let result = build_shared_export_plan(&state, &instance, &root, options).await;
@@ -3592,7 +3588,7 @@ async fn export_confirmed_shared_pack(
     confirmed_fingerprint: &str,
 ) -> Result<PackExportResult, String> {
     let config = state.snapshot()?.config;
-    let directory = crate::minecraft::game_directory(&config, &instance.version_id, Some(instance))?;
+    let directory = crate::instance_paths::game_directory(&config, &instance.version_id, Some(instance))?;
     let root = state.games.require_directory_stopped(&directory, Some(&instance.id), false)?;
     let output = checked_absolute(output)?;
     if output
@@ -3689,7 +3685,7 @@ async fn export_confirmed_shared_pack(
             return Err("导出期间出现同名文件，现有文件未覆盖".into());
         }
         instances::sync_checkpoint(&state)?;
-        instances::publish_archive_file(&temporary, &output).map_err(|e| e.to_string())
+        crate::storage::publish_archive_file(&temporary, &output).map_err(|e| e.to_string())
     }).await.map_err(|error| error.to_string())??;
     Ok(result)
 }

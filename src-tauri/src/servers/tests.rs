@@ -1,5 +1,7 @@
 
 use super::*;
+
+
 #[test]
 fn status_deadline_includes_lookup_and_slow_partial_reads() {
     tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
@@ -50,7 +52,7 @@ fn nbt_server_entries_preserve_unknown_fields() {
 
 #[test]
 fn servers_limit_compound_and_list_depth_before_deserializing() {
-    let directory = crate::instances::StagingDirectory::create(
+    let directory = crate::staging::StagingDirectory::create(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/server-bookmark-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -110,7 +112,7 @@ fn fixture_with_size(size: usize) -> Vec<u8> {
 
 #[test]
 fn saving_servers_checks_raw_and_gzip_sizes_before_backup() {
-    let directory = crate::instances::StagingDirectory::create(
+    let directory = crate::staging::StagingDirectory::create(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/server-bookmark-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -147,7 +149,7 @@ fn saving_servers_checks_raw_and_gzip_sizes_before_backup() {
 }
 
 fn assert_servers_file_limit(gzip: bool, expected_error: &str) {
-    let directory = crate::instances::StagingDirectory::create(
+    let directory = crate::staging::StagingDirectory::create(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/server-bookmark-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -404,7 +406,7 @@ fn changed_file_rejects_stale_edits_and_fresh_edit_and_delete_keep_unknown_nbt()
 
 #[test]
 fn audit_b_saving_servers_keeps_only_the_newest_three_launcher_backups() {
-    let directory = crate::instances::StagingDirectory::create(
+    let directory = crate::staging::StagingDirectory::create(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/server-bookmark-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -486,7 +488,7 @@ fn audit_b_saving_servers_keeps_only_the_newest_three_launcher_backups() {
 
 #[test]
 fn audit_b_pruning_never_deletes_an_unrecorded_uuid_backup() {
-    let directory = crate::instances::StagingDirectory::create(
+    let directory = crate::staging::StagingDirectory::create(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/server-bookmark-tests")
             .join(uuid::Uuid::new_v4().to_string()),

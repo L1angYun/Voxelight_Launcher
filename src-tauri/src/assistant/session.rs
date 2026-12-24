@@ -1,5 +1,6 @@
 //! One owner and one active turn per conversation. The table lock protects
 //! state transitions only. No I/O or launcher lock is taken under it.
+
 use super::{
     approval::{self, ApprovalRegistry},
     llm, profiles,
@@ -16,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+
 
 const IDLE: Duration = Duration::from_secs(1800);
 /// A conversation waiting for the user's approval or retry decision stays
@@ -234,7 +236,7 @@ impl Conversation {
                 if use_auto && !request.wake {
                     // A pre-tool refusal left the committed prefix here, including
                     // any one-use diagnosis. Only this conversation changes effort.
-                    self.snapshot.profile.thinking = profiles::Effort::Auto;
+                    self.snapshot.profile.thinking = crate::models::assistant::Effort::Auto;
                 }
                 self.turn_id = token();
                 self.deadline = now + llm::TURN_TIMEOUT;
@@ -396,6 +398,19 @@ impl Default for Sessions {
 }
 
 impl Sessions {
+    /// The conversations of this launcher. One ends when its service is changed
+    /// or removed in the settings.
+    pub(crate) fn attached(state: &crate::state::LauncherState) -> Arc<Self> {
+        let sessions = Arc::new(Self::default());
+        let watched = Arc::downgrade(&sessions);
+        state.watch_assistant(move |config| {
+            if let Some(sessions) = watched.upgrade() {
+                sessions.invalidate(config);
+            }
+        });
+        sessions
+    }
+
     fn now(&self) -> Instant {
         #[cfg(test)]
         if let Some(now) = *self
@@ -431,7 +446,7 @@ impl Sessions {
         });
     }
 
-    pub fn invalidate(&self, config: Option<&profiles::AssistantConfigV2>) {
+    pub fn invalidate(&self, config: Option<&crate::models::assistant::AssistantConfigV2>) {
         self.lock().retain(|_, s| {
             config
                 .filter(|c| !c.needs_default_confirmation)
@@ -478,7 +493,7 @@ impl Sessions {
         use_auto: bool,
     ) -> Result<String, String> {
         if use_auto {
-            snapshot.profile.thinking = profiles::Effort::Auto;
+            snapshot.profile.thinking = crate::models::assistant::Effort::Auto;
             super::controls::patch(&snapshot, false)?;
         }
         let now = self.now();

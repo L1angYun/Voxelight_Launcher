@@ -1,10 +1,5 @@
-use super::*;
-use crate::{instances::StagingDirectory, models::Persisted};
-use std::collections::{HashMap, HashSet};
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Mutex,
-};
+use crate::{assistant::profiles::*, models::{Persisted, assistant::PRESETS}, staging::StagingDirectory};
+use std::{collections::{HashMap, HashSet}, sync::{Mutex, atomic::{AtomicUsize, Ordering}}};
 
 const BASE: &str = "https://Open.BigModel.cn:443/api/paas/v4/";
 const ORIGIN: &str = "https://open.bigmodel.cn";

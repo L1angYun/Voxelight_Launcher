@@ -1,9 +1,10 @@
-use crate::{errors::{AppError, AppResult}, instances::checked_absolute};
+use crate::{errors::{AppError, AppResult}, storage::checked_absolute};
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath, MessageDialogButtons};
 use tokio::sync::oneshot;
+
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -37,7 +38,7 @@ impl PathUse {
     }
 
     fn game_directory(path: &Path) -> Result<PathBuf, String> {
-        crate::processes::configured_game_root(path)
+        crate::storage::configured_game_root(path)
     }
 
     fn title(self) -> &'static str {
@@ -579,7 +580,7 @@ pub(crate) async fn authorize_changed_config_paths(
     // Validate every path this save introduces, including one that only
     // arrived as `gameDirectory` without a matching folder-list entry.
     for (candidate, resolved) in &authorized {
-        let root = crate::processes::configured_game_root(std::path::Path::new(resolved))?;
+        let root = crate::storage::configured_game_root(std::path::Path::new(resolved))?;
         validate_game_folder_candidate(&root).map_err(|error| {
             error.with_param("folder", candidate.clone())
         })?;
@@ -670,7 +671,7 @@ pub(crate) fn write_new_export(
     let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&pending)?;
     let written = write(&mut file).and_then(|()| file.sync_all());
     drop(file);
-    let result = written.and_then(|()| crate::instances::publish_archive_file(&pending, path));
+    let result = written.and_then(|()| crate::storage::publish_archive_file(&pending, path));
     if result.is_err() {
         let _ = fs::remove_file(pending);
     }

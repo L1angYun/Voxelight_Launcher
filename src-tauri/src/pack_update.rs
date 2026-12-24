@@ -4,16 +4,15 @@
 //! new version (`pack_update_plan`), and the apply builds a changed copy of
 //! the instance and swaps it in the way a backup restore does, with an
 //! automatic backup first and a durable intent for recovery.
-use super::*;
-use sha2::Sha256;
-use crate::pack_update_plan::{self as planner, Action, DiskPath, OnDisk, Plan, Provided, Step};
-use crate::errors::modpacks::{
-    CONFLICT_CHOICE_INVALID, DEPENDENCY_DRIFT, LOCK_INVALID, MANUAL_DOWNLOAD_REQUIRED, NOT_NEWER,
-    PACK_NOT_DOWNLOADABLE, PLAN_CHANGED, STAGE_MISMATCH, UNMANAGED, VERSION_MISMATCH,
-};
 
-const LOCK: &str = ".launcher-pack.json";
-const MAX_LOCK_BYTES: u64 = 16 * 1024 * 1024;
+use crate::{
+    errors::modpacks::{CONFLICT_CHOICE_INVALID, DEPENDENCY_DRIFT, LOCK_INVALID, MANUAL_DOWNLOAD_REQUIRED, NOT_NEWER, PACK_NOT_DOWNLOADABLE, PLAN_CHANGED, STAGE_MISMATCH, UNMANAGED, VERSION_MISMATCH},
+    modpacks::*,
+    pack_lock::{LOCK, MAX_LOCK_BYTES, lock_bytes},
+    pack_update_plan as planner,
+    pack_update_plan::{Action, DiskPath, OnDisk, Plan, Provided, Step},
+};
+use sha2::Sha256;
 
 #[cfg(test)]
 type Hook = Box<dyn FnOnce() + Send>;
@@ -105,33 +104,6 @@ enum Management {
     /// a source this launcher does not update) or `invalidLock`.
     Unmanaged(&'static str),
     Managed(Box<ManagedPack>),
-}
-
-// None means the receipt could not be checked. Only an absent destination
-// or a readable, different lock establishes that this installation is gone.
-pub(crate) fn installed_lock_matches(directory: &Path, expected: &str) -> Option<bool> {
-    if !directory.try_exists().ok()? {
-        return Some(false);
-    }
-    let bytes = lock_bytes(directory).ok()?;
-    Some(format!("{:x}", Sha256::digest(bytes)) == expected)
-}
-
-fn lock_bytes(directory: &Path) -> Result<Vec<u8>, &'static str> {
-    let path = safe_join(directory, LOCK).map_err(|_| "invalidLock")?;
-    let file = fs::File::open(&path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => "noLock",
-        _ => "invalidLock",
-    })?;
-    if !file.metadata().is_ok_and(|stat| stat.is_file()) {
-        return Err("invalidLock");
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_LOCK_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "invalidLock")?;
-    if bytes.len() as u64 > MAX_LOCK_BYTES {
-        return Err("invalidLock");
-    }
-    Ok(bytes)
 }
 
 fn read_lock(directory: &Path) -> Management {
@@ -249,7 +221,7 @@ fn curseforge_id(id: u64) -> Result<u64, String> {
 
 fn instance_directory(state: &LauncherState, instance: &Instance) -> Result<PathBuf, String> {
     let config = state.snapshot()?.config;
-    let directory = crate::minecraft::game_directory(&config, &instance.version_id, Some(instance))?;
+    let directory = crate::instance_paths::game_directory(&config, &instance.version_id, Some(instance))?;
     checked_absolute(&directory)
 }
 
@@ -620,7 +592,7 @@ fn on_disk(path: &Path) -> Result<Option<OnDisk>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
-    if !stat.is_file() || crate::resources::linked(&stat) {
+    if !stat.is_file() || crate::storage::linked(&stat) {
         return Ok(Some(OnDisk { sha1: String::new(), sha512: String::new(), sha256: String::new(), size: u64::MAX }));
     }
     let (sha1, sha512, size) = hashes(path)?;
@@ -1027,7 +999,7 @@ fn extract_entry(archive: &Path, entry: &str, target: &Path, expected_sha256: &s
     }
     output.sync_all().map_err(|e| e.to_string())?;
     drop(output);
-    crate::instances::publish_archive_file(&temporary, target).map_err(|_| STAGE_MISMATCH.to_string())
+    crate::storage::publish_archive_file(&temporary, target).map_err(|_| STAGE_MISMATCH.to_string())
 }
 
 /// The new version's lock: what it provides, whatever the disk now holds, so

@@ -1,8 +1,9 @@
 //! Singleplayer shortcuts use the same local profiles and isolated directory as launch.
 
-use super::*;
-use crate::content::{quick_play_icon, quick_play_level, quick_play_world, QuickPlayWorld};
-use crate::errors::QUICK_PLAY_UNAVAILABLE as UNAVAILABLE;
+use crate::{
+    content::{QuickPlayWorld, quick_play_icon, quick_play_level, quick_play_world},
+    errors::QUICK_PLAY_UNAVAILABLE as UNAVAILABLE, minecraft::*,
+};
 use sha2::Sha256;
 
 const FEATURE: &str = "is_quick_play_singleplayer";
@@ -127,7 +128,7 @@ fn world_snapshot(
 ) -> Result<String, String> {
     let identity = (game_dir, id, instance.map(|i| i.id.as_str()), base, folder, digest);
     let bytes = serde_json::to_vec(&identity).map_err(|_| UNAVAILABLE)?;
-    Ok(crate::instances::sha256_bytes(&bytes))
+    Ok(crate::storage::sha256_bytes(&bytes))
 }
 
 pub(crate) fn list(
@@ -142,7 +143,7 @@ pub(crate) fn list(
     let Some(base) = local_base(state, &snapshot, id, instance) else {
         return Ok(Vec::new());
     };
-    let game_dir = crate::processes::canonical_game_directory(&game_dir)?;
+    let game_dir = crate::storage::canonical_game_directory(&game_dir)?;
     let saves = safe_join(&game_dir, "saves")?;
     if !saves.is_dir() {
         return Ok(Vec::new());
@@ -174,7 +175,7 @@ pub(super) enum Target {
 
 fn saves_for_selection(game_dir: &Path, folder: &str) -> Option<PathBuf> {
     validate_id(folder).ok()?;
-    crate::instances::checked_absolute(game_dir).ok()?;
+    crate::storage::checked_absolute(game_dir).ok()?;
     let saves = safe_join(game_dir, "saves").ok()?;
     // An alias can otherwise name an import in progress on Windows.
     fs::read_dir(&saves).ok()?.flatten()
@@ -200,7 +201,7 @@ pub(super) fn resolve(
             Ok(Some(Target::Server(address)))
         }
         (None, Some(folder), Some(token)) if token.len() == 64 => {
-            let game_dir = crate::processes::canonical_game_directory(game_dir).map_err(|_| UNAVAILABLE)?;
+            let game_dir = crate::storage::canonical_game_directory(game_dir).map_err(|_| UNAVAILABLE)?;
             let saves = saves_for_selection(&game_dir, &folder).ok_or(UNAVAILABLE)?;
             let base = local_base(state, snapshot, id, instance).ok_or(UNAVAILABLE)?;
             let (world, digest) = quick_play_world(&saves, &folder, &base.name, base.data_version)

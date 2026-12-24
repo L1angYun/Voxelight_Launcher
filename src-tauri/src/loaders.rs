@@ -1,30 +1,24 @@
 //! Loader APIs are consumed from their publishers. No installer source is bundled.
+
 use crate::{
+    errors::loaders::{LOADER_BUILD_UNSUPPORTED, OPTIFINE_CHANGED, OPTIFINE_FILENAME_INVALID, OPTIFINE_INVALID, OPTIFINE_NAME_INVALID, OPTIFINE_NOT_JAR, OPTIFINE_ONLINE_UNAVAILABLE, OPTIFINE_OPEN_FAILED, OPTIFINE_READ_FAILED, OPTIFINE_SIZE_INVALID, OPTIFINE_VERSION_MISMATCH_INFIX, OPTIFINE_VERSION_MISMATCH_PREFIX, OPTIFINE_VERSION_MISMATCH_SUFFIX},
     minecraft::{self, Download},
     path_grants::{PathGrants, PathUse},
-    storage::{safe_join, validate_id, LauncherState},
+    state::LauncherState,
+    storage::{safe_join, validate_id},
 };
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashSet, VecDeque},
-    fs,
-    io::Read,
+    fs, io::Read,
     path::{Path, PathBuf},
-    process::Stdio,
-    sync::Arc,
-    time::Duration,
+    process::Stdio, sync::Arc, time::Duration,
 };
 use tauri::{AppHandle, State};
 use tokio::io::BufReader;
-use crate::errors::loaders::{
-    LOADER_BUILD_UNSUPPORTED, OPTIFINE_CHANGED, OPTIFINE_FILENAME_INVALID, OPTIFINE_INVALID,
-    OPTIFINE_NAME_INVALID, OPTIFINE_NOT_JAR, OPTIFINE_ONLINE_UNAVAILABLE, OPTIFINE_OPEN_FAILED,
-    OPTIFINE_READ_FAILED, OPTIFINE_SIZE_INVALID, OPTIFINE_VERSION_MISMATCH_INFIX,
-    OPTIFINE_VERSION_MISMATCH_PREFIX, OPTIFINE_VERSION_MISMATCH_SUFFIX,
-};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -574,7 +568,7 @@ async fn prepare_profile(
             continue;
         }
         let artifact = minecraft::resolve_library_download(
-            state, library, libraries, existing_libraries, "official", &minecraft::identity_url,
+            state, library, libraries, existing_libraries, "official", &crate::sources::identity_url,
         ).await?;
         let native = minecraft::native_download(library, libraries)?.map(|file| (file, None));
         for (ordinary, download) in [(true, artifact), (false, native)] {
@@ -897,7 +891,7 @@ fn read_zip_json(path: &Path, name: &str) -> Result<Value, String> {
 }
 
 fn installer_cache_path(root: &Path, file: &str, digest: &str, source: &str) -> Result<PathBuf, String> {
-    if !minecraft::valid_sha1(digest) {
+    if !crate::sources::valid_sha1(digest) {
         return Err("官方安装器校验值无效，请切换到官方源重试".into());
     }
     let lane = match source {
@@ -1235,8 +1229,8 @@ async fn commit_staged_libraries(
         for library in publisher["libraries"].as_array().into_iter().flatten() {
             state.control.checkpoint().await?;
             let artifact = &library["downloads"]["artifact"];
-            let Some(sha1) = artifact["sha1"].as_str().filter(|hash| minecraft::valid_sha1(hash))
-                .or_else(|| library["sha1"].as_str().filter(|hash| minecraft::valid_sha1(hash)))
+            let Some(sha1) = artifact["sha1"].as_str().filter(|hash| crate::sources::valid_sha1(hash))
+                .or_else(|| library["sha1"].as_str().filter(|hash| crate::sources::valid_sha1(hash)))
             else {
                 continue;
             };
@@ -1340,11 +1334,11 @@ fn installer_seed_downloads(stage: &Path, profile: &Value) -> Result<(Vec<Downlo
     for library in libraries {
         let artifact = &library["downloads"]["artifact"];
         let url = artifact["url"].as_str().filter(|url| !url.is_empty());
-        if url.is_some_and(|url| crate::storage::trusted_url(url).is_err()) {
+        if url.is_some_and(|url| crate::sources::trusted_url(url).is_err()) {
             untrusted += 1;
             continue;
         }
-        if artifact["sha1"].as_str().is_some_and(minecraft::valid_sha1)
+        if artifact["sha1"].as_str().is_some_and(crate::sources::valid_sha1)
             && artifact["path"].as_str().is_some()
             && url.is_some()
             && artifact["size"].as_u64().is_some()
@@ -1441,7 +1435,7 @@ fn old_installer_profile(installer: &Value, game_version: &str, version: &str) -
         let Some(checksums) = library.get("checksums") else { continue };
         let checksums = checksums.as_array().ok_or(OLD_INSTALLER_INVALID)?;
         let Some(checksum) = checksums.first() else { continue };
-        let checksum = checksum.as_str().filter(|hash| minecraft::valid_sha1(hash))
+        let checksum = checksum.as_str().filter(|hash| crate::sources::valid_sha1(hash))
             .ok_or(OLD_INSTALLER_INVALID)?.to_ascii_lowercase();
         if library["name"] == jar_name && library.get("sha1").is_some() {
             let declared = library["sha1"].as_str().ok_or(OLD_INSTALLER_INVALID)?;
@@ -1502,8 +1496,8 @@ async fn finish_old_installer(
     commit_staged_libraries(state, stage, root, &profile, verified, &[]).await
 }
 
-fn loader_stage(state: &LauncherState, loader: &str) -> Result<crate::instances::StagingDirectory, String> {
-    crate::instances::StagingDirectory::create(safe_join(
+fn loader_stage(state: &LauncherState, loader: &str) -> Result<crate::staging::StagingDirectory, String> {
+    crate::staging::StagingDirectory::create(safe_join(
         &state.data_dir,
         &format!("installers/staging/{loader}-{}", uuid::Uuid::new_v4()),
     )?)
@@ -1604,7 +1598,7 @@ fn library_has_download(library: &Value) -> bool {
         return true;
     }
     // Hashed artifacts use only their own URL. Legacy Maven entries default to Mojang.
-    !artifact["sha1"].as_str().is_some_and(minecraft::valid_sha1)
+    !artifact["sha1"].as_str().is_some_and(crate::sources::valid_sha1)
         && library["url"].as_str().is_none_or(|base| !base.is_empty())
 }
 
@@ -1671,7 +1665,7 @@ fn verify_installer_outputs(stage: &Path, installer: &Value, profile: &Value, ex
             require(&path)?;
             if let Some(hash) = hash.and_then(|value| processor_value(installer, value)) {
                 let hash = hash.trim_matches(['\'', '"']);
-                if minecraft::valid_sha1(hash) && !sha1_file(&path).map_err(|_| incomplete)?.eq_ignore_ascii_case(hash) {
+                if crate::sources::valid_sha1(hash) && !sha1_file(&path).map_err(|_| incomplete)?.eq_ignore_ascii_case(hash) {
                     return Err(incomplete.into());
                 }
             }
@@ -1811,7 +1805,7 @@ async fn install_optifine_from_jar(
     root: &Path,
     base: &Value,
 ) -> Result<String, String> {
-    let stage = crate::instances::StagingDirectory::create(safe_join(
+    let stage = crate::staging::StagingDirectory::create(safe_join(
         &state.data_dir,
         &format!("installers/staging/optifine-{}", uuid::Uuid::new_v4()),
     )?)?;
@@ -2006,7 +2000,7 @@ fn check_optifine_target(
     if let Some(current) = current {
         crate::commands::require_switchable_instance(state, current, &target)?;
     }
-    let root = crate::processes::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
     check_loader_destination(&root, "optifine", &target, &info.edition)
 }
 
@@ -2191,7 +2185,7 @@ async fn resolve_loader_install(
             .map_err(|error| error.code().to_owned())?;
     }
     let pin = (!matches!(loader_version, "" | "latest")).then_some(loader_version);
-    let root = crate::processes::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
     if let Some(build) = pin {
         check_loader_destination(&root, loader, game_version, build)?;
     }

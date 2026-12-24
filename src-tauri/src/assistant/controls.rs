@@ -2,7 +2,7 @@
 //! Keep the choices, default and wire encoding in the same rule. The model
 //! string is a deployment identifier. Never infer a family from a prefix.
 
-use super::profiles::{Effort, ModelProfile};
+use crate::models::assistant::{Effort, ModelProfile};
 use serde_json::{json, Value};
 use Effort::*;
 
@@ -453,6 +453,7 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
+
 
 struct Rejection {
     profile: ModelProfile,

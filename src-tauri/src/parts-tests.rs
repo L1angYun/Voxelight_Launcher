@@ -1,12 +1,16 @@
-use super::*;
+use crate::{
+    part_store::{Algo, CAP, FORCE_CROSS_VOLUME, KEEP, OWNERS_MAX, PartKey, PartStore, RECORD_EVERY, RECORD_GAP, REMEMBERED, REMEMBERED_MAX, STALL, Sidecar, SidecarRanges, gaps, insert_range, open_leaf, publish_new_off_task, publish_off_task, read_owners, read_record, remember, remembered, remembered_file, startup_stores, sweep, sweep_on_startup},
+    parts::*,
+};
 use sha1::{Digest, Sha1};
+use std::{fs, io::Write, path::{Path, PathBuf}, time::SystemTime};
 
-struct Root(crate::instances::StagingDirectory);
+struct Root(crate::staging::StagingDirectory);
 
 impl Root {
     fn new() -> Self {
         Self(
-            crate::instances::StagingDirectory::create(
+            crate::staging::StagingDirectory::create(
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("target/parts-tests").join(uuid::Uuid::new_v4().to_string()),
             )
             .unwrap(),
@@ -200,7 +204,7 @@ fn a_discarded_part_is_gone_and_the_next_holder_starts_from_zero() {
 #[test]
 fn part_store_checks_the_opened_windows_handle_without_following_reparse_points() {
     // Creating a file symlink can require privileges unavailable to the test process.
-    let code = crate::storage::executable_source(include_str!("parts.rs"));
+    let code = crate::storage::executable_source(include_str!("part_store.rs"));
     let leaf = code.split("fn open_leaf(").nth(1).unwrap().split("\n}").next().unwrap();
     assert!(leaf.contains(".custom_flags(0x0020_0000)"));
     assert!(leaf.contains("file.metadata()?"));
@@ -698,7 +702,7 @@ fn verified_parts_are_published_off_the_async_task() {
     for (name, source) in [("minecraft.rs", include_str!("minecraft.rs")), ("modpacks.rs", include_str!("modpacks.rs"))] {
         let code = crate::storage::executable_source(source.split("\nmod tests {").next().unwrap());
         assert!(!code.contains(".publish_replace("), "{name} publishes a part on the async task");
-        assert!(code.contains("crate::parts::publish_off_task("), "{name}");
+        assert!(code.contains("crate::part_store::publish_off_task("), "{name}");
     }
 }
 
@@ -904,14 +908,14 @@ const MIB: usize = 1024 * 1024;
 /// Hooks with a connection limit; with `cancel_after`, every checkpoint
 /// fails once that many bytes went through.
 struct Limited {
-    connections: crate::downloads::Connections,
+    connections: crate::connections::Connections,
     cancel_after: Option<u64>,
     passed: std::sync::atomic::AtomicU64,
 }
 
 impl Limited {
     fn new(limit: usize) -> Self {
-        Self { connections: crate::downloads::Connections::new(limit), cancel_after: None, passed: Default::default() }
+        Self { connections: crate::connections::Connections::new(limit), cancel_after: None, passed: Default::default() }
     }
 }
 
@@ -932,7 +936,7 @@ impl Hooks for Limited {
     fn stall_limit(&self) -> Duration {
         STALL
     }
-    fn connections(&self) -> Option<&crate::downloads::Connections> {
+    fn connections(&self) -> Option<&crate::connections::Connections> {
         Some(&self.connections)
     }
 }
@@ -1721,7 +1725,7 @@ impl Hooks for TaskHooks<'_> {
     fn stall_limit(&self) -> Duration {
         STALL
     }
-    fn connections(&self) -> Option<&crate::downloads::Connections> {
+    fn connections(&self) -> Option<&crate::connections::Connections> {
         Some(self.0.connections())
     }
 }

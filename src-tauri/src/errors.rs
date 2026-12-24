@@ -374,7 +374,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     }
     if detail.starts_with(JAVA_HEAP_32BIT_PREFIX) {
         return AppError::new("java.heap32Bit")
-            .with_param("limitMb", crate::memory::MAX_32BIT_CHOSEN_HEAP_MB)
+            .with_param("limitMb", MAX_32BIT_CHOSEN_HEAP_MB)
             .with_detail(detail);
     }
     if let Some(error) = java_mismatch(&detail) {
@@ -966,6 +966,10 @@ fn java_mismatch(detail: &str) -> Option<AppError> {
         .with_param("java", needed(range))
         .with_param("selected", selected))
 }
+
+/// A 32-bit process on 64-bit Windows can reserve about 1.5 GB in one piece, so a chosen
+/// heap up to that still starts. Only the automatic value stays at the safer limit above.
+pub(crate) const MAX_32BIT_CHOSEN_HEAP_MB: u32 = 1536;
 
 #[cfg(test)]
 mod tests;

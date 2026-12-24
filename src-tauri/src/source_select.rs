@@ -6,11 +6,10 @@
 //! decides the order of the candidates `download_url_candidates` already
 //! returns; it never adds a host. The verdict lives for the session and is
 //! never persisted or written back into the configuration.
-use crate::downloads::DownloadControl;
-use crate::storage::LauncherState;
+
+use crate::{downloads::DownloadControl, sources::Verdict, state::LauncherState};
 use serde::Serialize;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{sync::Arc, time::{Duration, Instant}};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 /// An inconclusive verdict (both probes failed) is retried after this long.
@@ -22,15 +21,6 @@ const MARGIN: Duration = Duration::from_millis(150);
 /// already slower and cannot change the order; wait only this long for its
 /// latency, so a dead mirror never holds up the first version list.
 const MIRROR_GRACE: Duration = Duration::from_secs(1);
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Verdict {
-    pub(crate) mirror_first: bool,
-    pub(crate) official_ms: Option<u64>,
-    pub(crate) mirror_ms: Option<u64>,
-    pub(crate) conclusive: bool,
-    at: Instant,
-}
 
 fn millis(value: Duration) -> u64 {
     value.as_millis().min(u128::from(u64::MAX)) as u64
@@ -55,10 +45,10 @@ pub(crate) fn rank(official: Option<Duration>, mirror: Option<Duration>, at: Ins
 
 /// The two fixed probe targets; never taken from a manifest, the config or the UI.
 pub(crate) fn probe_targets() -> Result<[String; 2], String> {
-    let official = crate::minecraft::MANIFEST_URL.to_owned();
-    let mirror = crate::minecraft::mapped_bmclapi_url(&official)?;
-    crate::storage::trusted_url(&official)?;
-    crate::storage::trusted_url(&mirror)?;
+    let official = crate::sources::MANIFEST_URL.to_owned();
+    let mirror = crate::sources::mapped_bmclapi_url(&official)?;
+    crate::sources::trusted_url(&official)?;
+    crate::sources::trusted_url(&mirror)?;
     Ok([official, mirror])
 }
 
@@ -67,7 +57,7 @@ async fn probe_one(
     url: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Option<Duration> {
-    let request = reqwest::Url::parse(&crate::minecraft::resolve_request_url(url, resolver).ok()?).ok()?;
+    let request = reqwest::Url::parse(&crate::sources::resolve_request_url(url, resolver).ok()?).ok()?;
     probe_manifest(client, request, PROBE_TIMEOUT).await.ok()
 }
 
@@ -80,7 +70,7 @@ pub(crate) async fn probe_manifest(
     timeout: Duration,
 ) -> Result<Duration, crate::errors::network::Error> {
     use crate::errors::network::Error;
-    let origin = crate::parts::origin(&request);
+    let origin = crate::sources::origin(&request);
     if crate::request_pacing::cooldown(&origin).is_some() {
         return Err(Error::TestUnavailable);
     }
@@ -92,7 +82,7 @@ pub(crate) async fn probe_manifest(
     }
     if !response.status().is_success() {
         let failure = crate::request_pacing::HttpFailure::from_response(&response);
-        failure.record(&crate::parts::origin(response.url()), Duration::from_millis(500));
+        failure.record(&crate::sources::origin(response.url()), Duration::from_millis(500));
         return Err(if failure.limited() { Error::TestUnavailable } else { Error::Connection });
     }
     if html_answer(response.headers()) || !crate::minecraft::valid_manifest_response(response).await {
@@ -153,14 +143,14 @@ async fn probe(
 /// verified-mirror installer cache lane, and "official" never becomes a
 /// mirror-capable value. Waiting and probing follow the active task's Cancel.
 pub(crate) async fn effective_download_source(state: &LauncherState, configured: &str) -> Result<String, String> {
-    effective_with(state, configured, Some(&state.control), &crate::minecraft::identity_url, Instant::now).await
+    effective_with(state, configured, Some(&state.control), &crate::sources::identity_url, Instant::now).await
 }
 
 /// The same for a passive caller with no task of its own (the version list,
 /// loader lists, the default-skin preview): its probe is not tied to whatever
 /// task happens to be active.
 pub(crate) async fn passive_download_source(state: &LauncherState, configured: &str) -> Result<String, String> {
-    effective_with(state, configured, None, &crate::minecraft::identity_url, Instant::now).await
+    effective_with(state, configured, None, &crate::sources::identity_url, Instant::now).await
 }
 
 /// A copy of `config` whose download source is the effective one, for a task

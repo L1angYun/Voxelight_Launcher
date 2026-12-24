@@ -1,33 +1,29 @@
 use crate::{
+    instance_paths::{game_directory, target_instance},
     models::*,
-    storage::{process_path_text, safe_join, to_process_path, trusted_url, validate_id, LauncherState},
+    sources::{MANIFEST_URL, UrlCandidate, download_url_candidates, identity_url, loader_mirror_path, resolve_request_url, trusted_url, valid_sha1},
+    state::LauncherState,
+    storage::{VERSION_PROFILE_BYTES, VERSION_PROFILE_TOO_LARGE, process_path_text, read_local_profile, safe_join, to_process_path, validate_id},
 };
-use futures_util::{stream, StreamExt, TryStreamExt};
-use serde_json::{json, Value};
+use futures_util::{StreamExt, TryStreamExt, stream};
+use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
-        Arc,
-    },
+    sync::{Arc, atomic::{AtomicU64, AtomicUsize, Ordering}},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
-pub(crate) use crate::process_output::next_process_line;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
-
+pub(crate) use crate::process_output::next_process_line;
 mod lwjgl;
 pub(crate) mod quick_play;
 
-pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const METADATA_TOO_LARGE: &str = "元数据超出大小限制";
-const VERSION_PROFILE_BYTES: u64 = 8 * 1024 * 1024;
-const VERSION_PROFILE_TOO_LARGE: &str = "版本元数据大小超过 8 MiB";
 
 #[cfg(not(test))]
 static ACTIVE_DATA_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
@@ -260,39 +256,6 @@ pub(crate) async fn verified_profile_bytes(
     Err(format!("缺少已校验的原版版本元数据文件：{id}"))
 }
 
-pub fn game_directory(
-    config: &Config,
-    version_id: &str,
-    instance: Option<&Instance>,
-) -> Result<PathBuf, String> {
-    validate_id(version_id)?;
-    let configured = Path::new(&config.game_directory);
-    if let Some(instance) = instance {
-        if instance.version_id != version_id {
-            return Err("实例绑定版本与请求不一致".into());
-        }
-        let path = crate::storage::to_process_path(Path::new(&instance.game_directory))?;
-        crate::instances::validate_absolute_syntax(&path)?;
-        let configured = crate::storage::to_process_path(configured)?;
-        if configured.is_absolute() {
-            if let Some(relative) = crate::processes::directory_tail(&path, &configured) {
-                let root = crate::processes::configured_game_root(&configured)?;
-                return crate::instances::checked_absolute(&root.join(relative));
-            }
-        }
-        // A registered instance from a previously configured root remains
-        // usable. The path comes from the record, never from the renderer.
-        let identity = crate::processes::canonical_game_directory(&path)?;
-        return crate::storage::to_process_path(&identity);
-    }
-    let root = crate::processes::configured_game_root(configured)?;
-    if config.version_isolation {
-        crate::instances::checked_absolute(&safe_join(&root, &format!("versions/{version_id}"))?)
-    } else {
-        Ok(root)
-    }
-}
-
 fn java_path_variables(game_dir: &Path, assets: &Path, game_assets: &Path, natives: &Path, libraries: &Path) -> Result<Vec<(String, String)>, String> {
     [
         ("game_directory", game_dir),
@@ -336,7 +299,7 @@ pub(crate) fn log_optional(
     let event = LogEvent {
         game_id: game_id.map(str::to_owned),
         level: level.into(),
-        message: crate::processes::redact(&message.into()),
+        message: crate::redaction::redact(&message.into()),
         timestamp: chrono::Utc::now().to_rfc3339(),
     };
     let directory = state.data_dir.join("logs");
@@ -402,136 +365,6 @@ pub(crate) fn progress_optional(
     }
 }
 
-const BMCLAPI_HOST: &str = "bmclapi2.bangbang93.com";
-const BMCLAPI_ORIGIN: &str = "https://bmclapi2.bangbang93.com";
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct UrlCandidate {
-    url: String,
-    mirror: bool,
-}
-
-fn loader_mirror_path(host: &str, path: &str) -> Option<String> {
-    if matches!(host, "maven.minecraftforge.net" | "files.minecraftforge.net" | "maven.neoforged.net")
-        && path.ends_with("-installer.jar.sha1")
-    {
-        return None;
-    }
-    let (prefix, tail) = match host {
-        "maven.minecraftforge.net" | "maven.fabricmc.net" => ("/maven", path),
-        "files.minecraftforge.net" => ("/maven", path.strip_prefix("/maven")?),
-        "maven.neoforged.net" => ("/maven", path.strip_prefix("/releases")?),
-        "meta.fabricmc.net" => ("/fabric-meta", path),
-        "authlib-injector.yushi.moe" => ("/mirrors/authlib-injector", path),
-        _ => return None,
-    };
-    (tail.starts_with('/') && tail.len() > 1).then(|| format!("{prefix}{tail}"))
-}
-
-pub(crate) fn mapped_bmclapi_url(url: &str) -> Result<String, String> {
-    let parsed = reqwest::Url::parse(url).map_err(|_| "下载地址格式错误")?;
-    if parsed.scheme() != "https"
-        || parsed.port_or_known_default() != Some(443)
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-    {
-        return Err("镜像映射只接受无凭证的 HTTPS/443 地址".into());
-    }
-    let host = parsed.host_str().ok_or("下载地址缺少主机")?;
-    let path = match host {
-        "piston-meta.mojang.com"
-        | "piston-data.mojang.com"
-        | "launchermeta.mojang.com"
-        | "launcher.mojang.com" => parsed.path().to_owned(),
-        "resources.download.minecraft.net" => {
-            let segments: Vec<_> = parsed.path_segments().ok_or("资源地址路径无效")?.collect();
-            let [prefix, hash] = segments.as_slice() else {
-                return Err("资源地址必须符合 /{prefix}/{hash}".into());
-            };
-            if prefix.len() != 2
-                || !prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
-                || !valid_sha1(hash)
-                || !hash[..2].eq_ignore_ascii_case(prefix)
-            {
-                return Err("资源地址哈希或前缀无效".into());
-            }
-            format!("/assets/{prefix}/{hash}")
-        }
-        "libraries.minecraft.net" => {
-            if parsed.path() == "/" || parsed.path().is_empty() {
-                return Err("依赖库地址缺少路径".into());
-            }
-            format!("/libraries{}", parsed.path())
-        }
-        _ => loader_mirror_path(host, parsed.path())
-            .ok_or("此主机或路径没有受支持的 BMCLAPI 映射")?,
-    };
-    let query = parsed
-        .query()
-        .map(|query| format!("?{query}"))
-        .unwrap_or_default();
-    let mapped = format!("{BMCLAPI_ORIGIN}{path}{query}");
-    trusted_url(&mapped)?;
-    Ok(mapped)
-}
-
-fn download_url_candidates(url: &str, source: &str) -> Result<Vec<UrlCandidate>, String> {
-    trusted_url(url)?;
-    if !["official", "auto", "bmclapi"].contains(&source) {
-        return Err("下载源无效".into());
-    }
-    let parsed = reqwest::Url::parse(url).map_err(|_| "下载地址格式错误")?;
-    if parsed.host_str() == Some(BMCLAPI_HOST) {
-        return Err("下载定义必须保留原始官方 URL，不能直接替换为镜像 URL".into());
-    }
-    let official = UrlCandidate {
-        url: url.to_owned(),
-        mirror: false,
-    };
-    if source == "official" {
-        return Ok(vec![official]);
-    }
-    let supports_mirror = matches!(
-        parsed.host_str(),
-        Some(
-            "piston-meta.mojang.com"
-                | "piston-data.mojang.com"
-                | "launchermeta.mojang.com"
-                | "launcher.mojang.com"
-                | "resources.download.minecraft.net"
-                | "libraries.minecraft.net"
-        )
-    );
-    if !supports_mirror && loader_mirror_path(parsed.host_str().unwrap_or_default(), parsed.path()).is_none() {
-        return Ok(vec![official]);
-    }
-    let mirror = UrlCandidate {
-        url: mapped_bmclapi_url(url)?,
-        mirror: true,
-    };
-    Ok(if source == "auto" {
-        vec![official, mirror]
-    } else {
-        vec![mirror, official]
-    })
-}
-
-pub(crate) fn identity_url(url: &str) -> String {
-    url.to_owned()
-}
-
-pub(crate) fn resolve_request_url(
-    url: &str,
-    resolver: &(dyn Fn(&str) -> String + Sync),
-) -> Result<String, String> {
-    let resolved = resolver(url);
-    #[cfg(not(test))]
-    if resolved != url {
-        return Err("生产环境禁止覆盖已校验的下载地址".into());
-    }
-    Ok(resolved)
-}
-
 async fn fetch_bytes_once(
     client: &reqwest::Client,
     url: &str,
@@ -554,7 +387,7 @@ async fn fetch_bytes_once_with_origin(
     trusted_url(url)?;
     let request_url = reqwest::Url::parse(&resolve_request_url(url, resolver)?)
         .map_err(|_| "下载地址格式错误")?;
-    let origin = crate::parts::origin(&request_url);
+    let origin = crate::sources::origin(&request_url);
     if let Some(http) = crate::request_pacing::cooldown(&origin) {
         return Err(TransferError::Http(http).to_string());
     }
@@ -565,7 +398,7 @@ async fn fetch_bytes_once_with_origin(
         .map_err(|e| format!("元数据请求失败：{e}"))?;
     if matches!(response.status().as_u16(), 429 | 503) {
         crate::request_pacing::HttpFailure::from_response(&response)
-            .record(&crate::parts::origin(response.url()), Duration::from_millis(500));
+            .record(&crate::sources::origin(response.url()), Duration::from_millis(500));
     }
     let response = response.error_for_status()
         .map_err(|e| format!("{SERVICE_REFUSED}{e}"))?;
@@ -1014,7 +847,7 @@ pub fn scan_versions(config: &Config) -> Vec<InstalledVersion> {
 }
 
 fn scan_versions_with_data_dir(config: &Config, data_dir: Option<&Path>) -> Vec<InstalledVersion> {
-    let Ok(root) = crate::processes::configured_game_root(Path::new(&config.game_directory)) else {
+    let Ok(root) = crate::storage::configured_game_root(Path::new(&config.game_directory)) else {
         return vec![];
     };
     scan_versions_at_root(&root, &config.download_source, data_dir)
@@ -1549,52 +1382,7 @@ fn resolve_local_chain_owned(
 }
 
 fn local_profile_matches(profile: &Value, root: &Path, folder: &str) -> bool {
-    profile["id"].as_str().is_some_and(|id| crate::instances::same_version_folder(root, id, folder))
-}
-
-pub(crate) fn read_local_profile(path: &Path, id: &str) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let file = fs::File::open(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            format!("缺少继承版本 {id}，请先安装原版")
-        } else {
-            format!("读取版本元数据失败：{error}")
-        }
-    })?;
-    #[cfg(test)]
-    note_profile_read(path);
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
-    if !metadata.is_file() || metadata.len() > VERSION_PROFILE_BYTES {
-        return Err(VERSION_PROFILE_TOO_LARGE.into());
-    }
-    let mut bytes = Vec::new();
-    file.take(VERSION_PROFILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
-    if bytes.len() as u64 > VERSION_PROFILE_BYTES {
-        return Err(VERSION_PROFILE_TOO_LARGE.into());
-    }
-    Ok(bytes)
-}
-
-#[cfg(test)]
-thread_local! {
-    static PROFILE_READ_LOG: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-#[cfg(test)]
-pub(crate) fn note_profile_read(path: &Path) {
-    PROFILE_READ_LOG.with(|log| log.borrow_mut().push(path.to_path_buf()));
-}
-
-#[cfg(test)]
-pub(crate) fn reset_profile_reads() {
-    PROFILE_READ_LOG.with(|log| log.borrow_mut().clear());
-}
-
-#[cfg(test)]
-pub(crate) fn take_profile_reads() -> Vec<PathBuf> {
-    PROFILE_READ_LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    profile["id"].as_str().is_some_and(|id| crate::models::same_version_folder(root, id, folder))
 }
 
 pub(crate) async fn resolve_metadata(
@@ -1713,7 +1501,7 @@ async fn resolve_metadata_at_roots(
         };
         // A case rename must never turn a publisher id into a custom loader.
         if let Some(declared) = local.as_ref().and_then(|profile| profile["id"].as_str())
-            .filter(|id| *id != current && crate::instances::same_version_folder(root, id, &current))
+            .filter(|id| *id != current && crate::models::same_version_folder(root, id, &current))
         {
             if is_official_id_in_allowed_manifests(
                 state, declared, source, resolver, preview_cache.is_none().then_some(&state.control),
@@ -2009,10 +1797,6 @@ pub(crate) struct Download {
     pub size: Option<u64>,
 }
 
-pub(crate) fn valid_sha1(hash: &str) -> bool {
-    hash.len() == 40 && hash.bytes().all(|v| v.is_ascii_hexdigit())
-}
-
 pub(crate) fn download_from(
     value: &Value,
     root: &Path,
@@ -2074,35 +1858,6 @@ pub(crate) async fn file_valid(file: &Download) -> Result<bool, String> {
     Ok(format!("{:x}", hash.finalize()) == file.sha1)
 }
 
-fn validate_mirror_file_redirect(url: &str) -> Result<(), String> {
-    let parsed = reqwest::Url::parse(url).map_err(|_| "重定向地址格式错误")?;
-    if parsed.scheme() != "https"
-        || parsed.port_or_known_default() != Some(443)
-        || parsed.host_str().is_none()
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.fragment().is_some()
-    {
-        return Err("镜像文件重定向必须使用无凭证、无片段的 HTTPS/443 地址".into());
-    }
-    Ok(())
-}
-
-pub(crate) fn mirror_download_client(data_dir: &Path, config: &Config) -> Result<reqwest::Client, String> {
-    let builder = reqwest::Client::builder()
-        .user_agent(concat!("VoxelightLauncher/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(180))
-        .redirect(crate::request_pacing::redirect_policy(
-            |next, _| validate_mirror_file_redirect(next).is_ok(),
-            "too many redirects",
-            "unsafe mirror file redirect",
-        ));
-    crate::network::for_config_builder(data_dir, config, builder)?
-        .build()
-        .map_err(|_| "proxy.connection".into())
-}
-
 #[derive(Clone, Copy)]
 enum DownloadPolicy<'a> {
     Uncapped,
@@ -2148,7 +1903,7 @@ impl crate::parts::Hooks for DownloadPolicy<'_> {
     fn stall_limit(&self) -> Duration {
         match self {
             Self::Foreground(control) | Self::Preview(control) => control.stall_limit(),
-            Self::Uncapped => crate::parts::STALL,
+            Self::Uncapped => crate::part_store::STALL,
         }
     }
     async fn wait_for_stall(&self) {
@@ -2159,7 +1914,7 @@ impl crate::parts::Hooks for DownloadPolicy<'_> {
     }
     /// A task's downloads share its connections; a preview (no task) is
     /// left out, so it never waits behind an install.
-    fn connections(&self) -> Option<&crate::downloads::Connections> {
+    fn connections(&self) -> Option<&crate::connections::Connections> {
         match self {
             Self::Foreground(control) => Some(crate::downloads::DownloadControl::connections(control)),
             Self::Preview(_) | Self::Uncapped => None,
@@ -2210,7 +1965,7 @@ async fn download_once(
     // A file transfer fails when it stalls, not when it takes long.
     let _connection = crate::parts::connection(&policy).await?;
     // A concurrent request may have started a cooldown while this one waited for a permit.
-    let origin = crate::parts::origin(&request_url);
+    let origin = crate::sources::origin(&request_url);
     if let Some(http) = crate::request_pacing::cooldown(&origin) {
         return Err(TransferError::Http(http));
     }
@@ -2280,7 +2035,7 @@ async fn download_resumable(
     url: &str,
     policy: DownloadPolicy<'_>,
     resolver: &(dyn Fn(&str) -> String + Sync),
-    slot: &mut Option<crate::parts::ResumablePart>,
+    slot: &mut Option<crate::part_store::ResumablePart>,
 ) -> Result<(), String> {
     trusted_url(url)?;
     let size = file.size.ok_or("续传需要已知的文件大小")?;
@@ -2299,7 +2054,7 @@ async fn download_resumable(
     }
     // A cancel here keeps the complete part; the next attempt only checks it.
     policy.checkpoint().await?;
-    crate::parts::publish_off_task(part, &file.path)
+    crate::part_store::publish_off_task(part, &file.path)
         .await
         .map_err(|error| format!("保存已校验文件失败：{error}"))
 }
@@ -2307,21 +2062,21 @@ async fn download_resumable(
 /// Where parts for `target` live: under the configured game root or the
 /// launcher data directory that holds it, so publishing is a rename on one
 /// volume. Other targets keep the one-shot download.
-fn part_store_for(state: &LauncherState, file: &Download) -> Option<crate::parts::PartStore> {
-    if !file.size.is_some_and(|size| size >= crate::parts::RESUME_MIN) || !valid_sha1(&file.sha1) {
+fn part_store_for(state: &LauncherState, file: &Download) -> Option<crate::part_store::PartStore> {
+    if !file.size.is_some_and(|size| size >= crate::part_store::RESUME_MIN) || !valid_sha1(&file.sha1) {
         return None;
     }
     // The canonical root, as the install builds its targets from it.
     let game_root = state
         .snapshot()
         .ok()
-        .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
+        .and_then(|snapshot| crate::storage::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
     let folder = part_root_for(game_root, &state.data_dir, &file.path)?;
     if folder != state.data_dir.join(".launcher-temp").join("parts") {
         // Cleaned at startup even after the game directory setting changes.
-        crate::parts::remember(&state.data_dir, &folder);
+        crate::part_store::remember(&state.data_dir, &folder);
     }
-    Some(crate::parts::PartStore::new(folder))
+    Some(crate::part_store::PartStore::new(folder))
 }
 
 /// The parts folder for `target`: inside the root (the game root first) that
@@ -2421,7 +2176,7 @@ async fn ensure_download_with_policy(
     resolver: &(dyn Fn(&str) -> String + Sync),
     fallback_data_dir: Option<&Path>,
     loader_install: bool,
-    parts: Option<&crate::parts::PartStore>,
+    parts: Option<&crate::part_store::PartStore>,
 ) -> Result<bool, String> {
     policy.checkpoint().await?;
     if file_valid(file).await? {
@@ -2431,9 +2186,9 @@ async fn ensure_download_with_policy(
     // restarts. Without a part (held by another download, or none applies)
     // the file is fetched in one go as before.
     let key = parts
-        .and(file.size.filter(|size| *size >= crate::parts::RESUME_MIN))
-        .and_then(|size| crate::parts::PartKey::new(crate::parts::Algo::Sha1, &file.sha1, size));
-    let open_part = || -> Option<crate::parts::ResumablePart> {
+        .and(file.size.filter(|size| *size >= crate::part_store::RESUME_MIN))
+        .and_then(|size| crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &file.sha1, size));
+    let open_part = || -> Option<crate::part_store::ResumablePart> {
         let (store, key, size) = (parts?, key.as_ref()?, file.size?);
         store.open(key, size).ok().flatten()
     };
@@ -2474,7 +2229,7 @@ async fn ensure_download_with_policy(
         let origin = resolve_request_url(&candidate.url, resolver)
             .ok()
             .and_then(|url| reqwest::Url::parse(&url).ok())
-            .map(|url| crate::parts::origin(&url))
+            .map(|url| crate::sources::origin(&url))
             .unwrap_or_default();
         // One try stays in reserve for each later candidate, so a source that
         // keeps adding bytes never starves the fallback to the next one.
@@ -2487,7 +2242,7 @@ async fn ensure_download_with_policy(
                 slot = open_part();
             }
             let protect = written_here && slot.as_ref().is_some_and(|part| part.holds_bytes_from_another(&origin));
-            if protect || !slot.as_ref().is_some_and(crate::parts::ResumablePart::complete) {
+            if protect || !slot.as_ref().is_some_and(crate::part_store::ResumablePart::complete) {
                 // Try a different source immediately instead of waiting for this one.
                 let budget = if reserve > 0 { Duration::ZERO } else { crate::request_pacing::RETRY_BUDGET };
                 if let Err(http) = policy.cancellable(crate::request_pacing::wait_for_origin(&origin, budget)).await? {
@@ -2496,7 +2251,7 @@ async fn ensure_download_with_policy(
                 }
             }
             tries += 1;
-            let before = slot.as_ref().map(crate::parts::ResumablePart::mark);
+            let before = slot.as_ref().map(crate::part_store::ResumablePart::mark);
             let result = if slot.is_some() && !protect {
                 download_resumable(candidate_client, file, &candidate.url, policy, resolver, &mut slot).await
                     .map_err(|error| match crate::request_pacing::HttpFailure::from_part(&error) {
@@ -2515,7 +2270,7 @@ async fn ensure_download_with_policy(
             // An attempt that continued the part and added bytes does not use up
             // the budget, so a long file finishes over several interrupted
             // attempts. One that started over (a server ignoring Range) does.
-            let after = slot.as_ref().map(crate::parts::ResumablePart::mark);
+            let after = slot.as_ref().map(crate::part_store::ResumablePart::mark);
             let progressed = crate::parts::progressed(before.as_ref(), after.as_ref());
             written_here = slot.is_some() && (written_here || crate::parts::wrote(before.as_ref(), after.as_ref()));
             // A discarded part (failed check, wrong range) gets one fetch from
@@ -3388,7 +3143,7 @@ pub async fn install(
 /// it runs. Launch preparation calls install_with_config directly, so starting
 /// another instance from the same root stays possible.
 pub(crate) fn require_install_root_stopped(state: &LauncherState, config: &Config) -> Result<PathBuf, String> {
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     state.games.require_root_stopped(&root)?;
     Ok(root)
 }
@@ -3471,7 +3226,7 @@ async fn prepare_client_alias(
     id: &str,
     client: &Download,
 ) -> Result<bool, String> {
-    use crate::instances::{owned_profile_key, publish_archive_file, sha256};
+    use crate::{instances::sha256, loader_switch::owned_profile_key, storage::publish_archive_file};
     let mut alias = Download { path: client_jar_path(root, id, false)?, ..client.clone() };
     if file_valid(&alias).await? {
         return Ok(false);
@@ -3560,7 +3315,7 @@ async fn install_with_effective_source_resolved_inner(
     emit_complete: bool,
 ) -> Result<(InstallResult, Value, InstallCompletion), String> {
     validate_id(id)?;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     let root = root.as_path();
     crate::instances::require_version_available(state, root, id)?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
@@ -3606,7 +3361,7 @@ async fn install_with_effective_source_resolved_inner(
         client.path = client_jar_path(root, &client_id, true)?;
         if !client.path.try_exists().map_err(|e| e.to_string())? {
             // A normal install should leave only one copy in the version folder.
-            stage = crate::instances::StagingDirectory::create(
+            stage = crate::staging::StagingDirectory::create(
                 crate::storage::runtime_temp_directory(root)?.join(format!("client-{}", uuid::Uuid::new_v4())),
             )?;
             client.path = stage.path().join("client.jar");
@@ -3881,7 +3636,7 @@ fn java_candidates_with_path(config: &Config, data_dir: &Path, paths: Option<std
         }
     }
     let mut unique = HashSet::new();
-    let mut keep = |p: &PathBuf| p.is_file() && crate::instances::checked_absolute(p).is_ok()
+    let mut keep = |p: &PathBuf| p.is_file() && crate::storage::checked_absolute(p).is_ok()
         && unique.insert(p.canonicalize().unwrap_or_else(|_| p.clone()));
     candidates.retain(&mut keep);
     let mut discovered = Vec::new();
@@ -4126,7 +3881,7 @@ fn pick_configured_java(
 }
 
 fn validate_java_heap(java: &JavaRuntime, max_mb: u32) -> Result<(), String> {
-    let limit = crate::memory::MAX_32BIT_CHOSEN_HEAP_MB;
+    let limit = crate::errors::MAX_32BIT_CHOSEN_HEAP_MB;
     if !java.is_64bit && max_mb > limit {
         return Err(format!("{}{limit} MiB，请改用 64 位 Java 或降低最大内存", crate::errors::JAVA_HEAP_32BIT_PREFIX));
     }
@@ -4211,11 +3966,11 @@ fn managed_runtime_root(data_dir: &Path, java: &str) -> Option<PathBuf> {
     // Resolve the directories so aliases still match if Java disappears after probing.
     let runtimes = data_dir.join("runtimes");
     let bin = java.parent()?;
-    let (runtimes, bin) = match (runtimes.canonicalize(), crate::processes::canonical_existing_ancestor(bin)) {
+    let (runtimes, bin) = match (runtimes.canonicalize(), crate::storage::canonical_existing_ancestor(bin)) {
         (Ok(root), Ok(directory)) => (root, directory),
         _ => (to_process_path(&runtimes).ok()?, bin.to_owned()),
     };
-    let rest: Vec<_> = crate::processes::directory_tail(&bin, &runtimes)?.components().collect();
+    let rest: Vec<_> = crate::storage::directory_tail(&bin, &runtimes)?.components().collect();
     let [Normal(_), Normal(_), Normal(name)] = rest[..] else { return None };
     if !name.eq_ignore_ascii_case("bin") {
         return None;
@@ -4279,11 +4034,11 @@ async fn java_runtime_index(
     Ok(runtime)
 }
 
-fn create_runtime_stage(data_dir: &Path) -> Result<crate::instances::StagingDirectory, String> {
+fn create_runtime_stage(data_dir: &Path) -> Result<crate::staging::StagingDirectory, String> {
     // Discovery scans only runtimes. The sibling lock protects long-running installs.
     let staging = safe_join(data_dir, "runtime-staging")?;
     clean_runtime_stages(&staging, std::time::SystemTime::now());
-    crate::instances::StagingDirectory::create_locked(staging.join(uuid::Uuid::new_v4().to_string()))
+    crate::staging::StagingDirectory::create_locked(staging.join(uuid::Uuid::new_v4().to_string()))
 }
 
 fn clean_runtime_stages(staging: &Path, now: std::time::SystemTime) {
@@ -4320,7 +4075,7 @@ fn touch_runtime_marker(root: &Path) {
     let marker = root.join(RUNTIME_MARKER);
     match fs::symlink_metadata(&marker) {
         Ok(metadata) => {
-            if crate::resources::linked(&metadata) || !metadata.is_file() {
+            if crate::storage::linked(&metadata) || !metadata.is_file() {
                 return;
             }
             let mut options = fs::OpenOptions::new();
@@ -4369,7 +4124,7 @@ fn known_runtime_component_major(component: &str) -> Option<u32> {
 fn runtime_release_major(root: &Path) -> Option<u32> {
     let path = root.join("release");
     let metadata = fs::symlink_metadata(&path).ok()?;
-    if !metadata.is_file() || crate::resources::linked(&metadata) || metadata.len() > 64 * 1024 {
+    if !metadata.is_file() || crate::storage::linked(&metadata) || metadata.len() > 64 * 1024 {
         return None;
     }
     let text = fs::read_to_string(path).ok()?;
@@ -4396,7 +4151,7 @@ fn runtime_version_order(left: &str, right: &str) -> std::cmp::Ordering {
 /// Removes a tree without following symbolic links or junction points.
 fn remove_runtime_tree(path: &Path) -> std::io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
-    if crate::resources::linked(&metadata) {
+    if crate::storage::linked(&metadata) {
         return fs::remove_dir(path).or_else(|_| fs::remove_file(path));
     }
     if metadata.is_dir() {
@@ -4411,7 +4166,7 @@ fn remove_runtime_tree(path: &Path) -> std::io::Result<()> {
 
 fn runtime_tree_size(path: &Path) -> u64 {
     let Ok(metadata) = fs::symlink_metadata(path) else { return 0 };
-    if crate::resources::linked(&metadata) {
+    if crate::storage::linked(&metadata) {
         return 0;
     }
     if metadata.is_dir() {
@@ -4431,7 +4186,7 @@ fn runtime_tree_size(path: &Path) -> u64 {
 
 fn runtime_components(runtimes: &Path) -> Vec<(String, Vec<(String, PathBuf, PathBuf)>)> {
     let Ok(root_metadata) = fs::symlink_metadata(runtimes) else { return Vec::new() };
-    if !root_metadata.is_dir() || crate::resources::linked(&root_metadata) {
+    if !root_metadata.is_dir() || crate::storage::linked(&root_metadata) {
         return Vec::new();
     }
     let Some(canonical_root) = canonical_runtime_path(runtimes) else { return Vec::new() };
@@ -4444,11 +4199,11 @@ fn runtime_components(runtimes: &Path) -> Vec<(String, Vec<(String, PathBuf, Pat
         }
         let component_path = entry.path();
         let Ok(metadata) = fs::symlink_metadata(&component_path) else { continue };
-        if !metadata.is_dir() || crate::resources::linked(&metadata) {
+        if !metadata.is_dir() || crate::storage::linked(&metadata) {
             continue;
         }
         let Some(canonical_component) = canonical_runtime_path(&component_path) else { continue };
-        let Some(tail) = crate::processes::directory_tail(&canonical_component, &canonical_root) else { continue };
+        let Some(tail) = crate::storage::directory_tail(&canonical_component, &canonical_root) else { continue };
         let mut parts = tail.components();
         if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
             continue;
@@ -4462,11 +4217,11 @@ fn runtime_components(runtimes: &Path) -> Vec<(String, Vec<(String, PathBuf, Pat
             }
             let version_path = version_entry.path();
             let Ok(metadata) = fs::symlink_metadata(&version_path) else { continue };
-            if !metadata.is_dir() || crate::resources::linked(&metadata) {
+            if !metadata.is_dir() || crate::storage::linked(&metadata) {
                 continue;
             }
             let Some(canonical_version) = canonical_runtime_path(&version_path) else { continue };
-            let Some(tail) = crate::processes::directory_tail(&canonical_version, &canonical_root) else { continue };
+            let Some(tail) = crate::storage::directory_tail(&canonical_version, &canonical_root) else { continue };
             let parts: Vec<_> = tail.components().collect();
             let [std::path::Component::Normal(_), std::path::Component::Normal(_)] = parts[..] else { continue };
             candidates.push((version, version_path, canonical_version));
@@ -4532,8 +4287,8 @@ fn normalize_java_pin(path: &str) -> Option<PathBuf> {
 
 fn runtime_pinned(root: &Path, canonical_root: &Path, pins: &[PathBuf]) -> bool {
     pins.iter().any(|pin| {
-        crate::processes::directory_tail(pin, canonical_root).is_some()
-            || crate::processes::directory_tail(pin, root).is_some()
+        crate::storage::directory_tail(pin, canonical_root).is_some()
+            || crate::storage::directory_tail(pin, root).is_some()
     })
 }
 
@@ -4553,11 +4308,11 @@ fn runtime_pins(data: &Persisted) -> Vec<PathBuf> {
 fn runtime_staging_directory(data_dir: &Path, create: bool) -> Option<PathBuf> {
     let staging = safe_join(data_dir, "runtime-staging").ok()?;
     match fs::symlink_metadata(&staging) {
-        Ok(metadata) => (metadata.is_dir() && !crate::resources::linked(&metadata)).then_some(staging),
+        Ok(metadata) => (metadata.is_dir() && !crate::storage::linked(&metadata)).then_some(staging),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
             fs::create_dir_all(&staging).ok()?;
             let metadata = fs::symlink_metadata(&staging).ok()?;
-            (metadata.is_dir() && !crate::resources::linked(&metadata)).then_some(staging)
+            (metadata.is_dir() && !crate::storage::linked(&metadata)).then_some(staging)
         }
         Err(_) => None,
     }
@@ -4569,12 +4324,12 @@ fn clean_removing_runtime_stages(staging: &Path) -> Vec<(String, u64)> {
     for entry in entries.flatten() {
         let name_os = entry.file_name();
         let Some(name) = name_os.to_str() else { continue };
-        if crate::instances::stage_token(name, "removing-").is_none() {
+        if crate::staging::stage_token(name, "removing-").is_none() {
             continue;
         }
         let path = entry.path();
         let Ok(metadata) = fs::symlink_metadata(&path) else { continue };
-        if !metadata.is_dir() || crate::resources::linked(&metadata) {
+        if !metadata.is_dir() || crate::storage::linked(&metadata) {
             continue;
         }
         let size = runtime_tree_size(&path);
@@ -4623,7 +4378,7 @@ pub(crate) fn sweep_unused_runtimes(state: &LauncherState) {
                 let marker = root.join(RUNTIME_MARKER);
                 match fs::symlink_metadata(&marker) {
                     Ok(metadata) => {
-                        if crate::resources::linked(&metadata) || !metadata.is_file() {
+                        if crate::storage::linked(&metadata) || !metadata.is_file() {
                             continue;
                         }
                         let Ok(modified) = metadata.modified() else { continue };
@@ -4649,7 +4404,7 @@ pub(crate) fn sweep_unused_runtimes(state: &LauncherState) {
                     continue;
                 };
                 let target = staging.join(format!("removing-{}", uuid::Uuid::new_v4()));
-                if let Err(error) = crate::instances::rename_owned_directory(&root, &target) {
+                if let Err(error) = crate::storage::rename_owned_directory(&root, &target) {
                     eprintln!("[voxelight/runtimes] cannot retire {component}/{version}: {error}");
                     continue;
                 }
@@ -4697,10 +4452,10 @@ async fn verify_runtime_files(
 }
 
 fn publish_runtime(
-    stage: &mut crate::instances::StagingDirectory,
+    stage: &mut crate::staging::StagingDirectory,
     target: &Path,
 ) -> Result<(), String> {
-    use crate::instances::rename_owned_directory;
+    use crate::storage::rename_owned_directory;
     fs::create_dir_all(target.parent().ok_or("下载路径缺少父目录")?).map_err(|e| e.to_string())?;
     let previous = stage.path().with_file_name(format!("previous-{}", uuid::Uuid::new_v4()));
     let replacing = target.is_dir();
@@ -5005,7 +4760,7 @@ pub async fn install_java(
                 .begin("java", &game_version, "安装Mojang官方Java")?;
             let result = async {
                 let config = state.snapshot()?.config;
-                let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+                let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
                 let metadata = resolve_metadata(&state, &game_version, &root).await?;
                 let constraint = java_constraint(&metadata, crate::resources::detect_loader(&metadata));
                 install_official_java(&state, Some(&app), &metadata, &config, &constraint, &identity_url, true).await
@@ -5042,7 +4797,7 @@ fn prepare_natives(
         if scratch.alone() {
             tidy_natives(&folder, &known);
         }
-        let _ = crate::instances::set_directory_time(&folder, std::time::SystemTime::now());
+        let _ = crate::staging::set_directory_time(&folder, std::time::SystemTime::now());
         Ok(folder)
     });
     match kept {
@@ -5168,7 +4923,7 @@ fn tidy_natives(folder: &Path, known: &HashSet<String>) {
         let named = entry
             .file_name()
             .to_str()
-            .is_some_and(|name| crate::instances::stage_token(name, "natives-").is_some());
+            .is_some_and(|name| crate::staging::stage_token(name, "natives-").is_some());
         let unused = fs::symlink_metadata(&path).is_ok_and(|metadata| {
             metadata.is_dir()
                 && metadata
@@ -5530,75 +5285,14 @@ where
     result
 }
 
-/// A backend caller that names only a version (a shortcut, Lumen or MCP) uses
-/// the matching version-folder instance of the active game folder, so its
-/// stored isolation and settings apply.
-pub(crate) fn version_instance_for_launch(data: &Persisted, version_id: &str) -> Option<String> {
-    data.instances
-        .iter()
-        .find(|instance| {
-            instance.is_version_folder()
-                && instance.version_id == version_id
-                && !instance.hidden
-                && instance.folder_missing_since.is_none()
-                && (instance.game_folder.is_empty()
-                    || crate::models::same_game_folder_path(
-                        &instance.game_folder,
-                        &data.config.game_directory,
-                    ))
-        })
-        .map(|instance| instance.id.clone())
-}
-
 /// The game folder whose `versions/` holds this instance's profile. A managed
 /// legacy record lives under the active folder; a version instance belongs to
 /// the folder it was scanned from.
 pub(crate) fn metadata_root(data: &Persisted, instance: Option<&Instance>) -> Result<PathBuf, String> {
     match instance.filter(|instance| !instance.game_folder.trim().is_empty()) {
-        Some(instance) => crate::processes::configured_game_root(Path::new(&instance.game_folder)),
-        None => crate::processes::configured_game_root(Path::new(&data.config.game_directory)),
+        Some(instance) => crate::storage::configured_game_root(Path::new(&instance.game_folder)),
+        None => crate::storage::configured_game_root(Path::new(&data.config.game_directory)),
     }
-}
-
-/// The instance a resource, log, server or diagnosis request targets. A caller
-/// that names only a version gets the version-folder instance of the active
-/// game folder, exactly as `launch` does, so the stored isolation applies.
-pub(crate) fn target_instance<'a>(
-    data: &'a Persisted,
-    version_id: &str,
-    instance_id: Option<&str>,
-) -> Result<Option<&'a Instance>, String> {
-    if let Some(id) = instance_id {
-        let instance = data
-            .instances
-            .iter()
-            .find(|instance| instance.id == id)
-            .ok_or("实例不存在")?;
-        return Ok(Some(instance));
-    }
-    let id = version_instance_for_launch(data, version_id)
-        .or_else(|| {
-            // A just-created version folder can exist before the next scan has
-            // registered it; resolve it by folder name in the active folder.
-            data.instances
-                .iter()
-                .find(|instance| {
-                    instance.is_version_folder()
-                        && instance.version_id == version_id
-                        && !instance.hidden
-                        && instance.folder_missing_since.is_none()
-                        && crate::models::same_game_folder_path(
-                            &instance.game_folder,
-                            &data.config.game_directory,
-                        )
-                })
-                .map(|instance| instance.id.clone())
-        });
-    Ok(id.and_then(|id| {
-        data.instances
-            .iter()
-            .find(|instance| instance.id == id)
-    }))
 }
 
 pub async fn launch(
@@ -5967,7 +5661,7 @@ async fn launch_prepared(
         config.game_directory = folder.to_owned();
         config.normalize_game_folders();
     }
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     let custom = custom_jvm_arguments(&config.jvm_arguments)?;
     let managed_proxy_args = launch_proxy_args(&config, instance, &custom)?;
     let game_dir = game_directory(&config, &id, instance)?;
@@ -6037,7 +5731,7 @@ async fn launch_prepared(
         .as_ref()
         .and_then(|c| c.xuid.as_deref())
         .unwrap_or("");
-    crate::processes::register_launch_credentials(access_token, player_uuid);
+    crate::redaction::register_launch_credentials(access_token, player_uuid);
     let session = legacy_session(access_token, player_uuid);
     let variables: HashMap<String, String> = [
         ("auth_player_name", username),
@@ -6156,7 +5850,7 @@ async fn launch_prepared(
             &arguments[jvm_argument_count..],
         );
         let mut skipped = lwjgl.race_warning(&arguments[..jvm_argument_count], &choice);
-        let files = crate::processes::LaunchFiles::capture(&game_dir, std::time::SystemTime::now());
+        let files = crate::launch_files::LaunchFiles::capture(&game_dir, std::time::SystemTime::now());
         let start = || {
             if let Ok(patch) = &choice {
                 if !patch.still_valid(&state) {

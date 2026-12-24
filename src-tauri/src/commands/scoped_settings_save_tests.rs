@@ -2,6 +2,7 @@
 use super::*;
 use std::fs;
 
+
 #[test]
 fn patched_lwjgl_notice_survives_a_stale_settings_save() {
     let (root, state) = owned_profile();
@@ -77,7 +78,7 @@ fn aurora_settings_cannot_consume_or_restore_an_update_tour() {
 
 #[test]
 fn changing_the_game_folder_list_to_a_nested_or_data_folder_is_refused() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/command-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -151,8 +152,8 @@ fn config_save_rejects_java_inheritance_from_a_tls_proxy() {
     assert_eq!(fs::read(&state_file).unwrap(), saved_bytes);
 }
 
-fn owned_profile() -> (crate::instances::StagingDirectory, LauncherState) {
-    let root = crate::instances::StagingDirectory::create(
+fn owned_profile() -> (crate::staging::StagingDirectory, LauncherState) {
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/command-tests")
             .join(format!("settings-{}", uuid::Uuid::new_v4())),
@@ -491,7 +492,7 @@ fn an_installed_profile_promotes_to_a_named_instance_folder() {
 
 #[test]
 fn the_default_vanilla_name_registers_the_installed_version_folder() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/command-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -588,7 +589,7 @@ fn a_forge_build_without_an_installer_is_refused_before_the_vanilla_download() {
 #[test]
 fn a_name_that_is_another_official_version_is_refused_before_installing() {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/command-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -664,8 +665,8 @@ fn failed_config_persistence_never_publishes_download_limit() {
 }
 
 /// A temporary game folder with an installed vanilla base.
-fn version_fixture() -> (crate::instances::StagingDirectory, PathBuf, std::sync::Arc<LauncherState>) {
-    let holder = crate::instances::StagingDirectory::create(
+fn version_fixture() -> (crate::staging::StagingDirectory, PathBuf, std::sync::Arc<LauncherState>) {
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/version-model-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -705,7 +706,7 @@ fn read_test_profile(root: &Path, id: &str) -> Value {
 #[test]
 fn game_folder_availability_skips_unc_without_probing() {
     let (called, calls) = std::sync::mpsc::channel();
-    crate::instances::FOLDER_PROBE.set(Some(Box::new(move |_| {
+    crate::game_folders::FOLDER_PROBE.set(Some(Box::new(move |_| {
         let _ = called.send(());
         Err(std::io::ErrorKind::NotFound.into())
     })));
@@ -738,7 +739,7 @@ fn game_folder_availability_only_missing_errors_disconnect() {
         (Error::from(ErrorKind::TimedOut), true),
     ] {
         let reason = error.to_string();
-        crate::instances::FOLDER_PROBE.set(Some(Box::new(move |_| Err(error))));
+        crate::game_folders::FOLDER_PROBE.set(Some(Box::new(move |_| Err(error))));
         assert_eq!(config.clone().with_folder_availability().game_folders[0].available, available, "{reason}");
     }
 }
@@ -787,7 +788,7 @@ fn several_slow_game_folders_share_one_wait() {
     };
     let folders: Vec<String> = (0..4).map(|index| format!("C:\\slow-{index}")).collect();
     let started = std::time::Instant::now();
-    assert_eq!(crate::instances::disconnected_folders(&folders, slow), [false; 4]);
+    assert_eq!(crate::game_folders::disconnected_folders(&folders, slow), [false; 4]);
     assert!(started.elapsed() < std::time::Duration::from_millis(700), "{:?}", started.elapsed());
 }
 
@@ -807,7 +808,7 @@ fn a_game_folder_deleted_from_a_connected_drive_still_explains_a_refused_launch(
 
 fn stall_folder_probe() -> std::sync::mpsc::Sender<()> {
     let (release, wait) = std::sync::mpsc::channel();
-    crate::instances::FOLDER_PROBE.set(Some(Box::new(move |_| {
+    crate::game_folders::FOLDER_PROBE.set(Some(Box::new(move |_| {
         let _ = wait.recv_timeout(std::time::Duration::from_millis(500));
         Err(std::io::ErrorKind::NotFound.into())
     })));
@@ -831,7 +832,7 @@ fn game_folder_availability_timeout_does_not_skip_scan() {
     let (_holder, _, state) = version_fixture();
     let _release = stall_folder_probe();
     let report = crate::instances::sync_version_instances_reporting(&state).unwrap();
-    assert!(crate::instances::FOLDER_PROBE.take().is_some(), "scanning must not probe availability");
+    assert!(crate::game_folders::FOLDER_PROBE.take().is_some(), "scanning must not probe availability");
     assert!(report.active_versions.iter().any(|version| version.id == "1.21.1"));
     assert_eq!(state.snapshot().unwrap().instances.len(), 1);
 }
@@ -858,13 +859,13 @@ fn game_folder_availability_timeout_does_not_skip_cleanup() {
     let pack = root.join(crate::modpacks::PACK_STAGING_DIRECTORY).join(format!(".copy-{token}"));
     for path in [&world, &pack] {
         fs::create_dir_all(path).unwrap();
-        crate::instances::make_directory_old(path);
+        crate::staging::make_directory_old(path);
     }
     fs::write(&backup, b"old profile").unwrap();
     let sweep = |cleanup: fn(&LauncherState), target: &Path| {
         let _release = stall_folder_probe();
         cleanup(&state);
-        assert!(crate::instances::FOLDER_PROBE.take().is_some(), "cleanup must not probe availability");
+        assert!(crate::game_folders::FOLDER_PROBE.take().is_some(), "cleanup must not probe availability");
         assert!(!target.exists(), "{}", target.display());
     };
     sweep(cleanup_stale_world_copies, &world);
@@ -1151,14 +1152,14 @@ fn isolation_is_decided_from_real_game_data_and_never_changes() {
     assert!(!shared.isolated, "root game data keeps the classic shared layout");
     assert_eq!(
         PathBuf::from(&shared.game_directory),
-        crate::processes::configured_game_root(&root).unwrap()
+        crate::storage::configured_game_root(&root).unwrap()
     );
 
     // A version folder with its own data is isolated, even with the global
     // flag off and even when the root also has data.
     std::fs::create_dir_all(root.join("versions/1.21.1/mods")).unwrap();
     std::fs::write(root.join("versions/1.21.1/mods/a.jar"), b"mod").unwrap();
-    let _holder2 = crate::instances::StagingDirectory::create(
+    let _holder2 = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/version-model-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     )
@@ -1199,7 +1200,7 @@ fn game_logs_open_the_selected_game_directory_when_logs_are_missing() {
     crate::instances::sync_version_instances(&state).unwrap();
     let data = state.snapshot().unwrap();
     let record = &data.instances[0];
-    let directory = minecraft::game_directory(&data.config, &record.version_id, Some(record)).unwrap();
+    let directory = crate::instance_paths::game_directory(&data.config, &record.version_id, Some(record)).unwrap();
     let resolve = || registered_folder(&state, "gameLogs", Some(&record.version_id), Some(&record.id)).unwrap();
     assert_eq!(resolve(), directory);
     assert!(!directory.join("logs").exists());
@@ -1671,7 +1672,7 @@ fn deleting_a_version_instance_removes_only_its_version_folder() {
 
 #[test]
 fn isolation_world_copy_is_complete_or_absent() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/command-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -1883,8 +1884,8 @@ fn deleting_a_version_folder_uses_the_recycle_bin_by_default() {
     set_recycle_hook(None);
 }
 
-fn ambient_test_profile() -> (crate::instances::StagingDirectory, LauncherState) {
-    let root = crate::instances::StagingDirectory::create(
+fn ambient_test_profile() -> (crate::staging::StagingDirectory, LauncherState) {
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/command-tests")
             .join(format!("ambient-{}", uuid::Uuid::new_v4())),
@@ -2218,7 +2219,7 @@ fn bootstrap_migrates_rc4_lumen_before_the_first_settings_edit() {
 
 #[test]
 fn bootstrap_scans_each_configured_folder_once() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/version-model-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     )
@@ -2510,7 +2511,7 @@ fn a_second_version_scan_does_not_rewrite_state_json() {
 
 #[test]
 fn several_game_folders_are_scanned_and_only_the_active_one_is_listed() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/version-model-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     )
@@ -2569,8 +2570,8 @@ fn the_active_game_folder_refuses_a_path_that_is_not_configured() {
     }).unwrap();
     let saved = set_active_game_folder_inner(&state, &other.to_string_lossy()).unwrap();
     assert_eq!(
-        crate::processes::configured_game_root(Path::new(&saved.game_directory)).unwrap(),
-        crate::processes::configured_game_root(&other).unwrap()
+        crate::storage::configured_game_root(Path::new(&saved.game_directory)).unwrap(),
+        crate::storage::configured_game_root(&other).unwrap()
     );
     let other_text = other.to_string_lossy().into_owned();
     assert!(saved.game_folders.iter().any(|folder| folder.active && folder.path == other_text));
@@ -3209,7 +3210,7 @@ fn h1_a_version_folder_too_long_for_the_shell_is_refused_and_kept() {
     // The real delete flow, without any recycle stub: the drive check
     // runs against the real fixed drive, and the path check refuses the
     // folder before the shell is called.
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/version-model-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -3426,7 +3427,7 @@ fn world_copy_sweep_keeps_real_worlds_and_recent_or_malformed_legacy_names() {
     std::fs::create_dir_all(&recent).unwrap();
     std::fs::create_dir_all(&malformed).unwrap();
     for path in [&saves.join(world), &playable, &malformed] {
-        crate::instances::make_directory_old(path);
+        crate::staging::make_directory_old(path);
     }
     cleanup_stale_world_copies(&state);
     assert_eq!(std::fs::read(saves.join(world).join("level.dat")).unwrap(), b"world");
@@ -3443,7 +3444,7 @@ fn low_world_copy_leftovers_are_cleaned_only_inside_their_version_folder() {
     for path in [&own, &shared, &unrelated] {
         std::fs::create_dir_all(path).unwrap();
     }
-    crate::instances::make_directory_old(&own);
+    crate::staging::make_directory_old(&own);
     let profile_backup = root.join("versions/1.21.1/1.21.1.json.backup-00000000-0000-4000-8000-000000000000");
     let not_ours = root.join("versions/1.21.1/notes.json.backup-user");
     std::fs::write(&profile_backup, b"old profile copy").unwrap();

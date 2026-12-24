@@ -1,6 +1,5 @@
 
-use super::*;
-use crate::parts::range_server::{RangeServer, Scripted};
+use crate::{parts::range_server::{RangeServer, Scripted}, resources::*};
 
 fn json(value: serde_json::Value) -> Scripted {
     Scripted::ok(value.to_string().as_bytes(), "\"j\"")
@@ -156,8 +155,8 @@ fn c8_every_curseforge_request_in_a_task_can_be_cancelled() {
 
 // ---- Discover paging and sorting ---------------------------------------
 
-fn discover_fixture() -> (crate::instances::StagingDirectory, LauncherState) {
-    let folder = crate::instances::StagingDirectory::create(
+fn discover_fixture() -> (crate::staging::StagingDirectory, LauncherState) {
+    let folder = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/discover-paging-tests")
             .join(uuid::Uuid::new_v4().to_string()),

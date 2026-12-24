@@ -1,6 +1,4 @@
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::{collections::HashMap, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
 
 /// Spaces requests at least `min_interval` apart across threads.
 pub(crate) struct Pacer {
@@ -136,7 +134,7 @@ pub(crate) fn redirect_policy(
             attempt.error(too_many)
         } else if !attempt.previous().first().is_some_and(|first| trusted(attempt.url().as_str(), first.as_str())) {
             attempt.error(untrusted)
-        } else if cooldown(&crate::parts::origin(attempt.url())).is_some() {
+        } else if cooldown(&crate::sources::origin(attempt.url())).is_some() {
             attempt.error("download server requested a delay")
         } else {
             attempt.follow()
@@ -156,15 +154,6 @@ pub(crate) async fn wait_for_origin(origin: &str, budget: Duration) -> Result<()
         }
         tokio::time::sleep(wait).await;
     }
-}
-
-pub(crate) async fn wait_for_download(
-    control: &crate::downloads::DownloadControl,
-    origin: &str,
-    limited: &str,
-) -> Result<(), String> {
-    control.during_cancellable_io(wait_for_origin(origin, RETRY_BUDGET))
-        .await?.map_err(|_| limited.to_owned())
 }
 
 /// The cap limits local backoff only. A server delay beyond the caller's

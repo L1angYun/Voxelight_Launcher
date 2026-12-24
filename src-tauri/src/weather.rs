@@ -1,12 +1,13 @@
 //! Weather outside the player's window, for the Home world. Nothing here runs
 //! until the player follows the local weather, and the service only ever gets
 //! a place rounded to about ten kilometres.
-use crate::errors::{expected, AppError, AppResult};
-use crate::storage::LauncherState;
-use serde::{Deserialize, Serialize};
+
+use crate::{errors::{AppError, AppResult, expected}, models::{WeatherPlace, on_earth}, state::LauncherState};
+use serde::Serialize;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tauri::State;
+
 #[cfg(windows)]
 use tauri_plugin_opener::OpenerExt;
 
@@ -17,27 +18,6 @@ const SOON: i64 = 2 * 60 * 60;
 pub(crate) const KINDS: [&str; 10] = [
     "clear", "clouds", "overcast", "fog", "rain", "downpour", "storm", "sleet", "snow", "blizzard",
 ];
-
-/// A town the player chose. Without one, Windows says where this computer is.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WeatherPlace {
-    pub name: String,
-    pub latitude: f64,
-    pub longitude: f64,
-}
-
-impl WeatherPlace {
-    pub(crate) fn valid(&self) -> bool {
-        !self.name.trim().is_empty()
-            && self.name.chars().count() <= 80
-            && on_earth(self.latitude, self.longitude)
-    }
-}
-
-fn on_earth(latitude: f64, longitude: f64) -> bool {
-    (-90. ..=90.).contains(&latitude) && (-180. ..=180.).contains(&longitude)
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -171,7 +151,7 @@ fn client(state: &LauncherState) -> Result<reqwest::Client, String> {
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none());
-    crate::network::for_state_builder(state, builder)?
+    crate::state::for_state_builder(state, builder)?
         .build()
         .map_err(|error| error.to_string())
 }

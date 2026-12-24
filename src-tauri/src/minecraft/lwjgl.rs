@@ -1,16 +1,17 @@
 //! Optional core DLL for an otherwise unmodified Minecraft launch.
-use super::{classpath_artifact, custom_jvm_arguments, native_download, rules_allow};
+
 use crate::{
+    launch_files::PatchedLwjgl,
+    minecraft::{classpath_artifact, custom_jvm_arguments, native_download, rules_allow},
     models::{Instance, JavaRuntime},
     patched_lwjgl::{self, Build},
-    processes::PatchedLwjgl,
-    storage::{process_path_text, safe_join, LauncherState},
+    state::LauncherState,
+    storage::{process_path_text, safe_join},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::{
-    ffi::OsString,
-    fs,
+    ffi::OsString, fs,
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},

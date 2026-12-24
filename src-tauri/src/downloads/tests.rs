@@ -1,6 +1,5 @@
 
-use super::*;
-use crate::parts::{Algo, PartKey, PartStore};
+use crate::{downloads::*, part_store::{Algo, PartKey, PartStore}, state::LauncherState};
 use futures_util::FutureExt;
 use std::sync::{atomic::AtomicBool, mpsc};
 
@@ -386,7 +385,7 @@ fn progress_bursts_publish_one_task_snapshot_but_every_progress_event() {
 
 #[test]
 fn reserve_launch_task_runs_its_journal_write_off_the_ui_thread() {
-    let source = include_str!("../downloads.rs");
+    let source = include_str!("../download_commands.rs");
     let (_, rest) = source.split_once("pub async fn reserve_launch_task(").expect(
         "reserve_launch_task must be async so Tauri does not run it on the UI thread",
     );
@@ -778,7 +777,7 @@ fn check_published_pack(previous: Option<Instance>, recorded_version: &str) {
     if revived {
         assert_eq!(scanned.id, "old");
     }
-    let play = minecraft::game_directory(&saved.config, "Pack", Some(&scanned)).unwrap();
+    let play = crate::instance_paths::game_directory(&saved.config, "Pack", Some(&scanned)).unwrap();
     assert_eq!(play.canonicalize().unwrap(), folder.canonicalize().unwrap());
     assert!(scanned.isolated && scanned.folder_missing_since.is_none());
     let result = job(&state.control, &task);
@@ -1370,7 +1369,7 @@ fn u0256_a_retry_hands_each_payload_value_to_the_parameter_of_its_name() {
         let (items, _) = rest.split_once(')').unwrap();
         items.split(',').map(|item| item.split(':').next().unwrap().trim().to_owned()).filter(|item| !item.is_empty()).collect()
     }
-    let downloads = include_str!("../downloads.rs");
+    let downloads = include_str!("../download_commands.rs");
     let (_, spawn) = downloads.split_once("fn spawn_retry(").unwrap();
     let (spawn, _) = spawn.split_once("\n}").unwrap();
     for (call, source, signature) in [

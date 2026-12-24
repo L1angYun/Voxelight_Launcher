@@ -7,6 +7,7 @@ use std::{
 };
 use uuid::Uuid;
 
+
 const MARKER: &str = "owner.json";
 const MAX_MARKER_BYTES: u64 = 256;
 const MAX_VERSION_ENTRIES: usize = 512;
@@ -49,7 +50,7 @@ fn ordinary_directory(path: &Path) -> bool {
 }
 
 fn checked_directory(path: &Path) -> bool {
-    crate::instances::validate_absolute_syntax(path).is_ok()
+    crate::storage::validate_absolute_syntax(path).is_ok()
         && path.ancestors().all(ordinary_directory)
 }
 
@@ -238,7 +239,7 @@ fn retire_run(root: &Path, run: &Path, owner: Owner) {
     if !checked_directory(run)
         || !checked_directory(&quarantine)
         || read_owner(run) != Some(owner)
-        || crate::instances::rename_owned_directory(run, &captured).is_err()
+        || crate::storage::rename_owned_directory(run, &captured).is_err()
     {
         let _ = fs::remove_dir(&quarantine);
         return;
@@ -248,7 +249,7 @@ fn retire_run(root: &Path, run: &Path, owner: Owner) {
     } else if checked_directory(root) && checked_directory(&quarantine) {
         // A changed candidate is not ours. Preserve it even if restoring the
         // original name fails (which can happen if another process reused it).
-        let _ = crate::instances::rename_owned_directory(&captured, run);
+        let _ = crate::storage::rename_owned_directory(&captured, run);
     }
     let _ = fs::remove_dir(quarantine);
 }
@@ -261,7 +262,7 @@ fn sweep_candidates(data: &crate::models::Persisted, mut inspect: impl FnMut(&Pa
             inspect(&path);
         }
     };
-    if let Ok(root) = crate::processes::configured_game_root(Path::new(&config.game_directory)) {
+    if let Ok(root) = crate::storage::configured_game_root(Path::new(&config.game_directory)) {
         // Sweep old shared scratch even if isolation is now enabled.
         visit(root.clone());
         // Only configured isolation entitles startup to inspect version roots.
@@ -284,7 +285,7 @@ fn sweep_candidates(data: &crate::models::Persisted, mut inspect: impl FnMut(&Pa
     // Resolve each with the same validation as the game launch path.
     for instance in data.instances.iter().take(MAX_INSTANCE_RECORDS) {
         if let Ok(path) =
-            crate::minecraft::game_directory(config, &instance.version_id, Some(instance))
+            crate::instance_paths::game_directory(config, &instance.version_id, Some(instance))
         {
             visit(path);
         }

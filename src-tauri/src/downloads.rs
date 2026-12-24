@@ -1,30 +1,20 @@
 use crate::{
-    errors::{expected, AppResult},
-    minecraft,
+    connections::{ConnectionPermit, Connections},
+    errors::downloads::{ALREADY_RETRIED, BUSY},
     models::{Instance, ProgressEvent},
-    storage::LauncherState,
+    resource_request::{ResourceRequest, ResourceSource, ResourceTarget},
 };
 use futures_util::{future::Either, pin_mut};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
-    fs,
-    future::Future,
-    io::Write,
+    collections::HashMap, fs, future::Future, io::Write,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex, Weak,
-    },
+    sync::{Arc, Mutex, Weak, atomic::{AtomicU64, Ordering}},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::watch;
-use crate::errors::downloads::{ALREADY_RETRIED, BUSY};
-
-#[cfg(test)]
-use std::sync::atomic::AtomicUsize;
 
 pub(crate) const CANCELLED: &str = "任务已取消，已校验文件保留供下次复用";
 pub(crate) const RETRY_UNSUPPORTED: &str = "请回到对应资源、整合包或备份页面重新执行；已校验文件会复用";
@@ -110,12 +100,12 @@ struct PackInstallation {
 impl PackInstallation {
     fn check_at(&self, folder: &str) -> Option<(PathBuf, bool)> {
         crate::storage::validate_id(&self.version).ok()?;
-        let root = crate::processes::configured_game_root(Path::new(folder)).ok()?;
+        let root = crate::storage::configured_game_root(Path::new(folder)).ok()?;
         if !root.is_dir() {
             return None;
         }
         let directory = crate::storage::safe_join(&root, &format!("versions/{}", self.version)).ok()?;
-        let installed = crate::modpacks::pack_update::installed_lock_matches(&directory, &self.lock_sha256)?;
+        let installed = crate::pack_lock::installed_lock_matches(&directory, &self.lock_sha256)?;
         // Match the folder spelling reported by the scan after a case-only rename.
         // Case-sensitive directories can still contain both spellings.
         #[cfg(windows)]
@@ -204,7 +194,7 @@ impl DownloadJob {
         }
         if let Some(instance) = data.instances.iter()
             .find(|item| !item.hidden && item.folder_missing_since.is_none()
-                && crate::instances::matches_version_folder(item, &folder, &pack.version)
+                && crate::models::matches_version_folder(item, &folder, &pack.version)
                 && item.isolated && Path::new(&item.game_directory) == directory)
         {
             self.result_instance_id = Some(instance.id.clone());
@@ -262,7 +252,7 @@ fn retry_plan(job: &DownloadJob, jobs: &[DownloadJob]) -> Result<RetryRequest, &
     match &request {
         RetryRequest::Install { .. } | RetryRequest::Loader { .. } | RetryRequest::ModrinthModpack { .. } | RetryRequest::CurseforgeModpack { .. } => Ok(request),
         // A payload edited on disk is never offered.
-        RetryRequest::Resource { request: resource } if crate::resources::validate_resource_request(resource).is_ok() => Ok(request),
+        RetryRequest::Resource { request: resource } if crate::resource_request::validate_resource_request(resource).is_ok() => Ok(request),
         RetryRequest::Resource { .. } => Err(RETRY_UNSUPPORTED),
     }
 }
@@ -320,15 +310,6 @@ fn resource_label(request: &ResourceRequest) -> &'static str {
 pub struct DownloadSnapshot {
     revision: u64,
     tasks: Vec<DownloadJob>,
-}
-
-/// The ids of the new tasks queued by retrying every failed one, and how many
-/// failed tasks could not be queued (not retryable, or already retried).
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct RetryFailedResult {
-    pub ids: Vec<String>,
-    pub skipped: usize,
 }
 
 /// How many history rows and how many bytes of kept part data a clear freed.
@@ -433,44 +414,6 @@ impl TurnReservations {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ResourceRequest {
-    pub source: ResourceSource,
-    pub project_id: String,
-    pub resource_type: String,
-    pub target: ResourceTarget,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ResourceSource {
-    Modrinth,
-    Curseforge,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
-#[serde(tag = "mode", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
-pub(crate) enum ResourceTarget {
-    Existing {
-        version_id: String,
-        instance_id: Option<String>,
-        file_id: Option<u64>,
-        #[serde(default)]
-        resource_version_id: Option<String>,
-    },
-    Create {
-        game_version: String,
-        loader: String,
-        loader_version: Option<String>,
-        name: String,
-        #[serde(default)]
-        file_id: Option<u64>,
-        #[serde(default)]
-        resource_version_id: Option<String>,
-    },
-}
-
 #[derive(PartialEq)]
 enum Reservation {
     Launch { instance_id: Option<String> },
@@ -519,163 +462,6 @@ impl Default for Scheduler {
 }
 
 type SnapshotEmitter = dyn Fn(DownloadSnapshot) + Send + Sync;
-
-/// The download concurrency bounds: at least one transfer, never more than 16.
-const CONNECTIONS_MIN: usize = 1;
-const CONNECTIONS_MAX: usize = 16;
-
-fn clamp_connections(limit: usize) -> usize {
-    limit.clamp(CONNECTIONS_MIN, CONNECTIONS_MAX)
-}
-
-struct ConnectionsState {
-    limit: usize,
-    in_use: usize,
-    waiting: usize,
-}
-
-/// How many file transfers may be in flight at once: the download
-/// concurrency setting. A transfer holds a permit from its first request to
-/// the end of its body.
-pub(crate) struct Connections {
-    state: Mutex<ConnectionsState>,
-    notify: tokio::sync::Notify,
-    /// The task whose transfers take these permits now (one runs at a time);
-    /// parts record it, so a clear knows which task may resume each part.
-    owner: Mutex<Option<String>>,
-    #[cfg(test)]
-    peak: AtomicUsize,
-}
-
-/// One transfer in flight; dropping it frees the connection.
-pub(crate) struct ConnectionPermit<'a> {
-    connections: &'a Connections,
-}
-
-/// Counts one waiter while it waits; cancelling the wait drops this guard too.
-struct Waiting<'a> {
-    connections: &'a Connections,
-}
-
-impl<'a> Waiting<'a> {
-    fn new(connections: &'a Connections) -> Self {
-        connections.lock().waiting += 1;
-        Self { connections }
-    }
-}
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        let mut state = self.connections.lock();
-        state.waiting = state.waiting.saturating_sub(1);
-    }
-}
-
-impl Connections {
-    pub(crate) fn new(limit: usize) -> Self {
-        Self {
-            state: Mutex::new(ConnectionsState {
-                limit: clamp_connections(limit),
-                in_use: 0,
-                waiting: 0,
-            }),
-            notify: tokio::sync::Notify::new(),
-            owner: Mutex::new(None),
-            #[cfg(test)]
-            peak: AtomicUsize::new(0),
-        }
-    }
-
-    /// The running task the transfers belong to, if any.
-    pub(crate) fn owner(&self) -> Option<String> {
-        self.owner.lock().unwrap_or_else(|error| error.into_inner()).clone()
-    }
-
-    fn set_owner(&self, owner: Option<&str>) {
-        let mut current = self.owner.lock().unwrap_or_else(|error| error.into_inner());
-        if current.as_deref() != owner {
-            *current = owner.map(str::to_owned);
-        }
-    }
-
-    pub(crate) fn set_limit(&self, limit: usize) {
-        self.lock().limit = clamp_connections(limit);
-        self.notify.notify_waiters();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn limit(&self) -> usize {
-        self.lock().limit
-    }
-
-    #[cfg(test)]
-    pub(crate) fn in_use(&self) -> usize {
-        self.lock().in_use
-    }
-
-    /// Takes a permit if one is free; a spare must also leave waiting
-    /// transfers their turn.
-    fn take(&self, spare: bool) -> Option<ConnectionPermit<'_>> {
-        {
-            let mut state = self.lock();
-            if state.in_use >= state.limit || (spare && state.waiting > 0) {
-                return None;
-            }
-            state.in_use += 1;
-            #[cfg(test)]
-            self.peak.fetch_max(state.in_use, Ordering::Relaxed);
-        }
-        Some(ConnectionPermit { connections: self })
-    }
-
-    /// Waits for a free connection.
-    pub(crate) async fn acquire(&self) -> ConnectionPermit<'_> {
-        // Counted as waiting for the whole wait, so no spare slips in between.
-        let waiting = Waiting::new(self);
-        loop {
-            // Register before checking so a permit freed in between wakes us.
-            let notified = self.notify.notified();
-            pin_mut!(notified);
-            notified.as_mut().enable();
-            if let Some(permit) = self.take(false) {
-                drop(waiting);
-                return permit;
-            }
-            notified.await;
-        }
-    }
-
-    /// A spare connection for an extra segment: None when all are in use or
-    /// any transfer is waiting for one (a waiting file goes first).
-    pub(crate) fn try_acquire_spare(&self) -> Option<ConnectionPermit<'_>> {
-        self.take(true)
-    }
-
-    /// The most permits held at once since the last reset (tests only).
-    #[cfg(test)]
-    pub(crate) fn peak(&self) -> usize {
-        self.peak.load(Ordering::Relaxed)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn reset_peak(&self) {
-        self.peak.store(0, Ordering::Relaxed);
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, ConnectionsState> {
-        self.state.lock().unwrap_or_else(|error| error.into_inner())
-    }
-}
-
-impl Drop for ConnectionPermit<'_> {
-    fn drop(&mut self) {
-        {
-            let mut state = self.connections.lock();
-            state.in_use = state.in_use.saturating_sub(1);
-        }
-        self.connections.notify.notify_waiters();
-    }
-}
 
 pub struct DownloadControl {
     scheduler: Mutex<Scheduler>,
@@ -1049,7 +835,7 @@ impl DownloadControl {
     fn current_retry_folder(&self) -> Option<String> {
         let path = self.retry_folder.lock().unwrap_or_else(|error| error.into_inner()).clone()?;
         // Resolve the configured path afresh in case a junction was retargeted.
-        Some(crate::processes::configured_game_root(Path::new(&path))
+        Some(crate::storage::configured_game_root(Path::new(&path))
             .map(|root| root.to_string_lossy().into_owned()).unwrap_or(path))
     }
 
@@ -1270,7 +1056,7 @@ impl DownloadControl {
     /// or one with no runner, never resumes). A part without that record is
     /// kept while any such task exists. Removal goes through the store's
     /// locks, so a part anything still holds is kept.
-    pub(crate) fn clear_unfinished(&self, stores: &[crate::parts::PartStore]) -> Result<ClearUnfinishedResult, String> {
+    pub(crate) fn clear_unfinished(&self, stores: &[crate::part_store::PartStore]) -> Result<ClearUnfinishedResult, String> {
         self.clear_history(stores, false)
     }
 
@@ -1278,13 +1064,13 @@ impl DownloadControl {
     /// and with `include_completed` the completed ones too. Paused and
     /// interrupted rows stay (they can resume), and the same refusal and part
     /// rules as `clear_unfinished` apply.
-    pub(crate) fn clear_history(&self, stores: &[crate::parts::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
+    pub(crate) fn clear_history(&self, stores: &[crate::part_store::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
         self.clear_history_if(stores, include_completed, || true)
     }
 
-    fn clear_history_if(
+    pub(crate) fn clear_history_if(
         &self,
-        stores: &[crate::parts::PartStore],
+        stores: &[crate::part_store::PartStore],
         include_completed: bool,
         admit: impl FnOnce() -> bool,
     ) -> Result<ClearUnfinishedResult, String> {
@@ -1318,7 +1104,7 @@ impl DownloadControl {
         match (tasks, refusal) {
             (Some(tasks), _) => {
                 // Nothing was kept by an empty clear: leave every part alone.
-                let bytes = if tasks == 0 { 0 } else { crate::parts::remove_unowned(stores, &resumable) };
+                let bytes = if tasks == 0 { 0 } else { crate::part_store::remove_unowned(stores, &resumable) };
                 Ok(ClearUnfinishedResult { tasks, bytes })
             }
             (None, Some(reason)) => Err(reason.into()),
@@ -1335,7 +1121,7 @@ impl DownloadControl {
     }
 
     /// Removes all finished task history when idle (used by factory reset).
-    pub(crate) fn clear_all_history(&self, stores: &[crate::parts::PartStore]) -> Result<ClearUnfinishedResult, String> {
+    pub(crate) fn clear_all_history(&self, stores: &[crate::part_store::PartStore]) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
         let tasks = self.mutate_saved(|state| {
             if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued" | "paused")) {
@@ -1348,7 +1134,7 @@ impl DownloadControl {
         })?;
         match (tasks, refusal) {
             (Some(tasks), _) => {
-                let bytes = crate::parts::remove_unreferenced(stores);
+                let bytes = crate::part_store::remove_unreferenced(stores);
                 Ok(ClearUnfinishedResult { tasks, bytes })
             }
             (None, Some(reason)) => Err(reason.into()),
@@ -1745,10 +1531,10 @@ impl DownloadControl {
         }
     }
 
-    /// How long a transfer may go without data (crate::parts::STALL).
+    /// How long a transfer may go without data (crate::part_store::STALL).
     pub(crate) fn stall_limit(&self) -> Duration {
         match self.stall_ms.load(Ordering::Relaxed) {
-            0 => crate::parts::STALL,
+            0 => crate::part_store::STALL,
             ms => Duration::from_millis(ms),
         }
     }
@@ -2012,223 +1798,6 @@ async fn race_cancellation<F: Future>(
         Either::Left(_) => Err(CANCELLED.into()),
         Either::Right((output, _)) => Ok(output),
     }
-}
-
-#[tauri::command]
-pub fn list_download_tasks(state: State<'_, Arc<LauncherState>>) -> DownloadSnapshot {
-    state.control.snapshot()
-}
-#[tauri::command]
-pub fn set_download_paused(
-    state: State<'_, Arc<LauncherState>>,
-    task_id: String,
-    paused: bool,
-) -> DownloadSnapshot {
-    state.control.set_paused(&task_id, paused);
-    state.control.snapshot()
-}
-#[tauri::command]
-pub fn cancel_download_task(
-    state: State<'_, Arc<LauncherState>>,
-    task_id: String,
-) -> DownloadSnapshot {
-    state.control.cancel(&task_id);
-    state.control.snapshot()
-}
-#[tauri::command]
-pub async fn reserve_launch_task(
-    state: State<'_, Arc<LauncherState>>,
-    version_id: String,
-    instance_id: Option<String>,
-    request_id: Option<String>,
-) -> AppResult<String> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            crate::storage::validate_id(&version_id)?;
-            if let Some(id) = instance_id.as_deref() {
-                crate::storage::validate_id(id)?;
-            }
-            let state = state.inner().clone();
-            let task = tauri::async_runtime::spawn_blocking(move || {
-                state.control.reserve_launch(&version_id, instance_id)
-            });
-            match task.await {
-                Ok(result) => Ok(result?),
-                Err(error) => Err(format!("启动任务预留失败：{error}").into()),
-            }
-        })
-        .await
-}
-
-#[tauri::command]
-pub async fn queue_install(
-    app: AppHandle,
-    state: State<'_, Arc<LauncherState>>,
-    version_id: String,
-    request_id: Option<String>,
-) -> Result<String, String> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            crate::storage::validate_id(&version_id)?;
-            let id = state.control.enqueue_recorded(
-                "install",
-                &version_id,
-                &format!("Minecraft {version_id}"),
-                RetryRequest::Install { version_id: version_id.clone() },
-            )?;
-            spawn_install(app, state.inner().clone(), id.clone(), version_id);
-            Ok(id)
-        })
-        .await
-}
-fn spawn_install(app: AppHandle, state: Arc<LauncherState>, id: String, version: String) {
-    tauri::async_runtime::spawn(async move {
-        let result = state.control.run_queued(&state.operation, &id, || minecraft::install(&state, &app, &version)).await;
-        if let Some(Err(error)) = result {
-            minecraft::log(&app, &state, "error", error);
-        }
-    });
-}
-
-/// Starts the runner for a retried task; the task is already queued.
-pub(crate) fn spawn_retry(app: AppHandle, state: Arc<LauncherState>, id: String, request: RetryRequest) {
-    match request {
-        RetryRequest::Install { version_id } => spawn_install(app, state, id, version_id),
-        RetryRequest::Loader { loader, game_version, loader_version } => {
-            tauri::async_runtime::spawn(crate::loaders::run_queued_loader(app, state, id, loader, game_version, loader_version));
-        }
-        RetryRequest::ModrinthModpack { project_id, modpack_version_id, name, include_optional } => {
-            tauri::async_runtime::spawn(crate::modpacks::run_queued_modpack(
-                app,
-                state,
-                id,
-                project_id,
-                modpack_version_id,
-                name,
-                include_optional,
-            ));
-        }
-        RetryRequest::CurseforgeModpack { project_id, file_id, name, include_optional } => {
-            tauri::async_runtime::spawn(crate::modpacks::run_queued_curseforge_modpack(
-                app,
-                state,
-                id,
-                project_id,
-                file_id,
-                name,
-                include_optional,
-            ));
-        }
-        RetryRequest::Resource { request } => {
-            tauri::async_runtime::spawn(crate::resources::run_queued_resource(app, state, id, request));
-        }
-    }
-}
-#[tauri::command]
-pub async fn retry_download_task(
-    app: AppHandle,
-    state: State<'_, Arc<LauncherState>>,
-    task_id: String,
-    request_id: Option<String>,
-) -> AppResult<String> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            // Queued behind the operation lock like any other queued task; a request
-            // for "latest" reuses the version the first attempt resolved.
-            let (id, request) = state.control.queue_retry(&task_id).map_err(expected)?;
-            spawn_retry(app, state.inner().clone(), id.clone(), request);
-            Ok(id)
-        })
-        .await
-}
-
-pub(crate) fn clear_unfinished_downloads_for_state(
-    state: &LauncherState,
-    admit: impl FnOnce() -> bool,
-) -> Result<ClearUnfinishedResult, String> {
-    let game_root = state
-        .snapshot()
-        .ok()
-        .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
-    let stores = crate::parts::startup_stores(&state.data_dir, game_root.as_deref());
-    state.control.clear_history_if(&stores, false, admit)
-}
-
-/// Retries every failed task that can still run, in history order. The new
-/// tasks wait for their turn exactly like single retries.
-#[tauri::command]
-pub async fn retry_failed_downloads(
-    app: AppHandle,
-    state: State<'_, Arc<LauncherState>>,
-    request_id: Option<String>,
-) -> AppResult<RetryFailedResult> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            let plan = state.control.queue_failed_retries().map_err(expected)?;
-            let ids = plan.queued.iter().map(|(id, _)| id.clone()).collect();
-            for (id, request) in plan.queued {
-                spawn_retry(app.clone(), state.inner().clone(), id, request);
-            }
-            Ok(RetryFailedResult { ids, skipped: plan.skipped })
-        })
-        .await
-}
-
-/// Clears every finished history row (completed, failed and cancelled) and
-/// the part files only they kept. Paused and interrupted rows stay. Refused
-/// while a download is running or queued.
-#[tauri::command]
-pub async fn clear_download_history(
-    state: State<'_, Arc<LauncherState>>,
-    request_id: Option<String>,
-) -> AppResult<ClearUnfinishedResult> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            let shared = state.inner().clone();
-            tokio::task::spawn_blocking(move || {
-                let game_root = shared
-                    .snapshot()
-                    .ok()
-                    .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
-                let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
-                shared.control.clear_history(&stores, true)
-            })
-            .await
-            .map_err(|error| expected(error.to_string()))?
-            .map_err(expected)
-        })
-        .await
-}
-
-/// Clears failed and cancelled history rows and the part files they kept.
-/// Refused while a download is running or queued.
-#[tauri::command]
-pub async fn clear_unfinished_downloads(
-    state: State<'_, Arc<LauncherState>>,
-    request_id: Option<String>,
-) -> AppResult<ClearUnfinishedResult> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            let shared = state.inner().clone();
-            tokio::task::spawn_blocking(move || {
-                let game_root = shared
-                    .snapshot()
-                    .ok()
-                    .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
-                let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
-                shared.control.clear_unfinished(&stores)
-            })
-            .await
-            .map_err(|error| expected(error.to_string()))?
-            .map_err(expected)
-        })
-        .await
 }
 
 #[cfg(test)]

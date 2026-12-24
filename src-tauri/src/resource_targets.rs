@@ -1,8 +1,6 @@
 //! Resource target planning over metadata collected by the command layer.
 
-use crate::errors::{AppError, AppResult};
-use crate::models::ResourceDependency;
-use crate::resources::ResourceKind;
+use crate::{errors::{AppError, AppResult}, models::ResourceDependency, resource_request::ResourceKind};
 use serde::Serialize;
 use std::collections::HashSet;
 

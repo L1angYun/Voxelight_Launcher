@@ -1,10 +1,9 @@
 
-use super::*;
-use crate::models::Persisted;
+use crate::{appearance::*, models::Persisted};
 
 #[test]
 fn portable_preset_omits_local_and_ignored_settings() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/appearance-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -137,7 +136,7 @@ fn c5_preset_jvm_arguments_are_not_imported() {
 
 #[test]
 fn an_imported_preset_cannot_turn_on_patched_lwjgl_or_suppress_its_notice() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/appearance-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -204,7 +203,7 @@ fn u7_imported_preset_preserves_security_sensitive_fields() {
         assistant_proactive: true,
         ..Config::default()
     };
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/appearance-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -250,7 +249,7 @@ fn u7_imported_preset_preserves_security_sensitive_fields() {
 #[cfg(windows)]
 #[test]
 fn chosen_background_is_stored_without_verbatim_prefix() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/appearance-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -286,8 +285,8 @@ fn background_command_stores_display_profile_path() {
     assert!(!body.contains("to_string_lossy"), "{body}");
 }
 
-fn preset_fixture(prefix: &str) -> (crate::instances::StagingDirectory, std::sync::Arc<LauncherState>, std::path::PathBuf, std::path::PathBuf) {
-    let root = crate::instances::StagingDirectory::create(
+fn preset_fixture(prefix: &str) -> (crate::staging::StagingDirectory, std::sync::Arc<LauncherState>, std::path::PathBuf, std::path::PathBuf) {
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/appearance-tests")
             .join(format!("{prefix}-{}", uuid::Uuid::new_v4())),

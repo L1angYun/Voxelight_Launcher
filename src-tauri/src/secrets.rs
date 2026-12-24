@@ -1,4 +1,5 @@
 //! Per-user Windows DPAPI storage. No access/refresh token or service key belongs in state.json.
+
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -6,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
 };
+
 
 pub trait SecretBackend: Send + Sync {
     fn get(&self, key: &str) -> Result<Option<String>, String>;
@@ -163,7 +165,7 @@ impl SetAside {
                 continue;
             }
             let metadata = entry.metadata()?;
-            if metadata.is_dir() && !crate::resources::linked(&metadata) {
+            if metadata.is_dir() && !crate::storage::linked(&metadata) {
                 folders.push(Self { secrets: data_dir.join("secrets"), folder: entry.path() });
             }
         }

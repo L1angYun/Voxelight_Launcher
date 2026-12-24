@@ -1,5 +1,4 @@
-use super::*;
-use crate::storage::{test_client, LauncherState};
+use crate::{minecraft::quick_play::*, state::LauncherState, storage::test_client};
 use fastnbt::Value as Tag;
 use std::io::Write;
 
@@ -25,12 +24,12 @@ struct Fixture {
     state: LauncherState,
     root: PathBuf,
     game: PathBuf,
-    _directory: crate::instances::StagingDirectory,
+    _directory: crate::staging::StagingDirectory,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let directory = crate::instances::StagingDirectory::create(
+        let directory = crate::staging::StagingDirectory::create(
             std::env::temp_dir().join(format!("quick-play-{}", uuid::Uuid::new_v4())),
         ).unwrap();
         let active = directory.path().join("active");

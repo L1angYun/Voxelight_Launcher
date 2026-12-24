@@ -1,5 +1,5 @@
 
-use super::*;
+use crate::{modpacks::*, parts::range_server::{RangeServer, Scripted}};
 
 fn zip_in_memory(build: impl FnOnce(&mut ZipWriter<std::io::Cursor<Vec<u8>>>)) -> ZipArchive<std::io::Cursor<Vec<u8>>> {
     let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -505,7 +505,7 @@ fn pack_import_accepts_no_override_layer_and_ignores_unselected_files() {
 #[test]
 fn c26_registered_online_pack_is_complete_before_the_icon_and_after_restart() {
     use crate::downloads::{DownloadControl, RetryRequest};
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let root = holder.path();
     let mut state = import_fixture(root);
     let data_dir = state.data_dir.clone();
@@ -776,7 +776,7 @@ fn visible_versions(state: &LauncherState) -> Vec<String> {
 
 #[test]
 fn personal_backup_named_manifest_restores_worlds_and_profile() {
-    let root = instances::StagingDirectory::create(test_root()).unwrap();
+    let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let source = import_fixture(&root.path().join("source"));
     let archive = root.path().join("manifest.zip");
     let game = PathBuf::from(source.snapshot().unwrap().config.game_directory);
@@ -810,7 +810,7 @@ fn personal_backup_named_manifest_restores_worlds_and_profile() {
 
 #[test]
 fn imported_pack_is_isolated_without_a_registration() {
-    let root = instances::StagingDirectory::create(test_root()).unwrap();
+    let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let state = import_fixture(root.path());
     let game = root.path().join("game");
     fs::create_dir_all(game.join("saves")).unwrap();
@@ -938,7 +938,7 @@ fn an_imported_pack_hides_only_a_loader_folder_its_own_install_created() {
 
 #[test]
 fn pack_dependencies_record_the_installed_loader_version() {
-    let root = instances::StagingDirectory::create(test_root()).unwrap();
+    let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let state = import_fixture(root.path());
     let deps = BTreeMap::from([("minecraft".into(), "1.7.10".into()), ("forge".into(), "10.13.4.1614".into())]);
     set_import_install(|requested| {
@@ -978,7 +978,7 @@ fn u6_import_limits_follow_the_detected_format_not_a_launcher_backup_marker() {
     fn entry(name: &'static str, bytes: &'static [u8]) -> (&'static str, &'static [u8]) {
         (name, bytes)
     }
-    let root = instances::StagingDirectory::create(test_root()).unwrap();
+    let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let backup = entry("launcher-backup.json", br#"{"formatVersion":1,"files":[],"instance":{}}"#);
     let mmc: &[u8] = br#"{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1"}]}"#;
     // Every format, each with the personal-backup marker as well. Only
@@ -1034,7 +1034,7 @@ fn u6_import_limits_follow_the_detected_format_not_a_launcher_backup_marker() {
 
 #[test]
 fn u6_multimc_and_prism_packs_stage_flat_and_wrapped_archives_safely() {
-    let root = instances::StagingDirectory::create(test_root()).unwrap();
+    let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, _) = shared_export_fixture(root.path());
     let state = Arc::new(state);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -1109,7 +1109,7 @@ fn u6_multimc_and_prism_packs_stage_flat_and_wrapped_archives_safely() {
 
 #[test]
 fn u6_mcbbs_packs_stage_packmeta_and_addons_manifest_safely() {
-    let root = instances::StagingDirectory::create(test_root()).unwrap();
+    let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, _) = shared_export_fixture(root.path());
     let state = Arc::new(state);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -1213,7 +1213,7 @@ fn shared_export_fixture(root: &Path) -> (LauncherState, Instance) {
 
 #[test]
 fn shared_export_rejects_an_oversized_index_before_publication() {
-    let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, instance) = shared_export_fixture(fixture.path());
     let state = Arc::new(state);
     let root = Path::new(&instance.game_directory);
@@ -1242,7 +1242,7 @@ fn shared_export_reports_the_archive_limit_and_rounded_size() {
 
 #[test]
 fn shared_export_checks_the_finished_archive_before_publication() {
-    let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, instance) = shared_export_fixture(fixture.path());
     let state = Arc::new(state);
     let root = Path::new(&instance.game_directory);
@@ -1260,10 +1260,10 @@ fn shared_export_checks_the_finished_archive_before_publication() {
 
 #[test]
 fn shared_export_cancelled_during_final_inventory_does_not_publish() {
-    let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, instance) = shared_export_fixture(fixture.path());
     let state = Arc::new(state);
-    let root = crate::processes::canonical_game_directory(Path::new(&instance.game_directory)).unwrap();
+    let root = crate::storage::canonical_game_directory(Path::new(&instance.game_directory)).unwrap();
     let output = fixture.path().join("shared.mrpack");
     let options = SharedExportOptions { include_saves: true, ..Default::default() };
     let plan = block_on(build_shared_export_plan(&state, &instance, &root, options)).unwrap();
@@ -1282,7 +1282,7 @@ fn shared_export_cancelled_during_final_inventory_does_not_publish() {
 
 #[test]
 fn a3_shared_pack_omits_scratch_from_preview_fingerprint_and_archive() {
-    let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, instance) = shared_export_fixture(fixture.path());
     let state = Arc::new(state);
     let root = Path::new(&instance.game_directory);
@@ -1341,7 +1341,7 @@ fn a3_shared_pack_omits_scratch_from_preview_fingerprint_and_archive() {
 
 #[test]
 fn pending_operations_refuse_shared_export_before_inventory() {
-    let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, instance) = shared_export_fixture(fixture.path());
     let folder = state.data_dir.join("instance-backups").join(&instance.id);
     fs::create_dir_all(&folder).unwrap();
@@ -1354,7 +1354,7 @@ fn pending_operations_refuse_shared_export_before_inventory() {
 
 #[test]
 fn a4_same_root_blocks_shared_export_before_any_archive_is_created() {
-    let fixture = crate::storage::SameRootFixture::new();
+    let fixture = crate::state::SameRootFixture::new();
     fs::write(
         fixture.game.join(".launcher-pack.json"),
         r#"{"dependencies":{"minecraft":"1.21.1"}}"#,
@@ -1395,7 +1395,7 @@ fn a4_same_root_blocks_shared_export_before_any_archive_is_created() {
 
 #[test]
 fn h11_shared_export_plan_lists_actual_default_and_opt_in_files() {
-    let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, instance) = shared_export_fixture(fixture.path());
     let root = Path::new(&instance.game_directory);
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -1446,7 +1446,7 @@ fn h11_shared_export_plan_lists_actual_default_and_opt_in_files() {
 
 #[test]
 fn h11_shared_export_rejects_stale_fingerprint_then_writes_reconfirmed_content() {
-    let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let (state, instance) = shared_export_fixture(fixture.path());
     let state = Arc::new(state);
     let root = Path::new(&instance.game_directory);
@@ -1520,7 +1520,7 @@ fn h11_shared_export_rejects_stale_fingerprint_then_writes_reconfirmed_content()
 
 #[test]
 fn portable_exports_use_the_current_loader_and_keep_the_update_baseline() {
-    let owned = instances::StagingDirectory::create(test_root()).unwrap();
+    let owned = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let root = owned.path();
     let state = import_fixture(root);
     let game = root.join("game");
@@ -1559,7 +1559,7 @@ fn portable_exports_use_the_current_loader_and_keep_the_update_baseline() {
 
 #[test]
 fn portable_export_can_use_live_libraries_when_the_lock_is_damaged() {
-    let owned = instances::StagingDirectory::create(test_root()).unwrap();
+    let owned = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let state = import_fixture(owned.path());
     let game = owned.path().join("other-game");
     let folder = game.join("versions/Pack");
@@ -1584,7 +1584,7 @@ fn portable_export_can_use_live_libraries_when_the_lock_is_damaged() {
 
 #[test]
 fn jar_children_use_the_merged_parent_for_resources_and_export() {
-    let owned = instances::StagingDirectory::create(
+    let owned = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let state = import_fixture(owned.path());
@@ -1619,7 +1619,7 @@ fn a_complete_version_exports_the_minecraft_and_loader_versions_it_contains() {
         ("forge", "forge", "43.5.2", json!(["--fml.forgeVersion", "43.5.2"]), json!([{"name":"net.minecraftforge:fmlloader:1.20.4-43.5.2"}])),
         ("neoforge", "neoforge", "20.4.80", json!(["--fml.neoForgeVersion", "20.4.80"]), json!([{"name":"net.neoforged:bus:8.0.5"}])),
     ] {
-        let owned = instances::StagingDirectory::create(test_root()).unwrap();
+        let owned = crate::staging::StagingDirectory::create(test_root()).unwrap();
         let state = import_fixture(owned.path());
         let game = owned.path().join("game");
         let folder = game.join("versions/My Pack");
@@ -1656,7 +1656,7 @@ fn a_complete_version_exports_the_minecraft_and_loader_versions_it_contains() {
 fn local_v1_pack_lock_remains_readable() {
     let root = test_root();
     fs::create_dir_all(root.parent().unwrap()).unwrap();
-    let owned = instances::StagingDirectory::create(root).unwrap();
+    let owned = crate::staging::StagingDirectory::create(root).unwrap();
     let (state, instance) = shared_export_fixture(owned.path());
     fs::write(
         Path::new(&instance.game_directory).join(".launcher-pack.json"),
@@ -1677,7 +1677,7 @@ fn import_lock_v2_records_verified_files_final_overrides_and_online_provenance()
     tauri::async_runtime::block_on(async {
         let root = test_root();
         fs::create_dir_all(root.parent().unwrap()).unwrap();
-        let owned = instances::StagingDirectory::create(root).unwrap();
+        let owned = crate::staging::StagingDirectory::create(root).unwrap();
         let root = owned.path();
         let (state, _) = shared_export_fixture(root);
         let state = Arc::new(state);
@@ -2042,7 +2042,7 @@ fn client_overrides_take_precedence_in_a_new_staging_directory() {
 }
 #[test]
 fn incoming_packs_refuse_unsupported_forge_before_processing_members() {
-    let root = instances::StagingDirectory::create(test_root()).unwrap();
+    let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let state = import_fixture(root.path());
     c12_save_key(&state);
     let api = RangeServer::new(vec![c12_json(json!({"data": []})); 2]);
@@ -2136,8 +2136,6 @@ fn symbolic_links_and_case_collisions_are_rejected() {
     cleanup(&root);
 }
 
-use crate::parts::range_server::{RangeServer, Scripted};
-
 const MIB: usize = 1024 * 1024;
 
 fn u0266_bytes(size: usize) -> Vec<u8> {
@@ -2162,8 +2160,8 @@ fn u0266_a_modpack_file_resumes_its_part_and_hashes_every_byte() {
     let bytes = u0266_bytes(2 * MIB + 7);
     let size = bytes.len() as u64;
     let sha512 = format!("{:x}", Sha512::digest(&bytes));
-    let store = crate::parts::PartStore::new(root.join("pack-cache").join(".parts"));
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &sha512, size).unwrap();
+    let store = crate::part_store::PartStore::new(root.join("pack-cache").join(".parts"));
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &sha512, size).unwrap();
     let network = crate::storage::test_client();
     let control = crate::downloads::DownloadControl::default();
     let _task = control.begin("install", "fixture", "Fixture").unwrap();
@@ -2197,8 +2195,8 @@ fn u0266_cancelling_a_modpack_download_that_waits_for_headers_is_prompt() {
             let server = RangeServer::new(vec![Scripted::silent()]);
             let url = local(&server);
             let size = 3 * MIB as u64;
-            let store = crate::parts::PartStore::new(cache_root.join(".parts"));
-            let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &"a".repeat(40), size).unwrap();
+            let store = crate::part_store::PartStore::new(cache_root.join(".parts"));
+            let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &"a".repeat(40), size).unwrap();
             let mut slot = if resumable { store.open(&key, size).unwrap() } else { None };
             let cache = cache_root.join("file.bin");
             let fetch = async {
@@ -2264,8 +2262,8 @@ fn u0266_cancelling_a_modpack_download_mid_body_leaves_no_part_in_the_cache_and_
     let size = bytes.len() as u64;
     let sha1 = format!("{:x}", Sha1::digest(&bytes));
     let network = crate::storage::test_client();
-    let store = crate::parts::PartStore::new(cache_root.join(".parts"));
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &sha1, size).unwrap();
+    let store = crate::part_store::PartStore::new(cache_root.join(".parts"));
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &sha1, size).unwrap();
     let observations = block_on(async {
         let mut observations = Vec::new();
         // (resumable, cancelled: else the future is dropped, as a failing sibling does)
@@ -2329,7 +2327,7 @@ fn u0266_cancelling_a_modpack_download_mid_body_leaves_no_part_in_the_cache_and_
     cleanup(&root);
 }
 
-fn pack_download<'a>(network: &'a reqwest::Client, store: &'a crate::parts::PartStore, key: &'a crate::parts::PartKey, root: &'a Path, cache: &'a Path, size: u64) -> PackFileDownload<'a> {
+fn pack_download<'a>(network: &'a reqwest::Client, store: &'a crate::part_store::PartStore, key: &'a crate::part_store::PartKey, root: &'a Path, cache: &'a Path, size: u64) -> PackFileDownload<'a> {
     PackFileDownload { network, parts: store, key: Some(key), cache_root: root, cache, size }
 }
 
@@ -2344,8 +2342,8 @@ fn u0266_a_modpack_file_continues_at_the_same_url_after_an_interruption_or_a_bad
     let sha512 = format!("{:x}", Sha512::digest(&bytes));
     let matches = |values: &(String, String, u64)| values.0 == sha1 && values.1 == sha512 && values.2 == size;
     let network = crate::storage::test_client();
-    let store = crate::parts::PartStore::new(cache_root.join(".parts"));
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &sha512, size).unwrap();
+    let store = crate::part_store::PartStore::new(cache_root.join(".parts"));
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &sha512, size).unwrap();
     let cache = cache_root.join("file.bin");
     let control = crate::downloads::DownloadControl::default();
     let _task = control.begin("install", "fixture", "Fixture").unwrap();
@@ -2361,7 +2359,7 @@ fn u0266_a_modpack_file_continues_at_the_same_url_after_an_interruption_or_a_bad
 
     // (b) A complete part with one wrong byte: discarded, then one fetch from zero.
     let mut part = store.open(&key, size).unwrap().unwrap();
-    part.restart(crate::parts::Validator::default()).unwrap();
+    part.restart(crate::part_store::Validator::default()).unwrap();
     let mut damaged = bytes.clone();
     damaged[7] ^= 1;
     part.append(&damaged).unwrap();
@@ -2390,8 +2388,8 @@ struct PackFixture {
     bytes: Vec<u8>,
     sha512: String,
     network: reqwest::Client,
-    store: crate::parts::PartStore,
-    key: crate::parts::PartKey,
+    store: crate::part_store::PartStore,
+    key: crate::part_store::PartKey,
     control: crate::downloads::DownloadControl,
 }
 
@@ -2402,8 +2400,8 @@ impl PackFixture {
         fs::create_dir_all(&cache_root).unwrap();
         let bytes = u0266_bytes(size);
         let sha512 = format!("{:x}", Sha512::digest(&bytes));
-        let store = crate::parts::PartStore::new(cache_root.join(".parts"));
-        let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &sha512, size as u64).unwrap();
+        let store = crate::part_store::PartStore::new(cache_root.join(".parts"));
+        let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &sha512, size as u64).unwrap();
         let control = crate::downloads::DownloadControl::default();
         control.begin("install", "fixture", "Fixture").unwrap();
         let cache = cache_root.join("file.bin");
@@ -2490,9 +2488,9 @@ fn check_redirected_pack_wait(resumable: bool) {
     let result = block_on(download.into_cache(&urls, &fixture.control, &any_response, &matches, None));
     assert_eq!(destination.count(), 1, "the direct fallback must honor the redirected 429");
     assert!(result.unwrap_err().contains("429"));
-    let wait = crate::request_pacing::cooldown(&crate::parts::origin(&urls[1])).and_then(|h| h.retry_after);
+    let wait = crate::request_pacing::cooldown(&crate::sources::origin(&urls[1])).and_then(|h| h.retry_after);
     assert!(wait.is_some_and(|t| t > Duration::from_secs(50)));
-    assert!(crate::request_pacing::cooldown(&crate::parts::origin(&urls[0])).is_none());
+    assert!(crate::request_pacing::cooldown(&crate::sources::origin(&urls[0])).is_none());
 }
 
 #[test]
@@ -2509,7 +2507,7 @@ fn a_pack_redirect_records_the_wait_for_a_resumable_file() {
 fn a_complete_modpack_part_needs_no_server_during_a_cooldown() {
     let fixture = PackFixture::new(64);
     let mut part = fixture.store.open(&fixture.key, 64).unwrap().unwrap();
-    part.restart(crate::parts::Validator::default()).unwrap();
+    part.restart(crate::part_store::Validator::default()).unwrap();
     part.append(&fixture.bytes).unwrap();
     drop(part);
     let waiting = RangeServer::new(Vec::new());
@@ -2580,8 +2578,8 @@ fn u0266_a_modpack_file_gives_up_on_a_url_after_its_tries() {
     let sha512 = format!("{:x}", Sha512::digest(&bytes));
     let matches = |values: &(String, String, u64)| values.1 == sha512;
     let network = crate::storage::test_client();
-    let store = crate::parts::PartStore::new(cache_root.join(".parts"));
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha512, &sha512, size).unwrap();
+    let store = crate::part_store::PartStore::new(cache_root.join(".parts"));
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha512, &sha512, size).unwrap();
     let cache = cache_root.join("file.bin");
     let control = crate::downloads::DownloadControl::default();
     let _task = control.begin("install", "fixture", "Fixture").unwrap();
@@ -3201,7 +3199,7 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
     };
     let command = body("pub async fn install_curseforge_modpack(");
     let lock = command.find("state.operation.lock().await").unwrap();
-    let project = command.find("crate::curseforge::project_id(&project_id)?").unwrap();
+    let project = command.find("crate::resource_request::project_id(&project_id)?").unwrap();
     let range = command.find("if file_id == 0 || file_id > u32::MAX as u64").unwrap();
     assert!(project < lock && range < lock);
     assert!(lock < command.find("begin_recorded(").unwrap());
@@ -3220,7 +3218,7 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
     let guard = shared
         .find("crate::minecraft::require_install_root_stopped(&state, &state.snapshot()?.config)?;")
         .unwrap();
-    let project = shared.find("crate::curseforge::project_id(project_id)?").unwrap();
+    let project = shared.find("crate::resource_request::project_id(project_id)?").unwrap();
     let range = shared.find("if file_id == 0 || file_id > u32::MAX as u64").unwrap();
     assert!(project < guard && range < guard, "the journal's ids are checked before the guard");
     let session = shared.find("crate::curseforge::CfSession::new(state, None)?").unwrap();
@@ -3249,7 +3247,7 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
         "the online install records its source: the checked ids and the file's label"
     );
     let list = flat(&body("pub async fn list_curseforge_modpack_versions("));
-    assert!(list.contains("let project_id = crate::curseforge::project_id(&project_id)?;"));
+    assert!(list.contains("let project_id = crate::resource_request::project_id(&project_id)?;"));
     assert!(list.contains("Ok(curseforge_pack_versions(&state, project_id, None).await?.0)"), "the install list has no installed file");
 }
 
@@ -3392,7 +3390,7 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
 
 #[test]
 fn a_second_import_of_the_same_name_gets_a_folder_suffix() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let root = holder.path().join("game");
     std::fs::create_dir_all(root.join("versions/Pack")).unwrap();
     let config = crate::models::Config {
@@ -3418,7 +3416,7 @@ fn a_second_import_of_the_same_name_gets_a_folder_suffix() {
 
 #[test]
 fn c36_startup_sweeps_only_abandoned_one_shot_pack_files() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let state = import_fixture(holder.path());
     let cache = state.data_dir.join("pack-cache");
     fs::create_dir_all(&cache).unwrap();
@@ -3429,11 +3427,11 @@ fn c36_startup_sweeps_only_abandoned_one_shot_pack_files() {
     let verified = cache.join("pack.bin");
     for path in [&abandoned, &active, &unrelated, &verified] {
         fs::write(path, b"pack").unwrap();
-        instances::make_directory_old(path);
+        crate::staging::make_directory_old(path);
     }
     let downloading = part();
     let writer = crate::download_io::DownloadPart::create_locked(downloading.clone()).unwrap();
-    instances::make_directory_old(&downloading);
+    crate::staging::make_directory_old(&downloading);
     let lock = fs::OpenOptions::new().write(true).open(&active).unwrap();
     lock.lock().unwrap();
     cleanup_stale_pack_staging(&state);
@@ -3448,7 +3446,7 @@ fn c36_startup_sweeps_only_abandoned_one_shot_pack_files() {
 
 #[test]
 fn c07_an_import_passes_over_the_path_of_a_parked_restore() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let root = holder.path().join("game");
     std::fs::create_dir_all(root.join("versions")).unwrap();
     let config = crate::models::Config {
@@ -3492,7 +3490,7 @@ fn c07_an_import_passes_over_the_path_of_a_parked_restore() {
 
 #[test]
 fn n9_imports_refuse_an_official_version_folder_name() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let root = holder.path().join("game");
     std::fs::create_dir_all(root.join("versions")).unwrap();
     let config = crate::models::Config {
@@ -3523,7 +3521,7 @@ fn cache_official_import_name(state: &LauncherState) {
 
 #[test]
 fn a_conversion_directory_error_does_not_exhaust_import_names() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let state = import_fixture(holder.path());
     let config = state.snapshot().unwrap().config;
     let root = Path::new(&config.game_directory);
@@ -3540,7 +3538,7 @@ fn a_conversion_directory_error_does_not_exhaust_import_names() {
 
 #[test]
 fn n2_a_bootstrap_during_an_import_never_deletes_its_stage() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let root = holder.path().join("game");
     std::fs::create_dir_all(root.join("versions")).unwrap();
     let mut config = crate::models::Config {
@@ -3612,11 +3610,11 @@ fn n2_a_bootstrap_during_an_import_never_deletes_its_stage() {
 
 #[test]
 fn copy_sweep_requires_the_lock_or_an_old_unlocked_legacy_name() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let state = import_fixture(holder.path());
     let parent = holder.path().join("game").join(PACK_STAGING_DIRECTORY);
     let path = || parent.join(format!(".copy-{}", uuid::Uuid::new_v4()));
-    let mut running = instances::StagingDirectory::create_locked(path()).unwrap();
+    let mut running = crate::staging::StagingDirectory::create_locked(path()).unwrap();
     let live = running.path().to_owned();
     let old = path();
     let fresh = path();
@@ -3625,7 +3623,7 @@ fn copy_sweep_requires_the_lock_or_an_old_unlocked_legacy_name() {
         fs::create_dir(dir).unwrap();
     }
     for dir in [&live, &old, &other] {
-        instances::make_directory_old(dir);
+        crate::staging::make_directory_old(dir);
     }
     cleanup_stale_pack_staging(&state);
     assert!(live.is_dir() && fresh.is_dir() && other.is_dir());
@@ -3638,7 +3636,7 @@ fn copy_sweep_requires_the_lock_or_an_old_unlocked_legacy_name() {
 
 #[test]
 fn pack_staging_lives_outside_versions_and_is_cleaned_at_startup() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let root = holder.path().join("game");
     std::fs::create_dir_all(root.join("versions/Pack")).unwrap();
     let mut stage = pack_staging_directory(&root).unwrap();
@@ -3676,7 +3674,7 @@ fn pack_staging_lives_outside_versions_and_is_cleaned_at_startup() {
 
 #[test]
 fn l3_a_stage_that_could_not_be_published_survives_the_startup_sweep() {
-    let holder = instances::StagingDirectory::create(test_root()).unwrap();
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let root = holder.path().join("game");
     // The target already holds a non-empty folder, so the final rename of
     // the finished stage fails exactly as a locked or taken target would.
@@ -3826,8 +3824,8 @@ fn pack_cache_sweep_skips_other_names_parts_folders_and_links() {
     for path in [&removed, &plain, &other_extension, &part, &outside] {
         set_cache_used(path, old);
     }
-    instances::make_directory_old(&folder);
-    instances::make_directory_old(&parts);
+    crate::staging::make_directory_old(&folder);
+    crate::staging::make_directory_old(&parts);
     cleanup_stale_pack_staging(&state);
     assert!(!removed.exists(), "the sweep still removes a matching unused entry");
     assert!(plain.is_file(), "a non-hash name is left alone");

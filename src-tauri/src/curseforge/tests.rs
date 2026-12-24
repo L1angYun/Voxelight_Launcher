@@ -1,6 +1,5 @@
 
-use super::*;
-use crate::parts::range_server::{RangeServer, Scripted};
+use crate::{curseforge::*, parts::range_server::{RangeServer, Scripted}};
 
 thread_local! {
     pub(super) static CHANGE_REPLACEMENT: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
@@ -726,8 +725,8 @@ fn manifest_and_project_batches_split_404s_down_to_individual_ids() {
     assert_eq!(api.count(), 8);
 }
 
-fn c9_folder() -> crate::instances::StagingDirectory {
-    crate::instances::StagingDirectory::create(
+fn c9_folder() -> crate::staging::StagingDirectory {
+    crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/cf-duplicate-tests").join(uuid::Uuid::new_v4().to_string()),
     )
     .unwrap()
@@ -745,8 +744,8 @@ fn c9_jar(mod_id: &str, version: &str) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-fn c9_key(bytes: &[u8]) -> crate::parts::PartKey {
-    crate::parts::PartKey::new(crate::parts::Algo::Sha1, &format!("{:x}", Sha1::digest(bytes)), bytes.len() as u64).unwrap()
+fn c9_key(bytes: &[u8]) -> crate::part_store::PartKey {
+    crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &format!("{:x}", Sha1::digest(bytes)), bytes.len() as u64).unwrap()
 }
 
 #[test]
@@ -755,9 +754,9 @@ fn c9_a_disabled_update_keeps_its_verified_download_listed() {
     let next = folder.path().join("next");
     fs::create_dir(&next).unwrap();
     let bytes = c9_jar("example", "new");
-    let store = crate::parts::PartStore::new(folder.path().join("parts"));
+    let store = crate::part_store::PartStore::new(folder.path().join("parts"));
     for taken in [false, true] {
-        let reuse = crate::parts::Reuse::new(store.clone());
+        let reuse = crate::part_store::Reuse::new(store.clone());
         let downloaded = next.join("new.jar");
         fs::write(&downloaded, &bytes).unwrap();
         reuse.add(&c9_key(&bytes), bytes.len() as u64, &downloaded);
@@ -816,8 +815,8 @@ fn c9_a_download_refused_after_its_part_hands_the_verified_file_back() {
     let mods = folder.path().join("mods");
     fs::create_dir(&mods).unwrap();
     fs::write(mods.join("other.jar"), c9_jar("example", "other")).unwrap();
-    let store = crate::parts::PartStore::new(folder.path().join("parts"));
-    let reuse = crate::parts::Reuse::new(store.clone());
+    let store = crate::part_store::PartStore::new(folder.path().join("parts"));
+    let reuse = crate::part_store::Reuse::new(store.clone());
     let result = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(download(
         &state,
         &project,
@@ -842,7 +841,7 @@ fn c9_a_download_refused_after_its_part_hands_the_verified_file_back() {
 #[test]
 fn c6_a_second_enabled_copy_of_the_same_mod_is_refused() {
     use std::io::Write;
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/cf-duplicate-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -873,7 +872,7 @@ fn c6_a_second_enabled_copy_of_the_same_mod_is_refused() {
 
 #[test]
 fn c6_cf_publish_never_replaces_a_file_that_appeared() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/cf-duplicate-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -881,7 +880,7 @@ fn c6_cf_publish_never_replaces_a_file_that_appeared() {
     let target = fixture.path().join("example.jar");
     fs::write(&source, b"verified").unwrap();
     fs::write(&target, b"user bytes").unwrap();
-    assert!(crate::instances::publish_archive_file(&source, &target).is_err());
+    assert!(crate::storage::publish_archive_file(&source, &target).is_err());
     assert_eq!(fs::read(&target).unwrap(), b"user bytes");
 }
 
@@ -916,7 +915,7 @@ const U27_PAGE: &str = "https://www.curseforge.com/minecraft/mc-mods/fixture";
 
 /// A launcher whose only game folder is a fixture with a Fabric 1.21.1
 /// profile and a vanilla 1.21.1 profile.
-fn u27_state() -> (crate::instances::StagingDirectory, LauncherState) {
+fn u27_state() -> (crate::staging::StagingDirectory, LauncherState) {
     let folder = c9_folder();
     let game = folder.path().join("game");
     for (id, metadata) in [

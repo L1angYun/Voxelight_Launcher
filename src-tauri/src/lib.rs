@@ -7,17 +7,23 @@ mod auth_commands;
 mod auth_dto;
 mod client_id;
 mod commands;
+mod connections;
 mod content;
 mod curseforge;
 mod curseforge_key;
+mod download_commands;
 mod download_io;
 mod downloads;
 mod errors;
+mod game_folders;
 mod game_window;
 mod game_process;
 mod instance_icon;
+mod instance_paths;
 mod instances;
 mod integrity;
+mod launch_files;
+mod loader_switch;
 mod loaders;
 mod minecraft;
 mod memory;
@@ -27,8 +33,11 @@ mod mod_metadata;
 mod modpacks;
 mod network;
 mod network_check;
+mod network_commands;
 mod notifications;
+mod pack_lock;
 mod pack_update_plan;
+mod part_store;
 mod parts;
 mod patched_lwjgl;
 mod path_grants;
@@ -37,12 +46,18 @@ mod request_ledger;
 mod request_pacing;
 mod process_output;
 mod processes;
+mod redaction;
+mod resource_request;
 mod resource_targets;
 mod resources;
+mod running_games;
 mod secrets;
 mod server_manager;
 mod servers;
 mod source_select;
+mod sources;
+mod staging;
+mod state;
 mod storage;
 pub mod system_drive;
 mod updates;
@@ -50,6 +65,7 @@ mod weather;
 
 use std::{fs, path::Path};
 use tauri::{Emitter, Manager};
+
 
 fn show_startup_error(message: &str) {
     eprintln!("[voxelight/fatal] {message}");
@@ -129,7 +145,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let state = match storage::LauncherState::load() {
+            let state = match crate::state::LauncherState::load() {
                 Ok(state) => state,
                 Err(error) => {
                     let message = match error.in_use_detail() {
@@ -153,12 +169,14 @@ pub fn run() {
                 tauri::async_runtime::spawn_blocking(move || auth.register_saved_tokens(&data.accounts));
             }
             let state = std::sync::Arc::new(state);
-            let sessions = std::sync::Arc::downgrade(&state);
+            let lumen = assistant::session::Sessions::attached(&state);
+            let sessions = std::sync::Arc::downgrade(&lumen);
+            app.manage(lumen);
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-                    let Some(state) = sessions.upgrade() else { break };
-                    state.lumen.expire(std::time::Instant::now());
+                    let Some(sessions) = sessions.upgrade() else { break };
+                    sessions.expire(std::time::Instant::now());
                 }
             });
             state.control.bind_events(app.handle().clone());
@@ -176,8 +194,8 @@ pub fn run() {
                 // Parts nobody resumed for a week, then the oldest above 4 GiB (U0266).
                 let (data_dir, game_directory) = (state.data_dir.clone(), config.game_directory.clone());
                 tauri::async_runtime::spawn_blocking(move || {
-                    let game_root = processes::configured_game_root(Path::new(&game_directory)).ok();
-                    parts::sweep_on_startup(parts::startup_stores(&data_dir, game_root.as_deref()));
+                    let game_root = crate::storage::configured_game_root(Path::new(&game_directory)).ok();
+                    crate::part_store::sweep_on_startup(crate::part_store::startup_stores(&data_dir, game_root.as_deref()));
                 });
             }
             app.manage(state.clone());
@@ -228,7 +246,7 @@ pub fn run() {
                         notifications::clear(&handle);
                     }
                     if matches!(event, tauri::WindowEvent::Destroyed) {
-                        handle.state::<std::sync::Arc<storage::LauncherState>>().lumen.close_window(&label);
+                        handle.state::<std::sync::Arc<assistant::session::Sessions>>().close_window(&label);
                     }
                     if let tauri::WindowEvent::DragDrop(drop_event) = event {
                         match drop_event {
@@ -382,8 +400,8 @@ pub fn run() {
             auth_commands::select_account_cape,
             auth_commands::set_service_secret,
             auth_commands::get_service_status,
-            network::test_proxy_connection,
-            network::detect_local_proxies,
+            crate::network_commands::test_proxy_connection,
+            crate::network_commands::detect_local_proxies,
             source_select::get_download_source_verdict,
             updates::check_launcher_update,
             updates::get_launcher_update_state,
@@ -391,20 +409,20 @@ pub fn run() {
             updates::download_launcher_update,
             updates::cancel_launcher_update,
             updates::install_launcher_update_and_exit,
-            network::set_proxy_credentials,
+            crate::network_commands::set_proxy_credentials,
             loaders::list_loader_versions,
             loaders::install_loader,
             loaders::install_optifine_installer,
-            downloads::reserve_launch_task,
+            crate::download_commands::reserve_launch_task,
             resources::reserve_resource_task,
-            downloads::list_download_tasks,
-            downloads::set_download_paused,
-            downloads::cancel_download_task,
-            downloads::queue_install,
-            downloads::retry_download_task,
-            downloads::retry_failed_downloads,
-            downloads::clear_unfinished_downloads,
-            downloads::clear_download_history,
+            crate::download_commands::list_download_tasks,
+            crate::download_commands::set_download_paused,
+            crate::download_commands::cancel_download_task,
+            crate::download_commands::queue_install,
+            crate::download_commands::retry_download_task,
+            crate::download_commands::retry_failed_downloads,
+            crate::download_commands::clear_unfinished_downloads,
+            crate::download_commands::clear_download_history,
             instances::update_instance,
             instance_icon::choose_instance_icon,
             instance_icon::read_instance_icon,
@@ -515,7 +533,7 @@ pub fn run() {
                 if let Some(mcp) = handle.try_state::<std::sync::Arc<assistant::McpService>>() {
                     mcp.stop();
                 }
-                if let Some(state) = handle.try_state::<std::sync::Arc<storage::LauncherState>>() {
+                if let Some(state) = handle.try_state::<std::sync::Arc<crate::state::LauncherState>>() {
                     #[cfg(windows)]
                     processes::checkpoint_games(&state);
                     state.control.unbind_events();

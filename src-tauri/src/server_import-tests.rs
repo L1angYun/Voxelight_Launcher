@@ -3,6 +3,7 @@ use super::*;
 use std::io::Write;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
+
 fn scratch() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/server-import-tests")
@@ -89,7 +90,7 @@ fn startup_reclaims_abandoned_server_imports_and_keeps_active_copies() {
         fs::create_dir(dir).unwrap();
     }
     for dir in [&live, &old, &other, &server] {
-        crate::instances::make_directory_old(dir);
+        crate::staging::make_directory_old(dir);
     }
     crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
     assert!(!abandoned.exists() && !old.exists());

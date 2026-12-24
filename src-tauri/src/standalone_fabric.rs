@@ -1,15 +1,14 @@
 //! A merged Fabric profile owns its game arguments, client and vanilla libraries.
 //! Never turn it into a child of the newly installed Fabric profile.
-use super::{require_active_loader_folder, require_own_version_profile, validate_version_folder_name, Instance};
+
 use crate::{
+    commands::{Instance, require_active_loader_folder, require_own_version_profile},
     errors::{INSTANCE_LOADER_SWITCH_SHARED as UNSUPPORTED, STORAGE_STATE_CHANGED},
-    instances::sha256_bytes,
-    minecraft::{parse_json, read_local_profile},
-    storage::{safe_join, validate_id, LauncherState},
+    minecraft::parse_json, state::LauncherState,
+    storage::{read_local_profile, safe_join, sha256_bytes, validate_id, validate_version_folder_name},
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-
 
 const KNOT: &str = "net.fabricmc.loader.impl.launch.knot.KnotClient";
 const LIBRARIES: [&str; 8] = [
@@ -112,7 +111,7 @@ fn read_own(
     }
     let config = state.snapshot()?.config;
     require_active_loader_folder(&config, instance)?;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     let id = &instance.version_id;
     validate_version_folder_name(id)?;
     require_own_version_profile(state, &root, id, game)?;

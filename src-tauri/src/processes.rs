@@ -1,92 +1,16 @@
-use crate::path_grants::{PathGrants, PathUse};
 use crate::{
-    errors::{expected, AppResult},
+    errors::{AppResult, expected},
     game_process::{StopHandle, StopResult, StopStatus},
+    launch_files::{DIAGNOSTIC_TAIL_BYTES, FileStamp, GAME_LOG_TAIL_BYTES, LaunchFiles, PatchedLwjgl, ROUNDING, SessionFiles, file_stamp, tail_hash},
     models::{Config, Instance, LogEvent},
-    storage::{safe_join, LauncherState},
+    path_grants::{PathGrants, PathUse},
+    redaction::redact,
+    running_games::{GameRegistry, RunningGame},
+    state::LauncherState, storage::safe_join,
 };
 use serde::Serialize;
-use std::{
-    collections::HashMap,
-    io::{self, Write},
-    io::{Read, Seek},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, RwLock},
-    time::{Instant, SystemTime},
-};
+use std::{io::{self, Read, Seek, Write}, path::{Path, PathBuf}, sync::Arc, time::{Instant, SystemTime}};
 use tauri::{AppHandle, Emitter, State};
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct PatchedLwjgl {
-    pub version: String,
-    pub sha256: String,
-}
-
-impl PatchedLwjgl {
-    pub(crate) fn disclosure(&self) -> String {
-        format!(
-            "Using Voxelight patched lwjgl.dll (LWJGL {}, SHA-256 {}). Source: {}",
-            self.version, self.sha256, crate::patched_lwjgl::source_url(),
-        )
-    }
-
-    // The saved hash belongs to that launch, even after an update changes the
-    // bundle. Ignore malformed metadata without discarding a whole game record.
-    pub(crate) fn deserialize_optional<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Self>, D::Error> {
-        let value = serde::Deserialize::deserialize(deserializer)?;
-        Ok(serde_json::from_value::<Self>(value).ok().filter(|build| {
-            build.version.split('.').count() == 3
-                && build.version.split('.').all(|s| !s.is_empty() && s.len() <= 3 && s.bytes().all(|c| c.is_ascii_digit()))
-                && build.sha256.len() == 64
-                && build.sha256.bytes().all(|c| c.is_ascii_hexdigit())
-        }))
-    }
-}
-
-#[derive(Clone, Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RunningGame {
-    pub game_id: String,
-    pub pid: u32,
-    pub version_id: String,
-    pub instance_id: Option<String>,
-    pub game_directory: String,
-    pub started_at: String,
-    #[serde(default, deserialize_with = "PatchedLwjgl::deserialize_optional", skip_serializing_if = "Option::is_none")]
-    pub patched_lwjgl: Option<PatchedLwjgl>,
-    /// The configured root whose libraries/ and versions/ the game reads.
-    /// Internal only: installs into that root must wait for the game to exit.
-    #[serde(skip)]
-    pub library_root: String,
-}
-struct TrackedGame {
-    info: RunningGame,
-    clock: Instant,
-    exited_at: Option<Instant>,
-    owner: Option<Arc<StopHandle>>,
-}
-
-impl TrackedGame {
-    fn elapsed_seconds_at(&self, at: Instant) -> u64 {
-        self.exited_at.map_or(at, |exit| exit.min(at)).saturating_duration_since(self.clock).as_secs()
-    }
-}
-
-#[derive(Default)]
-pub struct GameRegistry {
-    publish: Mutex<()>,
-    games: Mutex<HashMap<String, TrackedGame>>,
-    /// A watcher still owns its record after publishing the exit, until the
-    /// final play time is credited and the record is removed or left for retry.
-    #[cfg(windows)]
-    watched_records: Mutex<std::collections::HashSet<String>>,
-    /// A record from an earlier session is not settled yet (a scanner held it,
-    /// or its process could not be checked). Its game may still be running in
-    /// any folder, so every running-game check refuses until a retry settles it.
-    unsettled: std::sync::atomic::AtomicBool,
-}
 
 pub(crate) fn restrict_java_environment(command: &mut tokio::process::Command) {
     for (name, value) in std::env::vars_os() {
@@ -148,232 +72,6 @@ fn url_has_credentials(value: &str) -> bool {
         .is_some_and(|(userinfo, host)| !userinfo.is_empty() && !host.is_empty())
 }
 
-/// Normalize a validated game root even if the final version/instance directory
-/// has not been created. Canonicalize the nearest existing ordinary ancestor.
-pub(crate) fn canonical_game_directory(path: &Path) -> Result<PathBuf, String> {
-    let checked = crate::instances::checked_absolute(path)?;
-    canonical_existing_ancestor(&checked)
-}
-
-/// Only the configured root may follow junctions/symlinks. Descendants selected
-/// by IDs or archive paths still go through checked_absolute / safe_join.
-pub(crate) fn configured_game_root(path: &Path) -> Result<PathBuf, String> {
-    crate::instances::validate_absolute_syntax(path)?;
-    crate::storage::to_process_path(path)?;
-    crate::instances::checked_absolute(&crate::storage::to_process_path(&canonical_existing_ancestor(path)?)?)
-}
-
-/// Inputs are absolute and expressed using the same prefix syntax. On Windows
-/// the filesystem's canonical spelling takes precedence; fold ordinary ASCII
-/// path case when comparing alternate persisted spellings.
-pub(crate) fn directory_tail<'a>(child: &'a Path, parent: &Path) -> Option<&'a Path> {
-    let mut child = child.components();
-    for parent in parent.components() {
-        let part = child.next()?;
-        #[cfg(windows)]
-        let equal = part.as_os_str().eq_ignore_ascii_case(parent.as_os_str());
-        #[cfg(not(windows))]
-        let equal = part == parent;
-        if !equal { return None; }
-    }
-    Some(child.as_path())
-}
-
-pub(crate) fn canonical_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
-    let mut current = path;
-    let mut missing = Vec::new();
-    loop {
-        match std::fs::metadata(current) {
-            Ok(metadata) if metadata.is_dir() => {
-                let mut identity = current.canonicalize().map_err(|e| format!("无法解析游戏目录：{e}"))?;
-                for name in missing.into_iter().rev() {
-                    identity.push(name);
-                }
-                return Ok(identity);
-            }
-            Ok(_) => return Err("游戏目录不是目录".into()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                // A dangling link is not a missing directory that we may create.
-                if std::fs::symlink_metadata(current).is_ok() {
-                    return Err(format!("无法解析游戏目录：{error}"));
-                }
-                // Nothing above is left: the drive or the share itself is away.
-                let (Some(name), Some(parent)) = (current.file_name(), current.parent()) else {
-                    return Err(format!(
-                        "{}{}", crate::errors::GAME_FOLDER_UNAVAILABLE_PREFIX, crate::errors::GAME_FOLDER_DRIVE_MISSING
-                    ));
-                };
-                missing.push(name);
-                current = parent;
-            }
-            Err(error) => return Err(format!("无法访问游戏目录：{error}")),
-        }
-    }
-}
-
-pub(crate) fn same_canonical_directory(path: &Path, active: &Path) -> bool {
-    // RunningGame stores an ordinary path for display. Convert it back to
-    // the identity form when comparing a process with an operation target.
-    let active = active.canonicalize().unwrap_or_else(|_| active.to_path_buf());
-    #[cfg(windows)]
-    { path.to_string_lossy().eq_ignore_ascii_case(&active.to_string_lossy()) }
-    #[cfg(not(windows))]
-    { path == active }
-}
-
-impl GameRegistry {
-    pub(crate) fn mark_exited(&self, game_id: &str, at: Instant) {
-        if let Some(game) = self.games.lock().unwrap_or_else(|e| e.into_inner()).get_mut(game_id) {
-            game.exited_at.get_or_insert(at);
-        }
-    }
-
-    fn stop_handle(&self, game_id: &str) -> Result<Arc<StopHandle>, String> {
-        self.games
-            .lock()
-            .map_err(|_| "游戏进程锁异常，为保护实例文件，已拒绝此操作")?
-            .get(game_id)
-            .and_then(|game| game.owner.clone())
-            .ok_or_else(|| "只能结束由本启动器启动、且仍在运行的游戏进程".into())
-    }
-
-    fn require_settled(&self) -> Result<(), String> {
-        if self.unsettled.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(crate::errors::GAME_RECOVERY_PENDING.into());
-        }
-        Ok(())
-    }
-
-    pub(crate) fn snapshot(&self) -> Result<Vec<RunningGame>, String> {
-        self.require_settled()?;
-        self.games
-            .lock()
-            .map(|games| games.values().map(|game| game.info.clone()).collect())
-            .map_err(|_| "游戏进程锁异常，为保护实例文件，已拒绝此操作".to_owned())
-    }
-    fn list(&self) -> Vec<RunningGame> {
-        self.games
-            .lock()
-            .map(|games| games.values().map(|game| game.info.clone()).collect())
-            .unwrap_or_default()
-    }
-    #[cfg(test)]
-    pub(crate) fn fixture_running_directory(&self, directory: &Path, instance_id: Option<&str>) {
-        let game_id = "fixture-canonical-game".to_owned();
-        self.games.lock().unwrap().insert(game_id.clone(), TrackedGame {
-            clock: Instant::now(),
-            exited_at: None,
-            owner: None,
-            info: RunningGame { game_id, pid: 12, version_id: "first-test-version".into(), instance_id: instance_id.map(str::to_owned),
-                // Store the spelling as given, like register(): the comparator
-                // must resolve aliases itself rather than rely on this fixture.
-                game_directory: directory.display().to_string(), started_at: String::new(),
-                patched_lwjgl: None, library_root: String::new() },
-        });
-    }
-
-    #[cfg(test)]
-    pub(crate) fn fixture_running_root(&self, library_root: &Path) {
-        // Same recording path as register(), so the test covers what launch stores.
-        self.track(RunningGame::new(
-            "fixture-library-root-game",
-            13,
-            "fixture-version",
-            None,
-            &library_root.join("versions/fixture-version"),
-            library_root,
-        ), None, 0, |_| {});
-    }
-
-    /// Installs replace library files and write versions/<id> profiles in the
-    /// configured root. A running JVM holds those files open (on Windows a
-    /// replacement fails partway), so refuse while any game launched from the
-    /// same root runs. Launching another instance is still allowed.
-    pub(crate) fn require_root_stopped(&self, root: &Path) -> Result<(), String> {
-        let root = canonical_game_directory(root)?;
-        let games = self.snapshot()?;
-        if games.iter().any(|game| {
-            !game.library_root.is_empty()
-                && same_canonical_directory(&root, Path::new(&game.library_root))
-        }) {
-            return Err(crate::errors::INSTALL_GAME_RUNNING.into());
-        }
-        Ok(())
-    }
-
-    pub(crate) fn require_directory_stopped(
-        &self,
-        directory: &Path,
-        instance_id: Option<&str>,
-        launch: bool,
-    ) -> Result<PathBuf, String> {
-        let directory = canonical_game_directory(directory)?;
-        let games = self.snapshot()?;
-        if games.iter().any(|game| {
-            (instance_id.is_some() && game.instance_id.as_deref() == instance_id)
-                || same_canonical_directory(&directory, Path::new(&game.game_directory))
-        }) {
-            return Err(if launch {
-                "此实例已在运行，请勿重复启动".into()
-            } else {
-                "此实例的游戏仍在运行。请先正常退出游戏，再备份、克隆、导出或恢复实例。".into()
-            });
-        }
-        Ok(directory)
-    }
-
-    fn require_instance_stopped_with_error(
-        &self,
-        instance_id: &str,
-        running_error: &str,
-    ) -> Result<(), String> {
-        self.require_settled()?;
-        let games = self
-            .games
-            .lock()
-            .map_err(|_| "游戏进程锁异常，为保护实例文件，已拒绝此操作".to_owned())?;
-        if games
-            .values()
-            .any(|game| game.info.instance_id.as_deref() == Some(instance_id))
-        {
-            Err(running_error.into())
-        } else {
-            Ok(())
-        }
-    }
-    pub fn require_instance_stopped(&self, instance_id: &str) -> Result<(), String> {
-        self.require_instance_stopped_with_error(
-            instance_id,
-            "此实例的游戏仍在运行。请先正常退出游戏，再备份、克隆、导出或恢复实例。",
-        )
-    }
-    #[cfg(test)]
-    fn require_instance_launch_stopped(&self, instance_id: &str) -> Result<(), String> {
-        self.require_instance_stopped_with_error(instance_id, "此实例已在运行，请勿重复启动")
-    }
-}
-impl RunningGame {
-    fn new(
-        game_id: &str,
-        pid: u32,
-        version: &str,
-        instance_id: Option<String>,
-        directory: &Path,
-        library_root: &Path,
-    ) -> Self {
-        Self {
-            game_id: game_id.into(),
-            pid,
-            version_id: version.into(),
-            instance_id,
-            game_directory: directory.to_string_lossy().into_owned(),
-            started_at: chrono::Utc::now().to_rfc3339(),
-            patched_lwjgl: None,
-            library_root: library_root.to_string_lossy().into_owned(),
-        }
-    }
-}
-
 #[cfg(windows)]
 #[derive(Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -422,56 +120,6 @@ fn write_game_record(target: &Path, record: &GameRecord) -> io::Result<()> {
         return Err(error);
     }
     Ok(())
-}
-
-#[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
-pub(crate) struct SessionFiles {
-    before: Option<LaunchFiles>,
-    after: Option<LaunchFiles>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
-pub(crate) struct LaunchFiles {
-    pub latest: Option<FileStamp>,
-    reports: Option<std::collections::BTreeMap<String, FileStamp>>,
-}
-
-const ROUNDING: std::time::Duration = std::time::Duration::from_secs(2);
-
-impl LaunchFiles {
-    pub(crate) fn capture(directory: &Path, now: SystemTime) -> Self {
-        Self { latest: latest_stamp(directory), reports: Self::reports(directory, now) }
-    }
-
-    fn reports(directory: &Path, now: SystemTime) -> Option<std::collections::BTreeMap<String, FileStamp>> {
-        let mut reports = std::collections::BTreeMap::new();
-        let entries = match std::fs::read_dir(safe_join(directory, "crash-reports").ok()?) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(reports),
-            Err(_) => return None,
-        };
-        for entry in entries {
-            let entry = entry.ok()?;
-            let path = entry.path();
-            // Older files cannot overlap the launch, even with coarse timestamps.
-            if path.extension().is_some_and(|ext| ext == "txt") && entry.file_type().ok()?.is_file()
-                && entry.metadata().ok()?.modified().ok()? >= now - ROUNDING
-            {
-                reports.insert(entry.file_name().into_string().ok()?, file_stamp(&path, DIAGNOSTIC_TAIL_BYTES)?);
-            }
-        }
-        Some(reports)
-    }
-
-    fn unchanged(&self, path: &Path, log: bool) -> Option<bool> {
-        let old = if log {
-            self.latest.as_ref()
-        } else {
-            self.reports.as_ref()?.get(path.file_name()?.to_str()?)
-        };
-        let limit = if log { GAME_LOG_TAIL_BYTES } else { DIAGNOSTIC_TAIL_BYTES };
-        Some(old.is_some_and(|stamp| file_stamp(path, limit).is_some_and(|now| stamp.unchanged(&now))))
-    }
 }
 
 fn save_launch_history(state: &LauncherState, game: &RunningGame, files: LaunchFiles) -> Result<(), String> {
@@ -560,8 +208,8 @@ fn decode_game(path: &Path, bytes: &[u8]) -> Option<GameRecord> {
         return None;
     }
     crate::storage::validate_id(&game.version_id).ok()?;
-    crate::instances::validate_absolute_syntax(Path::new(&game.game_directory)).ok()?;
-    crate::instances::validate_absolute_syntax(Path::new(&record.library_root)).ok()?;
+    crate::storage::validate_absolute_syntax(Path::new(&game.game_directory)).ok()?;
+    crate::storage::validate_absolute_syntax(Path::new(&record.library_root)).ok()?;
     let start = chrono::DateTime::parse_from_rfc3339(&game.started_at).ok()?;
     if let Some(seconds) = record.checkpoint {
         start.checked_add_signed(chrono::Duration::try_seconds(seconds.try_into().ok()?)?)?;
@@ -755,44 +403,6 @@ pub(crate) fn register(app: &AppHandle, state: &LauncherState, game: RunningGame
     state.games.track(game, Some(Arc::new(owner)), 0, |games| {
         let _ = app.emit("launcher://games", games);
     });
-}
-
-impl GameRegistry {
-    fn change<T>(
-        &self,
-        mutate: impl FnOnce(&mut HashMap<String, TrackedGame>) -> T,
-        publish: impl FnOnce(Vec<RunningGame>),
-    ) -> T {
-        // Keep publishers ordered while allowing event listeners to read the registry.
-        let _publish = self.publish.lock().unwrap_or_else(|e| e.into_inner());
-        let mut games = self.games.lock().unwrap_or_else(|e| e.into_inner());
-        let result = mutate(&mut games);
-        let snapshot = games.values().map(|game| game.info.clone()).collect();
-        drop(games);
-        publish(snapshot);
-        result
-    }
-
-    fn track(
-        &self,
-        info: RunningGame,
-        owner: Option<Arc<StopHandle>>,
-        checkpoint: u64,
-        publish: impl FnOnce(Vec<RunningGame>),
-    ) -> u64 {
-        let now = Instant::now();
-        let elapsed = chrono::DateTime::parse_from_rfc3339(&info.started_at).ok()
-            .and_then(|start| chrono::Utc::now().signed_duration_since(start).to_std().ok())
-            .unwrap_or_default()
-            .max(std::time::Duration::from_secs(checkpoint));
-        let clock = now.checked_sub(elapsed).unwrap_or(now);
-        #[cfg(windows)]
-        self.watched_records.lock().unwrap_or_else(|e| e.into_inner()).insert(info.game_id.clone());
-        self.change(|games| {
-            games.insert(info.game_id.clone(), TrackedGame { info, clock, exited_at: None, owner });
-        }, publish);
-        elapsed.as_secs()
-    }
 }
 
 /// The local play ledger keeps the newest eight weeks, matching the eight
@@ -1195,184 +805,6 @@ fn classify(text: &str) -> DiagnosisKind {
         DiagnosisKind::Unknown
     }
 }
-const REGISTERED_SECRET_LIMIT: usize = 64;
-const MIN_REGISTERED_SECRET_LEN: usize = 16;
-/// An Authlib server chooses its own token format, and a game token is certainly
-/// a credential, so shorter ones count too. Below this length the value is too
-/// common in ordinary log text to mask.
-const MIN_ACCESS_TOKEN_LEN: usize = 6;
-const REDACTED_MARKER: &str = "<redacted>";
-
-/// Short values and the offline placeholder are not credentials.
-fn is_registrable_secret(value: &str) -> bool {
-    value.len() >= MIN_REGISTERED_SECRET_LEN && value != "0"
-}
-
-/// Credentials that [`redact`] masks by value, least recently registered first.
-#[derive(Default)]
-struct SecretRegistry {
-    values: Vec<String>,
-}
-
-impl SecretRegistry {
-    /// The registry is bounded so a long-running process cannot grow it without
-    /// limit. A value registered again becomes the newest, and the oldest one
-    /// is dropped first, so the credentials of the latest launch always stay.
-    fn insert(&mut self, value: &str) {
-        let value = value.trim();
-        if is_registrable_secret(value) {
-            self.push(value);
-        }
-    }
-
-    fn push(&mut self, value: &str) {
-        if let Some(index) = self.values.iter().position(|secret| secret == value) {
-            let existing = self.values.remove(index);
-            self.values.push(existing);
-            return;
-        }
-        if self.values.len() >= REGISTERED_SECRET_LIMIT {
-            self.values.remove(0);
-        }
-        self.values.push(value.to_owned());
-    }
-
-    /// The access token a launch passes to the game, and the
-    /// `token:<token>:<uuid>` session string that 1.7 and 1.8 clients log. An
-    /// offline launch has no credential, so nothing is registered for it.
-    fn insert_launch_credentials(&mut self, access_token: &str, player_uuid: &str) {
-        let token = access_token.trim();
-        if token.len() < MIN_ACCESS_TOKEN_LEN {
-            return;
-        }
-        self.push(token);
-        self.push(&format!("token:{token}:{player_uuid}"));
-    }
-
-    /// Longest value first, so a session string is not left as a partially
-    /// replaced token.
-    fn mask(&self, text: &str) -> String {
-        let mut secrets: Vec<&str> = self.values.iter().map(String::as_str).collect();
-        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-        let mut text = text.to_owned();
-        for secret in secrets {
-            if text.contains(secret) {
-                text = text.replace(secret, REDACTED_MARKER);
-            }
-        }
-        text
-    }
-}
-
-fn secret_registry() -> &'static RwLock<SecretRegistry> {
-    static SECRETS: OnceLock<RwLock<SecretRegistry>> = OnceLock::new();
-    SECRETS.get_or_init(|| RwLock::new(SecretRegistry::default()))
-}
-
-/// Remember the credentials of a launch before the game can print them, so
-/// [`redact`] masks them even when a log line contains a bare value without a
-/// key or a recognizable token shape.
-pub fn register_launch_credentials(access_token: &str, player_uuid: &str) {
-    secret_registry()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert_launch_credentials(access_token, player_uuid);
-}
-
-/// Remember another credential the launcher holds (for example the Lumen API key
-/// while it is in use), so anything that echoes it back is masked by value.
-pub fn register_secret(value: &str) {
-    secret_registry()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(value);
-}
-
-pub fn redact(text: &str) -> String {
-    use std::sync::LazyLock;
-    const UNQUOTED: &str = r#"[^\s,;"']+"#;
-    fn secret_field(prefix: &str, unquoted: &str) -> regex::Regex {
-        // Inside quotes, only an unescaped matching quote ends the value.
-        regex::Regex::new(&format!(
-            r#"(?i)({prefix})("(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|{unquoted})"#,
-        )).expect("constant regex")
-    }
-    fn masked_field(captures: &regex::Captures, marker: &str) -> String {
-        let quote = match captures[2].as_bytes()[0] {
-            b'"' => "\"",
-            b'\'' => "'",
-            _ => "",
-        };
-        format!("{}{quote}{marker}{quote}", &captures[1])
-    }
-    static AUTHORIZATION: LazyLock<regex::Regex> = LazyLock::new(|| {
-        // Schemes such as Digest can contain quoted values, commas and spaces.
-        regex::Regex::new(r#"(?i)((?:proxy-)?authorization[ \t"':=]+)[^\r\n]+"#)
-            .expect("constant regex")
-    });
-    static URL_USERINFO: LazyLock<regex::Regex> = LazyLock::new(|| {
-        // All of the authority before its last '@' is userinfo; RFC 3986 allows
-        // sub-delimiters such as , ; ' there, so they must not end the match.
-        regex::Regex::new(r#"(?i)(\b(?:https?|socks4a?|socks5h?)://)[^/?#\s"]*@"#)
-            .expect("constant regex")
-    });
-    static BARE_BEARER: LazyLock<regex::Regex> = LazyLock::new(|| {
-        secret_field(r"\bbearer\s+", UNQUOTED)
-    });
-    static TOKEN_ARGUMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        // Vanilla passes --accessToken as a separate argument; legacy loaders
-        // also print --session or comma-separated forms.
-        secret_field(r#"--(?:access[_-]?token|session)["']?[\s,=]+"#, r#"[^\s,;"'\]]+"#)
-    });
-    static SESSION_ID: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"\(Session ID is [^)]*\)").expect("constant regex")
-    });
-    static TOKEN_SESSION: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"\btoken:[^:\s]+:[0-9a-fA-F-]{32,36}").expect("constant regex")
-    });
-    static API_KEY: LazyLock<regex::Regex> = LazyLock::new(|| {
-        // OpenAI-style keys (OpenAI, DeepSeek, Anthropic `sk-ant-`), including the partly
-        // masked form a provider echoes back in an authentication error.
-        regex::Regex::new(r"\bsk-[A-Za-z0-9_*-]{8,}").expect("constant regex")
-    });
-    static JWT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        // The payload and signature alone (header cut off) still rebuild a
-        // token, because the header of a services token is a known constant.
-        regex::Regex::new(r"\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,}){1,2}")
-            .expect("constant regex")
-    });
-    static SECRET: LazyLock<regex::Regex> = LazyLock::new(|| {
-        // Launchers also print comma-separated argument lists.
-        secret_field(concat!(
-            r#"(?:access[_-]?token|refresh[_-]?token)["']?[\s:=,]+"#,
-            r#"|(?:client[_-]?secret|password|x-api-key)["']?[\s:=]+"#,
-            r#"|--client[_-]?id["']?[\s,=]+|client[_-]?id["']?\s*[:=]\s*"#,
-        ), UNQUOTED)
-    });
-    let text = secret_registry()
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .mask(text);
-    let text = URL_USERINFO.replace_all(&text, "${1}[已隐藏]@");
-    let text = AUTHORIZATION.replace_all(&text, "${1}[已隐藏]");
-    let text = BARE_BEARER.replace_all(&text, "${1}[已隐藏]");
-    let text = TOKEN_ARGUMENT.replace_all(&text, |captures: &regex::Captures| {
-        masked_field(captures, REDACTED_MARKER)
-    });
-    let text = SESSION_ID.replace_all(&text, "(Session ID is <redacted>)");
-    let text = TOKEN_SESSION.replace_all(&text, "token:<redacted>");
-    let text = API_KEY.replace_all(&text, "sk-<redacted>");
-    let text = JWT.replace_all(&text, "<redacted>");
-    // An exact marker left by the rules above is already masked; anything else
-    // after a key, including a value that contains or starts with '<', is not.
-    SECRET.replace_all(&text, |captures: &regex::Captures| {
-        if captures[2].trim_matches(['"', '\'']) == REDACTED_MARKER {
-            captures[0].to_owned()
-        } else {
-            masked_field(captures, "[已隐藏]")
-        }
-    }).into_owned()
-}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1401,52 +833,6 @@ pub fn diagnose_instance(
     instance_id: Option<String>,
 ) -> AppResult<ReviewedDiagnosis> {
     reviewed_diagnosis(&state, &version_id, instance_id.as_deref()).map_err(expected)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub(crate) struct FileStamp {
-    modified: chrono::DateTime<chrono::Utc>,
-    created: Option<chrono::DateTime<chrono::Utc>>,
-    size: u64,
-    tail: Option<String>,
-}
-
-impl FileStamp {
-    fn unchanged(&self, other: &Self) -> bool {
-        // A sharing lock can prevent sampling one tail. Losing or regaining
-        // read access alone does not establish that the file was rewritten.
-        self.modified == other.modified && self.created == other.created && self.size == other.size
-            && self.tail.as_ref().zip(other.tail.as_ref()).is_none_or(|(a, b)| a == b)
-    }
-}
-
-fn tail_hash(file: &mut std::fs::File, end: u64, limit: u64) -> Option<String> {
-    // Include the byte that tells read_tail_lines whether its first line is complete.
-    let count = end.min(limit + 1);
-    file.seek(io::SeekFrom::Start(end - count)).ok()?;
-    let mut bytes = vec![0; count as usize];
-    file.read_exact(&mut bytes).ok()?;
-    Some(crate::instances::sha256_bytes(&bytes))
-}
-
-fn file_stamp(path: &Path, limit: u64) -> Option<FileStamp> {
-    let metadata = path.symlink_metadata().ok()?;
-    if !metadata.is_file() || crate::resources::linked(&metadata) {
-        return None;
-    }
-    // A replacement on a coarse filesystem can even have the same size and timestamps.
-    let size = metadata.len();
-    let tail = std::fs::File::open(path).ok().and_then(|mut file| tail_hash(&mut file, size, limit));
-    Some(FileStamp {
-        modified: metadata.modified().ok()?.into(),
-        created: metadata.created().ok().map(Into::into),
-        size,
-        tail,
-    })
-}
-
-pub(crate) fn latest_stamp(root: &Path) -> Option<FileStamp> {
-    file_stamp(&safe_join(root, "logs/latest.log").ok()?, GAME_LOG_TAIL_BYTES)
 }
 
 // Some loggers append instead of rotating. Only skip the old bytes when
@@ -1545,8 +931,8 @@ pub(crate) fn diagnose_instance_inner(
     let data = state.snapshot()?;
     // A version-only diagnose still belongs to that version's instance, so the
     // dedicated directory, not the global isolation flag, is read.
-    let instance = crate::minecraft::target_instance(&data, &version_id, instance_id.as_deref())?;
-    let root = crate::minecraft::game_directory(&data.config, &version_id, instance)?;
+    let instance = crate::instance_paths::target_instance(&data, &version_id, instance_id.as_deref())?;
+    let root = crate::instance_paths::game_directory(&data.config, &version_id, instance)?;
     let crashes = safe_join(&root, "crash-reports")?;
     let latest = safe_join(&root, "logs/latest.log").ok().and_then(|path| {
         let metadata = path.metadata().ok()?;
@@ -1610,7 +996,6 @@ pub(crate) fn diagnose_instance_inner(
         patched_lwjgl,
     })
 }
-const DIAGNOSTIC_TAIL_BYTES: u64 = 256 * 1024;
 
 // A crash report starts with its description and stack trace. Leave some
 // room for the end of the report, dropping incomplete records at both cuts
@@ -1661,7 +1046,6 @@ fn read_tail_lines_from(file: &mut std::fs::File, size: u64, max_bytes: u64, bou
         .map(|line| crate::process_output::decode_output(line, code_page)).collect())
 }
 
-const GAME_LOG_TAIL_BYTES: u64 = 2 * 1024 * 1024;
 const GAME_LOG_MAX_LINES: usize = 5000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1754,7 +1138,7 @@ fn parse_game_log<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<GameLogLi
 fn read_game_log_file(root: &Path, start: Option<SystemTime>, end: Option<SystemTime>, files: Option<&SessionFiles>) -> Result<GameLog, String> {
     let path = safe_join(root, "logs/latest.log")?;
     let size = match std::fs::symlink_metadata(&path) {
-        Ok(metadata) if crate::resources::linked(&metadata) => {
+        Ok(metadata) if crate::storage::linked(&metadata) => {
             return Err("日志路径包含符号链接或目录联接，拒绝读取外部目标".into());
         }
         Ok(metadata) if metadata.is_file() => {
@@ -1799,8 +1183,8 @@ pub(crate) fn read_game_log_inner(
     // registered instance controls its own directory, and a version-only
     // caller still resolves to that version's instance.
     let data = state.snapshot()?;
-    let instance = crate::minecraft::target_instance(&data, version_id, instance_id)?;
-    let root = crate::minecraft::game_directory(&data.config, version_id, instance)?;
+    let instance = crate::instance_paths::target_instance(&data, version_id, instance_id)?;
+    let root = crate::instance_paths::game_directory(&data.config, version_id, instance)?;
     let patched = instance.and_then(|row| row.last_patched_lwjgl.as_ref());
     let start = instance.and_then(launch_time);
     let files = instance.and_then(|row| data.session_files.get(&row.id));

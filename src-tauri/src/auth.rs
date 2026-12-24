@@ -1,25 +1,19 @@
 //! Native authentication; only safe account/profile DTOs cross IPC.
 //! Protocol sources: Microsoft Learn device-code and Xbox website sign-in documentation;
 //! authlib-injector's Yggdrasil server/launcher specifications. No borrowed application IDs.
+
 pub use crate::auth_dto::*;
-use crate::secrets::{SecretBackend, SecretStore};
+use crate::{
+    errors::auth::{APP_NOT_APPROVED, AUTH_RATE_LIMITED, CLIENT_MISSING, CLIENT_REJECTED, GAME_NOT_OWNED, GRANT_EXPIRED, MC_EXCHANGE_FAILED, XBOX_AGE_CHECK, XBOX_FAILED, XBOX_FAMILY_REQUIRED, XBOX_PROFILE_MISSING, XBOX_REGION_UNSUPPORTED},
+    secrets::{SecretBackend, SecretStore},
+};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
-    future::Future,
-    path::PathBuf,
-    pin::Pin,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, Weak,
-    },
+    future::Future, path::PathBuf, pin::Pin,
+    sync::{Arc, Mutex, Weak, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant},
-};
-use crate::errors::auth::{
-    APP_NOT_APPROVED, AUTH_RATE_LIMITED, CLIENT_MISSING, CLIENT_REJECTED, GAME_NOT_OWNED, GRANT_EXPIRED,
-    MC_EXCHANGE_FAILED, XBOX_AGE_CHECK, XBOX_FAILED, XBOX_FAMILY_REQUIRED, XBOX_PROFILE_MISSING,
-    XBOX_REGION_UNSUPPORTED,
 };
 
 const DEVICE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
@@ -1326,7 +1320,7 @@ impl AuthService {
     #[cfg(test)]
     pub(crate) fn sign_in_fixture(
         &self,
-        state: &crate::storage::LauncherState,
+        state: &crate::state::LauncherState,
         account_id: &str,
     ) -> Result<AccountGeneration, String> {
         let record = CredentialRecord {
@@ -1378,7 +1372,7 @@ impl AuthService {
     /// until deletion commits, so a failed retry does not reactivate it.
     pub(crate) fn recover_credential_removals(
         &self,
-        state: &crate::storage::LauncherState,
+        state: &crate::state::LauncherState,
     ) -> Result<(), String> {
         let mut guard = self
             .secret_mutation_lock
@@ -1548,7 +1542,7 @@ impl AuthService {
     pub(crate) fn register_saved_tokens(&self, accounts: &[crate::models::Account]) {
         for account in accounts.iter().filter(|account| account.account_type != "offline") {
             if let Ok(record) = self.load_record(&account.id) {
-                crate::processes::register_launch_credentials(&record.access_token, &account.uuid);
+                crate::redaction::register_launch_credentials(&record.access_token, &account.uuid);
             }
         }
     }

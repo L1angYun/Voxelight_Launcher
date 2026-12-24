@@ -1,5 +1,4 @@
-use super::super::{llm, profiles::Route};
-use super::*;
+use crate::{assistant::{controls::*, llm}, models::assistant::Route};
 
 const CHAT: &str = "openai";
 const MESSAGES: &str = "anthropic";
@@ -59,7 +58,7 @@ fn check(
                 assert_eq!(patch, golden, "{model} {effort:?}");
                 let url = llm::resolve_endpoint_url(style, base).unwrap();
                 let req = llm::chat_request(&client, &profile, &url, &[], &[], None, &patch, false);
-                let remote = !super::super::is_loopback_url(&url);
+                let remote = !crate::models::assistant::is_loopback_url(&url);
                 let built = llm::authenticate(req, style, remote.then_some("synthetic"))
                     .unwrap()
                     .build()

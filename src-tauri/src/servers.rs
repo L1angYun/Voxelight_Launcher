@@ -1,22 +1,17 @@
-use crate::{
-    errors::{AppError, AppResult},
-    minecraft,
-    storage::{safe_join, LauncherState},
-};
+use crate::{errors::{AppError, AppResult}, state::LauncherState, storage::safe_join};
 use fastnbt::Value as Nbt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
-    fs,
+    collections::HashMap, fs,
     io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, UdpSocket},
-    path::PathBuf,
-    sync::Arc,
+    path::PathBuf, sync::Arc,
     time::{Duration, Instant},
 };
 use tauri::State;
 use tokio::net::TcpStream;
+
 
 const MAX_SERVERS_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const SERVER_BACKUP_PREFIX: &str = "servers.dat.backup-voxelight-";
@@ -116,8 +111,8 @@ fn target<'a>(
     for_write: bool,
 ) -> Result<ServerTarget<'a>, String> {
     let data = state.snapshot()?;
-    let instance = minecraft::target_instance(&data, version, instance_id)?;
-    let root = minecraft::game_directory(&data.config, version, instance)?;
+    let instance = crate::instance_paths::target_instance(&data, version, instance_id)?;
+    let root = crate::instance_paths::game_directory(&data.config, version, instance)?;
     if for_write {
         // The game also saves servers.dat in this directory.
         crate::content::stopped_game_root(state, &root, instance.map(|item| item.id.as_str()))?;

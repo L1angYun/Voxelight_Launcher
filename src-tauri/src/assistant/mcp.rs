@@ -2,23 +2,22 @@
 //! Off by default; binds strictly to 127.0.0.1 with an ephemeral per-session Bearer token,
 //! Host/Origin validation against DNS-rebinding & CSRF, and permission-tier tool filtering.
 
-use super::tools::{self, McpSession, PermissionTier, ToolContext, ToolExecError, ToolTier};
-use crate::storage::LauncherState;
+use crate::{
+    assistant::tools::{self, McpSession, PermissionTier, ToolContext, ToolExecError, ToolTier},
+    errors::assistant::{MCP_FAILED, MCP_NOT_RUNNING, bind_failed},
+    state::LauncherState,
+};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, PoisonError,
-    },
+    sync::{Arc, Mutex, PoisonError, atomic::{AtomicBool, AtomicU64, Ordering}},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
-use crate::errors::assistant::{MCP_FAILED, MCP_NOT_RUNNING, bind_failed};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 const MAX_HEADER_BYTES: usize = 16 * 1024;

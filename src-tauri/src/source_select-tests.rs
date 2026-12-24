@@ -1,10 +1,5 @@
-use super::*;
-use crate::models::{Config, Persisted};
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
-use std::thread;
+use crate::{models::{Config, Persisted}, source_select::*};
+use std::{io::{Read, Write}, net::TcpListener, sync::{Mutex, atomic::{AtomicBool, Ordering}}, thread};
 
 /// A loopback server for the two probe routes. Every connection is answered
 /// on its own thread, so one slow route never delays the other.
@@ -120,11 +115,11 @@ impl Drop for ProbeServer {
 /// directory, so the directory can be removed on Windows.
 struct Fixture {
     state: LauncherState,
-    dir: crate::instances::StagingDirectory,
+    dir: crate::staging::StagingDirectory,
 }
 
 fn fixture(source: &str) -> Fixture {
-    let dir = crate::instances::StagingDirectory::create(
+    let dir = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/source-select-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -174,10 +169,10 @@ fn u0272_rank_prefers_mirror_only_when_official_fails_or_is_clearly_slower() {
 #[test]
 fn u0272_probe_targets_are_fixed_trusted_constants() {
     let [official, mirror] = probe_targets().unwrap();
-    assert_eq!(official, crate::minecraft::MANIFEST_URL);
+    assert_eq!(official, crate::sources::MANIFEST_URL);
     assert_eq!(mirror, "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json");
     for target in [&official, &mirror] {
-        crate::storage::trusted_url(target).unwrap();
+        crate::sources::trusted_url(target).unwrap();
     }
 }
 

@@ -1,6 +1,5 @@
 
-use super::*;
-use crate::models::Persisted;
+use crate::{adopt::*, models::Persisted};
 use serde_json::json;
 
 fn test_root() -> PathBuf {
@@ -36,7 +35,7 @@ fn write_json(path: &Path, value: &Value) {
 
 fn shown(path: &Path) -> String {
     crate::storage::display_profile_path(
-        &crate::processes::configured_game_root(path).unwrap_or_else(|_| path.to_owned()),
+        &crate::storage::configured_game_root(path).unwrap_or_else(|_| path.to_owned()),
     )
 }
 
@@ -48,13 +47,13 @@ fn version_folder(game: &Path, id: &str) {
     }
 }
 
-fn game_state(root: &Path) -> Arc<crate::storage::LauncherState> {
+fn game_state(root: &Path) -> Arc<crate::state::LauncherState> {
     let game = root.join("game");
     fs::create_dir_all(&game).unwrap();
     game_state_with_game(root, &game)
 }
 
-fn game_state_with_game(root: &Path, game: &Path) -> Arc<crate::storage::LauncherState> {
+fn game_state_with_game(root: &Path, game: &Path) -> Arc<crate::state::LauncherState> {
     let data = root.join("data");
     fs::create_dir_all(game).unwrap();
     fs::create_dir_all(&data).unwrap();
@@ -63,7 +62,7 @@ fn game_state_with_game(root: &Path, game: &Path) -> Arc<crate::storage::Launche
         ..Config::default()
     };
     config.normalize_game_folders();
-    Arc::new(crate::storage::LauncherState::test_fixture(
+    Arc::new(crate::state::LauncherState::test_fixture(
         data,
         Persisted { config, ..Default::default() },
         crate::storage::test_client(),
@@ -1399,7 +1398,7 @@ fn a_second_profile_preserves_the_active_adoption_stage() {
     let mut copy = import_staging_directory(&game).unwrap();
     let path = copy.path().to_owned();
     fs::write(path.join("options.txt"), b"staged").unwrap();
-    crate::instances::make_directory_old(&path);
+    crate::staging::make_directory_old(&path);
     crate::modpacks::cleanup_stale_pack_staging(&observer);
     assert_eq!(fs::read(path.join("options.txt")).unwrap(), b"staged");
     copy.preserve();

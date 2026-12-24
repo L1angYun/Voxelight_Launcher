@@ -27,14 +27,14 @@ fn c9_resource_parts_live_outside_the_stage_and_publish_without_replacing() {
     let modrinth = body(&resources, "async fn download_verified_progress(");
     assert!(!modrinth.contains("part.publish(&"), "a Modrinth file never replaces what is in the stage");
     assert!(modrinth.contains("download_resumable(state,file,&url,directory,&expected,parts,key,&client,progress)"));
-    assert!(body(&resources, "async fn download_resumable(").contains("crate::parts::publish_new_off_task("));
+    assert!(body(&resources, "async fn download_resumable(").contains("crate::part_store::publish_new_off_task("));
     let install = body(&transactions, "async fn install_from_scan(");
     assert!(install.contains("resource_parts(state,directory)"), "the parts folder is found from the live folder, not next/");
     let download = body(&curseforge, "async fn download(");
     assert!(download.contains("if!download_part(state,&client,&url,file,&expected,reuse,&temporary,progress).await?{"));
     let part = body(&curseforge, "async fn download_part(");
     assert!(part.contains("crate::parts::Reporting{hooks:&control,report:&report,}"), "CurseForge part downloads report byte progress");
-    assert!(part.contains("crate::parts::publish_new_off_task(part,temporary)"), "the part never replaces a file");
+    assert!(part.contains("crate::part_store::publish_new_off_task(part,temporary)"), "the part never replaces a file");
     let replace = body(&curseforge, "async fn replace_with_file(");
     assert!(replace.contains("crate::resources::resource_parts(state,directory)"), "found from the live folder, not next/");
 }

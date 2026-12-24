@@ -1,7 +1,6 @@
-use super::*;
-use crate::assistant::{
-    llm::{parse_chat_response, run_turn_tests::block_on},
-    profiles::{Effort, ModelProfile, Route},
+use crate::{
+    assistant::llm::{parse_chat_response, run_turn_tests::block_on, stream::*},
+    models::assistant::{Effort, ModelProfile, Route},
 };
 use std::sync::Mutex;
 

@@ -1,17 +1,13 @@
 //! Provider discovery and a bounded probe. Never dispatch launcher tools here.
 
 use crate::{
-    assistant::{AssistantConnectionReport, AssistantFailure, AssistantModelInfo, AssistantModelList, controls, llm, profiles::{Effort, Snapshot}, replay, tools::{ToolSpec, ToolTier}},
-    errors::assistant::{ASSISTANT_API_KEY_REQUIRED, ASSISTANT_API_KEY_UNCONFIRMED, ASSISTANT_PROVIDER_ERROR},
-};
-use crate::{
-    errors::{expected, AppResult},
-    storage::LauncherState,
+    assistant::{AssistantConnectionReport, AssistantFailure, AssistantModelInfo, AssistantModelList, controls, llm, profiles::Snapshot, replay, tools::{ToolSpec, ToolTier}},
+    errors::{AppResult, assistant::{ASSISTANT_API_KEY_REQUIRED, ASSISTANT_API_KEY_UNCONFIRMED, ASSISTANT_PROVIDER_ERROR}, expected},
+    models::assistant::Effort, state::LauncherState,
 };
 use reqwest::{Client, Url};
-use serde_json::{json, Value};
-use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use serde_json::{Value, json};
+use std::{collections::HashSet, time::{Duration, Instant}};
 
 impl AssistantFailure {
     pub(super) fn provider(status: Option<u16>, message: String) -> Self {
@@ -73,7 +69,7 @@ fn connection_key(
 ) -> Result<Option<String>, String> {
     let key = snapshot.key_for(state, url)?;
     if let Some(key) = &key {
-        crate::processes::register_secret(key);
+        crate::redaction::register_secret(key);
     }
     Ok(key)
 }
@@ -147,7 +143,7 @@ pub(super) async fn list_models(
 ) -> AppResult<AssistantModelList> {
     let provider = snapshot.profile.route.style();
     let base_url = snapshot.profile.route.base_url();
-    let base = llm::effective_base_url(provider, base_url);
+    let base = crate::models::assistant::effective_base_url(provider, base_url);
     let url = llm::resolve_models_url(provider, &base)?;
     let key = connection_key(state, snapshot, &url)?;
     let client =
@@ -193,7 +189,7 @@ pub(super) async fn probe(
         tools: false,
         failure: None,
     };
-    let base = llm::effective_base_url(provider, base_url);
+    let base = crate::models::assistant::effective_base_url(provider, base_url);
     let Ok(url) = llm::resolve_endpoint_url(provider, &base) else {
         return Ok(report.stopped("address"));
     };

@@ -1,24 +1,22 @@
 //! CurseForge integration uses only the user's own encrypted service key.
 //! API contract: https://docs.curseforge.com/rest-api/
+
 use crate::{
-    errors::{discover_error, discover_failure, expected, AppResult, DiscoverSource},
+    errors::{AppResult, DiscoverSource, curseforge::{CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, DEPENDENCY_INSTALL_FIRST, DEPENDENCY_MANUAL_DOWNLOAD, MANUAL_DOWNLOAD, NOT_FOUND}, discover_error, discover_failure, expected},
+    mod_metadata::refuse_duplicate_mod,
     models::{ResourceDependency, ResourceProject, ResourceProjectDetails, ResourceVersion},
-    resources::{
-        resource_transactions::{
-            self, DependencySource, InstallEntry, InstallSource, RequiredResolution, StagedFile,
-        },
-        Dependency as PlanDependency, FileHashes, ResourceFile, ResourceInstall, ResourceKind,
-        Version,
-    },
-    storage::{safe_join, validate_id, LauncherState},
+    resource_request::{ResourceKind, project_id},
+    resource_targets::{ManualDownload, ManualReason, ResourceTargetPlan, TargetCandidate, VersionLite},
+    resources::{Dependency as PlanDependency, FileHashes, ResourceFile, ResourceInstall, Version, resource_transactions::{self, DependencySource, InstallEntry, InstallSource, RequiredResolution, StagedFile}},
+    state::LauncherState,
+    storage::{safe_join, validate_id},
 };
 use futures_util::StreamExt;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha1::{Digest, Sha1};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    fs,
-    io::Read,
+    fs, io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -480,18 +478,6 @@ pub struct SearchResult {
     pub next_offset: u32,
 }
 
-pub(crate) fn project_id(value: &str) -> Result<u64, String> {
-    if value.is_empty() || value.len() > 10 || !value.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("CurseForge 项目标识须为正整数".into());
-    }
-    let id = value
-        .parse::<u32>()
-        .map_err(|_| "CurseForge 项目标识超出范围")?;
-    if id == 0 {
-        return Err("CurseForge 项目标识须大于零".into());
-    }
-    Ok(u64::from(id))
-}
 fn class_id(kind: &str) -> Result<u64, String> {
     match kind {
         "mod" => Ok(6),
@@ -568,7 +554,7 @@ fn api_client(state: &LauncherState) -> Result<reqwest::Client, String> {
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none());
-    crate::network::for_state_builder(state, builder)?
+    crate::state::for_state_builder(state, builder)?
         .build()
         .map_err(|_| "无法创建 CurseForge API 客户端".into())
 }
@@ -654,7 +640,7 @@ async fn send_json<T: DeserializeOwned>(
         return serde_json::from_slice(&bytes).map_err(|_| "CurseForge 数据格式无法解析".into());
     }
     let header = crate::curseforge_key::sensitive_cf_header(key)?;
-    let origin = crate::parts::origin(&reqwest::Url::parse(&base).map_err(|_| CF_UNREACHABLE)?);
+    let origin = crate::sources::origin(&reqwest::Url::parse(&base).map_err(|_| CF_UNREACHABLE)?);
     let mut attempt = 0;
     let bytes = loop {
         // A concurrent request can start a cooldown while we wait for our slot.
@@ -1762,7 +1748,7 @@ async fn download(
     directory: &Path,
     kind: ResourceKind,
     duplicates: Duplicates<'_>,
-    reuse: Option<&crate::parts::Reuse>,
+    reuse: Option<&crate::part_store::Reuse>,
     progress: Option<&crate::resources::ResourceProgress>,
 ) -> Result<StagedFile, String> {
     validate_id(&file.file_name)?;
@@ -1788,7 +1774,7 @@ async fn download(
             &format!("下载 {}", file.file_name),
         );
     }
-    crate::instances::checked_absolute(directory)?;
+    crate::storage::checked_absolute(directory)?;
     fs::create_dir_all(directory).map_err(|_| "无法创建资源目录")?;
     let target = safe_join(directory, &file.file_name)?;
     let staged = kind == ResourceKind::Mod && duplicates.stage().is_some();
@@ -1848,7 +1834,7 @@ async fn download(
             .fold(builder, |builder, host| builder.resolve(host, endpoints.cdn)),
         None => builder,
     };
-    let client = crate::network::for_state_builder(state, builder)?
+    let client = crate::state::for_state_builder(state, builder)?
         .build()
         .map_err(|_| "无法创建资源下载客户端")?;
     let temporary = safe_join(
@@ -1857,9 +1843,9 @@ async fn download(
     )?;
     let result = async {
         if !download_part(state, &client, &url, file, &expected, reuse, &temporary, progress).await? {
-            let origin = crate::parts::origin(&url);
+            let origin = crate::sources::origin(&url);
             let _connection = loop {
-                crate::request_pacing::wait_for_download(&state.control, &origin, CF_RATE_LIMITED).await?;
+                crate::download_io::wait_for_download(&state.control, &origin, CF_RATE_LIMITED).await?;
                 let permit = state.control.connection().await?;
                 if crate::request_pacing::cooldown(&origin).is_none() {
                     break permit;
@@ -1936,7 +1922,7 @@ async fn download(
             }
         }
         state.control.checkpoint().await?;
-        crate::instances::checked_absolute(directory)?;
+        crate::storage::checked_absolute(directory)?;
         let target = safe_join(directory, &file.file_name)?;
         if kind == ResourceKind::Mod {
             if let Some((aside, planned)) = duplicates.stage() {
@@ -1949,7 +1935,7 @@ async fn download(
             return Err("下载期间出现同名文件，现有文件未覆盖".into());
         }
         // H08: publish without replacing a file that appeared meanwhile.
-        crate::instances::publish_archive_file(&temporary, &target)
+        crate::storage::publish_archive_file(&temporary, &target)
             .map_err(|_| "无法提交已校验资源：目标文件已存在或无法写入，现有文件未覆盖")?;
         if let Some(reuse) = reuse {
             reuse.moved(&temporary, &target);
@@ -1994,23 +1980,23 @@ async fn download_part(
     url: &reqwest::Url,
     file: &CfFile,
     expected: &[(u32, String)],
-    reuse: Option<&crate::parts::Reuse>,
+    reuse: Option<&crate::part_store::Reuse>,
     temporary: &Path,
     progress: Option<&crate::resources::ResourceProgress>,
 ) -> Result<bool, String> {
     let key = expected
         .iter()
         .find(|(algo, _)| *algo == 1)
-        .and_then(|(_, hex)| crate::parts::PartKey::new(crate::parts::Algo::Sha1, hex, file.file_length))
-        .filter(|_| file.file_length >= crate::parts::RESUME_MIN);
+        .and_then(|(_, hex)| crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, hex, file.file_length))
+        .filter(|_| file.file_length >= crate::part_store::RESUME_MIN);
     let (Some(key), Some(reuse)) = (key, reuse) else { return Ok(false) };
     // Held by another download, or a parts folder that cannot be used.
     let Some(part) = reuse.store().open(&key, file.file_length).ok().flatten() else {
         return Ok(false);
     };
-    let origin = crate::parts::origin(url);
+    let origin = crate::sources::origin(url);
     if !part.complete() {
-        crate::request_pacing::wait_for_download(&state.control, &origin, CF_RATE_LIMITED).await?;
+        crate::download_io::wait_for_download(&state.control, &origin, CF_RATE_LIMITED).await?;
     }
     let mut slot = Some(part);
     let mut sha1 = Sha1::new();
@@ -2050,7 +2036,7 @@ async fn download_part(
         if let Some(http) = crate::request_pacing::HttpFailure::from_part(&error) {
             http.record(&origin, Duration::from_millis(500));
         }
-        if error == crate::parts::OVERRUN {
+        if error == crate::part_store::OVERRUN {
             // Bytes from an answer longer than the file are not continued.
             if let Some(part) = slot.take() {
                 part.discard();
@@ -2064,7 +2050,7 @@ async fn download_part(
         part.discard();
         return Err("CurseForge SHA-1 / MD5 或大小校验失败，文件未安装".into());
     }
-    crate::parts::publish_new_off_task(part, temporary)
+    crate::part_store::publish_new_off_task(part, temporary)
         .await
         .map_err(|_| "无法移入已校验的资源文件，原目录未改变")?;
     // Back to its part if the install does not complete.
@@ -2074,9 +2060,9 @@ async fn download_part(
 
 /// Moves a downloaded file to its `.disabled` name in the stage without
 /// replacing anything there; the stage's list of verified downloads follows.
-fn publish_disabled(downloaded: &Path, next: &Path, file_name: &str, reuse: Option<&crate::parts::Reuse>) -> Result<PathBuf, String> {
+fn publish_disabled(downloaded: &Path, next: &Path, file_name: &str, reuse: Option<&crate::part_store::Reuse>) -> Result<PathBuf, String> {
     let disabled = safe_join(next, &format!("{file_name}.disabled"))?;
-    crate::instances::publish_archive_file(downloaded, &disabled)
+    crate::storage::publish_archive_file(downloaded, &disabled)
         .map_err(|_| "已存在同名的停用文件，原目录未改变".to_string())?;
     if let Some(reuse) = reuse {
         reuse.moved(downloaded, &disabled);
@@ -2130,13 +2116,6 @@ fn set_aside_duplicate_mods(
     Ok(())
 }
 
-use crate::mod_metadata::refuse_duplicate_mod;
-use crate::resource_targets::{ManualDownload, ManualReason, ResourceTargetPlan, TargetCandidate, VersionLite};
-use crate::errors::curseforge::{
-    CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, DEPENDENCY_INSTALL_FIRST,
-    DEPENDENCY_MANUAL_DOWNLOAD, MANUAL_DOWNLOAD, NOT_FOUND,
-};
-
 async fn fetch_pinned_file(
     client: &reqwest::Client,
     key: &str,
@@ -2144,7 +2123,7 @@ async fn fetch_pinned_file(
     resource_type: &str,
     file_id: u64,
 ) -> AppResult<(Project, CfFile)> {
-    let id = self::project_id(project_id)?;
+    let id = crate::resource_request::project_id(project_id)?;
     if !(1..=u64::from(u32::MAX)).contains(&file_id) {
         return Err("CurseForge 文件标识无效".into());
     }
@@ -2343,9 +2322,9 @@ pub(crate) async fn create_with_pinned_file(
     state: &Arc<LauncherState>,
     app: Option<&tauri::AppHandle>,
     task_id: &str,
-    request: crate::downloads::ResourceRequest,
+    request: crate::resource_request::ResourceRequest,
 ) -> AppResult<crate::resources::ResourceInstanceResult> {
-    use crate::downloads::ResourceTarget;
+    use crate::resource_request::ResourceTarget;
     use crate::resources::{create_resource_instance_then_install, require_resource_stopped, resource_target,
         with_reserved_resource_task, ResourceProgress};
     let ResourceTarget::Create { game_version, loader, loader_version, name, file_id: Some(file_id), .. } = request.target.clone() else {
@@ -2609,7 +2588,7 @@ async fn install_prepared(
     } = prepared;
     progress.begin_plan(state, entries.iter().map(|entry| (entry.source.1.file_length, entry.keep.is_some())))?;
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
-    let parts = crate::resources::resource_parts(state, directory).map(crate::parts::Reuse::new);
+    let parts = crate::resources::resource_parts(state, directory).map(crate::part_store::Reuse::new);
     let reuse = parts.as_ref();
     let install_state = state.clone();
     let progress_ref = progress;
@@ -2661,7 +2640,7 @@ pub async fn install_curseforge_resource(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
-            use crate::downloads::{ResourceRequest, ResourceSource, ResourceTarget};
+            use crate::resource_request::{ResourceRequest, ResourceSource, ResourceTarget};
             let request = ResourceRequest {
                 source: ResourceSource::Curseforge, project_id, resource_type,
                 target: ResourceTarget::Existing { version_id, instance_id, file_id, resource_version_id: None },
@@ -2677,15 +2656,15 @@ pub(crate) async fn install_curseforge(
     state: &Arc<LauncherState>,
     app: Option<&tauri::AppHandle>,
     task_id: &str,
-    request: crate::downloads::ResourceRequest,
+    request: crate::resource_request::ResourceRequest,
 ) -> AppResult<ResourceInstall> {
-    use crate::downloads::ResourceTarget;
+    use crate::resource_request::ResourceTarget;
     let ResourceTarget::Existing { version_id, instance_id, file_id, .. } = request.target.clone() else {
         return Err("资源文件标识无效".into());
     };
     let (project_id, resource_type, retry) = (request.project_id.clone(), request.resource_type.clone(), request.clone());
     crate::resources::with_reserved_resource_task(state, task_id, request, async {
-        let id = self::project_id(&project_id)?;
+        let id = crate::resource_request::project_id(&project_id)?;
         let kind = ResourceKind::parse(&resource_type)?;
         crate::resources::require_resource_stopped(state, &version_id, instance_id.as_deref())?;
         let target =
@@ -2721,12 +2700,12 @@ pub(crate) async fn install_curseforge(
         } else {
             let file = newest_release(state, &client, &key, id, &minecraft, loader.as_deref(), None).await
                 .map_err(|error| discover_failure(DiscoverSource::CurseForge, error))?
-                .ok_or_else(|| crate::resources::no_compatible_version(&minecraft, loader.as_deref()))?;
+                .ok_or_else(|| crate::errors::resources::no_compatible_version(&minecraft, loader.as_deref()))?;
             crate::resources::pin_retry(state, task_id, &retry, crate::resources::Pin::Curseforge(file.id));
             file
         };
         if !compatible(&file, &minecraft, loader.as_deref()) {
-            return Err(crate::resources::no_compatible_version(&minecraft, loader.as_deref()));
+            return Err(crate::errors::resources::no_compatible_version(&minecraft, loader.as_deref()));
         }
         if let Some(refusal) = manual_install_refusal(&project.data, &file) {
             return Err(refusal.into());
@@ -2833,7 +2812,7 @@ async fn replace_with_file(
     let installed_name = if enabled { file.file_name.clone() } else { format!("{}.disabled", file.file_name) };
     let projects = vec![format!("cf:{}", project.id)];
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
-    let parts = crate::resources::resource_parts(state, directory).map(crate::parts::Reuse::new);
+    let parts = crate::resources::resource_parts(state, directory).map(crate::part_store::Reuse::new);
     let reuse = parts.as_ref();
     let expected = expected_hashes(file)?;
     let (id, (written, replaced)) = resource_transactions::stage_commit_checked(
@@ -2950,7 +2929,7 @@ async fn local_files(state: &LauncherState, directory: &Path, names: Vec<(String
         let file = tokio::task::spawn_blocking(move || {
             let scan = || {
                 let stat = fs::symlink_metadata(&path).ok()?;
-                if !stat.is_file() || crate::resources::linked(&stat) || stat.len() > MAX_FILE {
+                if !stat.is_file() || crate::storage::linked(&stat) || stat.len() > MAX_FILE {
                     return None;
                 }
                 let fingerprint = fingerprint::fingerprint_file_checked(&path, MAX_FILE, || {
@@ -3372,7 +3351,7 @@ pub(crate) async fn update_one(
         return Err(crate::errors::RESOURCE_NOT_NEWER.into());
     }
     if !compatible(&file, minecraft, loader) {
-        return Err(crate::resources::no_compatible_version(minecraft, loader));
+        return Err(crate::errors::resources::no_compatible_version(minecraft, loader));
     }
     let game_dir = directory.parent().ok_or("目标游戏目录无效")?;
     check_dependencies(state, &client, &key, &file, game_dir, minecraft, detected).await?;

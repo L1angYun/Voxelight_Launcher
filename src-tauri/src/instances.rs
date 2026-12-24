@@ -1,31 +1,23 @@
 //! Reversible instance metadata changes, cloning, personal backups and restoration.
-use crate::path_grants::{PathGrants, PathUse};
+
 use crate::{
-    errors::{AppError, AppResult, PROFILE_CONFLICT_PREFIX},
-    models::{Instance, Persisted},
-    modpacks::{
-        preflight_zip_file, ZipPreflightError, MAX_METADATA, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES,
-    },
-    storage::{retry_transient_io, safe_join, validate_id, LauncherState},
+    errors::{AppError, AppResult, PROFILE_CONFLICT_PREFIX, instances::{BACKUP_CHANGED, BACKUP_NO_SPACE_AVAILABLE, BACKUP_NO_SPACE_NEEDED, BACKUP_NO_SPACE_PREFIX, BASE_VERSION_UNKNOWN, LOADER_BACKUP_FAILED_PREFIX, TREE_SPECIAL_FILE, TREE_TOO_DEEP, TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES}},
+    game_folders::{probe_folders, probe_present_folder},
+    loader_switch::{owned_profile_key, release_loader_parent, set_loader_parent, set_loader_parent_hidden},
+    models::{Instance, LoaderSwitchIntent, Persisted, matches_version_folder, same_version_folder},
+    modpacks::{MAX_METADATA, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES, ZipPreflightError, preflight_zip_file},
+    path_grants::{PathGrants, PathUse},
+    staging::{StagingDirectory, old_stage, stage_lock_options, stage_token},
+    state::LauncherState,
+    storage::{checked_absolute, publish_archive_file, rename_owned_directory, retry_transient_io, safe_join, sha256_bytes, validate_id},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::{Read, Seek, Write},
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, fs, io::{Read, Seek, Write}, path::{Path, PathBuf}, sync::Arc};
 use tauri::State;
 use uuid::Uuid;
-use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
-use crate::errors::instances::{
-    BACKUP_CHANGED, BACKUP_NO_SPACE_AVAILABLE, BACKUP_NO_SPACE_NEEDED, BACKUP_NO_SPACE_PREFIX,
-    BASE_VERSION_UNKNOWN, LINKS_REFUSED, LOADER_BACKUP_FAILED_PREFIX, TREE_SPECIAL_FILE, TREE_TOO_DEEP,
-    TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES,
-};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MAX_TREE_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_TREE_FILES: usize = 100_000;
@@ -116,133 +108,6 @@ pub(crate) fn sync_checkpoint(state: &LauncherState) -> Result<(), String> {
     tokio::runtime::Handle::current().block_on(state.control.checkpoint())
 }
 
-pub(crate) fn validate_absolute_syntax(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err("文件或目录必须使用绝对路径".into());
-    }
-    for part in path.components() {
-        if matches!(
-            part,
-            std::path::Component::ParentDir | std::path::Component::CurDir
-        ) {
-            return Err("路径不能包含 . 或 ..".into());
-        }
-    }
-    Ok(())
-}
-
-/// Validate absolute user paths and reject links/junctions without following their targets.
-pub(crate) fn checked_absolute(path: &Path) -> Result<PathBuf, String> {
-    validate_absolute_syntax(path)?;
-    for part in path.ancestors() {
-        if let Ok(metadata) = fs::symlink_metadata(part) {
-            let mut link = metadata.file_type().is_symlink();
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                link |= metadata.file_attributes() & 0x400 != 0;
-            }
-            if link {
-                return Err(LINKS_REFUSED.into());
-            }
-        }
-    }
-    Ok(path.to_owned())
-}
-
-// Planned insertion in instances.rs, after checked_absolute.
-// Use only with verified absolute siblings, within an operation lock.
-#[cfg(windows)]
-pub(crate) fn rename_owned_directory(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::{Component, Prefix};
-    #[link(name = "Kernel32")]
-    unsafe extern "system" {
-        fn MoveFileW(source: *const u16, target: *const u16) -> i32;
-    }
-    // Windows extended-length paths preserve the existing long-path behavior.
-    fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
-        let path_wire = path.as_os_str().encode_wide();
-        let mut path = match path.components().next() {
-            Some(Component::Prefix(prefix)) => match prefix.kind() {
-                Prefix::Verbatim(_) | Prefix::VerbatimUNC(..) | Prefix::VerbatimDisk(_) => {
-                    path_wire.collect::<Vec<_>>()
-                }
-                Prefix::UNC(..) => r"\\?\UNC\"
-                    .encode_utf16()
-                    .chain(path_wire.skip(2))
-                    .collect(),
-                Prefix::Disk(_) => r"\\?\".encode_utf16().chain(path_wire).collect(),
-                _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
-            },
-            _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
-        };
-        if path.contains(&0) {
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
-        }
-        path.push(0);
-        Ok(path)
-    }
-    // Canonicalizing the already verified parent also converts slash spelling
-    // consistently and handles UNC before accessing its leaf.
-    fn native(path: &Path) -> std::io::Result<Vec<u16>> {
-        let invalid = std::io::ErrorKind::InvalidInput;
-        let parent = path.parent().ok_or(invalid)?;
-        let name = path.file_name().ok_or(invalid)?;
-        wide(&parent.canonicalize()?.join(name))
-    }
-    let (source, target) = (native(source)?, native(target)?);
-    // Both arguments are live, terminated UTF-16 strings; MoveFileW neither
-    // changes them nor replaces an occupied directory.
-    if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } != 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn rename_owned_directory(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::{
-        ffi::{c_char, c_int, c_uint, CString},
-        os::unix::ffi::OsStrExt,
-    };
-    #[cfg(target_os = "linux")]
-    unsafe extern "C" {
-        fn renameat2(
-            from_fd: c_int,
-            from: *const c_char,
-            to_fd: c_int,
-            to: *const c_char,
-            flags: c_uint,
-        ) -> c_int;
-    }
-    #[cfg(target_os = "macos")]
-    unsafe extern "C" {
-        fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
-    }
-    let source = CString::new(source.as_os_str().as_bytes())
-        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
-    let target = CString::new(target.as_os_str().as_bytes())
-        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
-    // Absolute, checked strings; the platform primitive refuses an already
-    // occupied target. No replace-based fallback on unsupported filesystems.
-    #[cfg(target_os = "linux")]
-    let result = unsafe { renameat2(-100, source.as_ptr(), -100, target.as_ptr(), 1) };
-    #[cfg(target_os = "macos")]
-    let result = unsafe { renamex_np(source.as_ptr(), target.as_ptr(), 4) };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub(crate) fn rename_owned_directory(_source: &Path, _target: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
-}
-
 /// A staged publish must contain exactly the files the plan or import
 /// inventoried. A cleanup, a failed write or an external deletion between the
 /// inventory and the rename must abort before the folder is published.
@@ -280,138 +145,24 @@ pub(crate) fn require_staged_file(stage: &Path, relative: &str) -> Result<(), St
     }
 }
 
-pub(crate) fn stage_token(name: &str, prefix: &str) -> Option<Uuid> {
-    let suffix = name.strip_prefix(prefix)?;
-    let token = Uuid::parse_str(suffix).ok()?;
-    (suffix == token.to_string()).then_some(token)
-}
-
-pub(crate) fn old_stage(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| modified.elapsed().ok())
-        .is_some_and(|age| age > std::time::Duration::from_secs(24 * 60 * 60))
-}
-
-pub(crate) fn set_directory_time(path: &Path, time: std::time::SystemTime) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.access_mode(0x100).custom_flags(0x02000000); // FILE_WRITE_ATTRIBUTES on a directory
-    }
-    options.open(path)?.set_modified(time)
-}
-
-#[cfg(test)]
-pub(crate) fn age_directory(path: &Path, age: std::time::Duration) {
-    set_directory_time(path, std::time::SystemTime::now() - age).unwrap();
-}
-
-#[cfg(test)]
-pub(crate) fn make_directory_old(path: &Path) {
-    age_directory(path, std::time::Duration::from_secs(25 * 3600));
-}
-
-// Own only a directory we created exclusively. Recursive removal on Drop skips
-// a replaced root link and never guesses ownership of old leftover directories.
-pub(crate) struct StagingDirectory(PathBuf, bool, Option<fs::File>);
-
-fn stage_lock_options() -> fs::OpenOptions {
-    let mut options = fs::OpenOptions::new();
-    options.read(true).write(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(0x1 | 0x2); // No unlink while a handle is open.
-    }
-    options
-}
-
-impl StagingDirectory {
-    pub(crate) fn create(path: PathBuf) -> Result<Self, String> {
-        Self::create_inner(path, false)
-    }
-
-    /// A sibling lock stays out of the inventory and can remain open through
-    /// the final directory rename on Windows.
-    pub(crate) fn create_locked(path: PathBuf) -> Result<Self, String> {
-        Self::create_inner(path, true)
-    }
-
-    fn create_inner(path: PathBuf, locked: bool) -> Result<Self, String> {
-        checked_absolute(&path)?;
-        let parent = path.parent().ok_or("暂存目录无效")?;
-        fs::create_dir_all(parent).map_err(|e| format!("无法创建暂存父目录：{e}"))?;
-        let lock = if locked {
-            let file = stage_lock_options().create_new(true).open(path.with_extension("lock"))
-                .map_err(|e| format!("无法创建独立暂存目录：{e}"))?;
-            file.try_lock().map_err(|e| format!("无法创建独立暂存目录：{e}"))?;
-            Some(file)
-        } else {
-            None
-        };
-        if let Err(e) = fs::create_dir(&path) {
-            if lock.is_some() {
-                drop(lock);
-                let _ = fs::remove_file(path.with_extension("lock"));
-            }
-            return Err(format!("无法创建独立暂存目录：{e}"));
-        }
-        Ok(Self(path, true, lock))
-    }
-
-    fn save_intent(
-        &mut self, state: &LauncherState, folder: &Path, intent: &RestoreIntent, files: &[FileRecord],
-    ) -> Result<(), String> {
-        // The lock can outlive both the intent and the pack manifest.
-        let saved = RestoreLock {
-            token: intent.token,
-            instance_id: intent.after.id.clone(),
-            original: intent.original.clone(),
-            published: published_hash(intent.token, &intent.after, files)?,
-        };
-        let lock = self.2.as_mut().ok_or("暂存目录无效")?;
-        lock.write_all(&stage_profile(state))
-            .and_then(|_| lock.write_all(&serde_json::to_vec(&saved)?))
-            .and_then(|_| lock.sync_all())
-            .map_err(|e| format!("无法保存恢复记录：{e}"))?;
-        write_intent(folder, intent)?;
-        self.preserve();
-        Ok(())
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.0
-    }
-
-    pub(crate) fn preserve(&mut self) {
-        self.1 = false;
-    }
-
-    /// Publishing does not imply that this guard still owns the old name. If
-    /// the final move fails, preserve the finished recovery copy at that name.
-    pub(crate) fn publish(&mut self, target: &Path) -> std::io::Result<()> {
-        self.preserve();
-        rename_owned_directory(self.path(), target)
-    }
-}
-
-impl Drop for StagingDirectory {
-    fn drop(&mut self) {
-        if checked_absolute(&self.0).is_err() {
-            return;
-        }
-        if self.1 {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-        if self.2.is_some() && matches!(self.0.try_exists(), Ok(false)) {
-            drop(self.2.take());
-            let _ = fs::remove_file(self.0.with_extension("lock"));
-        }
-    }
+fn save_intent(
+    stage: &mut StagingDirectory, state: &LauncherState, folder: &Path, intent: &RestoreIntent, files: &[FileRecord],
+) -> Result<(), String> {
+    // The lock can outlive both the intent and the pack manifest.
+    let saved = RestoreLock {
+        token: intent.token,
+        instance_id: intent.after.id.clone(),
+        original: intent.original.clone(),
+        published: published_hash(intent.token, &intent.after, files)?,
+    };
+    let lock = stage.lock_file().ok_or("暂存目录无效")?;
+    lock.write_all(&stage_profile(state))
+        .and_then(|_| lock.write_all(&serde_json::to_vec(&saved)?))
+        .and_then(|_| lock.sync_all())
+        .map_err(|e| format!("无法保存恢复记录：{e}"))?;
+    write_intent(folder, intent)?;
+    stage.preserve();
+    Ok(())
 }
 
 fn stage_profile(state: &LauncherState) -> [u8; 32] {
@@ -624,7 +375,7 @@ pub(crate) fn instance(data: &Persisted, id: &str) -> Result<Instance, String> {
 
 pub(crate) fn instance_root(state: &LauncherState) -> Result<PathBuf, String> {
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     let instances = safe_join(&root, "instances")?;
     fs::create_dir_all(&instances).map_err(|e| format!("无法创建实例目录：{e}"))?;
     checked_absolute(&instances)
@@ -880,14 +631,14 @@ fn conversion_target_name(
     requested: Option<&str>,
 ) -> Result<String, String> {
     if let Some(name) = requested.filter(|name| !name.trim().is_empty()) {
-        let name = crate::commands::validate_version_folder_name(name)?;
+        let name = crate::storage::validate_version_folder_name(name)?;
         if crate::commands::folder_name_taken(root, &name) {
             return Err("实例文件夹名已存在，请换一个名称".into());
         }
         return Ok(name);
     }
     let display = current.name.trim();
-    if let Ok(name) = crate::commands::validate_version_folder_name(display) {
+    if let Ok(name) = crate::storage::validate_version_folder_name(display) {
         return Ok(crate::commands::unique_version_folder_name(root, &name, ""));
     }
     Ok(crate::commands::default_instance_name(
@@ -929,7 +680,7 @@ fn conversion_target(journal: &ConversionJournal) -> Result<PathBuf, String> {
 fn configured_folder_for_root(config: &crate::models::Config, root: &Path) -> String {
     let identity = normalized_folder_identity(&root.to_string_lossy());
     for folder in config.game_folder_roots() {
-        if let Ok(configured) = crate::processes::configured_game_root(Path::new(&folder)) {
+        if let Ok(configured) = crate::storage::configured_game_root(Path::new(&folder)) {
             if normalized_folder_identity(&configured.to_string_lossy()) == identity {
                 return folder;
             }
@@ -1044,7 +795,7 @@ fn list_game_folder(config: &mut crate::models::Config, folder: &str) {
 }
 
 fn configured_game_root(path: &Path) -> Result<PathBuf, String> {
-    crate::processes::configured_game_root(path)
+    crate::storage::configured_game_root(path)
 }
 
 fn conversion_profile_path(journal: &ConversionJournal, target: &Path) -> Result<PathBuf, String> {
@@ -1254,15 +1005,15 @@ fn convert_managed_instance_using(
         return Err("此实例已经是标准版本文件夹，无需转换".into());
     }
     require_no_pending_restore(state, instance_id)?;
-    let root = crate::processes::configured_game_root(Path::new(&data.config.game_directory))?;
+    let root = crate::storage::configured_game_root(Path::new(&data.config.game_directory))?;
     // A record may spell its folder through the configured, junctioned or
     // symlinked game folder. game_directory rebases it onto the canonical
     // root, so only that root follows a link, never a folder below it.
-    let source = crate::minecraft::game_directory(&data.config, &current.version_id, Some(&current))?;
+    let source = crate::instance_paths::game_directory(&data.config, &current.version_id, Some(&current))?;
     // Only launcher-managed folders are converted automatically.
-    let instances_dir = crate::processes::canonical_game_directory(&safe_join(&root, "instances")?)?;
-    let identity = crate::processes::canonical_game_directory(&source)?;
-    let relative = crate::processes::directory_tail(&identity, &instances_dir)
+    let instances_dir = crate::storage::canonical_game_directory(&safe_join(&root, "instances")?)?;
+    let identity = crate::storage::canonical_game_directory(&source)?;
+    let relative = crate::storage::directory_tail(&identity, &instances_dir)
         .ok_or_else(|| crate::errors::INSTANCE_CONVERT_UNSUPPORTED.to_owned())?;
     let mut parts = relative.components();
     if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
@@ -1332,7 +1083,7 @@ fn convert_managed_instance_using(
     {
         let id = &current.version_id;
         let path = safe_join(&root, &format!("versions/{id}/{id}.json"))?;
-        let child = crate::minecraft::parse_json(&crate::minecraft::read_local_profile(&path, id)?)?;
+        let child = crate::minecraft::parse_json(&crate::storage::read_local_profile(&path, id)?)?;
         Value::Object(crate::commands::copy_profile_metadata(&child, &name, None, id))
     } else {
         crate::commands::instance_profile_value(&root, &name, &game_version, &current.version_id, loader)?
@@ -1421,38 +1172,6 @@ pub(crate) fn normalized_folder_identity(folder: &str) -> String {
     crate::models::normalized_game_folder_path(folder)
 }
 
-pub(crate) fn matches_version_folder(record: &Instance, folder: &str, version: &str) -> bool {
-    record.is_version_folder()
-        && crate::models::same_game_folder_path(&record.game_folder, folder)
-        && same_version_folder(Path::new(folder), &record.version_id, version)
-}
-
-/// An old spelling is valid only if both names still resolve to one directory.
-pub(crate) fn same_version_folder(root: &Path, id: &str, version: &str) -> bool {
-    if id == version {
-        return true;
-    }
-    if !cfg!(windows) {
-        return false;
-    }
-    let same_name = if id.is_ascii() && version.is_ascii() {
-        id.eq_ignore_ascii_case(version)
-    } else {
-        id.chars().flat_map(char::to_uppercase).eq(version.chars().flat_map(char::to_uppercase))
-    };
-    if !same_name {
-        return false;
-    }
-    // Case-sensitive directories can contain both spellings.
-    let identity = |name: &str| {
-        safe_join(root, &format!("versions/{name}"))
-            .ok()?
-            .canonicalize()
-            .ok()
-    };
-    identity(version).is_some_and(|path| identity(id) == Some(path))
-}
-
 pub(crate) fn set_version_directory(record: &mut Instance, directory: &str) {
     if let Some(relative) = record.icon_path.as_deref().and_then(|path| {
         crate::instance_icon::pack_icon_relative(Path::new(&record.game_directory), Path::new(path))
@@ -1460,26 +1179,6 @@ pub(crate) fn set_version_directory(record: &mut Instance, directory: &str) {
         record.icon_path = Some(crate::storage::display_profile_path(&Path::new(directory).join(relative)));
     }
     record.game_directory = crate::storage::display_profile_path(Path::new(directory));
-}
-
-/// Profile ownership hash lookup key: the path spelling is normalized, the
-/// file content is not.
-pub(crate) fn owned_profile_key(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    #[cfg(windows)]
-    {
-        text.to_ascii_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        text
-    }
-}
-
-pub(crate) fn sha256_bytes(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
 }
 
 /// Record a version profile Voxelight wrote so a later scan and launch can
@@ -1636,85 +1335,6 @@ pub(crate) fn restore_instance_inner(
     })
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static FOLDER_PROBE: std::cell::Cell<Option<Box<dyn FnOnce(&Path) -> std::io::Result<()> + Send>>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// The folder itself must be there: an instance in it is about to start.
-fn probe_present_folder(path: &Path) -> std::io::Result<()> {
-    let root = path.canonicalize()?;
-    if crate::adopt::is_scannable_local_path(&root) {
-        fs::read_dir(root)?;
-    }
-    Ok(())
-}
-
-/// A folder that does not exist yet on a drive that is there is an empty
-/// folder, such as `.minecraft` before the first game. Only a missing drive,
-/// or a folder link whose target is gone, is disconnected.
-fn probe_game_root(path: &Path) -> std::io::Result<()> {
-    probe_present_folder(path).or_else(|error| {
-        if folder_is_missing(&error) && crate::processes::canonical_existing_ancestor(path).is_ok() {
-            Ok(())
-        } else {
-            Err(error)
-        }
-    })
-}
-
-fn folder_is_missing(error: &std::io::Error) -> bool {
-    error.kind() == std::io::ErrorKind::NotFound
-        || (cfg!(windows) && matches!(error.raw_os_error(), Some(3 | 15 | 21)))
-}
-
-/// Which folders are confirmed missing. All of them share one short wait, and
-/// a folder that is slow to answer counts as connected.
-pub(crate) fn disconnected_folders(
-    folders: &[String],
-    probe: impl Fn(&Path) -> std::io::Result<()> + Send + Sync + 'static,
-) -> Vec<bool> {
-    let probe = std::sync::Arc::new(probe);
-    let (send, receive) = std::sync::mpsc::channel();
-    for (index, folder) in folders.iter().enumerate() {
-        let path = PathBuf::from(folder);
-        let (send, probe) = (send.clone(), probe.clone());
-        let _ = std::thread::Builder::new().spawn(move || {
-            let missing = crate::adopt::is_scannable_local_path(&path)
-                && validate_absolute_syntax(&path).is_ok()
-                && probe(&path).is_err_and(|error| folder_is_missing(&error));
-            let _ = send.send((index, missing));
-        });
-    }
-    drop(send);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
-    let mut missing = vec![false; folders.len()];
-    while let Ok((index, gone)) =
-        receive.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-    {
-        missing[index] = gone;
-    }
-    missing
-}
-
-fn probe_folders(folders: &[String], probe: fn(&Path) -> std::io::Result<()>) -> Vec<bool> {
-    #[cfg(test)]
-    if let Some(hook) = FOLDER_PROBE.take() {
-        let hook = std::sync::Mutex::new(Some(hook));
-        return disconnected_folders(folders, move |path| {
-            let hook = hook.lock().unwrap().take();
-            hook.map_or_else(|| probe(path), |hook| hook(path))
-        });
-    }
-    disconnected_folders(folders, probe)
-}
-
-/// Only a confirmed missing local drive hides instances.
-pub(crate) fn game_folders_disconnected(folders: &[String]) -> Vec<bool> {
-    probe_folders(folders, probe_game_root)
-}
-
 /// A confirmed missing local folder blocks Play, whether its drive is away or
 /// the folder was moved.
 pub(crate) fn game_folder_missing(folder: &str) -> bool {
@@ -1798,7 +1418,7 @@ pub(crate) fn local_version_java_major(
     version_id: &str,
 ) -> Option<u32> {
     for folder in version_game_roots(data) {
-        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
+        let Ok(root) = crate::storage::configured_game_root(Path::new(&folder)) else {
             continue;
         };
         if let Some(major) = local_profile_java_major(state, data, &root, version_id) {
@@ -1838,7 +1458,7 @@ pub(crate) fn installed_java_majors(
 ) -> Option<std::collections::HashSet<u32>> {
     let mut majors = std::collections::HashSet::new();
     for folder in version_game_roots(data) {
-        let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
+        let Ok(root) = crate::storage::configured_game_root(Path::new(&folder)) else {
             continue;
         };
         for version in crate::minecraft::scan_versions_at_root_with_owned(
@@ -1876,7 +1496,7 @@ fn scan_folders_once(
     }
     let mut scans = Vec::new();
     for folder in folders {
-        match crate::processes::configured_game_root(Path::new(&folder)) {
+        match crate::storage::configured_game_root(Path::new(&folder)) {
             Ok(root) => {
                 let versions = crate::minecraft::scan_versions_at_root_with_owned(
                     &root,
@@ -2007,7 +1627,7 @@ fn scan_folders_once(
                 if !crate::models::same_game_folder_path(&record.game_folder, &scan.configured) {
                     // The configured spelling changed; keep the same record and
                     // re-root its stored game directory under the new spelling.
-                    if let Some(relative) = crate::processes::directory_tail(
+                    if let Some(relative) = crate::storage::directory_tail(
                         Path::new(&record.game_directory),
                         Path::new(&record.game_folder),
                     ) {
@@ -2881,7 +2501,7 @@ pub(crate) fn resolve_instance_game_version(
     // An unrelated profile in the active folder can have the same name.
     crate::commands::require_active_loader_folder(&config, current)
         .map_err(|_| format!("{}{}", crate::errors::RETRY_OTHER_FOLDER_PREFIX, current.game_folder))?;
-    if let Ok(root) = crate::processes::configured_game_root(Path::new(&config.game_directory)) {
+    if let Ok(root) = crate::storage::configured_game_root(Path::new(&config.game_directory)) {
         if let Ok((game_version, _)) = crate::resources::context_for_version_for(state, &root, &current.version_id) {
             validate_id(&game_version)?;
             return Ok(game_version);
@@ -2893,63 +2513,6 @@ pub(crate) fn resolve_instance_game_version(
         return Ok(current.version_id.clone());
     }
     Err(BASE_VERSION_UNKNOWN.into())
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LoaderSwitchIntent {
-    profile: String,
-    original: String,
-    replacement: String,
-    loader: String,
-    loader_version: String,
-    derived_from: Option<String>,
-}
-
-fn set_loader_parent(data: &mut Persisted, index: usize, derived_from: Option<String>) {
-    let value = &mut data.instances[index];
-    if value.derived_from != derived_from {
-        let released = std::mem::replace(&mut value.derived_from, derived_from);
-        let game_folder = value.game_folder.clone();
-        if let Some(parent) = released {
-            release_loader_parent(data, &parent, &game_folder);
-        }
-    }
-}
-
-/// Run under the profile lock before the first scan. Never grant ownership
-/// to an external edit, or infer a switch from just the folder name.
-pub(crate) fn recover_loader_switches(data: &mut Persisted) -> bool {
-    let mut changed = false;
-    for (id, intent) in std::mem::take(&mut data.pending_loader_switches) {
-        let Some(index) = data.instances.iter().position(|item| item.id == id && item.is_version_folder()) else {
-            changed = true;
-            continue;
-        };
-        let item = &data.instances[index];
-        let folder = &item.version_id;
-        let live = crate::processes::configured_game_root(Path::new(&item.game_folder))
-            .and_then(|root| safe_join(&root, &format!("versions/{folder}/{folder}.json")))
-            .ok()
-            .filter(|path| owned_profile_key(path) == intent.profile)
-            .and_then(|path| crate::minecraft::read_local_profile(&path, folder).ok());
-        let Some(bytes) = live else {
-            // An offline game folder can be checked on a later start.
-            data.pending_loader_switches.insert(id, intent);
-            continue;
-        };
-        changed = true;
-        let hash = sha256_bytes(&bytes);
-        if hash == intent.replacement {
-            data.owned_profiles.insert(intent.profile, hash);
-            data.instances[index].loader = intent.loader;
-            data.instances[index].loader_version = intent.loader_version;
-            set_loader_parent(data, index, intent.derived_from);
-        } else if hash != intent.original {
-            eprintln!("[voxelight/instances] profile changed during loader switch for {id}");
-        }
-    }
-    changed
 }
 
 /// The loader metadata write. Only record_loader_change calls it, after the
@@ -2993,7 +2556,7 @@ fn apply_instance_loader_update_using(
         || switchable && effective_loader(&current).is_some_and(|loader| !loader.embedded && installs(&loader));
     let refreshed = match repaired {
         Some(loader) if loader.embedded => {
-            let root = crate::processes::configured_game_root(Path::new(&current.game_folder))?;
+            let root = crate::storage::configured_game_root(Path::new(&current.game_folder))?;
             crate::commands::refresh_loader_libraries(state, &root, &current, new_version_id, &normalized_loader)?
                 .map(|profile| (root, profile))
         }
@@ -3086,34 +2649,6 @@ fn apply_instance_loader_update_using(
     result
 }
 
-/// The loader folder a named instance hid becomes a normal version again once
-/// no visible instance in its game folder derives from it any more.
-pub(crate) fn release_loader_parent(data: &mut Persisted, parent: &str, game_folder: &str) {
-    let still_derived = data.instances.iter().any(|other| {
-        !other.hidden
-            && other.folder_missing_since.is_none()
-            && other
-                .derived_from
-                .as_deref()
-                .is_some_and(|value| value.eq_ignore_ascii_case(parent))
-            && crate::models::same_game_folder_path(&other.game_folder, game_folder)
-    });
-    if still_derived {
-        return;
-    }
-    set_loader_parent_hidden(data, parent, game_folder, false);
-}
-
-fn set_loader_parent_hidden(data: &mut Persisted, parent: &str, game_folder: &str, hidden: bool) {
-    if let Some(record) = data.instances.iter_mut().find(|other| {
-        other.is_version_folder()
-            && other.version_id.eq_ignore_ascii_case(parent)
-            && crate::models::same_game_folder_path(&other.game_folder, game_folder)
-    }) {
-        record.hidden = hidden;
-    }
-}
-
 /// The loader a version folder starts with, read from its files.
 pub(crate) struct EffectiveLoader {
     kind: String,
@@ -3124,10 +2659,10 @@ pub(crate) struct EffectiveLoader {
 
 /// `None` when the profile cannot be read, or names another loader or build than its parent.
 fn effective_loader(current: &Instance) -> Option<EffectiveLoader> {
-    let root = crate::processes::configured_game_root(Path::new(&current.game_folder)).ok()?;
+    let root = crate::storage::configured_game_root(Path::new(&current.game_folder)).ok()?;
     let id = &current.version_id;
     let path = safe_join(&root, &format!("versions/{id}/{id}.json")).ok()?;
-    let bytes = crate::minecraft::read_local_profile(&path, id).ok()?;
+    let bytes = crate::storage::read_local_profile(&path, id).ok()?;
     let profile = crate::merged_profile::normalized(crate::minecraft::parse_json(&bytes).ok()?);
     let parent = crate::merged_profile::parent(&profile, id)?;
     let (game, loader, build) = crate::resources::installed_version(&root, parent).ok()?;
@@ -3547,7 +3082,7 @@ pub(crate) fn list_instance_backups_for_state(
     let current = instance(&data, instance_id)?;
     let folder = backup_folder(state, instance_id)?;
     let mut history = backup_history(&folder, instance_id)?;
-    let resolved = crate::minecraft::game_directory(&data.config, &current.version_id, Some(&current));
+    let resolved = crate::instance_paths::game_directory(&data.config, &current.version_id, Some(&current));
     let live = resolved.as_deref().unwrap_or_else(|_| Path::new(&current.game_directory));
     history.recovery = match read_intent(&folder) {
         Ok(Some(intent)) => Some(intent_paths(&intent, &current, live).map_or_else(
@@ -3597,7 +3132,7 @@ pub async fn change_instance_loader(
 
 fn stopped_instance_directory(state: &LauncherState, value: &Instance) -> Result<PathBuf, String> {
     let config = state.snapshot()?.config;
-    let directory = crate::minecraft::game_directory(&config, &value.version_id, Some(value))?;
+    let directory = crate::instance_paths::game_directory(&config, &value.version_id, Some(value))?;
     let identity = state.games.require_directory_stopped(&directory, Some(&value.id), false)?;
     crate::storage::to_process_path(&identity)
 }
@@ -3610,7 +3145,7 @@ fn clone_inner(state: &LauncherState, instance_id: &str, name: &str) -> Result<I
     let token = uuid::Uuid::new_v4().to_string();
     let staging = safe_join(&root, &format!(".clone-{token}"))?;
     let destination = safe_join(&root, &token)?;
-    if crate::processes::directory_tail(&root, &source).is_some() {
+    if crate::storage::directory_tail(&root, &source).is_some() {
         return Err(
             "共享游戏根目录不能直接作为独立实例克隆，请先导出个人备份。独立实例可正常克隆。".into(),
         );
@@ -3701,11 +3236,6 @@ fn packs_too_small(file: &mut fs::File, size: u64) -> std::io::Result<bool> {
         }
     }
     Ok(packed.finish()?.0 <= enough)
-}
-
-/// No replacement even if a file appeared after an earlier path check.
-pub(crate) fn publish_archive_file(source: &Path, destination: &Path) -> std::io::Result<()> {
-    rename_owned_directory(source, destination)
 }
 
 fn write_archive_controlled(
@@ -3852,7 +3382,7 @@ fn write_backup(
     validate_id(&value.id)?;
     let root = checked_absolute(&state.data_dir.join("instance-backups"))?;
     let folder = safe_join(&root, &value.id)?;
-    if crate::processes::directory_tail(&folder, &source).is_some() {
+    if crate::storage::directory_tail(&folder, &source).is_some() {
         return Err("备份目录不能位于被备份的实例内部".into());
     }
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -4377,7 +3907,7 @@ pub fn list_instance_backups(
     let current = instance(&data, &instance_id)?;
     let folder = backup_folder(&state, &instance_id)?;
     let mut history = backup_history(&folder, &instance_id)?;
-    let resolved = crate::minecraft::game_directory(&data.config, &current.version_id, Some(&current));
+    let resolved = crate::instance_paths::game_directory(&data.config, &current.version_id, Some(&current));
     let live = resolved.as_deref().unwrap_or_else(|_| Path::new(&current.game_directory));
     history.recovery = match read_intent(&folder) {
         Ok(Some(intent)) => Some(intent_paths(&intent, &current, live).map_or_else(
@@ -4670,13 +4200,13 @@ fn restore_directory(state: &LauncherState, config: &crate::models::Config, curr
     require_no_pending_conversion(state, current)?;
     crate::commands::require_isolated_instance(current)
         .map_err(crate::errors::expected)?;
-    let directory = crate::minecraft::game_directory(config, &current.version_id, Some(current))?;
+    let directory = crate::instance_paths::game_directory(config, &current.version_id, Some(current))?;
     let target = state.games.require_directory_stopped(&directory, Some(&current.id), false)?;
-    let configured = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
-    let configured = crate::processes::canonical_game_directory(&configured)?;
-    let profile = crate::processes::canonical_game_directory(&state.data_dir)?;
+    let configured = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
+    let configured = crate::storage::canonical_game_directory(&configured)?;
+    let profile = crate::storage::canonical_game_directory(&state.data_dir)?;
     let source = build_checkout();
-    let contains = |parent: &Path, child: &Path| crate::processes::directory_tail(child, parent).is_some();
+    let contains = |parent: &Path, child: &Path| crate::storage::directory_tail(child, parent).is_some();
     let overlaps = |a: &Path, b: &Path| contains(a, b) || contains(b, a);
     // Only an independent instance directory can be replaced in place.
     if contains(&target, &configured) || overlaps(&target, &profile) || source.as_deref().is_some_and(|source| contains(&target, source)) {
@@ -4689,7 +4219,7 @@ fn restore_directory(state: &LauncherState, config: &crate::models::Config, curr
 /// replace; it may not exist where the build runs.
 #[cfg(any(test, debug_assertions))]
 fn build_checkout() -> Option<PathBuf> {
-    crate::processes::canonical_game_directory(Path::new(env!("CARGO_MANIFEST_DIR"))).ok()
+    crate::storage::canonical_game_directory(Path::new(env!("CARGO_MANIFEST_DIR"))).ok()
 }
 
 /// A release build names no folder of the machine that built it: the path
@@ -4825,14 +4355,14 @@ fn recover_with_state(
         // backup at an instance path owned by a configured game folder.
         let data = state.snapshot()?;
         let owned = data.config.game_folder_roots().iter().any(|folder| {
-            let Ok(root) = crate::processes::configured_game_root(Path::new(folder)) else { return false };
+            let Ok(root) = crate::storage::configured_game_root(Path::new(folder)) else { return false };
             let relative = if current.is_version_folder() {
                 format!("versions/{}", current.version_id)
             } else {
                 format!("instances/{}", current.id)
             };
             safe_join(&root, &relative).is_ok_and(|path| {
-                crate::processes::directory_tail(&paths.live, &path).is_some_and(|tail| tail.as_os_str().is_empty())
+                crate::storage::directory_tail(&paths.live, &path).is_some_and(|tail| tail.as_os_str().is_empty())
             })
         });
         let (_, backup) = original.as_ref().ok_or("恢复记录与当前实例不一致")?;
@@ -5134,7 +4664,7 @@ fn restore_inner_using(
         original,
         selected: identify_archive(selected_id, &metadata)?,
     };
-    staging.save_intent(state, &folder, &intent, &metadata.files)?;
+    save_intent(&mut staging, state, &folder, &intent, &metadata.files)?;
 
     swap_instance_directory_using(
         state,
@@ -5323,7 +4853,7 @@ fn commit_pack_update_using(
         original: Some(original),
         selected: RestoreIdentity { id: token, manifest_sha256 },
     };
-    let durable = sync_checkpoint(state).and_then(|()| staging.save_intent(state, &folder, &intent, &actual));
+    let durable = sync_checkpoint(state).and_then(|()| save_intent(&mut staging, state, &folder, &intent, &actual));
     if let Err(error) = durable {
         let _ = fs::remove_file(pack_manifest_path(&folder, token)?);
         return Err(error.into());
@@ -5431,7 +4961,7 @@ pub(crate) fn export_zip_inner(
     {
         return Err("个人备份导出路径必须以 .zip 结尾".into());
     }
-    if crate::processes::directory_tail(&output, &source).is_some() {
+    if crate::storage::directory_tail(&output, &source).is_some() {
         return Err("备份文件不能写入正在备份的实例目录".into());
     }
     let files = collect_instance_files_controlled(&source, Some(state))?;

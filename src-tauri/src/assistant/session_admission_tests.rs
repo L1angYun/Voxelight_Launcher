@@ -1,11 +1,10 @@
-use super::Signal;
 use crate::assistant::{
     llm::run_turn_tests::{block_on, fixture},
+    session::Signal,
     tools::{self, Admission, PermissionTier, ToolExecError},
 };
 use serde_json::json;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 const ADMITTED: Admission = Admission {
     permission: PermissionTier::FullAccess,
@@ -373,7 +372,7 @@ fn an_approved_retry_retains_its_issuing_turn_deadline() {
 
 #[test]
 fn cancelling_an_active_install_after_expiry_preserves_the_download_error() {
-    use crate::downloads::{ResourceRequest, ResourceSource, ResourceTarget, CANCELLED};
+    use crate::{downloads::CANCELLED, resource_request::{ResourceRequest, ResourceSource, ResourceTarget}};
 
     block_on(async {
         for revoke in [false, true] {

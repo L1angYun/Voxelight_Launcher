@@ -1,10 +1,5 @@
-use crate::downloads::DownloadControl;
-use std::{
-    fs,
-    future::Future,
-    io,
-    path::{Path, PathBuf},
-};
+use crate::{downloads::DownloadControl, request_pacing::{RETRY_BUDGET, wait_for_origin}};
+use std::{fs, future::Future, io, path::{Path, PathBuf}};
 
 pub(crate) async fn cancellable<F: Future>(
     control: Option<&DownloadControl>,
@@ -76,7 +71,7 @@ impl DownloadPart {
     /// conflict the part is still owned and removed on drop.
     pub(crate) fn publish_new(mut self, target: &Path) -> io::Result<()> {
         drop(self.file.take());
-        crate::instances::publish_archive_file(
+        crate::storage::publish_archive_file(
             self.path
                 .as_ref()
                 .expect("download part owns an unpublished path"),
@@ -98,4 +93,13 @@ impl Drop for DownloadPart {
             remove_part(&path);
         }
     }
+}
+
+pub(crate) async fn wait_for_download(
+    control: &crate::downloads::DownloadControl,
+    origin: &str,
+    limited: &str,
+) -> Result<(), String> {
+    control.during_cancellable_io(wait_for_origin(origin, RETRY_BUDGET))
+        .await?.map_err(|_| limited.to_owned())
 }

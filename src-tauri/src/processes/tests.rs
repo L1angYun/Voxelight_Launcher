@@ -6,7 +6,7 @@ fn a_game_folder_on_a_missing_drive_is_reported_as_such() {
         .find(|letter| !std::path::Path::new(&format!("{letter}:\\")).exists())
         .expect("a free drive letter");
     let folder = format!("{letter}:\\games\\versions\\1.20.1");
-    let error = crate::errors::expected(super::canonical_game_directory(std::path::Path::new(&folder)).unwrap_err());
+    let error = crate::errors::expected(crate::storage::canonical_game_directory(std::path::Path::new(&folder)).unwrap_err());
     assert_eq!(error.code, "gameFolder.unavailable");
     assert_eq!(error.params["reason"], "driveMissing");
 }
@@ -108,7 +108,7 @@ fn diagnostic_report_locale_keys_cover_every_kind_without_relying_on_fallback() 
 
 #[test]
 fn diagnostic_report_english_includes_plain_instance_and_keeps_excerpt_redacted() {
-    let excerpt = super::redact("access_token=fixture-credential");
+    let excerpt = crate::redaction::redact("access_token=fixture-credential");
     let report = super::render_diagnostic_report(
         super::DiagnosisKind::Memory, false, "1.21.1", Some("fixture-instance"), &excerpt, "fixture-time",
     );
@@ -121,7 +121,7 @@ fn diagnostic_report_english_includes_plain_instance_and_keeps_excerpt_redacted(
 
 #[test]
 fn a_version_only_log_and_diagnosis_use_the_instance_isolation() {
-    let holder = crate::instances::StagingDirectory::create(
+    let holder = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -139,7 +139,7 @@ fn a_version_only_log_and_diagnosis_use_the_instance_isolation() {
         ..crate::models::Config::default()
     };
     config.normalize_game_folders();
-    let state = crate::storage::LauncherState::test_fixture(
+    let state = crate::state::LauncherState::test_fixture(
         holder.path().join("data"),
         crate::models::Persisted {
             config,
@@ -187,7 +187,7 @@ fn r4_configured_junction_resolves_before_validation_of_instance_children() {
     impl Drop for Junction {
         fn drop(&mut self) { let _ = std::fs::remove_dir(&self.0); }
     }
-    let owned = crate::instances::StagingDirectory::create(
+    let owned = crate::staging::StagingDirectory::create(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/game-path-tests")
             .join(uuid::Uuid::new_v4().to_string())
     ).unwrap();
@@ -207,22 +207,26 @@ fn r4_configured_junction_resolves_before_validation_of_instance_children() {
     let config = crate::models::Config {
         game_directory: root.display().to_string(), version_isolation: true, ..Default::default()
     };
-    let version = crate::minecraft::game_directory(&config, "1.20.1", None).unwrap();
+    let version = crate::instance_paths::game_directory(&config, "1.20.1", None).unwrap();
     assert_eq!(version, physical.join("games/versions/1.20.1"));
     let game = root.join("instances/game");
     let instance = crate::models::Instance {
         id: "game".into(), game_directory: game.display().to_string(),
         version_id: "1.20.1".into(), ..Default::default()
     };
-    let resolved = crate::minecraft::game_directory(&config, "1.20.1", Some(&instance)).unwrap();
+    let resolved = crate::instance_paths::game_directory(&config, "1.20.1", Some(&instance)).unwrap();
     assert_eq!(resolved, physical.join("games/instances/game"));
     std::fs::create_dir_all(resolved.parent().unwrap()).unwrap();
     let _child_junction = junction(&resolved, &physical);
-    assert!(crate::minecraft::game_directory(&config, "1.20.1", Some(&instance)).is_err(),
+    assert!(crate::instance_paths::game_directory(&config, "1.20.1", Some(&instance)).is_err(),
         "links below the approved root must remain forbidden");
 }
-use super::*;
 use chrono::TimeZone;
+use crate::{
+    launch_files::latest_stamp, processes::*,
+    redaction::{REGISTERED_SECRET_LIMIT, SecretRegistry, register_launch_credentials, register_secret},
+    running_games::TrackedGame,
+};
 
 struct GameLogFixture {
     root: PathBuf,
@@ -902,7 +906,7 @@ fn game_log_refuses_a_junction_at_logs() {
 
 #[test]
 fn diagnostics_report_accepts_mixed_case_txt_and_leaves_other_extensions_unwritten() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/diagnostic-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -919,7 +923,7 @@ fn diagnostics_report_accepts_mixed_case_txt_and_leaves_other_extensions_unwritt
 
 #[test]
 fn diagnostics_create_new_preserves_an_existing_file() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/diagnostic-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -1025,7 +1029,7 @@ fn recording_a_patched_game_logs_once_and_supplies_the_saved_diagnostics() {
 fn recovered_game_guards_directories_and_credits_one_session() {
     use std::fs;
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let holder = crate::instances::StagingDirectory::create(
+        let holder = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
@@ -1102,8 +1106,8 @@ fn recovered_game_guards_directories_and_credits_one_session() {
 }
 
 #[cfg(windows)]
-fn ended_session() -> (crate::storage::SameRootFixture, RunningGame, PathBuf) {
-    let fixture = crate::storage::SameRootFixture::new();
+fn ended_session() -> (crate::state::SameRootFixture, RunningGame, PathBuf) {
+    let fixture = crate::state::SameRootFixture::new();
     let mut game = RunningGame::new(
         &uuid::Uuid::new_v4().to_string(), std::process::id(), &fixture.instance.version_id,
         Some(fixture.instance.id.clone()), &fixture.game, fixture.root(),
@@ -1295,7 +1299,7 @@ fn a_failed_playtime_save_keeps_the_final_session_for_one_retry() {
 #[test]
 fn follow_game_record_failure_stops_child_without_publishing_tagged_logs() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let holder = crate::instances::StagingDirectory::create(
+        let holder = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
@@ -1324,7 +1328,7 @@ fn follow_game_record_failure_stops_child_without_publishing_tagged_logs() {
 fn dead_reused_and_damaged_game_records_are_removed_without_stopping_a_live_process() {
     use std::fs;
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let holder = crate::instances::StagingDirectory::create(
+        let holder = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
@@ -1362,7 +1366,7 @@ fn dead_reused_and_damaged_game_records_are_removed_without_stopping_a_live_proc
 fn an_unreadable_game_record_keeps_the_running_game_guard_until_a_retry_settles_it() {
     use std::{fs, os::windows::fs::OpenOptionsExt};
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let holder = crate::instances::StagingDirectory::create(
+        let holder = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
@@ -1880,7 +1884,7 @@ fn launch_registers_its_credentials_before_passing_them_to_the_game() {
     let (_, launch) = source.split_once("async fn launch_prepared(").unwrap();
     let (launch, _) = launch.split_once("\n}").unwrap();
     let registered = launch
-        .find("crate::processes::register_launch_credentials(access_token, player_uuid);")
+        .find("crate::redaction::register_launch_credentials(access_token, player_uuid);")
         .expect("launch registers the token it passes to the game");
     assert!(registered < launch.find("(\"auth_access_token\", access_token)").unwrap());
     let session = launch.find("let session = legacy_session(access_token, player_uuid);").unwrap();

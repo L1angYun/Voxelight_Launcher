@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use std::{collections::{BTreeSet, HashMap}, fs::{self, File}, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock}, time::SystemTime};
 use zip::ZipArchive;
 
+
 const METADATA_LIMIT: usize = 256 * 1024;
 const ICON_LIMIT: usize = 512 * 1024;
 const JAR_LIMIT: u64 = 1024 * 1024 * 1024;
@@ -77,7 +78,7 @@ fn read_entry(zip: &mut ZipArchive<File>, name: &str, limit: usize) -> Option<Ve
 
 fn open_jar(path: &Path) -> Option<ZipArchive<File>> {
     let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || crate::resources::linked(&meta) || meta.len() > JAR_LIMIT { return None; }
+    if !meta.is_file() || crate::storage::linked(&meta) || meta.len() > JAR_LIMIT { return None; }
     let mut zip = ZipArchive::new(File::open(path).ok()?).ok()?;
     inspect_zip_reader(&mut zip, JAR_LIMIT, JAR_LIMIT, None).ok()?;
     Some(zip)
@@ -394,7 +395,7 @@ modId = "ignored"
 modId = "support"
 mandatory = true
 "#;
-        let holder = crate::instances::StagingDirectory::create(
+        let holder = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
         for (loader, file) in [("forge", "META-INF/mods.toml"), ("neoforge", "META-INF/neoforge.mods.toml")] {
@@ -546,7 +547,7 @@ pub(crate) fn overlapping_jars(
         let name = entry.file_name().to_string_lossy().into_owned();
         if path == skip || !name.to_ascii_lowercase().ends_with(".jar") { continue; }
         let Ok(stat) = fs::symlink_metadata(&path) else { continue; };
-        if !stat.is_file() || crate::resources::linked(&stat) { continue; }
+        if !stat.is_file() || crate::storage::linked(&stat) { continue; }
         // The kept file under another spelling (case on Windows and macOS, or
         // another Unicode form) is still the kept file.
         if skip_size == Some(stat.len()) && same_file(&path, skip) { continue; }

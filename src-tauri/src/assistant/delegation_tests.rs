@@ -1,6 +1,7 @@
 use super::*;
 use std::time::Duration;
 
+
 fn request(arguments: Value) -> RawToolCall {
     RawToolCall {
         id: "one".into(),
@@ -120,7 +121,7 @@ fn child_facts_need_successful_observations_and_a_bounded_schema() {
 #[test]
 fn child_redacts_task_report_and_fact_values_after_json_decoding() {
     let secret = "private-delegation-test-93847";
-    crate::processes::register_secret(secret);
+    crate::redaction::register_secret(secret);
     let task = Task::parse(&request(json!({"task":format!("check {secret}")}))).unwrap();
     assert!(!task.task.contains(secret));
     let report = json!({"status":"partial","summary":format!("ok\u{202e}{secret}"),"facts":[{"source":"get_memory_overview","value":secret}],"unknowns":[secret]});

@@ -10,11 +10,9 @@
 //! with exactly `/P /UPDATE /R` (and `/D=` naming the running launcher's
 //! installation folder), then clean up. A failure writes helper.log,
 //! shows the error with the log path and starts the old launcher again.
-use super::process::{self, Identity};
-use std::ffi::OsString;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+
+use crate::updates::process::{self, Identity};
+use std::{ffi::OsString, io::Write, path::{Path, PathBuf}, time::Duration};
 
 pub(crate) const ARGUMENT: &str = "--update-helper";
 pub(crate) const INSTALLER_ARGS: [&str; 3] = ["/P", "/UPDATE", "/R"];
@@ -163,7 +161,7 @@ pub(crate) fn install_destination(launcher: &Path) -> Option<PathBuf> {
     // project in its license inventory, independent of the installed version.
     let inventory = folder.join("licenses/dependency-inventory.json");
     for path in [folder.join("uninstall.exe"), folder.join("licenses/THIRD_PARTY_NOTICES.md"), inventory.clone()] {
-        if !crate::instances::checked_absolute(&path).ok()?.is_file() {
+        if !crate::storage::checked_absolute(&path).ok()?.is_file() {
             return None;
         }
     }

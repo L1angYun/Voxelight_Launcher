@@ -1,5 +1,6 @@
 use std::path::Path;
 
+
 const RAW_BUILTIN: Option<&str> = option_env!("VOXELIGHT_CF_API_KEY");
 const PREFIX: &str = "$2a$10$";
 pub(crate) const CURSEFORGE_SECRET_KEY: &str = "curseforge-api-key";
@@ -170,7 +171,7 @@ mod tests {
 
     #[test]
     fn c4_effective_key_passes_the_builtin_through() {
-        let fixture = crate::instances::StagingDirectory::create(
+        let fixture = crate::staging::StagingDirectory::create(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/cf-key-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();

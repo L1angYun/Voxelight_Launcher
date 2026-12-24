@@ -10,13 +10,14 @@
 //!   integrity failure never does;
 //! - the final name is committed without replacing anything (H08), then the
 //!   file is reopened deny-write and hashed again.
-use super::manifest::Package;
-use super::sources::{file_url, get_file, FetchError, Transport};
-use super::{Preference, Source};
+
+use crate::updates::{
+    Preference, Source, manifest::Package,
+    sources::{FetchError, Transport, file_url, get_file},
+};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{path::{Path, PathBuf}, time::Duration};
 
 const READ_IDLE: Duration = Duration::from_secs(8);
 const TOTAL: Duration = Duration::from_secs(10 * 60);
@@ -46,7 +47,7 @@ fn ordinary_directory(path: &Path) -> bool {
 
 /// Every existing ancestor is an ordinary directory (no junction or link).
 pub(crate) fn checked_ancestors(path: &Path) -> bool {
-    crate::instances::validate_absolute_syntax(path).is_ok()
+    crate::storage::validate_absolute_syntax(path).is_ok()
         && path.ancestors().filter(|ancestor| ancestor.exists()).all(ordinary_directory)
 }
 

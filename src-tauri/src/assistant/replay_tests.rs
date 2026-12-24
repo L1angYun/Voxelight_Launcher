@@ -1,5 +1,4 @@
-use super::super::profiles::{Effort, Route};
-use super::*;
+use crate::{assistant::replay::*, models::assistant::{Effort, Route}};
 
 fn profile(preset: &str, model: &str) -> ModelProfile {
     ModelProfile {

@@ -1,12 +1,13 @@
-use crate::path_grants::{PathGrants, PathUse};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use crate::{
-    errors::{expected, AppResult},
+    errors::{AppResult, expected},
     models::Config,
-    storage::LauncherState,
+    path_grants::{PathGrants, PathUse},
+    state::LauncherState,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{fs, io::Write, path::Path, sync::Arc};
 use tauri::State;
+
 fn image(path: &Path) -> Result<String, String> {
     if !path.is_absolute() {
         return Err("背景图片需要本地绝对路径".into());
@@ -138,7 +139,7 @@ fn read_config_preset(
         return Err("请选择本启动器导出的配置预设".into());
     }
     let original = value["config"].as_object().ok_or("config 必须是对象")?;
-    let migrated = crate::storage::migrate_state_json(serde_json::json!({
+    let migrated = crate::state::migrate_state_json(serde_json::json!({
         "config": value["config"].clone(),
     }))?;
     let fields = migrated["config"].as_object().ok_or("config 必须是对象")?;

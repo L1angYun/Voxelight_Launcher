@@ -1,6 +1,7 @@
 
 use super::*;
 
+
 #[test]
 fn failed_export_removes_partial_file_and_allows_retry_without_overwriting() {
     use std::io::{Error, ErrorKind, Write};
@@ -35,7 +36,7 @@ fn export_preserves_a_destination_created_during_the_write() {
 
 #[test]
 fn v2_server_jar_and_folder_grants_take_only_their_kind_and_peeking_keeps_them() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let jar = root.path().join("paper.jar");
@@ -74,7 +75,7 @@ fn v2_server_jar_and_folder_grants_take_only_their_kind_and_peeking_keeps_them()
 
 #[test]
 fn c5_native_grants_scope_each_file_to_intent_and_window_and_consume_once() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -104,7 +105,7 @@ fn c5_native_grants_scope_each_file_to_intent_and_window_and_consume_once() {
 
 #[test]
 fn c5_native_resource_grants_are_consumed_atomically() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -125,7 +126,7 @@ fn c5_native_resource_grants_are_consumed_atomically() {
 
 #[test]
 fn u2_datapack_grants_accept_only_zip_files_and_consume_atomically() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -149,7 +150,7 @@ fn u2_datapack_grants_accept_only_zip_files_and_consume_atomically() {
 
 #[test]
 fn u3_dropped_files_mint_scoped_grants_only_for_supported_regular_files() {
-    let root = crate::instances::StagingDirectory::create(
+    let root = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -186,14 +187,14 @@ fn u3_dropped_files_mint_scoped_grants_only_for_supported_regular_files() {
     assert!(table.peek_at(PathUse::Skin, &dropped.skins[0], "main", now).is_err());
 }
 
-fn drop_fixture() -> crate::instances::StagingDirectory {
-    crate::instances::StagingDirectory::create(
+fn drop_fixture() -> crate::staging::StagingDirectory {
+    crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap()
 }
 
-fn fixture_file(root: &crate::instances::StagingDirectory, name: &str) -> PathBuf {
+fn fixture_file(root: &crate::staging::StagingDirectory, name: &str) -> PathBuf {
     let path = root.path().join(name);
     fs::write(&path, name.as_bytes()).unwrap();
     path

@@ -1,10 +1,11 @@
 
 use super::*;
 
+
 #[test]
 fn runtime_stage_cannot_shadow_an_existing_runtime_or_publish_missing_files() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let fixture = crate::instances::StagingDirectory::create(
+        let fixture = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
         let data = fixture.path();
@@ -47,7 +48,7 @@ fn runtime_stage_cannot_shadow_an_existing_runtime_or_publish_missing_files() {
 
 #[test]
 fn runtime_cleanup_skips_active_recent_and_unrelated_folders() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
     let active = create_runtime_stage(fixture.path()).unwrap();
@@ -69,7 +70,7 @@ fn runtime_cleanup_skips_active_recent_and_unrelated_folders() {
 
 #[test]
 fn java_discovery_sees_the_active_profile_runtime_without_executing_candidate() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/core-tests")
             .join(format!("managed-java-{}", uuid::Uuid::new_v4())),
@@ -98,7 +99,7 @@ fn java_discovery_sees_the_active_profile_runtime_without_executing_candidate() 
 #[test]
 fn managed_java_aliases_share_one_candidate_and_cannot_bypass_verification() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let fixture = crate::instances::StagingDirectory::create(
+        let fixture = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
                 .join(format!("java-alias-{}", uuid::Uuid::new_v4())),
         ).unwrap();
@@ -137,7 +138,7 @@ fn managed_java_aliases_share_one_candidate_and_cannot_bypass_verification() {
 
 #[test]
 fn h1_long_path_does_not_hide_managed_java() {
-    let data = crate::instances::StagingDirectory::create(
+    let data = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
             .join(format!("long-path-{}", uuid::Uuid::new_v4())),
     ).unwrap();
@@ -152,7 +153,7 @@ fn h1_long_path_does_not_hide_managed_java() {
 #[test]
 fn a_managed_runtime_that_lost_a_listed_file_is_not_reused() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let fixture = crate::instances::StagingDirectory::create(
+        let fixture = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
                 .join(format!("damaged-java-{}", uuid::Uuid::new_v4())),
         ).unwrap();
@@ -234,14 +235,14 @@ fn a_managed_runtime_that_lost_a_listed_file_is_not_reused() {
 const RUNTIME_MARKER_TEST: &str = ".voxelight-last-used";
 
 struct RuntimeSweepFixture {
-    _holder: crate::instances::StagingDirectory,
+    _holder: crate::staging::StagingDirectory,
     data: PathBuf,
     game: PathBuf,
 }
 
 impl RuntimeSweepFixture {
     fn new() -> Self {
-        let holder = crate::instances::StagingDirectory::create(
+        let holder = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/core-tests")
                 .join(format!("runtime-sweep-{}", uuid::Uuid::new_v4())),
@@ -257,7 +258,7 @@ impl RuntimeSweepFixture {
     fn state(
         &self,
         mutate: impl FnOnce(&mut crate::models::Persisted),
-    ) -> crate::storage::LauncherState {
+    ) -> crate::state::LauncherState {
         let config = crate::models::Config {
             game_directory: self.game.to_string_lossy().into_owned(),
             java_auto_download: true,
@@ -267,7 +268,7 @@ impl RuntimeSweepFixture {
         config.normalize_game_folders();
         let mut persisted = crate::models::Persisted { config, ..Default::default() };
         mutate(&mut persisted);
-        crate::storage::LauncherState::test_fixture(
+        crate::state::LauncherState::test_fixture(
             self.data.clone(),
             persisted,
             crate::storage::test_client(),
@@ -304,7 +305,7 @@ fn set_age(path: &Path, age: Duration) {
     file.set_modified(std::time::SystemTime::now() - age).unwrap();
 }
 
-fn sweep_runtimes(state: &crate::storage::LauncherState) {
+fn sweep_runtimes(state: &crate::state::LauncherState) {
     crate::modpacks::cleanup_stale_pack_staging(state);
 }
 
@@ -758,7 +759,7 @@ fn runtime_sweep_removes_only_removing_uuid_folders_from_runtime_staging() {
 
 #[test]
 fn picking_a_managed_runtime_refreshes_the_last_used_marker() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/core-tests")
             .join(format!("runtime-pick-{}", uuid::Uuid::new_v4())),

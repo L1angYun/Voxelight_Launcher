@@ -56,3 +56,9 @@ impl Error {
         }
     }
 }
+
+impl From<Error> for super::AppError {
+    fn from(error: Error) -> Self {
+        Self::new(error.code())
+    }
+}

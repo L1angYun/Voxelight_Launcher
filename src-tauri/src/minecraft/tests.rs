@@ -1,5 +1,9 @@
 
-use super::*;
+use crate::{
+    instance_paths::version_instance_for_launch, minecraft::*,
+    parts::range_server::{RangeServer, Scripted},
+    sources::{BMCLAPI_HOST, BMCLAPI_ORIGIN, mapped_bmclapi_url, validate_mirror_file_redirect},
+};
 
 #[test]
 fn custom_jvm_paths_keep_backslashes_and_group_quotes() {
@@ -232,7 +236,7 @@ fn semicolons_cannot_split_classpath_entries() {
     let error = crate::errors::expected(result.unwrap_err());
     assert_eq!(error.code, "launch.classpathSeparator");
     assert!(error.params["path"].as_str().unwrap().ends_with("Pack;Old.jar"));
-    assert_eq!(crate::commands::validate_version_folder_name("Pack;Old").unwrap_err(),
+    assert_eq!(crate::storage::validate_version_folder_name("Pack;Old").unwrap_err(),
         crate::errors::INSTANCE_FOLDER_NAME_INVALID);
 }
 
@@ -523,7 +527,7 @@ fn m07_child_reader_drops_an_oversized_record_without_losing_the_next_line() {
 
 #[test]
 fn m07_unusable_native_metadata_does_not_create_an_extraction_directory() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -547,7 +551,7 @@ fn m07_native_extraction_rejects_links_traversal_and_expansion_before_writing() 
         ("relative", "越界"),
         ("declared-size", "解压超出大小限制"),
     ] {
-        let fixture = crate::instances::StagingDirectory::create(
+        let fixture = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
         ).unwrap();
@@ -591,10 +595,10 @@ fn m07_native_extraction_rejects_links_traversal_and_expansion_before_writing() 
 }
 
 /// A game folder with one library to unpack and one that the game unpacks itself.
-fn native_fixture() -> (crate::instances::StagingDirectory, PathBuf, PathBuf, Value) {
+fn native_fixture() -> (crate::staging::StagingDirectory, PathBuf, PathBuf, Value) {
     use std::io::Write;
     use zip::{write::SimpleFileOptions, ZipWriter};
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
     ).unwrap();
@@ -696,7 +700,7 @@ fn other_libraries_get_a_folder_of_their_own() {
     let custom = first.with_file_name("natives-custom");
     fs::create_dir(&custom).unwrap();
     for folder in [&first, &custom] {
-        crate::instances::age_directory(folder, std::time::Duration::from_secs(31 * 24 * 60 * 60));
+        crate::staging::age_directory(folder, std::time::Duration::from_secs(31 * 24 * 60 * 60));
     }
     prepare(&updated);
     assert!(!first.exists(), "unused for a month");
@@ -705,7 +709,7 @@ fn other_libraries_get_a_folder_of_their_own() {
 
 #[test]
 fn m08_scan_rejects_oversized_version_profile_before_parsing_it() {
-    let fixture = crate::instances::StagingDirectory::create(
+    let fixture = crate::staging::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/core-tests")
             .join(uuid::Uuid::new_v4().to_string()),
@@ -1609,7 +1613,7 @@ fn a_merged_version_kept_only_as_patches_prepares() {
 #[test]
 fn a_copied_complete_profile_uses_its_sources_verified_client() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let holder = crate::instances::StagingDirectory::create(source_test_directory("copied-base")).unwrap();
+        let holder = crate::staging::StagingDirectory::create(source_test_directory("copied-base")).unwrap();
         let state = Arc::new(source_test_state(holder.path()));
         let root = holder.path().join("game");
         let official = serde_json::to_vec(&json!({
@@ -1647,7 +1651,7 @@ fn a_copied_complete_profile_uses_its_sources_verified_client() {
 #[test]
 fn a_copy_whose_minecraft_version_nobody_names_starts_as_it_was_written() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let holder = crate::instances::StagingDirectory::create(source_test_directory("unnamed-copy")).unwrap();
+        let holder = crate::staging::StagingDirectory::create(source_test_directory("unnamed-copy")).unwrap();
         let state = Arc::new(source_test_state(holder.path()));
         let root = holder.path().join("game");
         cache_manifest(&state, &manifest_fixture(vec![json!({
@@ -1674,7 +1678,7 @@ fn a_copy_whose_minecraft_version_nobody_names_starts_as_it_was_written() {
 #[test]
 fn a_rescan_keeps_an_unnamed_launcher_owned_copy_launchable() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let holder = crate::instances::StagingDirectory::create(source_test_directory("unnamed-copy-rescan")).unwrap();
+        let holder = crate::staging::StagingDirectory::create(source_test_directory("unnamed-copy-rescan")).unwrap();
         let state = Arc::new(source_test_state(holder.path()));
         let root = holder.path().join("game");
         cache_manifest(&state, &manifest_fixture(vec![json!({
@@ -2573,7 +2577,7 @@ fn base_client_uses_the_verified_private_copy_and_repairs_owned_files() {
         assert_eq!(fs::read(&public).unwrap(), client);
         fs::write(&public, b"old").unwrap();
         state.update(|data| {
-            data.owned_profiles.insert(crate::instances::owned_profile_key(&public), crate::instances::sha256(&public)?);
+            data.owned_profiles.insert(crate::loader_switch::owned_profile_key(&public), crate::instances::sha256(&public)?);
             Ok(())
         }).unwrap();
         prepare("source-test").await.unwrap();
@@ -3799,7 +3803,7 @@ fn c8_matching_digest_with_the_wrong_size_is_rejected() {
         let body = b"fixture bytes";
         let route = "/maven.minecraftforge.net/net/test/sized.jar";
         let server = TestServer::new(&[(route, 200, body)]);
-        let dir = crate::instances::StagingDirectory::create(Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("vx-c8-size-{}", uuid::Uuid::new_v4()))).unwrap();
+        let dir = crate::staging::StagingDirectory::create(Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("vx-c8-size-{}", uuid::Uuid::new_v4()))).unwrap();
         let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
         let file = Download {
             path: dir.path().join("sized.jar"),
@@ -3818,7 +3822,7 @@ fn c8_matching_digest_with_the_wrong_size_is_rejected() {
 fn c8_failed_candidates_never_put_the_url_query_in_the_error() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let server = TestServer::new(&[]);
-        let dir = crate::instances::StagingDirectory::create(Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("vx-c8-errors-{}", uuid::Uuid::new_v4()))).unwrap();
+        let dir = crate::staging::StagingDirectory::create(Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("vx-c8-errors-{}", uuid::Uuid::new_v4()))).unwrap();
         let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
         let file = Download {
             path: dir.path().join("lib.jar"),
@@ -3845,7 +3849,7 @@ fn u0259_refused_mirror_fallback_persists_sanitized_warning() {
             (mirror_route, 403, b"fixture-private-upstream-detail"),
             (official_route, 200, b"[1]"),
         ]);
-        let dir = crate::instances::StagingDirectory::create(
+        let dir = crate::staging::StagingDirectory::create(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/core-tests")
                 .join(uuid::Uuid::new_v4().to_string()),
@@ -3939,7 +3943,7 @@ fn loader_mirror_rejects_mismatched_installer_bytes_then_fetches_publisher_jar()
         let digest = format!("{:x}", Sha1::digest(valid));
         let server = TestServer::new(&[(sha_route, 200, digest.as_bytes()), (mirror_route, 200, invalid), (official_route, 200, valid)]);
         let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
-        let dir = crate::instances::StagingDirectory::create(Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("vx-c8-mirror-{}", uuid::Uuid::new_v4()))).unwrap();
+        let dir = crate::staging::StagingDirectory::create(Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join(format!("vx-c8-mirror-{}", uuid::Uuid::new_v4()))).unwrap();
         let resolver = server.resolver();
         let file = Download {
             path: dir.path().join("fixture-installer.jar"),
@@ -4986,7 +4990,7 @@ fn unavailable_preferred_java_uses_compatible_install_only_for_transport_failure
         let index_error = fetch_bytes_candidates_resolved(
             &client, JAVA_RUNTIME_INDEX, 4096, "auto", &resolver, None, parse_json,
         ).await.unwrap_err();
-        let dir = crate::instances::StagingDirectory::create(source_test_directory("java-fallback")).unwrap();
+        let dir = crate::staging::StagingDirectory::create(source_test_directory("java-fallback")).unwrap();
         let file = Download {
             path: dir.path().join("java.exe"),
             sha1: format!("{:x}", Sha1::digest(b"fixture")),
@@ -5506,8 +5510,6 @@ fn official_metadata_schema_and_real_download_smoke() {
     });
 }
 
-use crate::parts::range_server::{RangeServer, Scripted};
-
 /// 3 MiB of bytes that differ by position, so a misplaced byte changes the hash.
 fn u0266_bytes(size: usize) -> Vec<u8> {
     (0..size).map(|index| (index * 31 % 251) as u8).collect()
@@ -5515,7 +5517,7 @@ fn u0266_bytes(size: usize) -> Vec<u8> {
 
 struct U0266 {
     directory: PathBuf,
-    store: crate::parts::PartStore,
+    store: crate::part_store::PartStore,
     file: Download,
 }
 
@@ -5524,7 +5526,7 @@ impl U0266 {
         let directory = source_test_directory(&format!("u0266-{label}"));
         fs::create_dir_all(directory.join("game")).unwrap();
         Self {
-            store: crate::parts::PartStore::new(directory.join(".launcher-temp").join("parts")),
+            store: crate::part_store::PartStore::new(directory.join(".launcher-temp").join("parts")),
             file: Download {
                 path: directory.join("game").join("client.jar"),
                 url: "https://piston-data.mojang.com/v1/objects/fixture/client.jar".into(),
@@ -5631,9 +5633,9 @@ fn u0266_a_corrupted_prefix_fails_the_check_and_one_full_download_follows() {
     let fixture = U0266::new("corrupt", &bytes);
     let server = RangeServer::new(vec![Scripted::partial(&bytes, MIB, "\"v1\""), Scripted::ok(&bytes, "\"v1\"")]);
     // A part from this server with one damaged byte, as a disk or another program might leave it.
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
     let mut part = fixture.store.open(&key, bytes.len() as u64).unwrap().unwrap();
-    let origin = crate::parts::Validator { origin: format!("http://{}", server.address), etag: Some("\"v1\"".into()), last_modified: None };
+    let origin = crate::part_store::Validator { origin: format!("http://{}", server.address), etag: Some("\"v1\"".into()), last_modified: None };
     part.restart(origin).unwrap();
     let mut kept = bytes[..MIB].to_vec();
     kept[10] ^= 1;
@@ -5684,7 +5686,7 @@ fn u0266_a_cancelled_download_keeps_its_part_outside_the_target_and_resumes_next
 fn u0266_a_part_held_elsewhere_falls_back_to_a_whole_download() {
     let bytes = u0266_bytes(MIB + 10);
     let fixture = U0266::new("held", &bytes);
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
     let held = fixture.store.open(&key, bytes.len() as u64).unwrap().unwrap();
     let server = RangeServer::new(vec![Scripted::ok(&bytes, "\"v1\"")]);
     assert!(block_on(fixture.run(&server, DownloadPolicy::Uncapped)).unwrap());
@@ -5745,9 +5747,9 @@ fn u0266_a_discarded_part_gets_one_fresh_fetch_from_the_same_source() {
     let bytes = u0266_bytes(2 * MIB);
     let fixture = U0266::new("discard-auto", &bytes);
     // A complete part that fails its check: discarded without a request.
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
     let mut part = fixture.store.open(&key, bytes.len() as u64).unwrap().unwrap();
-    part.restart(crate::parts::Validator::default()).unwrap();
+    part.restart(crate::part_store::Validator::default()).unwrap();
     let mut damaged = bytes.clone();
     damaged[0] ^= 1;
     part.append(&damaged).unwrap();
@@ -5815,7 +5817,7 @@ fn u0266_the_launcher_picks_parts_through_the_canonical_game_root() {
     let game = directory.join("Game");
     fs::create_dir_all(&game).unwrap();
     let spelled = PathBuf::from(game.to_string_lossy().to_ascii_lowercase());
-    let canonical = crate::processes::configured_game_root(&game).unwrap();
+    let canonical = crate::storage::configured_game_root(&game).unwrap();
     let mut data = crate::models::Persisted::default();
     data.config.game_directory = spelled.to_string_lossy().into_owned();
     let state = LauncherState::test_fixture(directory.join("profile"), data, crate::storage::test_client());
@@ -5950,11 +5952,11 @@ fn u0266_a_later_source_never_throws_away_bytes_an_earlier_source_added() {
     let official = RangeServer::new(vec![]);
     let resolve = two_servers(&official, &mirror);
     // The new server listens elsewhere: point the kept bytes at it, as the same host would be.
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
     let mut part = fixture.store.open(&key, bytes.len() as u64).unwrap().unwrap();
     let mut kept = vec![0u8; 0];
     part.hash_prefix(|piece| kept.extend_from_slice(piece)).unwrap();
-    part.restart(crate::parts::Validator { origin: format!("http://{}", mirror.address), etag: Some("\"m\"".into()), last_modified: None }).unwrap();
+    part.restart(crate::part_store::Validator { origin: format!("http://{}", mirror.address), etag: Some("\"m\"".into()), last_modified: None }).unwrap();
     part.append(&kept).unwrap();
     drop(part);
     assert!(block_on(run_routed(&fixture, &resolve, "bmclapi")).unwrap());
@@ -5967,9 +5969,9 @@ fn u0266_a_later_source_never_throws_away_bytes_an_earlier_source_added() {
 fn u0266_bytes_left_by_another_source_in_an_earlier_run_still_restart_from_zero() {
     let bytes = u0266_bytes(2 * MIB);
     let fixture = U0266::new("foreign", &bytes);
-    let key = crate::parts::PartKey::new(crate::parts::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
+    let key = crate::part_store::PartKey::new(crate::part_store::Algo::Sha1, &fixture.file.sha1, bytes.len() as u64).unwrap();
     let mut part = fixture.store.open(&key, bytes.len() as u64).unwrap().unwrap();
-    part.restart(crate::parts::Validator { origin: "https://bmclapi2.bangbang93.com".into(), etag: Some("\"v1\"".into()), last_modified: None }).unwrap();
+    part.restart(crate::part_store::Validator { origin: "https://bmclapi2.bangbang93.com".into(), etag: Some("\"v1\"".into()), last_modified: None }).unwrap();
     part.append(&bytes[..MIB]).unwrap();
     drop(part);
     // "auto": official first. Its first try restarts the foreign part (not charged),

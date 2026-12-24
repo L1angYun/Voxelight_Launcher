@@ -15,35 +15,30 @@ pub(crate) mod mcp;
 pub(crate) mod tools;
 
 use crate::{
-    errors::{expected, AppResult},
-    models::Config,
-    processes::GameRegistry,
-    server_manager::ServerRegistry,
-    storage::LauncherState,
+    errors::{AppResult, expected},
+    models::{Config, assistant::{validate_base_url, validate_provider}},
+    running_games::GameRegistry, server_manager::ServerRegistry, state::LauncherState,
 };
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::State;
-
 pub use mcp::{McpService, McpStatus};
-use crate::errors::assistant::ASSISTANT_INVALID_BASE_URL;
-
 pub(crate) const ASSISTANT_SECRET_KEY: &str = "assistant_api_key";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantStatus {
     pub profile_id: String,
-    pub default_confirmation: Option<profiles::DefaultConfirmation>,
+    pub default_confirmation: Option<crate::models::assistant::DefaultConfirmation>,
     pub legacy_recovery: bool,
     pub cleanup_pending: bool,
     pub retirement_needs_review: bool,
     pub retirement_profile_id: Option<String>,
     pub legacy_key_origin: Option<String>,
     pub not_ready_reason: Option<&'static str>,
-    pub recovery_effort: Option<profiles::Effort>,
+    pub recovery_effort: Option<crate::models::assistant::Effort>,
     pub revision: u64,
-    pub allowed: Vec<profiles::Effort>,
+    pub allowed: Vec<crate::models::assistant::Effort>,
     pub default_label: Option<String>,
     /// Whether the saved key belongs to the saved API address.
     pub api_key_configured: bool,
@@ -108,41 +103,6 @@ pub struct AssistantFailure {
     pub message: String,
 }
 
-pub(crate) fn is_loopback_url(url: &reqwest::Url) -> bool {
-    matches!(
-        url.host_str(),
-        Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
-    )
-}
-
-pub(crate) fn validate_base_url(raw: &str) -> Result<reqwest::Url, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 512 || raw.chars().any(char::is_control) {
-        return Err(ASSISTANT_INVALID_BASE_URL.into());
-    }
-    let parsed = reqwest::Url::parse(trimmed).map_err(|_| ASSISTANT_INVALID_BASE_URL.to_owned())?;
-    if trimmed.contains('\\') || trimmed.split_once("://").is_none_or(|(_, rest)| {
-        let authority = rest.split('/').next().unwrap_or_default();
-        authority.is_empty() || authority.contains('@')
-    }) || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-        || parsed.host_str().is_none()
-    {
-        return Err(ASSISTANT_INVALID_BASE_URL.into());
-    }
-    let valid_scheme = match parsed.scheme() {
-        "https" => true,
-        "http" => is_loopback_url(&parsed),
-        _ => false,
-    };
-    if !valid_scheme {
-        return Err(ASSISTANT_INVALID_BASE_URL.into());
-    }
-    Ok(parsed)
-}
-
 /// Legacy record, read only during migration or explicit recovery.
 #[derive(serde::Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
@@ -156,7 +116,7 @@ pub(crate) static KEY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 fn endpoint_origin(provider: &str, base_url: &str) -> Result<String, String> {
-    validate_base_url(&llm::effective_base_url(provider, base_url))
+    validate_base_url(&crate::models::assistant::effective_base_url(provider, base_url))
         .map(|url| url.origin().ascii_serialization())
 }
 
@@ -176,13 +136,6 @@ pub(crate) fn save_key(
             .map_err(|_| "API Key 格式无效".to_owned())?
     };
     crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &record)
-}
-
-fn validate_provider(provider: &str) -> Result<(), String> {
-    if !matches!(provider, "openai" | "anthropic") {
-        return Err("助手服务提供商无效".into());
-    }
-    Ok(())
 }
 
 pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
@@ -280,7 +233,7 @@ pub fn edit_assistant_profile(
 pub struct ProfileTarget {
     id: String,
     revision: u64,
-    route: Option<profiles::Route>,
+    route: Option<crate::models::assistant::Route>,
     model: Option<String>,
 }
 
@@ -314,6 +267,7 @@ pub async fn test_assistant_connection(
 pub fn open_assistant_session(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<LauncherState>>,
+    sessions: State<'_, Arc<session::Sessions>>,
     profile_id: String,
     revision: u64,
     continue_with_recap: Option<bool>,
@@ -323,26 +277,26 @@ pub fn open_assistant_session(
     if continue_with_recap == Some(true) { return Err(expected("assistant.recapUnavailable")); }
     let snapshot = profiles::snapshot(&state, &profile_id, revision).map_err(expected)?;
     snapshot.check(&state).map_err(expected)?;
-    state.lumen.open_with(window.label(), snapshot, wake.unwrap_or(false), use_auto.unwrap_or(false)).map_err(expected)
+    sessions.open_with(window.label(), snapshot, wake.unwrap_or(false), use_auto.unwrap_or(false)).map_err(expected)
 }
 
 #[tauri::command]
 pub fn get_assistant_reasoning(
     window: tauri::WebviewWindow,
-    state: State<'_, Arc<LauncherState>>,
+    sessions: State<'_, Arc<session::Sessions>>,
     session_id: String,
     step_id: String,
 ) -> AppResult<Option<String>> {
-    state.lumen.reasoning(window.label(), &session_id, &step_id).map_err(expected)
+    sessions.reasoning(window.label(), &session_id, &step_id).map_err(expected)
 }
 
 #[tauri::command]
 pub fn cancel_assistant_session(
     window: tauri::WebviewWindow,
-    state: State<'_, Arc<LauncherState>>,
+    sessions: State<'_, Arc<session::Sessions>>,
     session_id: String,
 ) -> AppResult<()> {
-    state.lumen.cancel(window.label(), &session_id).map_err(expected)
+    sessions.cancel(window.label(), &session_id).map_err(expected)
 }
 
 async fn dispatch(
@@ -367,7 +321,7 @@ async fn dispatch(
                 mcp_session: None,
                 turn: None,
             };
-            shared.lumen.run_with_stream(window.label(), &ctx, input, stream_id).await.map_err(expected)
+            window.state::<Arc<session::Sessions>>().run_with_stream(window.label(), &ctx, input, stream_id).await.map_err(expected)
         })
         .await
 }
