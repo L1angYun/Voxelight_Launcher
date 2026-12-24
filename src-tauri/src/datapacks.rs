@@ -6,7 +6,7 @@ use crate::{
     instance_guards::stopped_game_root,
     local_import::{LocalImport, import_verified_files},
     path_grants::PathGrants, state::LauncherState,
-    storage::{retry_transient_io, safe_join, validate_id},
+    storage::{remove_emptied_dir, rename_owned_directory, retry_transient_io, safe_join, sha256_bytes, validate_id},
 };
 use serde::Serialize;
 use std::{collections::{HashSet, VecDeque}, fs, io::Read, path::{Path, PathBuf}, sync::Arc};
@@ -36,6 +36,12 @@ pub(crate) async fn list_world_datapacks_for_state(
     world_folder: String,
 ) -> Result<Vec<WorldDatapack>, String> {
     let (root, _) = game_root(state, &version_id, instance_id.as_deref())?;
+    // A deletion under way may still need its folder, so what is left of an earlier one
+    // goes only while nothing else runs. The list itself never waits.
+    if let Ok(_guard) = state.operation.try_lock() {
+        let (root, world_folder) = (root.clone(), world_folder.clone());
+        let _ = tokio::task::spawn_blocking(move || sweep_removed_packs(&root, &world_folder)).await;
+    }
     tokio::task::spawn_blocking(move || list_world_datapacks_in_root(&root, &world_folder))
         .await
         .map_err(|e| e.to_string())?
@@ -345,7 +351,12 @@ pub(crate) fn read_datapack_entry(path: &Path, file_name: &str) -> Result<Option
     Ok(None)
 }
 
-pub(crate) fn remove_datapack_dir(dir: &Path) -> Result<(), String> {
+struct PackTree {
+    dirs: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+fn datapack_tree(dir: &Path) -> Result<PackTree, String> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();
     let mut queue = VecDeque::from([(dir.to_path_buf(), 0usize)]);
@@ -357,7 +368,7 @@ pub(crate) fn remove_datapack_dir(dir: &Path) -> Result<(), String> {
         if crate::storage::linked(&meta) || !meta.is_dir() {
             return Err("资源路径不安全".into());
         }
-        dirs.push(current.clone());
+        dirs.push(current.strip_prefix(dir).unwrap().to_owned());
         for entry in fs::read_dir(&current).map_err(|e| e.to_string())? {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -373,25 +384,105 @@ pub(crate) fn remove_datapack_dir(dir: &Path) -> Result<(), String> {
             if crate::storage::linked(&entry_meta) {
                 return Err("资源路径不安全".into());
             }
-            if files.len() + dirs.len() >= MAX_DATAPACK_DIR_FILES {
+            if files.len() + dirs.len() + queue.len() >= MAX_DATAPACK_DIR_FILES {
                 return Err("资源路径不安全".into());
             }
             if entry_meta.is_dir() {
                 queue.push_back((path, depth + 1));
             } else if entry_meta.is_file() {
-                files.push(path);
+                files.push(path.strip_prefix(dir).unwrap().to_owned());
             } else {
                 return Err("资源路径不安全".into());
             }
         }
     }
-    for file in files {
-        retry_transient_io(|| fs::remove_file(&file)).map_err(|e| e.to_string())?;
+    Ok(PackTree { dirs, files })
+}
+
+impl PackTree {
+    fn remove(&self, dir: &Path) -> Result<(), String> {
+        for relative in &self.files {
+            let file = dir.join(relative);
+            reject_path_links(&file)?;
+            retry_transient_io(|| fs::remove_file(&file)).map_err(|e| e.to_string())?;
+        }
+        for relative in self.dirs.iter().rev() {
+            let folder = dir.join(relative);
+            reject_path_links(&folder)?;
+            remove_emptied_dir(&folder).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
-    for folder in dirs.into_iter().rev() {
-        retry_transient_io(|| fs::remove_dir(&folder)).map_err(|e| e.to_string())?;
+
+    fn complete(&self, dir: &Path) -> bool {
+        let Ok(remaining) = datapack_tree(dir) else { return false };
+        let same = |before: &[PathBuf], after: &[PathBuf]| {
+            let names: HashSet<_> = after.iter().collect();
+            before.len() == after.len() && before.iter().all(|item| names.contains(item))
+        };
+        same(&self.files, &remaining.files) && same(&self.dirs, &remaining.dirs)
     }
-    Ok(())
+}
+
+fn removed_pack_name(world_folder: &str) -> String {
+    format!(".datapack-{}", sha256_bytes(world_folder.as_bytes()))
+}
+
+pub(crate) fn sweep_removed_packs(root: &Path, world_folder: &str) {
+    let Ok(scratch) = safe_join(root, ".launcher-temp") else { return };
+    let Ok(entries) = fs::read_dir(scratch) else { return };
+    let name = removed_pack_name(world_folder);
+    for entry in entries.flatten() {
+        let stage = entry.path();
+        if entry.file_name().to_str().and_then(|s| crate::staging::stage_token(s, ".stale-")).is_none()
+            || reject_path_links(&stage).is_err()
+        {
+            continue;
+        }
+        let Ok(mut children) = fs::read_dir(&stage) else { continue };
+        let Some(Ok(child)) = children.next() else { continue };
+        if child.file_name() != name.as_str() || children.next().is_some() {
+            continue;
+        }
+        let path = child.path();
+        if let Ok(tree) = datapack_tree(&path) {
+            if tree.remove(&path).is_ok() {
+                let _ = remove_emptied_dir(&stage);
+            }
+        }
+    }
+}
+
+fn remove_datapack_dir(root: &Path, world_folder: &str, dir: &Path) -> Result<(), String> {
+    let tree = datapack_tree(dir)?;
+    // Runtime quarantine is outside the world and excluded from instance backups.
+    let scratch = safe_join(root, ".launcher-temp")?;
+    let created = !scratch.exists();
+    fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+    reject_path_links(&scratch)?;
+    let stage = scratch.join(format!(".stale-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&stage).map_err(|e| e.to_string())?;
+    let moved = stage.join(removed_pack_name(world_folder));
+    let result = (|| {
+        retry_transient_io(|| rename_owned_directory(dir, &moved)).map_err(|e| e.to_string())?;
+        crate::test_points::at(dir, "datapack-moved");
+        if let Err(error) = tree.remove(&moved) {
+            crate::test_points::at(dir, "datapack-rollback");
+            // Never expose a partial pack or replace a newly installed one.
+            if tree.complete(&moved) && retry_transient_io(|| rename_owned_directory(&moved, dir)).is_ok() {
+                return Err(error);
+            }
+            return Ok(());
+        }
+        Ok(())
+    })();
+    if !moved.exists() {
+        let _ = remove_emptied_dir(&stage);
+        if created {
+            let _ = fs::remove_dir(&scratch);
+        }
+    }
+    result
 }
 
 pub(crate) fn list_world_datapacks_in_root(root: &Path, world_folder: &str) -> Result<Vec<WorldDatapack>, String> {
@@ -444,6 +535,7 @@ pub(crate) fn import_world_datapacks_in_root(
         return Err(DATAPACK_INVALID.into());
     }
     let datapacks = world_datapacks_dir(root, world_folder)?;
+    sweep_removed_packs(root, world_folder);
     if datapacks.exists() {
         let meta = fs::symlink_metadata(&datapacks).map_err(|e| e.to_string())?;
         if crate::storage::linked(&meta) || !meta.is_dir() {
@@ -616,14 +708,15 @@ pub(crate) fn delete_world_datapack_in_root(
 ) -> Result<(), String> {
     validate_id(file_name)?;
     let datapacks = world_datapacks_dir(root, world_folder)?;
+    sweep_removed_packs(root, world_folder);
     let target = safe_join(&datapacks, file_name)?;
     reject_path_links(&target)?;
     let current = read_datapack_entry(&target, file_name)?
         .ok_or_else(|| DATAPACK_NOT_FOUND.to_string())?;
     if current.is_directory {
-        remove_datapack_dir(&target)
+        remove_datapack_dir(root, world_folder, &target)
     } else {
-        fs::remove_file(&target).map_err(|e| e.to_string())
+        retry_transient_io(|| fs::remove_file(&target)).map_err(|e| e.to_string())
     }
 }
 

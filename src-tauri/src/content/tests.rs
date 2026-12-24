@@ -1,7 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use crate::{
     content::*,
-    datapacks::{MAX_PACK_MCMETA_BYTES, delete_world_datapack_in_root, dir_size_bounded, import_world_datapacks_in_root, list_world_datapacks_in_root, read_datapack_entry, toggle_failure, toggle_world_datapack_in_root},
+    datapacks::{MAX_PACK_MCMETA_BYTES, delete_world_datapack_in_root, dir_size_bounded, import_world_datapacks_in_root, list_world_datapacks_in_root, read_datapack_entry, sweep_removed_packs, toggle_failure, toggle_world_datapack_in_root},
     default_skins::{ALEX_SKIN_PATHS, STEVE_SKIN_PATHS, load_default_skin, open_verified_client, preview_client_file, read_client_skin},
     errors::content::{DATAPACK_EXISTS, DATAPACK_INVALID, DATAPACK_MANIFEST_CONFLICT, DATAPACK_NOT_FOUND, SCREENSHOT_INVALID},
     instance_guards::stopped_game_root,
@@ -58,7 +58,7 @@ fn a4_world_writers_check_running_before_writing_and_after_taking_the_lock() {
     let (_, toggle_cmd) = source.split_once("pub async fn toggle_world_datapack(").unwrap();
     let (toggle_cmd, _) = toggle_cmd.split_once("\n}").unwrap();
     assert!(toggle_cmd.contains("toggle_world_datapack_for_state("));
-    // Listing takes none of these guards, so it must stay a pure read:
+    // Reading takes none of these guards, so it must stay a pure read:
     // any repair of an old or half-toggled pack belongs to the toggle.
     for reader in ["fn list_world_datapacks_in_root(", "fn read_datapack_entry(", "impl DirManifests {"] {
         let (_, body) = source.split_once(reader).unwrap();
@@ -355,6 +355,39 @@ fn r4_world_backup_rejects_output_inside_source_using_the_granted_parent() {
         fs::remove_dir_all(&fixture).unwrap();
         assert!(!published, "archive was published inside the world");
         assert!(error.is_some_and(|error| error.contains("不能写入正在备份的世界目录")));
+    });
+}
+
+#[test]
+fn a_world_backup_stops_before_it_fills_the_drive() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let fixture = root();
+        let game = fixture.join("game");
+        let world = game.join("saves/Example");
+        fs::create_dir_all(&world).unwrap();
+        fs::write(world.join("level.dat"), b"owned fixture").unwrap();
+        // Content that does not get smaller.
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let bytes: Vec<u8> = (0..20 * 1024 * 1024 / 8).flat_map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed.to_le_bytes()
+        }).collect();
+        fs::write(world.join("region.bin"), bytes).unwrap();
+        let state = LauncherState::test_fixture(
+            fixture.join("profile"), crate::models::Persisted::default(), crate::storage::test_client()
+        );
+        let folder = fixture.join("backups");
+        let output = folder.join("Example.zip");
+        let error = tokio::task::spawn_blocking(move || {
+            crate::world_transfer::backup_world_using(&state, &game, "Example", &output, &|_| Some(10 * 1024 * 1024))
+        }).await.unwrap().err().unwrap();
+        let left = fs::read_dir(&folder).unwrap().count();
+        fs::remove_dir_all(&fixture).unwrap();
+        assert_eq!(left, 0, "no part of the archive stays");
+        let shown = crate::errors::expected(error);
+        assert_eq!((shown.code.as_str(), &shown.params["needed"]), ("backup.noSpace", &serde_json::json!(85)));
     });
 }
 
@@ -1472,6 +1505,113 @@ fn datapack_states(world: &Path) {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn datapack_delete_held_folder_or_zip_keeps_every_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Held");
+    datapack_states(&world);
+    let before = tree_snapshot(&world);
+    for (name, held) in [("Off.zip.disabled", "Off.zip.disabled"), ("Active", "Active/data/fn.mcfunction")] {
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(world.join("datapacks").join(held)).unwrap();
+        assert!(delete_world_datapack_in_root(&fixture.game, "Held", name).is_err());
+        drop(lock);
+        assert!(tree_snapshot(&world) == before, "failed delete damaged {name}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn datapack_partial_delete_stays_out_of_world_and_backups_until_rescan() {
+    let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Partial");
+    datapack_states(&world);
+    let pack = world.join("datapacks/Active");
+    let held = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let hold = |relative: &'static str| {
+        let handle = held.clone();
+        let scratch = fixture.game.join(".launcher-temp");
+        crate::test_points::hook(&pack, "datapack-moved", move || {
+            use std::os::windows::fs::OpenOptionsExt;
+            let moved = fs::read_dir(&scratch).unwrap().flatten()
+                .map(|entry| entry.path().join(format!(".datapack-{}", crate::storage::sha256_bytes(b"Partial"))))
+                .find(|path| path.is_dir()).unwrap();
+            let path = moved.join(relative);
+            let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+            *handle.lock().unwrap() = Some((path, lock));
+        });
+    };
+    let before = tree_snapshot(&world);
+    hold("pack.mcmeta");
+    let release = held.clone();
+    crate::test_points::hook(&pack, "datapack-rollback", move || { release.lock().unwrap().take(); });
+    assert!(delete_world_datapack_in_root(&fixture.game, "Partial", "Active").is_err());
+    assert!(tree_snapshot(&world) == before, "the complete pack must be restored");
+
+    hold("data/fn.mcfunction");
+    let result = delete_world_datapack_in_root(&fixture.game, "Partial", "Active");
+    let (location, lock) = held.lock().unwrap().take().unwrap();
+    drop(lock);
+    assert!(result.is_ok(), "partial deletion returned {result:?}");
+    assert!(!pack.exists());
+    assert!(location.is_file() && !location.starts_with(&world));
+    let files = crate::file_inventory::collect_instance_files_controlled(&fixture.game, None).unwrap();
+    assert!(!files.iter().any(|file| file.relative.contains(".datapack-")));
+    sweep_removed_packs(&fixture.game, "Partial");
+    let listed = list_world_datapacks_in_root(&fixture.game, "Partial").unwrap();
+    assert!(!listed.iter().any(|item| item.file_name == "Active"));
+    assert!(!location.exists());
+}
+
+/// The list opens while something installs, and leaves a deletion under way alone.
+#[test]
+fn listing_datapacks_never_waits_for_another_operation() {
+    let fixture = crate::state::SameRootFixture::new();
+    datapack_states(&fixture.game.join("saves/Busy"));
+    let left = fixture.game.join(format!(
+        ".launcher-temp/.stale-{}/.datapack-{}", uuid::Uuid::new_v4(), crate::storage::sha256_bytes(b"Busy"),
+    ));
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("pack.mcmeta"), "left").unwrap();
+    let state = std::sync::Arc::new(fixture.state);
+    let list = || tokio::time::timeout(std::time::Duration::from_secs(10), crate::datapacks::list_world_datapacks_for_state(
+        &state, fixture.instance.version_id.clone(), Some(fixture.instance.id.clone()), "Busy".into(),
+    ));
+    tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+        let busy = state.operation.lock().await;
+        assert!(!list().await.expect("the list waited").unwrap().is_empty());
+        assert!(left.exists());
+        drop(busy);
+        list().await.unwrap().unwrap();
+        assert!(!left.exists());
+    });
+}
+
+#[test]
+fn datapack_cleanup_only_removes_exact_names_for_this_world() {
+    let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Exact");
+    datapack_states(&world);
+    let scratch = fixture.game.join(".launcher-temp");
+    let create = |token: String, world: &str| {
+        let dir = scratch.join(format!(".stale-{token}/.datapack-{}", crate::storage::sha256_bytes(world.as_bytes())));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("pack.mcmeta"), "keep").unwrap();
+        dir
+    };
+    let other = create(uuid::Uuid::new_v4().to_string(), "Other");
+    let similar = create(format!("{}-copy", uuid::Uuid::new_v4()), "Exact");
+    let ours = create(uuid::Uuid::new_v4().to_string(), "Exact");
+    delete_world_datapack_in_root(&fixture.game, "Exact", "Active").unwrap();
+    assert!(!ours.exists(), "delete left stale pack");
+    let retry = create(uuid::Uuid::new_v4().to_string(), "Exact");
+    let missing = fixture.game.join("missing.zip").to_string_lossy().into_owned();
+    assert!(import_world_datapacks_in_root(&fixture.state, &fixture.game, "Exact", vec![missing]).is_err());
+    assert!(!retry.exists(), "import left stale pack");
+    assert!(other.join("pack.mcmeta").is_file() && similar.join("pack.mcmeta").is_file());
+}
+
 #[test]
 fn u2_listing_datapacks_changes_nothing_and_reports_what_the_game_loads() {
     let fixture = crate::state::SameRootFixture::new();
@@ -1645,7 +1785,14 @@ fn u2_datapacks_refuse_running_game_and_linked_directories() {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let res = list_world_datapacks_in_root(&fixture.game, "WorldA");
-        let _ = fs::remove_dir(&linked_dir);
         assert!(res.is_err(), "linked datapacks directory must be refused");
+        let stage = fixture.game.join(format!(".launcher-temp/.stale-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&stage).unwrap();
+        let link = stage.join(format!(".datapack-{}", crate::storage::sha256_bytes(b"WorldA")));
+        fs::rename(&linked_dir, &link).unwrap();
+        fs::write(outside.join("keep"), b"untouched").unwrap();
+        sweep_removed_packs(&fixture.game, "WorldA");
+        assert!(link.exists() && outside.join("keep").exists());
+        fs::remove_dir(&link).unwrap();
     }
 }
