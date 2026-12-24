@@ -514,7 +514,8 @@ fn u0272_every_download_entry_resolves_auto_through_the_session_verdict() {
     let mut sources = sources![
         "minecraft.rs", "game_launch.rs", "game_libraries.rs", "installed_versions.rs", "java_runtimes.rs",
         "manifests.rs", "metadata_fetch.rs", "verified_downloads.rs", "version_profiles.rs",
-        "loaders.rs", "loader_commands.rs", "loader_parents.rs", "content.rs", "server_manager.rs",
+        "loaders.rs", "loader_commands.rs", "loader_installer.rs", "loader_parents.rs", "loader_profiles.rs",
+        "loader_versions.rs", "optifine.rs", "authlib_injector.rs", "default_skins.rs", "server_manager.rs",
     ];
     // Takes one function out of a file and hands over its body.
     let mut take = |file: &str, name: &str| {
@@ -558,6 +559,6 @@ fn u0272_every_download_entry_resolves_auto_through_the_session_verdict() {
         assert!(body.contains("crate::source_select::passive_download_source("), "{file} {function}");
     };
     passive("manifests.rs", "pub async fn manifest(");
-    passive("loaders.rs", "pub async fn loader_versions(");
-    passive("content.rs", "    let source = crate::source_select::passive_download_source(state, &config.download_source)");
+    passive("loader_versions.rs", "pub async fn loader_versions(");
+    passive("default_skins.rs", "    let source = crate::source_select::passive_download_source(state, &config.download_source)");
 }

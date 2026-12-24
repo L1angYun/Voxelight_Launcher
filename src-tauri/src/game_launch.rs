@@ -796,7 +796,7 @@ pub(crate) async fn launch_prepared(
     };
     let logging = logging_argument(&state, &root, logging_source.as_deref(), &metadata, &identity_url).await?;
     let authlib_injector_path = if account.account_type == "authlib" {
-        Some(crate::loaders::authlib_injector(&state).await?)
+        Some(crate::authlib_injector::authlib_injector(&state).await?)
     } else {
         None
     };

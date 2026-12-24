@@ -878,7 +878,7 @@ fn game_folder_availability_timeout_does_not_skip_cleanup() {
     };
     sweep(cleanup_stale_world_copies, &world);
     sweep(cleanup_stale_profile_backups, &backup);
-    sweep(crate::modpacks::cleanup_stale_pack_staging, &pack);
+    sweep(crate::pack_cleanup::cleanup_stale_pack_staging, &pack);
     let kept = state.data_dir.join(PROFILE_BACKUP_FOLDER).join(format!("1.21.1-{token}.json"));
     assert_eq!(fs::read(kept).unwrap(), b"old profile");
 }

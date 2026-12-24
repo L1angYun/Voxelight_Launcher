@@ -1403,11 +1403,11 @@ fn a_second_profile_preserves_the_active_adoption_stage() {
     let path = copy.path().to_owned();
     fs::write(path.join("options.txt"), b"staged").unwrap();
     crate::staging::make_directory_old(&path);
-    crate::modpacks::cleanup_stale_pack_staging(&observer);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&observer);
     assert_eq!(fs::read(path.join("options.txt")).unwrap(), b"staged");
     copy.preserve();
     drop(copy);
-    crate::modpacks::cleanup_stale_pack_staging(&observer);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&observer);
     assert!(!path.exists());
     drop(observer);
     cleanup(&root);

@@ -1139,11 +1139,11 @@ fn recovery_never_replaces_current_files_when_snapshots_disagree() {
 
 #[test]
 fn direct_writers_guard_recovery_before_creating_or_downloading_resources() {
-    let local = include_str!("../content.rs")
+    let local = include_str!("../local_import.rs")
         .split_once("pub async fn import_local_resources(")
         .unwrap()
         .1
-        .split_once("#[cfg(test)]")
+        .split_once("\n}\n")
         .unwrap()
         .0;
     let curseforge = include_str!("../curseforge.rs")

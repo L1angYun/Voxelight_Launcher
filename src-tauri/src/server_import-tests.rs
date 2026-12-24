@@ -91,12 +91,12 @@ fn startup_reclaims_abandoned_server_imports_and_keeps_active_copies() {
     for dir in [&live, &old, &other, &server] {
         crate::staging::make_directory_old(dir);
     }
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
     assert!(!abandoned.exists() && !old.exists());
     assert!(live.is_dir() && fresh.is_dir() && other.is_dir() && server.is_dir());
     running.preserve();
     drop(running);
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(!live.exists() && !live.with_extension("lock").exists());
     drop(state);
     fs::remove_dir_all(root).unwrap();

@@ -1,14 +1,14 @@
 #[test]
 fn u0259_prefers_publisher_versions_after_empty_or_failed_primary() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let publisher = || async { Ok(vec![super::LoaderVersion { id: "21.1.2".into(), stable: true, recommended: false, supported: true }]) };
-        let result = super::loader_versions_fallback(async { Ok(Vec::new()) }, publisher).await.unwrap();
+        let publisher = || async { Ok(vec![crate::loader_versions::LoaderVersion { id: "21.1.2".into(), stable: true, recommended: false, supported: true }]) };
+        let result = crate::loader_versions::loader_versions_fallback(async { Ok(Vec::new()) }, publisher).await.unwrap();
         assert_eq!(result[0].id, "21.1.2");
-        let result = super::loader_versions_fallback(async { Err("XML unavailable".into()) }, publisher).await.unwrap();
+        let result = crate::loader_versions::loader_versions_fallback(async { Err("XML unavailable".into()) }, publisher).await.unwrap();
         assert_eq!(result[0].id, "21.1.2");
-        let result = super::loader_versions_fallback(async { Ok(Vec::new()) }, || async { Err("Publisher unavailable".into()) }).await.unwrap();
+        let result = crate::loader_versions::loader_versions_fallback(async { Ok(Vec::new()) }, || async { Err("Publisher unavailable".into()) }).await.unwrap();
         assert!(result.is_empty());
-        assert_eq!(super::loader_versions_fallback(publisher(), || async { panic!("nonempty result must suppress fallback") }).await.unwrap()[0].id, "21.1.2");
+        assert_eq!(crate::loader_versions::loader_versions_fallback(publisher(), || async { panic!("nonempty result must suppress fallback") }).await.unwrap()[0].id, "21.1.2");
     });
 }
 
@@ -19,7 +19,7 @@ fn u0259_controlled_metadata_io_stops_pending_request_on_cancel() {
         let job = control.begin("install", "fixture", "Fixture").unwrap();
         let (started, ready) = tokio::sync::oneshot::channel();
         let (result, ()) = futures_util::future::join(
-            tokio::time::timeout(std::time::Duration::from_secs(2), super::controlled_loader_fetch(&control, async {
+            tokio::time::timeout(std::time::Duration::from_secs(2), crate::loader_profiles::controlled_loader_fetch(&control, async {
                 started.send(()).unwrap();
                 std::future::pending::<Result<(), String>>().await
             })),
@@ -39,7 +39,7 @@ fn u0259_preseed_plan_keeps_checked_artifacts_under_stage_and_skips_missing_chec
         {"downloads":{"artifact":{"path":"net/test/unverified.jar","url":"https://maven.minecraftforge.net/net/test/unverified.jar","size":19}}},
         {"name":"no-artifact"}
     ]});
-    let (result, untrusted) = super::installer_seed_downloads(&dir, &profile).unwrap();
+    let (result, untrusted) = crate::loader_installer::installer_seed_downloads(&dir, &profile).unwrap();
     assert_eq!(untrusted, 0);
     assert_eq!(result.len(), 2);
     assert_eq!(result[0].path, dir.join("libraries/net/test/a.jar"));
@@ -59,18 +59,18 @@ fn c8_preseed_plan_counts_untrusted_urls_and_rejects_traversal() {
         {"downloads":{"artifact":{"path":"net/test/badhash.jar","url":"https://maven.minecraftforge.net/net/test/badhash.jar","sha1":"xyz","size":1}}},
         {"downloads":{"artifact":{"path":"net/test/embedded.jar","url":"","sha1":digest,"size":1}}}
     ]});
-    let (files, untrusted) = super::installer_seed_downloads(&dir, &profile).unwrap();
+    let (files, untrusted) = crate::loader_installer::installer_seed_downloads(&dir, &profile).unwrap();
     assert_eq!(untrusted, 1, "only a declared remote URL outside the allowlist counts");
     assert_eq!(files.len(), 1, "missing size, bad hash and embedded artifacts are not prefetched");
     let traversal = serde_json::json!({"libraries":[
         {"downloads":{"artifact":{"path":"../../escape.jar","url":"https://maven.minecraftforge.net/net/test/a.jar","sha1":digest,"size":17}}}
     ]});
-    assert!(super::installer_seed_downloads(&dir, &traversal).is_err());
+    assert!(crate::loader_installer::installer_seed_downloads(&dir, &traversal).is_err());
 }
 
 #[test]
 fn c8_a_cached_installer_is_never_used_without_this_runs_official_checksum() {
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let source = crate::storage::executable_source(include_str!("../loader_installer.rs"));
     let (_, body) = source.split_once("async fn installer_jar(").unwrap();
     let (body, _) = body.split_once("\n}").unwrap();
     let checksum = body.find("metadata_fetch::fetch_official_installer_sha1(").unwrap();
@@ -82,8 +82,8 @@ fn c8_a_cached_installer_is_never_used_without_this_runs_official_checksum() {
     assert!(!body[..download].contains(".exists()") && !body[..download].contains("return Ok("));
     let root = std::env::temp_dir();
     let file = "forge-1.20.1-47.2.0-installer.jar";
-    let a = super::installer_cache_path(&root, file, "0123456789abcdef0123456789abcdef01234567", "bmclapi").unwrap();
-    let b = super::installer_cache_path(&root, file, "1123456789abcdef0123456789abcdef01234567", "bmclapi").unwrap();
+    let a = crate::loader_installer::installer_cache_path(&root, file, "0123456789abcdef0123456789abcdef01234567", "bmclapi").unwrap();
+    let b = crate::loader_installer::installer_cache_path(&root, file, "1123456789abcdef0123456789abcdef01234567", "bmclapi").unwrap();
     assert_ne!(a, b, "a changed official digest selects a new cache entry");
 }
 
@@ -104,7 +104,7 @@ fn c8_install_time_loader_requests_are_cancellable() {
 fn c8_a_failed_prefetch_stops_before_the_installer_runs() {
     // The installer would fetch unverified files itself, so the prefetch
     // error must propagate before run_installer is reached.
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let source = crate::storage::executable_source(include_str!("../loader_installer.rs"));
     let (_, body) = source.split_once("async fn heavyweight_loader(").unwrap();
     let prefetch = body.find("preseed_installer_libraries(state, stage, &installer).await?;").unwrap();
     let install = body.find("run_installer(").unwrap();
@@ -116,19 +116,19 @@ fn installer_cache_keeps_official_digest_and_source_lane() {
     let root = std::env::temp_dir();
     let digest = "0123456789abcdef0123456789abcdef01234567";
     let file = "forge-1.20.1-47.2.0-installer.jar";
-    let official = super::installer_cache_path(&root, file, digest, "official").unwrap();
-    let mirrored = super::installer_cache_path(&root, file, digest, "bmclapi").unwrap();
+    let official = crate::loader_installer::installer_cache_path(&root, file, digest, "official").unwrap();
+    let mirrored = crate::loader_installer::installer_cache_path(&root, file, digest, "bmclapi").unwrap();
     assert_ne!(official, mirrored);
     assert_eq!(official.parent().unwrap().file_name().unwrap(), digest);
     assert_eq!(mirrored.parent().unwrap().file_name().unwrap(), digest);
-    assert!(super::installer_cache_path(&root, file, "bad", "bmclapi").is_err());
-    assert!(super::installer_cache_path(&root, file, digest, "unknown").is_err());
+    assert!(crate::loader_installer::installer_cache_path(&root, file, "bad", "bmclapi").is_err());
+    assert!(crate::loader_installer::installer_cache_path(&root, file, digest, "unknown").is_err());
 }
 
 #[cfg(windows)]
 #[test]
 fn r4_forge_installer_passes_ordinary_java_jar_stage_and_temp_paths() {
-    let command = super::installer_command(
+    let command = crate::loader_installer::installer_command(
         std::path::Path::new(r"\\?\C:\Java\bin\java.exe"),
         std::path::Path::new(r"\\?\D:\Launcher Profile\cache\installer.jar"),
         std::path::Path::new(r"\\?\D:\Launcher Profile\forge stage"),
@@ -145,7 +145,19 @@ fn r4_forge_installer_passes_ordinary_java_jar_stage_and_temp_paths() {
     assert!(args.iter().all(|value| !value.contains(r"\\?\")));
 }
 
-use crate::{loader_commands::check_optifine_target, loaders::*};
+use crate::{
+    errors::loaders::{LOADER_BUILD_UNSUPPORTED, OPTIFINE_INVALID},
+    loader_commands::check_optifine_target,
+    loader_installer::{commit_staged_libraries, finish_official_installer, finish_old_installer, installer_command, is_old_forge_installer, loader_installer_failure, loader_installer_timeout, loader_log_message, old_installer_profile, read_zip_json, stage_old_installer, stage_verified_base_profile, verify_installer_outputs, wait_for_installer},
+    loader_profiles::{check_declared_loader_destination, compatible_loader_profile, existing_loader_profile, generated_artifact, set_library_artifact},
+    loader_versions::{LoaderVersion, forge_supported, mark_forge_versions, neo_prefix, optifine_bmclapi_versions, order_loader_versions},
+    loaders::*,
+    optifine::{OptifineJarInfo, attach_optifine_artifacts, build_optifine_profile, finish_optifine_install, launchwrapper_library_path, optifine_library_path, optifine_patcher_failure, optifine_patcher_timeout, parse_optifine_installer_jar, stage_optifine_installer},
+};
+use serde_json::Value;
+use sha1::Sha1;
+use sha2::Digest;
+use std::{fs, path::PathBuf, time::Duration};
 
 #[test]
 fn only_a_file_the_publisher_does_not_have_reads_as_a_missing_version() {
@@ -477,7 +489,10 @@ fn optifine_patcher_failure_and_timeout_use_the_optifine_loader_code() {
 
 #[test]
 fn loader_java_commands_restrict_the_environment_and_kill_on_drop() {
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let source = crate::storage::executable_source(concat!(
+        include_str!("../loader_installer.rs"),
+        include_str!("../optifine.rs"),
+    ));
     for entry in ["fn installer_command(", "async fn install_optifine_from_jar("] {
         let function = source.split_once(entry).unwrap().1.split_once("\n}").unwrap().0;
         let command = function.split_once("let mut command = tokio::process::Command::new(").unwrap().1;
@@ -1577,7 +1592,7 @@ fn failed_or_cancelled_old_installer_puts_the_old_files_back() {
 
 #[test]
 fn staged_loader_publication_checks_cancel_for_each_copy_and_the_profile() {
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
+    let source = crate::storage::executable_source(include_str!("../loader_installer.rs"));
     let body = |entry: &str| source.split_once(entry).unwrap().1.split_once("\n}").unwrap().0;
     let install = body("async fn heavyweight_loader(");
     assert!(install.find("run_installer(").unwrap() < install.find("finish_official_installer(").unwrap());
@@ -1927,6 +1942,7 @@ fn u7_online_optifine_is_refused_before_anything_is_fetched_or_run() {
     // and every online install resolves (and refuses) before installing.
     let source = crate::storage::executable_source(concat!(
         include_str!("../loader_commands.rs"),
+        include_str!("../optifine.rs"),
         include_str!("../loaders.rs"),
     ));
     let (production, _) = source.split_once("#[cfg(test)]").unwrap();
@@ -2347,10 +2363,12 @@ fn compatible_profiles_use_each_loader_version_coordinate() {
 
 #[test]
 fn installer_and_patcher_start_only_through_the_cancel_gate() {
-    let source = crate::storage::executable_source(include_str!("../loaders.rs"));
-    let (production, _) = source.split_once("#[cfg(test)]").unwrap();
+    let source = crate::storage::executable_source(concat!(
+        include_str!("../loader_installer.rs"),
+        include_str!("../optifine.rs"),
+    ));
     let body = |name: &str| {
-        let (_, rest) = production.split_once(name).expect(name);
+        let (_, rest) = source.split_once(name).expect(name);
         rest.split_once("\n}").expect(name).0.to_owned()
     };
     for name in ["async fn install_optifine_from_jar(", "async fn run_installer("] {

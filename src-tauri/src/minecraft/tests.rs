@@ -2443,7 +2443,7 @@ fn fb_review_tampered_verified_cache_is_ignored() {
         // The installer staging helper also refuses the tampered cache and
         // never falls back to copying the unverified .minecraft JSON.
         let staged = directory.join("stage/versions/1.21.1/1.21.1.json");
-        assert!(crate::loaders::stage_verified_base_profile(&state, &root, "1.21.1", &staged)
+        assert!(crate::loader_installer::stage_verified_base_profile(&state, &root, "1.21.1", &staged)
             .await
             .is_err());
         assert!(!staged.exists());

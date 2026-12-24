@@ -25,7 +25,7 @@ pub(crate) async fn bootstrap_inner(state: &Arc<LauncherState>) -> Result<Value,
         // Bootstrap runs on every reload. Disposable staging is swept once,
         // and only while no import, copy, restore or install owns the
         // operation lock.
-        crate::modpacks::cleanup_stale_pack_staging_at_startup(&scan_state);
+        crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&scan_state);
         crate::instance_conversion::recover_pending_conversions(&scan_state);
         let report = crate::instance_scan::sync_version_instances_reporting(&scan_state);
         let data = scan_state.snapshot().and_then(|mut data| {

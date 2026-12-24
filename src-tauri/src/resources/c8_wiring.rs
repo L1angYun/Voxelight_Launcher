@@ -60,7 +60,10 @@ fn save_curseforge_key(state: &LauncherState) -> String {
 #[test]
 fn c8_curseforge_installs_and_updates_go_through_the_journaled_replace() {
     let resources = crate::storage::executable_source(include_str!("../resource_updates.rs"));
-    let curseforge = crate::storage::executable_source(include_str!("../curseforge.rs"));
+    let curseforge = crate::storage::executable_source(concat!(
+        include_str!("../curseforge.rs"),
+        include_str!("../curseforge_updates.rs"),
+    ));
     let body = |source: &str, marker: &str| -> String {
         source.split_once(marker).unwrap_or_else(|| panic!("{marker}")).1.split_once("
 }").unwrap().0.to_owned()
@@ -68,7 +71,7 @@ fn c8_curseforge_installs_and_updates_go_through_the_journaled_replace() {
     // The update check runs CurseForge after Modrinth, skipping what Modrinth identified.
     let check = body(&resources, "pub(crate) async fn check_resource_updates_for_state(");
     let modrinth = check.find("resource_transactions::updates(").unwrap();
-    let curse = check.find("crate::curseforge::curseforge_updates(").unwrap();
+    let curse = check.find("crate::curseforge_updates::curseforge_updates(").unwrap();
     assert!(modrinth < curse && check[curse..].contains("&identified,"));
     assert!(check.contains("curseforge_part("), "a CurseForge failure keeps the Modrinth rows");
     // A cancel is checked after CurseForge answered, before its failure becomes a notice.
@@ -98,7 +101,13 @@ fn c8_curseforge_installs_and_updates_go_through_the_journaled_replace() {
 /// (requests outside a task, such as searches, must not be).
 #[test]
 fn c8_every_curseforge_request_in_a_task_can_be_cancelled() {
-    let curseforge = crate::storage::executable_source(include_str!("../curseforge.rs"));
+    let curseforge = crate::storage::executable_source(concat!(
+        include_str!("../curseforge.rs"),
+        include_str!("../curseforge_projects.rs"),
+        include_str!("../curseforge_updates.rs"),
+        include_str!("../curseforge_api.rs"),
+        include_str!("../curseforge_search.rs"),
+    ));
     let body = |marker: &str| -> String {
         let text = curseforge.split_once(marker).unwrap_or_else(|| panic!("{marker}")).1.split_once("\n}").unwrap().0;
         text.chars().filter(|c| !c.is_whitespace()).collect()
@@ -522,7 +531,7 @@ fn curseforge_search_page() -> serde_json::Value {
 
 #[test]
 fn discover_curseforge_search_query_carries_paging_sort_and_order() {
-    let (class, query) = crate::curseforge::curseforge_search_query(
+    let (class, query) = crate::curseforge_search::curseforge_search_query(
         "sodium".into(),
         "mod",
         Some("1.21.1".into()),
@@ -556,7 +565,7 @@ fn discover_curseforge_search_query_carries_paging_sort_and_order() {
         (Some("popularity"), "2", "desc"),
         (Some("name"), "4", "asc"),
     ] {
-        let (_, query) = crate::curseforge::curseforge_search_query(
+        let (_, query) = crate::curseforge_search::curseforge_search_query(
             String::new(),
             "resourcepack",
             None,
@@ -572,7 +581,7 @@ fn discover_curseforge_search_query_carries_paging_sort_and_order() {
             "{sort:?}"
         );
     }
-    assert!(crate::curseforge::curseforge_search_query(
+    assert!(crate::curseforge_search::curseforge_search_query(
         String::new(),
         "mod",
         None,
@@ -593,7 +602,7 @@ fn discover_curseforge_search_refuses_bad_requests_before_sending_anything() {
                    offset: Option<u32>,
                    limit: Option<u32>,
                    sort: Option<&str>| {
-        crate::curseforge::curseforge_search_query(
+        crate::curseforge_search::curseforge_search_query(
             query.to_owned(),
             kind,
             game.map(str::to_owned),
@@ -634,7 +643,7 @@ fn discover_curseforge_search_refuses_bad_requests_before_sending_anything() {
         (None, None, Some("relevance"), "discover.requestInvalid"),
     ] {
         let error = runtime
-            .block_on(crate::curseforge::search_curseforge_for_discover(
+            .block_on(crate::curseforge_search::search_curseforge_for_discover(
                 &state,
                 String::new(),
                 "mod".into(),
@@ -659,7 +668,7 @@ fn discover_curseforge_search_returns_the_total_and_counts_skipped_hits_for_the_
     let cdn = RangeServer::new(Vec::new());
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let page = c8_runtime()
-        .block_on(crate::curseforge::search_curseforge_for_discover(
+        .block_on(crate::curseforge_search::search_curseforge_for_discover(
             &state,
             "sodium".into(),
             "mod".into(),
@@ -734,7 +743,7 @@ fn discover_curseforge_versions_page_skips_unavailable_files_across_raw_pages() 
         .collect();
     let runtime = c8_runtime();
     let details = runtime
-        .block_on(crate::curseforge::curseforge_details_for_state(
+        .block_on(crate::curseforge_projects::curseforge_details_for_state(
             &state,
             "98765".into(),
             None,
@@ -749,7 +758,7 @@ fn discover_curseforge_versions_page_skips_unavailable_files_across_raw_pages() 
     assert!(details.has_more_versions);
     let versions = |offset: u32| {
         runtime
-            .block_on(crate::curseforge::curseforge_versions_page(
+            .block_on(crate::curseforge_projects::curseforge_versions_page(
                 &state,
                 "98765".into(),
                 None,
@@ -796,7 +805,7 @@ fn discover_curseforge_versions_scan_stops_after_ten_raw_pages() {
     let cdn = RangeServer::new(Vec::new());
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let page = c8_runtime()
-        .block_on(crate::curseforge::curseforge_versions_page(
+        .block_on(crate::curseforge_projects::curseforge_versions_page(
             &state,
             "98765".into(),
             None,
@@ -835,7 +844,7 @@ fn discover_shares_the_full_server_cooldown_across_callers() {
     let runtime = c8_runtime();
     for query in ["first", "second"] {
         let error = runtime
-            .block_on(crate::curseforge::search_curseforge_for_discover(
+            .block_on(crate::curseforge_search::search_curseforge_for_discover(
                 &state, query.into(), "mod".into(), None, None, None, None, None,
             ))
             .err()
@@ -906,7 +915,7 @@ fn discover_search_failures_reach_the_page_with_mapped_codes() {
     let cdn = RangeServer::new(Vec::new());
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let error = runtime
-        .block_on(crate::curseforge::search_curseforge_for_discover(
+        .block_on(crate::curseforge_search::search_curseforge_for_discover(
             &state, String::new(), "mod".into(), None, None, None, None, None,
         ))
         .err()
@@ -920,7 +929,7 @@ fn discover_search_failures_reach_the_page_with_mapped_codes() {
     let cdn = RangeServer::new(Vec::new());
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let error = runtime
-        .block_on(crate::curseforge::search_curseforge_for_discover(
+        .block_on(crate::curseforge_search::search_curseforge_for_discover(
             &state, String::new(), "mod".into(), None, None, None, None, None,
         ))
         .err()
@@ -932,7 +941,7 @@ fn discover_search_failures_reach_the_page_with_mapped_codes() {
     let cdn = RangeServer::new(Vec::new());
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let error = runtime
-        .block_on(crate::curseforge::search_curseforge_for_discover(
+        .block_on(crate::curseforge_search::search_curseforge_for_discover(
             &state, String::new(), "mod".into(), None, None, None, None, None,
         ))
         .err()
@@ -967,7 +976,7 @@ fn discover_version_pages_map_source_failures() {
     let cdn = RangeServer::new(Vec::new());
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let error = runtime
-        .block_on(crate::curseforge::curseforge_versions_page(
+        .block_on(crate::curseforge_projects::curseforge_versions_page(
             &state,
             "98765".into(),
             None,

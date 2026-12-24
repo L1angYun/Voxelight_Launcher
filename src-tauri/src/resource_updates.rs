@@ -138,7 +138,7 @@ pub(crate) async fn check_resource_updates_for_state(
         .await
         .map_err(expected)?;
         // Modrinth wins: a file it identified never gets a CurseForge row.
-        let curseforge = crate::curseforge::curseforge_updates(
+        let curseforge = crate::curseforge_updates::curseforge_updates(
             state,
             &target.directory,
             &target.minecraft,
@@ -212,7 +212,7 @@ pub(crate) async fn update_resource_for_state(
             None | Some("modrinth") => {}
             Some("curseforge") => {
                 let new_file_id = new_file_id.ok_or_else(|| expected("CurseForge 文件标识无效"))?;
-                return crate::curseforge::update_one(
+                return crate::curseforge_updates::update_one(
                     state,
                     &target.directory,
                     &target.minecraft,

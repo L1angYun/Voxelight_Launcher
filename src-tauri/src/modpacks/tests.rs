@@ -1,12 +1,22 @@
 use crate::{
-    archives::{MAX_ZIP_ENTRIES, extract_zip_layer, inspect_zip, inspect_zip_reader, suspicious_ratio},
-    instance_dependencies::instance_dependencies, modpacks::*,
+    archives::{MAX_METADATA, MAX_ZIP_ENTRIES, archive_relative, extract_zip_layer, inspect_zip, inspect_zip_reader, suspicious_ratio},
+    curseforge_pack::{CurseManifest, resolve_manifest},
+    curseforge_packs::cf_platform,
+    errors::modpacks::{MANIFEST_FILE_MISSING, MANIFEST_PROJECT_MISSING, MANUAL_DOWNLOAD, NOT_RELEASE},
+    instance_dependencies::instance_dependencies,
+    launcher_pack::{McbbsAddon, McbbsManifest, mcbbs_dependencies},
+    modpacks::*,
+    pack_cleanup::{SWEEP_THREADS, cleanup_stale_pack_staging, cleanup_stale_pack_staging_at_startup},
     pack_export::{SharedExportOptions, build_shared_export_plan, check_export_size, export_confirmed_shared_pack},
-    pack_staging::{KEPT_STAGE_MARKER, KEPT_STAGE_PREFIX},
+    pack_files::{MAX_PACK_FILE_TRIES, PackFileDownload, fetch_part, fetch_whole, stage_copy, staged_receipt, sweep_pack_cache_directory},
+    pack_staging::{KEPT_STAGE_MARKER, KEPT_STAGE_PREFIX, PACK_STAGING_DIRECTORY},
+    pack_versions::curseforge_pack_versions,
     parts::range_server::{RangeServer, Scripted},
-    test_points::hook,
+    staged_pack::PackIndex, test_points::hook,
 };
-use std::io::Write;
+use sha1::Sha1;
+use sha2::{Digest, Sha512};
+use std::io::{Read, Write};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 fn zip_in_memory(build: impl FnOnce(&mut ZipWriter<std::io::Cursor<Vec<u8>>>)) -> ZipArchive<std::io::Cursor<Vec<u8>>> {
@@ -1892,7 +1902,10 @@ fn c2_imports_refuse_before_staging_while_a_game_from_the_root_runs() {
 
 #[test]
 fn c1_online_install_sweeps_guards_and_verifies_the_staged_copy() {
-    let source = crate::storage::executable_source(include_str!("../modpacks.rs"));
+    let source = crate::storage::executable_source(concat!(
+        include_str!("../modpacks.rs"),
+        include_str!("../pack_files.rs"),
+    ));
     let (_, body) = source.split_once("async fn install_modrinth_modpack_body(").unwrap();
     let (body, _) = body.split_once("\n}").unwrap();
     let sweep = body.find("sweep_pack_downloads(&directory,").unwrap();
@@ -2869,7 +2882,7 @@ fn c12_a_restricted_file_stops_the_install_before_any_download() {
 #[test]
 fn c12_curseforge_failures_in_modpack_flows_reach_the_ui_as_platform_codes() {
     use crate::{
-        curseforge::CF_HTTP_FAILED,
+        curseforge_api::CF_HTTP_FAILED,
         errors::curseforge::{CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND},
     };
     let http = format!("{CF_HTTP_FAILED}500）");
@@ -2915,7 +2928,7 @@ fn c12_curseforge_failures_in_modpack_flows_reach_the_ui_as_platform_codes() {
         .unwrap()
     };
     block_on(async {
-        let session = crate::curseforge::CfSession::new(&state, None).unwrap();
+        let session = crate::curseforge_packs::CfSession::new(&state, None).unwrap();
         let refused = curseforge_pack_file(&state, &session, 900, 9001).await.err().unwrap();
         assert_eq!(crate::errors::expected(refused).code, "modpack.platformUnavailable");
         let missing = curseforge_pack_file(&state, &session, 900, 9002).await.err().unwrap();
@@ -2979,7 +2992,7 @@ fn c12_the_online_pack_file_must_be_a_release_modpack_zip() {
     let api = RangeServer::new(replies);
     let _endpoints = c12_endpoints(&state, &api);
     block_on(async {
-        let session = crate::curseforge::CfSession::new(&state, None).unwrap();
+        let session = crate::curseforge_packs::CfSession::new(&state, None).unwrap();
         let refused = |before: usize, error: String, expected: &str, calls: usize| {
             assert!(error.contains(expected), "{error}");
             assert_eq!(api.count() - before, calls, "{expected}");
@@ -3021,7 +3034,7 @@ fn c12_the_online_pack_file_must_be_a_release_modpack_zip() {
     });
     if crate::curseforge_key::builtin_cf_key().is_none() {
         crate::secrets::save_service_secret(&state.data_dir, "curseforge-api-key", "").unwrap();
-        let error = crate::curseforge::CfSession::new(&state, None)
+        let error = crate::curseforge_packs::CfSession::new(&state, None)
             .err()
             .expect("no key must refuse the session");
         assert_eq!(error, "请先在设置中保存你自己申请的 CurseForge API Key；不会使用其它启动器的 Key。");
@@ -3200,7 +3213,11 @@ fn c12_origin_matches_only_its_own_manifest() {
 
 #[test]
 fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
-    let source = crate::storage::executable_source(include_str!("../modpacks.rs"));
+    let source = crate::storage::executable_source(concat!(
+        include_str!("../modpacks.rs"),
+        include_str!("../curseforge_pack.rs"),
+        include_str!("../pack_versions.rs"),
+    ));
     let body = |name: &str| {
         let (_, rest) = source.split_once(name).unwrap();
         rest.split_once("\n}").unwrap().0.to_owned()
@@ -3229,7 +3246,7 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
     let project = shared.find("crate::resource_request::project_id(project_id)?").unwrap();
     let range = shared.find("if file_id == 0 || file_id > u32::MAX as u64").unwrap();
     assert!(project < guard && range < guard, "the journal's ids are checked before the guard");
-    let session = shared.find("crate::curseforge::CfSession::new(state, None)?").unwrap();
+    let session = shared.find("crate::curseforge_packs::CfSession::new(state, None)?").unwrap();
     assert!(guard < session);
     assert!(session < shared.find("curseforge_pack_file(").unwrap());
     let sweep = shared.find("sweep_pack_downloads(&directory,").unwrap();
@@ -3238,10 +3255,10 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
     let import = shared.find("import_inner(").unwrap();
     assert!(sweep < remove && remove < fetch && fetch < import);
     let pack_file = body("async fn curseforge_pack_file(");
-    for call in ["crate::curseforge::pack_project(", "crate::curseforge::pack_file("] {
+    for call in ["crate::curseforge_packs::pack_project(", "crate::curseforge_packs::pack_file("] {
         let at = pack_file.find(call).unwrap();
         assert!(
-            pack_file[..at].ends_with("crate::curseforge::in_task(state, "),
+            pack_file[..at].ends_with("crate::curseforge_api::in_task(state, "),
             "{call} must be raced against its task's cancel"
         );
     }

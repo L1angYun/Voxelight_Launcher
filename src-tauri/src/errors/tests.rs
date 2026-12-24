@@ -480,7 +480,7 @@ fn mcp_server_failures_have_their_own_codes() {
 fn u7_optifine_loader_switch_and_args_file_errors_have_stable_codes() {
     use crate::{
         errors::loaders::{OPTIFINE_CHANGED, OPTIFINE_FILENAME_INVALID, OPTIFINE_INVALID, OPTIFINE_NAME_INVALID, OPTIFINE_NOT_JAR, OPTIFINE_ONLINE_UNAVAILABLE, OPTIFINE_OPEN_FAILED, OPTIFINE_READ_FAILED, OPTIFINE_SIZE_INVALID},
-        loaders::optifine_version_mismatch,
+        optifine::optifine_version_mismatch,
     };
     for detail in [
         OPTIFINE_READ_FAILED,
@@ -571,7 +571,7 @@ fn c5_memory_validation_errors_have_their_own_codes() {
 #[test]
 fn discover_failures_have_their_own_codes_and_keep_launcher_codes() {
     use crate::{
-        curseforge::CF_HTTP_FAILED,
+        curseforge_api::CF_HTTP_FAILED,
         errors::curseforge::{CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND},
     };
     use crate::{

@@ -7,14 +7,19 @@
 
 use crate::{
     archives::{archive_relative, inspect_zip_limits_controlled, zip_json},
+    curseforge_pack::{CurseManifest, curse_dependencies, curseforge_pack_file, resolve_manifest},
+    curseforge_packs::cf_platform,
     errors::modpacks::{CONFLICT_CHOICE_INVALID, DEPENDENCY_DRIFT, LOCK_INVALID, MANUAL_DOWNLOAD, MANUAL_DOWNLOAD_REQUIRED, NOT_MRPACK, NOT_NEWER, PACK_NOT_DOWNLOADABLE, PLAN_CHANGED, STAGE_MISMATCH, UNMANAGED, VERSION_MISMATCH},
     file_inventory::FileRecord, instance_dependencies::dependencies,
     managed_pack::{MAX_ARCHIVE_BYTES, ManagedPack, Management, PackOrigin, curseforge_id, hashes, identifier, read_lock, write_pack_lock},
-    models::Instance,
-    modpacks::{ApiVersion, CurseManifest, MAX_PACK_BYTES, ModpackVersion, PackFile, PackIndex, RemoveOnDrop, cf_platform, client, curse_dependencies, curseforge_pack_file, curseforge_pack_versions, fetch_pack_versions, fetch_verified, install_dependencies, json_response, json_response_or_missing, modrinth_api, pack_selection, primary, resolve_manifest, sweep_pack_downloads},
+    models::Instance, modpacks::install_dependencies, modrinth_pack::pack_selection,
+    pack_files::{MAX_PACK_BYTES, RemoveOnDrop, client, fetch_verified, sweep_pack_downloads},
     pack_lock::LOCK, pack_update_plan as planner,
     pack_update_plan::{Action, DiskPath, OnDisk, Plan, Provided, Step},
-    resource_transactions::require_no_resource_transaction, state::LauncherState,
+    pack_versions::{ApiVersion, ModpackVersion, curseforge_pack_versions, fetch_pack_versions, json_response, json_response_or_missing, modrinth_api, primary},
+    resource_transactions::require_no_resource_transaction,
+    staged_pack::{PackFile, PackIndex},
+    state::LauncherState,
     storage::{checked_absolute, safe_join},
     test_points::at,
 };
@@ -319,7 +324,7 @@ fn require_dependencies_match(state: &LauncherState, instance: &Instance, record
     let loader_matches = match &loader {
         None => installed_loader == "vanilla",
         Some((kind, version)) => installed_loader == *kind && (build == *version
-            || (kind == "forge" && crate::loaders::is_forge_build(&build, version))),
+            || (kind == "forge" && crate::loader_versions::is_forge_build(&build, version))),
     };
     if installed != minecraft || !loader_matches {
         return Err(DEPENDENCY_DRIFT.into());
@@ -587,7 +592,7 @@ async fn curseforge_upstream(
     if new == installed {
         return Err(NOT_NEWER.into());
     }
-    let session = crate::curseforge::CfSession::new(state, None)?;
+    let session = crate::curseforge_packs::CfSession::new(state, None)?;
     let (_, file, url) = curseforge_pack_file(state, &session, project_id, new).await.map_err(|error| {
         if error.starts_with(MANUAL_DOWNLOAD) {
             PACK_NOT_DOWNLOADABLE.to_owned()
@@ -595,12 +600,12 @@ async fn curseforge_upstream(
             error
         }
     })?;
-    let current = match crate::curseforge::in_task(state, crate::curseforge::pack_file(&session, project_id, installed)).await {
+    let current = match crate::curseforge_api::in_task(state, crate::curseforge_packs::pack_file(&session, project_id, installed)).await {
         Ok(current) => Some(current),
         Err(error) if error == crate::errors::curseforge::NOT_FOUND => None,
         Err(error) => return Err(cf_platform(error)),
     };
-    if current.as_ref().is_some_and(|current| !crate::curseforge::pack_newer(&file, current)) {
+    if current.as_ref().is_some_and(|current| !crate::curseforge_packs::pack_newer(&file, current)) {
         return Err(NOT_NEWER.into());
     }
     let sha1 = file.sha1.clone().ok_or(VERSION_MISMATCH)?;

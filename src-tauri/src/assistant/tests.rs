@@ -1797,7 +1797,7 @@ fn launcher_actions_behind_waiting_writes_ask_for_the_lock_before_anything_else(
         (include_str!("../instance_backups.rs"), "pub(crate) async fn backup_instance_for_state("),
         (include_str!("../local_resources.rs"), "pub(crate) async fn toggle_resource_for_state("),
         (include_str!("../resource_updates.rs"), "pub(crate) async fn update_resource_for_state("),
-        (include_str!("../content.rs"), "pub(crate) async fn toggle_world_datapack_for_state("),
+        (include_str!("../datapacks.rs"), "pub(crate) async fn toggle_world_datapack_for_state("),
         (include_str!("../servers.rs"), "pub(crate) async fn save_server_for_state("),
     ];
     assert_eq!(

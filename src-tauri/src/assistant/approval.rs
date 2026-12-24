@@ -502,7 +502,7 @@ async fn new_curseforge_version(
     let directory = std::path::Path::new(&local.path).parent()?;
     tokio::time::timeout_at(
         lookups.deadline,
-        crate::curseforge::update_file_label(
+        crate::curseforge_updates::update_file_label(
             &lookups.ctx.state,
             directory,
             file_name,

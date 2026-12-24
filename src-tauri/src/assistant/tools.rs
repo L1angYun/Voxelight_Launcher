@@ -1124,7 +1124,7 @@ pub(crate) fn refusal_before_approval(name: &str, arguments: &Value) -> Option<S
         "change_instance_loader" | "list_loader_versions" => arguments
             .get("loader")
             .and_then(Value::as_str)
-            .and_then(|loader| crate::loaders::refuse_online_optifine(loader).err()),
+            .and_then(|loader| crate::optifine::refuse_online_optifine(loader).err()),
         _ => None,
     }
 }
@@ -1547,8 +1547,8 @@ async fn run_tool(
                 .and_then(Value::as_u64)
                 .unwrap_or(15)
                 .clamp(1, 30) as usize;
-            crate::loaders::refuse_online_optifine(&loader).map_err(ToolExecError::Failed)?;
-            let mut versions = crate::loaders::loader_versions(&ctx.state, &loader, &game_version, None)
+            crate::optifine::refuse_online_optifine(&loader).map_err(ToolExecError::Failed)?;
+            let mut versions = crate::loader_versions::loader_versions(&ctx.state, &loader, &game_version, None)
                 .await
                 .map_err(ToolExecError::Failed)?;
             versions.truncate(limit);
@@ -1599,7 +1599,7 @@ async fn run_tool(
             let instance_id = require_string(args, "instanceId")?;
             let world_folder = require_string(args, "worldFolder")?;
             let instance = registered_instance(&ctx.state, &instance_id)?;
-            let packs = crate::content::list_world_datapacks_for_state(
+            let packs = crate::datapacks::list_world_datapacks_for_state(
                 &ctx.state,
                 instance.version_id,
                 Some(instance.id),
@@ -1897,7 +1897,7 @@ async fn run_tool(
             let file_name = require_string(args, "fileName")?;
             let instance = registered_instance(&ctx.state, &instance_id)?;
             let updated = run_waiting_write(ctx, name, admitted, async {
-                crate::content::toggle_world_datapack_for_state(
+                crate::datapacks::toggle_world_datapack_for_state(
                     &ctx.state,
                     instance.version_id,
                     Some(instance.id),

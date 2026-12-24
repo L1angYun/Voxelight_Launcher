@@ -1,4 +1,16 @@
-use crate::{content::*, errors::content::SCREENSHOT_INVALID};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use crate::{
+    content::*,
+    datapacks::{MAX_PACK_MCMETA_BYTES, delete_world_datapack_in_root, dir_size_bounded, import_world_datapacks_in_root, list_world_datapacks_in_root, read_datapack_entry, toggle_failure, toggle_world_datapack_in_root},
+    default_skins::{ALEX_SKIN_PATHS, STEVE_SKIN_PATHS, load_default_skin, open_verified_client, preview_client_file, read_client_skin},
+    errors::content::{DATAPACK_EXISTS, DATAPACK_INVALID, DATAPACK_MANIFEST_CONFLICT, DATAPACK_NOT_FOUND, SCREENSHOT_INVALID},
+    instance_guards::stopped_game_root,
+    local_import::{LocalImport, copy_local_imports, import_verified_files, plan_local_imports},
+    screenshots::list_screenshots_in_root, storage::retry_transient_io,
+    world_transfer::{WORLD_MANIFEST, backup_world_inner, copy_world_fallback, copy_world_files, import_world_inner, inspect_world_archive, inspect_world_archive_limits},
+};
+use serde_json::json;
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 fn root() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -9,7 +21,11 @@ fn root() -> PathBuf {
 }
 #[test]
 fn a4_world_writers_check_running_before_writing_and_after_taking_the_lock() {
-    let source = include_str!("../content.rs");
+    let source = concat!(
+        include_str!("../datapacks.rs"),
+        include_str!("../local_import.rs"),
+        include_str!("../world_transfer.rs"),
+    );
     for (prefix, command) in [
         ("pub async fn ", "backup_world"),
         ("pub async fn ", "import_world"),

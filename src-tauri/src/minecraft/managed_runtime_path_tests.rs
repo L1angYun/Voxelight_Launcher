@@ -310,7 +310,7 @@ fn set_age(path: &Path, age: Duration) {
 }
 
 fn sweep_runtimes(state: &crate::state::LauncherState) {
-    crate::modpacks::cleanup_stale_pack_staging(state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(state);
 }
 
 fn recent_file(path: &Path) -> bool {

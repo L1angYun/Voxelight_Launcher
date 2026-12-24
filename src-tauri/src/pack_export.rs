@@ -4,9 +4,11 @@ use crate::{
     archives::{MAX_METADATA, inspect_zip_limits_controlled},
     file_inventory::FileRecord, instance_dependencies::export_dependencies,
     managed_pack::{MAX_ARCHIVE_BYTES, hashes},
-    models::Instance,
-    modpacks::{API, ApiVersion, MAX_PACK_BYTES, PackFile, PackIndex, RemoveOnDrop, allowed_download, client, json_response, pack_selection},
+    models::Instance, modrinth_pack::pack_selection,
+    pack_files::{MAX_PACK_BYTES, RemoveOnDrop, allowed_download, client},
+    pack_versions::{API, ApiVersion, json_response},
     path_grants::{PathGrants, PathUse},
+    staged_pack::{PackFile, PackIndex},
     state::LauncherState,
     storage::{checked_absolute, safe_join},
 };

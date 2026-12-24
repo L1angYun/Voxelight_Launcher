@@ -1,4 +1,15 @@
-use crate::{curseforge::*, parts::range_server::{RangeServer, Scripted}};
+use crate::{
+    curseforge::*,
+    curseforge_api::{Author, FileIndex, Links, loader_code},
+    curseforge_fingerprint as fingerprint,
+    curseforge_packs::{CfSession, manifest_files},
+    curseforge_projects::{apply_loader_compatibility, curseforge_details, curseforge_source, curseforge_version},
+    curseforge_search::{curseforge_search_query, extract_cf_search_loaders},
+    errors::expected,
+    parts::range_server::{RangeServer, Scripted},
+    resource_targets::ManualReason,
+};
+use std::time::Instant;
 
 thread_local! {
     pub(super) static CHANGE_REPLACEMENT: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };

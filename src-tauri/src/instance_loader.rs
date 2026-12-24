@@ -342,7 +342,7 @@ pub(crate) fn plan_loader_switch(
     loader_version: Option<String>,
 ) -> AppResult<LoaderSwitchPlan> {
     let target_loader = normalize_target_loader(loader)?;
-    crate::loaders::refuse_online_optifine(&target_loader)?;
+    crate::optifine::refuse_online_optifine(&target_loader)?;
     require_no_pending_restore(state, instance_id)?;
     let current = instance(&state.snapshot()?, instance_id)?;
     crate::instance_profiles::require_isolated_instance(&current)?;
@@ -350,7 +350,7 @@ pub(crate) fn plan_loader_switch(
     let root = crate::instance_guards::require_install_root_stopped(state, &state.snapshot()?.config)?;
     let game_version = resolve_instance_game_version(state, &current)?;
     let requested_version = loader_version.unwrap_or_default().trim().to_owned();
-    crate::loaders::refuse_unsupported_build(&target_loader, &game_version, &requested_version)?;
+    crate::loader_versions::refuse_unsupported_build(&target_loader, &game_version, &requested_version)?;
     let standalone = match crate::instance_profiles::require_switchable_instance(state, &current, &game_version) {
         Ok(()) => None,
         Err(reason) if reason == crate::errors::INSTANCE_LOADER_SWITCH_SHARED && target_loader == "fabric" => {
@@ -360,7 +360,7 @@ pub(crate) fn plan_loader_switch(
     };
     if target_loader != "vanilla" && !requested_version.is_empty() && requested_version != "latest" {
         validate_id(&requested_version)?;
-        crate::loaders::check_loader_destination(&root, &target_loader, &game_version, &requested_version)?;
+        crate::loader_profiles::check_loader_destination(&root, &target_loader, &game_version, &requested_version)?;
     }
     Ok(LoaderSwitchPlan {
         standalone,

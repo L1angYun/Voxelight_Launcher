@@ -6,12 +6,23 @@ mod assistant;
 mod auth;
 mod auth_commands;
 mod auth_dto;
+mod authlib_injector;
 mod client_id;
 mod commands;
 mod connections;
 mod content;
 mod curseforge;
+mod curseforge_api;
+mod curseforge_fingerprint;
+mod curseforge_identity;
 mod curseforge_key;
+mod curseforge_pack;
+mod curseforge_packs;
+mod curseforge_projects;
+mod curseforge_search;
+mod curseforge_updates;
+mod datapacks;
+mod default_skins;
 mod disk_space;
 mod download_commands;
 mod download_io;
@@ -49,11 +60,16 @@ mod jvm_arguments;
 mod launch_commands;
 mod launch_files;
 mod launcher_log;
+mod launcher_pack;
 mod launcher_reset;
 mod loader_commands;
+mod loader_installer;
 mod loader_parents;
+mod loader_profiles;
 mod loader_switch;
+mod loader_versions;
 mod loaders;
+mod local_import;
 mod local_resources;
 mod lwjgl;
 mod managed_pack;
@@ -66,16 +82,21 @@ mod models;
 mod mod_metadata;
 mod modpacks;
 mod modrinth_api;
+mod modrinth_pack;
 mod nbt;
 mod network;
 mod network_check;
 mod network_commands;
 mod notifications;
+mod optifine;
+mod pack_cleanup;
 mod pack_export;
+mod pack_files;
 mod pack_lock;
 mod pack_staging;
 mod pack_update;
 mod pack_update_plan;
+mod pack_versions;
 mod part_store;
 mod parts;
 mod patched_lwjgl;
@@ -104,12 +125,16 @@ mod resource_updates;
 mod resources;
 mod running_games;
 mod runtime_cleanup;
+mod screenshots;
 mod secrets;
+mod server_exit;
 mod server_manager;
+mod server_properties;
 mod servers;
 mod settings;
 mod source_select;
 mod sources;
+mod staged_pack;
 mod staging;
 mod standalone_fabric;
 mod state;
@@ -122,6 +147,7 @@ mod verified_downloads;
 mod version_context;
 mod version_profiles;
 mod weather;
+mod world_transfer;
 
 use std::{fs, path::Path};
 use tauri::{Emitter, Manager};
@@ -434,8 +460,8 @@ pub fn run() {
             resources::get_resource_context,
             resource_projects::get_modrinth_project_details,
             resource_projects::get_modrinth_project_versions,
-            curseforge::get_curseforge_project_details,
-            curseforge::get_curseforge_project_versions,
+            curseforge_projects::get_curseforge_project_details,
+            curseforge_projects::get_curseforge_project_versions,
             local_resources::list_local_resources,
             local_resources::read_local_mod_icon,
             local_resources::toggle_resource,
@@ -493,8 +519,8 @@ pub fn run() {
             instance_restore::restore_instance_backup,
             instance_restore::recover_instance_restore,
             instance_export::export_instance_zip,
-            modpacks::list_modpack_versions,
-            modpacks::list_curseforge_modpack_versions,
+            pack_versions::list_modpack_versions,
+            pack_versions::list_curseforge_modpack_versions,
             pack_update::check_modpack_update,
             pack_update::plan_modpack_update,
             pack_update::apply_modpack_update,
@@ -525,20 +551,20 @@ pub fn run() {
             server_manager::import::inspect_server_import,
             server_manager::import::import_managed_server,
             java_runtimes::install_java,
-            content::get_default_skin,
+            default_skins::get_default_skin,
             content::list_worlds,
             quick_play::list_quick_play_worlds,
-            content::backup_world,
-            content::import_world,
-            content::list_world_datapacks,
-            content::import_world_datapacks,
-            content::toggle_world_datapack,
-            content::delete_world_datapack,
-            content::list_screenshots,
-            content::read_screenshot,
-            content::import_local_resources,
+            world_transfer::backup_world,
+            world_transfer::import_world,
+            datapacks::list_world_datapacks,
+            datapacks::import_world_datapacks,
+            datapacks::toggle_world_datapack,
+            datapacks::delete_world_datapack,
+            screenshots::list_screenshots,
+            screenshots::read_screenshot,
+            local_import::import_local_resources,
             resource_search::search_modrinth,
-            curseforge::search_curseforge,
+            curseforge_search::search_curseforge,
             resources::install_curseforge_resource,
             appearance::get_launcher_background,
             appearance::set_launcher_background,

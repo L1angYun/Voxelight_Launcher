@@ -795,7 +795,7 @@ fn full_restore_has_previous_backup_and_original_directory() {
         .await
         .unwrap()
     });
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     let preserve = PathBuf::from(result.previous_directory.unwrap());
     assert_eq!(crate::parts::file_count(preserve.join("mods")), 0);
     assert_eq!(
@@ -1142,12 +1142,12 @@ fn startup_distinguishes_locked_clones_and_external_restores_from_user_directori
     let kept = complete.path().to_owned();
     complete.preserve();
     drop(complete);
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(abandoned.iter().all(|dir| dir.is_dir()));
     clone.preserve();
     restore.preserve();
     drop((clone, restore));
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(abandoned.iter().all(|dir| !dir.exists()));
     assert!(preserved.iter().all(|dir| dir.is_dir()));
     assert!(kept.is_dir());
@@ -1163,7 +1163,7 @@ fn recovery_copy_survives_startup_after_the_intent_is_cleared() {
         let kept = PathBuf::from(result.preserved_directory.unwrap());
         fs::write(kept.join("extra"), b"user file").unwrap();
         make_directory_old(&kept);
-        crate::modpacks::cleanup_stale_pack_staging(&state);
+        crate::pack_cleanup::cleanup_stale_pack_staging(&state);
         assert!(kept.join("mods/new.jar").is_file());
         assert_eq!(fs::read(kept.join("extra")).unwrap(), b"user file");
     });
@@ -1181,7 +1181,7 @@ fn recovery_copy_stays_pending_when_marking_fails() {
         assert!(recover_restore_inner(&state, &registered.id).is_err());
         assert!(read_intent(&backup_folder(&state, &registered.id).unwrap()).unwrap().is_some());
         fs::remove_dir(marker).unwrap();
-        crate::modpacks::cleanup_stale_pack_staging(&state);
+        crate::pack_cleanup::cleanup_stale_pack_staging(&state);
         assert!(path.join("mods/new.jar").is_file());
         recover_restore_inner(&state, &registered.id).unwrap();
     });
@@ -1205,7 +1205,7 @@ fn startup_recovers_uncommitted_restore_stages_but_never_intent_copies() {
         let mut stage = stage_pack_update(&state, &registered).unwrap();
         let managed = stage.path().to_owned();
         make_directory_old(&managed);
-        crate::modpacks::cleanup_stale_pack_staging(&state);
+        crate::pack_cleanup::cleanup_stale_pack_staging(&state);
         assert!(managed.is_dir());
         stage.staging.preserve();
         drop(stage);
@@ -1214,7 +1214,7 @@ fn startup_recovers_uncommitted_restore_stages_but_never_intent_copies() {
     assert!(paths.stage.is_dir());
     unpacking.preserve();
     drop(unpacking);
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(!paths.stage.exists() && !managed.exists());
     assert!(paths.previous.is_dir() && live.is_dir());
 
@@ -1226,20 +1226,20 @@ fn startup_recovers_uncommitted_restore_stages_but_never_intent_copies() {
         (state, pending, intent)
     });
     make_directory_old(&pending);
-    crate::modpacks::cleanup_stale_pack_staging(&other);
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&other);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(pending.join("mods/new.jar").is_file());
 
     // A legacy owner wrote an intent before per-stage locks existed.
     fs::remove_file(pending.with_extension("lock")).unwrap();
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(pending.join("mods/new.jar").is_file());
     let folder = backup_folder(&state, &intent.before.id).unwrap();
     fs::write(folder.join(RESTORE_INTENT), b"broken").unwrap();
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(pending.is_dir(), "an unreadable intent fails closed");
     clear_intent(&folder).unwrap();
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(!pending.exists());
 }
 
@@ -1274,7 +1274,7 @@ fn startup_finishes_cleanup_after_the_update_intent_is_gone() {
     // A killed process releases the handle without running Drop.
     stage.staging.unlock();
     assert!(stage.paths.previous.is_dir() && lock.is_file());
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
     assert!(!stage.paths.previous.exists());
     assert!(!lock.exists());
     assert_eq!(fs::read(stage.paths.live.join("saves/world/level.dat")).unwrap(), b"world");
@@ -1292,7 +1292,7 @@ fn startup_cleanup_ignores_what_an_earlier_game_left_in_the_old_copy() {
         fs::create_dir_all(&scratch).unwrap();
         fs::write(scratch.join("lwjgl.dll"), b"runtime").unwrap();
     }
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
     assert!(!stage.paths.previous.exists());
 }
 
@@ -1305,7 +1305,7 @@ fn startup_keeps_the_old_copy_once_the_new_one_was_written() {
     // tell, and this runs before the window shows the library.
     let world = stage.paths.live.join("saves/world/level.dat");
     fs::write(&world, fs::read(&world).unwrap()).unwrap();
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
     assert!(stage.paths.previous.join("saves/world/level.dat").is_file());
 }
 
@@ -1316,7 +1316,7 @@ fn startup_removes_the_lock_if_only_the_lock_remains() {
     fs::remove_dir_all(&stage.paths.previous).unwrap();
     stage.staging.unlock();
     assert!(lock.is_file());
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
     assert!(!lock.exists());
     assert!(stage.paths.live.join("mods/new.jar").is_file());
 }
@@ -1334,7 +1334,7 @@ fn startup_keeps_restored_files_until_the_backup_can_replace_them() {
     stage.unlock();
 
     // This fixture's ZIP has the right manifest but no file data.
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(lock.is_file() && paths.previous.join("fixture").is_file());
     let archive = folder.join(format!("{}.zip", intent.original.unwrap().id));
     fs::remove_file(&archive).unwrap();
@@ -1342,7 +1342,7 @@ fn startup_keeps_restored_files_until_the_backup_can_replace_them() {
         &paths.previous, &archive, &before.files, "launcher-backup.json",
         &serde_json::to_vec(&before).unwrap(), None,
     ).unwrap();
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(!paths.previous.exists() && !lock.exists());
     assert_eq!(collect_files(&paths.live).unwrap(), after.files);
 }
@@ -1353,7 +1353,7 @@ fn startup_leaves_an_uncertain_swap_alone() {
     let paths = &stage.paths;
     let lock = paths.stage.with_extension("lock");
     let keep = || {
-        crate::modpacks::cleanup_stale_pack_staging(&state);
+        crate::pack_cleanup::cleanup_stale_pack_staging(&state);
         assert!(lock.is_file());
         assert_eq!(fs::read(paths.previous.join("saves/world/level.dat")).unwrap(), b"world");
     };
@@ -1376,7 +1376,7 @@ fn startup_leaves_an_uncertain_swap_alone() {
     }
     fs::remove_file(&lock).unwrap();
     make_directory_old(&paths.previous);
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(paths.previous.is_dir());
     fs::write(&lock, owner).unwrap();
 
@@ -1408,7 +1408,7 @@ fn startup_leaves_an_uncertain_swap_alone() {
     assert!(paths.stage.is_dir());
     fs::remove_dir(&paths.stage).unwrap();
 
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(!paths.previous.exists() && !lock.exists());
 }
 
@@ -1424,7 +1424,7 @@ fn startup_does_not_follow_links_or_guess_restore_names() {
     junction(&paths.previous, &moved);
     #[cfg(unix)]
     std::os::unix::fs::symlink(&moved, &paths.previous).unwrap();
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert!(paths.previous.is_dir() && lock.is_file());
     assert!(moved.join("saves/world/level.dat").is_file());
 
@@ -1434,7 +1434,7 @@ fn startup_does_not_follow_links_or_guess_restore_names() {
         let previous = parent.join(format!(".before-restore-{token}"));
         fs::copy(&lock, &fake).unwrap();
         fs::create_dir(&previous).unwrap();
-        crate::modpacks::cleanup_stale_pack_staging(&state);
+        crate::pack_cleanup::cleanup_stale_pack_staging(&state);
         assert!(fake.is_file() && previous.is_dir());
     }
 }
@@ -2027,7 +2027,7 @@ fn c10_an_old_folder_the_process_could_not_finish_removing_goes_at_the_next_star
     assert!(ended.is_err(), "the update was cut off while it cleaned up");
     require_no_pending_restore(&state, "test").unwrap();
     assert!(!others().is_empty(), "the old folder is still there");
-    crate::modpacks::cleanup_stale_pack_staging(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&state);
     assert_eq!(others(), Vec::<String>::new());
     assert_eq!(fs::read(live.join("mods/a.jar")).unwrap(), b"changed jar");
 }
@@ -2371,8 +2371,14 @@ fn a_pending_restore_refuses_launch_and_edits_but_not_its_recovery() {
         (include_str!("../assistant/tools.rs"), "pub(crate) async fn change_instance_loader_for_state(", "let _operation = state", "plan_loader_switch(", "switch_instance_loader("),
         (include_str!("../instance_loader.rs"), "pub(crate) fn plan_loader_switch(", "normalize_target_loader(", pending, "Ok(LoaderSwitchPlan {"),
         (include_str!("../instance_isolation.rs"), "pub(crate) fn set_instance_isolation_inner(", "let _guard = state", pending, "state.update(|data| {"),
-        (include_str!("../content.rs"), "pub async fn import_world(", "let _guard = state.operation.lock().await;", "stopped_game_root(", "tokio::task::spawn_blocking"),
-        (include_str!("../content.rs"), "pub async fn import_local_resources(", "let _guard = state.operation.lock().await;", "stopped_game_root(", "tokio::task::spawn_blocking"),
+        (concat!(
+            include_str!("../local_import.rs"),
+            include_str!("../world_transfer.rs"),
+        ), "pub async fn import_world(", "let _guard = state.operation.lock().await;", "stopped_game_root(", "tokio::task::spawn_blocking"),
+        (concat!(
+            include_str!("../local_import.rs"),
+            include_str!("../world_transfer.rs"),
+        ), "pub async fn import_local_resources(", "let _guard = state.operation.lock().await;", "stopped_game_root(", "tokio::task::spawn_blocking"),
         (include_str!("../resource_updates.rs"), "fn recover_resource_update_inner(", "let data = state.snapshot()?;", pending, "resource_transactions::recover_one("),
     ] {
         let (_, body) = source.split_once(function).unwrap();
@@ -2495,7 +2501,7 @@ fn version_only_content_writes_refuse_a_pending_restore() {
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join(RESTORE_INTENT), b"pending").unwrap();
     runtime().block_on(async {
-        let result = crate::content::toggle_world_datapack_for_state(
+        let result = crate::datapacks::toggle_world_datapack_for_state(
             &state, "Pack".into(), None, "World".into(), "pack.zip".into(),
         ).await;
         assert_eq!(result.unwrap_err(), crate::errors::RESTORE_PENDING);
@@ -3900,7 +3906,7 @@ fn u7_only_the_window_can_skip_the_backup() {
     let window = body("pub async fn change_instance_loader(");
     assert!(window.contains("let backup = LoaderSwitchBackup::from_window(skip_backup);"));
     assert!(window.contains("switch_instance_loader(&app, state.inner(), plan, backup)"));
-    assert!(body("pub(crate) fn plan_loader_switch(").contains("crate::loaders::refuse_online_optifine(&target_loader)?"));
+    assert!(body("pub(crate) fn plan_loader_switch(").contains("crate::optifine::refuse_online_optifine(&target_loader)?"));
 }
 
 #[test]
@@ -4250,7 +4256,7 @@ fn pending_conversion_blocks_version_only_world_changes() {
     let journal = conversion_journal("reserved", &source, &target, "First", "moving");
     write_conversion_journal(&state, &journal).unwrap();
     state.update(|data| { data.config.version_isolation = true; Ok(()) }).unwrap();
-    let result = runtime().block_on(crate::content::toggle_world_datapack_for_state(
+    let result = runtime().block_on(crate::datapacks::toggle_world_datapack_for_state(
         &Arc::new(state), "First".into(), None, "World".into(), "file.zip".into(),
     ));
     assert_eq!(result.unwrap_err(), crate::errors::CONVERSION_PENDING);

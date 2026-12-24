@@ -1,4 +1,8 @@
-use crate::{process_identity as process, server_manager::*};
+use crate::{
+    process_identity as process,
+    server_exit::{ChildExit, EXIT_QUERY_RETRIES, ExitOutcome, ExitQuery, cleanup_spawned_child},
+    server_manager::*, server_properties::read_property_text,
+};
 
 #[test]
 fn c7_server_proxy_follows_the_global_game_mode_and_refuses_tls() {

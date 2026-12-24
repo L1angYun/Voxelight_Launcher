@@ -1,8 +1,11 @@
 //! What the window asks about loaders.
 
 use crate::{
-    loaders::{LoaderInstallResult, LoaderVersion, OptifineJarInfo, check_loader_destination, install_loader_recorded, install_optifine_from_jar, loader_retry, loader_versions, log_loader_error, optifine_version_mismatch, parse_optifine_installer_jar, refuse_online_optifine, refuse_unsupported_build},
+    loader_installer::log_loader_error, loader_profiles::check_loader_destination,
+    loader_versions::{LoaderVersion, loader_versions, refuse_unsupported_build},
+    loaders::{LoaderInstallResult, install_loader_recorded, loader_retry},
     minecraft,
+    optifine::{OptifineJarInfo, install_optifine_from_jar, optifine_version_mismatch, parse_optifine_installer_jar, refuse_online_optifine},
     path_grants::{PathGrants, PathUse},
     state::LauncherState,
 };

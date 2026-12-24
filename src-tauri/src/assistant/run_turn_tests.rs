@@ -3416,7 +3416,7 @@ fn update_resource_card_shows_only_a_verified_curseforge_file() {
         "Sodium 1.0.0",
         &old_bytes,
         1,
-        Some(crate::curseforge::fingerprint::fingerprint_bytes(&old_bytes)),
+        Some(crate::curseforge_fingerprint::fingerprint_bytes(&old_bytes)),
     );
     let new_file = curseforge_update_file(
         1001,
@@ -3484,7 +3484,7 @@ fn update_resource_card_marks_a_curseforge_file_of_another_project_unresolved() 
         "Sodium 1.0.0",
         &old_bytes,
         1,
-        Some(crate::curseforge::fingerprint::fingerprint_bytes(&old_bytes)),
+        Some(crate::curseforge_fingerprint::fingerprint_bytes(&old_bytes)),
     );
     let other_file = curseforge_update_file(
         1001,

@@ -143,7 +143,7 @@ fn a4_resource_writers_take_the_operation_lock_and_check_running_before_the_writ
     for (source, command, lock, writer) in [
         (modrinth, "async fn install_modrinth(", "with_reserved_resource_task(", "resource_transactions::install("),
         (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "resource_transactions::update_one("),
-        (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "crate::curseforge::update_one("),
+        (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "crate::curseforge_updates::update_one("),
         (modrinth, "pub async fn rollback_resource_update(", LOCK, "resource_transactions::rollback("),
         (modrinth, "pub async fn toggle_resource(", LOCK, "move_toggled_resource(&source, &target)"),
         (modrinth, "async fn delete_local_resources_inner(", LOCK, "delete_batch_using("),
@@ -342,7 +342,7 @@ fn follow_c10_conflicting_file_is_reported_in_the_launcher_log() {
     let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
     let stage = interrupted_delete_stage(&directory);
     fs::write(directory.join("A.jar"), b"occupied").unwrap();
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&fixture.state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&fixture.state);
     let log = fs::read_to_string(fixture.state.data_dir.join("logs/launcher-current.log")).unwrap_or_default();
     assert!(log.contains(stage.file_name().unwrap().to_str().unwrap()) && log.contains("A.jar"), "{log}");
 }
@@ -365,7 +365,7 @@ fn c10_a_batch_deletion_stopped_midway_is_put_back_at_startup() {
     }));
     assert!(exited.is_err());
     assert!(!directory.join("A.jar").exists());
-    crate::modpacks::cleanup_stale_pack_staging(&fixture.state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&fixture.state);
     assert_eq!(fs::read(directory.join("A.jar")).unwrap(), b"first", "the uncommitted deletion is put back");
     assert_eq!(fs::read(directory.join("B.jar")).unwrap(), b"second");
     assert_eq!(crate::parts::file_count(&directory), 2, "the stage is gone");
@@ -420,7 +420,7 @@ fn follow_c10_refresh_retries_after_reconnect_but_skips_busy_games() {
     let stage = interrupted_delete_stage(&directory);
     let offline = fixture.root().join("disconnected");
     fs::rename(&fixture.game, &offline).unwrap();
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&fixture.state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&fixture.state);
     fs::rename(offline, &fixture.game).unwrap();
     let busy = fixture.state.operation.try_lock().unwrap();
     crate::instance_scan::sync_version_instances_reporting(&fixture.state).unwrap();
@@ -441,7 +441,7 @@ fn follow_c10_unresolved_batch_blocks_launch_and_cross_folder_writes() {
     let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
     let stage = interrupted_delete_stage(&directory);
     fs::write(directory.join("A.jar"), b"occupied").unwrap();
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&fixture.state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&fixture.state);
     assert!(resource_transactions::require_launch_ready(&fixture.game).is_err());
     assert!(resource_transactions::require_no_pending(&fixture.game.join("shaderpacks")).is_err());
     assert!(u2_delete(&fixture, ResourceKind::Mod, &["B.jar"]).is_err());
@@ -507,7 +507,7 @@ fn c10_a_committed_batch_deletion_finishes_its_cleanup_at_startup() {
     drop(held);
     assert!(!directory.join("A.jar").exists());
     assert!(!directory.join("B.jar").exists());
-    crate::modpacks::cleanup_stale_pack_staging(&fixture.state);
+    crate::pack_cleanup::cleanup_stale_pack_staging(&fixture.state);
     assert!(!directory.join("B.jar").exists(), "a committed deletion is not undone");
     assert_eq!(crate::parts::file_count(&directory), 0, "the stage is reclaimed");
 }
@@ -559,7 +559,7 @@ fn a_locked_unpublished_deletion_defers_updates_but_not_launch() {
         assert!(!directory.join("new.jar").exists());
     }
     let (id, ()) = update(None).unwrap();
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
     resource_transactions::rollback(&directory, &id).unwrap();
     assert!(!stage.exists() && !directory.join("new.jar").exists());
 }
@@ -578,7 +578,7 @@ fn follow_retained_deletion_never_enters_an_update_inventory() {
             Ok(())
         },
     )).unwrap();
-    crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
     resource_transactions::rollback(&directory, &id).unwrap();
     assert!(!stage.exists() && !directory.join("new.jar").exists());
 }
@@ -2356,7 +2356,7 @@ fn a_modrinth_outage_still_leaves_its_unidentified_files_to_curseforge() {
     ]);
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let (rows, _, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "mod", &identified,
         ))
         .unwrap();
@@ -3290,7 +3290,7 @@ fn c8_snapshot(directory: &Path) -> Vec<(String, Vec<u8>)> {
 fn c8_fingerprint_of(file: serde_json::Value, bytes: &[u8]) -> serde_json::Value {
     let mut file = file;
     file["fileFingerprint"] =
-        crate::curseforge::fingerprint::fingerprint_bytes(bytes).into();
+        crate::curseforge_fingerprint::fingerprint_bytes(bytes).into();
     file
 }
 
@@ -3449,7 +3449,7 @@ fn c8_update_check_offers_the_newest_release_and_skips_modrinth_files() {
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let runtime = c8_runtime();
     let (rows, skipped, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -3470,7 +3470,7 @@ fn c8_update_check_offers_the_newest_release_and_skips_modrinth_files() {
 
     let skip: HashSet<String> = ["a.jar".to_owned()].into_iter().collect();
     let (rows, skipped, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -3487,7 +3487,7 @@ fn c8_update_check_offers_the_newest_release_and_skips_modrinth_files() {
     if crate::curseforge_key::builtin_cf_key().is_none() {
         crate::secrets::save_service_secret(&state.data_dir, "curseforge-api-key", "").unwrap();
         let (rows, skipped, _) = runtime
-            .block_on(crate::curseforge::curseforge_updates(
+            .block_on(crate::curseforge_updates::curseforge_updates(
                 &state,
                 &directory,
                 "1.21.1",
@@ -3543,7 +3543,7 @@ fn c8_a_fingerprint_match_with_the_wrong_size_or_sha1_is_not_an_identity() {
         let api = RangeServer::new(vec![c8_fingerprint_answer(matched)]);
         let endpoints = Endpoints::set(&state, &api, &cdn);
         let (rows, skipped, _) = runtime
-            .block_on(crate::curseforge::curseforge_updates(
+            .block_on(crate::curseforge_updates::curseforge_updates(
                 &state,
                 &directory,
                 "1.21.1",
@@ -3607,7 +3607,7 @@ fn c8_a_file_the_author_keeps_on_curseforge_is_a_manual_update() {
         ]);
         let endpoints = Endpoints::set(&state, &api, &cdn);
         let (rows, skipped, _) = runtime
-            .block_on(crate::curseforge::curseforge_updates(
+            .block_on(crate::curseforge_updates::curseforge_updates(
                 &state,
                 &directory,
                 "1.21.1",
@@ -3645,7 +3645,7 @@ fn c8_a_file_the_author_keeps_on_curseforge_is_a_manual_update() {
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let before = c8_snapshot(&directory);
     let error = c8_expect_error(
-        runtime.block_on(crate::curseforge::update_one(
+        runtime.block_on(crate::curseforge_updates::update_one(
             &state,
             &directory,
             "1.21.1",
@@ -3696,7 +3696,7 @@ fn c8_update_keeps_a_disabled_file_disabled_and_a_foreign_file_changes_nothing()
         let endpoints = Endpoints::set(&state, &api, &cdn);
         let runtime = c8_runtime();
         let installed = runtime
-            .block_on(crate::curseforge::update_one(
+            .block_on(crate::curseforge_updates::update_one(
                 &state,
                 &directory,
                 "1.21.1",
@@ -3745,7 +3745,7 @@ fn c8_update_keeps_a_disabled_file_disabled_and_a_foreign_file_changes_nothing()
         let before = c8_snapshot(&directory);
         let runtime = c8_runtime();
         let error = c8_expect_error(
-            runtime.block_on(crate::curseforge::update_one(
+            runtime.block_on(crate::curseforge_updates::update_one(
                 &state,
                 &directory,
                 "1.21.1",
@@ -3786,7 +3786,7 @@ fn c8_update_keeps_a_disabled_file_disabled_and_a_foreign_file_changes_nothing()
         let before = c8_snapshot(&directory);
         let runtime = c8_runtime();
         let error = c8_expect_error(
-            runtime.block_on(crate::curseforge::update_one(
+            runtime.block_on(crate::curseforge_updates::update_one(
                 &state,
                 &directory,
                 "1.21.1",
@@ -3847,7 +3847,7 @@ fn c8_requests_retry_after_429_and_answers_are_cached() {
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let runtime = c8_runtime();
     let (rows, skipped, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -3867,7 +3867,7 @@ fn c8_requests_retry_after_429_and_answers_are_cached() {
     );
 
     let (rows, _, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -3894,7 +3894,7 @@ fn c8_requests_retry_after_429_and_answers_are_cached() {
     ]);
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let error = c8_expect_error(
-        runtime.block_on(crate::curseforge::curseforge_updates(
+        runtime.block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4139,7 +4139,7 @@ fn c8_a_disabled_update_leaves_enabled_copies_and_refuses_a_new_name() {
         let _endpoints = Endpoints::set(&state, &api, &cdn);
         let runtime = c8_runtime();
         let installed = runtime
-            .block_on(crate::curseforge::update_one(
+            .block_on(crate::curseforge_updates::update_one(
                 &state,
                 &directory,
                 "1.21.1",
@@ -4197,7 +4197,7 @@ fn c8_a_disabled_update_leaves_enabled_copies_and_refuses_a_new_name() {
         let before = c8_snapshot(&directory);
         let runtime = c8_runtime();
         let error = c8_expect_error(
-            runtime.block_on(crate::curseforge::update_one(
+            runtime.block_on(crate::curseforge_updates::update_one(
                 &state,
                 &directory,
                 "1.21.1",
@@ -4245,10 +4245,10 @@ fn curseforge_update_cannot_use_a_higher_id_as_a_later_time() {
     ]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let runtime = c8_runtime();
-    let (rows, _, _) = runtime.block_on(crate::curseforge::curseforge_updates(
+    let (rows, _, _) = runtime.block_on(crate::curseforge_updates::curseforge_updates(
         &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "mod", &HashSet::new(),
     )).unwrap();
-    let applied = runtime.block_on(crate::curseforge::update_one(
+    let applied = runtime.block_on(crate::curseforge_updates::update_one(
         &state, &directory, "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod", "a.jar", 4001,
     ));
     drop(state);
@@ -4273,7 +4273,7 @@ fn curseforge_update_rechecks_the_identified_bytes_in_the_stage() {
     ]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let applied = c8_runtime().block_on(async {
-        let mut update = std::pin::pin!(crate::curseforge::update_one(
+        let mut update = std::pin::pin!(crate::curseforge_updates::update_one(
             &state, &directory, "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod", "a.jar", 4001,
         ));
         while api.count() == 0 {
@@ -4319,7 +4319,7 @@ fn c8_an_older_file_is_not_an_update_and_never_downgrades() {
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let runtime = c8_runtime();
     let (rows, skipped, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4333,7 +4333,7 @@ fn c8_an_older_file_is_not_an_update_and_never_downgrades() {
     assert!(rows.is_empty(), "an older release is not an update");
     let before = c8_snapshot(&directory);
     let error = c8_expect_error(
-        runtime.block_on(crate::curseforge::update_one(
+        runtime.block_on(crate::curseforge_updates::update_one(
             &state,
             &directory,
             "1.21.1",
@@ -4386,7 +4386,7 @@ fn c8_no_beta_or_alpha_fallback_for_a_release() {
     ]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let (rows, skipped, _) = c8_runtime()
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4455,7 +4455,7 @@ fn c8_a_file_verified_under_two_mods_is_not_an_identity() {
     }))]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let (rows, skipped, _) = c8_runtime()
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4497,7 +4497,7 @@ fn c8_bad_folder_entries_do_not_stop_the_update_check() {
     ]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let (rows, skipped, _) = c8_runtime()
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4562,7 +4562,7 @@ fn c8_the_project_page_rejects_missing_insecure_and_credentialed_links() {
         ]);
         let endpoints = Endpoints::set(&state, &api, &cdn);
         let (rows, skipped, _) = runtime
-            .block_on(crate::curseforge::curseforge_updates(
+            .block_on(crate::curseforge_updates::curseforge_updates(
                 &state,
                 &directory,
                 "1.21.1",
@@ -4618,7 +4618,7 @@ fn a_curseforge_page_limit_keeps_other_projects_updates() {
     answers.push(json(serde_json::json!({"data": [release]})));
     let api = RangeServer::new(answers);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
-    let result = c8_runtime().block_on(crate::curseforge::curseforge_updates(
+    let result = c8_runtime().block_on(crate::curseforge_updates::curseforge_updates(
         &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "mod", &HashSet::new(),
     ));
     let (rows, skipped, incomplete, error) = curseforge_part(result).unwrap();
@@ -4663,7 +4663,7 @@ fn c8_a_release_on_a_later_file_page_is_offered() {
     ]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let (rows, skipped, _) = c8_runtime()
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4705,7 +4705,7 @@ fn c8_retry_classes_and_retry_after_on_5xx() {
     let runtime = c8_runtime();
     let run_check = |api: &RangeServer| {
         let _endpoints = Endpoints::set(&state, api, &cdn);
-        runtime.block_on(crate::curseforge::curseforge_updates(
+        runtime.block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4788,7 +4788,7 @@ fn c8_uncached_requests_are_paced() {
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let started = std::time::Instant::now();
     let (rows, skipped, _) = c8_runtime()
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4854,7 +4854,7 @@ fn c8_modrinth_identified_files_are_skipped_by_curseforge() {
     let curseforge = RangeServer::new(vec![Scripted::status(403)]);
     let _endpoints = Endpoints::set(&state, &curseforge, &cdn);
     let (rows, skipped, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -4910,7 +4910,7 @@ fn c8_a_cancel_drops_a_stalled_curseforge_request_at_once() {
         let skip = HashSet::new();
         // Timed from the cancel: other tests share the process-wide pacer.
         let (result, cancelled) = runtime.block_on(async {
-            let check = crate::curseforge::curseforge_updates(
+            let check = crate::curseforge_updates::curseforge_updates(
                 &state,
                 &directory,
                 "1.21.1",
@@ -4960,7 +4960,7 @@ fn c8_a_cancel_drops_a_stalled_curseforge_request_at_once() {
         let before = c8_snapshot(&directory);
         let task = state.control.begin("resource-update", "a.jar", "更新资源及必需前置").unwrap();
         let (result, cancelled) = runtime.block_on(async {
-            let update = crate::curseforge::update_one(
+            let update = crate::curseforge_updates::update_one(
                 &state,
                 &directory,
                 "1.21.1",
@@ -5018,7 +5018,7 @@ fn c8_a_retry_waits_until_an_http_date_retry_after() {
     ]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let (rows, skipped, _) = c8_runtime()
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -5077,7 +5077,7 @@ fn c8_a_removed_project_or_file_list_skips_only_that_file() {
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let runtime = c8_runtime();
     let (rows, skipped, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -5109,7 +5109,7 @@ fn c8_a_removed_project_or_file_list_skips_only_that_file() {
     let api = RangeServer::new(answers);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let error = c8_expect_error(
-        runtime.block_on(crate::curseforge::curseforge_updates(
+        runtime.block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -5132,7 +5132,7 @@ fn c8_a_removed_project_or_file_list_skips_only_that_file() {
     ]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let (rows, skipped, _) = runtime
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -5169,7 +5169,7 @@ fn c8_a_download_address_off_the_cdn_makes_a_manual_row() {
     ]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let (rows, _, _) = c8_runtime()
-        .block_on(crate::curseforge::curseforge_updates(
+        .block_on(crate::curseforge_updates::curseforge_updates(
             &state,
             &directory,
             "1.21.1",
@@ -5196,7 +5196,7 @@ fn c8_updating_a_file_that_is_gone_asks_nothing() {
     let api = RangeServer::new(Vec::new());
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let error = c8_expect_error(
-        c8_runtime().block_on(crate::curseforge::update_one(
+        c8_runtime().block_on(crate::curseforge_updates::update_one(
             &state,
             &directory,
             "1.21.1",
@@ -6836,7 +6836,7 @@ fn c9_a_curseforge_update_that_fails_after_its_download_keeps_the_verified_file(
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let before = c8_snapshot(&directory);
     let update = || {
-        crate::curseforge::update_one(
+        crate::curseforge_updates::update_one(
             &state, &directory, "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod", "old.jar.disabled", 19001,
         )
     };
@@ -6922,7 +6922,7 @@ fn c9_a_curseforge_update_downloads_in_one_go_when_the_parts_folder_cannot_be_us
     let api = RangeServer::new(vec![c8_fingerprint_answer(current), curseforge_project(), json(serde_json::json!({"data": new_file}))]);
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let installed = c8_runtime()
-        .block_on(crate::curseforge::update_one(
+        .block_on(crate::curseforge_updates::update_one(
             &state, &directory, "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod", "old.jar", 21001,
         ))
         .unwrap();
@@ -6960,7 +6960,7 @@ fn c9_a_resumed_curseforge_part_that_fails_the_hash_is_thrown_away() {
     drop(part);
     let before = c8_snapshot(&directory);
     let update = || {
-        crate::curseforge::update_one(
+        crate::curseforge_updates::update_one(
             &state, &directory, "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod", "old.jar", 18001,
         )
     };
@@ -7095,7 +7095,7 @@ fn c9_a_cancelled_curseforge_update_keeps_its_part_and_the_next_update_resumes()
     let _endpoints = Endpoints::set(&state, &api, &cdn);
     let before = c8_snapshot(&directory);
     let update = || {
-        crate::curseforge::update_one(
+        crate::curseforge_updates::update_one(
             &state, &directory, "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod", "old.jar", 17001,
         )
     };

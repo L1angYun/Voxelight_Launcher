@@ -500,9 +500,9 @@ fn multimc_instance(picked: &Path) -> Option<&Path> {
 
 fn multimc_source(root: &Path, picked: &Path) -> Result<LauncherSource, String> {
     let pack = read_json(&root.join("mmc-pack.json"), MAX_PROFILE_BYTES)?;
-    let pack: crate::modpacks::MultiMcPack = serde_json::from_value(pack)
+    let pack: crate::launcher_pack::MultiMcPack = serde_json::from_value(pack)
         .map_err(|error| invalid_profile(error))?;
-    let (deps, ignored) = crate::modpacks::multimc_dependencies(&pack).map_err(|error| {
+    let (deps, ignored) = crate::launcher_pack::multimc_dependencies(&pack).map_err(|error| {
         match error.as_str() {
             crate::errors::modpacks::UNSUPPORTED_MMC_FORMAT
             | crate::errors::modpacks::MISSING_GAME_VERSION
