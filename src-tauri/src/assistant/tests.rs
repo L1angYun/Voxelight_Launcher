@@ -92,6 +92,28 @@ fn patched_lwjgl_survives_assistant_log_and_diagnosis_tail_limits() {
 }
 
 #[test]
+fn a_crash_check_lists_versions_and_leaves_descriptions_out() {
+    use std::io::Write;
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (root, mut ctx) = fixture_context();
+        let mut jar = zip::ZipWriter::new(std::fs::File::create(root.path().join("game/instances/inst-1/mods/iris.jar")).unwrap());
+        jar.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        jar.write_all(json!({ "id": "iris", "version": "1.7.2", "description": "Shaders for everyone", "authors": ["Aurora"], "depends": { "minecraft": "1.20.4", "sodium": "0.5.x" } }).to_string().as_bytes()).unwrap();
+        jar.finish().unwrap();
+        let args = json!({ "instanceId": "inst-1", "resourceType": "mod" });
+        let row = |answer: serde_json::Value| answer["resources"].as_array().unwrap().iter().find(|row| row["fileName"] == "iris.jar").unwrap().clone();
+        let full = row(tools::execute_tool(&ctx, "list_instance_resources", &args, tools::PermissionTier::ReadOnly, false).await.unwrap());
+        assert_eq!(full["metadata"]["description"], "Shaders for everyone");
+        ctx.turn = Some(std::sync::Arc::new(crate::turn_signal::Signal { crash_instance: std::sync::Mutex::new(Some("inst-1".into())), ..Default::default() }));
+        let short = row(tools::execute_tool(&ctx, "list_instance_resources", &args, tools::PermissionTier::ReadOnly, false).await.unwrap());
+        assert_eq!((&short["metadata"]["gameVersions"], &short["metadata"]["version"], &short["metadata"]["dependencies"][0]["id"]), (&json!("1.20.4"), &json!("1.7.2"), &json!("sodium")));
+        assert_eq!(short["enabled"], true);
+        for gone in ["path", "size"] { assert!(short.get(gone).is_none(), "{short}"); }
+        for gone in ["description", "authors"] { assert!(short["metadata"].get(gone).is_none(), "{short}"); }
+    });
+}
+
+#[test]
 fn fb_adopt_2_clone_copies_a_version_folder_and_list_hides_invisible_records() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {

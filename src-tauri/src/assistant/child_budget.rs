@@ -109,24 +109,8 @@ impl Budget {
         let Some(reserved) = self.pending.take() else {
             return false;
         };
-        let usage = &response["usage"];
-        let input = usage["prompt_tokens"]
-            .as_u64()
-            .or_else(|| {
-                // Messages reports cache hits and fills outside input_tokens.
-                let mut count = usage["input_tokens"].as_u64()?;
-                for key in ["cache_read_input_tokens", "cache_creation_input_tokens"] {
-                    if let Some(value) = usage.get(key) {
-                        count = count.saturating_add(value.as_u64()?);
-                    }
-                }
-                Some(count)
-            })
-            .filter(|&n| n > 0)
-            .unwrap_or(reserved.input);
-        let reported = usage["completion_tokens"]
-            .as_u64()
-            .or_else(|| usage["output_tokens"].as_u64());
+        let (input, reported) = reported(&response["usage"]);
+        let input = input.unwrap_or(reserved.input);
         // A zero total cannot justify a refund or include positive reasoning.
         let generated = reported.filter(|&n| n > 0).unwrap_or(reserved.generated);
         let overrun = super::replay::REASONING_TOKEN_PATHS
@@ -144,9 +128,60 @@ impl Budget {
     }
 }
 
+/// Input and output tokens as the service counts them.
+fn reported(usage: &Value) -> (Option<u64>, Option<u64>) {
+    let input = usage["prompt_tokens"].as_u64().or_else(|| {
+        // Messages reports cache hits and fills outside input_tokens.
+        let mut count = usage["input_tokens"].as_u64()?;
+        for key in ["cache_read_input_tokens", "cache_creation_input_tokens"] {
+            if let Some(value) = usage.get(key) {
+                count = count.saturating_add(value.as_u64()?);
+            }
+        }
+        Some(count)
+    }).filter(|&n| n > 0);
+    (input, usage["completion_tokens"].as_u64().or_else(|| usage["output_tokens"].as_u64()))
+}
+
+/// What one turn of the conversation used, for the launcher's log.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Usage { requests: u64, input: u64, cached: u64, output: u64 }
+
+impl Usage {
+    pub(super) fn add(&mut self, usage: &Value) {
+        let (input, output) = reported(usage);
+        let cached = ["/prompt_cache_hit_tokens", "/prompt_tokens_details/cached_tokens", "/cache_read_input_tokens"]
+            .iter().find_map(|path| usage.pointer(path)?.as_u64());
+        self.requests += 1;
+        self.input = self.input.saturating_add(input.unwrap_or(0));
+        self.output = self.output.saturating_add(output.unwrap_or(0));
+        self.cached = self.cached.saturating_add(cached.unwrap_or(0));
+    }
+
+    pub(super) fn summary(&self) -> Option<String> {
+        if self.requests == 0 { return None; }
+        Some(if self.input == 0 && self.output == 0 {
+            format!("Lumen 请求 {} 次，服务没有返回用量", self.requests)
+        } else {
+            format!("Lumen 请求 {} 次，输入 {} token（缓存命中 {}），输出 {} token", self.requests, self.input, self.cached, self.output)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_adds_up_what_each_service_reports() {
+        let mut usage = Usage::default();
+        assert_eq!(usage.summary(), None);
+        usage.add(&Value::Null);
+        assert_eq!(usage.summary().unwrap(), "Lumen 请求 1 次，服务没有返回用量");
+        usage.add(&serde_json::json!({"prompt_tokens": 900, "prompt_cache_hit_tokens": 640, "completion_tokens": 50}));
+        usage.add(&serde_json::json!({"input_tokens": 100, "cache_read_input_tokens": 300, "output_tokens": 7}));
+        assert_eq!(usage.summary().unwrap(), "Lumen 请求 3 次，输入 1300 token（缓存命中 940），输出 57 token");
+    }
     use crate::models::assistant::{Effort::*, Route};
     use serde_json::json;
 

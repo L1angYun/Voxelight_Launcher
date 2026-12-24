@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The launcher says what broke the game.** After a crash it names the mod, the file, the missing dependency or the Java argument at fault, and what to do about it. Home shows this right away. The instance's logs add the file and the loader's own advice. It needs neither Lumen nor a connection. Before, the logs page could only point to an area such as mods or memory. When the records show no cause, the launcher says so.
 - **Crashes that leave nothing in the game's log are explained too.** A mistyped Java argument, a damaged mod under Forge or a crash inside the graphics driver often leaves no error there. The launcher now also reads what Java prints when a start fails and the crash file that Java writes (`hs_err_pid`).
 
+### Changed
+
+- **Lumen's automatic crash check keeps to the crash.** It sees only the instance that crashed and has 8 read-only tools instead of 23. It starts from what the launcher found, looks at the Minecraft versions that mods declare, and does not blame memory unless the records say that memory ran out. Answers are shorter and come sooner: in our test after about 10 seconds instead of 20. The launcher log notes how many tokens each answer used.
+
 ### Fixed
 
 - **A large mods folder is read faster.** For every file inside a mod, the launcher also looked for that name on the disk. It no longer does. In our test the first look at a folder with 66 mods took 0.4 seconds instead of 4.5.

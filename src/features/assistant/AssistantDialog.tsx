@@ -108,7 +108,7 @@ interface RepairOffer {
 /** An explicit Auto retry changes this conversation only. */
 type Retryable =
   | { kind: "prompt"; prompt: string; useAuto?: boolean; suggested?: boolean }
-  | { kind: "wake"; prompt: string; crashName?: string; useAuto?: boolean }
+  | { kind: "wake"; prompt: string; crashName?: string; crashInstance?: string; useAuto?: boolean }
   | { kind: "retry"; request: AssistantAnswerRetry };
 type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
 
@@ -793,7 +793,7 @@ function AssistantConversation({
             ? { ...entry, steps: undefined, sessionId: undefined } : entry));
         }
         wakeIdRef.current = sessionId;
-        response = await assistantWake({ sessionId, prompt: action.prompt }, preview);
+        response = await assistantWake({ sessionId, prompt: action.prompt, crashInstance: action.crashInstance }, preview);
         if (mountedRef.current && generation === generationRef.current && response.wakeContextAvailable) {
           // The next question starts from the diagnosis, never a previously
           // active chat. Rust owns and consumes the two plain strings.
@@ -927,7 +927,7 @@ function AssistantConversation({
       // This evidence belongs to one automatic request, never to a retry or another wake.
       const crash = repairTarget && wake.crashInstanceId === repairTarget.instanceId && !input
         ? { target: repairTarget, requestId: wake.id } : undefined;
-      await runTurn({ kind: "wake", prompt: content, crashName: wake.crashInstanceId ? wake.instanceName : undefined }, crash);
+      await runTurn({ kind: "wake", prompt: content, crashName: wake.crashInstanceId ? wake.instanceName : undefined, crashInstance: wake.crashInstanceId }, crash);
     } else {
       await runTurn({ kind: "prompt", prompt: content, suggested: Boolean(currentRepair?.draft) });
     }

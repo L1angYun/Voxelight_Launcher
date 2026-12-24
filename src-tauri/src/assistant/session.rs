@@ -36,6 +36,8 @@ pub struct Start {
     after_wake: Option<String>,
     #[serde(default)]
     use_auto: bool,
+    /// Set by the launcher when it asks about one crash by itself.
+    crash_instance: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +105,7 @@ pub(super) struct Conversation {
     pub session_id: String,
     pub owner: String,
     pub ledger: super::compact::Ledger,
+    pub usage: super::child_budget::Usage,
     turn_id: String,
     pending: Option<(String, llm::PendingContinuation)>,
     waiting_until: Option<Instant>,
@@ -126,6 +129,7 @@ impl Conversation {
             session_id: String::new(),
             owner: String::new(),
             ledger: Default::default(),
+            usage: Default::default(),
             turn_id: token(),
             pending: None,
             waiting_until: None,
@@ -467,6 +471,11 @@ impl Sessions {
         stream_id: Option<String>,
     ) -> Result<Reply, String> {
         let wake = matches!(&input, Input::Wake(_));
+        // Kept even when the instance is gone by now: the check then finds nothing, and does not look elsewhere.
+        let crash_instance = match &input {
+            Input::Wake(Start { crash_instance, .. }) => crash_instance.clone(),
+            _ => None,
+        };
         let id = match &input {
             Input::Start(r) => r.session_id.clone(),
             Input::Resume(r) => r.session_id.clone(),
@@ -555,9 +564,14 @@ impl Sessions {
 
         let mut ctx = ctx.clone();
         ctx.turn = Some(turn.signal.clone());
+        *turn.signal.crash_instance.lock().unwrap_or_else(|p| p.into_inner()) = crash_instance;
+        turn.usage = Default::default();
         let first_step = turn.steps.len();
         let wake_prompt = wake.then(|| request.messages[0].content.trim().to_owned());
         let result = llm::run_with_stream(&ctx, request, &mut turn, &registry, stream_id).await;
+        if let Some(line) = turn.usage.summary() {
+            crate::launcher_log::log_optional(ctx.app.as_ref(), &ctx.state, None, "info", line);
+        }
         let can_repair = wake && llm::live_permission(&ctx) != PermissionTier::ReadOnly;
         let current = turn.snapshot.check(&ctx.state);
         let mut slots = self.lock();

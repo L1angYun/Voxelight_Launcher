@@ -147,9 +147,9 @@ export const resumeAssistantTurn = ({ sessionId, handle, approved, denied }: Ass
 export const retryAssistantAnswer = ({ sessionId, handle }: AssistantAnswerRetry, preview?: AnswerPreview) =>
   turn(args => command<AssistantTurnResponse>("retry_assistant_answer", args),
     { sessionId, handle }, preview);
-export const assistantWake = ({ sessionId, prompt }: Omit<AssistantTurnRequest, "afterWake">, preview?: AnswerPreview) =>
+export const assistantWake = ({ sessionId, prompt, crashInstance }: Omit<AssistantTurnRequest, "afterWake">, preview?: AnswerPreview) =>
   turn(args => command<AssistantTurnResponse>("assistant_wake", args),
-    { sessionId, prompt }, preview);
+    { sessionId, prompt, ...(crashInstance ? { crashInstance } : {}) }, preview);
 export const cancelAssistantSession = (sessionId: string) =>
   command<void>("cancel_assistant_session", { sessionId });
 

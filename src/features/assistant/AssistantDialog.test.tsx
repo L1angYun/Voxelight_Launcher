@@ -387,13 +387,14 @@ describe("AssistantDialog", () => {
         id: 1,
         reason: "Lumen woke automatically: Modded 1.21 exited abnormally (exit code 1).",
         prompt: "Diagnose the crash for Modded 1.21",
+        crashInstanceId: "modded",
         autoSend: true,
       },
       onConsumeWake,
     });
     expect(document.querySelector('[data-testid="lumen-wake-banner"]')?.textContent).toContain("exit code 1");
     expect(onConsumeWake).toHaveBeenCalledTimes(1);
-    expect(commandMock).toHaveBeenCalledWith("assistant_wake", { streamId: expect.any(String), request: { sessionId: "wake", prompt: "Diagnose the crash for Modded 1.21" } });
+    expect(commandMock).toHaveBeenCalledWith("assistant_wake", { streamId: expect.any(String), request: { sessionId: "wake", prompt: "Diagnose the crash for Modded 1.21", crashInstance: "modded" } });
     expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, wake: true });
     expect(document.body.textContent).toContain("Crash caused by missing Fabric API dependency.");
   });

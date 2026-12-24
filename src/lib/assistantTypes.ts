@@ -250,6 +250,8 @@ export interface AssistantTurnRequest {
   useAuto?: boolean;
   sessionId: string;
   prompt: string;
+  /** The instance an automatic crash check is about: Lumen then sees this one alone, with eight read tools. */
+  crashInstance?: string;
 }
 
 export interface AssistantAnswerRetry {

@@ -376,7 +376,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "diagnose_instance",
-            description: "Read the redacted crash report or latest log and a classifier hint. Inspect Description and the exception chain. When nextStartChar is present (including zero), pass it as startChar with windowId. If the window changed, discard prior pages and restart without a cursor. sourceTruncated means some file content is outside the local window.",
+            description: "Read the redacted crash report or latest log, what Java printed, and what local rules found. finding names the cause and its subject when a rule is sure. Inspect Description and the exception chain. When nextStartChar is present (including zero), pass it as startChar with windowId. If the window changed, discard prior pages and restart without a cursor. sourceTruncated means some file content is outside the local window.",
             tier: ToolTier::ReadOnly,
             input_schema: json!({
                 "type": "object",
@@ -736,6 +736,17 @@ pub fn catalog_for_assistant(permission: PermissionTier) -> Vec<ToolSpec> {
             PermissionTier::Controlled | PermissionTier::FullAccess => true,
         })
         .collect()
+}
+
+pub(super) const CRASH_SCOPE: &str = "This check covers only the instance that crashed.";
+
+/// What an automatic crash check needs. Fewer tools leave less to read and less to wander into.
+pub fn catalog_for_crash() -> Vec<ToolSpec> {
+    const NAMES: [&str; 8] = [
+        "diagnose_instance", "read_instance_log", "list_instance_resources", "list_instances",
+        "detect_java_runtimes", "check_instance_resource_updates", "search_modrinth", "list_loader_versions",
+    ];
+    catalog().into_iter().filter(|spec| NAMES.contains(&spec.name) && spec.tier == ToolTier::ReadOnly).collect()
 }
 
 /// External MCP clients can invoke write tools only when Full access is explicitly enabled.
@@ -1422,11 +1433,17 @@ async fn run_tool(
         explicitly_approved,
     };
 
+    // Leaving a tool out of the list does not stop a call with another instance's ID.
+    let crashed = ctx.turn.as_ref().and_then(|turn| turn.crash_instance());
+    if let (Some(crashed), Some(asked)) = (&crashed, args.get("instanceId")) {
+        if asked.as_str() != Some(crashed) { return Err(ToolExecError::Failed(CRASH_SCOPE.into())); }
+    }
+
     match name {
         "list_instances" => {
             let data = ctx.state.snapshot().map_err(ToolExecError::Failed)?;
             let visible = crate::instance_profiles::active_folder_instances(&data);
-            let instances: Vec<Value> = visible.iter().map(instance_summary).collect();
+            let instances: Vec<Value> = visible.iter().filter(|row| crashed.as_ref().is_none_or(|id| &row.id == id)).map(instance_summary).collect();
             Ok(json!({ "count": instances.len(), "instances": instances }))
         }
         "list_installed_versions" => {
@@ -1567,7 +1584,16 @@ async fn run_tool(
             let instance_id = require_string(args, "instanceId")?;
             let resource_type = require_string(args, "resourceType")?;
             let resources = instance_resources(&ctx.state, &instance_id, resource_type).await?;
-            Ok(json!({ "count": resources.len(), "resources": resources }))
+            if crashed.is_none() {
+                return Ok(json!({ "count": resources.len(), "resources": resources }));
+            }
+            // A crash check compares versions. Descriptions and paths would only push mods off the page.
+            let mut rows = json!(resources);
+            for row in rows.as_array_mut().into_iter().flatten() {
+                for key in ["path", "size", "modifiedMs"] { row.as_object_mut().map(|row| row.remove(key)); }
+                for key in ["description", "authors", "hasIcon"] { row["metadata"].as_object_mut().map(|meta| meta.remove(key)); }
+            }
+            Ok(json!({ "count": resources.len(), "resources": rows }))
         }
         "list_instance_worlds" => {
             let instance_id = require_string(args, "instanceId")?;
@@ -1697,7 +1723,9 @@ async fn run_tool(
             value.as_object_mut().unwrap().remove("logPath");
             value["source"] = json!(match diagnosis.log_path.as_deref() {
                 Some(path) if path.ends_with(".txt") => "crash-report",
-                Some(_) => "latest.log",
+                Some(path) if path.ends_with("latest.log") => "latest.log",
+                Some(path) if path.contains("hs_err") => "hs_err",
+                Some(_) => "java-output",
                 None => "none",
             });
             value["sourceTruncated"] = json!(diagnosis.excerpt_truncated);

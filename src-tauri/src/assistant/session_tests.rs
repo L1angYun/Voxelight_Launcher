@@ -25,7 +25,7 @@ fn begin(id: &str) -> Input {
         session_id: id.into(),
         prompt: "check".into(),
         after_wake: None,
-        use_auto: false,
+        use_auto: false, crash_instance: None,
     })
 }
 
@@ -128,7 +128,7 @@ fn wake_retries_fresh_after_invalid_arguments_and_a_pre_tool_failure() {
             session_id,
             prompt: "diagnose".into(),
             after_wake: None,
-            use_auto: false,
+            use_auto: false, crash_instance: None,
         });
         block_on(store.run("main", &ctx, input))
     };
@@ -453,7 +453,7 @@ fn aurora_diagnosis_offers_only_an_actionable_unambiguous_wake_followup() {
         let store = Sessions::default();
         let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
         let session_id = store.open_with("main", snapshot, true, false).unwrap();
-        let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false });
+        let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false, crash_instance: None });
         let reply = block_on(store.run("main", &ctx, wake)).unwrap();
         assert!(reply.wake_context_available);
         assert_eq!(reply.reply, "Aurora");
@@ -461,6 +461,44 @@ fn aurora_diagnosis_offers_only_an_actionable_unambiguous_wake_followup() {
         let serialized = serde_json::to_value(reply).unwrap();
         assert_eq!(serialized.get("repairInstanceId").and_then(Value::as_str), eligible.then_some("inst-1"));
     }
+}
+
+#[test]
+fn an_automatic_crash_check_sees_one_instance_and_eight_read_tools() {
+    use crate::assistant::tools::CRASH_SCOPE;
+    for (crash, all) in [(Some("inst-1"), false), (None, true), (Some("deleted"), false)] {
+        let mock = MockProvider::openai(vec![openai_calls(&[
+            (cid("list"), "list_instances", json!({})),
+            (cid("own"), "read_instance_log", json!({ "instanceId": "inst-1" })),
+            (cid("other"), "read_instance_log", json!({ "instanceId": "inst-2" })),
+            (cid("mods"), "list_instance_resources", json!({ "instanceId": "inst-2", "resourceType": "mod" })),
+            (cid("accounts"), "list_accounts", json!({})),
+        ]), openai_text("Aurora")]);
+        let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+        ctx.state.update(|data| {
+            let mut other = data.instances[0].clone();
+            other.id = "inst-2".into();
+            data.instances.push(other);
+            Ok(())
+        }).unwrap();
+        let store = Sessions::default();
+        let session_id = store.open_with("main", profiles::default_snapshot(&ctx.state).unwrap(), true, false).unwrap();
+        let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false, crash_instance: crash.map(Into::into) });
+        block_on(store.run("main", &ctx, wake)).unwrap();
+        let requests = mock.requests();
+        let offered = requests[0]["tools"].as_array().unwrap().len();
+        let messages = requests[1]["messages"].as_array().unwrap();
+        let answers: Vec<&str> = messages[messages.len() - 5..].iter().map(|message| message["content"].as_str().unwrap()).collect();
+        let own = crash != Some("deleted");
+        assert_eq!((offered == 8, answers[0].contains("inst-1"), answers[0].contains("inst-2")), (!all, own, all), "{crash:?} {offered} {answers:?}");
+        // Naming another instance or a tool that was not offered does not get past the lists.
+        assert_eq!(answers[1..].iter().map(|text| text.contains(CRASH_SCOPE) || text.contains("not offered")).collect::<Vec<_>>(), [!own, !all, !all, !all], "{crash:?} {answers:?}");
+    }
+    assert!(crate::assistant::tools::catalog_for_crash().iter().all(|spec| spec.tier == crate::assistant::tools::ToolTier::ReadOnly));
+}
+
+#[test]
+fn an_ambiguous_diagnosis_has_no_repair_target() {
     let signal = Signal { diagnoses: Mutex::new(Some(HashMap::new())), ..Signal::default() };
     signal.record_diagnosis("first".into(), true);
     signal.record_diagnosis("second".into(), false);
@@ -480,7 +518,7 @@ fn wake_sessions_are_cancellable_isolated_and_publish_one_read_only_turn() {
             session_id: id.to_owned(),
             prompt: "diagnose".into(),
             after_wake: None,
-            use_auto: false,
+            use_auto: false, crash_instance: None,
         })
     };
     let run = |input| block_on(store.run("main", &ctx, input));
@@ -777,7 +815,7 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
         session_id: wake.clone(),
         prompt: "Diagnose".into(),
         after_wake: None,
-        use_auto: false,
+        use_auto: false, crash_instance: None,
     }))
     .unwrap();
     assert_eq!(
@@ -790,7 +828,7 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
             session_id: store.open("main", snapshot.clone()).unwrap(),
             prompt: "What was the second cause?".into(),
             after_wake: Some(wake.clone()),
-            use_auto: false,
+            use_auto: false, crash_instance: None,
         })
     };
     run(follow()).unwrap();

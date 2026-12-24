@@ -13,6 +13,8 @@ pub(crate) struct Signal {
     pub(crate) publication: Mutex<()>,
     // Successful local classifications only. Model text never supplies a repair target.
     pub(crate) diagnoses: Mutex<Option<HashMap<String, bool>>>,
+    /// The instance an automatic crash check is about. It limits the tools and the instance list.
+    pub(crate) crash_instance: Mutex<Option<String>>,
     pub(crate) reservations: crate::downloads::TurnReservations,
     // Only a running worker or blocking scan should extend the slot lifetime.
     pub(crate) permit: std::sync::Weak<tokio::sync::OwnedSemaphorePermit>,
@@ -33,6 +35,10 @@ impl Signal {
         let diagnoses = diagnoses.as_ref()?;
         if diagnoses.len() != 1 { return None; }
         diagnoses.iter().find_map(|(id, actionable)| actionable.then(|| id.clone()))
+    }
+
+    pub(crate) fn crash_instance(&self) -> Option<String> {
+        self.crash_instance.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     pub fn stopped(&self) -> bool {
