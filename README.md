@@ -76,7 +76,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Gitee mirrors installers a
 - **Per-instance settings.** Java, automatic or manual memory, JVM arguments, window size and game proxy. Compare two or three instances side by side, and check the **Launch readiness** list (files, account, Java, memory) before you launch a game.
 - **Play time.** Each instance's card and overview show the total play time and a column chart of the last eight weeks.
 - **Backups and export.** Back up and restore, copy an instance, and export a personal backup or a Modrinth modpack (`.mrpack`).
-- **Worlds, logs and crashes.** World import and backup, data packs per world, a screenshot viewer, a live searchable game log with a minimap that marks errors, and crash diagnostics.
+- **Worlds, logs and crashes.** World import and backup, data packs per world, a screenshot viewer, a live searchable game log with a minimap that marks errors, and crash diagnostics that name the mod, file or setting at fault.
 - **Recovers from interruptions.** If deleting resources or switching a loader is cut off (for example by closing the launcher), it is finished or rolled back the next time the launcher starts. An interrupted resource update, modpack update or backup restore waits for you to recover it from the instance's **Update history** or from the notice in the Library.
 
 ### Mods and modpacks

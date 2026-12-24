@@ -144,11 +144,12 @@ fn classification(output: &Value) -> Result<Value, ()> {
         _ => return Err(()),
     };
     let source = match output["source"].as_str() {
-        Some(source @ ("latest.log" | "crash-report" | "none")) => source,
+        Some(source @ ("latest.log" | "crash-report" | "java-output" | "hs_err" | "none")) => source,
         _ => return Err(()),
     };
     Ok(json!({
-        "kind":kind, "possibleCause":cause, "source":source,
+        // The rule's own word for the cause. Names from the log stay out.
+        "kind":kind, "rule":output["finding"]["cause"], "possibleCause":cause, "source":source,
         "sourceTruncated":output["sourceTruncated"].as_bool().ok_or(())?
     }))
 }

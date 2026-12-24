@@ -19,6 +19,7 @@ import { SearchField } from "../../components/ui/SearchField";
 import { Segmented } from "../../components/ui/Segmented";
 import { ICON } from "../../design/icons";
 import { PatchedLwjglLearnMore } from "../lwjgl/PatchedLwjgl";
+import { diagnosisText } from "./diagnosis";
 import { errorText } from "./utils";
 import type { Diagnosis, GameLog, GameLogLine } from "./types";
 import "./game-log.css";
@@ -57,6 +58,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const scrollFrame = useRef<number | null>(null);
   const pendingJump = useRef<number | null>(null);
   const logRequest = useRef(0);
+  const analysis = useRef(0);
 
   const gameId = running.find((game) => instanceId
     ? game.instanceId === instanceId
@@ -94,7 +96,18 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     return () => window.clearInterval(timer);
   }, [loadGameLog, gameId, sessionId]);
 
-  useEffect(() => () => { logRequest.current += 1; }, []);
+  useEffect(() => () => { logRequest.current += 1; analysis.current += 1; }, []);
+
+  // A new start makes the diagnosis of the last one stale, also one still on its way.
+  // The game can start and end between two renders, and its end alone changes nothing.
+  const latestGame = gameId ?? sessionId;
+  useEffect(() => {
+    if (!latestGame) return;
+    analysis.current += 1;
+    setAnalyzing(false);
+    setDiagnosis(null);
+    setDiagnosisOpen(false);
+  }, [latestGame]);
 
   const searchedLines = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -170,18 +183,21 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const openLogs = () => void run("folder.open", () => command("open_folder", { kind: "gameLogs", versionId, instanceId }));
 
   const analyze = async () => {
+    const request = ++analysis.current;
     setAnalyzing(true);
     setAnalysisError("");
     setExported(null);
     // An earlier answer must not stand in for this one when it fails.
     setDiagnosis(null);
     try {
-      setDiagnosis(await command<Diagnosis | null>("diagnose_instance", { versionId, instanceId }));
+      const answer = await command<Diagnosis | null>("diagnose_instance", { versionId, instanceId });
+      if (request !== analysis.current) return;
+      setDiagnosis(answer);
       setDiagnosisOpen(true);
     } catch (cause) {
-      setAnalysisError(normalizeError(cause).code);
+      if (request === analysis.current) setAnalysisError(normalizeError(cause).code);
     } finally {
-      setAnalyzing(false);
+      if (request === analysis.current) setAnalyzing(false);
     }
   };
 
@@ -203,7 +219,15 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     { value: "warn" as const, label: t("library:gameLogFilterWarnings", { count: counts.warn }) },
     { value: "error" as const, label: t("library:gameLogFilterErrors", { count: counts.error }) },
   ];
-  const kind = diagnosis?.kind ?? "unknown";
+  const finding = diagnosis?.finding;
+  // The other texts name the file themselves.
+  const file = finding?.file !== finding?.subject && diagnosis?.topic !== "brokenConfig" ? finding?.file : undefined;
+  const loaderLines = finding?.items?.length ? (
+    <section className="vx-logs__quote">
+      <h3>{t("library:diagnosisLoaderLines")}</h3>
+      <ul>{finding.items.map((line, index) => <li key={index}>{line}</li>)}</ul>
+    </section>
+  ) : null;
 
   return (
     <div className="vx-logs">
@@ -288,19 +312,23 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
       <Dialog
         open={diagnosisOpen}
         onOpenChange={(open) => { if (!open) setDiagnosisOpen(false); }}
-        title={diagnosis ? t(`library:diagnosis.${kind}.title`) : t("library:noDiagnosisYet")}
-        description={diagnosis ? t(`library:diagnosis.${kind}.reason`) : t("library:noDiagnosisDescription")}
+        title={diagnosis ? diagnosisText(diagnosis, "title", t) : t("library:noDiagnosisYet")}
+        description={diagnosis ? diagnosisText(diagnosis, "reason", t) : t("library:noDiagnosisDescription")}
         footer={<>
           <Button variant="ghost" onClick={() => setDiagnosisOpen(false)}>{t("common:actions.close")}</Button>
           {diagnosis ? <Button variant="secondary" icon={<ExternalLink size={ICON.md} />} onClick={() => void exportReport()}>{t("library:exportDiagnostics")}</Button> : null}
         </>}
       >
         {diagnosis ? (
-          <>
+          <div className="vx-logs__diagnosis">
+            {file ? <p className="vx-logs__file">{t("library:diagnosisFile", { file })}</p> : null}
+            {/* Here the loader's lines are the answer. Elsewhere they are the evidence. */}
+            {diagnosis.topic === "loaderAdvice" ? loaderLines : null}
             <ul className="vx-logs__advice">
-              <li>{t(`library:diagnosis.${kind}.firstSuggestion`)}</li>
-              {kind !== "empty" ? <li>{t(`library:diagnosis.${kind}.secondSuggestion`)}</li> : null}
+              <li>{diagnosisText(diagnosis, "firstSuggestion", t)}</li>
+              {diagnosis.topic !== "empty" ? <li>{diagnosisText(diagnosis, "secondSuggestion", t)}</li> : null}
             </ul>
+            {diagnosis.topic !== "loaderAdvice" ? loaderLines : null}
             {diagnosis.patchedLwjgl ? (
               <div className="vx-logs__lwjgl">
                 <p>{t("settings:patchedLwjgl.diagnosis", { version: diagnosis.patchedLwjgl.version })} <PatchedLwjglLearnMore /></p>
@@ -314,7 +342,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
               </details>
             ) : null}
             {exported ? <Notice tone={exported.tone} live={exported.tone === "danger" ? "alert" : "status"}>{exported.text}</Notice> : null}
-          </>
+          </div>
         ) : null}
       </Dialog>
     </div>

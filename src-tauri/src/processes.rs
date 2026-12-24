@@ -1,4 +1,5 @@
 use crate::{
+    crash_findings::{self, Cause, Evidence, Finding},
     errors::{AppResult, expected},
     game_process::{StopHandle, StopResult, StopStatus},
     launch_files::{DIAGNOSTIC_TAIL_BYTES, FileStamp, GAME_LOG_TAIL_BYTES, LaunchFiles, PatchedLwjgl, ROUNDING, SessionFiles, file_stamp, tail_hash},
@@ -738,6 +739,16 @@ enum DiagnosisKind {
 }
 
 impl DiagnosisKind {
+    fn of(cause: Cause) -> Self {
+        match cause {
+            Cause::HeapMemory | Cause::SystemMemory => Self::Memory,
+            Cause::JavaTooOld | Cause::JavaTooNew | Cause::JavaOption => Self::Java,
+            Cause::Graphics | Cause::GraphicsDriver => Self::Graphics,
+            Cause::NoAccess | Cause::DiskFull => Self::Directory,
+            Cause::NativeCrash | Cause::NativeLibrary | Cause::NoError => Self::Unknown,
+            _ => Self::Mods,
+        }
+    }
     fn locale_key(self) -> &'static str {
         match self {
             Self::Memory => "memory",
@@ -755,6 +766,11 @@ impl DiagnosisKind {
 #[serde(rename_all = "camelCase")]
 pub struct Diagnosis {
     kind: DiagnosisKind,
+    /// The text that explains it, in `library:diagnosis`.
+    topic: String,
+    /// What the evidence names, when a rule is sure enough.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finding: Option<Finding>,
     pub log_path: Option<String>,
     pub excerpt: String,
     pub excerpt_truncated: bool,
@@ -764,7 +780,10 @@ pub struct Diagnosis {
 
 impl Diagnosis {
     pub(crate) fn has_repair_target(&self) -> bool {
-        matches!(self.kind, DiagnosisKind::Mods | DiagnosisKind::Java | DiagnosisKind::Memory)
+        match &self.finding {
+            Some(finding) => finding.cause.repairable(),
+            None => matches!(self.kind, DiagnosisKind::Mods | DiagnosisKind::Java | DiagnosisKind::Memory),
+        }
     }
 }
 
@@ -827,12 +846,33 @@ fn reviewed_diagnosis(
 }
 
 #[tauri::command]
-pub fn diagnose_instance(
+pub async fn diagnose_instance(
     state: State<'_, Arc<LauncherState>>,
     version_id: String,
     instance_id: Option<String>,
 ) -> AppResult<ReviewedDiagnosis> {
-    reviewed_diagnosis(&state, &version_id, instance_id.as_deref()).map_err(expected)
+    let state = state.inner().clone();
+    // Naming a mod can open every JAR in its folder.
+    tokio::task::spawn_blocking(move || reviewed_diagnosis(&state, &version_id, instance_id.as_deref()))
+        .await.map_err(|error| expected(error.to_string()))?.map_err(expected)
+}
+
+/// The newest hs_err file of this session, reduced to the lines about the
+/// fault. The rest lists the command line and the environment.
+fn native_report(root: &Path, start: Option<SystemTime>, end: Option<SystemTime>, files: Option<&SessionFiles>) -> Option<(PathBuf, String)> {
+    let (_, path) = std::fs::read_dir(root).ok()?.flatten().filter_map(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !crate::launch_files::native_crash_file(&name) || !entry.file_type().ok()?.is_file() { return None; }
+        let modified = entry.metadata().ok()?.modified().ok()?;
+        start?;
+        current_file(&entry.path(), modified, false, start, end, files).then(|| (modified, entry.path()))
+    }).max_by_key(|(time, _)| *time)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path).ok()?.take(DIAGNOSTIC_TAIL_BYTES).read_to_end(&mut bytes).ok()?;
+    // Half a line cannot be masked.
+    if bytes.len() as u64 == DIAGNOSTIC_TAIL_BYTES { bytes.truncate(bytes.iter().rposition(|&byte| byte == b'\n').unwrap_or(0)); }
+    let text = crash_findings::native_excerpt(&crate::process_output::decode_output(&bytes, crate::process_output::ansi_code_page()));
+    (!text.is_empty()).then_some((path, text))
 }
 
 // Some loggers append instead of rotating. Only skip the old bytes when
@@ -963,8 +1003,8 @@ pub(crate) fn diagnose_instance_inner(
             }
         }
     }
-    let path = candidates.into_iter().max_by_key(|(time, _)| *time).map(|(_, path)| path).or(latest);
-    let (text, excerpt_truncated) = if let Some(path) = &path {
+    let crash = candidates.into_iter().max_by_key(|(time, _)| *time).map(|(_, path)| path);
+    let read = |path: &Path| -> Result<(String, bool), String> {
         let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
         let report = path.extension().is_some_and(|ext| ext == "txt");
@@ -974,10 +1014,34 @@ pub(crate) fn diagnose_instance_inner(
         } else {
             read_tail_lines_from(&mut file, size, DIAGNOSTIC_TAIL_BYTES, boundary)
         };
-        (text.map_err(|e| e.to_string())?, size - boundary > DIAGNOSTIC_TAIL_BYTES)
-    } else {
-        (String::new(), false)
+        Ok((text.map_err(|e| e.to_string())?, size - boundary > DIAGNOSTIC_TAIL_BYTES))
     };
+    let (report, report_cut) = crash.as_deref().map(read).transpose()?.unwrap_or_default();
+    let (log, log_cut) = latest.as_deref().map(read).transpose()?.unwrap_or_default();
+    let native = native_report(&root, session_start, session_end, files);
+    let output = instance.and_then(|row| crate::java_output::read(&state.data_dir, &row.id, row.last_played.as_deref()?));
+    let (native_text, output_text) = (native.as_ref().map_or("", |(_, text)| text), output.as_ref().map_or("", |(_, text)| text));
+    let normal = |text: &str| crate::redaction::redact(&text.replace("\r\n", "\n"));
+    let finding = crash_findings::find(&Evidence {
+        report: &normal(&report), log: &normal(&log), output: &normal(output_text), native: &normal(native_text),
+        jvm_arguments: &normal(instance.and_then(|row| row.jvm_arguments.as_deref()).unwrap_or(&data.config.jvm_arguments)),
+    }, &root);
+    let (mut text, excerpt_truncated) = if crash.is_some() { (report, report_cut) } else { (log, log_cut) };
+    let own = match (&crash, &latest) {
+        (None, None) => output_text,
+        (None, Some(_)) => crash_findings::beside_log(&text, output_text),
+        (Some(_), _) => crash_findings::java_words(output_text),
+    };
+    let mut append = |title: &str, part: &str| {
+        if part.is_empty() { return; }
+        if !text.is_empty() { text.push_str(&format!("\n--- {title} ---\n")); }
+        text.push_str(part);
+    };
+    if let Some((path, part)) = &native {
+        append(&path.file_name().unwrap_or_default().to_string_lossy(), part);
+    }
+    append("Java", own);
+    let path = crash.or(latest).or(output.map(|(path, _)| path)).or(native.map(|(path, _)| path));
     // Classify the game text alone. Add the disclosure after tail selection
     // so a long crash report, or a crash before the first log, cannot hide it.
     let patched_lwjgl = instance.and_then(|row| row.last_patched_lwjgl.clone());
@@ -988,8 +1052,11 @@ pub(crate) fn diagnose_instance_inner(
         }
         excerpt.push_str(&build.disclosure());
     }
+    let kind = finding.as_ref().map_or_else(|| classify(&text), |finding| DiagnosisKind::of(finding.cause));
     Ok(Diagnosis {
-        kind: classify(&text),
+        topic: finding.as_ref().map_or_else(|| kind.locale_key().to_owned(), Finding::topic),
+        kind,
+        finding,
         log_path: path.map(|p| p.to_string_lossy().into_owned()),
         excerpt,
         excerpt_truncated,
@@ -1219,7 +1286,7 @@ pub async fn read_game_log(
 }
 
 #[tauri::command]
-pub fn export_diagnostics(
+pub async fn export_diagnostics(
     window: tauri::WebviewWindow,
     grants: State<'_, PathGrants>,
     state: State<'_, Arc<LauncherState>>,
@@ -1229,10 +1296,14 @@ pub fn export_diagnostics(
     output_path: String,
 ) -> crate::errors::AppResult<String> {
     let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::Diagnostics, &output_path, &window)?);
-    let report = diagnostic_export_text(&state, &version_id, instance_id.as_deref(), &review_hash,
-        &chrono::Utc::now().to_rfc3339())?;
-    write_diagnostics_file(Path::new(&output_path), report.as_bytes())?;
-    Ok(output_path)
+    let state = state.inner().clone();
+    // It diagnoses again, which can open every JAR.
+    tokio::task::spawn_blocking(move || {
+        let report = diagnostic_export_text(&state, &version_id, instance_id.as_deref(), &review_hash,
+            &chrono::Utc::now().to_rfc3339())?;
+        write_diagnostics_file(Path::new(&output_path), report.as_bytes())?;
+        Ok(output_path)
+    }).await.map_err(|error| expected(error.to_string()))?
 }
 
 /// The exported report text, in the interface language, from a redacted excerpt.
@@ -1250,7 +1321,8 @@ fn diagnostic_export_text(
     // Render this exact checked value, even if more lines arrive during export.
     let diagnosis = current.diagnosis;
     Ok(render_diagnostic_report_for_locale(
-        diagnosis.kind,
+        &diagnosis.topic,
+        diagnosis.finding.as_ref(),
         interface_locale(&state.snapshot()?.config),
         version_id,
         instance_id,
@@ -1297,7 +1369,8 @@ fn render_diagnostic_report(
     now: &str,
 ) -> String {
     render_diagnostic_report_for_locale(
-        kind,
+        kind.locale_key(),
+        None,
         if zh { "zh-CN" } else { "en-US" },
         version_id,
         instance_id,
@@ -1307,7 +1380,8 @@ fn render_diagnostic_report(
 }
 
 fn render_diagnostic_report_for_locale(
-    kind: DiagnosisKind,
+    topic: &str,
+    finding: Option<&Finding>,
     locale: &str,
     version_id: &str,
     instance_id: Option<&str>,
@@ -1318,18 +1392,28 @@ fn render_diagnostic_report_for_locale(
         diagnostic_translation_for_locale(locale, &["diagnosticReport", key])
             .expect("required diagnostic report label")
     };
-    let diagnosis = |key| diagnostic_translation_for_locale(locale, &["diagnosis", kind.locale_key(), key]);
+    let fill = |text: &str| finding.map_or_else(|| text.to_owned(), |finding| finding.fill(text));
+    let diagnosis = |key| diagnostic_translation_for_locale(locale, &["diagnosis", topic, key]).map(fill);
     let separator = if matches!(locale, "zh-CN" | "zh-TW" | "ja-JP") {
         "："
     } else {
         ": "
     };
     let title = diagnosis("title").expect("required diagnosis title");
-    let reason = diagnosis("reason").expect("required diagnosis reason");
-    let mut suggestions = diagnosis("firstSuggestion").expect("required diagnosis suggestion").to_owned();
+    let mut reason = diagnosis("reason").expect("required diagnosis reason");
+    if let Some(file) = finding.filter(|finding| finding.other_file().is_some())
+        .and_then(|finding| Some(finding.fill(diagnostic_translation_for_locale(locale, &["diagnosisFile"])?)))
+    {
+        reason = format!("{reason}\n{file}");
+    }
+    if let Some(finding) = finding.filter(|finding| !finding.items.is_empty()) {
+        let heading = diagnostic_translation_for_locale(locale, &["diagnosisLoaderLines"]).unwrap_or_default();
+        reason = format!("{reason}\n{heading}{}\n{}", separator.trim_end(), finding.items.join("\n"));
+    }
+    let mut suggestions = diagnosis("firstSuggestion").expect("required diagnosis suggestion");
     if let Some(second) = diagnosis("secondSuggestion") {
         suggestions.push('\n');
-        suggestions.push_str(second);
+        suggestions.push_str(&second);
     }
     let instance = instance_id.unwrap_or_else(|| label("noInstance"));
     format!(

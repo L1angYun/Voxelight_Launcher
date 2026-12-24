@@ -29,6 +29,8 @@ import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
 import { LauncherImportDialog } from "../library/LauncherSources";
 import { folderDisplayName } from "../library/useLibraryInstances";
+import { diagnosisText } from "../library/diagnosis";
+import type { Diagnosis } from "../library/types";
 import { PatchedLwjglLearnMore, usePatchedLwjgl } from "../lwjgl/PatchedLwjgl";
 import { patchedLwjglFailure } from "../lwjgl/patchedLwjglNotice";
 import { SizeGlide } from "../../components/ui/SizeGlide";
@@ -576,6 +578,26 @@ export function HomePage({
   // Voxelight's patched lwjgl.dll did not load. When the launcher saved that,
   // the next start of this instance uses the original file.
   const lwjglFailure = patchedLwjglFailure(crashNotice);
+  // The launcher's own rules name the mod, file or setting without Lumen. Until
+  // they answer, and when they are not sure, the card shows the last error.
+  const [crashCause, setCrashCause] = useState<Diagnosis | null>(null);
+  const crashVersionId = crashNotice && !graphicsRace && !lwjglFailure ? currentInstance?.versionId : undefined;
+  useEffect(() => {
+    setCrashCause(null);
+    if (!crashVersionId) return;
+    let current = true;
+    command<Diagnosis | null>("diagnose_instance", { versionId: crashVersionId, instanceId: crashInstanceId })
+      .then(answer => { if (current && answer?.finding) setCrashCause(answer); }, () => {});
+    return () => { current = false; };
+  }, [crashNotice, crashVersionId, crashInstanceId]);
+  const crashText = crashCause && {
+    title: diagnosisText(crashCause, "title", t),
+    step: diagnosisText(crashCause, "firstSuggestion", t),
+  };
+  // "Delete this file" needs the file: some texts leave the name to the reason, which has no room here.
+  const { subject: crashSubject = "", file: crashFile } = crashCause?.finding ?? {};
+  const crashTarget = crashText && !crashText.title.includes(crashSubject) && !crashText.step.includes(crashSubject)
+    ? crashFile ?? crashSubject : undefined;
   const canStartAgain = (graphicsRace || lwjglFailure?.persisted === true) && !anyRunning && !preparing;
   // The one-time note that this start used the patched lwjgl.dll, for the
   // instance in the dock; a crash card of that instance comes first. The
@@ -754,7 +776,12 @@ export function HomePage({
       {lwjglFailure ? (
         <span>{t(lwjglFailure.persisted ? "home:crashPatchedLwjglKept" : "home:crashPatchedLwjglNotKept")} <PatchedLwjglLearnMore /></span>
       ) : (
-        <span className="vx-home__crash-line">{graphicsRace ? t("home:crashGraphicsRace") : firstError ?? t("home:crashBody")}</span>
+        <SizeGlide swapKey={crashText ? "cause" : "log"}>
+          {crashText ? <span className="vx-home__crash-cause">{crashText.title}</span> : null}
+          {crashTarget ? <span className="vx-home__crash-target">{crashTarget}</span> : null}
+          <span className="vx-home__crash-line">{crashText ? crashText.step
+            : graphicsRace ? t("home:crashGraphicsRace") : firstError ?? t("home:crashBody")}</span>
+        </SizeGlide>
       )}
     </Notice></div>
   ) : lwjglNote ? (

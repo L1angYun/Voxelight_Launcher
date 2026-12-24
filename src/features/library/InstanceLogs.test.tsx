@@ -23,9 +23,10 @@ const lumen = vi.hoisted(() => ({ configured: false, openLumen: vi.fn() }));
 vi.mock("../../app/controller/LumenProvider", () => ({ useLumen: () => lumen }));
 const launcher = vi.hoisted(() => ({
   running: [] as { gameId: string; instanceId: string }[],
+  last: undefined as string | undefined,
   run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
 }));
-vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ data: { instances: [{ id: "fixture", name: "Aurora" }] }, running: launcher.running, run: launcher.run }) }));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ data: { instances: [{ id: "fixture", name: "Aurora" }] }, running: launcher.running, lastGameId: () => launcher.last, run: launcher.run }) }));
 vi.mock("../../lib/nativePaths", () => ({ pickLauncherPath: vi.fn(async () => "C:\\out\\report.txt") }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
@@ -58,13 +59,14 @@ const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button"
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   launcher.running = [];
+  launcher.last = undefined;
   lumen.configured = false;
   lumen.openLumen.mockClear();
   commandMock.mockReset();
   commandMock.mockImplementation(async (name) => {
     if (name === "read_game_log") return { path: "C:\\Fixture\\logs\\latest.log", lines, truncated: false };
     if (name === "diagnose_instance") return {
-      kind: "mods", excerpt: "Missing dependency", reviewHash: "reviewed-diagnosis",
+      kind: "mods", topic: "mods", excerpt: "Missing dependency", reviewHash: "reviewed-diagnosis",
     };
     return null;
   });
@@ -171,6 +173,56 @@ describe("instance logs workspace", () => {
     expect(openDialog()?.textContent).toContain("Export diagnostics");
   });
 
+  const diagnosed = (answer: object) => commandMock.mockImplementation(async (name) => name === "diagnose_instance"
+    ? { kind: "mods", excerpt: "", reviewHash: "reviewed-diagnosis", ...answer } : { lines, truncated: false });
+
+  it("names the mod, its file and what to do about it", async () => {
+    diagnosed({ topic: "modFailed", finding: { cause: "modFailed", subject: "Iris", file: "iris-1.7.jar" } });
+    await render();
+    await analyze();
+    const text = openDialog()!.textContent!;
+    for (const part of ["Iris failed", "An error in Iris ended the game", "File: iris-1.7.jar", "Update Iris or try another version", "disable it and start again"]) expect(text).toContain(part);
+    expect(text).not.toContain("What the loader says");
+    expect(text).not.toContain("{{");
+  });
+
+  it("puts the loader's own way out before the steps, and names a damaged file once", async () => {
+    diagnosed({ topic: "loaderAdvice", finding: { cause: "loaderAdvice", items: ["Install sodium, version 0.5.3.", "Remove indium."] } });
+    await render();
+    await analyze();
+    const text = openDialog()!.textContent!;
+    expect(text.indexOf("Remove indium.")).toBeGreaterThan(text.indexOf("What the loader says"));
+    expect(text.indexOf("Install, replace or remove mods")).toBeGreaterThan(text.indexOf("Remove indium."));
+    diagnosed({ topic: "brokenJar", finding: { cause: "brokenJar", subject: "half.jar", file: "half.jar" } });
+    await act(async () => [...openDialog()!.querySelectorAll("button")].find((button) => button.textContent === "Close")!.click());
+    await analyze();
+    expect(openDialog()!.textContent!.split("half.jar")).toHaveLength(2);
+  });
+
+  it("drops a diagnosis that arrives after the next start", async () => {
+    let answer!: (value: unknown) => void;
+    commandMock.mockImplementation(async (name) => name === "diagnose_instance"
+      ? new Promise(resolve => { answer = resolve; }) : { lines, truncated: false });
+    await render();
+    await analyze();
+    launcher.running = [{ gameId: "next", instanceId: "fixture" }];
+    await render();
+    expect(buttons().find((button) => button.textContent === "Analyze last error")!.disabled).toBe(false);
+    await act(async () => answer({ kind: "mods", topic: "mods", excerpt: "", reviewHash: "old" }));
+    expect(openDialog()).toBeNull();
+
+    // The game can start and end between two renders. Its own end changes nothing.
+    launcher.last = "next";
+    launcher.running = [];
+    await render();
+    await analyze();
+    await act(async () => answer({ kind: "mods", topic: "mods", excerpt: "", reviewHash: "next" }));
+    expect(openDialog()).not.toBeNull();
+    launcher.last = "third";
+    await render();
+    expect(openDialog()).toBeNull();
+  });
+
   it("never shows an earlier diagnosis as the answer to one that failed", async () => {
     await render();
     await analyze();
@@ -238,7 +290,7 @@ describe("instance logs workspace", () => {
     commandMock.mockResolvedValueOnce({
       path: null, lines: [{ time: null, thread: null, level: "info", message: disclosure }], truncated: false,
     }).mockResolvedValueOnce({
-      kind: "empty", excerpt: disclosure, patchedLwjgl: { version: "3.3.3", sha256 }, reviewHash: "early-crash",
+      kind: "empty", topic: "empty", excerpt: disclosure, patchedLwjgl: { version: "3.3.3", sha256 }, reviewHash: "early-crash",
     });
     await render();
     const ask = () => buttons().find((button) => button.textContent === "Ask Lumen to analyze");
@@ -269,7 +321,7 @@ describe("instance logs workspace", () => {
   it("names the patched lwjgl.dll and its SHA-256 where the diagnosis lists what the start used", async () => {
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => name === "diagnose_instance"
-      ? { kind: "unknown", excerpt: "Using Voxelight patched lwjgl.dll", patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7".padEnd(64, "1") } }
+      ? { kind: "unknown", topic: "unknown", excerpt: "Using Voxelight patched lwjgl.dll", patchedLwjgl: { version: "3.3.3", sha256: "c6e89cb7".padEnd(64, "1") } }
       : normal(name, args));
     await render();
     await analyze();

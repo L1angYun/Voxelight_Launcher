@@ -136,9 +136,26 @@ export interface RecoverInstanceRestoreResult {
 }
 export type DiagnosisKind = "memory" | "java" | "mods" | "graphics" | "directory" | "unknown" | "empty";
 
+/** What the launcher's own rules read out of the log, the crash report or Java's output. */
+export interface CrashFinding {
+  cause: string;
+  /** The mod, file, option or library to look at. */
+  subject?: string;
+  /** Its file in the mods folder, or a path inside the game folder. */
+  file?: string;
+  /** A version or another short value. */
+  detail?: string;
+  /** Lines copied from the loader. */
+  items?: string[];
+}
+
 /** The start it read used Voxelight's patched lwjgl.dll when patchedLwjgl is set. */
 export interface Diagnosis extends PatchedLwjglDisclosure {
   kind: DiagnosisKind;
+  /** The text that explains it, in `library:diagnosis`. */
+  topic: string;
+  /** Missing when no rule is sure of the cause. */
+  finding?: CrashFinding;
   reviewHash: string;
   logPath?: string | null;
   excerpt: string;

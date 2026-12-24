@@ -1576,7 +1576,7 @@ describe("library and instance details", () => {
         lines: [{ time: "00:00:01", thread: "main", level: "error", message: "OutOfMemoryError" }],
       };
       if (name === "diagnose_instance") return {
-        kind: "memory", title: "内存不足", reason: "JVM 无法分配需要的内存", suggestions: ["调整实例最大内存并关闭占用较高的程序"],
+        kind: "memory", topic: "memory", title: "内存不足", reason: "JVM 无法分配需要的内存", suggestions: ["调整实例最大内存并关闭占用较高的程序"],
         excerpt, logPath: null,
       };
       return null;

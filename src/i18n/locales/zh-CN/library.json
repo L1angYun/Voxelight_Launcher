@@ -471,8 +471,160 @@
                                     "title":  "还没有日志",
                                     "reason":  "此游戏环境尚未发现日志或崩溃报告",
                                     "firstSuggestion":  "启动一次游戏后，可在这里查看检查结果"
-                                }
+                                },
+                      "loaderAdvice":  {
+                                           "title":  "模组之间不兼容",
+                                           "reason":  "加载器没有让游戏启动，并列出了要做的改动",
+                                           "firstSuggestion":  "按加载器的原文安装、替换或移除模组",
+                                           "secondSuggestion":  "改完后再启动一次，可能还会列出下一处"
+                                       },
+                      "fabricApi":  {
+                                        "title":  "缺少 Fabric API",
+                                        "reason":  "有模组需要 Fabric API，但没有安装，或版本太旧",
+                                        "firstSuggestion":  "安装适合当前 Minecraft 版本的 Fabric API",
+                                        "secondSuggestion":  "已经装了的话，把它更新到最新版本"
+                                    },
+                      "loaderVersion":  {
+                                            "title":  "{{subject}} 版本不符",
+                                            "reason":  "有模组需要 {{subject}} {{detail}} 或更新的版本",
+                                            "firstSuggestion":  "在实例设置里把 {{subject}} 更新到 {{detail}} 或以上",
+                                            "secondSuggestion":  "不想更换加载器时，把那个模组换成旧一些的版本"
+                                        },
+                      "dependencies":  {
+                                           "title":  "缺少前置模组",
+                                           "reason":  "没有安装，或版本不符：{{subject}}",
+                                           "firstSuggestion":  "安装 {{subject}}，版本要适合当前的 Minecraft 和加载器",
+                                           "secondSuggestion":  "找不到合适的版本时，先禁用需要它的模组"
+                                       },
+                      "wrongGameVersion":  {
+                                               "title":  "模组不适合当前的 Minecraft 版本",
+                                               "reason":  "需要另一个 Minecraft 版本：{{subject}}",
+                                               "firstSuggestion":  "把 {{subject}} 换成适合当前 Minecraft 版本的文件",
+                                               "secondSuggestion":  "没有对应的版本时，先禁用它"
+                                           },
+                      "duplicateMods":  {
+                                            "title":  "同一个模组装了多份",
+                                            "reason":  "加载器发现了重复的模组，没有让游戏启动",
+                                            "firstSuggestion":  "每个模组只留一个文件，移走其余的",
+                                            "secondSuggestion":  "两个模组互为替代品时，只留其中一个"
+                                        },
+                      "modFailed":  {
+                                        "title":  "{{subject}} 出错",
+                                        "reason":  "运行 {{subject}} 的代码时出错，游戏因此退出",
+                                        "firstSuggestion":  "更新 {{subject}}，或换一个版本",
+                                        "secondSuggestion":  "没有更新时先禁用它，再启动一次确认"
+                                    },
+                      "modSuspected":  {
+                                           "title":  "可能与 {{subject}} 有关",
+                                           "reason":  "出错的位置附近有 {{subject}} 的代码，但不能确定是它造成的",
+                                           "firstSuggestion":  "先禁用 {{subject}}，再启动一次",
+                                           "secondSuggestion":  "仍然崩溃就重新启用它，再查看日志节选"
+                                       },
+                      "mixinFailed":  {
+                                          "title":  "{{subject}} 不兼容",
+                                          "reason":  "{{subject}} 无法改动它需要的代码，通常是版本不符，或与另一个模组冲突",
+                                          "firstSuggestion":  "更新 {{subject}}，并确认它支持当前的 Minecraft 版本",
+                                          "secondSuggestion":  "更新后仍然出错，就先禁用它"
+                                      },
+                      "brokenJar":  {
+                                        "title":  "模组文件已损坏",
+                                        "reason":  "{{subject}} 不完整，加载器读不了它",
+                                        "firstSuggestion":  "删除这个文件，再重新下载",
+                                        "secondSuggestion":  "再次损坏时，检查磁盘空间和安全软件"
+                                    },
+                      "brokenConfig":  {
+                                           "title":  "配置文件已损坏",
+                                           "reason":  "{{file}} 的内容不完整或格式有误",
+                                           "firstSuggestion":  "移走这个文件，下次启动时会重新生成",
+                                           "secondSuggestion":  "改过其中的设置时，先留一份副本"
+                                       },
+                      "javaTooOld":  {
+                                         "title":  "Java 版本太旧",
+                                         "reason":  "{{subject}} 需要 Java {{detail}} 或更新的版本",
+                                         "firstSuggestion":  "在实例设置里改用 Java {{detail}}",
+                                         "secondSuggestion":  "当前的 Minecraft 不支持 Java {{detail}} 时，把 {{subject}} 换成旧一些的版本"
+                                     },
+                      "javaTooOldPlain":  {
+                                              "title":  "Java 版本太旧",
+                                              "reason":  "这个版本需要 Java {{detail}} 或更新的版本",
+                                              "firstSuggestion":  "在实例设置里改用 Java {{detail}}",
+                                              "secondSuggestion":  "也可以让启动器自动选择 Java"
+                                          },
+                      "javaTooNew":  {
+                                         "title":  "Java 版本太新",
+                                         "reason":  "这个版本的游戏或加载器不支持当前的 Java",
+                                         "firstSuggestion":  "在实例设置里让启动器自动选择 Java",
+                                         "secondSuggestion":  "更新加载器后，也可能支持更新的 Java"
+                                     },
+                      "javaOption":  {
+                                         "title":  "Java 参数有问题",
+                                         "reason":  "这个参数让游戏无法启动或中途退出：{{subject}}",
+                                         "firstSuggestion":  "在实例设置的 Java 参数里删除或改正它",
+                                         "secondSuggestion":  "实例里没有时，检查全局设置里的 Java 参数"
+                                     },
+                      "heapMemory":  {
+                                         "title":  "内存不足",
+                                         "reason":  "游戏用完了分配给它的内存",
+                                         "firstSuggestion":  "在实例设置里调大最大内存",
+                                         "secondSuggestion":  "仍然不够时，减少模组或调低视距"
+                                     },
+                      "heapMemoryMod":  {
+                                            "title":  "内存不足",
+                                            "reason":  "游戏用完了分配给它的内存，当时正在运行 {{subject}} 的代码",
+                                            "firstSuggestion":  "先调大最大内存，再启动一次",
+                                            "secondSuggestion":  "很快又用完时，更新或禁用 {{subject}}，它可能一直占着内存"
+                                        },
+                      "systemMemory":  {
+                                           "title":  "电脑的可用内存不够",
+                                           "reason":  "系统给不出 Java 需要的内存",
+                                           "firstSuggestion":  "关闭占用内存多的程序，再启动游戏",
+                                           "secondSuggestion":  "把实例的最大内存调小，给系统留出余量"
+                                       },
+                      "nativeLibrary":  {
+                                            "title":  "缺少库文件",
+                                            "reason":  "找不到游戏需要的 {{subject}}",
+                                            "firstSuggestion":  "修复这个版本的游戏文件",
+                                            "secondSuggestion":  "检查安全软件是否隔离了它"
+                                        },
+                      "diskFull":  {
+                                       "title":  "磁盘空间不足",
+                                       "reason":  "游戏所在的磁盘已满，无法写入文件",
+                                       "firstSuggestion":  "清理这块磁盘，再启动游戏",
+                                       "secondSuggestion":  "先检查最近的世界，它可能没有保存完整"
+                                   },
+                      "noAccess":  {
+                                       "title":  "无法写入文件",
+                                       "reason":  "系统拒绝访问 {{subject}}",
+                                       "firstSuggestion":  "检查它和所在的文件夹是否只读，当前用户能否写入",
+                                       "secondSuggestion":  "关闭占用它的程序，并检查安全软件的文件夹保护"
+                                   },
+                      "graphicsDriver":  {
+                                             "title":  "显卡驱动崩溃",
+                                             "reason":  "崩溃发生在显卡驱动 {{subject}} 里",
+                                             "firstSuggestion":  "安装显卡厂商最新的驱动",
+                                             "secondSuggestion":  "仍然崩溃时关闭光影，再禁用改动渲染的模组"
+                                         },
+                      "nativeCrash":  {
+                                          "title":  "Java 意外崩溃",
+                                          "reason":  "崩溃发生在 {{subject}} 里",
+                                          "firstSuggestion":  "更新或禁用带有这个库的模组",
+                                          "secondSuggestion":  "找不到来源时，换一个 Java 再启动一次"
+                                      },
+                      "nativeCrashPlain":  {
+                                               "title":  "Java 意外崩溃",
+                                               "reason":  "Java 自己崩溃了，记录里看不出是哪个模组引起的",
+                                               "firstSuggestion":  "再启动一次，看是否每次都这样",
+                                               "secondSuggestion":  "反复出现时，更新显卡驱动，或换一个 Java"
+                                           },
+                      "noError":  {
+                                      "title":  "没有发现错误",
+                                      "reason":  "日志里没有崩溃或错误，游戏可能是从外部关闭的",
+                                      "firstSuggestion":  "不是你关闭的话，检查安全软件的记录",
+                                      "secondSuggestion":  "再次出现时，记下当时在做什么"
+                                  }
                   },
+    "diagnosisFile":  "文件：{{file}}",
+    "diagnosisLoaderLines":  "加载器的原文",
     "preflight":  {
                       "title":  "启动预检",
                       "files":  "实例文件",

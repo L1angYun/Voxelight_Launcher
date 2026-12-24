@@ -209,6 +209,8 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+.vx-home__crash-cause { display: block; font: var(--type-body-strong); overflow-wrap: anywhere; }
+.vx-home__crash-target { display: block; font: var(--type-code); overflow-wrap: anywhere; user-select: text; }
 .vx-home__crash-line {
   display: -webkit-box;
   overflow: hidden;

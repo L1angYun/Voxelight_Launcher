@@ -19,6 +19,9 @@ pub(crate) struct ModMetadata {
     authors: Vec<String>,
     has_icon: bool,
     dependencies: Vec<ModDependency>,
+    /// The Minecraft versions the author declares. File names often say less, or something else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    game_versions: Option<String>,
     /// Conflict checks need the entire bundle. The UI still displays the
     /// first mod and a count. Input is bounded by METADATA_LIMIT.
     #[serde(skip)]
@@ -46,7 +49,7 @@ impl ModMetadata {
         Some(Self { loader, mod_id: bounded(id, 128), name: bounded(if name.is_empty() { id } else { name }, 128),
             version: bounded(version, 128), description: bounded(desc, 512), authors: vec![], has_icon: false,
             declared_ids: BTreeSet::from([bounded(id, 128)]),
-            dependencies: vec![], additional_mods: 0, icon: None })
+            dependencies: vec![], game_versions: None, additional_mods: 0, icon: None })
     }
     pub(crate) fn name(&self) -> &str {
         &self.name
@@ -54,10 +57,21 @@ impl ModMetadata {
     pub(crate) fn version(&self) -> &str {
         &self.version
     }
+    /// Whether the JAR declares more mods than the displayed one.
+    pub(crate) fn several(&self) -> bool {
+        self.additional_mods > 0
+    }
+    /// The displayed mod first, then the others of the same JAR.
+    pub(crate) fn ids(&self) -> Vec<String> {
+        let mut ids = vec![self.mod_id.clone()];
+        ids.extend(self.declared_ids.iter().filter(|id| **id != self.mod_id).cloned());
+        ids
+    }
     fn author(&mut self, author: &str) {
         if self.authors.len() < 16 && !author.trim().is_empty() { self.authors.push(bounded(author.trim(), 128)); }
     }
     fn dependency(&mut self, id: &str, kind: &'static str, range: &str) {
+        if id == "minecraft" && kind == "required" && !range.trim().is_empty() { self.game_versions = Some(bounded(range.trim(), 128)); }
         if self.dependencies.len() >= 64 || id.is_empty() || matches!(id, "minecraft" | "java" | "fabricloader" | "quilt_loader" | "forge" | "neoforge") { return; }
         self.dependencies.push(ModDependency { id: bounded(id, 128), kind, range: bounded(range, 128) });
     }
@@ -75,7 +89,7 @@ fn read_entry(zip: &mut ZipArchive<File>, name: &str, limit: usize) -> Option<Ve
     (bytes.len() <= limit).then_some(bytes)
 }
 
-fn open_jar(path: &Path) -> Option<ZipArchive<File>> {
+pub(crate) fn open_jar(path: &Path) -> Option<ZipArchive<File>> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || crate::storage::linked(&meta) || meta.len() > JAR_LIMIT { return None; }
     let mut zip = ZipArchive::new(File::open(path).ok()?).ok()?;
@@ -131,6 +145,7 @@ fn parse_json(loader: &'static str, value: &Value) -> Option<ModMetadata> {
                 .filter(|id| !id.is_empty()));
             out.additional_mods = list.len().saturating_sub(1);
             out.set_icon(first["logoFile"].as_str());
+            out.game_versions = Some(bounded(text(&first["mcversion"]).trim(), 128)).filter(|range| !range.is_empty());
             for key in ["authorList", "authors"] {
                 if let Some(authors) = first[key].as_array() { for author in authors { out.author(text(author)); } }
                 else if let Some(authors) = first[key].as_str() { for author in authors.split(',') { out.author(author); } }
@@ -368,6 +383,16 @@ mod tests {
     }
 
     #[test]
+    fn the_minecraft_versions_a_mod_declares_are_kept_apart_from_its_dependencies() {
+        let toml = "[[mods]]\nmodId = \"fixture\"\n[[dependencies.fixture]]\nmodId = \"minecraft\"\nmandatory = true\nversionRange = \"[1.20.1,1.21)\"\n[[dependencies.fixture]]\nmodId = \"geckolib\"\nmandatory = true\nversionRange = \"[4,)\"\n";
+        let forge = parse_toml("forge", toml, None).unwrap();
+        assert_eq!((forge.game_versions.as_deref(), forge.dependencies.len()), (Some("[1.20.1,1.21)"), 1));
+        let fabric = parse_json("fabric", &serde_json::json!({ "id": "fixture", "version": "1", "depends": { "minecraft": [">=1.20", "<1.21"] } })).unwrap();
+        assert_eq!(serde_json::to_value(&fabric).unwrap()["gameVersions"], ">=1.20 | <1.21");
+        assert!(serde_json::to_value(parse_json("fabric", &serde_json::json!({ "id": "fixture", "version": "1" })).unwrap()).unwrap().get("gameVersions").is_none());
+    }
+
+    #[test]
     fn multiline_toml_arrays_keep_authors_and_declared_mod_id() {
         use std::io::Write;
         let toml = r#"
@@ -475,16 +500,21 @@ fn read_metadata(zip: &mut ZipArchive<File>) -> Option<ModMetadata> {
 }
 
 pub(crate) fn cached_metadata(path: &Path, stat: &fs::Metadata) -> Option<ModMetadata> {
+    cached_metadata_from(path, stat, || open_jar(path))
+}
+
+/// For a caller that has the JAR open already.
+pub(crate) fn cached_metadata_from(path: &Path, stat: &fs::Metadata, open: impl FnOnce() -> Option<ZipArchive<File>>) -> Option<ModMetadata> {
     type Key = (PathBuf, u64, SystemTime);
     type Cache = Mutex<HashMap<Key, Option<Arc<ModMetadata>>>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let Ok(modified) = stat.modified() else { return read_metadata(&mut open_jar(path)?); };
+    let Ok(modified) = stat.modified() else { return read_metadata(&mut open()?); };
     let key = (path.to_owned(), stat.len(), modified);
     if let Some(hit) = cache.lock().ok()?.get(&key).cloned() { return hit.as_deref().cloned(); }
     // A failed open (for example a JAR a running game holds) is not cached:
     // releasing the lock changes neither size nor mtime, so Refresh must retry.
-    let mut zip = open_jar(path)?;
+    let mut zip = open()?;
     let value = read_metadata(&mut zip);
     if let Ok(mut guard) = cache.lock() {
         if guard.len() >= 4096 { guard.clear(); }

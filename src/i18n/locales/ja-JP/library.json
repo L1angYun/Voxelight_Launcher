@@ -471,8 +471,160 @@
                                     "title":  "ログがまだありません",
                                     "reason":  "このゲームディレクトリにはログやクラッシュレポートが見つかりませんでした。",
                                     "firstSuggestion":  "ゲームを一度起動してから、ここでログを分析してください。"
-                                }
+                                },
+                      "loaderAdvice":  {
+                                           "title":  "MOD 同士の競合",
+                                           "reason":  "ローダーがゲームの起動を止め、変更すべき内容を表示しました",
+                                           "firstSuggestion":  "ローダーの表示に従って MOD をインストール、置き換え、または削除してください",
+                                           "secondSuggestion":  "変更後にもう一度起動してください。別の変更が表示されることがあります"
+                                       },
+                      "fabricApi":  {
+                                        "title":  "Fabric API がありません",
+                                        "reason":  "Fabric API を必要とする MOD がありますが、インストールされていないか、古すぎます",
+                                        "firstSuggestion":  "この Minecraft バージョン用の Fabric API をインストールしてください",
+                                        "secondSuggestion":  "すでにインストールしている場合は更新してください"
+                                    },
+                      "loaderVersion":  {
+                                            "title":  "{{subject}} のバージョンが違います",
+                                            "reason":  "MOD が {{subject}} {{detail}} 以降を必要としています",
+                                            "firstSuggestion":  "インスタンス設定で {{subject}} を {{detail}} 以降に更新してください",
+                                            "secondSuggestion":  "ローダーを変えたくない場合は、その MOD の古いバージョンを使ってください"
+                                        },
+                      "dependencies":  {
+                                           "title":  "前提 MOD がありません",
+                                           "reason":  "インストールされていないか、バージョンが違います：{{subject}}",
+                                           "firstSuggestion":  "現在の Minecraft バージョンとローダーに合う {{subject}} をインストールしてください",
+                                           "secondSuggestion":  "合うバージョンがない場合は、それを必要とする MOD を無効にしてください"
+                                       },
+                      "wrongGameVersion":  {
+                                               "title":  "MOD が別の Minecraft バージョン用です",
+                                               "reason":  "別の Minecraft バージョンが必要です：{{subject}}",
+                                               "firstSuggestion":  "{{subject}} を現在の Minecraft バージョン用のファイルに置き換えてください",
+                                               "secondSuggestion":  "該当するバージョンがない場合は無効にしてください"
+                                           },
+                      "duplicateMods":  {
+                                            "title":  "同じ MOD が複数インストールされています",
+                                            "reason":  "ローダーが重複した MOD を検出し、ゲームの起動を止めました",
+                                            "firstSuggestion":  "各 MOD のファイルを 1 つだけ残し、ほかは移動してください",
+                                            "secondSuggestion":  "片方の MOD がもう片方の代わりになる場合は、どちらか一方だけを残してください"
+                                        },
+                      "modFailed":  {
+                                        "title":  "{{subject}} でエラーが発生しました",
+                                        "reason":  "{{subject}} のエラーでゲームが終了しました",
+                                        "firstSuggestion":  "{{subject}} を更新するか、別のバージョンを試してください",
+                                        "secondSuggestion":  "更新がない場合は、無効にしてから再起動して確認してください"
+                                    },
+                      "modSuspected":  {
+                                           "title":  "{{subject}} が関係している可能性があります",
+                                           "reason":  "エラーの近くで {{subject}} のコードが実行されていましたが、原因とは限りません",
+                                           "firstSuggestion":  "{{subject}} を無効にして再起動してください",
+                                           "secondSuggestion":  "それでもクラッシュする場合は、再有効化してログ抜粋を確認してください"
+                                       },
+                      "mixinFailed":  {
+                                          "title":  "{{subject}} は互換性がありません",
+                                          "reason":  "{{subject}} が必要なコードを変更できませんでした。通常はバージョンの不一致か、別の MOD との競合が原因です",
+                                          "firstSuggestion":  "{{subject}} を更新し、現在の Minecraft バージョンに対応しているか確認してください",
+                                          "secondSuggestion":  "それでも失敗する場合は無効にしてください"
+                                      },
+                      "brokenJar":  {
+                                        "title":  "MOD ファイルが破損しています",
+                                        "reason":  "{{subject}} が不完全なため、ローダーが読み込めません",
+                                        "firstSuggestion":  "このファイルを削除して、もう一度ダウンロードしてください",
+                                        "secondSuggestion":  "再び破損する場合は、ディスクの空き容量とセキュリティソフトを確認してください"
+                                    },
+                      "brokenConfig":  {
+                                           "title":  "設定ファイルが破損しています",
+                                           "reason":  "{{file}} が不完全か、正しい形式ではありません",
+                                           "firstSuggestion":  "このファイルを別の場所に移動してください。次回の起動時に新しいファイルが作成されます",
+                                           "secondSuggestion":  "中の設定を変更した場合は、コピーを残してください"
+                                       },
+                      "javaTooOld":  {
+                                         "title":  "Java が古すぎます",
+                                         "reason":  "{{subject}} には Java {{detail}} 以降が必要です",
+                                         "firstSuggestion":  "インスタンス設定で Java {{detail}} を使用してください",
+                                         "secondSuggestion":  "現在の Minecraft バージョンが Java {{detail}} に対応していない場合は、{{subject}} の古いバージョンを使用してください"
+                                     },
+                      "javaTooOldPlain":  {
+                                              "title":  "Java が古すぎます",
+                                              "reason":  "このバージョンには Java {{detail}} 以降が必要です",
+                                              "firstSuggestion":  "インスタンス設定で Java {{detail}} を使用してください",
+                                              "secondSuggestion":  "ランチャーに Java を選ばせることもできます"
+                                          },
+                      "javaTooNew":  {
+                                         "title":  "Java が新しすぎます",
+                                         "reason":  "このゲームまたはローダーのバージョンは現在の Java に対応していません",
+                                         "firstSuggestion":  "インスタンス設定でランチャーに Java を選ばせてください",
+                                         "secondSuggestion":  "新しいローダーなら新しい Java に対応している場合があります"
+                                     },
+                      "javaOption":  {
+                                         "title":  "JVM 引数が正しくありません",
+                                         "reason":  "この引数が原因でゲームが起動しないか、途中で終了します：{{subject}}",
+                                         "firstSuggestion":  "インスタンスの JVM 引数から削除するか修正してください",
+                                         "secondSuggestion":  "インスタンスにない場合は、グローバル設定の JVM 引数を確認してください"
+                                     },
+                      "heapMemory":  {
+                                         "title":  "メモリ不足",
+                                         "reason":  "ゲームに割り当てられたメモリを使い切りました",
+                                         "firstSuggestion":  "インスタンス設定で最大メモリを増やしてください",
+                                         "secondSuggestion":  "それでも足りない場合は、MOD を減らすか描画距離を下げてください"
+                                     },
+                      "heapMemoryMod":  {
+                                            "title":  "メモリ不足",
+                                            "reason":  "{{subject}} の実行中に、ゲームに割り当てられたメモリを使い切りました",
+                                            "firstSuggestion":  "最大メモリを増やしてから再起動してください",
+                                            "secondSuggestion":  "すぐにまた足りなくなる場合は、{{subject}} を更新または無効にしてください。メモリを解放しない可能性があります"
+                                        },
+                      "systemMemory":  {
+                                           "title":  "PC のメモリが不足しています",
+                                           "reason":  "Windows が Java に必要なメモリを割り当てられませんでした",
+                                           "firstSuggestion":  "メモリを多く使うプログラムを閉じてからゲームを起動してください",
+                                           "secondSuggestion":  "Windows 用の空きを残すため、インスタンスの最大メモリを下げてください"
+                                       },
+                      "nativeLibrary":  {
+                                            "title":  "ライブラリファイルがありません",
+                                            "reason":  "ゲームが {{subject}} を見つけられません",
+                                            "firstSuggestion":  "このバージョンのゲームファイルを修復してください",
+                                            "secondSuggestion":  "セキュリティソフトが削除していないか確認してください"
+                                        },
+                      "diskFull":  {
+                                       "title":  "ディスクがいっぱいです",
+                                       "reason":  "ゲームがディスクに書き込めませんでした",
+                                       "firstSuggestion":  "このディスクの空き容量を増やしてからゲームを起動してください",
+                                       "secondSuggestion":  "まず最近のワールドを確認してください。保存が完了していない可能性があります"
+                                   },
+                      "noAccess":  {
+                                       "title":  "ファイルに書き込めません",
+                                       "reason":  "Windows が {{subject}} へのアクセスを拒否しました",
+                                       "firstSuggestion":  "ファイルとフォルダーが読み取り専用でないか、書き込み権限があるか確認してください",
+                                       "secondSuggestion":  "ファイルを使用しているプログラムを閉じ、セキュリティソフトのフォルダー保護を確認してください"
+                                   },
+                      "graphicsDriver":  {
+                                             "title":  "グラフィックスドライバーがクラッシュしました",
+                                             "reason":  "グラフィックスドライバー {{subject}} でクラッシュが発生しました",
+                                             "firstSuggestion":  "グラフィックスカードのメーカーの最新ドライバーをインストールしてください",
+                                             "secondSuggestion":  "それでもクラッシュする場合は、シェーダーをオフにしてから描画を変更する MOD を無効にしてください"
+                                         },
+                      "nativeCrash":  {
+                                          "title":  "Java がクラッシュしました",
+                                          "reason":  "{{subject}} でクラッシュが発生しました",
+                                          "firstSuggestion":  "このライブラリを使用する MOD を更新または無効にしてください",
+                                          "secondSuggestion":  "見つからない場合は、別の Java で再起動してください"
+                                      },
+                      "nativeCrashPlain":  {
+                                               "title":  "Java がクラッシュしました",
+                                               "reason":  "Java 自体がクラッシュしました。記録からは原因の MOD が分かりません",
+                                               "firstSuggestion":  "もう一度起動して、毎回発生するか確認してください",
+                                               "secondSuggestion":  "毎回発生する場合は、グラフィックスドライバーを更新するか別の Java を使用してください"
+                                           },
+                      "noError":  {
+                                      "title":  "エラーは見つかりませんでした",
+                                      "reason":  "ログにクラッシュやエラーはありません。ゲーム以外の何かが閉じた可能性があります",
+                                      "firstSuggestion":  "自分で閉じたのでなければ、セキュリティソフトの履歴を確認してください",
+                                      "secondSuggestion":  "再び発生する場合は、そのとき何をしていたかメモしてください"
+                                  }
                   },
+    "diagnosisFile":  "ファイル：{{file}}",
+    "diagnosisLoaderLines":  "ローダーの表示内容",
     "preflight":  {
                       "title":  "起動前の確認",
                       "files":  "インスタンスファイル",

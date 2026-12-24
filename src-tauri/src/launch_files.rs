@@ -52,26 +52,35 @@ pub(crate) struct LaunchFiles {
 
 pub(crate) const ROUNDING: std::time::Duration = std::time::Duration::from_secs(2);
 
+pub(crate) fn native_crash_file(name: &str) -> bool {
+    name.starts_with("hs_err_pid") && name.ends_with(".log")
+}
+
 impl LaunchFiles {
     pub(crate) fn capture(directory: &Path, now: SystemTime) -> Self {
         Self { latest: latest_stamp(directory), reports: Self::reports(directory, now) }
     }
 
+    /// The game's crash reports, and the files Java writes beside them when it crashes itself.
     fn reports(directory: &Path, now: SystemTime) -> Option<std::collections::BTreeMap<String, FileStamp>> {
         let mut reports = std::collections::BTreeMap::new();
-        let entries = match std::fs::read_dir(safe_join(directory, "crash-reports").ok()?) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(reports),
-            Err(_) => return None,
-        };
-        for entry in entries {
-            let entry = entry.ok()?;
-            let path = entry.path();
-            // Older files cannot overlap the launch, even with coarse timestamps.
-            if path.extension().is_some_and(|ext| ext == "txt") && entry.file_type().ok()?.is_file()
-                && entry.metadata().ok()?.modified().ok()? >= now - ROUNDING
-            {
-                reports.insert(entry.file_name().into_string().ok()?, file_stamp(&path, DIAGNOSTIC_TAIL_BYTES)?);
+        for (folder, report) in [
+            (safe_join(directory, "crash-reports").ok()?, (|name| name.ends_with(".txt")) as fn(&str) -> bool),
+            (directory.to_owned(), native_crash_file),
+        ] {
+            let entries = match std::fs::read_dir(folder) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => return None,
+            };
+            for entry in entries {
+                let entry = entry.ok()?;
+                // Older files cannot overlap the launch, even with coarse timestamps.
+                if report(&entry.file_name().to_string_lossy()) && entry.file_type().ok()?.is_file()
+                    && entry.metadata().ok()?.modified().ok()? >= now - ROUNDING
+                {
+                    reports.insert(entry.file_name().into_string().ok()?, file_stamp(&entry.path(), DIAGNOSTIC_TAIL_BYTES)?);
+                }
             }
         }
         Some(reports)

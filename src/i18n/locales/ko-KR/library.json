@@ -471,8 +471,160 @@
                                     "title":  "아직 로그가 없습니다",
                                     "reason":  "이 게임 디렉터리에 로그나 크래시 보고서가 없습니다.",
                                     "firstSuggestion":  "게임을 한 번 실행한 뒤 이곳으로 돌아와 로그를 분석하세요."
-                                }
+                                },
+                      "loaderAdvice":  {
+                                           "title":  "모드 간 호환 문제",
+                                           "reason":  "로더가 게임 실행을 중단하고 변경할 내용을 표시했습니다",
+                                           "firstSuggestion":  "로더가 표시한 대로 모드를 설치, 교체 또는 제거하세요",
+                                           "secondSuggestion":  "변경한 뒤 다시 실행하세요. 다른 변경 사항을 표시할 수 있습니다"
+                                       },
+                      "fabricApi":  {
+                                        "title":  "Fabric API가 없습니다",
+                                        "reason":  "Fabric API가 필요한 모드가 있지만 설치되지 않았거나 버전이 너무 오래되었습니다",
+                                        "firstSuggestion":  "이 Minecraft 버전에 맞는 Fabric API를 설치하세요",
+                                        "secondSuggestion":  "이미 설치되어 있으면 업데이트하세요"
+                                    },
+                      "loaderVersion":  {
+                                            "title":  "{{subject}} 버전 불일치",
+                                            "reason":  "모드가 {{subject}} {{detail}} 이상을 요구합니다",
+                                            "firstSuggestion":  "인스턴스 설정에서 {{subject}} 버전을 {{detail}} 이상으로 업데이트하세요",
+                                            "secondSuggestion":  "로더를 유지하려면 해당 모드의 이전 버전을 사용하세요"
+                                        },
+                      "dependencies":  {
+                                           "title":  "선행 모드가 없습니다",
+                                           "reason":  "설치되지 않았거나 버전이 다릅니다: {{subject}}",
+                                           "firstSuggestion":  "현재 Minecraft 버전과 로더에 맞는 선행 모드를 설치하세요: {{subject}}",
+                                           "secondSuggestion":  "맞는 버전이 없으면 이 모드를 필요로 하는 모드를 비활성화하세요"
+                                       },
+                      "wrongGameVersion":  {
+                                               "title":  "다른 Minecraft 버전용 모드입니다",
+                                               "reason":  "다른 Minecraft 버전이 필요합니다: {{subject}}",
+                                               "firstSuggestion":  "현재 Minecraft 버전에 맞는 파일로 교체하세요: {{subject}}",
+                                               "secondSuggestion":  "해당 버전이 없으면 비활성화하세요"
+                                           },
+                      "duplicateMods":  {
+                                            "title":  "같은 모드가 여러 번 설치되었습니다",
+                                            "reason":  "로더가 중복된 모드를 찾아 게임 실행을 중단했습니다",
+                                            "firstSuggestion":  "각 모드의 파일은 하나만 남기고 나머지는 다른 곳으로 이동하세요",
+                                            "secondSuggestion":  "한 모드가 다른 모드를 대체한다면 하나만 남기세요"
+                                        },
+                      "modFailed":  {
+                                        "title":  "{{subject}} 실행 오류",
+                                        "reason":  "{{subject}} 코드의 오류로 게임이 종료되었습니다",
+                                        "firstSuggestion":  "{{subject}} 모드를 업데이트하거나 다른 버전을 사용해 보세요",
+                                        "secondSuggestion":  "업데이트가 없으면 비활성화한 뒤 다시 실행해 확인하세요"
+                                    },
+                      "modSuspected":  {
+                                           "title":  "{{subject}} 모드와 관련이 있을 수 있습니다",
+                                           "reason":  "오류가 난 위치 근처에서 {{subject}} 코드가 실행되었지만 원인은 아닐 수 있습니다",
+                                           "firstSuggestion":  "{{subject}} 모드를 비활성화하고 다시 실행하세요",
+                                           "secondSuggestion":  "계속 크래시가 나면 다시 활성화하고 로그 발췌를 확인하세요"
+                                       },
+                      "mixinFailed":  {
+                                          "title":  "{{subject}} 모드가 호환되지 않습니다",
+                                          "reason":  "{{subject}} 모드가 필요한 코드를 변경하지 못했습니다. 보통 버전이 맞지 않거나 다른 모드와 충돌합니다",
+                                          "firstSuggestion":  "{{subject}} 모드를 업데이트하고 현재 Minecraft 버전을 지원하는지 확인하세요",
+                                          "secondSuggestion":  "그래도 실패하면 비활성화하세요"
+                                      },
+                      "brokenJar":  {
+                                        "title":  "모드 파일이 손상되었습니다",
+                                        "reason":  "{{subject}} 파일이 불완전하여 로더가 읽을 수 없습니다",
+                                        "firstSuggestion":  "이 파일을 삭제하고 다시 다운로드하세요",
+                                        "secondSuggestion":  "다시 손상되면 디스크 공간과 보안 소프트웨어를 확인하세요"
+                                    },
+                      "brokenConfig":  {
+                                           "title":  "설정 파일이 손상되었습니다",
+                                           "reason":  "{{file}} 파일이 불완전하거나 올바른 형식이 아닙니다",
+                                           "firstSuggestion":  "이 파일을 다른 곳으로 옮기세요. 다음 실행 시 새 파일이 생성됩니다",
+                                           "secondSuggestion":  "파일에서 설정을 변경했다면 사본을 보관하세요"
+                                       },
+                      "javaTooOld":  {
+                                         "title":  "Java 버전이 너무 오래되었습니다",
+                                         "reason":  "{{subject}}: Java {{detail}} 이상이 필요합니다",
+                                         "firstSuggestion":  "인스턴스 설정에서 Java {{detail}} 버전을 선택하세요",
+                                         "secondSuggestion":  "현재 Minecraft 버전이 Java {{detail}} 버전을 지원하지 않으면 {{subject}} 이전 버전을 사용하세요"
+                                     },
+                      "javaTooOldPlain":  {
+                                              "title":  "Java 버전이 너무 오래되었습니다",
+                                              "reason":  "이 버전에는 Java {{detail}} 이상이 필요합니다",
+                                              "firstSuggestion":  "인스턴스 설정에서 Java {{detail}} 버전을 선택하세요",
+                                              "secondSuggestion":  "또는 런처가 Java를 자동으로 선택하도록 두세요"
+                                          },
+                      "javaTooNew":  {
+                                         "title":  "Java 버전이 너무 새롭습니다",
+                                         "reason":  "이 버전의 게임 또는 로더는 현재 Java를 지원하지 않습니다",
+                                         "firstSuggestion":  "인스턴스 설정에서 런처가 Java를 선택하도록 하세요",
+                                         "secondSuggestion":  "더 새로운 로더는 더 새로운 Java를 지원할 수 있습니다"
+                                     },
+                      "javaOption":  {
+                                         "title":  "JVM 인수가 잘못되었습니다",
+                                         "reason":  "이 인수 때문에 게임이 시작되지 않거나 일찍 종료됩니다: {{subject}}",
+                                         "firstSuggestion":  "인스턴스의 JVM 인수에서 삭제하거나 수정하세요",
+                                         "secondSuggestion":  "인스턴스에 없으면 전역 설정의 JVM 인수를 확인하세요"
+                                     },
+                      "heapMemory":  {
+                                         "title":  "메모리 부족",
+                                         "reason":  "게임이 할당된 메모리를 모두 사용했습니다",
+                                         "firstSuggestion":  "인스턴스 설정에서 최대 메모리를 늘리세요",
+                                         "secondSuggestion":  "그래도 부족하면 모드를 줄이거나 시야 거리를 낮추세요"
+                                     },
+                      "heapMemoryMod":  {
+                                            "title":  "메모리 부족",
+                                            "reason":  "{{subject}} 실행 중 게임이 할당된 메모리를 모두 사용했습니다",
+                                            "firstSuggestion":  "최대 메모리를 늘린 뒤 다시 실행하세요",
+                                            "secondSuggestion":  "곧 다시 부족해지면 {{subject}} 모드를 업데이트하거나 비활성화하세요. 메모리를 계속 붙잡고 있을 수 있습니다"
+                                        },
+                      "systemMemory":  {
+                                           "title":  "컴퓨터 메모리가 부족합니다",
+                                           "reason":  "Windows가 Java에 필요한 메모리를 제공하지 못했습니다",
+                                           "firstSuggestion":  "메모리를 많이 사용하는 프로그램을 닫은 뒤 게임을 실행하세요",
+                                           "secondSuggestion":  "Windows용 여유 공간을 남기도록 인스턴스의 최대 메모리를 낮추세요"
+                                       },
+                      "nativeLibrary":  {
+                                            "title":  "라이브러리 파일이 없습니다",
+                                            "reason":  "게임이 {{subject}} 파일을 찾지 못합니다",
+                                            "firstSuggestion":  "이 버전의 게임 파일을 복구하세요",
+                                            "secondSuggestion":  "보안 소프트웨어가 삭제했는지 확인하세요"
+                                        },
+                      "diskFull":  {
+                                       "title":  "디스크 공간이 부족합니다",
+                                       "reason":  "게임이 디스크에 쓰지 못했습니다",
+                                       "firstSuggestion":  "이 디스크의 공간을 확보한 뒤 게임을 실행하세요",
+                                       "secondSuggestion":  "최근 월드부터 확인하세요. 저장이 완료되지 않았을 수 있습니다"
+                                   },
+                      "noAccess":  {
+                                       "title":  "파일에 쓸 수 없습니다",
+                                       "reason":  "Windows가 {{subject}} 파일에 대한 접근을 거부했습니다",
+                                       "firstSuggestion":  "파일과 폴더가 읽기 전용이 아니며 쓰기 권한이 있는지 확인하세요",
+                                       "secondSuggestion":  "파일을 사용하는 프로그램을 닫고 보안 소프트웨어의 폴더 보호를 확인하세요"
+                                   },
+                      "graphicsDriver":  {
+                                             "title":  "그래픽 드라이버 크래시",
+                                             "reason":  "그래픽 드라이버 {{subject}}에서 크래시가 발생했습니다",
+                                             "firstSuggestion":  "그래픽 카드 제조사의 최신 드라이버를 설치하세요",
+                                             "secondSuggestion":  "계속 크래시가 나면 셰이더를 끈 뒤 렌더링을 변경하는 모드를 비활성화하세요"
+                                         },
+                      "nativeCrash":  {
+                                          "title":  "Java 크래시",
+                                          "reason":  "{{subject}}에서 크래시가 발생했습니다",
+                                          "firstSuggestion":  "이 라이브러리를 사용하는 모드를 업데이트하거나 비활성화하세요",
+                                          "secondSuggestion":  "찾을 수 없으면 다른 Java로 다시 실행하세요"
+                                      },
+                      "nativeCrashPlain":  {
+                                               "title":  "Java 크래시",
+                                               "reason":  "Java 자체가 크래시했습니다. 기록에서 어떤 모드가 원인인지 알 수 없습니다",
+                                               "firstSuggestion":  "다시 실행해 매번 발생하는지 확인하세요",
+                                               "secondSuggestion":  "매번 발생하면 그래픽 드라이버를 업데이트하거나 다른 Java를 사용하세요"
+                                           },
+                      "noError":  {
+                                      "title":  "오류를 찾지 못했습니다",
+                                      "reason":  "로그에 크래시나 오류가 없습니다. 게임 외부의 요인이 게임을 종료했을 수 있습니다",
+                                      "firstSuggestion":  "직접 닫지 않았다면 보안 소프트웨어 기록을 확인하세요",
+                                      "secondSuggestion":  "다시 발생하면 당시 무엇을 하고 있었는지 메모하세요"
+                                  }
                   },
+    "diagnosisFile":  "파일: {{file}}",
+    "diagnosisLoaderLines":  "로더가 표시한 내용",
     "preflight":  {
                       "title":  "실행 사전 점검",
                       "files":  "인스턴스 파일",

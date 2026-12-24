@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **The launcher says what broke the game.** After a crash it names the mod, the file, the missing dependency or the Java argument at fault, and what to do about it. Home shows this right away. The instance's logs add the file and the loader's own advice. It needs neither Lumen nor a connection. Before, the logs page could only point to an area such as mods or memory. When the records show no cause, the launcher says so.
+- **Crashes that leave nothing in the game's log are explained too.** A mistyped Java argument, a damaged mod under Forge or a crash inside the graphics driver often leaves no error there. The launcher now also reads what Java prints when a start fails and the crash file that Java writes (`hs_err_pid`).
+
 ### Fixed
 
 - **A large mods folder is read faster.** For every file inside a mod, the launcher also looked for that name on the disk. It no longer does. In our test the first look at a folder with 66 mods took 0.4 seconds instead of 4.5.

@@ -101,10 +101,10 @@
 .vx-dialog__header-actions { display: flex; flex: none; align-items: center; gap: var(--space-2); }
 /* Two classes keep the dialog title at the title step wherever the dialog is
    mounted, including inside a page shell that sizes its own h2 headings. */
-.vx-dialog .vx-dialog__header h2 { margin: 0; font: var(--type-title); }
+.vx-dialog .vx-dialog__header h2 { margin: 0; font: var(--type-title); overflow-wrap: anywhere; }
 /* The heading takes initial focus for screen readers; it is not interactive. */
 .vx-dialog__header h2:focus { outline: none; box-shadow: none; }
-.vx-dialog__header p { max-inline-size: var(--measure-prose); margin: var(--space-2) 0 0; color: var(--text-secondary); font: var(--type-body); }
+.vx-dialog__header p { max-inline-size: var(--measure-prose); margin: var(--space-2) 0 0; color: var(--text-secondary); font: var(--type-body); overflow-wrap: anywhere; }
 /* A 32px close button centred on the first title line. */
 .vx-dialog__header [data-dialog-close] {
   width: var(--control-sm);

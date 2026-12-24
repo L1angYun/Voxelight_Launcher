@@ -474,8 +474,160 @@
                                     "title":  "No logs yet",
                                     "reason":  "This game directory does not contain a log or crash report.",
                                     "firstSuggestion":  "Start the game once, then return here to analyze its log."
-                                }
+                                },
+                      "loaderAdvice":  {
+                                           "title":  "Mods do not work together",
+                                           "reason":  "The loader stopped the game and listed what to change",
+                                           "firstSuggestion":  "Install, replace or remove mods as the loader says",
+                                           "secondSuggestion":  "Start again afterwards. It may list another change"
+                                       },
+                      "fabricApi":  {
+                                        "title":  "Fabric API is missing",
+                                        "reason":  "A mod needs Fabric API, but it is not installed or too old",
+                                        "firstSuggestion":  "Install Fabric API for this Minecraft version",
+                                        "secondSuggestion":  "If it is already installed, update it"
+                                    },
+                      "loaderVersion":  {
+                                            "title":  "Wrong {{subject}} version",
+                                            "reason":  "A mod needs {{subject}} {{detail}} or newer",
+                                            "firstSuggestion":  "Update {{subject}} to {{detail}} or newer in the instance settings",
+                                            "secondSuggestion":  "To keep your loader, use an older version of that mod"
+                                        },
+                      "dependencies":  {
+                                           "title":  "A required mod is missing",
+                                           "reason":  "Not installed, or the wrong version: {{subject}}",
+                                           "firstSuggestion":  "Install {{subject}} for your Minecraft version and loader",
+                                           "secondSuggestion":  "If no version fits, disable the mod that needs it"
+                                       },
+                      "wrongGameVersion":  {
+                                               "title":  "A mod is for another Minecraft version",
+                                               "reason":  "Needs a different Minecraft version: {{subject}}",
+                                               "firstSuggestion":  "Replace {{subject}} with a file for your Minecraft version",
+                                               "secondSuggestion":  "If there is none, disable it"
+                                           },
+                      "duplicateMods":  {
+                                            "title":  "A mod is installed more than once",
+                                            "reason":  "The loader found duplicate mods and stopped the game",
+                                            "firstSuggestion":  "Keep one file of each mod and move the others away",
+                                            "secondSuggestion":  "If one mod replaces the other, keep only one of them"
+                                        },
+                      "modFailed":  {
+                                        "title":  "{{subject}} failed",
+                                        "reason":  "An error in {{subject}} ended the game",
+                                        "firstSuggestion":  "Update {{subject}} or try another version",
+                                        "secondSuggestion":  "If there is no update, disable it and start again to check"
+                                    },
+                      "modSuspected":  {
+                                           "title":  "{{subject}} may be involved",
+                                           "reason":  "Code from {{subject}} ran close to the error, but it may not be the cause",
+                                           "firstSuggestion":  "Disable {{subject}} and start again",
+                                           "secondSuggestion":  "If it still crashes, enable it again and check the log excerpt"
+                                       },
+                      "mixinFailed":  {
+                                          "title":  "{{subject}} is not compatible",
+                                          "reason":  "{{subject}} could not change the code it needs. Its version is usually wrong, or it conflicts with another mod",
+                                          "firstSuggestion":  "Update {{subject}} and check that it supports your Minecraft version",
+                                          "secondSuggestion":  "If it still fails, disable it"
+                                      },
+                      "brokenJar":  {
+                                        "title":  "A mod file is damaged",
+                                        "reason":  "{{subject}} is incomplete, so the loader cannot read it",
+                                        "firstSuggestion":  "Delete this file and download it again",
+                                        "secondSuggestion":  "If it breaks again, check disk space and your security software"
+                                    },
+                      "brokenConfig":  {
+                                           "title":  "A settings file is damaged",
+                                           "reason":  "{{file}} is incomplete or not valid",
+                                           "firstSuggestion":  "Move this file away. The next start creates a new one",
+                                           "secondSuggestion":  "If you changed settings in it, keep a copy"
+                                       },
+                      "javaTooOld":  {
+                                         "title":  "Java is too old",
+                                         "reason":  "{{subject}} needs Java {{detail}} or newer",
+                                         "firstSuggestion":  "Use Java {{detail}} in the instance settings",
+                                         "secondSuggestion":  "If your Minecraft version does not support Java {{detail}}, use an older version of {{subject}}"
+                                     },
+                      "javaTooOldPlain":  {
+                                              "title":  "Java is too old",
+                                              "reason":  "This version needs Java {{detail}} or newer",
+                                              "firstSuggestion":  "Use Java {{detail}} in the instance settings",
+                                              "secondSuggestion":  "Or let the launcher choose Java"
+                                          },
+                      "javaTooNew":  {
+                                         "title":  "Java is too new",
+                                         "reason":  "This version of the game or loader does not support your Java",
+                                         "firstSuggestion":  "Let the launcher choose Java in the instance settings",
+                                         "secondSuggestion":  "A newer loader may support newer Java"
+                                     },
+                      "javaOption":  {
+                                         "title":  "A Java argument is wrong",
+                                         "reason":  "This argument keeps the game from starting or ends it early: {{subject}}",
+                                         "firstSuggestion":  "Remove or correct it in the Java arguments of the instance",
+                                         "secondSuggestion":  "If it is not there, check the Java arguments in the global settings"
+                                     },
+                      "heapMemory":  {
+                                         "title":  "Out of memory",
+                                         "reason":  "The game used all the memory it was given",
+                                         "firstSuggestion":  "Raise the maximum memory in the instance settings",
+                                         "secondSuggestion":  "If that is not enough, use fewer mods or a lower render distance"
+                                     },
+                      "heapMemoryMod":  {
+                                            "title":  "Out of memory",
+                                            "reason":  "The game used all the memory it was given while {{subject}} was running",
+                                            "firstSuggestion":  "Raise the maximum memory and start again",
+                                            "secondSuggestion":  "If it soon runs out again, update or disable {{subject}}. It may never free its memory"
+                                        },
+                      "systemMemory":  {
+                                           "title":  "The computer is out of memory",
+                                           "reason":  "Windows could not give Java the memory it needs",
+                                           "firstSuggestion":  "Close programs that use a lot of memory, then start the game",
+                                           "secondSuggestion":  "Lower the maximum memory of the instance to leave room for Windows"
+                                       },
+                      "nativeLibrary":  {
+                                            "title":  "A library file is missing",
+                                            "reason":  "The game cannot find {{subject}}",
+                                            "firstSuggestion":  "Repair the game files of this version",
+                                            "secondSuggestion":  "Check whether your security software removed it"
+                                        },
+                      "diskFull":  {
+                                       "title":  "The disk is full",
+                                       "reason":  "The game could not write to its disk",
+                                       "firstSuggestion":  "Free up space on this disk, then start the game",
+                                       "secondSuggestion":  "Check your latest world first. It may not be saved completely"
+                                   },
+                      "noAccess":  {
+                                       "title":  "A file cannot be written",
+                                       "reason":  "Windows denied access to {{subject}}",
+                                       "firstSuggestion":  "Check that it and its folder are not read-only and that you may write there",
+                                       "secondSuggestion":  "Close programs that use it, and check the folder protection of your security software"
+                                   },
+                      "graphicsDriver":  {
+                                             "title":  "The graphics driver crashed",
+                                             "reason":  "The crash happened in the graphics driver {{subject}}",
+                                             "firstSuggestion":  "Install the latest driver from the maker of your graphics card",
+                                             "secondSuggestion":  "If it still crashes, turn off shaders, then disable mods that change rendering"
+                                         },
+                      "nativeCrash":  {
+                                          "title":  "Java crashed",
+                                          "reason":  "The crash happened in {{subject}}",
+                                          "firstSuggestion":  "Update or disable the mod that uses this library",
+                                          "secondSuggestion":  "If you cannot find it, start again with another Java"
+                                      },
+                      "nativeCrashPlain":  {
+                                               "title":  "Java crashed",
+                                               "reason":  "Java itself crashed. Its record does not show which mod caused it",
+                                               "firstSuggestion":  "Start again to see whether it happens every time",
+                                               "secondSuggestion":  "If it does, update your graphics driver or use another Java"
+                                           },
+                      "noError":  {
+                                      "title":  "No error found",
+                                      "reason":  "The log shows no crash or error. Something outside the game may have closed it",
+                                      "firstSuggestion":  "If it was not you, check the history of your security software",
+                                      "secondSuggestion":  "If it happens again, note what you were doing"
+                                  }
                   },
+    "diagnosisFile":  "File: {{file}}",
+    "diagnosisLoaderLines":  "What the loader says",
     "preflight":  {
                       "title":  "Launch readiness",
                       "files":  "Instance files",

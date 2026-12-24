@@ -1,0 +1,467 @@
+use super::*;
+use std::io::Write;
+
+/// A mods folder with small but real JARs.
+struct Pack(PathBuf);
+
+impl Pack {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("vx-crash-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        Self(dir)
+    }
+    fn game(&self) -> &Path { &self.0 }
+    fn fabric(self, file: &str, id: &str, name: &str, entries: &[&str]) -> Self {
+        let meta = serde_json::json!({ "schemaVersion": 1, "id": id, "name": name, "version": "1.0.0" }).to_string();
+        self.jar(file, "fabric.mod.json", &meta, entries)
+    }
+    fn forge(self, file: &str, id: &str, name: &str, entries: &[&str]) -> Self {
+        let meta = format!("modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"{id}\"\nversion=\"1.0.0\"\ndisplayName=\"{name}\"\n");
+        self.jar(file, "META-INF/mods.toml", &meta, entries)
+    }
+    fn jar(self, file: &str, meta_name: &str, meta: &str, entries: &[&str]) -> Self {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(self.game().join("mods").join(file)).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(meta_name, options).unwrap();
+        zip.write_all(meta.as_bytes()).unwrap();
+        for entry in entries { zip.start_file(*entry, options).unwrap(); zip.write_all(b"{}").unwrap(); }
+        zip.finish().unwrap();
+        self
+    }
+    fn report(&self, text: &str) -> Option<Finding> { explained(find(&Evidence { report: text, ..Default::default() }, self.game())) }
+    fn log(&self, text: &str) -> Option<Finding> { explained(find(&Evidence { log: text, ..Default::default() }, self.game())) }
+}
+
+impl Drop for Pack {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+}
+
+/// Every finding has a text in the launcher, and that text names nothing the finding lacks.
+fn explained(found: Option<Finding>) -> Option<Finding> {
+    static TEXTS: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../src/i18n/locales/en-US/library.json")).unwrap());
+    if let Some(finding) = &found {
+        let texts = TEXTS["diagnosis"][finding.topic()].as_object().unwrap_or_else(|| panic!("no text for {finding:?}"));
+        for text in texts.values().filter_map(|text| text.as_str()) {
+            for (mark, value) in [("{{subject}}", &finding.subject), ("{{file}}", &finding.file), ("{{detail}}", &finding.detail)] {
+                assert!(!text.contains(mark) || value.is_some(), "{text} needs {mark}: {finding:?}");
+            }
+            assert!(!finding.fill(text).contains("{{"));
+        }
+        assert!(finding.topic() != "loaderAdvice" || !finding.items.is_empty(), "{finding:?}");
+    }
+    found
+}
+
+fn cause(found: &Option<Finding>) -> Option<Cause> { found.as_ref().map(|found| found.cause) }
+fn subject(found: &Option<Finding>) -> &str { found.as_ref().and_then(|found| found.subject.as_deref()).unwrap_or_default() }
+
+const FABRIC_LOG: &str = "[16:51:09] [main/INFO]: Loading Minecraft 1.20.1 with Fabric Loader 0.16.14\n[16:51:09] [main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n";
+
+#[test]
+fn copies_what_the_loader_says_to_do() {
+    let pack = Pack::new();
+    let found = pack.log(&format!("{FABRIC_LOG}确定了一种可能的解决方法，这样做可能会解决你的问题：\n\t - 安装 sodium，0.5.3 版本。\n更多信息：\n\t - 模组 'Indium' (indium) 1.0.27 需要 sodium 的 0.5.3 版本，但没有安装它！\n\t - 模组 'Iris' (iris) 1.6.10 需要 sodium 的 0.5.3 版本，但没有安装它！\n\tat net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)\n"));
+    assert_eq!(cause(&found), Some(Cause::LoaderAdvice));
+    assert_eq!(found.unwrap().items, ["安装 sodium，0.5.3 版本。"]);
+
+    let nested = pack.log(&format!("{FABRIC_LOG}A potential solution has been determined, this may resolve your problem:\n\t - Replace mod 'Lithium' (lithium) 0.12.1 with any version that is compatible with:\n\t\t - minecraft 1.20.1\nMore details:\n\t - Mod 'Lithium' (lithium) 0.12.1 requires version 1.20.4 of 'Minecraft' (minecraft)\n")).unwrap();
+    assert_eq!(nested.items, ["Replace mod 'Lithium' (lithium) 0.12.1 with any version that is compatible with: minecraft 1.20.1"]);
+}
+
+#[test]
+fn recognises_the_fabric_api_and_an_old_loader() {
+    let pack = Pack::new();
+    let found = pack.log(&format!("{FABRIC_LOG}A potential solution has been determined:\n\t - Install fabric, version 0.88.1 or later.\n\t - Install fabric-api, any version.\n\t - Install fabric-renderer-api-v1, version 3.2.0 or later.\nMore details:\n\t - Mod 'Iris' needs it\n"));
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::FabricApi), "Fabric API"));
+    // Kotlin support is another mod, although its ID starts the same way.
+    let kotlin = pack.log(&format!("{FABRIC_LOG}A potential solution has been determined:\n\t - Install fabric-language-kotlin, any version.\n"));
+    assert_eq!(cause(&kotlin), Some(Cause::LoaderAdvice));
+
+    let old = pack.log(&format!("{FABRIC_LOG}A potential solution has been determined:\n\t - Replace mod 'Fabric Loader' (fabricloader) 0.14.23 with version 0.19.5 or later.\nMore details:\n\t - reasons\n")).unwrap();
+    assert_eq!((old.cause, old.subject.as_deref(), old.detail.as_deref()), (Cause::LoaderVersion, Some("Fabric Loader"), Some("0.19.5")));
+
+    let sentence = pack.log("[main/INFO]: start\nException in thread \"main\" net.fabricmc.loader.discovery.ModResolutionException: Could not find required mod: malilib requires {fabric @ [>=0.40]}\n\tat net.fabricmc.loader.FabricLoader.load(FabricLoader.java:180)\n");
+    assert_eq!(cause(&sentence), Some(Cause::FabricApi));
+}
+
+#[test]
+fn names_the_mods_that_want_another_minecraft() {
+    let pack = Pack::new();
+    let found = pack.log(&format!("{FABRIC_LOG}A potential solution has been determined:\n\t - Replace 'Minecraft' (minecraft) 1.18.1 with any version between 1.19.3- (inclusive) and 1.19.4- (exclusive).\nUnmet dependency listing:\n\t - Mod 'Aurora Tools' (aurora-tools) 2.0 requires version 1.19.3 of 'Minecraft' (minecraft)!\n\t\t - 'Minecraft' (minecraft) 1.18.1 is an environment reference\n\t - Mod 'Fabric Command API (v2)' (fabric-command-api-v2) 2.1 requires version 1.19 of 'Minecraft' (minecraft)!\n"));
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::WrongGameVersion), "Aurora Tools, Fabric API"));
+}
+
+#[test]
+fn names_missing_forge_mods() {
+    let pack = Pack::new().forge("ad_astra.jar", "ad_astra", "Ad Astra", &[]);
+    let found = pack.report("---- Minecraft Crash Report ----\nDescription: Mod loading error has occurred\n\njava.lang.Exception: Mod Loading has failed\n-- MOD ad_astra --\nDetails:\n\tMod File: /E:/game/mods/ad_astra.jar\n\tFailure message: Mod §ead_astra§r requires §6resourcefullib§r §o2.1.23 or above§r\n\t\t§7Currently, §6resourcefullib§r§7 is §o§nnot installed\n\tMod Version: 1.15.20\n");
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::Dependencies), "resourcefullib"));
+    assert_eq!(found.unwrap().items, ["Mod ad_astra requires resourcefullib 2.1.23 or above. Currently, resourcefullib is not installed"]);
+
+    let language = pack.report("\tMod File: NO FILE INFO\n\tFailure message: Mod File libIPN-forge-1.20-4.0.2.jar needs language provider kotlinforforge:4.3 or above to load\n\tMod File: NO FILE INFO\n\tFailure message: Mod File InventoryProfilesNext.jar needs language provider kotlinforforge:4.3 or above to load\n");
+    assert_eq!((cause(&language), subject(&language)), (Some(Cause::Dependencies), "kotlinforforge"));
+
+    let listed = "[main/ERROR] [net.minecraftforge.fml.loading.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:\n\tMod ID: 'geckolib3', Requested by: 'mowziesmobs', Expected range: '[3.0.0,)', Actual version: '[MISSING]'\n";
+    let missing = pack.log(&format!("[12:00:00] {listed}"));
+    assert_eq!((cause(&missing), subject(&missing)), (Some(Cause::Dependencies), "geckolib3"));
+    let loader = pack.log("[13:12:36] [main/ERROR]: Missing or unsupported mandatory dependencies:\n\tMod ID: 'forge', Requested by: 'jei', Expected range: '[47.3.6,)', Actual version: '47.3.5'\n").unwrap();
+    assert_eq!((loader.cause, loader.subject.as_deref(), loader.detail.as_deref()), (Cause::LoaderVersion, Some("Forge"), Some("47.3.6")));
+    let game = pack.log(&format!("[12:00:00] {}", listed.replace("geckolib3", "minecraft").replace("mowziesmobs", "ad_astra")));
+    assert_eq!((cause(&game), subject(&game)), (Some(Cause::WrongGameVersion), "Ad Astra"));
+
+    let old = pack.report("net.minecraftforge.fml.common.MissingModsException: Mod immersiveengineering (Immersive Engineering) requires [forgelin@[1.8.2,), jei]\n\tat net.minecraftforge.fml.common.Loader.sortModList(Loader.java:266)\n");
+    assert_eq!((cause(&old), subject(&old)), (Some(Cause::Dependencies), "forgelin, jei"));
+}
+
+#[test]
+fn names_the_jar_that_is_incomplete() {
+    let pack = Pack::new().fabric("whole.jar", "whole", "Whole", &[]);
+    let logged = pack.log("[16:52:47] [main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: net.fabricmc.loader.impl.discovery.ModResolutionException: Mod discovery failed!\n\tat net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:63)\nCaused by: java.lang.RuntimeException: Error analyzing [E:\\game\\Aurora 湖畔\\mods\\entityculling-fabric-1.6.2.jar]: java.util.zip.ZipException: zip END header not found\n");
+    assert_eq!((cause(&logged), subject(&logged)), (Some(Cause::BrokenJar), "entityculling-fabric-1.6.2.jar"));
+
+    // Forge can stop without a word. The files themselves still tell.
+    let quiet = "[main/INFO]: ModLauncher running\n[main/INFO]: ModLauncher starting\n";
+    assert_eq!(cause(&pack.log(quiet)), None);
+    std::fs::write(pack.game().join("mods/half.jar"), b"PK\x03\x04 only the beginning").unwrap();
+    let silent = pack.log(quiet);
+    assert_eq!((cause(&silent), subject(&silent)), (Some(Cause::BrokenJar), "half.jar"));
+    // With another error in the log the file may have been there all along.
+    assert_eq!(cause(&pack.log(&format!("{quiet}[main/ERROR]: something else\n"))), None);
+}
+
+#[test]
+fn blames_the_mod_whose_code_threw() {
+    let pack = Pack::new()
+        .fabric("chesttidy-2.0.4.jar", "chesttidy", "Chest Tidy", &["io/chesttidy/client/SlotPlan.class"])
+        .fabric("wrapper.jar", "wrapper", "Wrapper", &["org/wrapper/Wrap.class"]);
+    let trace = "Description: Unexpected error\n\njava.lang.IndexOutOfBoundsException: Index 3 out of bounds for length 3\n\tat java.base/java.util.ArrayList.get(ArrayList.java:427)\n\tat knot//io.chesttidy.client.SlotPlan.rebuild(SlotPlan.java:15)\n\tat knot//net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.lambda$static$2(ClientTickEvents.java:43)\n\tat knot//net.minecraft.class_310.handler$bbb000$fabric-lifecycle-events-v1$onEndTick(class_310.java:10022)\n\tat knot//net.minecraft.class_310.method_1574(class_310.java:1957)\n";
+    let found = pack.report(trace).unwrap();
+    assert_eq!((found.cause, found.subject.as_deref(), found.file.as_deref()), (Cause::ModFailed, Some("Chest Tidy"), Some("chesttidy-2.0.4.jar")));
+
+    // Deep in the stack a mod merely ran. One call away it is worth a look.
+    let near = "Description: Ticking entity\n\njava.lang.NullPointerException: x\n\tat knot//net.minecraft.class_1.a(class_1.java:1)\n\tat knot//org.wrapper.Wrap.run(Wrap.java:1)\n";
+    assert_eq!(cause(&pack.report(near)), Some(Cause::ModSuspected));
+    let far = near.replace("\tat knot//org", "\tat knot//net.minecraft.class_2.a(class_2.java:1)\n\tat knot//net.minecraft.class_3.a(class_3.java:1)\n\tat knot//net.minecraft.class_4.a(class_4.java:1)\n\tat knot//org");
+    assert_eq!(cause(&pack.report(&far)), None);
+}
+
+#[test]
+fn looks_past_libraries_and_into_mixin_handlers() {
+    let pack = Pack::new()
+        .fabric("architectury.jar", "architectury", "Architectury", &["dev/architectury/event/EventFactory.class"])
+        .fabric("aurora-tools.jar", "aurora-tools", "Aurora Tools", &["net/aurora/Tools.class"]);
+    let library = "Description: Tick\n\njava.lang.NullPointerException\n\tat knot//dev.architectury.event.EventFactory.invoke(EventFactory.java:9)\n\tat knot//net.aurora.Tools.tick(Tools.java:4)\n";
+    assert_eq!(subject(&pack.report(library)), "Aurora Tools");
+    let handler = "Description: Tick\n\njava.lang.NullPointerException\n\tat knot//net.minecraft.class_310.handler$zfa000$aurora-tools$onTick(class_310.java:9000)\n\tat knot//net.minecraft.class_310.method_1574(class_310.java:1957)\n";
+    assert_eq!((cause(&pack.report(handler)), subject(&pack.report(handler))), (Some(Cause::ModFailed), "Aurora Tools"));
+    // A mod inside another JAR has no file of its own here. Its ID still says enough.
+    let nested = pack.report(&handler.replace("aurora-tools", "adventure-platform-fabric")).unwrap();
+    assert_eq!((nested.subject.as_deref(), nested.file), (Some("adventure-platform-fabric"), None));
+}
+
+#[test]
+fn reads_the_name_old_forge_gives() {
+    let pack = Pack::new();
+    let found = pack.report("Description: There was a severe problem during mod loading that has caused the game to fail\n\nnet.minecraftforge.fml.common.LoaderExceptionModCrash: Caught exception from BuildCraft Lib (buildcraftlib)\nCaused by: java.lang.NoSuchFieldError: logger\n");
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModFailed), "buildcraftlib"));
+}
+
+#[test]
+fn reads_forge_frames_by_module_and_jar() {
+    let pack = Pack::new().forge("[机械动力] create-1.20.1.jar", "create", "Create", &["com/simibubi/create/Create.class"]);
+    let module = "Description: Ticking\n\njava.lang.IllegalStateException: x\n\tat TRANSFORMER/create@0.5.1.f/com.simibubi.create.Create.tick(Create.java:3)\n";
+    assert_eq!(subject(&pack.report(module)), "Create");
+    let jar = "Description: Ticking\n\njava.lang.IllegalStateException: x\n\tat com.simibubi.other.Thing.tick(Thing.java:3) ~[%5b机械动力%5d%20create-1.20.1.jar%23180!/:0.5.1.f] {re:mixin}\n";
+    assert_eq!(subject(&pack.report(jar)), "Create");
+}
+
+#[test]
+fn mixins_name_the_mod_or_own_the_config() {
+    let pack = Pack::new().fabric("lithium.jar", "lithium", "Lithium", &["lithium.mixins.json"]);
+    let named = pack.log("[16:52:42] [main/ERROR]: Minecraft has crashed!\nCaused by: org.spongepowered.asm.mixin.injection.throwables.InjectionError: Critical injection failure: Callback method x in lithium.mixins.json:world.LevelMixin from mod lithium failed injection check, (0/1) succeeded.\n");
+    assert_eq!((cause(&named), subject(&named)), (Some(Cause::MixinFailed), "Lithium"));
+    let config = pack.log("[12:00:00] [main/FATAL] [mixin/]: Mixin apply failed lithium.mixins.json:world.LevelMixin -> net.minecraft.world.level.Level\n[12:00:00] [main/ERROR]: Minecraft has crashed!\norg.spongepowered.asm.mixin.transformer.throwables.MixinApplyError: Mixin [lithium.mixins.json:world.LevelMixin] from phase [DEFAULT] in config [lithium.mixins.json] FAILED during APPLY\n");
+    assert_eq!((cause(&config), subject(&config)), (Some(Cause::MixinFailed), "Lithium"));
+    // The log can end there. A failed optional mixin is only a warning.
+    let last = "[12:00:00] [main/FATAL]: Mixin apply failed lithium.mixins.json:world.LevelMixin -> net.minecraft.world.level.Level: InvalidMixinException\n[12:00:01] [main/INFO]: x\n";
+    assert_eq!(cause(&pack.log(last)), Some(Cause::MixinFailed));
+    assert_eq!(cause(&pack.log(&last.replace("FATAL", "WARN"))), None);
+    let later = format!("{last}[12:00:02] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.NullPointerException: x\n\tat net.minecraft.class_310.method_1574(class_310.java:1)\n");
+    assert_eq!((cause(&pack.log(&later)), subject(&pack.log(&later))), (Some(Cause::MixinFailed), "Lithium"));
+}
+
+#[test]
+fn follows_a_class_that_failed_earlier() {
+    let pack = Pack::new().fabric("ferritecore.jar", "ferritecore", "FerriteCore", &["malte0811/ferritecore/Config.class"]);
+    let path = pack.game().join("config").join("ferritecore.mixin.properties");
+    let found = pack.log(&format!("[16:55:40] [main/INFO]: start\n[16:55:41] [main/ERROR]: x\njava.lang.ExceptionInInitializerError\nCaused by: java.nio.file.AccessDeniedException: {}\n[16:55:42] [main/ERROR]: Minecraft has crashed!\njava.lang.NoClassDefFoundError: Could not initialize class malte0811.ferritecore.Config\n\tat malte0811.ferritecore.Config.a(Config.java:1)\n", path.display()));
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::NoAccess), "config/ferritecore.mixin.properties"));
+}
+
+#[test]
+fn a_damaged_settings_file_is_not_a_broken_mod() {
+    let pack = Pack::new().fabric("ambientrain.jar", "ambientrain", "Ambient Rain", &["com/ambientrain/AmbientRain.class"]);
+    let trace = "Description: Initializing game\n\njava.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'ambientrain' at 'com.ambientrain.AmbientRain'!\nCaused by: com.google.gson.JsonSyntaxException: Unterminated string at line 5 column 19\n";
+    assert_eq!(cause(&pack.report(trace)), Some(Cause::ModFailed));
+    std::fs::write(pack.game().join("config/ambientrain.json"), "{\"volume\": 1}").unwrap();
+    assert_eq!(cause(&pack.report(trace)), Some(Cause::ModFailed));
+    std::fs::write(pack.game().join("config/ambientrain.json"), "{\"volume\": \"0.").unwrap();
+    let found = pack.report(trace).unwrap();
+    assert_eq!((found.cause, found.file.as_deref(), found.detail.as_deref()), (Cause::BrokenConfig, Some("config/ambientrain.json"), Some("Ambient Rain")));
+
+    let forge = pack.report("net.minecraftforge.fml.config.ConfigFileTypeHandler$ConfigLoadingException: Failed loading config file sophisticatedbackpacks-common.toml of type COMMON for modid sophisticatedbackpacks\nCaused by: com.electronwill.nightconfig.core.io.ParsingException: Not enough data available\n").unwrap();
+    assert_eq!((forge.cause, forge.file.as_deref()), (Cause::BrokenConfig, Some("config/sophisticatedbackpacks-common.toml")));
+}
+
+#[test]
+fn tells_the_kinds_of_memory_apart() {
+    let pack = Pack::new().fabric("texturecache.jar", "texturecache", "Smart Texture Cache", &["net/smarttex/SmartTextureCache.class"]);
+    let run = |text: &str, args: &str| explained(find(&Evidence { log: text, jvm_arguments: args, ..Default::default() }, pack.game())).unwrap();
+    let metaspace = run("[16:50:23] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.OutOfMemoryError: Metaspace\n", "-XX:+UseG1GC -XX:MaxMetaspaceSize=96m");
+    assert_eq!((metaspace.cause, metaspace.subject.as_deref()), (Cause::JavaOption, Some("-XX:MaxMetaspaceSize=96m")));
+    let heap = run("[16:53:21] [Render thread/ERROR]: Out of memory\njava.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.class_310.method_1574(class_310.java:1957)\n", "");
+    assert_eq!((heap.cause, heap.subject), (Cause::HeapMemory, None));
+    let leak = run("[16:53:21] [Render thread/ERROR]: Out of memory\njava.lang.OutOfMemoryError: Java heap space\n\tat net.smarttex.SmartTextureCache.lambda$onInitializeClient$0(SmartTextureCache.java:17) ~[texturecache.jar:?]\n\tat net.smarttex.SmartTextureCache$$Lambda$4269/0x0000015f01bce000.onEndTick(Unknown Source) ~[?:?]\n", "");
+    assert_eq!((leak.cause, leak.subject.as_deref()), (Cause::HeapMemory, Some("Smart Texture Cache")));
+}
+
+#[test]
+fn reads_what_java_printed_before_any_log() {
+    let pack = Pack::new();
+    let run = |output: &str, args: &str| explained(find(&Evidence { output, jvm_arguments: args, ..Default::default() }, pack.game())).unwrap();
+    let refused = run("Error occurred during initialization of VM\nOption -XX:+UseShenandoahGC not supported\n", "-XX:+UseShenandoahGC");
+    assert_eq!((refused.cause, refused.subject.as_deref()), (Cause::JavaOption, Some("-XX:+UseShenandoahGC")));
+    let unknown = run("Unrecognized VM option 'UseZGCC'\nError: Could not create the Java Virtual Machine.\n", "-Xmn256m -XX:+UseZGCC");
+    assert_eq!(unknown.subject.as_deref(), Some("-XX:+UseZGCC"));
+    let direct = run("[16:54:40] [INFO] [FabricLoader/GameProvider]: Loading Minecraft 1.20.1\n[16:54:40] [ERROR] [FabricLoader/]: Uncaught exception in thread \"main\"\njava.lang.OutOfMemoryError: Cannot reserve 1791045 bytes of direct buffer memory (allocated: 0, limit: 1048576)\n\tat java.base/java.nio.Bits.reserveMemory(Bits.java:178)\n", "-XX:MaxDirectMemorySize=1m");
+    assert_eq!((direct.cause, direct.subject.as_deref()), (Cause::JavaOption, Some("-XX:MaxDirectMemorySize=1m")));
+    assert_eq!(run("Error occurred during initialization of VM\nCould not reserve enough space for 8388608KB object heap\n", "").cause, Cause::SystemMemory);
+    let java = run("Error: LinkageError occurred while loading main class cpw.mods.bootstraplauncher.BootstrapLauncher\n\tjava.lang.UnsupportedClassVersionError: cpw/mods/bootstraplauncher/BootstrapLauncher has been compiled by a more recent version of the Java Runtime (class file version 61.0), this version of the Java Runtime only recognizes class file versions up to 52.0\n", "");
+    assert_eq!((java.cause, java.detail.as_deref()), (Cause::JavaTooOld, Some("17")));
+}
+
+#[test]
+fn a_library_the_player_pointed_to_is_an_option() {
+    let pack = Pack::new();
+    let text = "[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: Failed to locate library: lwjgl_custom.dll [in thread \"Render thread\"]\n";
+    assert_eq!((cause(&pack.log(text)), subject(&pack.log(text))), (Some(Cause::NativeLibrary), "lwjgl_custom.dll"));
+    let own = find(&Evidence { log: text, jvm_arguments: "-Dorg.lwjgl.libname=lwjgl_custom.dll", ..Default::default() }, pack.game()).unwrap();
+    assert_eq!((own.cause, own.subject.as_deref()), (Cause::JavaOption, Some("-Dorg.lwjgl.libname=lwjgl_custom.dll")));
+}
+
+#[test]
+fn reads_a_crash_of_java_itself() {
+    let pack = Pack::new().fabric("fastmathplus.jar", "fastmathplus", "FastMath Plus", &["me/fastmath/Tables.class"]);
+    let run = |native: &str| explained(find(&Evidence { native, log: "[a] [Render thread/INFO]: fine\n", ..Default::default() }, pack.game())).unwrap();
+    let native = "#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x00007ffeba99ed85\n# Problematic frame:\n# V  [jvm.dll+0x7aed85]\n\nJava frames: (J=compiled Java code, j=interpreted, Vv=VM code)\nj  jdk.internal.misc.Unsafe.putDouble(JD)V+4 java.base@17.0.12\nj  me.fastmath.Tables.write()V+29\nj  net.minecraft.class_310.method_1574()V+817\n";
+    assert_eq!((run(native).cause, run(native).subject.as_deref()), (Cause::ModFailed, Some("FastMath Plus")));
+    let driver = "# Problematic frame:\n# C  [nvoglv64.dll+0xd4a1b2]\n";
+    assert_eq!((run(driver).cause, run(driver).subject.as_deref()), (Cause::GraphicsDriver, Some("nvoglv64.dll")));
+    let system = run("# Problematic frame:\n# C  [ntdll.dll+0x1a2]\n");
+    assert_eq!((system.cause, system.subject, system.detail), (Cause::NativeCrash, None, None));
+    let printed = find(&Evidence { output: "[1:00] [w/INFO]: Loading models...\n# A fatal error has been detected by the Java Runtime Environment:\n#\n# Problematic frame:\n# C  [djl_torch.dll+0x10b630]  c10::detail\n", ..Default::default() }, pack.game()).unwrap();
+    assert_eq!((printed.cause, printed.subject.as_deref()), (Cause::NativeCrash, Some("djl_torch.dll")));
+}
+
+#[test]
+fn names_a_denied_path_and_a_full_disk() {
+    let pack = Pack::new();
+    let path = pack.game().join("config").join("ferritecore.mixin.properties");
+    let denied = pack.log(&format!("[16:55:41] [main/ERROR]: Minecraft has crashed!\nCaused by: java.nio.file.AccessDeniedException: {}\n\tat sun.nio.fs.WindowsException.translateToIOException(WindowsException.java:89)\n", path.display()));
+    assert_eq!((cause(&denied), subject(&denied)), (Some(Cause::NoAccess), "config/ferritecore.mixin.properties"));
+    let full = pack.log("[16:57:38] [Server thread/ERROR]: Encountered an unexpected exception\nCaused by: java.io.UncheckedIOException: java.io.IOException: 磁盘空间不足。\n");
+    assert_eq!(cause(&full), Some(Cause::DiskFull));
+}
+
+#[test]
+fn a_log_without_a_failure_is_not_given_one() {
+    let pack = Pack::new().fabric("debugify.jar", "debugify", "Debugify", &["dev/isxander/debugify/Cache.class"]);
+    let harmless = "[16:49:01] [Worker-1/INFO]: [STDERR]: com.google.gson.JsonSyntaxException: x\n[16:49:01] [Worker-1/INFO]: [STDERR]: \tat knot//dev.isxander.debugify.Cache.run(Cache.java:59)\n[16:49:01] [Worker-1/ERROR]: Giving up trying to cache bug descriptions.\n";
+    let calm: String = (0..12).map(|i| format!("[16:49:{:02}] [Render thread/INFO]: Created: 256x256x4 atlas {i}\n", i + 5)).collect();
+    assert_eq!(cause(&pack.log(&format!("{harmless}{calm}"))), Some(Cause::NoError));
+    // Ended right after a class was missing: not a crash report, but not quiet either.
+    assert_eq!(cause(&pack.log(&format!("{calm}[16:56:36] [Render thread/WARN] [mixin/]: Error loading class: a/B (java.lang.ClassNotFoundException: a.B)\n"))), None);
+    assert_eq!(cause(&pack.log("")), None);
+}
+
+#[test]
+fn a_log_in_any_language_is_cut_between_characters() {
+    // The report's own list of versions follows the failure, so the failure is not the end of the log.
+    let pack = Pack::new();
+    assert_eq!(cause(&pack.log("[00:00:00] [main/ERROR]: 界 Minecraft has crashed!\nCould not initialize class X\n-- System Details --\n1234\n")), None);
+}
+
+#[test]
+fn a_name_from_a_log_is_never_used_as_a_path() {
+    let pack = Pack::new();
+    std::fs::write(pack.game().join("outside.json"), "{\"broken\": ").unwrap();
+    for id in ["../outside", &pack.game().join("outside").display().to_string()] {
+        let found = pack.report(&format!("java.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by '{id}'!\nCaused by: com.google.gson.JsonSyntaxException: malformed input\n"));
+        assert_eq!(cause(&found), Some(Cause::ModFailed), "{id}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_linked_folder_is_not_searched() {
+    let (pack, other) = (Pack::new(), Pack::new());
+    std::fs::write(other.game().join("mods/half.jar"), b"PK\x03\x04 only the beginning").unwrap();
+    std::fs::write(other.game().join("config/ambientrain.json"), "{\"volume\": ").unwrap();
+    for folder in ["mods", "config"] {
+        std::fs::remove_dir(pack.game().join(folder)).unwrap();
+        let made = std::process::Command::new("cmd").args(["/D", "/C", "mklink", "/J"]).arg(pack.game().join(folder)).arg(other.game().join(folder))
+            .stdout(std::process::Stdio::null()).status().unwrap();
+        assert!(made.success());
+    }
+    let quiet = pack.log("[main/INFO]: ModLauncher running\n[main/INFO]: ModLauncher starting\n");
+    let damaged = pack.report("Could not execute entrypoint stage 'client' due to errors, provided by 'ambientrain'!\nCaused by: com.google.gson.JsonSyntaxException: x\n");
+    // Take the links away first, so that cleaning up cannot reach through them.
+    for folder in ["mods", "config"] { std::fs::remove_dir(pack.game().join(folder)).unwrap(); }
+    assert_eq!((cause(&quiet), cause(&damaged)), (None, Some(Cause::ModFailed)));
+}
+
+#[test]
+fn a_hostile_log_is_read_once() {
+    let pack = Pack::new();
+    let start = std::time::Instant::now();
+    for text in ["Failure message: ".repeat(16_000), "Failure message: a\n".repeat(14_000), "FormattedException: \n".repeat(12_000), "ModResolutionException: \n".repeat(10_000),
+        "Caused by: x\n\tat a.b.C.d(E.java:1)\n".repeat(8_000), (0..6_000).map(|i| format!("Mod ID: 'm{i}', Requested by: 'x', Expected range: ''\n")).collect()]
+    {
+        let _ = pack.report(&format!("Incompatible mods found!\n{text}"));
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(20), "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_whole_file_is_not_called_damaged() {
+    let pack = Pack::new().fabric("healthy.jar", "healthy", "Healthy", &["a/B.class"]);
+    let text = "[12:00:00] [main/ERROR]: Minecraft has crashed!\njava.lang.RuntimeException: Error analyzing [E:\\game\\mods\\healthy.jar]: java.lang.IllegalArgumentException\nCaused by: java.util.zip.ZipException: invalid entry CRC\n";
+    assert_ne!(cause(&pack.log(text)), Some(Cause::BrokenJar));
+    // One byte of the content changed: the list of files is whole, a file is not.
+    let path = pack.game().join("mods/healthy.jar");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let at = bytes.windows(9).position(|part| part == b"a/B.class").unwrap() + 9;
+    bytes[at] ^= 0xff;
+    std::fs::write(&path, bytes).unwrap();
+    assert_eq!((cause(&pack.log(text)), subject(&pack.log(text))), (Some(Cause::BrokenJar), "healthy.jar"));
+    // Windows does not tell the two names apart. A mod that others use can be open without sharing.
+    std::fs::rename(&path, pack.game().join("mods/Healthy.jar")).unwrap();
+    assert_eq!(cause(&pack.log(text)), Some(Cause::BrokenJar));
+    let whole = Pack::new().fabric("Healthy.jar", "healthy", "Healthy", &["a/B.class"]);
+    assert_ne!(cause(&whole.log(text)), Some(Cause::BrokenJar));
+    // The archive error of another record says nothing about this file.
+    let apart = "[12:00:00] [main/ERROR]: Minecraft has crashed!\njava.lang.RuntimeException: Error analyzing [E:\\game\\mods\\gone.jar]: java.lang.IllegalArgumentException\n[12:00:01] [main/ERROR]: java.util.zip.ZipException: x\n";
+    assert_ne!(cause(&pack.log(apart)), Some(Cause::BrokenJar));
+}
+
+#[test]
+fn forge_reads_a_damaged_jar_without_naming_it() {
+    let log = "[main/INFO]: ModLauncher running: args []\n[main/INFO]: ModLauncher 10.0.9 starting: java version 17.0.12\n";
+    let output = format!("{log}Exception in thread \"main\" cpw.mods.niofs.union.UnionFileSystem$UncheckedIOException: java.util.zip.ZipException: zip END header not found\n\tat cpw.mods.niofs.union.UnionFileSystem.openFileSystem(UnionFileSystem.java:101)\nCaused by: java.util.zip.ZipException: zip END header not found\n");
+    let pack = Pack::new().forge("example.jar", "example", "Example", &[]);
+    let run = || explained(find(&Evidence { log, output: &output, ..Default::default() }, pack.game()));
+    assert_eq!(cause(&run()), None);
+    std::fs::write(pack.game().join("mods/half.jar"), b"PK\x03\x04 only the beginning").unwrap();
+    assert_eq!((cause(&run()), subject(&run())), (Some(Cause::BrokenJar), "half.jar"));
+}
+
+#[test]
+fn a_shared_package_does_not_make_an_owner() {
+    let pack = Pack::new().fabric("innocent.jar", "innocent", "Innocent", &["com/example/Helper.class"]);
+    let trace = |class: &str| format!("Description: Tick\n\njava.lang.IllegalStateException\n\tat knot//com.example.{class}.run({class}.java:12)\n");
+    assert_eq!(cause(&pack.report(&trace("Other"))), None);
+    assert_eq!(subject(&pack.report(&trace("Helper"))), "Innocent");
+}
+
+#[test]
+fn a_jar_with_two_mods_names_the_one_that_failed() {
+    let meta = "modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"alpha\"\nversion=\"1\"\ndisplayName=\"Alpha\"\n[[mods]]\nmodId=\"beta\"\nversion=\"1\"\ndisplayName=\"Beta\"\n";
+    let pack = Pack::new().jar("both.jar", "META-INF/mods.toml", meta, &["x/A.class"]);
+    let trace = |id: &str| format!("Description: Tick\n\njava.lang.IllegalStateException\n\tat TRANSFORMER/{id}@1.0/x.A.run(A.java:12)\n");
+    assert_eq!((subject(&pack.report(&trace("alpha"))), subject(&pack.report(&trace("beta")))), ("Alpha", "beta"));
+    assert_eq!(pack.report(&trace("beta")).unwrap().file.as_deref(), Some("both.jar"));
+}
+
+#[test]
+fn the_loaders_advice_is_not_turned_around() {
+    let pack = Pack::new();
+    let advice = |line: &str| pack.log(&format!("{FABRIC_LOG}A potential solution has been determined:\n\t - {line}\nMore details:\n\t - reasons\n"));
+    // The Fabric API is what the other mod has to fit, not what is missing.
+    assert_eq!(cause(&advice("Replace mod 'Indium' (indium) 1.0.30 with any version that is compatible with:\n\t\t - fabric-api 0.92.0")), Some(Cause::LoaderAdvice));
+    assert_eq!(cause(&advice("Remove mod 'Fabric API' (fabric-api) 0.80.0 (E:\\game\\mods\\fabric-api-0.80.0.jar).")), Some(Cause::LoaderAdvice));
+    // An older loader, or a range, is not "this version or newer".
+    assert_eq!(cause(&advice("Replace mod 'Fabric Loader' (fabricloader) 0.16.14 with version 0.15.0 or earlier.")), Some(Cause::LoaderAdvice));
+    assert_eq!(cause(&advice("Replace mod 'Fabric Loader' (fabricloader) 0.14.9 with any version between 0.14.21 (inclusive) and 0.15.0 (exclusive).")), Some(Cause::LoaderAdvice));
+    // Fabric API is here and too new, so "missing or too old" would send the player the wrong way.
+    assert_eq!(cause(&advice("Replace mod 'Fabric API' (fabric-api) 0.100.0 with version 0.92.0.")), Some(Cause::LoaderAdvice));
+    assert_eq!(cause(&advice("Replace mod 'Fabric API' (fabric-api) 0.80.0 with version 0.92.0 or later.")), Some(Cause::FabricApi));
+    let forge = |range: &str| pack.log(&format!("[main/ERROR]: Missing or unsupported mandatory dependencies:\n\tMod ID: 'forge', Requested by: 'example', Expected range: '{range}', Actual version: '47.4.0'\n"));
+    assert_eq!((cause(&forge("[47.5,)")), cause(&forge("(,47.3.6)")), cause(&forge("[47.0,47.3]"))), (Some(Cause::LoaderVersion), Some(Cause::LoaderAdvice), Some(Cause::LoaderAdvice)));
+    let old = pack.log("[main/INFO]: start\nException in thread \"main\" net.fabricmc.loader.discovery.ModResolutionException: Mod aurora conflicts with fabric @ 0.40\n");
+    assert_eq!(cause(&old), Some(Cause::LoaderAdvice));
+}
+
+#[test]
+fn what_stopped_a_forge_mod_comes_before_the_mod() {
+    let pack = Pack::new().forge("example.jar", "example", "Example", &[]);
+    let failed = |reason: &str| pack.report(&format!("\tMod File: E:\\game\\mods\\example.jar\n\tFailure message: Example (example) has failed to load correctly\n\tCaused by: {reason}\n"));
+    assert_eq!(cause(&failed("java.io.IOException: No space left on device")), Some(Cause::DiskFull));
+    let config = pack.game().join("config").join("example.toml");
+    assert_eq!(cause(&failed(&format!("java.nio.file.AccessDeniedException: {}", config.display()))), Some(Cause::NoAccess));
+    assert_eq!((cause(&failed("java.lang.NullPointerException")), subject(&failed("java.lang.NullPointerException"))), (Some(Cause::ModFailed), "Example"));
+    for reason in ["Access is denied", "拒绝访问。", "Отказано в доступе"] {
+        assert_eq!(subject(&failed(&format!("java.io.FileNotFoundException: {} ({reason})", config.display()))), "config/example.toml");
+    }
+    // The report blames the mod in general. The log says what was wrong.
+    let report = "\tMod File: E:\\game\\mods\\example.jar\n\tFailure message: Example (example) has failed to load correctly\n";
+    let log = "[12:00:00] [main/ERROR]: Minecraft has crashed!\njava.io.IOException: No space left on device\n";
+    assert_eq!(cause(&explained(find(&Evidence { report, log, ..Default::default() }, pack.game()))), Some(Cause::DiskFull));
+    let locked = pack.report(&format!("ConfigLoadingException: Failed loading config file example-common.toml of type COMMON for modid example\nCaused by: java.nio.file.AccessDeniedException: {}\n", config.display()));
+    assert_eq!(cause(&locked), Some(Cause::NoAccess));
+}
+
+#[test]
+fn a_mixin_the_game_survived_did_not_end_it() {
+    let pack = Pack::new().fabric("lithium.jar", "lithium", "Lithium", &["lithium.mixins.json"]);
+    let log = |between: &str| format!("[12:00:00] [main/ERROR]: Mixin apply for mod lithium failed lithium.mixins.json:world.LevelMixin -> x: InvalidMixinException\n{between}[12:30:00] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.NullPointerException: x\n\tat net.minecraft.class_310.method_1574(class_310.java:1)\n");
+    assert_eq!(cause(&pack.log(&log(""))), Some(Cause::MixinFailed));
+    assert_eq!(cause(&pack.log(&log("[12:00:20] [Render thread/INFO]: Sound engine started\n"))), None);
+}
+
+#[test]
+fn a_log_cannot_ask_for_the_players_own_arguments() {
+    let pack = Pack::new();
+    let arguments = "-DserviceKey=private-value -Dorg.lwjgl.libname=own.dll -XX:+UseZGC";
+    let run = |log: &str, output: &str| explained(find(&Evidence { log, output, jvm_arguments: arguments, ..Default::default() }, pack.game())).unwrap();
+    let missing = run("[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: Failed to locate library: serviceKey\n", "");
+    assert_eq!((missing.cause, missing.subject.as_deref()), (Cause::NativeLibrary, Some("serviceKey")));
+    assert_eq!(run("", "Unrecognized VM option 'serviceKey'\n").subject.as_deref(), Some("-XX:serviceKey"));
+    let dump = Evidence { output: "Unrecognized VM option 'HeapDumpPath'\n", jvm_arguments: "-XX:HeapDumpPath=C:\\private\\dump.hprof", ..Default::default() };
+    assert_eq!(find(&dump, pack.game()).unwrap().subject.as_deref(), Some("-XX:HeapDumpPath"));
+    let typo = Evidence { output: "Unrecognized VM option 'UseZGCC'\n", jvm_arguments: "-XX:+UseZGCC", ..Default::default() };
+    assert_eq!(find(&typo, pack.game()).unwrap().subject.as_deref(), Some("-XX:+UseZGCC"));
+}
+
+/// Prints what the rules say about a folder of real cases:
+/// `VX_CRASH_CASES=<folder> cargo test real_cases -- --ignored --nocapture`.
+/// A case is a folder with `log.txt` or `latest.log`, a crash report, `hs_err*` or `java-output*`, and optionally `mods`.
+#[test]
+#[ignore = "needs a folder of crash logs"]
+fn real_cases() {
+    let root = PathBuf::from(std::env::var("VX_CRASH_CASES").expect("VX_CRASH_CASES"));
+    let mut cases: Vec<_> = std::fs::read_dir(root).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect();
+    cases.sort();
+    for case in cases {
+        let read = |pick: &dyn Fn(&str) -> bool| std::fs::read_dir(&case).unwrap().flatten()
+            .filter(|entry| pick(&entry.file_name().to_string_lossy())).find_map(|entry| std::fs::read(entry.path()).ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).replace("\r\n", "\n")).unwrap_or_default();
+        let (report, log) = (read(&|name| name.starts_with("crash-")), read(&|name| name == "latest.log"));
+        let (native, output) = (read(&|name| name.starts_with("hs_err")), read(&|name| name.starts_with("java-output")));
+        let (args, game) = (read(&|name| name == "jvm.txt"), read(&|name| name == "game.txt"));
+        let native = native_excerpt(&native);
+        let game = if game.is_empty() { case.clone() } else { PathBuf::from(game) };
+        let found = explained(find(&Evidence { report: &report, log: &log, output: &output, native: &native, jvm_arguments: &args }, &game));
+        println!("{}\t{}", case.file_name().unwrap().to_string_lossy(), serde_json::to_string(&found).unwrap());
+    }
+}

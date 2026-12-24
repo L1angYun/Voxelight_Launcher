@@ -1008,6 +1008,9 @@ pub(crate) async fn launch_prepared(
     crate::game_window::allow_game_foreground(pid);
     crate::game_window::watch_game_window(pid);
     let previous_log = files.latest.clone();
+    let java_output = Arc::new(crate::java_output::JavaOutput::default());
+    let known: Vec<String> = state.snapshot()?.instances.iter().map(|row| row.id.clone()).collect();
+    crate::java_output::clear(&state.data_dir, instance.as_ref().map(|row| row.id.as_str()), &known);
     let (game, mut child) = crate::processes::record_game(
         Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
         patch.as_ref().map(|value| value.info.clone()), files, launch_time,
@@ -1047,8 +1050,10 @@ pub(crate) async fn launch_prepared(
         let graphics_started = graphics_started.clone();
         let reader = readers.clone();
         let patch = patch.clone();
+        let java_output = java_output.clone();
         tauri::async_runtime::spawn(async move {
             let _reader = reader;
+            let mut stream = crate::java_output::Stream::default();
             let mut lines = BufReader::new(stdout);
             while let Ok(Some(line)) = crate::lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
                 if graphics_backend_line(&line) {
@@ -1059,6 +1064,7 @@ pub(crate) async fn launch_prepared(
                 } else {
                     line
                 };
+                java_output.push(&mut stream, &line);
                 log_optional(Some(&app), &state, Some(&game_id), "game", line);
             }
         });
@@ -1071,8 +1077,10 @@ pub(crate) async fn launch_prepared(
         let graphics_started = graphics_started.clone();
         let reader = readers.clone();
         let patch = patch.clone();
+        let java_output = java_output.clone();
         tauri::async_runtime::spawn(async move {
             let _reader = reader;
+            let mut stream = crate::java_output::Stream::default();
             let mut lines = BufReader::new(stderr);
             while let Ok(Some(line)) = crate::lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
                 if graphics_backend_line(&line) {
@@ -1083,6 +1091,7 @@ pub(crate) async fn launch_prepared(
                 } else {
                     line
                 };
+                java_output.push(&mut stream, &line);
                 log_optional(Some(&app), &state, Some(&game_id), "warn", line);
             }
         });
@@ -1092,6 +1101,7 @@ pub(crate) async fn launch_prepared(
     if load_race_risk {
         process.graphics_watch = Some((started, graphics_started.clone()));
     }
+    let output_owner = game.instance_id.clone().map(|id| (id, game.started_at.clone()));
     crate::processes::register(&app, &state, game, owner);
     let app_for_exit = app.clone();
     let state_for_exit = state.clone();
@@ -1107,6 +1117,12 @@ pub(crate) async fn launch_prepared(
         // Read the game's last lines first. A helper process that kept the pipes open must
         // not hold the exit back for long.
         let _ = tokio::time::timeout(Duration::from_secs(2), readers_done.recv()).await;
+        // Before the exit is announced: the crash check reads it at once.
+        if let Some((instance, started)) = output_owner.filter(|_| !exit.success() && !exit.requested_stop) {
+            if let Err(error) = java_output.save(&state_for_exit.data_dir, &instance, &started) {
+                log_optional(Some(&app_for_exit), &state_for_exit, Some(&id_for_exit), "warn", format!("无法保存 Java 输出：{error}"));
+            }
+        }
         let graphics_started = graphics_started.load(std::sync::atomic::Ordering::Acquire);
         let hint = exit.graphics_load_hint(load_race_risk, graphics_started, elapsed)
             .filter(|_| !crate::processes::logged_graphics_start(&directory_for_exit, previous_log.as_ref()));

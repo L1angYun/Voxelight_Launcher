@@ -3,7 +3,7 @@ import type { WorldMaterial, WorldSceneId, WorldWeather } from "../../src/compon
 import { appearanceFields, type Instance, type ResourceProject } from "../../src/lib/launcher";
 import type { FoundPlace, LocalWeather, WeatherPlace } from "../../src/lib/localWeather";
 import type { DownloadTask } from "../../src/features/downloads/useDownloadTasks";
-import type { LocalResource } from "../../src/features/library/types";
+import type { Diagnosis, LocalResource } from "../../src/features/library/types";
 import type { ResourceProjectDetails, ResourceVersionPage } from "../../src/features/discover/types";
 import { ASSISTANT_PRESETS, DEFAULT_BASE_URL } from "../../src/features/settings/assistantPresets";
 import type {
@@ -115,6 +115,8 @@ export async function installLauncherFixture(
      * `__appearanceFixtures.exitGame(code, notice)` can say that it failed to load.
      */
     patchedLwjgl?: { version: string; sha256: string };
+    /** What `diagnose_instance` answers. Without it there is no log. */
+    diagnosis?: Diagnosis;
     /** The player was already told about the patched lwjgl.dll. */
     patchedLwjglNoticeShown?: boolean;
   } = {},
@@ -1575,8 +1577,8 @@ export async function installLauncherFixture(
           }
           if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false };
           if (name === "diagnose_instance") return options.patchedLwjgl
-            ? { kind: "unknown", logPath: null, excerpt: patchedLwjglDisclosure, patchedLwjgl: structuredClone(options.patchedLwjgl) }
-            : { kind: "empty", logPath: null, excerpt: "" };
+            ? { kind: "unknown", topic: "unknown", logPath: null, excerpt: patchedLwjglDisclosure, patchedLwjgl: structuredClone(options.patchedLwjgl) }
+            : options.diagnosis ? structuredClone(options.diagnosis) : { kind: "empty", topic: "empty", logPath: null, excerpt: "" };
           // Minecraft never opened its log: only the launcher's own header line.
           if (name === "read_game_log") return options.patchedLwjgl
             ? { path: null, lines: [{ time: null, thread: null, level: "info", message: patchedLwjglDisclosure }], truncated: false }

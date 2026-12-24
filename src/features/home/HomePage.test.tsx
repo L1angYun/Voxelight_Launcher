@@ -1120,6 +1120,46 @@ describe("HomePage stage", () => {
     });
   });
 
+  it("names the cause on the crash card once the launcher's own rules found one", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
+    mockLauncher.logs = [{ level: "error", message: "java.lang.Exception: fixture", timestamp: "2026-12-05T12:00:00Z" }];
+    const answers: ((value: unknown) => void)[] = [];
+    const answer = (value: unknown) => answers.at(-1)!(value);
+    commandMock.mockImplementation(name => name === "diagnose_instance" ? new Promise(resolve => { answers.push(resolve); }) : Promise.resolve(null));
+    await render();
+    const notice = () => container.querySelector<HTMLElement>(".vx-home__dock-notice")!;
+    expect(notice().textContent).toContain("java.lang.Exception: fixture");
+    await act(async () => answer({ kind: "mods", topic: "modFailed", excerpt: "", reviewHash: "x", finding: { cause: "modFailed", subject: "Iris" } }));
+    expect(notice().querySelector(".vx-home__crash-cause")?.textContent).toBe("Iris 出错");
+    expect(notice().textContent).toContain("更新 Iris");
+    expect(notice().textContent).not.toContain("java.lang.Exception");
+    // A new crash starts over: the earlier cause must not stand in for it.
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 2, instanceId: "fixture-world" } };
+    await render();
+    expect(notice().textContent).not.toContain("Iris");
+    await act(async () => answer({ kind: "unknown", topic: "unknown", excerpt: "", reviewHash: "x" }));
+    expect(notice().querySelector(".vx-home__crash-cause")).toBeNull();
+    // The check of an earlier crash can take longer than the next crash.
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 3, instanceId: "fixture-world" } };
+    await render();
+    const late = answers.at(-1)!;
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 4, instanceId: "fixture-world" } };
+    await render();
+    await act(async () => late({ kind: "mods", topic: "modFailed", excerpt: "", reviewHash: "x", finding: { cause: "modFailed", subject: "Iris" } }));
+    expect(notice().querySelector(".vx-home__crash-cause")).toBeNull();
+  });
+
+  it("names the file or option that the crash card asks to change", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
+    for (const [topic, subject] of [["brokenJar", "half.jar"], ["javaOption", "-XX:+UseShenandoahGC"], ["brokenConfig", "sodium-options.json"]]) {
+      commandMock.mockImplementation(async name => name === "diagnose_instance"
+        ? { kind: "mods", topic, excerpt: "", reviewHash: "x", finding: { cause: topic, subject, file: subject, detail: "Sodium" } } : null);
+      mockLauncher.notice = { ...mockLauncher.notice! };
+      await render();
+      expect(container.querySelector(".vx-home__dock-notice")!.textContent!.split(subject)).toHaveLength(2);
+    }
+  });
+
   it("leaves the launcher's own exit line out of the crash Notice", async () => {
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
     const exitLine = { level: "error" as const, message: "Minecraft PID 4812 已退出，退出码 Some(1)", timestamp: "2026-12-05T12:00:01Z" };

@@ -98,6 +98,15 @@ fn diagnostic_report_locale_keys_cover_every_kind_without_relying_on_fallback() 
                     "reason", "suggestions", "excerpt"] {
             assert!(translated(&locale["diagnosticReport"][key]), "{code}/{key}");
         }
+        for (key, english) in super::diagnostic_locale_by_code("en-US")["diagnosis"].as_object().unwrap() {
+            for (field, text) in english.as_object().unwrap() {
+                let own = &locale["diagnosis"][key][field];
+                assert!(translated(own), "{code}/{key}/{field}");
+                for mark in ["{{subject}}", "{{file}}", "{{detail}}"] {
+                    assert_eq!(own.as_str().unwrap().contains(mark), text.as_str().unwrap().contains(mark), "{code}/{key}/{field} {mark}");
+                }
+            }
+        }
         for (kind, key) in DIAGNOSIS_REPORTS {
             assert_eq!(kind.locale_key(), key);
             for field in ["title", "reason", "firstSuggestion"] {
@@ -700,6 +709,120 @@ fn diagnosis_keeps_a_precise_crash_with_the_previous_shared_session() {
     assert!(!first.excerpt.contains(PATCH_LINE));
     assert_eq!(second.kind, DiagnosisKind::Mods);
     assert!(second.excerpt.contains(PATCH_LINE) && !second.excerpt.contains("OutOfMemoryError"));
+}
+
+/// An instance whose last session began at `start`.
+fn started_instance(fixture: &GameLogFixture, start: SystemTime) {
+    fixture.state.update(|data| {
+        data.instances.push(Instance {
+            id: "pack".into(), version_id: "1.21.1".into(), kind: "version".into(),
+            game_directory: fixture.game.display().to_string(),
+            last_played: Some(chrono::DateTime::<chrono::Utc>::from(start).to_rfc3339()),
+            jvm_arguments: Some("-XX:+UseZGC -XX:MaxGCPauseMilis=20".into()),
+            ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn a_java_that_refused_to_start_is_diagnosed_from_its_own_words() {
+    let fixture = GameLogFixture::new(None);
+    started_instance(&fixture, SystemTime::now());
+    let output = crate::java_output::JavaOutput::default();
+    for line in ["Unrecognized VM option 'MaxGCPauseMilis=20'", "Error: Could not create the Java Virtual Machine.", "accessToken=fixture-credential"] {
+        output.push(&mut Default::default(), line);
+    }
+    let started = fixture.state.snapshot().unwrap().instances[0].last_played.clone().unwrap();
+    output.save(&fixture.state.data_dir, "pack", &started).unwrap();
+    let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
+    assert_eq!((diagnosis.kind, diagnosis.topic.as_str()), (DiagnosisKind::Java, "javaOption"));
+    assert_eq!(diagnosis.finding.as_ref().unwrap().subject.as_deref(), Some("-XX:MaxGCPauseMilis=20"));
+    assert!(diagnosis.log_path.as_deref().unwrap().contains("java-output"));
+    assert!(diagnosis.excerpt.contains("Could not create the Java Virtual Machine") && !diagnosis.excerpt.contains("fixture-credential"));
+    let report = render_diagnostic_report_for_locale(&diagnosis.topic, diagnosis.finding.as_ref(), "zh-CN", "1.21.1", Some("pack"), "", "now");
+    assert!(report.contains("这个参数让游戏无法启动或中途退出：-XX:MaxGCPauseMilis=20\n"), "{report}");
+    fixture.cleanup();
+}
+
+#[test]
+fn a_failure_that_never_reached_the_log_is_quoted_from_the_output() {
+    let failure = "Exception in thread \"main\" java.util.zip.ZipException: zip END header not found";
+    let repeated = format!("[12:00:00] [main/ERROR]: Minecraft has crashed!\n{failure}\n");
+    for (log, quoted) in [("[12:00:00] [main/INFO]: ModLauncher starting\n", 1), ("[12:00:00] [main/INFO]: ModLauncher starting\n[12:00:00] [main/ERROR]: Minecraft has crashed!\njava.lang.IllegalStateException: x\n\tat a.B.c(B.java:1)\n", 1), (&repeated, 1)] {
+        let fixture = GameLogFixture::new(Some(log.as_bytes()));
+        started_instance(&fixture, SystemTime::now() - std::time::Duration::from_secs(60));
+        let output = crate::java_output::JavaOutput::default();
+        // Both have the records before it.
+        for line in ["[12:00:00] [main/INFO]: ModLauncher starting", failure] { output.push(&mut Default::default(), line); }
+        let started = fixture.state.snapshot().unwrap().instances[0].last_played.clone().unwrap();
+        output.save(&fixture.state.data_dir, "pack", &started).unwrap();
+        let excerpt = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap().excerpt;
+        assert_eq!(excerpt.matches(failure).count(), quoted, "{excerpt}");
+        fixture.cleanup();
+    }
+}
+
+#[test]
+fn a_java_crash_file_counts_only_for_its_own_session() {
+    let fixture = GameLogFixture::new(Some(b"[12:00:00] [Render thread/INFO]: Loading world\n"));
+    let start = SystemTime::now() - std::time::Duration::from_secs(60);
+    started_instance(&fixture, start);
+    let crash = fixture.game.join("hs_err_pid4242.log");
+    std::fs::write(&crash, "#\n# A fatal error has been detected by the Java Runtime Environment:\n#\n# Problematic frame:\n# C  [nvoglv64.dll+0x1234]\n#\n\nEnvironment Variables:\nUSERNAME=fixture-player\n").unwrap();
+    let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
+    let current = diagnose();
+    assert_eq!((current.kind, current.topic.as_str()), (DiagnosisKind::Graphics, "graphicsDriver"));
+    assert_eq!(current.finding.as_ref().unwrap().subject.as_deref(), Some("nvoglv64.dll"));
+    assert!(current.excerpt.contains("hs_err_pid4242.log") && !current.excerpt.contains("fixture-player"), "{}", current.excerpt);
+    assert!(!current.has_repair_target());
+    std::fs::File::options().write(true).open(&crash).unwrap().set_modified(start - std::time::Duration::from_secs(600)).unwrap();
+    let old = diagnose();
+    assert!(old.finding.is_none() && !old.excerpt.contains("nvoglv64"), "{}", old.excerpt);
+    fixture.cleanup();
+}
+
+#[test]
+fn a_java_crash_file_from_just_before_a_start_is_known() {
+    let fixture = GameLogFixture::new(Some(b"[12:00:00] [Render thread/INFO]: Loading world\n"));
+    let crash = fixture.game.join("hs_err_pid4242.log");
+    std::fs::write(&crash, "#\n# Problematic frame:\n# C  [nvoglv64.dll+0x1234]\n").unwrap();
+    // The next start follows within the two seconds that file times are allowed to be off.
+    let start = SystemTime::now();
+    let before = LaunchFiles::capture(&fixture.game, start);
+    started_instance(&fixture, start);
+    fixture.state.update(|data| {
+        data.session_files.insert("pack".into(), crate::launch_files::SessionFiles { before: Some(before), after: None });
+        Ok(())
+    }).unwrap();
+    let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
+    assert!(diagnose().finding.is_none());
+    std::fs::write(&crash, "#\n# Problematic frame:\n# C  [atio6axx.dll+0x1234]\n").unwrap();
+    assert_eq!(diagnose().finding.unwrap().subject.as_deref(), Some("atio6axx.dll"));
+    fixture.cleanup();
+}
+
+#[test]
+fn a_quoted_line_is_masked_before_it_is_cut() {
+    let secret = format!("fixture{}", uuid::Uuid::new_v4().simple());
+    crate::redaction::register_secret(&secret);
+    let line = format!("Install {} {secret}", "sodium ".repeat(54));
+    let fixture = GameLogFixture::new(Some(format!("[12:00:00] [main/ERROR]: Incompatible mods found!\nA solution:\n\t - {line}\n").as_bytes()));
+    started_instance(&fixture, SystemTime::now() - std::time::Duration::from_secs(60));
+    let finding = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap().finding.unwrap();
+    assert!(finding.items[0].starts_with("Install sodium") && !finding.items[0].contains(&secret[..8]), "{}", finding.items[0]);
+    fixture.cleanup();
+}
+
+#[test]
+fn the_report_quotes_the_loader_and_names_the_file() {
+    let fixture = GameLogFixture::new(Some("[12:00:00] [main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\nA potential solution has been determined:\n\t - Install sodium, version 0.5.3.\n\t - Remove indium.\n".as_bytes()));
+    started_instance(&fixture, SystemTime::now() - std::time::Duration::from_secs(60));
+    let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
+    let render = |locale| render_diagnostic_report_for_locale(&diagnosis.topic, diagnosis.finding.as_ref(), locale, "1.21.1", Some("pack"), "", "now");
+    assert!(render("en-US").contains("What the loader says:\nInstall sodium, version 0.5.3.\nRemove indium.\n"), "{}", render("en-US"));
+    assert!(render("zh-CN").contains("加载器的原文：\nInstall sodium"), "{}", render("zh-CN"));
+    fixture.cleanup();
 }
 
 #[test]

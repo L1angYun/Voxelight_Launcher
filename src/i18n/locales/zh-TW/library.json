@@ -471,8 +471,160 @@
                                     "title":  "還沒有日誌",
                                     "reason":  "此遊戲資料夾尚未發現日誌或崩潰報告",
                                     "firstSuggestion":  "啟動一次遊戲後，可在此檢視檢查結果"
-                                }
+                                },
+                      "loaderAdvice":  {
+                                           "title":  "模組之間不相容",
+                                           "reason":  "載入器沒有讓遊戲啟動，並列出需要變更的項目",
+                                           "firstSuggestion":  "依載入器列出的內容安裝、替換或移除模組",
+                                           "secondSuggestion":  "之後再啟動一次。可能會列出下一項變更"
+                                       },
+                      "fabricApi":  {
+                                        "title":  "缺少 Fabric API",
+                                        "reason":  "有模組需要 Fabric API，但尚未安裝或版本太舊",
+                                        "firstSuggestion":  "安裝適用於目前 Minecraft 版本的 Fabric API",
+                                        "secondSuggestion":  "如果已安裝，將它更新"
+                                    },
+                      "loaderVersion":  {
+                                            "title":  "{{subject}} 版本不符",
+                                            "reason":  "有模組需要 {{subject}} {{detail}} 或更新版本",
+                                            "firstSuggestion":  "在實例設定中將 {{subject}} 更新到 {{detail}} 或以上",
+                                            "secondSuggestion":  "想保留目前的載入器，就改用舊一些版本的該模組"
+                                        },
+                      "dependencies":  {
+                                           "title":  "缺少前置模組",
+                                           "reason":  "尚未安裝或版本不符：{{subject}}",
+                                           "firstSuggestion":  "安裝 {{subject}}，版本要符合目前的 Minecraft 與載入器",
+                                           "secondSuggestion":  "找不到符合的版本時，先停用需要它的模組"
+                                       },
+                      "wrongGameVersion":  {
+                                               "title":  "模組適用於其他 Minecraft 版本",
+                                               "reason":  "需要其他 Minecraft 版本：{{subject}}",
+                                               "firstSuggestion":  "將 {{subject}} 替換為適用於目前 Minecraft 版本的檔案",
+                                               "secondSuggestion":  "如果沒有對應版本，先停用它"
+                                           },
+                      "duplicateMods":  {
+                                            "title":  "同一個模組安裝了多份",
+                                            "reason":  "載入器發現重複的模組，沒有讓遊戲啟動",
+                                            "firstSuggestion":  "每個模組只保留一個檔案，其餘移走",
+                                            "secondSuggestion":  "如果兩個模組互相取代，只保留其中一個"
+                                        },
+                      "modFailed":  {
+                                        "title":  "{{subject}} 發生錯誤",
+                                        "reason":  "{{subject}} 的程式碼發生錯誤，遊戲因此結束",
+                                        "firstSuggestion":  "更新 {{subject}} 或試試其他版本",
+                                        "secondSuggestion":  "如果沒有更新，先停用它再啟動一次確認"
+                                    },
+                      "modSuspected":  {
+                                           "title":  "可能與 {{subject}} 有關",
+                                           "reason":  "錯誤發生附近有 {{subject}} 的程式碼，但可能不是原因",
+                                           "firstSuggestion":  "停用 {{subject}} 後再啟動一次",
+                                           "secondSuggestion":  "如果仍然崩潰，重新啟用它並查看日誌節錄"
+                                       },
+                      "mixinFailed":  {
+                                          "title":  "{{subject}} 不相容",
+                                          "reason":  "{{subject}} 無法修改它需要的程式碼。通常是版本不符，或與其他模組衝突",
+                                          "firstSuggestion":  "更新 {{subject}}，並確認它支援目前的 Minecraft 版本",
+                                          "secondSuggestion":  "如果仍然失敗，停用它"
+                                      },
+                      "brokenJar":  {
+                                        "title":  "模組檔案已損壞",
+                                        "reason":  "{{subject}} 不完整，載入器無法讀取",
+                                        "firstSuggestion":  "刪除這個檔案並重新下載",
+                                        "secondSuggestion":  "如果再次損壞，檢查磁碟空間與安全性軟體"
+                                    },
+                      "brokenConfig":  {
+                                           "title":  "設定檔已損壞",
+                                           "reason":  "{{file}} 不完整或格式無效",
+                                           "firstSuggestion":  "移走這個檔案。下次啟動時會建立新的檔案",
+                                           "secondSuggestion":  "如果你曾修改其中的設定，保留一份副本"
+                                       },
+                      "javaTooOld":  {
+                                         "title":  "Java 版本太舊",
+                                         "reason":  "{{subject}} 需要 Java {{detail}} 或更新版本",
+                                         "firstSuggestion":  "在實例設定中改用 Java {{detail}}",
+                                         "secondSuggestion":  "如果目前的 Minecraft 版本不支援 Java {{detail}}，改用舊一些版本的 {{subject}}"
+                                     },
+                      "javaTooOldPlain":  {
+                                              "title":  "Java 版本太舊",
+                                              "reason":  "這個版本需要 Java {{detail}} 或更新版本",
+                                              "firstSuggestion":  "在實例設定中改用 Java {{detail}}",
+                                              "secondSuggestion":  "也可以讓啟動器自動選擇 Java"
+                                          },
+                      "javaTooNew":  {
+                                         "title":  "Java 版本太新",
+                                         "reason":  "這個版本的遊戲或載入器不支援目前的 Java",
+                                         "firstSuggestion":  "在實例設定中讓啟動器選擇 Java",
+                                         "secondSuggestion":  "較新的載入器可能支援較新的 Java"
+                                     },
+                      "javaOption":  {
+                                         "title":  "JVM 參數有問題",
+                                         "reason":  "這個參數會讓遊戲無法啟動或提前結束：{{subject}}",
+                                         "firstSuggestion":  "在實例的 JVM 參數中移除或更正它",
+                                         "secondSuggestion":  "如果實例中沒有，檢查全域設定中的 JVM 參數"
+                                     },
+                      "heapMemory":  {
+                                         "title":  "記憶體不足",
+                                         "reason":  "遊戲用完了分配給它的記憶體",
+                                         "firstSuggestion":  "在實例設定中調高最大記憶體",
+                                         "secondSuggestion":  "如果仍然不足，減少模組或降低視野距離"
+                                     },
+                      "heapMemoryMod":  {
+                                            "title":  "記憶體不足",
+                                            "reason":  "遊戲用完了分配給它的記憶體，當時正在執行 {{subject}} 的程式碼",
+                                            "firstSuggestion":  "調高最大記憶體後再啟動一次",
+                                            "secondSuggestion":  "如果很快又用完，更新或停用 {{subject}}。它可能一直不會釋放記憶體"
+                                        },
+                      "systemMemory":  {
+                                           "title":  "電腦記憶體不足",
+                                           "reason":  "Windows 無法提供 Java 所需的記憶體",
+                                           "firstSuggestion":  "關閉佔用大量記憶體的程式，再啟動遊戲",
+                                           "secondSuggestion":  "調低實例的最大記憶體，為 Windows 留出空間"
+                                       },
+                      "nativeLibrary":  {
+                                            "title":  "缺少函式庫檔案",
+                                            "reason":  "遊戲找不到 {{subject}}",
+                                            "firstSuggestion":  "修復這個版本的遊戲檔案",
+                                            "secondSuggestion":  "檢查安全性軟體是否移除了它"
+                                        },
+                      "diskFull":  {
+                                       "title":  "磁碟空間已滿",
+                                       "reason":  "遊戲無法寫入磁碟",
+                                       "firstSuggestion":  "清理這塊磁碟的空間，再啟動遊戲",
+                                       "secondSuggestion":  "先檢查最近的世界，它可能沒有完整儲存"
+                                   },
+                      "noAccess":  {
+                                       "title":  "無法寫入檔案",
+                                       "reason":  "Windows 拒絕存取 {{subject}}",
+                                       "firstSuggestion":  "檢查它和所在資料夾是否為唯讀，以及你是否有寫入權限",
+                                       "secondSuggestion":  "關閉正在使用它的程式，並檢查安全性軟體的資料夾防護"
+                                   },
+                      "graphicsDriver":  {
+                                             "title":  "顯示卡驅動程式崩潰",
+                                             "reason":  "崩潰發生在顯示卡驅動程式 {{subject}}",
+                                             "firstSuggestion":  "安裝顯示卡廠商提供的最新驅動程式",
+                                             "secondSuggestion":  "如果仍然崩潰，關閉光影，再停用會修改渲染的模組"
+                                         },
+                      "nativeCrash":  {
+                                          "title":  "Java 崩潰",
+                                          "reason":  "崩潰發生在 {{subject}}",
+                                          "firstSuggestion":  "更新或停用使用這個函式庫的模組",
+                                          "secondSuggestion":  "如果找不到來源，改用另一個 Java 再啟動一次"
+                                      },
+                      "nativeCrashPlain":  {
+                                               "title":  "Java 崩潰",
+                                               "reason":  "Java 本身崩潰了。記錄中無法看出是哪個模組造成的",
+                                               "firstSuggestion":  "再啟動一次，確認是否每次都發生",
+                                               "secondSuggestion":  "如果每次都發生，更新顯示卡驅動程式或改用另一個 Java"
+                                           },
+                      "noError":  {
+                                      "title":  "沒有發現錯誤",
+                                      "reason":  "日誌中沒有崩潰或錯誤。可能是遊戲以外的原因將它關閉",
+                                      "firstSuggestion":  "如果不是你關閉的，檢查安全性軟體的記錄",
+                                      "secondSuggestion":  "如果再次發生，記下當時正在做什麼"
+                                  }
                   },
+    "diagnosisFile":  "檔案：{{file}}",
+    "diagnosisLoaderLines":  "載入器的訊息",
     "preflight":  {
                       "title":  "啟動預檢",
                       "files":  "實例檔案",

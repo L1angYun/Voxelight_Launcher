@@ -474,8 +474,160 @@
                                     "title":  "Aún no hay registros",
                                     "reason":  "Este directorio del juego no contiene ningún registro ni informe de fallo.",
                                     "firstSuggestion":  "Inicia el juego una vez y vuelve aquí para analizar su registro."
-                                }
+                                },
+                      "loaderAdvice":  {
+                                           "title":  "Los mods no funcionan juntos",
+                                           "reason":  "El cargador detuvo el juego y enumeró qué cambiar",
+                                           "firstSuggestion":  "Instala, sustituye o quita mods según indique el cargador",
+                                           "secondSuggestion":  "Después vuelve a iniciar el juego. Puede mostrar otro cambio"
+                                       },
+                      "fabricApi":  {
+                                        "title":  "Falta Fabric API",
+                                        "reason":  "Un mod necesita Fabric API, pero no está instalado o es demasiado antiguo",
+                                        "firstSuggestion":  "Instala Fabric API para esta versión de Minecraft",
+                                        "secondSuggestion":  "Si ya está instalado, actualízalo"
+                                    },
+                      "loaderVersion":  {
+                                            "title":  "Versión incorrecta de {{subject}}",
+                                            "reason":  "Un mod necesita {{subject}} {{detail}} o una versión más reciente",
+                                            "firstSuggestion":  "Actualiza {{subject}} a {{detail}} o una versión más reciente en los ajustes de la instancia",
+                                            "secondSuggestion":  "Para no cambiar el cargador, usa una versión más antigua de ese mod"
+                                        },
+                      "dependencies":  {
+                                           "title":  "Falta un mod necesario",
+                                           "reason":  "No está instalado o la versión no coincide: {{subject}}",
+                                           "firstSuggestion":  "Instala {{subject}} para tu versión de Minecraft y tu cargador",
+                                           "secondSuggestion":  "Si no hay una versión compatible, desactiva el mod que lo necesita"
+                                       },
+                      "wrongGameVersion":  {
+                                               "title":  "Un mod es para otra versión de Minecraft",
+                                               "reason":  "Necesita otra versión de Minecraft: {{subject}}",
+                                               "firstSuggestion":  "Sustituye {{subject}} por un archivo para tu versión de Minecraft",
+                                               "secondSuggestion":  "Si no hay ninguno, desactívalo"
+                                           },
+                      "duplicateMods":  {
+                                            "title":  "Un mod está instalado más de una vez",
+                                            "reason":  "El cargador encontró mods duplicados y detuvo el juego",
+                                            "firstSuggestion":  "Conserva un archivo de cada mod y aparta los demás",
+                                            "secondSuggestion":  "Si un mod sustituye a otro, conserva solo uno de ellos"
+                                        },
+                      "modFailed":  {
+                                        "title":  "{{subject}} ha fallado",
+                                        "reason":  "Un error en {{subject}} cerró el juego",
+                                        "firstSuggestion":  "Actualiza {{subject}} o prueba otra versión",
+                                        "secondSuggestion":  "Si no hay actualización, desactívalo y vuelve a iniciar para comprobar"
+                                    },
+                      "modSuspected":  {
+                                           "title":  "{{subject}} puede estar implicado",
+                                           "reason":  "Código de {{subject}} se ejecutó cerca del error, pero puede que no sea la causa",
+                                           "firstSuggestion":  "Desactiva {{subject}} y vuelve a iniciar",
+                                           "secondSuggestion":  "Si sigue fallando, vuelve a activarlo y revisa el extracto del registro"
+                                       },
+                      "mixinFailed":  {
+                                          "title":  "{{subject}} no es compatible",
+                                          "reason":  "{{subject}} no pudo cambiar el código que necesita. Normalmente su versión es incorrecta o entra en conflicto con otro mod",
+                                          "firstSuggestion":  "Actualiza {{subject}} y comprueba que admite tu versión de Minecraft",
+                                          "secondSuggestion":  "Si sigue fallando, desactívalo"
+                                      },
+                      "brokenJar":  {
+                                        "title":  "Un archivo de mod está dañado",
+                                        "reason":  "{{subject}} está incompleto, así que el cargador no puede leerlo",
+                                        "firstSuggestion":  "Elimina este archivo y vuelve a descargarlo",
+                                        "secondSuggestion":  "Si se vuelve a dañar, comprueba el espacio en disco y tu software de seguridad"
+                                    },
+                      "brokenConfig":  {
+                                           "title":  "Un archivo de ajustes está dañado",
+                                           "reason":  "{{file}} está incompleto o no es válido",
+                                           "firstSuggestion":  "Aparta este archivo. En el próximo inicio se creará uno nuevo",
+                                           "secondSuggestion":  "Si cambiaste ajustes en él, guarda una copia"
+                                       },
+                      "javaTooOld":  {
+                                         "title":  "Java es demasiado antiguo",
+                                         "reason":  "{{subject}} necesita Java {{detail}} o una versión más reciente",
+                                         "firstSuggestion":  "Usa Java {{detail}} en los ajustes de la instancia",
+                                         "secondSuggestion":  "Si tu versión de Minecraft no admite Java {{detail}}, usa una versión más antigua de {{subject}}"
+                                     },
+                      "javaTooOldPlain":  {
+                                              "title":  "Java es demasiado antiguo",
+                                              "reason":  "Esta versión necesita Java {{detail}} o una versión más reciente",
+                                              "firstSuggestion":  "Usa Java {{detail}} en los ajustes de la instancia",
+                                              "secondSuggestion":  "O deja que el iniciador elija Java"
+                                          },
+                      "javaTooNew":  {
+                                         "title":  "Java es demasiado reciente",
+                                         "reason":  "Esta versión del juego o del cargador no admite tu Java",
+                                         "firstSuggestion":  "Deja que el iniciador elija Java en los ajustes de la instancia",
+                                         "secondSuggestion":  "Un cargador más reciente puede admitir una versión más reciente de Java"
+                                     },
+                      "javaOption":  {
+                                         "title":  "Un argumento de JVM es incorrecto",
+                                         "reason":  "Este argumento impide que el juego se inicie o lo cierra antes de tiempo: {{subject}}",
+                                         "firstSuggestion":  "Elimínalo o corrígelo en los argumentos de JVM de la instancia",
+                                         "secondSuggestion":  "Si no está ahí, revisa los argumentos de JVM en los ajustes globales"
+                                     },
+                      "heapMemory":  {
+                                         "title":  "Memoria insuficiente",
+                                         "reason":  "El juego agotó toda la memoria que tenía asignada",
+                                         "firstSuggestion":  "Aumenta la memoria máxima en los ajustes de la instancia",
+                                         "secondSuggestion":  "Si no basta, usa menos mods o reduce la distancia de visión"
+                                     },
+                      "heapMemoryMod":  {
+                                            "title":  "Memoria insuficiente",
+                                            "reason":  "El juego agotó toda la memoria que tenía asignada mientras se ejecutaba {{subject}}",
+                                            "firstSuggestion":  "Aumenta la memoria máxima y vuelve a iniciar",
+                                            "secondSuggestion":  "Si se agota pronto otra vez, actualiza o desactiva {{subject}}. Puede que nunca libere su memoria"
+                                        },
+                      "systemMemory":  {
+                                           "title":  "El equipo no tiene memoria suficiente",
+                                           "reason":  "Windows no pudo dar a Java la memoria que necesita",
+                                           "firstSuggestion":  "Cierra los programas que usan mucha memoria y luego inicia el juego",
+                                           "secondSuggestion":  "Reduce la memoria máxima de la instancia para dejar margen a Windows"
+                                       },
+                      "nativeLibrary":  {
+                                            "title":  "Falta un archivo de biblioteca",
+                                            "reason":  "El juego no encuentra {{subject}}",
+                                            "firstSuggestion":  "Repara los archivos del juego de esta versión",
+                                            "secondSuggestion":  "Comprueba si tu software de seguridad lo eliminó"
+                                        },
+                      "diskFull":  {
+                                       "title":  "El disco está lleno",
+                                       "reason":  "El juego no pudo escribir en el disco",
+                                       "firstSuggestion":  "Libera espacio en este disco y luego inicia el juego",
+                                       "secondSuggestion":  "Revisa primero tu mundo más reciente. Puede que no se haya guardado del todo"
+                                   },
+                      "noAccess":  {
+                                       "title":  "No se puede escribir un archivo",
+                                       "reason":  "Windows denegó el acceso a {{subject}}",
+                                       "firstSuggestion":  "Comprueba que ni el archivo ni su carpeta sean de solo lectura y que tengas permiso de escritura",
+                                       "secondSuggestion":  "Cierra los programas que lo usan y revisa la protección de carpetas de tu software de seguridad"
+                                   },
+                      "graphicsDriver":  {
+                                             "title":  "El controlador gráfico ha fallado",
+                                             "reason":  "El fallo ocurrió en el controlador gráfico {{subject}}",
+                                             "firstSuggestion":  "Instala el controlador más reciente del fabricante de tu tarjeta gráfica",
+                                             "secondSuggestion":  "Si sigue fallando, desactiva los shaders y luego los mods que cambian el renderizado"
+                                         },
+                      "nativeCrash":  {
+                                          "title":  "Java ha fallado",
+                                          "reason":  "El fallo ocurrió en {{subject}}",
+                                          "firstSuggestion":  "Actualiza o desactiva el mod que usa esta biblioteca",
+                                          "secondSuggestion":  "Si no lo encuentras, vuelve a iniciar con otra versión de Java"
+                                      },
+                      "nativeCrashPlain":  {
+                                               "title":  "Java ha fallado",
+                                               "reason":  "Java ha fallado por sí sola. Su registro no muestra qué mod lo causó",
+                                               "firstSuggestion":  "Vuelve a iniciar para ver si ocurre siempre",
+                                               "secondSuggestion":  "Si ocurre siempre, actualiza el controlador gráfico o usa otra versión de Java"
+                                           },
+                      "noError":  {
+                                      "title":  "No se encontró ningún error",
+                                      "reason":  "El registro no muestra ningún fallo ni error. Algo fuera del juego pudo cerrarlo",
+                                      "firstSuggestion":  "Si no lo cerraste tú, revisa el historial de tu software de seguridad",
+                                      "secondSuggestion":  "Si vuelve a ocurrir, anota qué estabas haciendo"
+                                  }
                   },
+    "diagnosisFile":  "Archivo: {{file}}",
+    "diagnosisLoaderLines":  "Lo que dice el cargador",
     "preflight":  {
                       "title":  "Comprobación previa al inicio",
                       "files":  "Archivos de instancia",
