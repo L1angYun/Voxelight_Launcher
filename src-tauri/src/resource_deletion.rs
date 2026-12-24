@@ -178,6 +178,33 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
     }
     for game in games {
         let _ = recover_game_deletions(state, &game);
+        remove_empty_stages(&game);
+    }
+}
+
+/// A scanner can hold the folders of a deletion longer than it waited. Without a record they are
+/// only empty, and none that holds something is ever removed.
+fn remove_empty_stages(game: &Path) {
+    let folders = [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader].map(ResourceKind::folder);
+    for directory in folders.map(|folder| game.join(folder)) {
+        if reject_links(&directory).is_err() {
+            continue;
+        }
+        for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+            let stage = entry.path();
+            if entry.file_name().to_str().and_then(|name| crate::staging::stage_token(name, DELETE_STAGE_PREFIX)).is_none()
+                || reject_links(&stage).is_err()
+                || fs::read_dir(&stage).map_or(true, |mut inside| {
+                    inside.any(|item| !item.is_ok_and(|item| item.file_name().to_str().is_some_and(|name| folders.contains(&name))))
+                })
+            {
+                continue;
+            }
+            for folder in folders {
+                let _ = fs::remove_dir(stage.join(folder));
+            }
+            let _ = fs::remove_dir(&stage);
+        }
     }
 }
 

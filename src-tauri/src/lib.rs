@@ -115,6 +115,7 @@ mod redaction;
 mod resource_catalog;
 mod resource_deletion;
 mod resource_downloads;
+mod resource_history;
 mod resource_projects;
 mod resource_request;
 mod resource_search;
@@ -471,6 +472,7 @@ pub fn run() {
             resource_updates::update_resource,
             resource_updates::list_resource_update_history,
             resource_updates::rollback_resource_update,
+            resource_updates::clear_resource_update_history,
             resource_updates::recover_resource_update,
             auth_commands::begin_microsoft_login,
             auth_commands::poll_microsoft_login,

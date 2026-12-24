@@ -175,6 +175,7 @@ commands.allow = [
   "update_resource",
   "list_resource_update_history",
   "rollback_resource_update",
+  "clear_resource_update_history",
   "recover_resource_update",
   "install_modrinth_modpack",
   "install_curseforge_modpack",

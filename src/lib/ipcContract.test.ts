@@ -58,6 +58,7 @@ describe("Tauri IPC registration contract", () => {
       "recover_resource_update",
       "recover_instance_restore",
       "rollback_resource_update",
+      "clear_resource_update_history",
       "list_managed_servers",
       "create_managed_server",
       "update_managed_server",

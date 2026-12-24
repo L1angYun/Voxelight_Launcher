@@ -284,6 +284,31 @@ pub async fn rollback_resource_update(
         .await
 }
 
+/// Gives the space of finished updates back. Interrupted ones stay, since they may still need recovering.
+#[tauri::command]
+pub async fn clear_resource_update_history(
+    state: tauri::State<'_, Arc<LauncherState>>,
+    version_id: String,
+    instance_id: Option<String>,
+    resource_type: String,
+    request_id: Option<String>,
+) -> AppResult<crate::resource_history::ClearedHistory> {
+    state
+        .request_ledger
+        .once(request_id.as_deref(), async {
+            let kind = ResourceKind::parse(&resource_type)?;
+            let _operation = state.operation.lock().await;
+            // An unfinished restore checks the folder against its record, history included.
+            require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
+            let directory = history_target(&state, &version_id, instance_id.as_deref(), kind)?;
+            tokio::task::spawn_blocking(move || crate::resource_history::clear(&directory))
+                .await
+                .map_err(|error| expected(error.to_string()))?
+                .map_err(expected)
+        })
+        .await
+}
+
 pub(crate) fn recover_resource_update_inner(
     state: &LauncherState,
     version_id: &str,

@@ -321,7 +321,7 @@ fn c1_staging_is_kept_once_the_journal_is_saved() {
     let planned = body.find("!matches_plan(&before, &after, &next)").unwrap();
     let checked = body.find("!stage_kept_every_file(&before, &after, &inventory(&removed)?)").unwrap();
     assert!(created < planned && planned < checked);
-    let saved = body.find("save_journal(&path, &journal).inspect_err(|_| restore())?;").unwrap();
+    let saved = body.find("save_journal(&path, &journal).map(|()| held));").unwrap();
     // Verified downloads go back to their parts if the stage is thrown away.
     assert!(body.find("staged.inspect_err(|_| restore())?").unwrap() < saved);
     let preserved = body.find("owned.preserve();").unwrap();

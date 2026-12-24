@@ -6,6 +6,7 @@ import { command, desktop } from "../../lib/launcher";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import { displayName } from "./localContentFilter";
 import type {
+  ClearedHistory,
   InstanceBackupList,
   LocalResource,
   Preview,
@@ -948,6 +949,22 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     }
   }), [ask, instanceId, loadAll, readHistory, run, versionId]);
 
+  const clearHistory = useCallback(async (confirmation: string) => await ask(confirmation, { tone: "danger" })
+    && run("history.clear", async (current) => {
+      let freed = 0;
+      try {
+        for (const resourceType of WORKSPACE_KINDS) {
+          const cleared = await command<ClearedHistory>("clear_resource_update_history", { versionId, instanceId, resourceType });
+          freed += cleared.freedBytes;
+        }
+      } finally {
+        if (current()) await readHistory(current);
+      }
+      if (!current()) return;
+      setNoticeParams({ bytes: freed });
+      setNotice("historyCleared");
+    }), [ask, instanceId, readHistory, run, versionId]);
+
   const applyUpdates = useCallback((targets: readonly ResourceUpdate[]) => run("update", async (current) => {
     const pending = targets.filter((update) => !update.manualOnly);
     if (!pending.length) return false;
@@ -1022,7 +1039,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     kind, setKind, view, setView, files, updates, history, curseforgeSkipped, curseforgeFailed, updatesIncomplete, checkingUpdates,
     busy, error, readError, notice, noticeParams, selectedFiles, selectedKeys, selectFile, selectVisible,
     clearSelection, refresh, toggle, toggleMany, deleteMany, deletingKeys, leavingFiles, forgetLeaving, checkUpdates, showHistory,
-    rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
+    rollback, recover, clearHistory, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
   };
 }
 

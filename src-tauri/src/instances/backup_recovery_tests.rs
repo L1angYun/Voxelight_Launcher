@@ -2,12 +2,12 @@ use crate::{
     disk_space::available_space,
     errors::{AppError, instances::{BACKUP_CHANGED, backup_space_shortfall}},
     file_inventory::{FileRecord, collect_files, require_staged_file, verify_staged_files},
-    instance_backups::{BACKUP_SPACE_RESERVE, BackupManifest, BackupWarningReason, InstanceBackup, MIB, backup_entry, backup_file_options, backup_history, backup_inner, backup_instance_for_state, backup_space_needed, discard_backup, loader_switch_backup, prune_loader_switch_backups, read_backup, require_backup_space, reusable_backup, same_instance, write_archive_controlled},
+    instance_backups::{BACKUP_SPACE_RESERVE, BackupManifest, BackupWarningReason, InstanceBackup, MIB, backup_entry, backup_file_options, backup_history, backup_inner, backup_instance_for_state, backup_space_needed, discard_backup, loader_switch_backup, prune_loader_switch_backups, read_backup, require_backup_space, reusable_backup, same_instance, write_archive_controlled, write_archive_using},
     instance_conversion::{clear_conversion_journal, conversion_target_name, convert_managed_instance_inner, convert_managed_instance_using, recover_conversion_inner, recover_pending_conversions, write_conversion_journal},
     instance_export::export_zip_inner,
     instance_guards::{ConversionJournal, RESTORE_INTENT, RestoreIdentity, RestoreIntent, RestoreKind, RestorePaths, backup_folder, conversion_journal_path, intent_paths, read_conversion_journal, read_intent, require_version_available},
     instance_loader::{LoaderSwitchBackup, apply_instance_loader_update, apply_instance_loader_update_using, backup_before_loader_change, installed_loader, loader_backup_error, loader_switch_needs_backup, plan_loader_switch, record_loader_change, run_loader_switch},
-    instance_pack_update::{PackStage, commit_pack_update, commit_pack_update_using, pack_update_target, stage_pack_update},
+    instance_pack_update::{PackStage, commit_pack_update, commit_pack_update_using, pack_update_target, stage_pack_update, stage_pack_update_using},
     instance_profiles::resolve_instance_game_version,
     instance_records::{effective_loader, profile_is_owned, remember_owned_profile, version_dependants, version_instance_id, visible_instances},
     instance_restore::{clear_intent, identify_archive, interrupted_instances, matches_original_inventory, pack_manifest_path, recover_layout, recover_restore_inner, recover_with_state, replace_registered_instance, restore_inner, restore_inner_using, restore_instance_inner, restore_target, save_intent, stage_profile, swap_instance_directory_using, write_intent, write_pack_manifest},
@@ -1089,7 +1089,7 @@ fn c10_prepare_intent_with(
     current: &Instance,
     after: Instance,
 ) -> (PackStage, RestoreIntent) {
-    let mut stage = stage_pack_update(state, current).unwrap();
+    let mut stage = stage_pack_update(state, current, 0).unwrap();
     let expected = c10_change_stage(stage.path());
     let folder = stage.folder.clone();
     let manifest_sha256 = write_pack_manifest(&folder, stage.token, &expected).unwrap();
@@ -1202,7 +1202,7 @@ fn startup_recovers_uncommitted_restore_stages_but_never_intent_copies() {
     fs::create_dir(&paths.previous).unwrap();
     let runtime = runtime();
     let (state, managed) = blocking(&runtime, move || {
-        let mut stage = stage_pack_update(&state, &registered).unwrap();
+        let mut stage = stage_pack_update(&state, &registered, 0).unwrap();
         let managed = stage.path().to_owned();
         make_directory_old(&managed);
         crate::pack_cleanup::cleanup_stale_pack_staging(&state);
@@ -1448,7 +1448,7 @@ fn c10_a_pack_update_swaps_in_the_changed_copy_and_keeps_only_the_backup() {
         .unwrap();
     let (state, after, expected) = runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
-            let stage = stage_pack_update(&state, &registered).unwrap();
+            let stage = stage_pack_update(&state, &registered, 0).unwrap();
             let expected = c10_change_stage(stage.path());
             let mut after = registered.clone();
             after.name = "updated pack title".into();
@@ -1508,7 +1508,7 @@ fn pack_copy_and_backup_keep_user_files_in_launcher_temp() {
         fs::write(owned.join("launcher.args"), b"runtime").unwrap();
     }
     blocking(&runtime(), move || {
-        let stage = stage_pack_update(&state, &registered).unwrap();
+        let stage = stage_pack_update(&state, &registered, 0).unwrap();
         let archive = read_backup(Path::new(&stage.previous_backup.path)).unwrap();
         for path in kept {
             assert!(archive.files.iter().any(|file| file.relative == path), "{path}");
@@ -1545,7 +1545,7 @@ fn c10_the_copy_leaves_out_runtime_scratch() {
         .unwrap();
     runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
-            let stage = stage_pack_update(&state, &registered).unwrap();
+            let stage = stage_pack_update(&state, &registered, 0).unwrap();
             assert!(
                 !stage.path().join(".launcher-temp").exists(),
                 "a top-level scratch directory is not copied"
@@ -1585,7 +1585,7 @@ fn c10_a_failure_at_each_step_of_the_swap_rolls_back_to_the_old_instance() {
         let expected_registration = registered.clone();
         runtime.block_on(async move {
             tokio::task::spawn_blocking(move || {
-                let stage = stage_pack_update(&state, &registered).unwrap();
+                let stage = stage_pack_update(&state, &registered, 0).unwrap();
                 let stage_path = stage.path().to_owned();
                 let expected = c10_change_stage(&stage_path);
                 let mut after = registered.clone();
@@ -1808,7 +1808,7 @@ fn c10_a_copy_that_differs_from_the_plan_is_not_committed() {
     runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
             let original = collect_files(&live).unwrap();
-            let stage = stage_pack_update(&state, &registered).unwrap();
+            let stage = stage_pack_update(&state, &registered, 0).unwrap();
             let expected = c10_change_stage(stage.path());
             let incomplete = expected[..expected.len() - 1].to_vec();
             let mut after = registered.clone();
@@ -1844,7 +1844,7 @@ fn c10_a_change_made_during_the_swap_keeps_the_old_directory() {
     let runtime = tokio::runtime::Builder::new_multi_thread().build().unwrap();
     let (done, expected) = runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
-            let stage = stage_pack_update(&state, &registered).unwrap();
+            let stage = stage_pack_update(&state, &registered, 0).unwrap();
             let expected = c10_change_stage(stage.path());
             let parked = live.clone();
             let done = commit_pack_update_using(
@@ -1879,7 +1879,7 @@ fn c10_a_change_made_before_the_swap_stops_the_update() {
     let runtime = tokio::runtime::Builder::new_multi_thread().build().unwrap();
     runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
-            let stage = stage_pack_update(&state, &registered).unwrap();
+            let stage = stage_pack_update(&state, &registered, 0).unwrap();
             let stage_path = stage.path().to_owned();
             let expected = c10_change_stage(&stage_path);
             // Written by something else while the update ran.
@@ -1914,7 +1914,7 @@ fn c10_a_change_made_during_the_backup_stops_the_update() {
     let runtime = tokio::runtime::Builder::new_multi_thread().build().unwrap();
     runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
-            let error = match stage_pack_update(&state, &registered) {
+            let error = match stage_pack_update(&state, &registered, 0) {
                 Ok(_) => panic!("a copy that differs from the backup is not made"),
                 Err(error) => error,
             };
@@ -1937,7 +1937,7 @@ fn c10_a_name_written_in_another_case_inside_an_existing_folder_is_committed() {
     let runtime = tokio::runtime::Builder::new_multi_thread().build().unwrap();
     let expected = runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
-            let stage = stage_pack_update(&state, &registered).unwrap();
+            let stage = stage_pack_update(&state, &registered, 0).unwrap();
             // The new version spells the folder `Config`; the copy's folder is `config`.
             fs::write(stage.path().join("Config/new.toml"), b"new setting").unwrap();
             let mut expected = stage.files.clone();
@@ -1971,7 +1971,7 @@ fn c10_a_file_list_left_by_an_earlier_update_is_cleared() {
     let runtime = tokio::runtime::Builder::new_multi_thread().build().unwrap();
     let done = runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
-            let stage = stage_pack_update(&state, &registered).unwrap();
+            let stage = stage_pack_update(&state, &registered, 0).unwrap();
             let expected = collect_files(stage.path()).unwrap();
             commit_pack_update(&state, stage, &registered, &registered, &expected).unwrap()
         })
@@ -2018,7 +2018,7 @@ fn c10_an_old_folder_the_process_could_not_finish_removing_goes_at_the_next_star
     let updating = state.clone();
     let ended = runtime.block_on(async move {
         tokio::task::spawn_blocking(move || {
-            let stage = stage_pack_update(&updating, &registered).unwrap();
+            let stage = stage_pack_update(&updating, &registered, 0).unwrap();
             let expected = c10_change_stage(stage.path());
             commit_pack_update(&updating, stage, &registered, &registered, &expected).map(|_| ())
         })
@@ -2584,7 +2584,7 @@ fn pack_update_recovery_returns_the_hidden_parent_to_the_original_loader() {
         let mut after = pack.clone();
         after.derived_from = Some("new".into());
         after.loader_version = "0.16".into();
-        let stage = stage_pack_update(&state, &pack).unwrap();
+        let stage = stage_pack_update(&state, &pack, 0).unwrap();
         fs::write(stage.path().join("Pack.json"), br#"{"id":"Pack","inheritsFrom":"new"}"#).unwrap();
         let expected = collect_files(stage.path()).unwrap();
         let error = commit_pack_update_using(
@@ -5238,4 +5238,293 @@ fn library_refresh_reads_each_version_profile_only_once() {
         assert_eq!(record.loader, "vanilla", "{id}");
         assert_eq!(record.issue, None, "{id}");
     }
+}
+
+/// One update of the mods folder in the instance's history, with a file it keeps.
+fn put_update_history(game: &Path, status: &str) -> String {
+    let mods = game.join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    let id = Uuid::new_v4().to_string();
+    let path = crate::resource_history::journal_path(&crate::resource_history::history_root(&mods).unwrap(), &id).unwrap();
+    let kept = path.with_file_name("before");
+    fs::create_dir_all(&kept).unwrap();
+    fs::write(kept.join("old.jar"), b"a replaced mod").unwrap();
+    crate::resource_history::save_journal(&path, &crate::resource_history::Journal {
+        id: id.clone(),
+        name: "Fixture".into(),
+        created_at: "2026-12-24T12:00:00Z".into(),
+        status: status.into(),
+        directory: mods.to_string_lossy().into_owned(),
+        projects: vec![],
+        before_exists: true,
+        before: collect_files(&kept).unwrap(),
+        after: vec![],
+    })
+    .unwrap();
+    format!(".launcher-resource-history/mods/{id}")
+}
+
+#[test]
+fn a_copy_of_an_instance_holds_no_finished_update_history() {
+    with_instance_scratch(|state, instance, root| {
+        let game = Path::new(&instance.game_directory);
+        for status in ["committed", "failed", "recovered", "rolledBack"] {
+            put_update_history(game, status);
+        }
+        let backup = backup_inner(state, instance).unwrap();
+        assert_instance_archive_omits_runtime_scratch(Path::new(&backup.path));
+        let output = root.join("personal.zip");
+        export_zip_inner(state, &instance.id, output.to_str().unwrap()).unwrap();
+        assert_instance_archive_omits_runtime_scratch(&output);
+        let cloned = clone_inner(state, &instance.id, "Cloned instance").unwrap();
+        assert!(!Path::new(&cloned.game_directory).join(".launcher-resource-history").exists());
+    });
+}
+
+#[test]
+fn a_backup_holds_an_interrupted_update_since_it_can_have_the_only_mods() {
+    with_instance_scratch(|state, instance, _| {
+        let game = Path::new(&instance.game_directory);
+        put_update_history(game, "committed");
+        let mut expected = Vec::new();
+        for status in ["staged", "parking", "committing", "rollingBack", "recoveryRequired", "from a later version"] {
+            let update = put_update_history(game, status);
+            expected.extend([format!("{update}/before/old.jar"), format!("{update}/journal.json")]);
+        }
+        // The legacy marker of a rollback that did not end.
+        let unfinished = put_update_history(game, "committed");
+        fs::create_dir(game.join(&unfinished).join("rolled-forward")).unwrap();
+        // Without a readable journal nobody can tell.
+        let unreadable = put_update_history(game, "committed");
+        fs::write(game.join(&unreadable).join("journal.json"), b"{").unwrap();
+        let orphan = put_update_history(game, "committed");
+        fs::remove_file(game.join(&orphan).join("journal.json")).unwrap();
+        for update in [unfinished, unreadable] {
+            expected.extend([format!("{update}/before/old.jar"), format!("{update}/journal.json")]);
+        }
+        expected.push(format!("{orphan}/before/old.jar"));
+        expected.sort();
+        let backup = backup_inner(state, instance).unwrap();
+        let held: Vec<_> = read_backup(Path::new(&backup.path)).unwrap().files.into_iter()
+            .map(|file| file.relative)
+            .filter(|name| name.starts_with(".launcher-resource-history"))
+            .collect();
+        assert_eq!(held, expected);
+    });
+}
+
+#[test]
+fn a_restore_and_a_pack_update_keep_the_update_history_of_the_instance() {
+    let (_fixture, live, registered, state) = c10_setup("kept-history");
+    blocking(&runtime(), move || {
+        let update = put_update_history(&live, "committed");
+        let kept = live.join(&update).join("before/old.jar");
+        let backup = backup_inner(&state, &registered).unwrap();
+        fs::write(live.join("mods/a.jar"), b"edited").unwrap();
+        let restored = restore_inner(&state, &registered.id, &backup.id).unwrap();
+        assert_eq!(fs::read(live.join("mods/a.jar")).unwrap(), b"old jar");
+        assert_eq!(fs::read(&kept).unwrap(), b"a replaced mod");
+        let previous = PathBuf::from(restored.previous_directory.unwrap());
+        assert!(previous.is_dir() && !previous.join(".launcher-resource-history").exists());
+
+        let stage = stage_pack_update(&state, &registered, 0).unwrap();
+        assert!(!stage.path().join(".launcher-resource-history").exists());
+        let expected = c10_change_stage(stage.path());
+        let done = commit_pack_update(&state, stage, &registered, &registered, &expected).unwrap();
+        assert_eq!(done.previous_directory, None);
+        assert_eq!(fs::read(&kept).unwrap(), b"a replaced mod");
+    });
+}
+
+/// A folder without a journal is what an update leaves that ended while it still copied. It goes
+/// along, and must not keep the finished updates from it.
+#[test]
+fn a_pack_update_keeps_every_finished_update_beside_an_interrupted_one() {
+    let (_fixture, live, registered, state) = c10_setup("mixed-history");
+    blocking(&runtime(), move || {
+        let update = put_update_history(&live, "committed");
+        let orphan = put_update_history(&live, "committed");
+        fs::remove_file(live.join(&orphan).join("journal.json")).unwrap();
+        let stage = stage_pack_update(&state, &registered, 0).unwrap();
+        let expected = c10_change_stage(stage.path());
+        let done = commit_pack_update(&state, stage, &registered, &registered, &expected).unwrap();
+        assert_eq!(done.previous_directory, None);
+        for kept in [update, orphan] {
+            assert_eq!(fs::read(live.join(kept).join("before/old.jar")).unwrap(), b"a replaced mod");
+        }
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn an_old_folder_stays_while_it_holds_history_that_could_not_move() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_fixture, live, registered, state) = c10_setup("held-history");
+    blocking(&runtime(), move || {
+        let update = put_update_history(&live, "committed");
+        let stage = stage_pack_update(&state, &registered, 0).unwrap();
+        let expected = c10_change_stage(stage.path());
+        let previous = stage.paths.previous.clone();
+        let held = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let (open, kept) = (held.clone(), previous.join(&update).join("before/old.jar"));
+        // Another program opens a kept file right after the folders were swapped.
+        crate::test_points::hook(&live, "carry-over", move || {
+            *open.lock().unwrap() = Some(fs::OpenOptions::new().read(true).share_mode(1).open(&kept).unwrap());
+        });
+        let done = commit_pack_update(&state, stage, &registered, &registered, &expected).unwrap();
+        held.lock().unwrap().take().unwrap();
+        assert_eq!(done.previous_directory.map(PathBuf::from).as_deref(), Some(previous.as_path()));
+        assert_eq!(fs::read(previous.join(update).join("before/old.jar")).unwrap(), b"a replaced mod");
+    });
+}
+
+/// Backups of earlier versions hold the history of their time. What came later is added to it.
+#[test]
+fn restoring_a_backup_with_history_keeps_the_later_updates_too() {
+    let (_fixture, live, registered, state) = c10_setup("later-history");
+    blocking(&runtime(), move || {
+        let first = put_update_history(&live, "recoveryRequired");
+        let backup = backup_inner(&state, &registered).unwrap();
+        let second = put_update_history(&live, "committed");
+        restore_inner(&state, &registered.id, &backup.id).unwrap();
+        for kept in [first, second] {
+            assert_eq!(fs::read(live.join(kept).join("before/old.jar")).unwrap(), b"a replaced mod");
+        }
+    });
+}
+
+#[test]
+fn a_startup_cleanup_after_a_swap_brings_the_history_over() {
+    let (_root, state, mut stage, _) = published_update();
+    fs::remove_file(pack_manifest_path(&stage.folder, stage.token).unwrap()).unwrap();
+    // The launcher ended after the swap, before it moved the history.
+    let update = put_update_history(&stage.paths.previous, "committed");
+    stage.staging.unlock();
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
+    assert!(!stage.paths.previous.exists());
+    assert_eq!(fs::read(stage.paths.live.join(update).join("before/old.jar")).unwrap(), b"a replaced mod");
+}
+
+#[test]
+fn an_interrupted_restore_accepts_a_backup_that_earlier_versions_wrote_with_the_history() {
+    let root = fixture_folder("restore-history");
+    let paths = RestorePaths::new(&root.path().join("live"), Uuid::new_v4()).unwrap();
+    place(&paths.previous, b"original");
+    let update = put_update_history(&paths.previous, "committed");
+    let original = collect_files(&paths.previous).unwrap();
+    assert!(original.iter().any(|file| file.relative.starts_with(&update)));
+    // Scratch of a game that ran was never part of such a backup.
+    let scratch = paths.previous.join(format!(".launcher-temp/run-{}", Uuid::new_v4()));
+    fs::create_dir_all(&scratch).unwrap();
+    fs::write(scratch.join("launcher.args"), b"runtime").unwrap();
+    let selected = place(&paths.stage, b"selected backup");
+    let kept = paths.previous.join(&update).join("before/old.jar");
+    fs::write(&kept, b"changed").unwrap();
+    assert!(recover_layout(&paths, Some(&original), &selected).is_err());
+    fs::write(&kept, b"a replaced mod").unwrap();
+    recover_layout(&paths, Some(&original), &selected).unwrap();
+    assert_eq!(fs::read(paths.live.join("fixture")).unwrap(), b"original");
+}
+
+#[test]
+fn startup_cleanup_recognizes_a_copy_published_by_an_earlier_version_with_its_history() {
+    let (_root, state, mut stage, intent) = published_update();
+    fs::remove_file(pack_manifest_path(&stage.folder, stage.token).unwrap()).unwrap();
+    put_update_history(&stage.paths.live, "committed");
+    let files = collect_files(&stage.paths.live).unwrap();
+    // The lock names the hash of every published file, then including the history.
+    let published = crate::instance_restore::published_hash(stage.token, &intent.after, &files).unwrap();
+    let lock = stage.staging.lock_file().unwrap();
+    let mut written = Vec::new();
+    std::io::Seek::rewind(lock).unwrap();
+    lock.read_to_end(&mut written).unwrap();
+    let (profile, saved) = written.split_at(stage_profile(&state).len());
+    let mut saved: serde_json::Value = serde_json::from_slice(saved).unwrap();
+    saved["published"] = published.into();
+    lock.set_len(0).unwrap();
+    std::io::Seek::rewind(lock).unwrap();
+    lock.write_all(&[profile, saved.to_string().as_bytes()].concat()).unwrap();
+    stage.staging.unlock();
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
+    assert!(!stage.paths.previous.exists());
+}
+
+#[test]
+fn an_archive_stops_before_it_fills_the_drive() {
+    let fixture = fixture_folder("archive-space");
+    let source = fixture.path().join("source");
+    fs::create_dir(&source).unwrap();
+    // Content that does not get smaller.
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let bytes: Vec<u8> = (0..5 * MIB / 8).flat_map(|_| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed.to_le_bytes()
+    }).collect();
+    for name in ["a", "b", "c", "d"] {
+        fs::write(source.join(name), &bytes).unwrap();
+    }
+    let files = collect_files(&source).unwrap();
+    let output = fixture.path().join("backup.zip");
+    let write = |files: &[FileRecord], free: Option<u64>| {
+        let looks = std::cell::Cell::new(0);
+        let result = write_archive_using(&source, &output, files, "launcher-backup.json", b"{}", None, &|folder| {
+            assert_eq!(folder, fixture.path());
+            looks.set(looks.get() + 1);
+            free
+        });
+        (result, looks.get())
+    };
+    let error = write(&files, Some(10 * MIB)).0.unwrap_err();
+    assert_eq!(backup_space_shortfall(&error), Some((85, 10)), "the files plus the reserve");
+    let shown = crate::errors::expected(error);
+    assert_eq!((shown.code.as_str(), &shown.params["available"]), ("backup.noSpace", &serde_json::json!(10)));
+    assert_eq!(crate::parts::file_count(fixture.path()), 1, "only the source is left");
+    // Room for the archive is enough, also when the files would not fit with the reserve.
+    let (written, looks) = write(&files, Some(crate::disk_space::IMPORT_SPACE_RESERVE));
+    written.unwrap();
+    assert_eq!(looks, 2, "every 8 MB");
+    fs::remove_file(&output).unwrap();
+    // A small one is always tried, and a drive that does not say never refuses.
+    for name in ["b", "c", "d"] {
+        fs::remove_file(source.join(name)).unwrap();
+    }
+    write(&files[..1], Some(MIB)).0.unwrap();
+    fs::remove_file(&output).unwrap();
+    write(&files[..1], None).0.unwrap();
+}
+
+/// Copying an instance, isolating one and importing a server all go through this copy.
+#[test]
+fn a_copy_that_cannot_fit_is_refused_before_its_first_file() {
+    let fixture = fixture_folder("copy-space");
+    let (source, target) = (fixture.path().join("source"), fixture.path().join("target"));
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("a"), b"a").unwrap();
+    let mut files = collect_files(&source).unwrap();
+    files.push(FileRecord { relative: "huge".into(), size: u64::MAX / 4, sha256: String::new() });
+    let error = crate::file_inventory::copy_snapshot(&source, &target, &files).unwrap_err();
+    assert_eq!(crate::errors::expected(error).code, "launcherSource.noSpace");
+    assert_eq!(crate::parts::file_count(&target), 0);
+}
+
+#[test]
+fn a_pack_update_without_room_for_its_copy_leaves_nothing_behind() {
+    let (_fixture, live, registered, state) = c10_setup("update-space");
+    blocking(&runtime(), move || {
+        let before = collect_files(&live).unwrap();
+        // The copy itself, or the new files that go into it.
+        for (added, free) in [(0, MIB), (1000 * MIB, 1000 * MIB)] {
+            let error = stage_pack_update_using(&state, &registered, added, &|folder| {
+                assert_eq!(folder, live.parent().unwrap());
+                Some(free)
+            }).err().unwrap();
+            assert_eq!(error.code, "launcherSource.noSpace");
+            assert_eq!(collect_files(&live).unwrap(), before);
+            assert_eq!(fs::read_dir(live.parent().unwrap()).unwrap().count(), 1, "no copy");
+            assert!(backup_files(&state, &registered.id).is_empty(), "no backup of an update that never began");
+        }
+        stage_pack_update_using(&state, &registered, 900 * MIB, &|_| Some(1000 * MIB)).unwrap();
+    });
 }

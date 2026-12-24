@@ -287,7 +287,7 @@ export function InstanceContent({
     kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, readError, notice, noticeParams,
     selectedFiles, selectedKeys, selectFile, selectVisible, clearSelection, toggleMany, deleteMany,
     deletingKeys, leavingFiles, forgetLeaving,
-    refresh, toggle, checkUpdates, showHistory, rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
+    refresh, toggle, checkUpdates, showHistory, rollback, recover, clearHistory, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
   } = manager;
   // The rows close up over a deleted one; a message unfolding above them would push them back.
   const deletedMessage = notice === "resourceDeleted" ? noticeText(notice, t, noticeParams) : "";
@@ -468,6 +468,10 @@ export function InstanceContent({
                 disabled: !canCheckUpdates, loading: false, onClick: () => void checkUpdates(),
               };
 
+  // An interrupted update still needs its files, so it is neither counted nor cleared.
+  const finishedUpdates = view === "history" ? (history ?? []).filter((entry) => !entry.canRecover) : [];
+  const historySize = sizeText(finishedUpdates.reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0), i18n.language);
+
   const toolbar = (
     <>
     <PageToolbar
@@ -503,6 +507,12 @@ export function InstanceContent({
           onChange={changeKind}
           options={kindOptions}
         />
+      </> : finishedUpdates.length ? <>
+        <span className="vx-content-history__used">{t("library:historyUsed", { size: historySize })}</span>
+        <Button variant="secondary" disabled={Boolean(busy)}
+          onClick={() => void clearHistory(t("library:clearHistoryConfirm", { size: historySize }))}>
+          {t("library:clearHistory")}
+        </Button>
       </> : undefined}
       secondary={<>
         <Button
@@ -549,7 +559,8 @@ export function InstanceContent({
         </Notice>
       </Collapse>
       <Collapse open={Boolean(notice) && !deletedMessage}>
-        {notice && !deletedMessage ? <Notice tone="success" live="status">{noticeText(notice, t, noticeParams)}</Notice> : null}
+        {notice && !deletedMessage ? <Notice tone="success" live="status">{noticeText(notice, t, typeof noticeParams?.bytes === "number"
+          ? { size: sizeText(noticeParams.bytes, i18n.language) } : noticeParams)}</Notice> : null}
       </Collapse>
       <Collapse open={view === "files" && vanilla && kind === "mod"}>
         <Notice
@@ -763,7 +774,7 @@ export function InstanceContent({
                   <div className="vx-content-name">
                     <div>
                       <strong>{entry.name}</strong>
-                      <small className="vx-resource-meta"><span>{formatDate(entry.createdAt, i18n.language)}</span>{" "}<span>{t(`library:historyStatus.${entry.status}`)}</span></small>
+                      <small className="vx-resource-meta"><span>{formatDate(entry.createdAt, i18n.language)}</span>{" "}<span>{t(`library:historyStatus.${entry.status}`)}</span>{entry.sizeBytes ? <>{" "}<span>{sizeText(entry.sizeBytes, i18n.language)}</span></> : null}</small>
                     </div>
                   </div>
                   <span role="cell">

@@ -772,6 +772,36 @@ fn step_name(step: &Step) -> String {
     if step.disabled { format!("{}.disabled", step.path) } else { step.path.clone() }
 }
 
+/// How much larger the steps make the instance. What they replace goes before the new file comes.
+fn growth(disk: &BTreeMap<String, DiskPath>, steps: &[Step], size: impl Fn(&Step) -> u64) -> u64 {
+    let (mut new, mut old) = (0u64, 0u64);
+    for step in steps {
+        if step.action != Action::Remove {
+            new = new.saturating_add(size(step));
+        }
+        if matches!(step.action, Action::Remove | Action::Replace) {
+            let seen = disk.get(&step.path.to_lowercase()).and_then(|seen| if step.disabled { seen.disabled.as_ref() } else { seen.enabled.as_ref() });
+            // A folder or link has no size.
+            old = old.saturating_add(seen.map(|file| file.size).filter(|size| *size != u64::MAX).unwrap_or(0));
+        }
+    }
+    new.saturating_sub(old)
+}
+
+/// What the file of a step takes in the instance.
+fn step_size(prepared: &Prepared, step: &Step) -> u64 {
+    let key = step.path.to_lowercase();
+    match prepared.sources.get(&key) {
+        Some(Source::Download(file)) => file.file_size,
+        Some(Source::Curseforge { size, .. }) => *size,
+        Some(Source::Override { .. }) => match prepared.upstream.get(&key) {
+            Some((_, Provided::Override { size, .. })) => *size,
+            _ => 0,
+        },
+        None => 0,
+    }
+}
+
 /// Writes one archive entry to a new file, checking its size and hash; the
 /// file appears under its name only once it is complete and verified.
 fn extract_entry(archive: &Path, entry: &str, target: &Path, expected_sha256: &str, expected_size: u64) -> Result<(), String> {
@@ -779,6 +809,7 @@ fn extract_entry(archive: &Path, entry: &str, target: &Path, expected_sha256: &s
     let mut entry = zip.by_name(entry).map_err(|_| "整合包缺少计划中的覆盖文件")?;
     let parent = target.parent().ok_or("覆盖文件目标缺少父目录")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    crate::disk_space::require_import_space(expected_size, crate::disk_space::available_space(parent))?;
     let temporary = parent.join(format!(".pack-update-{}.part", uuid::Uuid::new_v4()));
     let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|e| e.to_string())?;
     let _removed = RemoveOnDrop(temporary.clone());
@@ -992,10 +1023,11 @@ async fn apply_inner(
         crate::instance_profiles::require_active_loader_folder(&config, &current)?;
         crate::instance_guards::require_install_root_stopped(state, &config)?;
     }
+    let added = growth(&prepared.disk, &steps, |step| step_size(&prepared, step));
     at(&live, "stage");
     let staged_state = state.clone();
     let staged_current = current.clone();
-    let stage = tokio::task::spawn_blocking(move || crate::instance_pack_update::stage_pack_update(&staged_state, &staged_current))
+    let stage = tokio::task::spawn_blocking(move || crate::instance_pack_update::stage_pack_update(&staged_state, &staged_current, added))
         .await
         .map_err(|error| crate::errors::AppError::internal(error.to_string()))??;
     require_copy_matches(&prepared.disk, &stage.files)?;

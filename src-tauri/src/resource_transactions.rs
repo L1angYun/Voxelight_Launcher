@@ -3,21 +3,22 @@
 use crate::{
     downloads::CANCELLED,
     errors::{AppError, AppResult},
-    file_inventory::{FileRecord, collect_files},
+    file_inventory::{FileRecord, REMOVED_UPDATE, collect_files},
     modrinth_api::{Version, api_json, client, compatible, modrinth_api, primary_file, project_versions, published_later, send_modrinth},
     resource_catalog::{ResourceInstall, ResourceProgress, local_resource_without_metadata},
     resource_downloads::{download_verified_progress, file_sha512, resource_sha512, same_name_error},
+    resource_history::{Journal, decode_journal, history_root, hold, journal_path, read_journal, save_journal},
     resource_request::{ResourceKind, identifier},
     resource_tasks::task_metadata, state::LauncherState,
     storage::{checked_absolute, linked, rename_owned_directory, retry_transient_io, safe_join, validate_id},
     version_context::MAX_METADATA_BYTES,
 };
 use futures_util::StreamExt;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs, future::Future,
-    io::{self, BufRead, BufReader, ErrorKind, Read},
+    io::{BufRead, BufReader, ErrorKind},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -128,20 +129,6 @@ struct Action {
     remove: Vec<(String, String)>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Journal {
-    id: String,
-    name: String,
-    created_at: String,
-    status: String,
-    directory: String,
-    projects: Vec<String>,
-    before_exists: bool,
-    before: Vec<FileRecord>,
-    after: Vec<FileRecord>,
-}
-
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceUpdate {
@@ -174,6 +161,8 @@ pub struct ResourceHistory {
     pub status: String,
     pub projects: Vec<String>,
     pub can_recover: bool,
+    /// What this update still takes on the drive.
+    pub size_bytes: u64,
 }
 
 #[derive(Serialize, Clone)]
@@ -765,15 +754,6 @@ fn actions(nodes: Vec<Node>, locals: &[LocalEntry]) -> Result<Vec<Action>, Strin
     Ok(output)
 }
 
-fn history_root(directory: &Path) -> Result<PathBuf, String> {
-    checked_absolute(directory)?;
-    let parent = directory.parent().ok_or("资源目录无效")?;
-    let name = directory
-        .file_name()
-        .and_then(|v| v.to_str())
-        .ok_or("资源目录标识无效")?;
-    safe_join(parent, &format!(".launcher-resource-history/{name}"))
-}
 /// Earlier versions could leave a transaction folder behind when an install
 /// failed before its journal was written. A missing journal alone does not
 /// distinguish those copies from a parked original. Inspect only ordinary
@@ -837,67 +817,6 @@ fn stage_kept_every_file(before: &[FileRecord], next: &[FileRecord], parked: &[F
     true
 }
 
-fn journal_path(root: &Path, id: &str) -> Result<PathBuf, String> {
-    uuid::Uuid::parse_str(id).map_err(|_| "资源事务标识无效")?;
-    safe_join(root, &format!("{id}/journal.json"))
-}
-// Two inventories of 100,000 paths, each up to 64 directories and a leaf.
-// validate_id limits each component to 160 bytes and excludes JSON escapes.
-const MAX_JOURNAL_BYTES: u64 = 2 * 100_000 * (65 * 161 + 192) + MAX_METADATA_BYTES as u64;
-
-fn save_journal(path: &Path, journal: &Journal) -> Result<(), String> {
-    checked_absolute(path)?;
-    let parent = path.parent().ok_or("事务日志目录无效")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let temp = safe_join(parent, &format!(".journal-{}.tmp", uuid::Uuid::new_v4()))?;
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|e| e.to_string())?;
-    let result = (|| {
-        let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer_pretty(&mut writer, journal).map_err(|e| e.to_string())?;
-        let file = writer.into_inner().map_err(|e| e.to_string())?;
-        let size = file.metadata().map_err(|e| e.to_string())?.len();
-        // Leave room for the longest status before moving the live directory.
-        if size + "recoveryRequired".len().saturating_sub(journal.status.len()) as u64 > MAX_JOURNAL_BYTES {
-            return Err("资源事务日志过大".into());
-        }
-        file.sync_all().map_err(|e| e.to_string())?;
-        drop(file);
-        fs::rename(&temp, path).map_err(|e| e.to_string())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
-}
-fn read_journal(path: &Path, directory: &Path) -> Result<Journal, String> {
-    checked_absolute(path)?;
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    decode_journal(BufReader::new(file), path, directory).map_err(|error| error.to_string())
-}
-
-fn decode_journal(reader: BufReader<fs::File>, path: &Path, directory: &Path) -> io::Result<Journal> {
-    let invalid = |message| io::Error::new(ErrorKind::InvalidData, message);
-    if reader.get_ref().metadata()?.len() > MAX_JOURNAL_BYTES {
-        return Err(invalid("资源事务日志过大".to_owned()));
-    }
-    let journal: Journal = serde_json::from_reader(reader.take(MAX_JOURNAL_BYTES)).map_err(|error| {
-        if error.is_io() {
-            error.into()
-        } else {
-            invalid("资源事务日志无效".to_owned())
-        }
-    })?;
-    // The instance can move. Its history folder binds the transaction, never the recorded path.
-    let root = history_root(directory).map_err(invalid)?;
-    if path != journal_path(&root, &journal.id).map_err(invalid)? {
-        return Err(invalid("资源事务目标目录校验失败".to_owned()));
-    }
-    Ok(journal)
-}
 fn inventory(directory: &Path) -> Result<Vec<FileRecord>, String> {
     if directory.exists() {
         collect_files(directory)
@@ -1223,7 +1142,7 @@ fn plan_rollback(
     } else if active.as_ref() == Some(&journal.after) {
         plan.preserve_live = Some(forward);
     } else {
-        return Err("资源目录在该操作后发生变化。为保留后来添加或修改的文件，拒绝自动回滚；旧目录仍完整保存在历史记录的 before 中。".into());
+        return Err("资源目录在该操作后发生变化。为保留后来添加或修改的文件，拒绝自动回滚；被替换的文件仍保存在历史记录的 before 中。".into());
     }
 
     if journal.before_exists {
@@ -1256,6 +1175,7 @@ fn recovery_incomplete(error: impl Into<String>) -> AppError {
 }
 
 pub(super) fn recover_one(live: &Path, id: &str) -> AppResult<RollbackResult> {
+    let _held = hold(&history_root(live).map_err(recovery_conflict)?).map_err(recovery_conflict)?;
     recover_one_using(live, id, rename_to_vacant, save_journal)
 }
 
@@ -1639,12 +1559,17 @@ where
         after,
     };
     let path = journal_path(&root, &id)?;
-    save_journal(&path, &journal).inspect_err(|_| restore())?;
+    let held = hold(&root).and_then(|held| save_journal(&path, &journal).map(|()| held));
+    let held = held.inspect_err(|_| restore())?;
     owned.preserve();
     if let Some(progress) = progress {
         progress.stage(state, "resource-commit", "提交已校验资源及必需前置");
     }
-    commit_using(directory, &transaction, &path, &mut journal, rename_owned_directory)?;
+    let committed = commit_using(directory, &transaction, &path, &mut journal, rename_owned_directory);
+    let changed = directory.to_owned();
+    let _ = tokio::task::spawn_blocking(move || crate::resource_history::tidy(&changed)).await;
+    drop(held);
+    committed?;
     Ok((id, output))
 }
 
@@ -1792,7 +1717,12 @@ pub(super) async fn update_one(
 }
 
 pub(super) fn history(directory: &Path) -> Result<Vec<ResourceHistory>, String> {
-    read_history(directory, false)
+    let root = history_root(directory)?;
+    let mut rows = read_history(directory, false)?;
+    for row in &mut rows {
+        row.size_bytes = crate::resource_history::folder_size(&root.join(&row.update_id));
+    }
+    Ok(rows)
 }
 
 fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, String> {
@@ -1832,11 +1762,15 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
             created_at: journal.created_at,
             status: journal.status,
             projects: journal.projects,
+            size_bytes: 0,
         }))
     };
     let mut output = Vec::new();
     for entry in entries {
         let folder = entry.map_err(|error| error.to_string())?.path();
+        if folder.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with(REMOVED_UPDATE)) {
+            continue;
+        }
         match read_entry(&folder) {
             Ok(Some(row)) => output.push(row),
             Ok(None) => {}
@@ -1853,25 +1787,41 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
 }
 
 pub(super) fn rollback(directory: &Path, id: &str) -> Result<RollbackResult, String> {
-    let path = journal_path(&history_root(directory)?, id)?;
+    let root = history_root(directory)?;
+    let path = journal_path(&root, id)?;
     let transaction = path.parent().ok_or("事务目录无效")?;
+    let _held = hold(&root)?;
     let mut journal = read_journal(&path, directory)?;
     if matches!(
         recovery_kind(&journal, transaction)?,
         Some(Recovery::Rollback)
     ) {
-        return recover_one(directory, id).map_err(|error| error.detail.unwrap_or(error.code));
+        return recover_one_using(directory, id, rename_to_vacant, save_journal).map_err(|error| error.detail.unwrap_or(error.code));
     }
     if journal.status != "committed" {
         return Err("此资源事务已经回滚或未成功提交".into());
     }
     require_no_pending(directory)?;
-    let plan = plan_rollback(directory, transaction, &journal)?;
+    let refilled = if snapshot(directory)?.as_ref() == Some(&journal.after) {
+        crate::resource_history::refill(directory, transaction, &journal)
+    } else {
+        Ok(())
+    };
+    let plan = match refilled.and_then(|()| plan_rollback(directory, transaction, &journal)) {
+        Ok(plan) => plan,
+        Err(error) => {
+            let _ = crate::resource_history::trim(transaction, &journal);
+            return Err(error);
+        }
+    };
     journal.status = "rollingBack".into();
     save_journal(&path, &journal)?;
     plan.execute(directory, rename_to_vacant)?;
     journal.status = "rolledBack".into();
     save_journal(&path, &journal)?;
+    if let Err(error) = crate::resource_history::trim(transaction, &journal) {
+        eprintln!("[voxelight/resources] cannot reduce {}: {error}", transaction.display());
+    }
     Ok(result(journal))
 }
 

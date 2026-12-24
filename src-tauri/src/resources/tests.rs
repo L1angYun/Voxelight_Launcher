@@ -145,6 +145,7 @@ fn a4_resource_writers_take_the_operation_lock_and_check_running_before_the_writ
         (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "resource_transactions::update_one("),
         (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "crate::curseforge_updates::update_one("),
         (modrinth, "pub async fn rollback_resource_update(", LOCK, "resource_transactions::rollback("),
+        (modrinth, "pub async fn clear_resource_update_history(", LOCK, "resource_history::clear("),
         (modrinth, "pub async fn toggle_resource(", LOCK, "move_toggled_resource(&source, &target)"),
         (modrinth, "async fn delete_local_resources_inner(", LOCK, "delete_batch_using("),
         (modrinth, "async fn delete_local_resources_inner(", LOCK, "fs::remove_file("),
@@ -442,6 +443,16 @@ fn deletion_publishes_only_complete_intents_and_reclaims_empty_stages() {
     recover_interrupted_deletions(&fixture.state);
     require_no_deletions(&fixture.game).unwrap();
     assert!(!stage.exists());
+
+    // A scanner held the folders when the record was gone already.
+    fs::create_dir_all(stage.join("mods")).unwrap();
+    let other = directory.join(format!("{DELETE_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(other.join("mods")).unwrap();
+    fs::write(other.join("note.txt"), b"user").unwrap();
+    recover_interrupted_deletions(&fixture.state);
+    assert!(!stage.exists());
+    assert!(other.join("mods").is_dir() && other.join("note.txt").is_file());
+    fs::remove_dir_all(&other).unwrap();
 }
 
 #[test]
@@ -4012,7 +4023,7 @@ fn c8_a_staged_replace_sets_aside_the_same_mod_but_refuses_another() {
         .join("mods");
     let transaction = history.join(journal["id"].as_str().unwrap());
     assert_eq!(
-        fs::read(transaction.join("staged-replaced").join("example.jar")).unwrap(),
+        fs::read(transaction.join("before").join("example.jar")).unwrap(),
         old_bytes,
         "the previous copy is in the journal"
     );

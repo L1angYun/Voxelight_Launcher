@@ -3,10 +3,10 @@
 use crate::{
     errors::instances::{TREE_SPECIAL_FILE, TREE_TOO_DEEP, TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES},
     staging::stage_token, state::LauncherState,
-    storage::{checked_absolute, safe_join, sha256},
+    storage::{checked_absolute, retry_transient_io, safe_join, sha256},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, io::{self, ErrorKind, Read}, path::Path};
 
 pub(crate) const MAX_TREE_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 pub(crate) const MAX_TREE_FILES: usize = 100_000;
@@ -67,7 +67,67 @@ pub(crate) fn require_staged_file(stage: &Path, relative: &str) -> Result<(), St
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InventoryScope {
     All,
+    /// Without the launcher's scratch and without the history of finished updates.
     Instance,
+    /// What `Instance` meant up to 0.8.0-beta.4: with that history.
+    InstanceAndHistory,
+}
+
+/// Updates of mods, resource packs and shaders keep what undoing them needs in here.
+pub(crate) const RESOURCE_HISTORY: &str = ".launcher-resource-history";
+/// An update being removed from the history, or what was in use then.
+pub(crate) const REMOVED_UPDATE: &str = ".removed-";
+
+pub(crate) fn is_resource_history(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.eq_ignore_ascii_case(RESOURCE_HISTORY))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpdateEnd {
+    /// It can still be undone.
+    Undoable,
+    /// It failed or was undone, so nothing depends on it.
+    Closed,
+}
+
+/// Whether an update in the history ended, or is a rest of one that was removed from it.
+pub(crate) fn finished_update(transaction: &Path) -> bool {
+    match update_end(transaction) {
+        Ok(None) => transaction.file_name().and_then(|name| name.to_str()).is_some_and(|name| stage_token(name, REMOVED_UPDATE).is_some())
+            && matches!(fs::symlink_metadata(transaction.join("journal.json")), Err(error) if error.kind() == ErrorKind::NotFound),
+        end => end.is_ok(),
+    }
+}
+
+/// The values at the start of a journal, before both file lists.
+pub(crate) fn journal_field<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| line.strip_prefix("  \"")?.strip_prefix(name)?.strip_prefix("\": \"")?.strip_suffix("\","))
+}
+
+/// The start of an update's journal, empty when it has none.
+pub(crate) fn journal_head(transaction: &Path) -> io::Result<String> {
+    let mut head = Vec::new();
+    match retry_transient_io(|| fs::File::open(transaction.join("journal.json"))) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        opened => {
+            opened?.take(16 * 1024).read_to_end(&mut head)?;
+        }
+    }
+    Ok(String::from_utf8_lossy(&head).into_owned())
+}
+
+/// How an update ended. Its files are then only copies for undoing it, while an interrupted
+/// update can hold the only mods an instance has. An error says that nobody can tell right now.
+pub(crate) fn update_end(transaction: &Path) -> io::Result<Option<UpdateEnd>> {
+    Ok(match journal_field(&journal_head(transaction)?, "status") {
+        Some("failed" | "recovered" | "rolledBack") => Some(UpdateEnd::Closed),
+        // Earlier versions could save this for a rollback that stopped halfway.
+        Some("committed") => match fs::symlink_metadata(transaction.join("rolled-forward")) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Some(UpdateEnd::Undoable),
+            found => found.map(|_| None)?,
+        },
+        _ => None,
+    })
 }
 
 pub(crate) fn is_runtime_scratch(path: &Path) -> bool {
@@ -146,9 +206,11 @@ pub(crate) fn collect_files_in_scope(
                 Err(error) => return Err(error.to_string()),
             };
             if metadata.is_dir() {
-                if depth == 1 && scope == InventoryScope::Instance
-                    && is_runtime_scratch(dir) && runtime_directory_name(&path)
-                {
+                let scratch = depth == 1 && scope != InventoryScope::All
+                    && is_runtime_scratch(dir) && runtime_directory_name(&path);
+                let finished = depth == 2 && scope == InventoryScope::Instance
+                    && dir.parent().is_some_and(is_resource_history) && finished_update(&path);
+                if scratch || finished {
                     continue;
                 }
                 visit(root, &path, depth + 1, files, total, walked, scope, control)?;
@@ -223,6 +285,10 @@ pub(crate) fn copy_into_owned_directory(
     copy_into_snapshot(source, destination, files, InventoryScope::Instance, None)
 }
 
+pub(crate) fn total_size(files: &[FileRecord]) -> u64 {
+    files.iter().fold(0, |total, file| total.saturating_add(file.size))
+}
+
 pub(crate) fn copy_into_snapshot(
     source: &Path,
     destination: &Path,
@@ -230,6 +296,8 @@ pub(crate) fn copy_into_snapshot(
     scope: InventoryScope,
     control: Option<&LauncherState>,
 ) -> Result<(), String> {
+    let drive = destination.ancestors().find(|folder| folder.is_dir());
+    crate::disk_space::require_import_space(total_size(files), drive.and_then(crate::disk_space::available_space))?;
     for record in files {
         if let Some(state) = control {
             sync_checkpoint(state)?;

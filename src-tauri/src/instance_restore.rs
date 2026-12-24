@@ -3,7 +3,7 @@
 use crate::{
     archives::{MAX_ZIP_ENTRIES, preflight_zip_file},
     errors::{AppError, AppResult},
-    file_inventory::{FileRecord, MAX_TREE_DEPTH, MAX_TREE_FILES, collect_files, collect_files_controlled, collect_instance_files_controlled, is_runtime_scratch, runtime_directory_name, sync_checkpoint},
+    file_inventory::{FileRecord, MAX_TREE_DEPTH, MAX_TREE_FILES, InventoryScope, RESOURCE_HISTORY, collect_files, collect_files_controlled, collect_files_in_scope, collect_instance_files_controlled, is_resource_history, is_runtime_scratch, runtime_directory_name, sync_checkpoint},
     instance_backups::{BackupManifest, InstanceBackup, backup_entry, backup_inner, read_backup, same_instance},
     instance_guards::{RESTORE_INTENT, RecoveryPaths, RestoreIdentity, RestoreIntent, RestoreKind, RestorePaths, backup_folder, directory_present, instance, intent_paths, pending_restore_tokens, read_intent, require_no_pending_conversion, validate_intent},
     loader_switch::{release_loader_parent, set_loader_parent_hidden},
@@ -75,9 +75,11 @@ pub(crate) fn written_after(root: &Path, time: std::time::SystemTime) -> bool {
                 return true;
             }
             if metadata.is_dir() {
-                // As in the instance inventory: launcher scratch is no part of it.
-                let scratch = depth == 1 && is_runtime_scratch(dir) && runtime_directory_name(&path);
-                if !scratch && visit(&path, depth + 1, walked, time) {
+                // As in the instance inventory: launcher scratch is no part of it. The
+                // inventory still finds an interrupted update in the history.
+                let left_out = depth == 1 && is_runtime_scratch(dir) && runtime_directory_name(&path)
+                    || depth == 0 && is_resource_history(&path);
+                if !left_out && visit(&path, depth + 1, walked, time) {
                     return true;
                 }
             } else if !metadata.is_file() || metadata.modified().map_or(true, |modified| modified > time) {
@@ -115,10 +117,11 @@ pub(crate) fn finish_restore_cleanup(
     if written_after(&live, locked) {
         return None;
     }
-    let files = collect_instance_files_controlled(&live, None).ok()?;
-    if published_hash(saved.token, &current, &files).ok()? != saved.published {
-        return None;
-    }
+    // Up to 0.8.0-beta.4 the history of finished updates was published too.
+    let files = [InventoryScope::Instance, InventoryScope::InstanceAndHistory].into_iter().find_map(|scope| {
+        let files = collect_files_in_scope(&live, scope, None).ok()?;
+        (published_hash(saved.token, &current, &files).ok()? == saved.published).then_some(files)
+    })?;
     if let Some((archive, original)) = previous {
         // Scratch an earlier game left is no part of the backup either.
         if !matches_original_inventory(&paths.previous, &original.files).ok()? {
@@ -137,6 +140,10 @@ pub(crate) fn finish_restore_cleanup(
             if std::io::copy(&mut entry, &mut hash).ok()? != file.size || format!("{:x}", hash.finalize()) != file.sha256 {
                 return None;
             }
+        }
+        // The swap was the last thing that ran before the launcher ended.
+        if !crate::resource_history::carry_over(&paths.previous, &live) {
+            return None;
         }
         // A second interruption now leaves a disposable stage.
         rename_owned_directory(&paths.previous, stage).ok()?;
@@ -763,12 +770,17 @@ pub(crate) fn matches_original_inventory(path: &Path, original: &[FileRecord]) -
             && components.next().is_some_and(|part| runtime_directory_name(Path::new(part.as_os_str())))
             && components.next().is_some()
     });
-    let actual = if contains_legacy_scratch {
-        collect_files(path)?
-    } else {
-        collect_instance_files_controlled(path, None)?
-    };
-    Ok(actual == original)
+    if contains_legacy_scratch {
+        return Ok(collect_files(path)? == original);
+    }
+    if collect_instance_files_controlled(path, None)? == original {
+        return Ok(true);
+    }
+    // Backups up to 0.8.0-beta.4 also hold the history of finished updates.
+    let with_history = original.iter().any(|file| {
+        file.relative.split('/').next().is_some_and(|name| name.eq_ignore_ascii_case(RESOURCE_HISTORY))
+    });
+    Ok(with_history && collect_files_in_scope(path, InventoryScope::InstanceAndHistory, None)? == original)
 }
 
 /// Recover only known layouts and never replace an unrelated or modified live
@@ -893,6 +905,10 @@ pub(crate) fn restore_inner_using(
     restored.game_directory = current.game_directory.clone();
     let token = Uuid::new_v4();
     let paths = RestorePaths::new(&directory, token)?;
+    let parent = directory.parent().ok_or("实例目录无效")?;
+    crate::disk_space::require_import_space(
+        crate::file_inventory::total_size(&metadata.files), crate::disk_space::available_space(parent),
+    )?;
     let mut staging = StagingDirectory::create_locked(paths.stage.clone())?;
     if directory_present(&paths.previous)? {
         return Err("恢复副本目录已存在".into());
@@ -939,6 +955,8 @@ pub(crate) fn restore_inner_using(
         move_dir,
         replace,
     )?;
+    // The previous folder stays, and with it what could not move.
+    let _ = crate::resource_history::carry_over(&paths.previous, &paths.live);
     Ok(RestoreResult {
         instance: restored,
         previous_backup,

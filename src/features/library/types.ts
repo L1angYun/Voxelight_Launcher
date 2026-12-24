@@ -68,6 +68,12 @@ export interface ResourceHistory {
   status: string;
   projects: string[];
   canRecover: boolean;
+  /** What the files kept for undoing it take. */
+  sizeBytes?: number;
+}
+export interface ClearedHistory {
+  removed: number;
+  freedBytes: number;
 }
 export interface RollbackResult {
   updateId: string;

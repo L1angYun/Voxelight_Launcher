@@ -321,6 +321,7 @@ export const requestGuardedCommands: ReadonlySet<string> = new Set([
   "check_launcher_update",
   "check_resource_updates",
   "clear_download_history",
+  "clear_resource_update_history",
   "clear_unfinished_downloads",
   "convert_managed_instance",
   "copy_instance",

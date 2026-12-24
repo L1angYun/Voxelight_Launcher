@@ -749,6 +749,38 @@ fn c10_the_copy_must_hold_what_the_plan_saw() {
 }
 
 #[test]
+fn an_update_needs_room_only_for_what_it_adds() {
+    let file = |size| Some(OnDisk { sha1: String::new(), sha512: String::new(), sha256: String::new(), size });
+    let disk = BTreeMap::from([
+        ("mods/a.jar".to_owned(), DiskPath { enabled: file(80), disabled: None }),
+        ("mods/b.jar".to_owned(), DiskPath { enabled: None, disabled: file(30) }),
+        ("mods/folder".to_owned(), DiskPath { enabled: file(u64::MAX), disabled: None }),
+    ]);
+    let step = |path: &str, action, disabled| Step { path: path.into(), action, disabled };
+    let grows = |steps: &[Step]| growth(&disk, steps, |_| 100);
+    assert_eq!(grows(&[step("mods/new.jar", Action::Add, false)]), 100);
+    assert_eq!(grows(&[step("Mods/A.jar", Action::Replace, false)]), 20, "names without case");
+    assert_eq!(grows(&[step("mods/b.jar", Action::Replace, true)]), 70);
+    assert_eq!(grows(&[step("mods/a.jar", Action::Remove, false)]), 0);
+    assert_eq!(grows(&[step("mods/folder", Action::Replace, false)]), 100, "a folder has no size");
+}
+
+/// The cache and the game folder can be on different drives, so each write looks at its own.
+#[test]
+fn every_new_file_looks_for_room_first() {
+    let source = crate::storage::executable_source(concat!(include_str!("pack_files.rs"), include_str!("pack_update.rs")));
+    for (function, write) in [
+        ("async fn fetch_verified(", "download.into_cache("),
+        ("async fn stage_copy(", "tokio::io::copy("),
+        ("fn extract_entry(", "output.write_all("),
+    ] {
+        let (_, body) = source.split_once(function).unwrap();
+        let (body, _) = body.split_once("\n}").unwrap();
+        assert!(body.find("require_import_space(").unwrap() < body.find(write).unwrap(), "{function}");
+    }
+}
+
+#[test]
 fn c10_the_update_runs_its_guards_before_it_writes() {
     let source = crate::storage::executable_source(include_str!("pack_update.rs"));
     let flat: String = source.split_whitespace().collect::<Vec<_>>().join(" ");

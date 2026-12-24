@@ -581,6 +581,72 @@ describe("instance content workspace", () => {
     expect(calls("list_resource_update_history")).toHaveLength(failScan ? 12 : 9);
   });
 
+  describe("Clearing the update history", () => {
+    const entry = (name: string, more: object) => ({
+      updateId: name, name, createdAt: "2026-10-01", projects: [], status: "committed", canRecover: false, ...more,
+    });
+    let history: Record<string, unknown[]>;
+    beforeEach(() => {
+      history = {
+        mod: [entry("Alpha", { sizeBytes: 3 * 1024 * 1024 }), entry("Stopped", { sizeBytes: 9 * 1024 * 1024, status: "recoveryRequired", canRecover: true })],
+        resourcepack: [entry("Beta", { sizeBytes: 1024 * 1024, status: "rolledBack" })],
+        shader: [],
+      };
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation(async (name, args) => {
+        const kind = String((args as { resourceType?: string })?.resourceType);
+        if (name === "list_resource_update_history") return history[kind];
+        if (name === "clear_resource_update_history") {
+          const ended = (history[kind] as { canRecover: boolean; sizeBytes: number }[]).filter((item) => !item.canRecover);
+          history[kind] = history[kind].filter((item) => !ended.includes(item as never));
+          return { removed: ended.length, freedBytes: ended.reduce((sum, item) => sum + item.sizeBytes, 0) };
+        }
+        return normal(name, args);
+      });
+    });
+    const clear = () => buttons().find((button) => button.textContent === "Clear history");
+
+    it("says what the finished updates take, asks first, and keeps an interrupted one", async () => {
+      await render();
+      await choose("Update history");
+      expect(container.textContent).toContain("4 MiB used by finished updates");
+      expect([...container.querySelectorAll(".vx-resource-row")].map((row) => row.textContent!.includes("MiB"))).toEqual([true, true, true]);
+      confirm.mockResolvedValueOnce(false);
+      await click("Clear history");
+      expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("4 MiB"), { tone: "danger" });
+      expect(calls("clear_resource_update_history")).toHaveLength(0);
+      await click("Clear history");
+      expect(calls("clear_resource_update_history").map(([, args]) => args)).toEqual(["mod", "resourcepack", "shader"]
+        .map((resourceType) => ({ versionId: "1.21.1", instanceId: "fixture", resourceType })));
+      expect(container.textContent).toContain("Update history cleared. 4 MiB freed.");
+      expect([...container.querySelectorAll(".vx-resource-row strong")].map((name) => name.textContent)).toEqual(["Stopped"]);
+      expect(clear()).toBeUndefined();
+    });
+
+    it("shows what is left after one folder could not be cleared", async () => {
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "clear_resource_update_history" && args?.resourceType === "resourcepack") throw { code: "app.expected", detail: "in use" };
+        return normal(name, args);
+      });
+      await render();
+      await choose("Update history");
+      await click("Clear history");
+      expect(container.querySelector('[role="alert"]')).not.toBeNull();
+      expect(container.textContent).not.toContain("Update history cleared");
+      expect([...container.querySelectorAll(".vx-resource-row strong")].map((name) => name.textContent)).toEqual(["Stopped", "Beta"]);
+      expect(clear()?.disabled).toBe(false);
+    });
+
+    it("offers nothing to clear without a finished update", async () => {
+      history = { mod: [history.mod[1]], resourcepack: [], shader: [] };
+      await render();
+      await choose("Update history");
+      expect(clear()).toBeUndefined();
+      expect(container.textContent).not.toContain("used by finished updates");
+    });
+  });
+
   describe("Update all", () => {
     const row = (name: string) => ({
       fileName: `${name.toLowerCase()}.jar`, name, currentVersion: "1.0.0", newVersion: "1.1.0",

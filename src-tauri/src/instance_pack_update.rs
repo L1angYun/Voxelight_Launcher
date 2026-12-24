@@ -2,8 +2,8 @@
 
 use crate::{
     errors::AppResult,
-    file_inventory::{FileRecord, InventoryScope, collect_files_controlled, collect_instance_files_controlled, copy_into_snapshot, sync_checkpoint},
-    instance_backups::{InstanceBackup, backup_inner, read_backup},
+    file_inventory::{FileRecord, InventoryScope, collect_files_controlled, collect_instance_files_controlled, copy_into_snapshot, sync_checkpoint, total_size},
+    instance_backups::{InstanceBackup, backup_inner, discard_backup, read_backup},
     instance_guards::{RecoveryPaths, RestoreIdentity, RestoreIntent, RestoreKind, RestorePaths, backup_folder, directory_present, intent_paths, read_intent},
     instance_restore::{SHARED_ROOT_RESTORE, identify_archive, pack_manifest_path, replace_registered_instance, restore_target, save_intent, swap_instance_directory_using, write_pack_manifest},
     models::Instance, staging::StagingDirectory, state::LauncherState, storage::rename_owned_directory,
@@ -64,8 +64,18 @@ pub(crate) fn pack_update_target(state: &LauncherState, current: &Instance) -> A
 }
 
 /// An automatic backup of the live directory, then a verified copy of it
-/// (instance scope) beside it, which the update changes.
-pub(crate) fn stage_pack_update(state: &LauncherState, current: &Instance) -> AppResult<PackStage> {
+/// (instance scope) beside it, which the update changes. The drive needs room for
+/// that copy and for the `added` bytes of new files.
+pub(crate) fn stage_pack_update(state: &LauncherState, current: &Instance, added: u64) -> AppResult<PackStage> {
+    stage_pack_update_using(state, current, added, &crate::disk_space::available_space)
+}
+
+pub(crate) fn stage_pack_update_using(
+    state: &LauncherState,
+    current: &Instance,
+    added: u64,
+    free_space: &dyn Fn(&Path) -> Option<u64>,
+) -> AppResult<PackStage> {
     let directory = pack_update_target(state, current)?;
     let folder = backup_folder(state, &current.id)?;
     // With no intent pending, a file list left by an update whose cleanup
@@ -87,6 +97,11 @@ pub(crate) fn stage_pack_update(state: &LauncherState, current: &Instance) -> Ap
     // the old directory is removed only while it still matches the copy.
     if files != backed_up.files {
         return Err(crate::errors::modpacks::PLAN_CHANGED.into());
+    }
+    let parent = directory.parent().ok_or("实例目录无效")?;
+    if let Err(error) = crate::disk_space::require_import_space(total_size(&files).saturating_add(added), free_space(parent)) {
+        let _ = discard_backup(state, &previous_backup);
+        return Err(error.into());
     }
     let staging = StagingDirectory::create_locked(paths.stage.clone())?;
     copy_into_snapshot(&directory, staging.path(), &files, InventoryScope::Instance, Some(state))?;
@@ -144,9 +159,10 @@ pub(crate) fn commit_pack_update_using(
     }
     swap_instance_directory_using(state, &folder, &intent, &paths, current, after, move_dir, replace)?;
     let _ = fs::remove_file(pack_manifest_path(&folder, token)?);
+    let carried = crate::resource_history::carry_over(&paths.previous, &paths.live);
     // The old directory goes only while it still is what the copy was made
     // from (the backup holds that); a change made during the update stays.
-    if directory_present(&paths.previous).unwrap_or(false)
+    if carried && directory_present(&paths.previous).unwrap_or(false)
         && collect_instance_files_controlled(&paths.previous, None).is_ok_and(|old| old == files)
     {
         // Removing a large folder takes a while. Under the stage's name, which
