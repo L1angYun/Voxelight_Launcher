@@ -151,7 +151,7 @@ assert(
 );
 assert(template.includes("${If} $DeleteAppDataCheckboxState = 1"), "Data deletion must remain an explicit opt-in");
 assert(
-  !/StrCpy\s+\$DeleteAppDataCheckboxState\s+1(?:\s|$)/m.test(template),
+  !/StrCpy\s+\$Delete\w+CheckboxState\s+1(?:\s|$)/m.test(template),
   "Delete-data must not be assigned as the default",
 );
 
@@ -597,6 +597,57 @@ assert(
 const english = fs.readFileSync(path.join(installerRoot, "languages", "English.nsh"), "utf8");
 const chinese = fs.readFileSync(path.join(installerRoot, "languages", "SimpChinese.nsh"), "utf8");
 const langKeys = (source) => new Set([...source.matchAll(/^LangString\s+(\w+)\s+/gm)].map((match) => match[1]));
+// Backups and server worlds exist nowhere else: deleting the settings must leave them, and
+// each goes only when its own box is ticked. The launcher has nothing in the roaming folder.
+{
+  const code = template.replace(/^\s*;.*$/gm, "");
+  const recursive = [...code.matchAll(/RmDir\s+\/r\s+"([^"]+)"/gi)].map((match) => match[1])
+    .filter((folder) => /APPDATA/i.test(folder));
+  assert.deepEqual(recursive, [
+    "${APPDATAFOLDER}\\$1", "${APPDATAFOLDER}\\${BACKUPSFOLDER}",
+    "${APPDATAFOLDER}\\${PROFILESFOLDER}", "${APPDATAFOLDER}\\${SERVERSFOLDER}",
+  ], "The uninstaller must not delete the whole data folder at once");
+  const removal = code.slice(code.indexOf("Section Uninstall")).replace(/\s+/g, " ");
+  for (const [state, folders] of [["DeleteBackups", ["BACKUPSFOLDER", "PROFILESFOLDER"]], ["DeleteServers", ["SERVERSFOLDER"]]]) {
+    for (const folder of folders) {
+      assert(
+        functionSource(template, "un.DeleteAppData").includes('${AndIf} $1 != "${' + folder + '}"'),
+        `Deleting the settings must keep ${folder}`,
+      );
+    }
+    const removed = folders.map((folder) => 'RmDir /r "${APPDATAFOLDER}\\${' + folder + '}"').join(" ");
+    assert(
+      removal.includes("${If} $" + state + "CheckboxState = 1 " + removed + " ${EndIf}"),
+      `${folders.join(" and ")} must go only when its own box is ticked`,
+    );
+  }
+  assert(
+    removal.includes("${If} $UpdateMode <> 1 SetShellVarContext current ${If} $DeleteBackupsCheckboxState = 1"),
+    "An update must delete no backups or servers",
+  );
+  // The settings go after the backups, so the icons stay exactly as long as a backup names them.
+  const settings = functionSource(template, "un.DeleteAppData").replace(/\s+/g, " ");
+  assert(
+    removal.includes("${If} $DeleteAppDataCheckboxState = 1 Call un.DeleteAppData ${EndIf} ${If} $DeleteServersCheckboxState = 1") &&
+      settings.includes('${If} ${FileExists} "${APPDATAFOLDER}\\${BACKUPSFOLDER}\\*.*" ${OrIf} ${FileExists} "${APPDATAFOLDER}\\${PROFILESFOLDER}\\*.*" StrCpy $2 "${ICONSFOLDER}" ${EndIf}') &&
+      settings.includes("${AndIf} $1 != $2 "),
+    "Kept backups must keep their icons",
+  );
+  assert(
+    settings.includes('${AndIfNot} ${FileExists} "${APPDATAFOLDER}\\$1\\state.json"'),
+    "Deleting the settings must keep the folder of another launcher",
+  );
+  const rust = (name) => fs.readFileSync(path.join(root, "src-tauri", "src", name), "utf8");
+  assert(template.includes('!define BACKUPSFOLDER "instance-backups"') &&
+    rust("instance_backups.rs").includes('data_dir.join("instance-backups")'), "The backups folder has another name");
+  assert(template.includes('!define PROFILESFOLDER "profile-backups"') &&
+    rust("instance_profiles.rs").includes('PROFILE_BACKUP_FOLDER: &str = "profile-backups"'), "The version profile backups have another name");
+  assert(template.includes('!define SERVERSFOLDER "servers"') &&
+    rust("server_manager.rs").includes('safe_join(&state.data_dir, "servers")'), "The servers folder has another name");
+  assert(template.includes('!define ICONSFOLDER "instance-icons"') &&
+    rust("instances.rs").includes('data_dir.join("instance-icons")'), "The icons folder has another name");
+  assert(rust("state.rs").includes('STATE_FILE: &str = "state.json"'), "The settings file has another name");
+}
 const englishKeys = langKeys(english);
 const chineseKeys = langKeys(chinese);
 for (const key of [
@@ -617,6 +668,8 @@ for (const key of [
   "chooseHowToInstall",
   "uninstallApp",
   "deleteAppData",
+  "deleteBackups",
+  "deleteServers",
 ]) {
   assert(englishKeys.has(key), `Missing English installer text: ${key}`);
   assert(chineseKeys.has(key), `Missing SimpChinese installer text: ${key}`);

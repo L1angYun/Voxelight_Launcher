@@ -459,16 +459,40 @@ FunctionEnd
 ; 1. Confirm uninstall page
 Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
+Var DeleteBackupsCheckbox
+Var DeleteBackupsCheckboxState
+Var DeleteServersCheckbox
+Var DeleteServersCheckboxState
+!define APPDATAFOLDER "$LOCALAPPDATA\${BUNDLEID}"
+!define BACKUPSFOLDER "instance-backups"
+!define PROFILESFOLDER "profile-backups"
+!define SERVERSFOLDER "servers"
+!define ICONSFOLDER "instance-icons"
 !define /ifndef WS_EX_LAYOUTRTL         0x00400000
+
+; One unticked box on the confirm page. $1 is the inner dialog, $5 its next free
+; line at 96 DPI.
+!macro UninstallCheckbox TEXT CONTROL
+  IntOp $8 $5 * $2
+  IntOp $8 $8 / 96
+  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "${TEXT}", i ${__NSD_CheckBox_STYLE}, i r4, i r8, i r6, i r7, p r1, i0, i0, i0) i .s'
+  Pop ${CONTROL}
+  SendMessage ${CONTROL} ${WM_SETFONT} $9 1
+  IntOp $5 $5 + 25
+!macroend
+
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
-Function un.ConfirmShow ; Add add a `Delete app data` check box
+Function un.ConfirmShow ; Add a check box for each kind of data
   ; $1 inner dialog HWND
   ; $2 window DPI
   ; $3 style
   ; $4 x
-  ; $5 y
+  ; $5 y of the next box, before DPI
   ; $6 width
   ; $7 height
+  ; $8 y
+  ; $9 font
+  SetShellVarContext current
   FindWindow $1 "#32770" "" $HWNDPARENT ; Find inner dialog
   System::Call "user32::GetDpiForWindow(p r1) i .r2"
   ${If} $(^RTL) = 1
@@ -478,22 +502,68 @@ Function un.ConfirmShow ; Add add a `Delete app data` check box
     StrCpy $3 "${__NSD_CheckBox_EXSTYLE}"
     IntOp $4 0 * $2
   ${EndIf}
-  IntOp $5 100 * $2
-  IntOp $6 400 * $2
+  StrCpy $5 100
+  IntOp $6 440 * $2
   IntOp $7 25 * $2
   IntOp $4 $4 / 96
-  IntOp $5 $5 / 96
   IntOp $6 $6 / 96
   IntOp $7 $7 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(deleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
-  Pop $DeleteAppDataCheckbox
-  SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
-  SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
+  SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $9
+  !insertmacro UninstallCheckbox "$(deleteAppData)" $DeleteAppDataCheckbox
+  ; Backups and server worlds exist nowhere else, so each is a choice of its own.
+  ${If} ${FileExists} "${APPDATAFOLDER}\${BACKUPSFOLDER}\*.*"
+  ${OrIf} ${FileExists} "${APPDATAFOLDER}\${PROFILESFOLDER}\*.*"
+    !insertmacro UninstallCheckbox "$(deleteBackups)" $DeleteBackupsCheckbox
+  ${EndIf}
+  ${If} ${FileExists} "${APPDATAFOLDER}\${SERVERSFOLDER}\*.*"
+    !insertmacro UninstallCheckbox "$(deleteServers)" $DeleteServersCheckbox
+  ${EndIf}
+  !insertmacro SetContext
   Call un.VoxelightPageShow
 FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
 Function un.ConfirmLeave
   SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
+  ${If} $DeleteBackupsCheckbox <> 0
+    SendMessage $DeleteBackupsCheckbox ${BM_GETCHECK} 0 0 $DeleteBackupsCheckboxState
+  ${EndIf}
+  ${If} $DeleteServersCheckbox <> 0
+    SendMessage $DeleteServersCheckbox ${BM_GETCHECK} 0 0 $DeleteServersCheckboxState
+  ${EndIf}
+FunctionEnd
+
+; Everything in the data folder except the backups with the icons they name, the servers, and the
+; folder of another launcher (VOXELIGHT_LAUNCHER_DATA_DIR).
+Function un.DeleteAppData
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $2 ""
+  ${If} ${FileExists} "${APPDATAFOLDER}\${BACKUPSFOLDER}\*.*"
+  ${OrIf} ${FileExists} "${APPDATAFOLDER}\${PROFILESFOLDER}\*.*"
+    StrCpy $2 "${ICONSFOLDER}"
+  ${EndIf}
+  FindFirst $0 $1 "${APPDATAFOLDER}\*"
+  ${DoWhile} $1 != ""
+    ${If} $1 != "."
+    ${AndIf} $1 != ".."
+    ${AndIf} $1 != "${BACKUPSFOLDER}"
+    ${AndIf} $1 != "${PROFILESFOLDER}"
+    ${AndIf} $1 != "${SERVERSFOLDER}"
+    ${AndIf} $1 != $2
+    ${AndIfNot} ${FileExists} "${APPDATAFOLDER}\$1\state.json"
+      ${If} ${FileExists} "${APPDATAFOLDER}\$1\*.*"
+        RmDir /r "${APPDATAFOLDER}\$1"
+      ${Else}
+        Delete "${APPDATAFOLDER}\$1"
+      ${EndIf}
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+  Pop $2
+  Pop $1
+  Pop $0
 FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -961,8 +1031,7 @@ Section Uninstall
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
   ${EndIf}
 
-  ; Delete app data if the checkbox is selected
-  ; and if not updating
+  ; Delete what the boxes on the confirm page name, and nothing while updating
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     ; Clear the install location $INSTDIR from registry
@@ -973,10 +1042,21 @@ Section Uninstall
     DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
     DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
-
+  ${EndIf}
+  ${If} $UpdateMode <> 1
     SetShellVarContext current
-    RmDir /r "$APPDATA\${BUNDLEID}"
-    RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ${If} $DeleteBackupsCheckboxState = 1
+      RmDir /r "${APPDATAFOLDER}\${BACKUPSFOLDER}"
+      RmDir /r "${APPDATAFOLDER}\${PROFILESFOLDER}"
+    ${EndIf}
+    ${If} $DeleteAppDataCheckboxState = 1
+      Call un.DeleteAppData
+    ${EndIf}
+    ${If} $DeleteServersCheckboxState = 1
+      RmDir /r "${APPDATAFOLDER}\${SERVERSFOLDER}"
+    ${EndIf}
+    ; Goes only once nothing is left in it.
+    RmDir "${APPDATAFOLDER}"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL

@@ -43,6 +43,11 @@ function makeFixture() {
       join(installerRoot, "languages", `${language}.nsh`),
     );
   }
+  // The template names the folders that these modules create.
+  mkdirSync(join(fixture, "src-tauri", "src"), { recursive: true });
+  for (const module of ["instance_backups.rs", "instance_profiles.rs", "instances.rs", "server_manager.rs", "state.rs"]) {
+    cpSync(join(root, "src-tauri", "src", module), join(fixture, "src-tauri", "src", module));
+  }
   for (const asset of installerAssets) {
     cpSync(
       join(root, "src-tauri", "installer", "windows", "assets", asset),
@@ -130,6 +135,23 @@ test("installer guard accepts the checked-in template", () => {
     const result = check(fixture);
     assert.equal(result.status, 0, result.output);
   });
+});
+
+test("installer guard keeps backups and servers out of the settings box", () => {
+  for (const [from, to, pattern] of [
+    ["${If} $DeleteBackupsCheckboxState = 1", "${If} $DeleteAppDataCheckboxState = 1", /BACKUPSFOLDER and PROFILESFOLDER must go only when its own box is ticked/],
+    ["${If} $DeleteServersCheckboxState = 1", "${If} $DeleteAppDataCheckboxState = 1", /SERVERSFOLDER must go only when its own box is ticked/],
+    ['${AndIf} $1 != "${PROFILESFOLDER}"', "", /Deleting the settings must keep PROFILESFOLDER/],
+    ['${AndIf} $1 != "${SERVERSFOLDER}"', "", /Deleting the settings must keep SERVERSFOLDER/],
+    ['"instance-backups"', '"backups"', /The backups folder has another name/],
+    ["${AndIf} $1 != $2", "", /Kept backups must keep their icons/],
+    ['${AndIfNot} ${FileExists} "${APPDATAFOLDER}\\$1\\state.json"', "", /must keep the folder of another launcher/],
+  ]) {
+    expectGuardFailure((fixture) => mutate(fixture, installer, (text) => {
+      assert.ok(text.includes(from), from);
+      return text.replace(from, () => to);
+    }), pattern);
+  }
 });
 
 test("installer guard rejects an unguarded remembered install folder", () => {

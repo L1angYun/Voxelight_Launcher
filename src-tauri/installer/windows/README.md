@@ -83,6 +83,9 @@ The corresponding license texts are distributed with the application in
   0.8.0-beta.2 installed one by one. `src-tauri/build.rs` now joins those
   texts into `THIRD_PARTY_LICENSES.txt`. It also deletes the folder named
   `%SystemDrive%` that an in-app update by a version up to 0.8.0-beta.3 left.
+- The uninstaller's data box no longer deletes the whole data folder. Instance
+  backups and managed servers have a box each, shown only when the folder
+  exists. All boxes start unticked, and `/S` and `/UPDATE` delete none of it.
 
 `VoxelightPages.nsh`, `VoxelightPalette.nsh`, both files under `languages/`, and
 the assets under `assets/` are Voxelight additions. `installer.nsi`, `utils.nsh`,

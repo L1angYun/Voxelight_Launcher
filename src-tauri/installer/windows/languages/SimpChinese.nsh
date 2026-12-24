@@ -38,7 +38,11 @@ LangString webview2DownloadSuccess ${LANG_SIMPCHINESE} "WebView2 引导程序下
 LangString webview2Downloading ${LANG_SIMPCHINESE} "正在下载 WebView2 引导程序…"
 LangString webview2InstallError ${LANG_SIMPCHINESE} "错误：安装 WebView2 失败，退出代码 $1"
 LangString webview2InstallSuccess ${LANG_SIMPCHINESE} "WebView2 安装成功"
-LangString deleteAppData ${LANG_SIMPCHINESE} "删除应用数据"
+LangString deleteAppData ${LANG_SIMPCHINESE} "删除设置、账户和缓存"
+
+LangString deleteBackups ${LANG_SIMPCHINESE} "删除启动器保存的所有备份"
+
+LangString deleteServers ${LANG_SIMPCHINESE} "删除启动器创建的服务端，包括其中的世界"
 
 LangString installerIdentity ${LANG_SIMPCHINESE} "Minecraft Java 启动器"
 

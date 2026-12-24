@@ -169,7 +169,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Gitee mirrors installers a
 | Game folders (versions, libraries, assets) | `%APPDATA%\.minecraft` by default. Use **Add or import** in the **Library** sidebar to add more. |
 
 - Encrypted secrets (see [Privacy](#privacy)) are left out of exported presets.
-- **Uninstalling** keeps launcher data unless you tick **Delete the application data**, which removes the launcher data folder above, including the instance backups, managed servers and Java runtimes kept there. Your game folders (versions, worlds, mods) stay.
+- **Uninstalling** keeps launcher data unless you tick one of the boxes: **Delete settings, accounts and caches** (also logs and Java runtimes), **Delete all backups the launcher keeps**, or **Delete the servers made in the launcher, including their worlds**. Your game folders (versions, worlds, mods) stay.
 - **Restore initial state** (**Settings → General**) clears settings, accounts, saved keys, instance registrations and the download history; your game files, instance backups and managed servers stay.
 - `VOXELIGHT_LAUNCHER_DATA_DIR` and `VOXELIGHT_LAUNCHER_GAME_DIR` point the launcher at another data or game directory for secondary profiles or testing. Setting only the game directory changes your usual settings, so set both.
 
