@@ -1,12 +1,8 @@
 //! Provider discovery and a bounded probe. Never dispatch launcher tools here.
 
-use super::{
-    controls, llm,
-    profiles::{Effort, Snapshot},
-    replay,
-    tools::{ToolSpec, ToolTier},
-    AssistantConnectionReport, AssistantFailure, AssistantModelInfo, AssistantModelList,
-    ASSISTANT_API_KEY_REQUIRED, ASSISTANT_API_KEY_UNCONFIRMED, ASSISTANT_PROVIDER_ERROR,
+use crate::{
+    assistant::{AssistantConnectionReport, AssistantFailure, AssistantModelInfo, AssistantModelList, controls, llm, profiles::{Effort, Snapshot}, replay, tools::{ToolSpec, ToolTier}},
+    errors::assistant::{ASSISTANT_API_KEY_REQUIRED, ASSISTANT_API_KEY_UNCONFIRMED, ASSISTANT_PROVIDER_ERROR},
 };
 use crate::{
     errors::{expected, AppResult},
@@ -20,7 +16,7 @@ use std::time::{Duration, Instant};
 impl AssistantFailure {
     pub(super) fn provider(status: Option<u16>, message: String) -> Self {
         Self {
-            kind: llm::classify_failure(status, &message).into(),
+            kind: crate::errors::assistant::classify_failure(status, &message).into(),
             status,
             message: String::new(),
         }

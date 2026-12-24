@@ -23,6 +23,10 @@ use std::{
 };
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
+use crate::errors::resources::{
+    DISCOVER_REQUEST_INVALID, MODRINTH_NOT_FOUND, MODRINTH_RATE_LIMITED, MODRINTH_READ_FAILED,
+    MODRINTH_UNREACHABLE, SEARCH_PAGE_LIMIT, VERSION_PAGE_LIMIT,
+};
 
 #[path = "resource_transactions.rs"]
 pub(crate) mod resource_transactions;
@@ -425,11 +429,6 @@ pub(super) fn client(state: &LauncherState, download: bool) -> Result<reqwest::C
         .map_err(|_| "无法建立 Modrinth 网络客户端".into())
 }
 
-pub(crate) const MODRINTH_UNREACHABLE: &str = "无法连接 Modrinth，请检查网络后重试";
-pub(crate) const MODRINTH_READ_FAILED: &str = "读取 Modrinth 响应失败，请重试";
-pub(crate) const MODRINTH_RATE_LIMITED: &str = "Modrinth 请求过于频繁，请稍后重试";
-pub(crate) const MODRINTH_NOT_FOUND: &str = "Modrinth 项目或版本不存在";
-
 /// The Modrinth API origin. Discover, installs and Lumen's approval cards share its cooldown.
 pub(crate) fn modrinth_origin() -> Result<String, String> {
     let base = reqwest::Url::parse(&modrinth_api()).map_err(|_| MODRINTH_UNREACHABLE)?;
@@ -461,7 +460,7 @@ pub(crate) async fn send_modrinth(
         .map_err(|error| crate::network::proxy_auth_code(&error)
             .unwrap_or_else(|| unavailable.into()))?;
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-        return Err(crate::network::Error::Authentication.code().into());
+        return Err(crate::errors::network::Error::Authentication.code().into());
     }
     if record_modrinth_limit(&origin, &response) {
         return Err(MODRINTH_RATE_LIMITED.into());
@@ -635,8 +634,6 @@ pub struct ResourceVersionPage {
     pub versions: Vec<ResourceVersion>,
     pub has_more: bool,
 }
-
-pub(crate) const VERSION_PAGE_LIMIT: &str = "资源版本分页超过上限，请打开项目页面查看更早版本";
 
 pub(crate) fn version_offset(value: Option<u32>) -> AppResult<usize> {
     let offset = value.unwrap_or(0) as usize;
@@ -1212,7 +1209,7 @@ pub(crate) fn resource_parts(state: &LauncherState, directory: &Path) -> Option<
 /// HTTP status and for what the HTTP library reports in English (a dropped
 /// connection, a broken body); the launcher's own messages stay as they are.
 pub(crate) fn transfer_message(error: String, source: &str) -> String {
-    if error == crate::network::Error::Authentication.code() {
+    if error == crate::errors::network::Error::Authentication.code() {
         return error;
     }
     if let Some(rest) = error.strip_prefix("下载失败（HTTP ") {
@@ -1335,7 +1332,7 @@ async fn download_resumable(
             failures += 1;
         }
         // No retry changes these answers, as before C9: they end the download.
-        let settled = error == crate::network::Error::Authentication.code()
+        let settled = error == crate::errors::network::Error::Authentication.code()
             || refused(&error)
             || error == crate::parts::SIZE_MISMATCH
             || error == crate::parts::OVERRUN
@@ -1445,7 +1442,7 @@ async fn download_verified_progress(
             let response = crate::parts::transfer_response(
                 crate::parts::within_stall(&control, client.get(url.clone()).send()).await?,
             ).map_err(|error| {
-                if error == crate::network::Error::Authentication.code() {
+                if error == crate::errors::network::Error::Authentication.code() {
                     DownloadAttemptError::Fatal(error)
                 } else {
                     DownloadAttemptError::Retry("下载 Modrinth 资源失败，请重试".into())
@@ -2411,10 +2408,6 @@ pub(crate) const SEARCH_LIMIT_MAX: u32 = 50;
 /// CurseForge indexes search results from zero and rejects index + pageSize
 /// above 10000; Modrinth paging is bounded the same way for the launcher.
 pub(crate) const SEARCH_INDEX_LIMIT: u64 = 10_000;
-pub(crate) const SEARCH_PAGE_LIMIT: &str = "搜索分页超过 10000 项限制";
-/// Prefix of a Discover request refused before anything was sent; the rest
-/// names the invalid part.
-pub(crate) const DISCOVER_REQUEST_INVALID: &str = "资源搜索请求无效：";
 const MOD_LOADER_CATEGORIES: [&str; 4] = ["fabric", "forge", "neoforge", "quilt"];
 
 pub(crate) fn invalid_request(reason: impl std::fmt::Display) -> String {

@@ -867,7 +867,7 @@ fn unsupported_forge_is_readable_in_a_lock_but_refused_in_an_update() {
     ]);
     let _api = Api::at(&api);
     let error = runtime().block_on(prepare(&fixture.state, "test", "newver", None)).err();
-    assert_eq!(error.as_deref(), Some(crate::loaders::LOADER_BUILD_UNSUPPORTED));
+    assert_eq!(error.as_deref(), Some(crate::errors::loaders::LOADER_BUILD_UNSUPPORTED));
     assert_eq!(api.count(), 2);
 }
 

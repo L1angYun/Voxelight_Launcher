@@ -919,7 +919,7 @@ fn c7_instance_launcher_proxy_mode_reaches_the_response_file() {
     let https = Config { proxy_scheme: "https".into(), ..config.clone() };
     assert_eq!(
         launch_proxy_args(&https, Some(&launcher), &[]),
-        Err(crate::network::Error::TlsInheritance.code().to_owned())
+        Err(crate::errors::network::Error::TlsInheritance.code().to_owned())
     );
 }
 

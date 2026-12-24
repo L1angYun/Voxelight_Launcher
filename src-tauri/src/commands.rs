@@ -449,7 +449,7 @@ fn prepare_config_for_save(config: &mut Config, preserve_appearance: bool) -> Re
         return Err("下载源无效".into());
     }
     if config.assistant_base_url.chars().any(char::is_control) {
-        return Err(crate::assistant::ASSISTANT_INVALID_BASE_URL.into());
+        return Err(crate::errors::assistant::ASSISTANT_INVALID_BASE_URL.into());
     }
     config.assistant_base_url = config.assistant_base_url.trim().to_owned();
     config.assistant_model = config.assistant_model.trim().to_owned();
@@ -589,7 +589,7 @@ fn save_config_candidate(
             .map_err(|error| error.code().to_owned())?
             .is_empty()
         {
-            return Err(crate::network::Error::TlsInheritance.code().to_owned());
+            return Err(crate::errors::network::Error::TlsInheritance.code().to_owned());
         }
         if data.config.use_patched_lwjgl && !config.use_patched_lwjgl {
             // An older game may still exit after the player switches the setting back on.
@@ -2240,7 +2240,7 @@ fn copy_profile_base(
             return Ok(candidate);
         }
     }
-    Err(crate::instances::BASE_VERSION_UNKNOWN.into())
+    Err(crate::errors::instances::BASE_VERSION_UNKNOWN.into())
 }
 
 /// Without a replacement base, only the id and a self-referencing jar change.

@@ -848,7 +848,7 @@ fn r9_only_a_committed_truncation_keeps_the_session_after_approval() {
         let answer = run(decision(&id, &handle, &["w"], &[])).unwrap();
         assert_eq!(
             answer.error.unwrap().code,
-            crate::assistant::ASSISTANT_REPLY_TRUNCATED
+            crate::errors::assistant::ASSISTANT_REPLY_TRUNCATED
         );
         assert_eq!(answer.traces[0].status, "approved");
         assert!(answer.handle.is_none());

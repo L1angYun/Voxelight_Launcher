@@ -309,7 +309,7 @@ fn a_probe_requires_a_valid_manifest_even_for_a_json_response() {
 
 #[test]
 fn the_proxy_probe_rejects_an_unlabelled_login_page_and_preserves_auth_errors() {
-    use crate::network::Error;
+    use crate::errors::network::Error;
     let server = ProbeServer::new(Route::Body("<html>Sign in</html>"), Route::Status(407));
     let client = crate::storage::test_client();
     let probe = |route| {
@@ -331,7 +331,7 @@ fn a_server_cooldown_does_not_report_a_broken_proxy() {
     assert_eq!(server.requests().len(), 1);
     assert_eq!(skipped.code(), "proxy.testUnavailable");
     assert_eq!(first, skipped);
-    assert!(crate::network::Error::is_code(skipped.code()));
+    assert!(crate::errors::network::Error::is_code(skipped.code()));
 }
 
 #[test]

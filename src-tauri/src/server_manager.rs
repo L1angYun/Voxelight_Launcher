@@ -27,6 +27,10 @@ use tokio::{
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::mpsc,
 };
+use crate::errors::server_manager::{
+    CONSOLE_TIMEOUT, EULA_NOT_RESTORED, IMPORTED_JAR_MISSING, IMPORTED_RECORD_INVALID, PROCESS_UNVERIFIED,
+    SERVER_STILL_RUNNING, SETTINGS_NOT_RESTORED,
+};
 
 const EULA_URL: &str = "https://www.minecraft.net/en-us/eula";
 const LOG_LIMIT: u64 = 5 * 1024 * 1024;
@@ -159,11 +163,6 @@ pub struct ServerStateEvent {
     pub pid: Option<u32>,
     pub exit_code: Option<i32>,
 }
-pub(crate) const CONSOLE_TIMEOUT: &str = "服务端控制台写入超时，请尝试强制停止服务端";
-pub(crate) const PROCESS_UNVERIFIED: &str = "无法确认服务端进程状态";
-pub(crate) const EULA_NOT_RESTORED: &str = "无法还原 eula.txt：";
-pub(crate) const SETTINGS_NOT_RESTORED: &str = "无法替换服务端配置，且无法还原 server.properties";
-pub(crate) const SERVER_STILL_RUNNING: &str = "此服务端仍在其他启动器会话中运行，请先停止该进程，PID ";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1315,10 +1314,6 @@ fn runnable_jar(name: &str) -> bool {
         && name.to_ascii_lowercase().ends_with(".jar")
         && validate_id(name).is_ok()
 }
-
-pub(crate) const IMPORTED_JAR_MISSING: &str = "找不到导入的服务端 JAR，请重新导入此服务端";
-pub(crate) const IMPORTED_ARGS_MISSING: &str = "找不到导入服务端的 win_args.txt 参数文件，请重新导入此服务端";
-pub(crate) const IMPORTED_RECORD_INVALID: &str = "导入的服务端记录无效，请重新导入";
 
 const ARGFILE_SPILL_CHARS: usize = 16_000;
 

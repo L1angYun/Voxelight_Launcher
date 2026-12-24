@@ -1,9 +1,9 @@
 //! The saved destination and the protected key are separate authorities.
 //! Only a current snapshot may join them, immediately before a request.
 
-use super::{
-    is_loopback_url, llm, validate_base_url, validate_provider, SavedKey, ASSISTANT_API_KEY_REQUIRED,
-    ASSISTANT_API_KEY_UNCONFIRMED, ASSISTANT_INVALID_BASE_URL, ASSISTANT_SECRET_KEY, KEY_WRITE,
+use crate::{
+    assistant::{ASSISTANT_SECRET_KEY, KEY_WRITE, SavedKey, is_loopback_url, llm, validate_base_url, validate_provider},
+    errors::assistant::{ASSISTANT_API_KEY_REQUIRED, ASSISTANT_API_KEY_UNCONFIRMED, ASSISTANT_INVALID_BASE_URL},
 };
 use crate::{
     models::Config,

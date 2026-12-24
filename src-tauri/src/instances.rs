@@ -21,6 +21,11 @@ use std::{
 use tauri::State;
 use uuid::Uuid;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
+use crate::errors::instances::{
+    BACKUP_CHANGED, BACKUP_NO_SPACE_AVAILABLE, BACKUP_NO_SPACE_NEEDED, BACKUP_NO_SPACE_PREFIX,
+    BASE_VERSION_UNKNOWN, LINKS_REFUSED, LOADER_BACKUP_FAILED_PREFIX, TREE_SPECIAL_FILE, TREE_TOO_DEEP,
+    TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES,
+};
 
 const MAX_TREE_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_TREE_FILES: usize = 100_000;
@@ -29,20 +34,6 @@ const MAX_TREE_DEPTH: usize = 64;
 /// match what was read; the server import names these for its own users.
 pub(crate) const COPY_CHANGED: &str = "复制期间实例文件发生变化，请关闭游戏后重试。原实例未改变。";
 pub(crate) const COPY_MISMATCH: &str = "实例副本校验失败，原实例未改变";
-pub(crate) const BASE_VERSION_UNKNOWN: &str = "无法确定此实例的基础 Minecraft 版本，请先确认对应版本配置文件存在";
-pub(crate) const LOADER_BACKUP_FAILED_PREFIX: &str = "更换加载器前备份实例失败：";
-/// Why an instance inventory or archive cannot be made. errors.rs gives each
-/// a loader-switch code, so the user learns why the backup was refused.
-pub(crate) const LINKS_REFUSED: &str = "拒绝通过符号链接或目录联接访问实例文件";
-pub(crate) const TREE_SPECIAL_FILE: &str = "实例包含不支持的特殊文件";
-pub(crate) const TREE_TOO_DEEP: &str = "实例目录层级超过 64，拒绝继续扫描";
-pub(crate) const TREE_TOO_MANY_ENTRIES: &str = "实例文件和目录超过 200000 项，请先整理后重试";
-pub(crate) const TREE_TOO_MANY_FILES: &str = "实例文件超过 100000 个，请先整理后重试";
-pub(crate) const TREE_TOO_LARGE: &str = "实例超过 32 GiB，请使用系统备份工具处理";
-pub(crate) const BACKUP_CHANGED: &str = "备份期间实例文件发生变化，请关闭游戏后重试";
-pub(crate) const BACKUP_NO_SPACE_PREFIX: &str = "备份所在磁盘可用空间不足：";
-const BACKUP_NO_SPACE_NEEDED: &str = "需要约 ";
-const BACKUP_NO_SPACE_AVAILABLE: &str = " MB，可用 ";
 const MIB: u64 = 1024 * 1024;
 /// Left free on the backup drive, so a backup never fills the system drive.
 const BACKUP_SPACE_RESERVE: u64 = 256 * MIB;
@@ -3987,15 +3978,6 @@ fn require_backup_space(needed: u64, available: Option<u64>) -> Result<(), Strin
     }
 }
 
-/// The needed and available MB a free-space refusal names, for errors.rs.
-pub(crate) fn backup_space_shortfall(reason: &str) -> Option<(u64, u64)> {
-    let rest = reason
-        .strip_prefix(BACKUP_NO_SPACE_PREFIX)?
-        .strip_prefix(BACKUP_NO_SPACE_NEEDED)?;
-    let (needed, available) = rest.split_once(BACKUP_NO_SPACE_AVAILABLE)?;
-    Some((needed.parse().ok()?, available.strip_suffix(" MB")?.parse().ok()?))
-}
-
 /// Free bytes the current user may write on the drive holding `directory`
 /// (an existing folder), or `None` when it cannot be read. The archive write
 /// then still fails safely and removes its partial file.
@@ -5248,7 +5230,7 @@ pub(crate) fn pack_update_target(state: &LauncherState, current: &Instance) -> A
         if error.detail.as_deref() == Some(SHARED_ROOT_RESTORE)
             || error.code == crate::errors::INSTANCE_SHARED_ROOT
         {
-            crate::errors::expected(crate::modpacks::pack_update::SHARED_ROOT)
+            crate::errors::expected(crate::errors::modpacks::SHARED_ROOT)
         } else {
             error
         }
@@ -5290,7 +5272,7 @@ pub(crate) fn stage_pack_update(state: &LauncherState, current: &Instance) -> Ap
     // The copy is of what the backup holds: recovery restores the backup, and
     // the old directory is removed only while it still matches the copy.
     if files != backed_up.files {
-        return Err(crate::modpacks::pack_update::PLAN_CHANGED.into());
+        return Err(crate::errors::modpacks::PLAN_CHANGED.into());
     }
     let staging = StagingDirectory::create_locked(paths.stage.clone())?;
     copy_into_snapshot(&directory, staging.path(), &files, InventoryScope::Instance, Some(state))?;
@@ -5322,13 +5304,13 @@ fn commit_pack_update_using(
     let PackStage { token, paths, mut staging, folder, original, previous_backup, files } = stage;
     let actual = collect_files_controlled(staging.path(), Some(state))?;
     if !same_files(&actual, expected) {
-        return Err(crate::modpacks::pack_update::STAGE_MISMATCH.into());
+        return Err(crate::errors::modpacks::STAGE_MISMATCH.into());
     }
     // The live directory must still be what was copied and backed up: the
     // intent describes it by that backup, and a change made meanwhile would
     // otherwise be parked out of sight.
     if collect_instance_files_controlled(&paths.live, Some(state))? != files {
-        return Err(crate::modpacks::pack_update::PLAN_CHANGED.into());
+        return Err(crate::errors::modpacks::PLAN_CHANGED.into());
     }
     let manifest_sha256 = write_pack_manifest(&folder, token, &actual)?;
     // The last point a cancel stops the update; the swap below runs to the end

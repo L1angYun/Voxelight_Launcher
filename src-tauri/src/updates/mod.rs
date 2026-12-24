@@ -421,7 +421,7 @@ impl UpdateService {
 /// Stable codes for the renderer; the message stays as the detail.
 pub(crate) fn check_error(detail: String) -> crate::errors::AppError {
     use crate::errors::AppError;
-    if crate::network::Error::is_code(&detail) {
+    if crate::errors::network::Error::is_code(&detail) {
         return AppError::new(detail);
     }
     let code = if detail.starts_with(checker::QUOTA_EXHAUSTED) || detail.starts_with(checker::GITEE_LIMITED) {
@@ -444,7 +444,7 @@ pub(crate) const SUPERSEDED: &str = "已有更新的检查，本次结果已忽�
 
 pub(crate) fn download_error(detail: String) -> crate::errors::AppError {
     use crate::errors::AppError;
-    if crate::network::Error::is_code(&detail) {
+    if crate::errors::network::Error::is_code(&detail) {
         return AppError::new(detail);
     }
     let code = match detail.as_str() {

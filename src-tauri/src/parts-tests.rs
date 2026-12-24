@@ -1295,7 +1295,7 @@ fn a_proxy_refusal_stops_other_helpers_from_retrying_the_range() {
     let hooks = Limited::new(3);
     let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
     let (result, _) = segmented_once(&server, &mut slot, whole.len() as u64, &hooks);
-    assert_eq!(result.unwrap_err(), crate::network::Error::Authentication.code());
+    assert_eq!(result.unwrap_err(), crate::errors::network::Error::Authentication.code());
     assert_eq!(server.count(), 3, "the successful helper must not retry the refused range");
     assert_eq!(hooks.connections.in_use(), 0);
 }

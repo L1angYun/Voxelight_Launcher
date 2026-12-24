@@ -622,12 +622,6 @@ pub(crate) async fn in_task<T>(
     state.control.during_cancellable_io(requests).await?
 }
 
-/// The answer to a 404: a project or file CurseForge no longer has.
-pub(crate) const NOT_FOUND: &str = "CurseForge 项目或文件不存在";
-pub(crate) const CF_UNREACHABLE: &str = "CurseForge 连接失败，请检查网络后重试";
-pub(crate) const CF_READ_FAILED: &str = "读取 CurseForge 数据失败";
-pub(crate) const CF_REFUSED: &str = "CurseForge 拒绝访问，请检查你自己的 API Key、账号权限或该资源的第三方分发授权";
-pub(crate) const CF_RATE_LIMITED: &str = "CurseForge 请求过于频繁，请稍后重试";
 /// Followed by the status and a closing parenthesis.
 pub(crate) const CF_HTTP_FAILED: &str = "CurseForge 请求失败（HTTP ";
 
@@ -727,7 +721,7 @@ async fn read_answer(response: reqwest::Response) -> Attempt {
     let status = response.status().as_u16();
     match status {
         407 => {
-            return Attempt::Fail(crate::network::Error::Authentication.code().into())
+            return Attempt::Fail(crate::errors::network::Error::Authentication.code().into())
         }
         401 | 403 => {
             return Attempt::Fail(
@@ -806,9 +800,6 @@ fn project_page(project: &Project) -> String {
         .map(str::to_owned)
         .unwrap_or_else(|| format!("https://www.curseforge.com/projects/{}", project.id))
 }
-/// Starts the refusal of a CurseForge file the launcher must not download:
-/// the file id follows, then a line break and the explanation.
-pub(crate) const MANUAL_DOWNLOAD: &str = "CurseForge 文件需要手动下载：";
 /// Single restricted-file predicate shared by dependency resolution, pinned
 /// validation, downloads, installs and update checks: third-party distribution
 /// disabled, missing/empty download URL, or URL outside the official CDN hosts.
@@ -820,9 +811,6 @@ fn distribution_error(project: &Project, file: &CfFile) -> String {
     format!("{MANUAL_DOWNLOAD}{}\n「{}」文件 {} 禁止第三方分发或未提供可用下载地址。请在项目页面手动下载授权文件并放入目标资源目录：{}。启动器不会拼接下载地址绕过限制。", file.id, project.name, file.id, page)
 }
 
-/// A required dependency cannot be fetched by the launcher. The JSON part is
-/// split off by `errors::expected` into `resource.dependencyManualDownload`.
-pub(crate) const DEPENDENCY_MANUAL_DOWNLOAD: &str = "CurseForge 必需前置需要手动下载：";
 fn dependency_manual_error(project: &Project, file: &CfFile, kind: ResourceKind) -> String {
     let page = project_page(project);
     let folder = kind.folder();
@@ -842,9 +830,6 @@ fn dependency_manual_error(project: &Project, file: &CfFile, kind: ResourceKind)
     )
 }
 
-/// A cross-category required dependency (e.g. a mod needed by a resource pack
-/// or shader) is not enabled in its own folder and must be installed first.
-pub(crate) const DEPENDENCY_INSTALL_FIRST: &str = "需要先安装跨分类必需前置：";
 fn dependency_install_first_error(project: &Project, dep_kind: Option<ResourceKind>) -> String {
     let folder = dep_kind.map(ResourceKind::folder).unwrap_or("");
     format!(
@@ -1886,7 +1871,7 @@ async fn download(
                 .map_err(|error| crate::network::proxy_auth_code(&error)
                     .unwrap_or_else(|| "CurseForge 下载连接失败".into()))?;
             if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-                return Err(crate::network::Error::Authentication.code().into());
+                return Err(crate::errors::network::Error::Authentication.code().into());
             }
             if !response.status().is_success() {
                 let http = crate::request_pacing::HttpFailure::from_response(&response);
@@ -2147,6 +2132,10 @@ fn set_aside_duplicate_mods(
 
 use crate::mod_metadata::refuse_duplicate_mod;
 use crate::resource_targets::{ManualDownload, ManualReason, ResourceTargetPlan, TargetCandidate, VersionLite};
+use crate::errors::curseforge::{
+    CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, DEPENDENCY_INSTALL_FIRST,
+    DEPENDENCY_MANUAL_DOWNLOAD, MANUAL_DOWNLOAD, NOT_FOUND,
+};
 
 async fn fetch_pinned_file(
     client: &reqwest::Client,
@@ -3264,7 +3253,7 @@ async fn newest_release(
             return Ok(best);
         }
     }
-    Err(crate::resources::VERSION_PAGE_LIMIT.into())
+    Err(crate::errors::resources::VERSION_PAGE_LIMIT.into())
 }
 
 fn version_label(file: &CfFile) -> String {
@@ -3315,7 +3304,7 @@ pub(crate) async fn curseforge_updates(
             Ok(Some(newest)) => newest,
             Ok(None) => continue,
             Err(error) if error == NOT_FOUND => continue,
-            Err(error) if error == crate::resources::VERSION_PAGE_LIMIT => {
+            Err(error) if error == crate::errors::resources::VERSION_PAGE_LIMIT => {
                 incomplete = true;
                 continue;
             }

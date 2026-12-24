@@ -2526,8 +2526,8 @@ async fn ensure_download_with_policy(
             }
             refetched |= discarded;
             let Err(error) = result else { return Ok(true) };
-            if matches!(&error, TransferError::Other(message) if message == crate::network::Error::Authentication.code()) {
-                return Err(crate::network::Error::Authentication.code().into());
+            if matches!(&error, TransferError::Other(message) if message == crate::errors::network::Error::Authentication.code()) {
+                return Err(crate::errors::network::Error::Authentication.code().into());
             }
             // No full URL: a signed query string must not reach the log.
             errors.push(format!("{}：{error}", candidate_label(&candidate.url, candidate.mirror)));
@@ -4915,7 +4915,7 @@ fn java_download_unavailable(error: &str) -> bool {
         return false;
     }
     // An unusable session client returns its proxy error before the first request.
-    if crate::network::Error::is_code(error) || error == "Mojang 未提供此 Java 主版本的运行时组件" {
+    if crate::errors::network::Error::is_code(error) || error == "Mojang 未提供此 Java 主版本的运行时组件" {
         return true;
     }
     // The download helpers aggregate all attempts. A later timeout must never

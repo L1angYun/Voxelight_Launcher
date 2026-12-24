@@ -684,7 +684,7 @@ fn update_reports_an_incomplete_scan_at_the_page_limit() {
         &state, &client, "fixture-key", 456, "1.21.1", Some("fabric"), Some(&example()),
     ));
     assert_eq!(api.count(), 10);
-    assert_eq!(result.err().as_deref(), Some(crate::resources::VERSION_PAGE_LIMIT));
+    assert_eq!(result.err().as_deref(), Some(crate::errors::resources::VERSION_PAGE_LIMIT));
 }
 
 #[test]
@@ -697,7 +697,7 @@ fn unpinned_install_reports_an_incomplete_scan_at_the_page_limit() {
     let error = run_api(&api, newest_release(
         &state, &client, "fixture-key", 456, "1.21.1", Some("fabric"), None,
     )).err().unwrap();
-    assert_eq!(error, crate::resources::VERSION_PAGE_LIMIT);
+    assert_eq!(error, crate::errors::resources::VERSION_PAGE_LIMIT);
     assert_eq!(api.count(), 10);
 }
 

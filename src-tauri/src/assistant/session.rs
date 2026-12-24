@@ -652,7 +652,7 @@ impl Sessions {
             let truncated = answer
                 .error
                 .as_ref()
-                .is_some_and(|error| error.code == super::ASSISTANT_REPLY_TRUNCATED);
+                .is_some_and(|error| error.code == crate::errors::assistant::ASSISTANT_REPLY_TRUNCATED);
             let visible = answer.reply.trim();
             if !visible.is_empty() && (answer.error.is_none() || truncated) {
                 slot.diagnosis = Some(Diagnosis {

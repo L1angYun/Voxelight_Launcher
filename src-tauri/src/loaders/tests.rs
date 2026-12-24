@@ -2011,7 +2011,7 @@ fn u7_optifine_import_into_an_instance_uses_the_jar_version_not_the_window() {
     // A refused backup hands the picked file back, so the window can
     // retry without a backup without asking for the file again.
     let refused = import
-        .find("if error.starts_with(crate::instances::LOADER_BACKUP_FAILED_PREFIX) {")
+        .find("if error.starts_with(crate::errors::instances::LOADER_BACKUP_FAILED_PREFIX) {")
         .unwrap();
     assert!(import[refused..].trim_start_matches(|c| c != '\n').trim_start()
         .starts_with("grants.restore(PathUse::OptifineInstaller, source.clone(), &window);"));

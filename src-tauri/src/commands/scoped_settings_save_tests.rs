@@ -2824,7 +2824,7 @@ fn n7_copying_a_complete_merged_profile_keeps_each_argument_once() {
     };
     assert_eq!(
         copy_profile_base(&root, &source_instance, "Merged Copy", &merged).unwrap_err(),
-        crate::instances::BASE_VERSION_UNKNOWN
+        crate::errors::instances::BASE_VERSION_UNKNOWN
     );
 }
 

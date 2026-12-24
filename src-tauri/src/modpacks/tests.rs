@@ -624,7 +624,7 @@ fn pack_import_rejects_an_unreadable_lock_before_installing_dependencies() {
         project_id: "pack".into(), version_id: "ver".into(), version_number: "a".repeat(257),
     };
     let error = block_on(import_inner(None, &state, &archive, None, None, false, Some(origin))).err().unwrap();
-    assert_eq!(error, pack_update::LOCK_INVALID);
+    assert_eq!(error, crate::errors::modpacks::LOCK_INVALID);
     drop(state);
     cleanup(&root);
 }
@@ -648,7 +648,7 @@ fn pack_import_rejects_an_oversized_lock_without_writing_it() {
         project_id: "pack".into(), version_id: "ver".into(), version_number: "1".into(),
     };
     let result = write_import_lock(&root, &staged, Some(&origin), &records, false);
-    assert_eq!(result.err().as_deref(), Some(pack_update::LOCK_INVALID));
+    assert_eq!(result.err().as_deref(), Some(crate::errors::modpacks::LOCK_INVALID));
     assert!(!root.join(".launcher-pack.json").exists());
     drop(state);
     cleanup(&root);
@@ -2077,7 +2077,7 @@ fn incoming_packs_refuse_unsupported_forge_before_processing_members() {
         block_on(mcbbs_into(&state, &archive, &stage, "mcbbs.packmeta", None, false)).err(),
         block_on(multimc_into(&state, &archive, &stage, "")).err(),
     ];
-    assert_eq!(errors.each_ref().map(Option::as_deref), [Some(crate::loaders::LOADER_BUILD_UNSUPPORTED); 4]);
+    assert_eq!(errors.each_ref().map(Option::as_deref), [Some(crate::errors::loaders::LOADER_BUILD_UNSUPPORTED); 4]);
     assert_eq!(api.count(), 0);
     assert!(fs::read_dir(stage).unwrap().next().is_none());
 }
@@ -2862,7 +2862,10 @@ fn c12_a_restricted_file_stops_the_install_before_any_download() {
 
 #[test]
 fn c12_curseforge_failures_in_modpack_flows_reach_the_ui_as_platform_codes() {
-    use crate::curseforge::{CF_HTTP_FAILED, CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND};
+    use crate::{
+        curseforge::CF_HTTP_FAILED,
+        errors::curseforge::{CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND},
+    };
     let http = format!("{CF_HTTP_FAILED}500）");
     for error in [CF_UNREACHABLE, CF_READ_FAILED, CF_REFUSED, CF_RATE_LIMITED, http.as_str()] {
         assert_eq!(crate::errors::expected(cf_platform(error.to_owned())).code, "modpack.platformUnavailable", "{error}");

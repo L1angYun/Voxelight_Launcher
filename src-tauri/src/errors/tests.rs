@@ -58,7 +58,7 @@ fn quick_play_failure_has_a_localizable_launch_error() {
 
 #[test]
 fn a_backup_of_changing_files_says_so_instead_of_an_unexpected_error() {
-    assert_eq!(expected(crate::instances::BACKUP_CHANGED).code, "backup.filesChanged");
+    assert_eq!(expected(crate::errors::instances::BACKUP_CHANGED).code, "backup.filesChanged");
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn fb_adopt_2_new_instance_and_folder_errors_have_stable_codes_and_params() {
 #[test]
 fn refusals_that_keep_files_have_stable_codes_and_paths() {
     assert_eq!(expected(CONVERSION_PENDING).code, "instance.conversionPending");
-    assert_eq!(expected(crate::modpacks::UNSUPPORTED_MMC_FORMAT).code, "modpack.unsupportedMmcFormat");
+    assert_eq!(expected(crate::errors::modpacks::UNSUPPORTED_MMC_FORMAT).code, "modpack.unsupportedMmcFormat");
     let rollback = format!("{LOADER_ROLLBACK_FAILED_PREFIX}reason（cause）");
     assert_eq!(expected(rollback.as_str()).code, "loader.switchRollbackFailed");
     let kept = expected(format!("{rollback}{LOADER_ROLLBACK_BACKUP_SEPARATOR}D:/backups/a.zip"));
@@ -135,7 +135,7 @@ fn resource_cancellation_has_a_stable_code() {
 
 #[test]
 fn clearing_downloads_while_busy_has_a_stable_code() {
-    assert_eq!(expected(crate::downloads::BUSY).code, "download.busy");
+    assert_eq!(expected(crate::errors::downloads::BUSY).code, "download.busy");
 }
 
 #[test]
@@ -159,17 +159,16 @@ fn reset_refusals_do_not_reuse_the_launcher_update_texts() {
 
 #[test]
 fn datapack_errors_map_to_stable_codes() {
-    assert_eq!(expected(crate::content::DATAPACK_INVALID).code, "datapack.invalid");
-    assert_eq!(expected(crate::content::DATAPACK_EXISTS).code, "datapack.exists");
-    assert_eq!(expected(crate::content::DATAPACK_NOT_FOUND).code, "datapack.notFound");
-    assert_eq!(expected(crate::content::DATAPACK_MANIFEST_CONFLICT).code, "datapack.manifestConflict");
+    assert_eq!(expected(crate::errors::content::DATAPACK_INVALID).code, "datapack.invalid");
+    assert_eq!(expected(crate::errors::content::DATAPACK_EXISTS).code, "datapack.exists");
+    assert_eq!(expected(crate::errors::content::DATAPACK_NOT_FOUND).code, "datapack.notFound");
+    assert_eq!(expected(crate::errors::content::DATAPACK_MANIFEST_CONFLICT).code, "datapack.manifestConflict");
 }
 
 #[test]
 fn microsoft_auth_constants_map_to_stable_error_codes() {
-    use crate::auth::{
-        APP_NOT_APPROVED, AUTH_RATE_LIMITED, CLIENT_MISSING, CLIENT_REJECTED, MC_EXCHANGE_FAILED,
-        XBOX_FAILED,
+    use crate::errors::auth::{
+        APP_NOT_APPROVED, AUTH_RATE_LIMITED, CLIENT_MISSING, CLIENT_REJECTED, MC_EXCHANGE_FAILED, XBOX_FAILED,
     };
     for (detail, code) in [
         (CLIENT_MISSING, "auth.clientIdRequired"),
@@ -292,7 +291,7 @@ fn expected_errors_have_stable_codes_and_legacy_detail() {
 
 #[test]
 fn u27_a_curseforge_file_to_download_by_hand_has_its_own_code_and_file_id() {
-    let detail = format!("{}8675309\n「Fixture」文件 8675309 禁止第三方分发或未提供可用下载地址。", crate::curseforge::MANUAL_DOWNLOAD);
+    let detail = format!("{}8675309\n「Fixture」文件 8675309 禁止第三方分发或未提供可用下载地址。", crate::errors::curseforge::MANUAL_DOWNLOAD);
     let error = expected(detail.clone());
     assert_eq!(error.code, "resource.manualDownload");
     assert_eq!(error.params["fileId"], "8675309");
@@ -347,7 +346,7 @@ fn curseforge_dependency_errors_have_stable_codes_and_params() {
 
     let install_first = format!(
         "{}「Entity Model Features」属于其他资源分类\t{}",
-        crate::curseforge::DEPENDENCY_INSTALL_FIRST,
+        crate::errors::curseforge::DEPENDENCY_INSTALL_FIRST,
         serde_json::json!({
             "name": "Entity Model Features",
             "folder": "mods",
@@ -361,7 +360,7 @@ fn curseforge_dependency_errors_have_stable_codes_and_params() {
 
     let manual = format!(
         "{}「Dependency」文件 dependency.jar（9001）禁止第三方分发\t{}",
-        crate::curseforge::DEPENDENCY_MANUAL_DOWNLOAD,
+        crate::errors::curseforge::DEPENDENCY_MANUAL_DOWNLOAD,
         serde_json::json!({
             "name": "Dependency",
             "file": "dependency.jar",
@@ -384,25 +383,29 @@ fn curseforge_dependency_errors_have_stable_codes_and_params() {
 #[test]
 fn c12_manual_download_and_non_release_errors_have_their_own_codes() {
     let list = "「Pack」 → mods/a.jar（https://www.curseforge.com/minecraft/modpacks/pack）";
-    let detail = format!("{}{list}", crate::modpacks::MANUAL_DOWNLOAD);
+    let detail = format!("{}{list}", crate::errors::modpacks::MANUAL_DOWNLOAD);
     let error = expected(detail.clone());
     assert_eq!(error.code, "modpack.manualDownload");
     assert_eq!(error.params["files"], list);
     assert_eq!(error.detail.as_deref(), Some(detail.as_str()));
-    assert_eq!(expected(crate::modpacks::NOT_RELEASE).code, "modpack.versionMismatch");
+    assert_eq!(expected(crate::errors::modpacks::NOT_RELEASE).code, "modpack.versionMismatch");
     assert_eq!(
-        expected(crate::modpacks::pack_update::MANUAL_DOWNLOAD_REQUIRED).code,
+        expected(crate::errors::modpacks::MANUAL_DOWNLOAD_REQUIRED).code,
         "modpack.manualDownloadRequired"
     );
-    assert_eq!(expected(crate::modpacks::pack_update::PACK_NOT_DOWNLOADABLE).code, "modpack.packNotDownloadable");
-    for missing in [crate::modpacks::MANIFEST_FILE_MISSING, crate::modpacks::MANIFEST_PROJECT_MISSING] {
+    assert_eq!(expected(crate::errors::modpacks::PACK_NOT_DOWNLOADABLE).code, "modpack.packNotDownloadable");
+    for missing in [crate::errors::modpacks::MANIFEST_FILE_MISSING, crate::errors::modpacks::MANIFEST_PROJECT_MISSING] {
         assert_eq!(expected(missing).code, "modpack.manifestMissing");
     }
 }
 
 #[test]
 fn v2_server_import_refusals_have_their_own_codes() {
-    use crate::server_manager::import::*;
+    use crate::errors::server_manager::{
+        IMPORT_ARGS_FILE, IMPORT_CHANGED, IMPORT_INSTALLER, IMPORT_JAR_NAME, IMPORT_LINKS, IMPORT_NEEDS_FOLDER,
+        IMPORT_NOT_JAR, IMPORT_NO_JAR, IMPORT_OWN_DATA, IMPORT_PROPERTIES, IMPORT_PROPERTIES_TEXT,
+        IMPORT_TOO_LARGE,
+    };
     for (detail, code) in [
         (IMPORT_INSTALLER, "server.importInstaller"),
         (IMPORT_ARGS_FILE, "server.importArgsFile"),
@@ -412,8 +415,8 @@ fn v2_server_import_refusals_have_their_own_codes() {
         (IMPORT_LINKS, "server.importLinks"),
         (IMPORT_TOO_LARGE, "server.importTooLarge"),
         (IMPORT_CHANGED, "server.importChanged"),
-        (crate::server_manager::IMPORTED_JAR_MISSING, "server.importedJarMissing"),
-        (crate::server_manager::IMPORTED_RECORD_INVALID, "server.importedRecordInvalid"),
+        (crate::errors::server_manager::IMPORTED_JAR_MISSING, "server.importedJarMissing"),
+        (crate::errors::server_manager::IMPORTED_RECORD_INVALID, "server.importedRecordInvalid"),
         (IMPORT_NEEDS_FOLDER, "server.importNeedsFolder"),
         (IMPORT_PROPERTIES_TEXT, "server.importPropertiesText"),
         (IMPORT_JAR_NAME, "server.importJarName"),
@@ -454,7 +457,7 @@ fn assistant_provider_errors_expose_kind_status_and_message() {
 
 #[test]
 fn mcp_server_failures_have_their_own_codes() {
-    use crate::assistant::mcp::{bind_failed, MCP_FAILED, MCP_NOT_RUNNING};
+    use crate::errors::assistant::{MCP_FAILED, MCP_NOT_RUNNING, bind_failed};
     for error in [
         std::io::Error::from(std::io::ErrorKind::AddrInUse),
         std::io::Error::from(std::io::ErrorKind::PermissionDenied),
@@ -476,10 +479,9 @@ fn mcp_server_failures_have_their_own_codes() {
 
 #[test]
 fn u7_optifine_loader_switch_and_args_file_errors_have_stable_codes() {
-    use crate::loaders::{
-        optifine_version_mismatch, OPTIFINE_CHANGED, OPTIFINE_FILENAME_INVALID,
-        OPTIFINE_INVALID, OPTIFINE_NAME_INVALID, OPTIFINE_NOT_JAR, OPTIFINE_ONLINE_UNAVAILABLE,
-        OPTIFINE_OPEN_FAILED, OPTIFINE_READ_FAILED, OPTIFINE_SIZE_INVALID,
+    use crate::{
+        errors::loaders::{OPTIFINE_CHANGED, OPTIFINE_FILENAME_INVALID, OPTIFINE_INVALID, OPTIFINE_NAME_INVALID, OPTIFINE_NOT_JAR, OPTIFINE_ONLINE_UNAVAILABLE, OPTIFINE_OPEN_FAILED, OPTIFINE_READ_FAILED, OPTIFINE_SIZE_INVALID},
+        loaders::optifine_version_mismatch,
     };
     for detail in [
         OPTIFINE_READ_FAILED,
@@ -513,10 +515,10 @@ fn u7_optifine_loader_switch_and_args_file_errors_have_stable_codes() {
     assert_eq!(legacy.params["expected"], "1.20.4");
     let online = expected(OPTIFINE_ONLINE_UNAVAILABLE);
     assert_eq!(online.code, "loader.optifineOnlineUnavailable");
-    assert_eq!(expected(crate::loaders::LOADER_BUILD_UNSUPPORTED).code, "loader.buildUnsupported");
+    assert_eq!(expected(crate::errors::loaders::LOADER_BUILD_UNSUPPORTED).code, "loader.buildUnsupported");
     assert_eq!(online.detail.as_deref(), Some(OPTIFINE_ONLINE_UNAVAILABLE));
     assert_eq!(
-        expected(crate::instances::BASE_VERSION_UNKNOWN).code,
+        expected(crate::errors::instances::BASE_VERSION_UNKNOWN).code,
         "instance.baseVersionUnknown"
     );
     assert_eq!(
@@ -527,9 +529,9 @@ fn u7_optifine_loader_switch_and_args_file_errors_have_stable_codes() {
 
 #[test]
 fn u7_refused_pre_switch_backups_name_their_reason() {
-    use crate::instances::{
-        loader_backup_error, BACKUP_CHANGED, LINKS_REFUSED, TREE_SPECIAL_FILE, TREE_TOO_DEEP,
-        TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES,
+    use crate::{
+        errors::instances::{BACKUP_CHANGED, LINKS_REFUSED, TREE_SPECIAL_FILE, TREE_TOO_DEEP, TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES},
+        instances::loader_backup_error,
     };
     for (reason, code) in [
         (LINKS_REFUSED, "loader.switchBackupLinks"),
@@ -569,12 +571,13 @@ fn c5_memory_validation_errors_have_their_own_codes() {
 
 #[test]
 fn discover_failures_have_their_own_codes_and_keep_launcher_codes() {
-    use crate::curseforge::{
-        CF_HTTP_FAILED, CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND,
+    use crate::{
+        curseforge::CF_HTTP_FAILED,
+        errors::curseforge::{CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND},
     };
-    use crate::resources::{
-        curseforge_sort, modrinth_search_query, search_limit, search_offset, version_offset,
-        MODRINTH_NOT_FOUND, MODRINTH_RATE_LIMITED, MODRINTH_READ_FAILED, MODRINTH_UNREACHABLE,
+    use crate::{
+        errors::resources::{MODRINTH_NOT_FOUND, MODRINTH_RATE_LIMITED, MODRINTH_READ_FAILED, MODRINTH_UNREACHABLE},
+        resources::{curseforge_sort, modrinth_search_query, search_limit, search_offset, version_offset},
     };
     use DiscoverSource::{CurseForge, Modrinth};
     let window = search_offset(Some(9977), 24).unwrap_err();
@@ -601,7 +604,7 @@ fn discover_failures_have_their_own_codes_and_keep_launcher_codes() {
         (CurseForge, expected(format!("{CF_HTTP_FAILED}500）")), "discover.curseforgeFailed"),
         (CurseForge, expected("CurseForge 数据格式无法解析"), "discover.curseforgeFailed"),
         // Launcher-wide codes keep their own explanation.
-        (Modrinth, expected(crate::network::Error::Authentication.code()), "proxy.authentication"),
+        (Modrinth, expected(crate::errors::network::Error::Authentication.code()), "proxy.authentication"),
         (
             CurseForge,
             expected("请先在设置中保存你自己申请的 CurseForge API Key；不会使用其它启动器的 Key。"),
@@ -643,13 +646,12 @@ fn fb_launch_version_error_codes_map_stably() {
 
 #[test]
 fn r10_other_launcher_sources_have_translatable_codes() {
-    use crate::adopt::{
+    use crate::errors::adopt::{
         SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX,
         SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS,
-        SOURCE_NO_SPACE_PREFIX, SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_REQUIRES_LOADER_VERSION,
-        SOURCE_OVERLAPS_GAME_FOLDER,
-        SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY, SOURCE_UNAVAILABLE_PREFIX,
-        SOURCE_UNSUPPORTED,
+        SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_NO_SPACE_PREFIX, SOURCE_OVERLAPS_GAME_FOLDER,
+        SOURCE_REQUIRES_LOADER_VERSION, SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY,
+        SOURCE_UNAVAILABLE_PREFIX, SOURCE_UNSUPPORTED,
     };
     for (detail, code) in [
         (SOURCE_NOT_FOUND, "launcherSource.notFound"),

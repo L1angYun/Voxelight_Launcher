@@ -30,6 +30,13 @@ use crate::{
     path_grants::{PathGrants, PathUse},
     storage::{retry_transient_io, safe_join},
 };
+use crate::errors::adopt::{
+    SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX,
+    SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS,
+    SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_NO_SPACE_PREFIX, SOURCE_OVERLAPS_GAME_FOLDER,
+    SOURCE_REQUIRES_LOADER_VERSION, SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY,
+    SOURCE_UNAVAILABLE_PREFIX, SOURCE_UNSUPPORTED,
+};
 
 const MIB: u64 = 1024 * 1024;
 /// A scan may not spend longer than this on any one request.
@@ -63,26 +70,6 @@ const COPY_FILES: [&str; 2] = ["options.txt", "servers.dat"];
 pub(crate) const SOURCE_STATE_FILE: &str = "launcher-sources.json";
 const MAX_DISMISSED: usize = 1000;
 static DISMISS_LOCK: Mutex<()> = Mutex::new(());
-
-/// Coded failures. `errors.rs` turns each one into a translated message.
-pub(crate) const SOURCE_NOT_FOUND: &str = "launcherSource.notFound";
-pub(crate) const SOURCE_UNSUPPORTED: &str = "launcherSource.unsupported";
-pub(crate) const SOURCE_INSIDE_DATA: &str = "launcherSource.insideData";
-pub(crate) const SOURCE_OVERLAPS_GAME_FOLDER: &str = "launcherSource.overlapsGameFolder";
-pub(crate) const SOURCE_REQUIRES_VERSION: &str = "launcherSource.requiresVersion";
-pub(crate) const SOURCE_REQUIRES_LOADER_VERSION: &str = "launcherSource.requiresLoader";
-pub(crate) const SOURCE_CHANGED: &str = "launcherSource.changed";
-pub(crate) const SOURCE_LINKS: &str = "launcherSource.links";
-pub(crate) const SOURCE_NOT_INSTANCE: &str = "launcherSource.notAnInstance";
-pub(crate) const SOURCE_TOO_MANY: &str = "launcherSource.tooMany";
-pub(crate) const SOURCE_NO_SPACE_PREFIX: &str = "launcherSource.noSpace:";
-pub(crate) const SOURCE_TOO_LARGE_PREFIX: &str = "launcherSource.tooLarge:";
-pub(crate) const SOURCE_INVALID_PROFILE_PREFIX: &str = "launcherSource.invalidProfile:";
-pub(crate) const SOURCE_UNAVAILABLE_PREFIX: &str = "launcherSource.unavailable:";
-pub(crate) const SOURCE_DISMISS_FAILED_PREFIX: &str = "launcherSource.dismissFailed:";
-pub(crate) const SOURCE_KEPT_STAGE_PREFIX: &str = "无法提交导入的实例，完整暂存目录保留在";
-pub(crate) const SOURCE_KEPT_FILES_PREFIX: &str = "实例文件已完整保留在";
-pub(crate) const SOURCE_KEPT_SEPARATOR: &str = "：";
 
 /// Known places on this PC. The command layer reads the environment once;
 /// tests always pass a fixture, so no test depends on the real `%APPDATA%`.
@@ -734,9 +721,9 @@ fn multimc_source(root: &Path, picked: &Path) -> Result<LauncherSource, String> 
         .map_err(|error| invalid_profile(error))?;
     let (deps, ignored) = crate::modpacks::multimc_dependencies(&pack).map_err(|error| {
         match error.as_str() {
-            crate::modpacks::UNSUPPORTED_MMC_FORMAT
-            | crate::modpacks::MISSING_GAME_VERSION
-            | crate::modpacks::CONFLICTING_LOADERS => error,
+            crate::errors::modpacks::UNSUPPORTED_MMC_FORMAT
+            | crate::errors::modpacks::MISSING_GAME_VERSION
+            | crate::errors::modpacks::CONFLICTING_LOADERS => error,
             _ => invalid_profile(error),
         }
     })?;
@@ -1553,7 +1540,7 @@ fn copy_source_files(
     for (index, record) in files.iter().enumerate() {
         instances::sync_checkpoint(state)?;
         let from = safe_join(root, &record.relative).map_err(|error| {
-            if error == crate::instances::LINKS_REFUSED || error.contains("符号链接或目录联接") {
+            if error == crate::errors::instances::LINKS_REFUSED || error.contains("符号链接或目录联接") {
                 SOURCE_LINKS.to_owned()
             } else {
                 invalid_profile(error)

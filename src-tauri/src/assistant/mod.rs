@@ -26,17 +26,9 @@ use std::sync::Arc;
 use tauri::State;
 
 pub use mcp::{McpService, McpStatus};
+use crate::errors::assistant::ASSISTANT_INVALID_BASE_URL;
 
 pub(crate) const ASSISTANT_SECRET_KEY: &str = "assistant_api_key";
-pub(crate) const ASSISTANT_API_KEY_REQUIRED: &str = "请先在「设置 → Lumen 与 MCP」中保存你的 AI API Key";
-pub(crate) const ASSISTANT_API_KEY_UNCONFIRMED: &str = "请先确认是否将已保存的 API Key 用于当前助手地址";
-pub(crate) const ASSISTANT_MODEL_REQUIRED: &str = "请先在「设置 → Lumen 与 MCP」中填写模型名称";
-pub(crate) const ASSISTANT_INVALID_BASE_URL: &str = "助手 API 地址必须为 HTTPS 网址，或本机回环 HTTP（127.0.0.1 / localhost）";
-pub(crate) const ASSISTANT_PROVIDER_ERROR: &str = "AI 服务请求失败";
-pub(crate) const ASSISTANT_REPLY_TRUNCATED: &str = "assistant.replyTruncated";
-pub(crate) const ASSISTANT_TEXT_TOOL_CALL: &str = "assistant.textToolCall";
-pub(crate) const ASSISTANT_EMPTY_REPLY: &str = "assistant.emptyReply";
-pub(crate) const ASSISTANT_EMPTY_MESSAGE: &str = "请输入消息内容";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

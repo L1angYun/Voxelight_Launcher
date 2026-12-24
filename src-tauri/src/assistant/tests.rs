@@ -2504,7 +2504,7 @@ fn no_assistant_tool_offers_online_optifine_and_lumen_never_asks_to_approve_it()
     assert!(switch.description.contains("permanently lose"), "{}", switch.description);
     assert_eq!(
         tools::refusal_before_approval("change_instance_loader", &json!({ "instanceId": "inst-1", "loader": " OptiFine " })).as_deref(),
-        Some(crate::loaders::OPTIFINE_ONLINE_UNAVAILABLE)
+        Some(crate::errors::loaders::OPTIFINE_ONLINE_UNAVAILABLE)
     );
     assert!(tools::refusal_before_approval("change_instance_loader", &json!({ "instanceId": "inst-1", "loader": "fabric" })).is_none());
 
@@ -2527,7 +2527,7 @@ fn no_assistant_tool_offers_online_optifine_and_lumen_never_asks_to_approve_it()
         )
         .await;
         assert!(
-            matches!(&listed, Err(tools::ToolExecError::Failed(message)) if message == crate::loaders::OPTIFINE_ONLINE_UNAVAILABLE),
+            matches!(&listed, Err(tools::ToolExecError::Failed(message)) if message == crate::errors::loaders::OPTIFINE_ONLINE_UNAVAILABLE),
             "{listed:?}"
         );
 
@@ -2577,7 +2577,7 @@ fn no_assistant_tool_offers_online_optifine_and_lumen_never_asks_to_approve_it()
         assert!(response.pending_approvals.is_empty(), "{:?}", response.pending_approvals);
         let trace = response.traces.iter().find(|trace| trace.id == call_id).unwrap();
         assert_eq!(trace.status, "error");
-        assert_eq!(trace.summary, crate::loaders::OPTIFINE_ONLINE_UNAVAILABLE);
+        assert_eq!(trace.summary, crate::errors::loaders::OPTIFINE_ONLINE_UNAVAILABLE);
         assert_eq!(ctx.state.snapshot().unwrap().instances[0].loader, "fabric");
     });
 }

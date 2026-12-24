@@ -7,23 +7,13 @@
 use super::*;
 use sha2::Sha256;
 use crate::pack_update_plan::{self as planner, Action, DiskPath, OnDisk, Plan, Provided, Step};
+use crate::errors::modpacks::{
+    CONFLICT_CHOICE_INVALID, DEPENDENCY_DRIFT, LOCK_INVALID, MANUAL_DOWNLOAD_REQUIRED, NOT_NEWER,
+    PACK_NOT_DOWNLOADABLE, PLAN_CHANGED, STAGE_MISMATCH, UNMANAGED, VERSION_MISMATCH,
+};
 
 const LOCK: &str = ".launcher-pack.json";
 const MAX_LOCK_BYTES: u64 = 16 * 1024 * 1024;
-
-pub(crate) const UNMANAGED: &str = "此实例不是由启动器在线安装的整合包，无法更新";
-pub(crate) const PLAN_CHANGED: &str = "查看更新计划后实例文件发生了变化，请重新查看计划";
-pub(crate) const NOT_NEWER: &str = "所选版本不比当前版本新，整合包更新不会降级";
-pub(crate) const VERSION_MISMATCH: &str = "所选版本不属于这个整合包";
-pub(crate) const DEPENDENCY_DRIFT: &str = "实例的 Minecraft 版本或加载器与整合包记录不一致，无法生成更新计划";
-pub(crate) const CONFLICT_CHOICE_INVALID: &str = "冲突选择包含计划之外的文件";
-pub(crate) const STAGE_MISMATCH: &str = "更新副本与计划不一致，原实例未改变";
-pub(crate) const SHARED_ROOT: &str = "共享游戏根目录或启动器目录中的实例不能原地更新整合包";
-pub(crate) const LOCK_INVALID: &str = "新版本的文件记录无法写成有效的锁文件，原实例未改变";
-pub(crate) const MANUAL_DOWNLOAD_REQUIRED: &str = "更新需要的部分文件不允许启动器下载，请先手动放入，原实例未改变";
-/// The new version's pack ZIP itself may not be downloaded by the launcher; a
-/// hand-downloaded ZIP is no update, so the plan refuses instead of listing it.
-pub(crate) const PACK_NOT_DOWNLOADABLE: &str = "CurseForge 不允许启动器下载这个整合包版本，无法在线更新到它，原实例未改变";
 
 #[cfg(test)]
 type Hook = Box<dyn FnOnce() + Send>;
@@ -827,7 +817,7 @@ async fn curseforge_upstream(
     })?;
     let current = match crate::curseforge::in_task(state, crate::curseforge::pack_file(&session, project_id, installed)).await {
         Ok(current) => Some(current),
-        Err(error) if error == crate::curseforge::NOT_FOUND => None,
+        Err(error) if error == crate::errors::curseforge::NOT_FOUND => None,
         Err(error) => return Err(cf_platform(error)),
     };
     if current.as_ref().is_some_and(|current| !crate::curseforge::pack_newer(&file, current)) {

@@ -23,6 +23,7 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use Reply::{Json, Raw};
+use crate::errors::assistant::classify_failure;
 
 const KEY: &str = "Lumen-fixture-Check42";
 

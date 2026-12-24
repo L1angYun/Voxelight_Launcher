@@ -23,6 +23,11 @@ use std::{
 use tauri::{AppHandle, State};
 use tokio::io::AsyncWriteExt;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
+use crate::errors::modpacks::{
+    CONFLICTING_LOADERS, MANIFEST_FILE_MISSING, MANIFEST_PROJECT_MISSING, MANUAL_DOWNLOAD,
+    MISSING_GAME_VERSION, NOT_MRPACK, NOT_RELEASE, PLATFORM_INTERRUPTED, PLATFORM_REFUSED,
+    PLATFORM_UNREACHABLE, UNSUPPORTED_MMC_FORMAT,
+};
 
 #[path = "pack_update.rs"]
 pub(crate) mod pack_update;
@@ -263,12 +268,6 @@ async fn keep_project_icon(
         }
     }
 }
-
-pub(crate) const PLATFORM_UNREACHABLE: &str = "整合包平台连接失败，请检查网络";
-pub(crate) const NOT_MRPACK: &str = "所选版本不是标准 .mrpack 文件";
-/// Followed by the status and a hint.
-pub(crate) const PLATFORM_REFUSED: &str = "整合包平台请求失败（HTTP ";
-pub(crate) const PLATFORM_INTERRUPTED: &str = "整合包元数据传输失败";
 
 async fn json_response<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, String> {
     let response = crate::resources::send_modrinth(request, PLATFORM_UNREACHABLE).await?;
@@ -587,7 +586,7 @@ impl PackFileDownload<'_> {
                 };
                 let error = match result {
                     Ok(()) => return Ok(()),
-                    Err(error) if error == crate::network::Error::Authentication.code() => return Err(error),
+                    Err(error) if error == crate::errors::network::Error::Authentication.code() => return Err(error),
                     Err(error) => error,
                 };
                 let after = slot.as_ref().map(crate::parts::ResumablePart::mark);
@@ -695,7 +694,7 @@ async fn fetch_whole(
         return Err(format!("整合包文件下载失败（HTTP {}）", failure.status));
     }
     let response = crate::parts::transfer_response(within_stall(&control, request.send()).await?)
-        .map_err(|error| if error == crate::network::Error::Authentication.code() {
+        .map_err(|error| if error == crate::errors::network::Error::Authentication.code() {
             error
         } else {
             "整合包文件下载失败".into()
@@ -1403,14 +1402,6 @@ struct CurseEntry {
 fn default_true() -> bool {
     true
 }
-/// A detail prefix: an install needs files the launcher may not download.
-/// Followed by the list.
-pub(crate) const MANUAL_DOWNLOAD: &str = "以下文件的作者不允许第三方应用下载，已停止，没有做任何改动。请在各自页面手动下载：";
-/// A CurseForge file that is not a release (maps to `modpack.versionMismatch`).
-pub(crate) const NOT_RELEASE: &str = "所选 CurseForge 整合包文件不是正式版";
-/// A manifest entry CurseForge does not return (the file, or its project).
-pub(crate) const MANIFEST_FILE_MISSING: &str = "CurseForge 清单引用的文件不存在";
-pub(crate) const MANIFEST_PROJECT_MISSING: &str = "CurseForge 清单引用的项目不存在";
 
 /// A manifest entry resolved through the API.
 struct CurseResolved {
@@ -1443,7 +1434,10 @@ fn curse_folder(class_id: Option<u64>) -> Result<&'static str, String> {
 /// `curseforge_pack_file` maps the selected file's 404 to the version mismatch
 /// itself. Other texts pass through.
 fn cf_platform(error: String) -> String {
-    use crate::curseforge::{CF_HTTP_FAILED, CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND};
+    use crate::{
+        curseforge::CF_HTTP_FAILED,
+        errors::curseforge::{CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND},
+    };
     let refused = |status: &str| format!("{PLATFORM_REFUSED}{status}）；CurseForge 请求请检查自己的 API Key 和分发权限");
     match error.as_str() {
         CF_UNREACHABLE | CF_READ_FAILED => PLATFORM_UNREACHABLE.to_owned(),
@@ -1963,10 +1957,6 @@ fn fallback_pack_name(archive: &Path, prefix: &str) -> String {
         .unwrap_or("Imported Modpack")
         .to_owned()
 }
-
-pub(crate) const MISSING_GAME_VERSION: &str = "modpack.missingGameVersion";
-pub(crate) const CONFLICTING_LOADERS: &str = "modpack.conflictingLoaders";
-pub(crate) const UNSUPPORTED_MMC_FORMAT: &str = "modpack.unsupportedMmcFormat";
 
 pub(crate) fn multimc_dependencies(pack: &MultiMcPack) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
     if pack.format_version != 1 {
@@ -2864,7 +2854,7 @@ async fn curseforge_pack_versions(
         if current.is_none() {
             match crate::curseforge::pack_file(&session, project_id, id).await {
                 Ok(file) => current = Some(file),
-                Err(error) if error == crate::curseforge::NOT_FOUND => missing = true,
+                Err(error) if error == crate::errors::curseforge::NOT_FOUND => missing = true,
                 Err(error) => return Err(cf_platform(error)),
             }
         }

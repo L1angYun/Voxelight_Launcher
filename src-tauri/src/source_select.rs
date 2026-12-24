@@ -78,8 +78,8 @@ pub(crate) async fn probe_manifest(
     client: &reqwest::Client,
     request: reqwest::Url,
     timeout: Duration,
-) -> Result<Duration, crate::network::Error> {
-    use crate::network::Error;
+) -> Result<Duration, crate::errors::network::Error> {
+    use crate::errors::network::Error;
     let origin = crate::parts::origin(&request);
     if crate::request_pacing::cooldown(&origin).is_some() {
         return Err(Error::TestUnavailable);

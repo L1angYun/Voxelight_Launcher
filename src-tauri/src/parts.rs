@@ -1242,7 +1242,7 @@ pub(crate) fn transfer_response(
     let response = result.map_err(|error| crate::network::proxy_auth_code(&error)
         .unwrap_or_else(|| error.without_url().to_string()))?;
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-        return Err(crate::network::Error::Authentication.code().into());
+        return Err(crate::errors::network::Error::Authentication.code().into());
     }
     Ok(response)
 }
@@ -1741,7 +1741,7 @@ impl Fetcher<'_, '_, '_> {
     async fn fetch<H: Hooks>(&self, from: u64, to: u64, hooks: &H) -> u64 {
         let mut at = from;
         if let Err(error) = self.fetch_into(from, to, &mut at, hooks).await {
-            if error == crate::network::Error::Authentication.code() {
+            if error == crate::errors::network::Error::Authentication.code() {
                 self.shared.untrusted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(error);
             }
         }

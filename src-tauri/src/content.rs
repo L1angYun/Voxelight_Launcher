@@ -17,6 +17,11 @@ use std::{
 };
 use tauri::{AppHandle, State};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
+use crate::errors::content::{
+    DATAPACK_EXISTS, DATAPACK_INVALID, DATAPACK_MANIFEST_CONFLICT, DATAPACK_NOT_FOUND,
+    RESOURCE_EXISTS_SUFFIX, RESOURCE_NOT_ZIP_SUFFIX, RESOURCE_TYPE_UNKNOWN_SUFFIX, SCREENSHOT_INVALID,
+    SCREENSHOT_TOO_LARGE,
+};
 
 const MAX_WORLD_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_WORLD_FILES: usize = 100_000;
@@ -24,8 +29,6 @@ const WORLD_MANIFEST: &str = "launcher-world-backup.json";
 const MAX_WORLD_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_NBT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NBT_TAGS: usize = 1_000_000;
-pub const SCREENSHOT_INVALID: &str = "screenshot.invalid";
-pub const SCREENSHOT_TOO_LARGE: &str = "screenshot.tooLarge";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,10 +91,6 @@ pub struct WorldDatapack {
     pub pack_format: Option<i64>,
 }
 
-pub(crate) const DATAPACK_INVALID: &str = "datapack.invalid";
-pub(crate) const DATAPACK_EXISTS: &str = "datapack.exists";
-pub(crate) const DATAPACK_NOT_FOUND: &str = "datapack.notFound";
-pub(crate) const DATAPACK_MANIFEST_CONFLICT: &str = "datapack.manifestConflict";
 const MAX_PACK_MCMETA_BYTES: u64 = 256 * 1024;
 const MAX_DATAPACK_DIR_FILES: usize = 50_000;
 const MAX_DATAPACK_DIR_DEPTH: usize = 64;
@@ -1395,10 +1394,6 @@ fn import_verified_files<T>(
         (error, remaining)
     })
 }
-
-pub(crate) const RESOURCE_EXISTS_SUFFIX: &str = " 已存在，未覆盖现有资源";
-pub(crate) const RESOURCE_NOT_ZIP_SUFFIX: &str = " 不是有效的 JAR/ZIP";
-pub(crate) const RESOURCE_TYPE_UNKNOWN_SUFFIX: &str = " 不是可识别的模组、资源包或光影包，请选择对应分类后再导入";
 
 /// The folder a file of this type belongs in and the extension it must have.
 fn local_resource_target(resource_type: &str) -> Option<(&'static str, &'static str)> {

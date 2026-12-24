@@ -21,14 +21,13 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::watch;
+use crate::errors::downloads::{ALREADY_RETRIED, BUSY};
 
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 
 pub(crate) const CANCELLED: &str = "任务已取消，已校验文件保留供下次复用";
 pub(crate) const RETRY_UNSUPPORTED: &str = "请回到对应资源、整合包或备份页面重新执行；已校验文件会复用";
-pub(crate) const ALREADY_RETRIED: &str = "此任务已经重试过，请在新的任务上操作";
-pub(crate) const BUSY: &str = "有任务正在下载或排队，请等待完成后再清理";
 const STILL_ACTIVE: &str = "该任务仍在执行或排队";
 /// Character previews are passive and never belong in download history. An
 /// older build could record an empty `default-skin` row; such rows are dropped

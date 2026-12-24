@@ -454,7 +454,7 @@ fn extract_tags(
     };
     let mut tagged = Vec::new();
     while let Some(raw) = remaining.trim_start().strip_prefix("<think>") {
-        let end = closing_tag(raw).ok_or(super::ASSISTANT_REPLY_TRUNCATED)?;
+        let end = closing_tag(raw).ok_or(crate::errors::assistant::ASSISTANT_REPLY_TRUNCATED)?;
         tagged.push(raw[..end].trim());
         remaining = &raw[end + "</think>".len()..];
     }

@@ -18,6 +18,7 @@ use std::{
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
+use crate::errors::assistant::{MCP_FAILED, MCP_NOT_RUNNING, bind_failed};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -28,25 +29,6 @@ const REQUEST_DEADLINE: Duration = Duration::from_secs(5);
 const TOOL_CALL_DEADLINE: Duration = Duration::from_secs(120);
 /// A tool that outlives the connection still holds its slot until it finishes.
 pub(crate) const MAX_TOOL_SLOTS: usize = 4;
-
-pub(crate) const MCP_NOT_RUNNING: &str = "MCP 服务尚未启动";
-/// Prefix of the MCP server's own failures (locks, socket setup, threads).
-pub(crate) const MCP_FAILED: &str = "MCP 服务内部错误：";
-const BIND_FAILED_PREFIX: &str = "无法在 127.0.0.1:";
-const BIND_FAILED_INFIX: &str = " 启动 MCP 服务：";
-
-/// The message for a port the MCP server cannot bind: in use, or reserved by Windows.
-pub(crate) fn bind_failed(port: u16, error: &std::io::Error) -> String {
-    format!("{BIND_FAILED_PREFIX}{port}{BIND_FAILED_INFIX}{error}")
-}
-
-/// The port named by a `bind_failed` message.
-pub(crate) fn unavailable_port(detail: &str) -> Option<u16> {
-    let (port, _) = detail
-        .strip_prefix(BIND_FAILED_PREFIX)?
-        .split_once(BIND_FAILED_INFIX)?;
-    port.parse().ok()
-}
 
 fn internal_failure(what: impl std::fmt::Display) -> String {
     format!("{MCP_FAILED}{what}")

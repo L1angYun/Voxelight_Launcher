@@ -1,6 +1,7 @@
 
 use super::*;
 use std::io::Cursor;
+use crate::errors::instances::backup_space_shortfall;
 
 fn fixture_folder(prefix: &str) -> StagingDirectory {
     StagingDirectory::create(
@@ -3713,7 +3714,7 @@ fn u7_a_loader_switch_to_optifine_is_refused_before_it_starts() {
         };
         assert_eq!(error.code, "loader.optifineOnlineUnavailable", "{loader}");
         // The assistant's entry point flattens the error to this text.
-        assert_eq!(error.detail.as_deref(), Some(crate::loaders::OPTIFINE_ONLINE_UNAVAILABLE));
+        assert_eq!(error.detail.as_deref(), Some(crate::errors::loaders::OPTIFINE_ONLINE_UNAVAILABLE));
     }
     assert!(backup_files(&state, &registered.id).is_empty());
     let plan = plan_loader_switch(&state, &registered.id, "Forge", Some(" 52.0.10 ".into()))

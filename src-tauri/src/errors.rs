@@ -2,6 +2,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub(crate) mod adopt;
+pub(crate) mod assistant;
+pub(crate) mod auth;
+pub(crate) mod content;
+pub(crate) mod curseforge;
+pub(crate) mod downloads;
+pub(crate) mod instances;
+pub(crate) mod loaders;
+pub(crate) mod modpacks;
+pub(crate) mod network;
+pub(crate) mod resources;
+pub(crate) mod server_manager;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppError {
@@ -202,7 +215,7 @@ fn megabytes(value: &str) -> u64 {
 }
 
 fn assistant_provider_error(detail: &str) -> AppError {
-    let detail = detail.strip_prefix(crate::assistant::ASSISTANT_PROVIDER_ERROR)
+    let detail = detail.strip_prefix(assistant::ASSISTANT_PROVIDER_ERROR)
         .unwrap_or(detail)
         .trim_start_matches([':', '：'])
         .trim();
@@ -221,7 +234,7 @@ fn assistant_provider_error(detail: &str) -> AppError {
         return error;
     }
     let mut error = AppError::new("assistant.providerError")
-        .with_param("kind", crate::assistant::llm::classify_failure(status, message))
+        .with_param("kind", assistant::classify_failure(status, message))
         .with_detail(message);
     if let Some(status) = status {
         error = error.with_param("status", status);
@@ -231,14 +244,14 @@ fn assistant_provider_error(detail: &str) -> AppError {
 
 pub fn expected(detail: impl Into<String>) -> AppError {
     let detail = detail.into();
-    if crate::network::Error::is_code(&detail) {
+    if network::Error::is_code(&detail) {
         return AppError::new(detail);
     }
     if matches!(
         detail.as_str(),
-        crate::modpacks::UNSUPPORTED_MMC_FORMAT
-            | crate::modpacks::MISSING_GAME_VERSION
-            | crate::modpacks::CONFLICTING_LOADERS
+        modpacks::UNSUPPORTED_MMC_FORMAT
+            | modpacks::MISSING_GAME_VERSION
+            | modpacks::CONFLICTING_LOADERS
             | GAME_FOLDER_NOT_FOUND
             | GAME_FOLDER_UNSUPPORTED
             | GAME_FOLDER_NESTED
@@ -262,11 +275,11 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | INSTANCE_CONVERSION_NOT_PENDING
             | INSTANCE_ISOLATION_UNSUPPORTED
             | INSTANCE_ISOLATION_COPY_ONLY
-            | crate::content::SCREENSHOT_INVALID
-            | crate::content::SCREENSHOT_TOO_LARGE
-            | crate::assistant::ASSISTANT_REPLY_TRUNCATED
-            | crate::assistant::ASSISTANT_TEXT_TOOL_CALL
-            | crate::assistant::ASSISTANT_EMPTY_REPLY
+            | content::SCREENSHOT_INVALID
+            | content::SCREENSHOT_TOO_LARGE
+            | assistant::ASSISTANT_REPLY_TRUNCATED
+            | assistant::ASSISTANT_TEXT_TOOL_CALL
+            | assistant::ASSISTANT_EMPTY_REPLY
             | "assistant.unsupportedEffort"
             | "assistant.invalidReplay"
             | "assistant.invalidSession"
@@ -282,16 +295,16 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     }
     if matches!(
         detail.as_str(),
-        crate::adopt::SOURCE_NOT_FOUND
-            | crate::adopt::SOURCE_UNSUPPORTED
-            | crate::adopt::SOURCE_INSIDE_DATA
-            | crate::adopt::SOURCE_OVERLAPS_GAME_FOLDER
-            | crate::adopt::SOURCE_REQUIRES_VERSION
-            | crate::adopt::SOURCE_REQUIRES_LOADER_VERSION
-            | crate::adopt::SOURCE_CHANGED
-            | crate::adopt::SOURCE_LINKS
-            | crate::adopt::SOURCE_NOT_INSTANCE
-            | crate::adopt::SOURCE_TOO_MANY
+        adopt::SOURCE_NOT_FOUND
+            | adopt::SOURCE_UNSUPPORTED
+            | adopt::SOURCE_INSIDE_DATA
+            | adopt::SOURCE_OVERLAPS_GAME_FOLDER
+            | adopt::SOURCE_REQUIRES_VERSION
+            | adopt::SOURCE_REQUIRES_LOADER_VERSION
+            | adopt::SOURCE_CHANGED
+            | adopt::SOURCE_LINKS
+            | adopt::SOURCE_NOT_INSTANCE
+            | adopt::SOURCE_TOO_MANY
     ) {
         return AppError::new(detail);
     }
@@ -303,42 +316,42 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             .with_param("limit", label)
             .with_detail(detail);
     }
-    if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_NO_SPACE_PREFIX) {
+    if let Some(rest) = detail.strip_prefix(adopt::SOURCE_NO_SPACE_PREFIX) {
         let (needed, available) = rest.split_once('\t').unwrap_or((rest, "0"));
         return AppError::new(LAUNCHER_SOURCE_NO_SPACE)
             .with_param("needed", megabytes(needed))
             .with_param("available", megabytes(available))
             .with_detail(detail);
     }
-    if let Some(size) = detail.strip_prefix(crate::adopt::SOURCE_TOO_LARGE_PREFIX) {
+    if let Some(size) = detail.strip_prefix(adopt::SOURCE_TOO_LARGE_PREFIX) {
         return AppError::new(LAUNCHER_SOURCE_TOO_LARGE)
             .with_param("size", megabytes(size))
             .with_detail(detail);
     }
-    if let Some(reason) = detail.strip_prefix(crate::adopt::SOURCE_INVALID_PROFILE_PREFIX) {
+    if let Some(reason) = detail.strip_prefix(adopt::SOURCE_INVALID_PROFILE_PREFIX) {
         return AppError::new(LAUNCHER_SOURCE_INVALID_PROFILE)
             .with_param("reason", reason.trim())
             .with_detail(detail);
     }
-    if let Some(reason) = detail.strip_prefix(crate::adopt::SOURCE_UNAVAILABLE_PREFIX) {
+    if let Some(reason) = detail.strip_prefix(adopt::SOURCE_UNAVAILABLE_PREFIX) {
         return AppError::new(LAUNCHER_SOURCE_UNAVAILABLE)
             .with_param("reason", reason.trim())
             .with_detail(detail);
     }
-    if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_DISMISS_FAILED_PREFIX) {
+    if let Some(rest) = detail.strip_prefix(adopt::SOURCE_DISMISS_FAILED_PREFIX) {
         return AppError::new(LAUNCHER_SOURCE_DISMISS_FAILED)
             .with_param("reason", rest.trim())
             .with_detail(detail);
     }
-    if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_KEPT_STAGE_PREFIX) {
-        let (path, reason) = rest.split_once(crate::adopt::SOURCE_KEPT_SEPARATOR).unwrap_or((rest, ""));
+    if let Some(rest) = detail.strip_prefix(adopt::SOURCE_KEPT_STAGE_PREFIX) {
+        let (path, reason) = rest.split_once(adopt::SOURCE_KEPT_SEPARATOR).unwrap_or((rest, ""));
         return AppError::new(LAUNCHER_SOURCE_KEPT_STAGE)
             .with_param("path", path.trim())
             .with_param("reason", reason.trim())
             .with_detail(detail);
     }
-    if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_KEPT_FILES_PREFIX) {
-        let (path, reason) = rest.split_once(crate::adopt::SOURCE_KEPT_SEPARATOR).unwrap_or((rest, ""));
+    if let Some(rest) = detail.strip_prefix(adopt::SOURCE_KEPT_FILES_PREFIX) {
+        let (path, reason) = rest.split_once(adopt::SOURCE_KEPT_SEPARATOR).unwrap_or((rest, ""));
         return AppError::new(LAUNCHER_SOURCE_KEPT_FILES)
             .with_param("path", path.trim())
             .with_param("reason", reason.trim())
@@ -398,7 +411,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         }
         return error.with_detail(detail);
     }
-    if detail == crate::instances::BACKUP_CHANGED {
+    if detail == instances::BACKUP_CHANGED {
         return AppError::new("backup.filesChanged").with_detail(detail);
     }
     if let Some(reason) = detail.strip_prefix(GAME_FOLDER_UNAVAILABLE_PREFIX) {
@@ -466,29 +479,29 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             .with_param("minutes", minutes)
             .with_detail(technical);
     }
-    if let Some(path) = detail.strip_prefix(crate::server_manager::EULA_NOT_RESTORED) {
+    if let Some(path) = detail.strip_prefix(server_manager::EULA_NOT_RESTORED) {
         return AppError::new("server.eulaNotRestored")
             .with_param("path", path)
             .with_detail(detail);
     }
-    if let Some(pid) = detail.strip_prefix(crate::server_manager::SERVER_STILL_RUNNING)
+    if let Some(pid) = detail.strip_prefix(server_manager::SERVER_STILL_RUNNING)
         .and_then(|pid| pid.parse::<u32>().ok())
     {
         return AppError::new("server.stillRunning")
             .with_param("pid", pid)
             .with_detail(detail);
     }
-    if let Some(key) = detail.strip_prefix(crate::server_manager::import::IMPORT_PROPERTIES) {
+    if let Some(key) = detail.strip_prefix(server_manager::IMPORT_PROPERTIES) {
         return AppError::new("server.importProperties")
             .with_param("key", key)
             .with_detail(detail);
     }
-    if let Some(files) = detail.strip_prefix(crate::modpacks::MANUAL_DOWNLOAD) {
+    if let Some(files) = detail.strip_prefix(modpacks::MANUAL_DOWNLOAD) {
         return AppError::new("modpack.manualDownload")
             .with_param("files", files)
             .with_detail(detail);
     }
-    if let Some(rest) = detail.strip_prefix(crate::curseforge::MANUAL_DOWNLOAD) {
+    if let Some(rest) = detail.strip_prefix(curseforge::MANUAL_DOWNLOAD) {
         let file_id = rest.split_once('\n').map_or(rest, |(id, _)| id);
         return AppError::new("resource.manualDownload")
             .with_param("fileId", file_id)
@@ -524,7 +537,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     if detail.starts_with(RESOURCE_DEPENDENCY_CONFLICT_PREFIX) {
         return AppError::new("resource.dependencyConflict").with_detail(detail);
     }
-    if let Some(rest) = detail.strip_prefix(crate::curseforge::DEPENDENCY_INSTALL_FIRST) {
+    if let Some(rest) = detail.strip_prefix(curseforge::DEPENDENCY_INSTALL_FIRST) {
         let encoded = rest.rsplit_once('\t').map_or(rest, |(_, encoded)| encoded);
         let value: Value = serde_json::from_str(encoded).unwrap_or(Value::Null);
         let mut error = AppError::new("resource.dependencyInstallFirst")
@@ -534,7 +547,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         }
         return error.with_detail(detail);
     }
-    if let Some(rest) = detail.strip_prefix(crate::curseforge::DEPENDENCY_MANUAL_DOWNLOAD) {
+    if let Some(rest) = detail.strip_prefix(curseforge::DEPENDENCY_MANUAL_DOWNLOAD) {
         let encoded = rest.rsplit_once('\t').map_or(rest, |(_, encoded)| encoded);
         let value: Value = serde_json::from_str(encoded).unwrap_or(Value::Null);
         return AppError::new("resource.dependencyManualDownload")
@@ -544,12 +557,12 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             .with_param("folder", value["folder"].as_str().unwrap_or("mods"))
             .with_detail(detail);
     }
-    if let Some(port) = crate::assistant::mcp::unavailable_port(&detail) {
+    if let Some(port) = assistant::unavailable_port(&detail) {
         return AppError::new("assistant.mcpPortUnavailable")
             .with_param("port", port)
             .with_detail(detail);
     }
-    if let Some(reason) = detail.strip_prefix(crate::instances::LOADER_BACKUP_FAILED_PREFIX) {
+    if let Some(reason) = detail.strip_prefix(instances::LOADER_BACKUP_FAILED_PREFIX) {
         return loader_backup_failure(reason).with_detail(detail);
     }
     if detail.starts_with(LOADER_ROLLBACK_FAILED_PREFIX) {
@@ -565,9 +578,9 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             .with_detail(detail);
     }
     for (suffix, code) in [
-        (crate::content::RESOURCE_EXISTS_SUFFIX, "resource.alreadyExists"),
-        (crate::content::RESOURCE_NOT_ZIP_SUFFIX, "resource.fileInvalid"),
-        (crate::content::RESOURCE_TYPE_UNKNOWN_SUFFIX, "resource.typeUnknown"),
+        (content::RESOURCE_EXISTS_SUFFIX, "resource.alreadyExists"),
+        (content::RESOURCE_NOT_ZIP_SUFFIX, "resource.fileInvalid"),
+        (content::RESOURCE_TYPE_UNKNOWN_SUFFIX, "resource.typeUnknown"),
     ] {
         if let Some(file) = detail.strip_suffix(suffix) {
             return AppError::new(code).with_param("file", file).with_detail(detail);
@@ -587,14 +600,14 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             .with_detail(detail);
     }
     for invalid in [
-        crate::loaders::OPTIFINE_READ_FAILED,
-        crate::loaders::OPTIFINE_SIZE_INVALID,
-        crate::loaders::OPTIFINE_NAME_INVALID,
-        crate::loaders::OPTIFINE_OPEN_FAILED,
-        crate::loaders::OPTIFINE_NOT_JAR,
-        crate::loaders::OPTIFINE_INVALID,
-        crate::loaders::OPTIFINE_FILENAME_INVALID,
-        crate::loaders::OPTIFINE_CHANGED,
+        loaders::OPTIFINE_READ_FAILED,
+        loaders::OPTIFINE_SIZE_INVALID,
+        loaders::OPTIFINE_NAME_INVALID,
+        loaders::OPTIFINE_OPEN_FAILED,
+        loaders::OPTIFINE_NOT_JAR,
+        loaders::OPTIFINE_INVALID,
+        loaders::OPTIFINE_FILENAME_INVALID,
+        loaders::OPTIFINE_CHANGED,
     ] {
         if detail.starts_with(invalid) {
             return AppError::new("loader.optifineInvalid").with_detail(detail);
@@ -603,10 +616,10 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     if detail.starts_with("所选 JAR 不是有效的 OptiFine 安装器") {
         return AppError::new("loader.optifineInvalid").with_detail(detail);
     }
-    if let Some(rest) = detail.strip_prefix(crate::loaders::OPTIFINE_VERSION_MISMATCH_PREFIX) {
+    if let Some(rest) = detail.strip_prefix(loaders::OPTIFINE_VERSION_MISMATCH_PREFIX) {
         let mut error = AppError::new("loader.optifineVersionMismatch");
         let split = rest
-            .split_once(crate::loaders::OPTIFINE_VERSION_MISMATCH_INFIX)
+            .split_once(loaders::OPTIFINE_VERSION_MISMATCH_INFIX)
             .or_else(|| rest.split_once("，与当前所选版本 "));
         if let Some((installer, expected)) = split {
             error = error
@@ -614,7 +627,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
                 .with_param(
                     "expected",
                     expected
-                        .strip_suffix(crate::loaders::OPTIFINE_VERSION_MISMATCH_SUFFIX)
+                        .strip_suffix(loaders::OPTIFINE_VERSION_MISMATCH_SUFFIX)
                         .unwrap_or(expected),
                 );
         }
@@ -625,87 +638,87 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     }
     let code = if detail.starts_with("预设 JSON 无效") {
         "config.presetInvalid"
-    } else if detail.starts_with(crate::modpacks::PLATFORM_REFUSED) {
+    } else if detail.starts_with(modpacks::PLATFORM_REFUSED) {
         "modpack.platformUnavailable"
-    } else if detail.starts_with(crate::assistant::ASSISTANT_PROVIDER_ERROR) {
+    } else if detail.starts_with(assistant::ASSISTANT_PROVIDER_ERROR) {
         return assistant_provider_error(&detail);
     } else if detail.starts_with(RESET_CREDENTIALS_PENDING) {
         "reset.credentialsPending"
     } else if detail.starts_with(RESET_SECRETS_LOCKED) {
         "reset.secretsLocked"
-    } else if detail.starts_with(crate::assistant::mcp::MCP_FAILED) {
+    } else if detail.starts_with(assistant::MCP_FAILED) {
         "assistant.mcpFailed"
     } else {
         match detail.as_str() {
-            crate::assistant::ASSISTANT_API_KEY_REQUIRED => "assistant.apiKeyRequired",
-            crate::assistant::ASSISTANT_API_KEY_UNCONFIRMED => "assistant.apiKeyUnconfirmed",
-            crate::assistant::ASSISTANT_MODEL_REQUIRED => "assistant.modelRequired",
-            crate::assistant::ASSISTANT_INVALID_BASE_URL => "assistant.invalidBaseUrl",
-            crate::assistant::ASSISTANT_EMPTY_MESSAGE => "assistant.emptyMessage",
-            crate::assistant::mcp::MCP_NOT_RUNNING => "assistant.mcpNotRunning",
+            assistant::ASSISTANT_API_KEY_REQUIRED => "assistant.apiKeyRequired",
+            assistant::ASSISTANT_API_KEY_UNCONFIRMED => "assistant.apiKeyUnconfirmed",
+            assistant::ASSISTANT_MODEL_REQUIRED => "assistant.modelRequired",
+            assistant::ASSISTANT_INVALID_BASE_URL => "assistant.invalidBaseUrl",
+            assistant::ASSISTANT_EMPTY_MESSAGE => "assistant.emptyMessage",
+            assistant::MCP_NOT_RUNNING => "assistant.mcpNotRunning",
             // The launcher's own words, not the service's: no reason to classify.
             "助手提供商配置已变更，请重新发送消息"
             | "助手工具调用上下文已达上限，请重新发送消息" => "assistant.providerError",
             STORAGE_STATE_CHANGED => "storage.stateChanged",
             "instance.exportPreviewChanged" => "instance.exportPreviewChanged",
-            crate::modpacks::pack_update::UNMANAGED => "modpack.unmanaged",
-            crate::modpacks::pack_update::PLAN_CHANGED => "modpack.planChanged",
-            crate::modpacks::pack_update::NOT_NEWER => "modpack.notNewer",
-            crate::modpacks::pack_update::VERSION_MISMATCH | crate::modpacks::NOT_RELEASE => "modpack.versionMismatch",
-            crate::modpacks::pack_update::DEPENDENCY_DRIFT => "modpack.dependencyDrift",
-            crate::modpacks::pack_update::CONFLICT_CHOICE_INVALID => "modpack.conflictChoiceInvalid",
-            crate::modpacks::pack_update::STAGE_MISMATCH | crate::modpacks::pack_update::LOCK_INVALID => "modpack.stageMismatch",
-            crate::modpacks::pack_update::MANUAL_DOWNLOAD_REQUIRED => "modpack.manualDownloadRequired",
-            crate::modpacks::pack_update::PACK_NOT_DOWNLOADABLE => "modpack.packNotDownloadable",
-            crate::modpacks::MANIFEST_FILE_MISSING | crate::modpacks::MANIFEST_PROJECT_MISSING => "modpack.manifestMissing",
-            crate::modpacks::NOT_MRPACK => "modpack.notMrpack",
-            crate::modpacks::pack_update::SHARED_ROOT => "modpack.sharedRoot",
-            crate::modpacks::PLATFORM_UNREACHABLE | crate::modpacks::PLATFORM_INTERRUPTED => "modpack.platformUnavailable",
+            modpacks::UNMANAGED => "modpack.unmanaged",
+            modpacks::PLAN_CHANGED => "modpack.planChanged",
+            modpacks::NOT_NEWER => "modpack.notNewer",
+            modpacks::VERSION_MISMATCH | modpacks::NOT_RELEASE => "modpack.versionMismatch",
+            modpacks::DEPENDENCY_DRIFT => "modpack.dependencyDrift",
+            modpacks::CONFLICT_CHOICE_INVALID => "modpack.conflictChoiceInvalid",
+            modpacks::STAGE_MISMATCH | modpacks::LOCK_INVALID => "modpack.stageMismatch",
+            modpacks::MANUAL_DOWNLOAD_REQUIRED => "modpack.manualDownloadRequired",
+            modpacks::PACK_NOT_DOWNLOADABLE => "modpack.packNotDownloadable",
+            modpacks::MANIFEST_FILE_MISSING | modpacks::MANIFEST_PROJECT_MISSING => "modpack.manifestMissing",
+            modpacks::NOT_MRPACK => "modpack.notMrpack",
+            modpacks::SHARED_ROOT => "modpack.sharedRoot",
+            modpacks::PLATFORM_UNREACHABLE | modpacks::PLATFORM_INTERRUPTED => "modpack.platformUnavailable",
             RESOURCE_RECOVERY_REQUIRED => "resource.recoveryRequired",
             RESOURCE_PLAN_CHANGED => "resource.planChanged",
             RESOURCE_NOT_NEWER => "resource.notNewer",
-            crate::resources::MODRINTH_RATE_LIMITED => "discover.modrinthRateLimited",
+            resources::MODRINTH_RATE_LIMITED => "discover.modrinthRateLimited",
             RESTORE_PENDING => "instance.restorePending",
             CONVERSION_PENDING => "instance.conversionPending",
             INSTALL_GAME_RUNNING => "install.gameRunning",
             GAME_RECOVERY_PENDING => "game.recoveryPending",
-            crate::server_manager::import::IMPORT_INSTALLER => "server.importInstaller",
+            server_manager::IMPORT_INSTALLER => "server.importInstaller",
             "所选参数文件不在导入的内容中" => "server.importArgsFileMismatch",
-            crate::server_manager::import::IMPORT_ARGS_FILE => "server.importArgsFile",
-            crate::server_manager::import::IMPORT_ARGS_INVALID => "server.importArgsInvalid",
-            crate::server_manager::import::IMPORT_NO_JAR => "server.importNoJar",
-            crate::server_manager::import::IMPORT_NOT_JAR => "server.importNotJar",
-            crate::server_manager::import::IMPORT_OWN_DATA => "server.importOwnData",
-            crate::server_manager::import::IMPORT_LINKS => "server.importLinks",
-            crate::server_manager::import::IMPORT_TOO_LARGE => "server.importTooLarge",
-            crate::server_manager::import::IMPORT_CHANGED => "server.importChanged",
-            crate::server_manager::CONSOLE_TIMEOUT => "server.consoleTimeout",
-            crate::server_manager::PROCESS_UNVERIFIED => "server.processUnverified",
-            crate::server_manager::SETTINGS_NOT_RESTORED => "server.settingsNotRestored",
+            server_manager::IMPORT_ARGS_FILE => "server.importArgsFile",
+            server_manager::IMPORT_ARGS_INVALID => "server.importArgsInvalid",
+            server_manager::IMPORT_NO_JAR => "server.importNoJar",
+            server_manager::IMPORT_NOT_JAR => "server.importNotJar",
+            server_manager::IMPORT_OWN_DATA => "server.importOwnData",
+            server_manager::IMPORT_LINKS => "server.importLinks",
+            server_manager::IMPORT_TOO_LARGE => "server.importTooLarge",
+            server_manager::IMPORT_CHANGED => "server.importChanged",
+            server_manager::CONSOLE_TIMEOUT => "server.consoleTimeout",
+            server_manager::PROCESS_UNVERIFIED => "server.processUnverified",
+            server_manager::SETTINGS_NOT_RESTORED => "server.settingsNotRestored",
             "server.properties 过大" => "server.propertiesTooLarge",
             // Codes another step already chose.
             "discover.projectNotFound" => "discover.projectNotFound",
-            crate::server_manager::IMPORTED_JAR_MISSING => "server.importedJarMissing",
-            crate::server_manager::IMPORTED_ARGS_MISSING => "server.importedArgsMissing",
-            crate::server_manager::IMPORTED_RECORD_INVALID => "server.importedRecordInvalid",
-            crate::server_manager::import::IMPORT_NEEDS_FOLDER => "server.importNeedsFolder",
-            crate::server_manager::import::IMPORT_PROPERTIES_TEXT => "server.importPropertiesText",
-            crate::server_manager::import::IMPORT_JAR_NAME => "server.importJarName",
-            crate::auth::CLIENT_MISSING => "auth.clientIdRequired",
-            crate::auth::CLIENT_REJECTED => "auth.clientRejected",
-            crate::auth::APP_NOT_APPROVED => "auth.appNotApproved",
+            server_manager::IMPORTED_JAR_MISSING => "server.importedJarMissing",
+            server_manager::IMPORTED_ARGS_MISSING => "server.importedArgsMissing",
+            server_manager::IMPORTED_RECORD_INVALID => "server.importedRecordInvalid",
+            server_manager::IMPORT_NEEDS_FOLDER => "server.importNeedsFolder",
+            server_manager::IMPORT_PROPERTIES_TEXT => "server.importPropertiesText",
+            server_manager::IMPORT_JAR_NAME => "server.importJarName",
+            auth::CLIENT_MISSING => "auth.clientIdRequired",
+            auth::CLIENT_REJECTED => "auth.clientRejected",
+            auth::APP_NOT_APPROVED => "auth.appNotApproved",
             ACCOUNT_SESSION_CHANGED => "auth.sessionChanged",
             CREDENTIAL_CLEANUP_PENDING => "auth.credentialCleanupPending",
             CREDENTIAL_RECOVERY_FAILED => "auth.credentialRecoveryFailed",
-            crate::auth::AUTH_RATE_LIMITED => "auth.rateLimited",
-            crate::auth::GAME_NOT_OWNED => "auth.gameNotOwned",
-            crate::auth::GRANT_EXPIRED => "auth.grantExpired",
-            crate::auth::XBOX_PROFILE_MISSING => "auth.xboxProfileMissing",
-            crate::auth::XBOX_REGION_UNSUPPORTED => "auth.xboxRegionUnsupported",
-            crate::auth::XBOX_AGE_CHECK => "auth.xboxAgeCheck",
-            crate::auth::XBOX_FAMILY_REQUIRED => "auth.xboxFamilyRequired",
-            crate::auth::MC_EXCHANGE_FAILED => "auth.minecraftExchangeFailed",
-            crate::auth::XBOX_FAILED => "auth.xboxFailed",
+            auth::AUTH_RATE_LIMITED => "auth.rateLimited",
+            auth::GAME_NOT_OWNED => "auth.gameNotOwned",
+            auth::GRANT_EXPIRED => "auth.grantExpired",
+            auth::XBOX_PROFILE_MISSING => "auth.xboxProfileMissing",
+            auth::XBOX_REGION_UNSUPPORTED => "auth.xboxRegionUnsupported",
+            auth::XBOX_AGE_CHECK => "auth.xboxAgeCheck",
+            auth::XBOX_FAMILY_REQUIRED => "auth.xboxFamilyRequired",
+            auth::MC_EXCHANGE_FAILED => "auth.minecraftExchangeFailed",
+            auth::XBOX_FAILED => "auth.xboxFailed",
             "此离线账号已存在" => "auth.offlineAccountExists",
             "玩家名需为 3–16 位英文字母、数字或下划线" => "auth.offlineNameInvalid",
             "此实例已在运行，请勿重复启动"
@@ -733,25 +746,25 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | "缺少根资源计划"
             | "已安装的必需前置不应再次下载" => "resource.dependencyInvalid",
             "两个依赖项目需要同名文件，无法安全安装" => "resource.dependencyConflict",
-            crate::content::DATAPACK_INVALID => "datapack.invalid",
-            crate::content::DATAPACK_EXISTS => "datapack.exists",
-            crate::content::DATAPACK_NOT_FOUND => "datapack.notFound",
-            crate::content::DATAPACK_MANIFEST_CONFLICT => "datapack.manifestConflict",
+            content::DATAPACK_INVALID => "datapack.invalid",
+            content::DATAPACK_EXISTS => "datapack.exists",
+            content::DATAPACK_NOT_FOUND => "datapack.notFound",
+            content::DATAPACK_MANIFEST_CONFLICT => "datapack.manifestConflict",
             "请先在设置中保存你自己申请的 CurseForge API Key；不会使用其它启动器的 Key。" => {
                 "auth.serviceKeyMissing"
             }
             "任务不存在" => "download.notFound",
             "任务已取消，已校验文件保留供下次复用" => "download.cancelled",
             "此游戏版本没有可安装的加载器版本" => "resource.loaderUnavailable",
-            crate::loaders::OPTIFINE_ONLINE_UNAVAILABLE => "loader.optifineOnlineUnavailable",
-            crate::loaders::LOADER_BUILD_UNSUPPORTED => "loader.buildUnsupported",
-            crate::instances::BASE_VERSION_UNKNOWN => "instance.baseVersionUnknown",
+            loaders::OPTIFINE_ONLINE_UNAVAILABLE => "loader.optifineOnlineUnavailable",
+            loaders::LOADER_BUILD_UNSUPPORTED => "loader.buildUnsupported",
+            instances::BASE_VERSION_UNKNOWN => "instance.baseVersionUnknown",
             "请回到对应资源、整合包或备份页面重新执行；已校验文件会复用" => {
                 "download.retryUnsupported"
             }
             "该任务仍在执行或排队" => "download.active",
-            crate::downloads::BUSY => "download.busy",
-            crate::downloads::ALREADY_RETRIED => "download.alreadyRetried",
+            downloads::BUSY => "download.busy",
+            downloads::ALREADY_RETRIED => "download.alreadyRetried",
             "只能结束由本启动器启动、且仍在运行的游戏进程" => "game.notRunning",
             "正在处理此游戏的结束请求" => "game.stopBusy",
             "无法确认或结束游戏进程" => "game.stopFailed",
@@ -881,23 +894,23 @@ pub(crate) fn discover_error(source: DiscoverSource, error: AppError) -> AppErro
         return error;
     }
     let detail = error.detail.unwrap_or_default();
-    let code = if detail.starts_with(crate::resources::DISCOVER_REQUEST_INVALID) {
+    let code = if detail.starts_with(resources::DISCOVER_REQUEST_INVALID) {
         "discover.requestInvalid"
     } else {
         match detail.as_str() {
-            crate::resources::SEARCH_PAGE_LIMIT => "discover.pageLimit",
-            crate::resources::VERSION_PAGE_LIMIT => "discover.versionPageLimit",
-            crate::resources::MODRINTH_NOT_FOUND | crate::curseforge::NOT_FOUND => {
+            resources::SEARCH_PAGE_LIMIT => "discover.pageLimit",
+            resources::VERSION_PAGE_LIMIT => "discover.versionPageLimit",
+            resources::MODRINTH_NOT_FOUND | curseforge::NOT_FOUND => {
                 "discover.projectNotFound"
             }
-            crate::resources::MODRINTH_UNREACHABLE | crate::resources::MODRINTH_READ_FAILED => {
+            resources::MODRINTH_UNREACHABLE | resources::MODRINTH_READ_FAILED => {
                 "discover.modrinthUnreachable"
             }
-            crate::curseforge::CF_UNREACHABLE | crate::curseforge::CF_READ_FAILED => {
+            curseforge::CF_UNREACHABLE | curseforge::CF_READ_FAILED => {
                 "discover.curseforgeUnreachable"
             }
-            crate::curseforge::CF_RATE_LIMITED => "discover.curseforgeRateLimited",
-            crate::curseforge::CF_REFUSED => "discover.curseforgeRefused",
+            curseforge::CF_RATE_LIMITED => "discover.curseforgeRateLimited",
+            curseforge::CF_REFUSED => "discover.curseforgeRefused",
             _ => match source {
                 DiscoverSource::Modrinth => "discover.modrinthFailed",
                 DiscoverSource::CurseForge => "discover.curseforgeFailed",
@@ -914,9 +927,9 @@ pub(crate) fn discover_failure(source: DiscoverSource, detail: impl Into<String>
 /// The reason a pre-switch backup was refused, so the user can decide whether
 /// to switch without one. The free-space refusal carries both sizes in MB.
 fn loader_backup_failure(reason: &str) -> AppError {
-    use crate::instances::{
-        backup_space_shortfall, BACKUP_CHANGED, LINKS_REFUSED, TREE_SPECIAL_FILE, TREE_TOO_DEEP,
-        TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES, TREE_TOO_MANY_FILES,
+    use instances::{
+        BACKUP_CHANGED, LINKS_REFUSED, TREE_SPECIAL_FILE, TREE_TOO_DEEP, TREE_TOO_LARGE, TREE_TOO_MANY_ENTRIES,
+        TREE_TOO_MANY_FILES, backup_space_shortfall,
     };
     if let Some((needed, available)) = backup_space_shortfall(reason) {
         return AppError::new("loader.switchBackupNoSpace")

@@ -4,14 +4,9 @@
 //! in Full access). Tool output reaches the provider wrapped as untrusted data, and a wake
 //! turn started by the launcher runs read-only.
 
-use super::{
-    approval::{self, ApprovalDetail, ApprovalReason, TurnBinding},
-    compact::{self, Phase},
-    is_loopback_url,
-    tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier},
-    validate_base_url, AssistantFailure, ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE,
-    ASSISTANT_EMPTY_REPLY, ASSISTANT_INVALID_BASE_URL, ASSISTANT_MODEL_REQUIRED,
-    ASSISTANT_PROVIDER_ERROR, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL,
+use crate::{
+    assistant::{AssistantFailure, approval::{self, ApprovalDetail, ApprovalReason, TurnBinding}, compact::{self, Phase}, is_loopback_url, tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier}, validate_base_url},
+    errors::assistant::{ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE, ASSISTANT_EMPTY_REPLY, ASSISTANT_INVALID_BASE_URL, ASSISTANT_MODEL_REQUIRED, ASSISTANT_PROVIDER_ERROR, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL},
 };
 use crate::models::Config;
 use serde::{Deserialize, Serialize};
@@ -267,66 +262,6 @@ pub(super) fn sanitize_error(text: &str, api_key: Option<&str>) -> String {
         cleaned.push('…');
     }
     cleaned
-}
-
-pub(crate) fn classify_failure(status: Option<u16>, message: &str) -> &'static str {
-    let text = message.to_ascii_lowercase();
-    let has = |terms: &[&str]| terms.iter().any(|term| text.contains(term));
-    if has(&[
-        "insufficient balance", "insufficient_balance", "insufficient funds",
-        "quota", "credit", "余额", "欠费", "额度不足",
-    ]) {
-        return "balance";
-    }
-    let Some(status) = status else {
-        return if has(&["api key", "密钥"]) {
-            "unauthorized"
-        } else if has(&["timed out", "timeout", "超时"]) {
-            "timeout"
-        } else if text.is_empty() || has(&[
-            "dns", "connect", "reset", "tls", "certificate", "proxy", "network",
-            "request", "response body", "builder error", "网络", "连接", "代理",
-        ]) {
-            "network"
-        } else {
-            "invalidResponse"
-        };
-    };
-    if status == 400
-        && has(&["tool", "function calling", "function_call", "function-calling", "工具", "函数调用"])
-        && has(&[
-            "not support", "n't support", "unsupported", "no support", "not allowed",
-            "not available", "not enabled", "unavailable", "不支持",
-        ])
-    {
-        return "tools";
-    }
-    if matches!(status, 400 | 404 | 422)
-        && (has(&[
-            "model_not_found", "model not found", "does not exist", "model not exist",
-            "supported api model names", "invalid model", "invalid_model", "unknown model",
-            "no endpoints found", "not a valid model", "model:", "模型",
-        ]) || (text.contains("model") && has(&["not found", "not available", "unsupported", "not supported"])))
-    {
-        return "model";
-    }
-    if (200..300).contains(&status) && (text.trim_start().starts_with('<') || has(&["invalid json", "not json"])) {
-        return "address";
-    }
-    // Specific statuses take priority over their class.
-    [
-        (401..=401, "unauthorized"),
-        (402..=402, "balance"),
-        (403..=403, "forbidden"),
-        (404..=405, "address"),
-        (429..=429, "rateLimited"),
-        (300..=399, "address"),
-        (400..=499, "badRequest"),
-        (500..=599, "server"),
-    ]
-        .into_iter()
-        .find_map(|(range, kind)| range.contains(&status).then_some(kind))
-        .unwrap_or("invalidResponse")
 }
 
 fn provider_message(raw: &str, api_key: Option<&str>) -> String {
