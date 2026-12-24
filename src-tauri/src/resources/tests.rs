@@ -6716,7 +6716,9 @@ fn c9_a_large_modrinth_file_retries_only_what_a_retry_can_change() {
     assert!(c9_tree(&directory).is_empty());
 
     // A connection the library reports in English gets the launcher's wording.
-    let gone = RangeServer::new(Vec::new());
+    // Port 1 refuses. A port just given back may already serve another test.
+    let mut gone = RangeServer::new(Vec::new());
+    gone.address = "127.0.0.1:1".into();
     let (result, _) = c9_download(&root, "gone", &bytes, &gone, Some(&crate::part_store::Reuse::new(store("gone"))));
     let error = result.unwrap_err();
     assert!(!error.is_ascii() && error.starts_with("Modrinth "), "{error}");
