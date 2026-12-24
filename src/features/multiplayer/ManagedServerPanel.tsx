@@ -108,8 +108,9 @@ export function ManagedServerPanel({
     if (!current) return;
     const base = draftBase.current;
     const saved = current.settings;
+    if (base?.serverId === current.id && !sameSettings(settings, base.settings) && !sameSettings(settings, saved)) return;
     draftBase.current = { serverId: current.id, settings: saved };
-    setSettings((draft) => base?.serverId === current.id && !sameSettings(draft, base.settings) ? draft : saved);
+    setSettings(saved);
   }, [current?.id, current?.settings]);
   useEffect(() => {
     setConsoleInput("");
@@ -164,16 +165,35 @@ export function ManagedServerPanel({
   const saveSettings = () => saves.run(async () => {
     const submitted = settings;
     const serverId = selectedManagedId;
-    const saved = await updateManaged(submitted);
+    const base = draftBase.current;
+    if (!base || base.serverId !== serverId) return false;
+    const saved = await updateManaged(submitted, base.settings, (fresh) => {
+      if (draftBase.current?.serverId !== serverId) return;
+      draftBase.current = { serverId, settings: fresh };
+      // Retrying must not turn unrelated external changes into edits.
+      setSettings((draft) => {
+        const merged = { ...fresh };
+        for (const key of Object.keys(defaultServerSettings) as (keyof ServerSettings)[]) {
+          if (draft[key] !== base.settings[key]) Object.assign(merged, { [key]: draft[key] });
+        }
+        return merged;
+      });
+    });
     if (!saved) return false;
-    // The backend may store a trimmed value; the draft is what it saved. By now
-    // the draft can belong to another server, or have been edited again.
-    setSettings((draft) => draftBase.current?.serverId === serverId && sameSettings(draft, submitted) ? saved.settings : draft);
+    if (draftBase.current?.serverId === serverId) {
+      draftBase.current = { serverId, settings: saved.settings };
+      setSettings((draft) => sameSettings(draft, submitted) ? saved.settings : draft);
+    }
     return true;
   });
   useLeaveGuard(dirty, {
     save: saveSettings,
-    discard: () => { if (current) setSettings(current.settings); },
+    discard: () => {
+      if (current) {
+        draftBase.current = { serverId: current.id, settings: current.settings };
+        setSettings(current.settings);
+      }
+    },
     running: saves.current,
   });
 
@@ -412,9 +432,11 @@ export function ManagedServerPanel({
                   </Notice>
                 ) : current.error ? (
                   <Notice tone="danger" live="off">
-                    {current.source === "vanilla" && !current.installed
-                      ? t("multiplayer:errors.installFailed", { action: t("multiplayer:installAndStart") })
-                      : t("multiplayer:errors.processFailed")}
+                    {current.error === "server.settingsRecovery"
+                      ? t("shell:errors.server.settingsRecovery")
+                      : current.source === "vanilla" && !current.installed
+                        ? t("multiplayer:errors.installFailed", { action: t("multiplayer:installAndStart") })
+                        : t("multiplayer:errors.processFailed")}
                   </Notice>
                 ) : null}
               </Collapse>

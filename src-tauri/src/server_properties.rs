@@ -1,12 +1,12 @@
 //! The settings and the EULA file of a managed server.
 
-use crate::{errors::server_manager::EULA_NOT_RESTORED, storage::safe_join};
+use crate::{errors::server_manager::{EULA_NOT_RESTORED, SETTINGS_CONFLICT}, storage::safe_join};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::{Read, Write}, path::{Path, PathBuf}};
 
 pub(crate) const EULA_URL: &str = "https://www.minecraft.net/en-us/eula";
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ServerSettings {
     pub port: u16,
@@ -243,8 +243,54 @@ pub(crate) fn settings_from_properties(text: &str, base: &ServerSettings) -> Res
     validate_settings(&result)?;
     Ok(result)
 }
-pub(crate) fn update_properties(text: &str, settings: &ServerSettings) -> String {
-    let mut values: BTreeMap<&str, String> = BTreeMap::from([
+/// `current` with what `draft` changed since `base`, and the settings that were changed to
+/// something else in the meantime. Those keep their current value.
+pub(crate) fn merge_fields(
+    current: &ServerSettings,
+    draft: &ServerSettings,
+    base: &ServerSettings,
+) -> (ServerSettings, Vec<&'static str>) {
+    let mut result = current.clone();
+    let mut conflicts = Vec::new();
+    macro_rules! merge {
+        ($field:ident, $name:literal) => {
+            if draft.$field != base.$field {
+                if current.$field != base.$field && current.$field != draft.$field {
+                    conflicts.push($name);
+                } else {
+                    result.$field = draft.$field.clone();
+                }
+            }
+        };
+    }
+    merge!(port, "port");
+    merge!(max_players, "maxPlayers");
+    merge!(online_mode, "onlineMode");
+    merge!(whitelist, "whitelist");
+    merge!(motd, "motd");
+    merge!(difficulty, "difficulty");
+    merge!(gamemode, "gamemode");
+    merge!(view_distance, "viewDistance");
+    merge!(max_memory_mb, "maxMemoryMb");
+    merge!(bind_address, "bindAddress");
+    (result, conflicts)
+}
+
+pub(crate) fn merge_settings(
+    current: &ServerSettings,
+    draft: &ServerSettings,
+    base: Option<&ServerSettings>,
+) -> Result<ServerSettings, String> {
+    let (result, conflicts) = merge_fields(current, draft, base.unwrap_or(current));
+    if !conflicts.is_empty() {
+        return Err(format!("{SETTINGS_CONFLICT}{}", conflicts.join(",")));
+    }
+    validate_settings(&result)?;
+    Ok(result)
+}
+
+fn property_values(settings: &ServerSettings) -> BTreeMap<&'static str, String> {
+    BTreeMap::from([
         ("server-port", settings.port.to_string()),
         ("max-players", settings.max_players.to_string()),
         ("online-mode", settings.online_mode.to_string()),
@@ -254,24 +300,46 @@ pub(crate) fn update_properties(text: &str, settings: &ServerSettings) -> String
         ("gamemode", settings.gamemode.clone()),
         ("view-distance", settings.view_distance.to_string()),
         ("server-ip", settings.bind_address.clone()),
-    ]);
-    let mut updated = Vec::new();
-    let keys: Vec<&str> = values.keys().copied().collect();
-    for line in text.lines() {
+    ])
+}
+
+pub(crate) fn update_properties(text: &str, settings: &ServerSettings) -> String {
+    patch_properties(text, None, settings)
+}
+
+pub(crate) fn patch_properties(text: &str, current: Option<&ServerSettings>, settings: &ServerSettings) -> String {
+    let mut values = property_values(settings);
+    if let Some(current) = current {
+        let old = property_values(current);
+        values.retain(|key, value| old.get(key) != Some(value));
+    }
+    let mut updated = String::with_capacity(text.len());
+    let mut written = std::collections::BTreeSet::new();
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    for line in text.split_inclusive('\n') {
         if let Some((key, _)) = property_pair(line) {
-            if keys.contains(&key) {
-                if let Some(value) = values.remove(key) {
-                    updated.push(format!("{key}={value}"));
+            if let Some(value) = values.get(key) {
+                if written.insert(key) {
+                    updated.push_str(key);
+                    updated.push('=');
+                    updated.push_str(value);
+                    updated.push_str(&line[line.trim_end_matches(['\r', '\n']).len()..]);
                 }
                 continue;
             }
         }
-        updated.push(line.into());
+        updated.push_str(line);
     }
     for (key, value) in values {
-        updated.push(format!("{key}={value}"));
+        if written.contains(key) {
+            continue;
+        }
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push_str(newline);
+        }
+        updated.push_str(&format!("{key}={value}{newline}"));
     }
-    format!("{}\n", updated.join("\n"))
+    updated
 }
 pub(crate) fn eula_file_accepted(dir: &Path) -> bool {
     safe_join(dir, "eula.txt")

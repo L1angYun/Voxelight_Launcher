@@ -22,8 +22,13 @@ export function MultiplayerPage() {
   const viewGuard = useLeaveGuardScope();
   const [importing, setImporting] = useState(false);
   const errorKey = error ? [`multiplayer:errors.${error.code}`, `shell:errors.${error.code}`].find((key) => i18n.exists(key)) : undefined;
+  const fields = error?.params.fields;
+  const params = error?.code === "server.settingsConflict" && Array.isArray(fields)
+    ? { fields: new Intl.ListFormat(i18n.language).format(fields.map((field) =>
+        t(`multiplayer:fields.${field === "maxMemoryMb" ? "maxMemory" : field}`))) }
+    : error?.params;
   const errorText = error
-    ? errorKey ? t(errorKey, error.params) : t("common:errors.internalUnexpected")
+    ? errorKey ? t(errorKey, params) : t("common:errors.internalUnexpected")
     : "";
 
   async function changeTab(next: MultiplayerTab) {

@@ -332,6 +332,7 @@ export function useMultiplayer() {
       if (!mounted.current) return;
       setManagedServers(values);
       setSelectedManagedId((previous) => values.some((value) => value.id === previous) ? previous : values[0]?.id ?? "");
+      return values;
     } catch (cause) {
       if (mounted.current) setError(normalizeError(cause));
     }
@@ -505,11 +506,26 @@ export function useMultiplayer() {
     "serverImported",
   ), [managedRun]);
 
-  const updateManaged = useCallback((settings: ServerSettings) => managedRun(
+  const updateManaged = useCallback((
+    settings: ServerSettings,
+    base: ServerSettings,
+    onConflict: (fresh: ServerSettings) => void,
+  ) => perform(
     "update-managed",
-    () => command<ManagedServer>("update_managed_server", { serverId: selectedManagedId, settings }),
+    async () => {
+      try {
+        const saved = await command<ManagedServer>("update_managed_server", { serverId: selectedManagedId, settings, base });
+        await refreshManaged();
+        return saved;
+      } catch (cause) {
+        const servers = await refreshManaged();
+        const fresh = servers?.find((server) => server.id === selectedManagedId);
+        if (fresh && normalizeError(cause).code === "server.settingsConflict") onConflict(fresh.settings);
+        throw cause;
+      }
+    },
     "settingsSaved",
-  ), [managedRun, selectedManagedId]);
+  ), [perform, refreshManaged, selectedManagedId]);
 
   const setEula = useCallback((accepted: boolean) => managedRun(
     "eula-managed",

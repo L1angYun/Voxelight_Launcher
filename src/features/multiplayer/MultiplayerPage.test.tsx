@@ -828,6 +828,13 @@ describe("multiplayer", () => {
     expect(button(bench, "Save settings").disabled).toBe(true);
   });
 
+  it("says in the managed server list that the settings were not saved completely", async () => {
+    managed = { ...managedFixture(), status: "error", error: "server.settingsRecovery" };
+    await render();
+    await click("Managed servers");
+    expect(container.querySelector(".vx-managed-workbench")!.textContent).toContain("The server settings were not saved completely");
+  });
+
   it("cannot save settings edited before the server turned out to be running already", async () => {
     await render();
     await click("Managed servers");
@@ -921,8 +928,40 @@ describe("multiplayer", () => {
     await click("Save settings");
     expect(commandMock).toHaveBeenCalledWith("update_managed_server", {
       serverId: managed.id,
+      base: managedFixture().settings,
       settings: expect.objectContaining({ port: 25566, motd: "Changed MOTD", maxPlayers: 20, onlineMode: true }),
     });
+  });
+
+  it("keeps the original base across refresh and rebases only edited fields after a conflict", async () => {
+    const original = managed.settings;
+    const normal = commandMock.getMockImplementation()!;
+    let conflict = true;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "update_managed_server" && conflict) {
+        conflict = false;
+        throw { code: "server.settingsConflict", params: { fields: ["port", "maxMemoryMb"] } };
+      }
+      return normal(name, args);
+    });
+    await render();
+    await click("Managed servers");
+    await fill("Port", "25570");
+    await fill("Maximum memory (MB)", "4096");
+    const outside = { ...original, port: 25580, maxMemoryMb: 3072, motd: "External edit" };
+    managed = { ...managed, settings: outside };
+    await act(async () => listeners.get("launcher://server-state")?.({ serverId: managed.id }));
+    await click("Save settings");
+    expect(commandMock).toHaveBeenCalledWith("update_managed_server", {
+      serverId: managed.id, base: original, settings: expect.objectContaining({ port: 25570 }),
+    });
+    expect(container.textContent).toContain("Port and Maximum memory (MB)");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25570");
+    await click("Save settings");
+    expect(commandMock).toHaveBeenCalledWith("update_managed_server", {
+      serverId: managed.id, base: outside, settings: { ...outside, port: 25570, maxMemoryMb: 4096 },
+    });
+    expect(button(container, "Save settings").disabled).toBe(true);
   });
 
   it("confirms before switching servers when the settings draft is dirty", async () => {
@@ -1017,7 +1056,7 @@ describe("multiplayer", () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25612");
     await click("Network check");
     await click("Save", guard());
-    expect(commandMock).toHaveBeenCalledWith("update_managed_server", { serverId: managed.id, settings: expect.objectContaining({ port: 25612 }) });
+    expect(commandMock).toHaveBeenCalledWith("update_managed_server", { serverId: managed.id, base: managedFixture().settings, settings: expect.objectContaining({ port: 25612 }) });
     expect(container.querySelector('input[aria-label="Port"]')).toBeNull();
     await click("Managed servers");
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25612");

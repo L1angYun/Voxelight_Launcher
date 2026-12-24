@@ -34,6 +34,8 @@ const LINE_TRUNCATED: &str = " …[日志行已截断]";
 
 #[path = "server_import.rs"]
 pub(crate) mod import;
+mod settings;
+use settings::{recover_settings, save_settings};
 
 /// Where a server came from: downloaded from Mojang by the launcher, or
 /// imported by the user. Older records have no source and are vanilla.
@@ -257,6 +259,8 @@ pub struct ServerRegistry {
     /// The stdout and stderr pumps both write the console file: one rotates
     /// and appends at a time, or a second rotation replaces the full archive.
     console_file: Mutex<()>,
+    // Listing is synchronous and may finish an interrupted save.
+    settings_io: Mutex<()>,
     operation: tokio::sync::Mutex<()>,
     exit: Mutex<ExitPhase>,
 }
@@ -800,14 +804,26 @@ fn server_directory(state: &LauncherState, id: &str) -> Result<PathBuf, String> 
     }
     safe_join(&servers_root(state)?, id)
 }
-fn load_definition(dir: &Path) -> Result<ServerDefinition, String> {
+const MAX_DEFINITION_BYTES: u64 = 128 * 1024;
+
+fn definition_bytes(dir: &Path) -> Result<Vec<u8>, String> {
     let path = safe_join(dir, "server.json")?;
-    let metadata = fs::metadata(&path).map_err(|_| "服务端不存在")?;
-    if metadata.len() > 128 * 1024 {
+    let file = fs::File::open(path).map_err(|_| "服务端不存在")?;
+    let mut bytes = Vec::new();
+    file.take(MAX_DEFINITION_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "无法读取服务端配置")?;
+    if bytes.len() as u64 > MAX_DEFINITION_BYTES {
         return Err("服务端配置过大".into());
     }
+    Ok(bytes)
+}
+
+fn load_definition(dir: &Path) -> Result<ServerDefinition, String> {
+    parse_definition(dir, &definition_bytes(dir)?)
+}
+
+fn parse_definition(dir: &Path, bytes: &[u8]) -> Result<ServerDefinition, String> {
     let definition: ServerDefinition =
-        serde_json::from_slice(&fs::read(path).map_err(|_| "无法读取服务端配置")?)
+        serde_json::from_slice(bytes)
             .map_err(|_| "服务端配置格式无效")?;
     if dir.file_name().and_then(|value| value.to_str()) != Some(definition.id.as_str()) {
         return Err("服务端目录与标识不匹配".into());
@@ -824,29 +840,10 @@ fn save_definition(dir: &Path, definition: &ServerDefinition) -> Result<(), Stri
     )
 }
 
-fn save_settings(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
-    let previous = existing_properties(dir)?;
-    let updated = update_properties(previous.as_deref().unwrap_or_default(), &definition.settings);
-    if updated.len() as u64 > MAX_PROPERTIES_BYTES {
-        return Err("server.properties 过大".into());
-    }
-    let properties = StagedFile::prepare(dir, "server.properties", updated.as_bytes())?;
-    let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
-    let config = StagedFile::prepare(dir, "server.json", &json)?;
-    // Rollback must still work if the second rename runs out of disk space.
-    let rollback = previous.map(|text| StagedFile::prepare(dir, "server.properties", text.as_bytes())).transpose()?;
-    properties.publish()?;
-    if let Err(error) = config.publish() {
-        let restored = match rollback {
-            Some(old) => old.publish().is_ok(),
-            None => fs::remove_file(&properties.target).is_ok(),
-        };
-        if !restored {
-            return Err(SETTINGS_NOT_RESTORED.into());
-        }
-        return Err(error);
-    }
-    Ok(())
+fn recovered_definition(registry: &ServerRegistry, dir: &Path) -> Result<ServerDefinition, String> {
+    let _guard = registry.settings_io.lock().map_err(|_| "服务端配置锁异常")?;
+    recover_settings(dir)?;
+    load_definition(dir)
 }
 
 /// Java proxy properties for a managed server, from the global game proxy mode.
@@ -1085,8 +1082,15 @@ pub(crate) fn list_managed_servers_inner(
         if !dir.is_dir() {
             continue;
         }
+        let _guard = registry.settings_io.lock().map_err(|_| "服务端配置锁异常")?;
+        let recovery = recover_settings(&dir);
         if let Ok(definition) = load_definition(&dir) {
-            result.push(server_info(state, registry, definition)?);
+            let mut info = server_info(state, registry, definition)?;
+            if recovery.is_err() && info.pid.is_none() {
+                info.status = "error".into();
+                info.error = Some("server.settingsRecovery".into());
+            }
+            result.push(info);
         }
     }
     result.sort_by(|a, b| a.created_at.cmp(&b.created_at));
@@ -1244,12 +1248,13 @@ pub async fn update_managed_server(
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     settings: ServerSettings,
+    base: Option<ServerSettings>,
     request_id: Option<String>,
 ) -> AppResult<ManagedServerInfo> {
     state
         .request_ledger
         .once(request_id.as_deref(), async {
-            update_managed_server_inner(&state, &registry, server_id, settings)
+            update_managed_server_inner(&state, &registry, server_id, settings, base)
                 .await
                 .map_err(expected)
         })
@@ -1261,6 +1266,7 @@ pub(crate) async fn update_managed_server_inner(
     registry: &ServerRegistry,
     server_id: String,
     settings: ServerSettings,
+    base: Option<ServerSettings>,
 ) -> Result<ManagedServerInfo, String> {
     let _guard = registry
         .operation
@@ -1268,11 +1274,9 @@ pub(crate) async fn update_managed_server_inner(
         .map_err(|_| "已有服务端操作正在进行")?;
     registry.require_stopped(&server_id)?;
     check_previous_server(state, &server_id)?;
-    validate_settings(&settings)?;
     let dir = server_directory(state, &server_id)?;
-    let mut definition = load_definition(&dir)?;
-    definition.settings = settings;
-    save_settings(&dir, &definition)?;
+    let _settings = registry.settings_io.lock().map_err(|_| "服务端配置锁异常")?;
+    let definition = save_settings(&dir, &settings, base.as_ref())?;
     server_info(state, registry, definition)
 }
 #[tauri::command]
@@ -1306,7 +1310,7 @@ pub(crate) async fn set_managed_server_eula_inner(
     registry.require_stopped(&server_id)?;
     check_previous_server(state, &server_id)?;
     let dir = server_directory(state, &server_id)?;
-    let mut definition = load_definition(&dir)?;
+    let mut definition = recovered_definition(registry, &dir)?;
     definition.eula_accepted = accepted;
     definition.eula_accepted_at = accepted.then(|| chrono::Utc::now().to_rfc3339());
     save_eula(&dir, &definition)?;
@@ -1362,7 +1366,7 @@ async fn start_managed_server_inner(
     let dir = server_directory(state, &server_id)?;
     let records = server_records(state)?;
     check_previous_server(state, &server_id)?;
-    let mut definition = load_definition(&dir)?;
+    let mut definition = recovered_definition(registry, &dir)?;
     recover_eula(&dir)?;
     require_eula(&definition, &dir)?;
     let settings = settings_from_properties(&properties(&dir)?, &definition.settings)?;

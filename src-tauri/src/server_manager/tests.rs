@@ -261,25 +261,288 @@ fn installation_does_not_accept_eula_and_start_guard_refuses_missing_consent() {
     );
     cleanup(&dir);
 }
+fn settings_fixture() -> (PathBuf, LauncherState, ServerDefinition) {
+    let root = fixture_directory();
+    let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+    let value = definition();
+    let dir = server_directory(&state, &value.id).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    save_definition(&dir, &value).unwrap();
+    fs::write(dir.join("server.properties"), "server-port=25565\r\n").unwrap();
+    (dir, state, value)
+}
+
+#[test]
+fn server_save_merges_only_edits_and_preserves_unrelated_bytes() {
+    run(async {
+        let (dir, state, value) = settings_fixture();
+        let registry = ServerRegistry::default();
+        let base = server_info(&state, &registry, value.clone()).unwrap().settings;
+        let text = "# keep\r\nmax-players : 017\nserver-port=25565\r\ndifficulty:1\nx=y\r\nmotd=outside";
+        fs::write(dir.join("server.properties"), text).unwrap();
+        let draft = ServerSettings { port: 25570, ..base.clone() };
+        let saved = update_managed_server_inner(&state, &registry, value.id.clone(), draft, Some(base)).await.unwrap();
+        assert_eq!(saved.settings.motd, "outside");
+        assert_eq!(saved.settings.max_players, 17);
+        assert_eq!(load_definition(&dir).unwrap().settings.max_players, 17);
+        let expected = text.replace("25565", "25570");
+        assert_eq!(properties(&dir).unwrap(), expected);
+        let mut draft = saved.settings;
+        draft.max_memory_mb = 4096;
+        update_managed_server_inner(&state, &registry, value.id.clone(), draft.clone(), None).await.unwrap();
+        assert_eq!(properties(&dir).unwrap(), expected);
+        draft.whitelist = true;
+        update_managed_server_inner(&state, &registry, value.id, draft, None).await.unwrap();
+        assert_eq!(properties(&dir).unwrap(), format!("{expected}\r\nwhite-list=true\r\n"));
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn server_save_conflicts_are_atomic_and_retry_uses_fresh_base() {
+    run(async {
+        let (dir, state, mut value) = settings_fixture();
+        let registry = ServerRegistry::default();
+        let base = server_info(&state, &registry, value.clone()).unwrap().settings;
+        let draft = ServerSettings { port: 25570, max_memory_mb: 4096, motd: "same".into(), ..base.clone() };
+        value.settings.max_memory_mb = 3072;
+        save_definition(&dir, &value).unwrap();
+        let json = fs::read(dir.join("server.json")).unwrap();
+        let text = "server-port=25580\nmotd:same\n";
+        fs::write(dir.join("server.properties"), text).unwrap();
+        let result = update_managed_server_inner(&state, &registry, value.id.clone(), draft.clone(), Some(base)).await;
+        let error = expected(result.err().expect("conflicting save succeeded"));
+        assert_eq!(error.code, "server.settingsConflict");
+        assert_eq!(error.params["fields"], serde_json::json!(["port", "maxMemoryMb"]));
+        assert_eq!(fs::read(dir.join("server.json")).unwrap(), json);
+        assert_eq!(properties(&dir).unwrap(), text);
+        let fresh = server_info(&state, &registry, value.clone()).unwrap().settings;
+        update_managed_server_inner(&state, &registry, value.id, draft, Some(fresh)).await.unwrap();
+        assert_eq!(properties(&dir).unwrap(), "server-port=25570\nmotd:same\n");
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn server_save_refuses_invalid_properties() {
+    run(async {
+        let (dir, state, value) = settings_fixture();
+        for bytes in [b"server-port=oops".as_slice(), b"\xff"] {
+            fs::write(dir.join("server.properties"), bytes).unwrap();
+            let result = update_managed_server_inner(&state, &ServerRegistry::default(), value.id.clone(), value.settings.clone(), None).await;
+            assert!(result.is_err(), "invalid properties were overwritten");
+            assert_eq!(fs::read(dir.join("server.properties")).unwrap(), bytes);
+        }
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+fn interrupt_settings(dir: &Path, mut value: ServerDefinition, step: &'static str) {
+    value.settings.port = 25570;
+    value.settings.max_memory_mb = 4096;
+    crate::test_points::hook(dir, step, || panic!("interrupted save"));
+    assert!(std::panic::catch_unwind(|| save_settings(dir, &value.settings, None)).is_err());
+}
+
+#[test]
+fn server_save_recovers_each_interruption_on_fresh_list() {
+    for step in ["settings-properties", "settings-intent", "settings-json"] {
+        let (dir, state, value) = settings_fixture();
+        if step == "settings-intent" {
+            fs::remove_file(dir.join("server.properties")).unwrap();
+        }
+        interrupt_settings(&dir, value, step);
+        let servers = list_managed_servers_inner(&state, &ServerRegistry::default()).unwrap();
+        let settings = &servers[0].settings;
+        assert_eq!((settings.port, settings.max_memory_mb), (25570, 4096), "{step}");
+        assert_eq!(load_definition(&dir).unwrap().settings.port, 25570);
+        if step == "settings-intent" {
+            assert_eq!(properties(&dir).unwrap().lines().count(), 9);
+        }
+        assert!(!dir.join(".launcher-settings.pending").exists());
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn server_save_recovery_preserves_external_edits() {
+    let (dir, state, value) = settings_fixture();
+    interrupt_settings(&dir, value.clone(), "settings-properties");
+    let pending = dir.join(".launcher-settings.pending");
+    let edited = "server-port=25599\ndifficulty=normal\n";
+    fs::write(dir.join("server.properties"), edited).unwrap();
+    let registry = ServerRegistry::default();
+    // The edited file stays, the other one is finished, and the server can start.
+    let listed = list_managed_servers_inner(&state, &registry).unwrap();
+    assert_ne!(listed[0].error.as_deref(), Some("server.settingsRecovery"));
+    assert_eq!((listed[0].settings.port, listed[0].settings.max_memory_mb), (25599, 4096));
+    assert_eq!(properties(&dir).unwrap(), edited);
+    assert!(!pending.exists());
+    // The other way round: server.json was changed, server.properties was not.
+    fs::write(dir.join("server.properties"), "server-port=25565\r\n# mine\r\n").unwrap();
+    save_definition(&dir, &value).unwrap();
+    interrupt_settings(&dir, value.clone(), "settings-intent");
+    let mut outside = value.clone();
+    outside.settings.max_memory_mb = 3072;
+    save_definition(&dir, &outside).unwrap();
+    let listed = list_managed_servers_inner(&state, &registry).unwrap();
+    assert_eq!((listed[0].settings.port, listed[0].settings.max_memory_mb), (25570, 3072));
+    assert_eq!(properties(&dir).unwrap(), "server-port=25570\r\n# mine\r\ndifficulty=normal\r\n");
+    assert!(!pending.exists());
+    // A line that has nothing to do with the save keeps none of it back.
+    fs::write(dir.join("server.properties"), "server-port=25565\r\n").unwrap();
+    save_definition(&dir, &value).unwrap();
+    interrupt_settings(&dir, value.clone(), "settings-intent");
+    fs::write(dir.join("server.properties"), "server-port=25565\r\n# mine\r\nmax-players=7\r\n").unwrap();
+    let listed = list_managed_servers_inner(&state, &registry).unwrap();
+    let settings = &listed[0].settings;
+    assert_eq!((settings.port, settings.max_players, settings.max_memory_mb), (25570, 7, 4096));
+    assert_eq!(properties(&dir).unwrap(), "server-port=25570\r\n# mine\r\nmax-players=7\r\ndifficulty=normal\r\n");
+    // A program that saves in the last moment wins, and the save is finished after it.
+    fs::write(dir.join("server.properties"), "server-port=25565\r\n").unwrap();
+    save_definition(&dir, &value).unwrap();
+    interrupt_settings(&dir, value.clone(), "settings-intent");
+    let file = dir.join("server.properties");
+    crate::test_points::hook(&dir, "settings-recovery", move || fs::write(file, "server-port=25565\r\nmotd=late\r\n").unwrap());
+    let listed = list_managed_servers_inner(&state, &registry).unwrap();
+    assert_eq!(listed[0].error.as_deref(), Some("server.settingsRecovery"));
+    let listed = list_managed_servers_inner(&state, &registry).unwrap();
+    let settings = &listed[0].settings;
+    assert_eq!((settings.port, settings.motd.as_str(), settings.max_memory_mb), (25570, "late", 4096));
+    // A new name in server.json is no reason to leave the memory behind.
+    fs::write(dir.join("server.properties"), "server-port=25565\r\n").unwrap();
+    save_definition(&dir, &value).unwrap();
+    interrupt_settings(&dir, value.clone(), "settings-properties");
+    save_definition(&dir, &ServerDefinition { name: "Renamed".into(), ..value.clone() }).unwrap();
+    list_managed_servers_inner(&state, &registry).unwrap();
+    let saved = load_definition(&dir).unwrap();
+    assert_eq!((saved.name.as_str(), saved.settings.port, saved.settings.max_memory_mb), ("Renamed", 25570, 4096));
+    fs::write(dir.join("server.properties"), "server-port=25565\r\n# mine\r\n").unwrap();
+    let mut next = value;
+    next.settings.motd = "changed".into();
+    interrupt_settings(&dir, next, "settings-json");
+    fs::write(dir.join("server.properties"), "server-port=25565\r\n# mine\r\n").unwrap();
+    list_managed_servers_inner(&state, &registry).unwrap();
+    assert_eq!(properties(&dir).unwrap(), "server-port=25565\r\n# mine\r\n", "a later edit wins over a finished save");
+    assert!(!pending.exists());
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// One file is replaced in one step, so nothing of it can be left to finish.
+#[test]
+fn a_save_that_changes_one_file_leaves_no_record() {
+    let (dir, state, value) = settings_fixture();
+    let settings = settings_from_properties(&properties(&dir).unwrap(), &value.settings).unwrap();
+    save_settings(&dir, &settings, None).unwrap();
+    let text = properties(&dir).unwrap();
+    crate::test_points::hook(&dir, "settings-intent", || panic!("interrupted save"));
+    let next = ServerSettings { max_memory_mb: 4096, ..settings };
+    assert!(std::panic::catch_unwind(|| save_settings(&dir, &next, None)).is_err());
+    assert!(!dir.join(".launcher-settings.pending").exists());
+    save_settings(&dir, &next, None).unwrap();
+    assert_eq!((load_definition(&dir).unwrap().settings.max_memory_mb, properties(&dir).unwrap()), (4096, text));
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A record that was changed but still reads well must not set a memory nobody chose.
+#[test]
+fn a_changed_settings_record_is_not_followed() {
+    let (dir, state, value) = settings_fixture();
+    interrupt_settings(&dir, value.clone(), "settings-properties");
+    let pending = dir.join(".launcher-settings.pending");
+    let record = fs::read_to_string(&pending).unwrap();
+    assert!(record.contains(":4096"));
+    fs::write(&pending, record.replace(":4096", ":8192")).unwrap();
+    let listed = list_managed_servers_inner(&state, &ServerRegistry::default()).unwrap();
+    assert_eq!(listed[0].settings.max_memory_mb, value.settings.max_memory_mb);
+    assert!(!pending.exists());
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_unreadable_settings_record_never_keeps_a_server_from_its_files() {
+    run(async {
+        let (dir, state, value) = settings_fixture();
+        let registry = ServerRegistry::default();
+        let pending = dir.join(".launcher-settings.pending");
+        let files = || (fs::read(dir.join("server.properties")).unwrap(), fs::read(dir.join("server.json")).unwrap());
+        let before = files();
+        for damaged in [b"{}".to_vec(), vec![b' '; 65536]] {
+            fs::write(&pending, &damaged).unwrap();
+            let listed = list_managed_servers_inner(&state, &registry).unwrap();
+            assert_ne!(listed[0].error.as_deref(), Some("server.settingsRecovery"));
+            assert!(!pending.exists());
+            assert!(files() == before);
+            fs::write(&pending, damaged).unwrap();
+            set_managed_server_eula_inner(&state, &registry, value.id.clone(), true).await.unwrap();
+            set_managed_server_eula_inner(&state, &registry, value.id.clone(), false).await.unwrap();
+        }
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+/// While another program holds server.json, the save stays unfinished, is reported, and is
+/// finished as soon as the file is free.
+#[cfg(windows)]
+#[test]
+fn a_held_file_delays_the_end_of_an_interrupted_save() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (dir, state, value) = settings_fixture();
+    interrupt_settings(&dir, value, "settings-properties");
+    let registry = ServerRegistry::default();
+    // The other settings file, or the record itself: neither may lose the rest of the save.
+    for (file, share) in [("server.json", 1), (".launcher-settings.pending", 4)] {
+        let held = fs::OpenOptions::new().read(true).share_mode(share).open(dir.join(file)).unwrap();
+        let listed = list_managed_servers_inner(&state, &registry).unwrap();
+        assert_eq!((listed[0].status.as_str(), listed[0].error.as_deref()), ("error", Some("server.settingsRecovery")), "{file}");
+        drop(held);
+    }
+    let listed = list_managed_servers_inner(&state, &registry).unwrap();
+    assert_eq!((listed[0].settings.port, listed[0].settings.max_memory_mb), (25570, 4096));
+    assert!(!dir.join(".launcher-settings.pending").exists());
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
 #[test]
 fn failed_definition_publish_restores_exact_properties_or_absence() {
     let dir = fixture_directory();
     let mut value = definition();
     value.id = dir.file_name().unwrap().to_str().unwrap().into();
-    value.settings.port = 25570;
     let json = dir.join("server.json");
-    fs::create_dir(&json).unwrap();
+    use std::os::windows::fs::OpenOptionsExt;
+    save_definition(&dir, &value).unwrap();
+    value.settings.port = 25570;
+    let locked = fs::OpenOptions::new().read(true).share_mode(1).open(&json).unwrap();
     let path = dir.join("server.properties");
     for text in [None, Some(""), Some("# kept\r\nserver-port=25566\r\n")] {
         if let Some(text) = text {
             fs::write(&path, text).unwrap();
         }
-        assert_eq!(save_settings(&dir, &value).unwrap_err(), "无法替换服务端配置");
+        assert_eq!(save_settings(&dir, &value.settings, None).unwrap_err(), "无法替换服务端配置");
         assert_eq!(existing_properties(&dir).unwrap().as_deref(), text);
         assert_eq!(crate::parts::file_count(&dir), 1 + usize::from(text.is_some()));
     }
-    fs::remove_dir(json).unwrap();
-    save_settings(&dir, &value).unwrap();
+    drop(locked);
+    save_settings(&dir, &value.settings, None).unwrap();
     assert!(properties(&dir).unwrap().contains("server-port=25570"));
     assert_eq!(load_definition(&dir).unwrap().settings.port, 25570);
     cleanup(&dir);
@@ -404,10 +667,8 @@ fn missing_difficulty_reads_as_the_vanilla_easy_default() {
     // The user deleted the difficulty line; the server runs on easy.
     let settings = settings_from_properties("max-players=12\n", &saved).unwrap();
     assert_eq!(settings.difficulty, "easy");
-    // A later save of another setting writes every managed key, so it must
-    // not turn the missing line into a different difficulty.
-    let rewritten = update_properties("max-players=12\n", &settings);
-    assert!(rewritten.lines().any(|line| line == "difficulty=easy"), "{rewritten}");
+    let rewritten = crate::server_properties::patch_properties("max-players=12\n", Some(&settings), &settings);
+    assert_eq!(rewritten, "max-players=12\n");
     let hard = ServerSettings { difficulty: "hard".into(), ..ServerSettings::default() };
     assert_eq!(settings_from_properties("", &hard).unwrap().difficulty, "easy");
 }
@@ -481,8 +742,8 @@ fn saving_properties_cannot_exceed_the_read_limit() {
     let json = fs::read(dir.join("server.json")).unwrap();
     let comment = "#".repeat(MAX_PROPERTIES_BYTES as usize);
     fs::write(dir.join("server.properties"), &comment).unwrap();
-    value.settings.max_memory_mb = 4096;
-    let error = crate::errors::AppError::from(save_settings(&dir, &value).unwrap_err());
+    value.settings.port = 25570;
+    let error = crate::errors::AppError::from(save_settings(&dir, &value.settings, None).unwrap_err());
     assert_eq!(error.code, "server.propertiesTooLarge");
     assert_eq!(fs::read(dir.join("server.json")).unwrap(), json);
     assert!(properties(&dir).unwrap() == comment);
@@ -1074,7 +1335,7 @@ fn previous_session_blocks_update_and_eula_without_rewriting_files() {
         let mut changed = value.settings.clone();
         changed.port = 25570;
         changed.motd = "rewritten under a running server".into();
-        let update_result = update_managed_server_inner(&state, &registry, id.clone(), changed).await;
+        let update_result = update_managed_server_inner(&state, &registry, id.clone(), changed, None).await;
         let eula_result = set_managed_server_eula_inner(&state, &registry, id.clone(), true).await;
         assert_eq!(
             fs::read(dir.join("server.properties")).unwrap(),
@@ -1123,7 +1384,7 @@ fn unverifiable_previous_server_blocks_update_and_eula_fail_closed() {
         fs::write(records.join(format!("{id}.json")), serde_json::to_vec(&record).unwrap()).unwrap();
         let start_error = check_previous_server(&state, &id).unwrap_err();
         assert_eq!(start_error, PROCESS_UNVERIFIED);
-        let update_error = update_managed_server_inner(&state, &registry, id.clone(), ServerSettings::default())
+        let update_error = update_managed_server_inner(&state, &registry, id.clone(), ServerSettings::default(), None)
             .await
             .err()
             .expect("update must fail closed");
@@ -1467,7 +1728,7 @@ fn server_command_errors_serialize_specific_codes() {
     {
         serde_json::to_value(E::from(detail.to_owned())).unwrap()
     }
-    let settings = wire(|(s, r, id, v)| update_managed_server(s, r, id, v, None), SETTINGS_NOT_RESTORED);
+    let settings = wire(|(s, r, id, v)| update_managed_server(s, r, id, v, None, None), SETTINGS_NOT_RESTORED);
     let command = wire(|(a, s, r, id, c)| send_managed_server_command(a, s, r, id, c, None), CONSOLE_TIMEOUT);
     assert_eq!(settings["code"], "server.settingsNotRestored");
     assert_eq!(command["code"], "server.consoleTimeout");
