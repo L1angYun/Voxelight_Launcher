@@ -1,6 +1,6 @@
 //! Launcher self-update (U0998 / U0932 / U0936), following the HSRUnlocker
-//! design: release metadata from GitHub (API first, static update.json when
-//! rate limited) and the Gitee mirror (its release list first, its "latest
+//! design: release metadata from GitHub (API first, static files when rate
+//! limited) and the Gitee mirror (its release list first, its "latest
 //! release" link when rate limited), checked at the same time in Auto mode.
 //! Every request is made here in Rust, through the user's proxy, with no
 //! automatic redirects.
@@ -28,6 +28,8 @@ pub(crate) const API_LATEST: &str = "https://api.github.com/repos/L1angYun/Voxel
 pub(crate) const API_RELEASES: &str = "https://api.github.com/repos/L1angYun/Voxelight_Launcher/releases?per_page=15";
 pub(crate) const MANIFEST_LATEST: &str =
     "https://github.com/L1angYun/Voxelight_Launcher/releases/latest/download/update.json";
+/// The newest releases with pre-releases, outside the API and its quota.
+pub(crate) const RELEASE_FEED: &str = "https://github.com/L1angYun/Voxelight_Launcher/releases.atom";
 pub(crate) const GITEE_RELEASES: &str =
     "https://gitee.com/api/v5/repos/L1angyun/Voxelight_Launcher/releases?direction=desc&per_page=100";
 /// Redirects to the newest release's tag page. Gitee limits its API per

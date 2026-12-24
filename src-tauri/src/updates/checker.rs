@@ -1,15 +1,16 @@
 //! The update check (ported from HSRUnlocker `UpdateChecker.cs`): GitHub API
-//! first with a tag-bound update.json fallback when rate limited, the Gitee
-//! release list with its "latest release" link behind it, and both at once in Auto mode.
+//! first with a tag-bound update.json fallback when rate limited (Beta finds
+//! its tag in the release feed), the Gitee release list with its "latest
+//! release" link behind it, and both at once in Auto mode.
 //! Same version with different installer bytes is an error.
 use super::manifest::{
     parse_release_for_channel, pick_gitee_release_for_channel, pick_github_release, strict_json, Release, SemVer,
 };
 #[cfg(test)]
 use super::manifest::Version;
-use super::sources::{file_url, get_file, gitee_latest_tag, manifest_location_tag, read_body, Request, Response, Transport};
+use super::sources::{file_url, get_file, gitee_latest_tag, manifest_location_tag, newest_feed_tag, read_body, Request, Response, Transport};
 use super::{
-    Channel, Preference, Source, API_LATEST, API_RELEASES, GITEE_LATEST, GITEE_RELEASES, MANIFEST_LATEST,
+    Channel, Preference, Source, API_LATEST, API_RELEASES, GITEE_LATEST, GITEE_RELEASES, MANIFEST_LATEST, RELEASE_FEED,
     MAX_METADATA_BYTES, MAX_RELEASE_LIST_BYTES,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -21,7 +22,7 @@ const GITEE_DEADLINE: Duration = Duration::from_secs(8);
 const SECOND_ANSWER_WINDOW: Duration = Duration::from_secs(1);
 
 /// The API quota is exhausted until this time; until then the GitHub side
-/// reads the static update.json instead.
+/// reads the static files instead.
 #[derive(Default)]
 pub(crate) struct RateLimit(Mutex<Option<DateTime<Utc>>>);
 
@@ -80,6 +81,39 @@ pub(crate) enum Answer {
     NoStableRelease(Source),
 }
 
+async fn in_time<T>(
+    source: Source,
+    deadline: Duration,
+    read: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(deadline, read).await.unwrap_or_else(|_| Err(format!("{} {TIMED_OUT}", source.label())))
+}
+
+/// The API's answer, or the time until which its quota is exhausted.
+async fn ask_github(
+    transport: &dyn Transport,
+    channel: Channel,
+    now: DateTime<Utc>,
+) -> Result<Result<Answer, DateTime<Utc>>, String> {
+    let api_url = if channel.includes_prerelease() { API_RELEASES } else { API_LATEST };
+    let response = transport.send(Request { url: api_url.into(), api: true }).await?;
+    if let Some(until) = rate_limited_until(&response, now) {
+        return Ok(Err(until));
+    }
+    if channel == Channel::Stable && response.status == 404 {
+        return Ok(Ok(Answer::NoStableRelease(Source::GitHub)));
+    }
+    if !(200..300).contains(&response.status) {
+        return Err(format!("GitHub 更新检查失败（HTTP {}）", response.status));
+    }
+    let release = if channel.includes_prerelease() {
+        pick_github_release(&json_of(response, MAX_RELEASE_LIST_BYTES).await?, channel)?
+    } else {
+        parse_release_for_channel(&json_of(response, MAX_METADATA_BYTES).await?, Source::GitHub, None, Channel::Stable)?
+    };
+    Ok(Ok(Answer::Release(release)))
+}
+
 async fn read_github(
     transport: &dyn Transport,
     channel: Channel,
@@ -88,44 +122,39 @@ async fn read_github(
 ) -> Result<Answer, String> {
     let until = match limit.until(now) {
         Some(until) => until,
-        None => {
-            let api_url = if channel.includes_prerelease() { API_RELEASES } else { API_LATEST };
-            let response = transport.send(Request { url: api_url.into(), api: true }).await?;
-            match rate_limited_until(&response, now) {
-                Some(until) => {
-                    limit.set(until);
-                    until
-                }
-                None => {
-                    if channel == Channel::Stable && response.status == 404 {
-                        return Ok(Answer::NoStableRelease(Source::GitHub));
-                    }
-                    if !(200..300).contains(&response.status) {
-                        return Err(format!("GitHub 更新检查失败（HTTP {}）", response.status));
-                    }
-                    return if channel.includes_prerelease() {
-                        let json = json_of(response, MAX_RELEASE_LIST_BYTES).await?;
-                        pick_github_release(&json, channel).map(Answer::Release)
-                    } else {
-                        let json = json_of(response, MAX_METADATA_BYTES).await?;
-                        parse_release_for_channel(&json, Source::GitHub, None, Channel::Stable).map(Answer::Release)
-                    };
-                }
+        None => match in_time(Source::GitHub, GITHUB_DEADLINE, ask_github(transport, channel, now)).await? {
+            Ok(answer) => return Ok(answer),
+            Err(until) => {
+                limit.set(until);
+                until
             }
+        },
+    };
+    // The fallback has its own deadline, so running out of time keeps the diagnosis too.
+    let fallback = async {
+        if channel.includes_prerelease() {
+            read_github_feed(transport, channel).await
+        } else {
+            read_github_fallback(transport).await
         }
     };
-    // GitHub's `releases/latest` excludes pre-releases, so the static manifest
-    // cannot answer a Beta check: report the quota instead of comparing a
-    // stable-only update against the beta watermarks.
-    if channel.includes_prerelease() {
-        let local = until.with_timezone(&chrono::Local).format("%H:%M");
-        return Err(format!("{QUOTA_EXHAUSTED}（{local} 后恢复），Beta 通道无法从仅含正式版的更新信息确认最新测试版"));
-    }
     // As in HSR, a failed fallback still reports the quota diagnosis and when it ends.
-    read_github_fallback(transport).await.map(Answer::Release).map_err(|error| {
+    in_time(Source::GitHub, GITHUB_DEADLINE, fallback).await.map(Answer::Release).map_err(|error| {
         let local = until.with_timezone(&chrono::Local).format("%H:%M");
         format!("{QUOTA_EXHAUSTED}（{local} 后恢复），改读更新信息也失败：{error}")
     })
+}
+
+/// GitHub's `releases/latest` leaves pre-releases out, so the Beta channel takes
+/// the highest version from the release feed and reads that release's update.json.
+async fn read_github_feed(transport: &dyn Transport, channel: Channel) -> Result<Release, String> {
+    let response = transport.send(Request { url: RELEASE_FEED.into(), api: false }).await?;
+    if !(200..300).contains(&response.status) {
+        return Err(format!("GitHub 发布订阅读取失败（HTTP {}）", response.status));
+    }
+    let feed = read_body(response, MAX_RELEASE_LIST_BYTES).await?;
+    let tag = newest_feed_tag(&String::from_utf8_lossy(&feed)).ok_or("GitHub 发布订阅里没有可用的发布版本")?;
+    read_tagged_manifest(transport, Source::GitHub, &tag, channel).await
 }
 
 /// The static manifest, with the tag bound across the whole redirect chain.
@@ -171,16 +200,16 @@ async fn read_gitee(transport: &dyn Transport, channel: Channel, limited: &mut b
     let Some((tag, notes)) = pick_gitee_release_for_channel(&list, channel)? else {
         return Ok(Answer::NoStableRelease(Source::Gitee));
     };
-    let mut release = read_gitee_manifest(transport, &tag, channel).await?;
+    let mut release = read_tagged_manifest(transport, Source::Gitee, &tag, channel).await?;
     // update.json carries the notes from 0.7.1 on; before that only the release list did.
     release.notes = notes_or(release.notes, notes);
     Ok(Answer::Release(release))
 }
 
-async fn read_gitee_manifest(transport: &dyn Transport, tag: &str, channel: Channel) -> Result<Release, String> {
-    let manifest = get_file(transport, &file_url(Source::Gitee, tag, "update.json"), "update.json", Source::Gitee, Some(tag)).await?;
+async fn read_tagged_manifest(transport: &dyn Transport, source: Source, tag: &str, channel: Channel) -> Result<Release, String> {
+    let manifest = get_file(transport, &file_url(source, tag, "update.json"), "update.json", source, Some(tag)).await?;
     let json = json_of(manifest, MAX_METADATA_BYTES).await?;
-    parse_release_for_channel(&json, Source::Gitee, Some(tag), channel)
+    parse_release_for_channel(&json, source, Some(tag), channel)
 }
 
 /// The newest release without the API. It knows one release only, so an answer
@@ -202,7 +231,7 @@ async fn read_gitee_latest(transport: &dyn Transport, channel: Channel) -> Resul
     if channel.includes_prerelease() && version < super::current_semver() {
         return Err("最新发布早于当前版本，无法确认最新测试版".into());
     }
-    read_gitee_manifest(transport, &tag, channel).await
+    read_tagged_manifest(transport, Source::Gitee, &tag, channel).await
 }
 
 async fn read_source(
@@ -212,15 +241,12 @@ async fn read_source(
     limit: &RateLimit,
     now: DateTime<Utc>,
 ) -> Result<Answer, String> {
+    if source == Source::GitHub {
+        return read_github(transport, channel, limit, now).await;
+    }
     // The deadline can drop the fallback before it returns an error.
     let mut gitee_limited = false;
-    let (deadline, read) = match source {
-        Source::GitHub => (GITHUB_DEADLINE, futures_util::future::Either::Left(read_github(transport, channel, limit, now))),
-        Source::Gitee => (GITEE_DEADLINE, futures_util::future::Either::Right(read_gitee(transport, channel, &mut gitee_limited))),
-    };
-    let answer = tokio::time::timeout(deadline, read)
-        .await
-        .unwrap_or_else(|_| Err(format!("{} {TIMED_OUT}", source.label())));
+    let answer = in_time(source, GITEE_DEADLINE, read_gitee(transport, channel, &mut gitee_limited)).await;
     if gitee_limited {
         answer.map_err(|error| format!("{GITEE_LIMITED}，改读最新发布也失败：{error}"))
     } else {

@@ -318,7 +318,7 @@ fn the_gitee_fallback_never_calls_an_unclear_answer_up_to_date() {
     }
 }
 
-/// Refuses Gitee's API the way a limited address sees it; everything else goes out for real.
+/// Refuses both APIs the way a limited address sees it; everything else goes out for real.
 struct LimitedApi {
     api: Fake,
     real: HttpTransport,
@@ -326,7 +326,7 @@ struct LimitedApi {
 
 impl Transport for LimitedApi {
     fn send(&self, request: Request) -> BoxFuture<'_, Result<Response, String>> {
-        if request.url == GITEE_RELEASES {
+        if [GITEE_RELEASES, API_RELEASES].contains(&request.url.as_str()) {
             return self.api.send(request);
         }
         self.real.send(request)
@@ -334,30 +334,33 @@ impl Transport for LimitedApi {
 }
 
 #[test]
-#[ignore = "asks gitee.com for the latest release; run explicitly before a release"]
-fn the_real_latest_release_link_stands_in_for_a_limited_api() {
+#[ignore = "asks github.com and gitee.com for the latest release; run explicitly before a release"]
+fn the_real_fallbacks_stand_in_for_limited_apis() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/core-tests")
-        .join(format!("gitee-latest-{}", uuid::Uuid::new_v4()));
+        .join(format!("update-fallback-{}", uuid::Uuid::new_v4()));
     let data = directory.join("data");
     std::fs::create_dir_all(&data).unwrap();
     let state = LauncherState::test_fixture(data, crate::models::Persisted::default(), reqwest::Client::new());
     let transport = LimitedApi {
-        api: Fake::with(vec![(GITEE_RELEASES, status(403))]),
+        api: Fake::with(vec![(GITEE_RELEASES, status(403)), (API_RELEASES, exhausted())]),
         real: HttpTransport::new(&state).unwrap(),
     };
-    let answer = run(check_channel(&transport, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
+    let ask = |preference| run(check_channel(&transport, preference, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
+    let answers = [(Source::GitHub, ask(Preference::GitHub)), (Source::Gitee, ask(Preference::Gitee))];
     drop(state);
     let _ = std::fs::remove_dir_all(&directory);
-    // A stable latest link cannot confirm the Beta channel, even on the live mirror.
-    if matches!(&answer, Err(error) if error.ends_with("最新发布是正式版，无法确认最新测试版")) {
-        return;
+    for (source, answer) in answers {
+        // A stable latest link cannot confirm the Beta channel, even on the live mirror.
+        if matches!(&answer, Err(error) if error.ends_with("最新发布是正式版，无法确认最新测试版")) {
+            continue;
+        }
+        let Ok(Answer::Release(release)) = answer else { panic!("{source:?}: {answer:?}") };
+        println!("{:?} from {:?}", release.version, release.source);
+        assert!(release.version >= current_semver());
+        assert_eq!(release.source, source);
+        assert!(release.package.is_some() && release.notes.is_some());
     }
-    let Ok(Answer::Release(release)) = answer else { panic!("{answer:?}") };
-    println!("{:?} from {:?}", release.version, release.source);
-    assert!(release.version >= current_semver());
-    assert_eq!(release.source, Source::Gitee);
-    assert!(release.package.is_some());
 }
 
 #[test]
@@ -596,29 +599,82 @@ fn a_failed_fallback_still_reports_the_exhausted_api_quota() {
     fake.done();
 }
 
-#[test]
-fn beta_rate_limited_never_reads_the_stable_fallback() {
-    let limited = Reply {
-        headers: vec![("x-ratelimit-remaining", "0".into()), ("x-ratelimit-reset", "4102444800".into())],
-        ..status(403)
-    };
-    // Only the release list is routed: any read of the stable update.json panics.
-    let fake = Fake::with(vec![(API_RELEASES, limited)]);
-    let limit = RateLimit::default();
-    let now = chrono::Utc::now();
-    let error = run(check_channel(&fake, Preference::GitHub, Channel::Beta, None, &limit, now)).err().unwrap();
-    assert!(error.starts_with(checker::QUOTA_EXHAUSTED), "{error}");
-    assert!(error.contains("Beta"), "the detail names the channel: {error}");
-    assert_eq!(fake.urls(), [API_RELEASES], "the fallback manifest is never requested");
-    fake.done();
-    let app_error = check_error(error.clone());
-    assert_eq!((app_error.code.as_str(), app_error.detail.as_deref()), ("update.rateLimited", Some(error.as_str())));
+/// GitHub's own feed of the newest releases, pre-releases included. The API quota does not cover it.
+const FEED: &str = "https://github.com/L1angYun/Voxelight_Launcher/releases.atom";
 
-    // The cooldown set by that answer also fails as rate limited without contacting GitHub.
-    let quiet = Fake::default();
-    let again = run(check_channel(&quiet, Preference::GitHub, Channel::Beta, None, &limit, now)).err().unwrap();
-    assert!(again.starts_with(checker::QUOTA_EXHAUSTED), "{again}");
-    assert!(quiet.urls().is_empty(), "the active cooldown needs no request: {:?}", quiet.urls());
+fn exhausted() -> Reply {
+    Reply { headers: vec![("x-ratelimit-remaining", "0".into()), ("x-ratelimit-reset", "4102444800".into())], ..status(403) }
+}
+
+/// A feed as GitHub writes it: release notes are escaped text, links are elements.
+fn feed(tags: &[&str]) -> Reply {
+    let root = "https://github.com/L1angYun/Voxelight_Launcher/releases";
+    let entries: String = tags.iter().map(|tag| format!(
+        "<entry>\n<id>tag:github.com,2008:Repository/1/{tag}</id>\n<link rel=\"alternate\" type=\"text/html\" href=\"{root}/tag/{tag}\"/>\n\
+        <content type=\"html\">&lt;p&gt;See &lt;link href=\"{root}/tag/v199.0.0\"/&gt; 极光&lt;/p&gt;</content>\n</entry>\n")).collect();
+    let text = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n\
+        <link type=\"text/html\" rel=\"alternate\" href=\"{root}\"/>\n<link type=\"application/atom+xml\" rel=\"self\" href=\"{root}.atom\"/>\n{entries}</feed>");
+    Reply { body: text.into_bytes(), ..status(200) }
+}
+
+#[test]
+fn a_limited_beta_check_reads_the_newest_release_from_the_feed() {
+    // The feed is sorted by date: a patch of the older line can come after the newest pre-release.
+    for (tags, newest) in [
+        (vec!["v98.0.1", "v99.0.0-beta.10", "v99.0.0-beta.9", "v98.0.0"], "v99.0.0-beta.10"),
+        (vec!["v99.0.0", "v99.0.0-rc.1"], "v99.0.0"),
+    ] {
+        let manifest = super::sources::file_url(Source::GitHub, newest, "update.json");
+        let cdn = "https://release-assets.githubusercontent.com/m?sig=1";
+        let answered = || vec![(FEED, feed(&tags)), (manifest.as_str(), moved(cdn)), (cdn, ok(release_json(newest, SHA, 5)))];
+        let mut routes = answered();
+        routes.push((API_RELEASES, exhausted()));
+        // The stable-only update.json is not routed: reading it panics.
+        let fake = Fake::with(routes);
+        let limit = RateLimit::default();
+        let now = chrono::Utc::now();
+        let checked = |fake: &Fake| {
+            let answer = run(check_channel(fake, Preference::GitHub, Channel::Beta, None, &limit, now));
+            let Ok(Answer::Release(release)) = answer else { panic!("{answer:?}") };
+            assert_eq!((release.tag.as_str(), release.source), (newest, Source::GitHub));
+            assert_eq!(release.package.unwrap().sha256, SHA);
+            assert_eq!(release.notes, Some(format!("notes {newest}")));
+        };
+        checked(&fake);
+        assert_eq!(fake.urls(), [API_RELEASES, FEED, manifest.as_str(), cdn]);
+
+        // While the quota is exhausted, later checks skip the API.
+        let again = Fake::with(answered());
+        checked(&again);
+        assert_eq!(again.urls(), [FEED, manifest.as_str(), cdn]);
+    }
+}
+
+#[test]
+fn a_failed_beta_fallback_still_reports_the_exhausted_api_quota() {
+    let tag = "v99.0.0-beta.2";
+    let manifest = super::sources::file_url(Source::GitHub, tag, "update.json");
+    let elsewhere = Reply {
+        body: b"<feed><link href=\"https://github.com/Other/Repo/releases/tag/v99.0.0\"/><link href=\"https://github.com/L1angYun/Voxelight_Launcher/releases/tag/nightly\"/><link ".to_vec(),
+        ..status(200)
+    };
+    for (routes, cause) in [
+        (vec![(FEED, status(429))], "HTTP 429"),
+        (vec![(FEED, elsewhere)], "没有可用的发布版本"),
+        (vec![(FEED, feed(&[tag])), (&manifest, status(404))], "HTTP 404"),
+        (vec![(FEED, feed(&[tag])), (&manifest, ok(release_json("v99.0.0-beta.3", SHA, 5)))], "发布标签与跳转链不一致"),
+        (vec![(FEED, delayed(feed(&[tag]), 60_000))], super::checker::TIMED_OUT),
+    ] {
+        let fake = Fake::with(routes);
+        let limit = RateLimit::default();
+        let now = chrono::Utc::now();
+        fake.routes.lock().unwrap().insert(API_RELEASES.into(), vec![exhausted()]);
+        let error = run(check_channel(&fake, Preference::GitHub, Channel::Beta, None, &limit, now)).unwrap_err();
+        assert!(error.starts_with(checker::QUOTA_EXHAUSTED) && error.contains(cause), "{cause}: {error}");
+        let app_error = check_error(error.clone());
+        assert_eq!((app_error.code.as_str(), app_error.detail), ("update.rateLimited", Some(error)));
+        fake.done();
+    }
 }
 
 #[test]

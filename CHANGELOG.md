@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **The beta channel finds updates when GitHub limits a network.** GitHub answers 60 anonymous requests an hour for everyone behind one address, such as a school or an office. After that the beta channel could only report an error. It now reads the public list of releases, which has no such limit.
 - **A large mods folder is read faster.** For every file inside a mod, the launcher also looked for that name on the disk. It no longer does. In our test the first look at a folder with 66 mods took 0.4 seconds instead of 4.5.
 - **Menus and dialogs stay readable over a bright photo.** With a light picture as the background and little dimming, the smaller grey text in menus could fall to 2.5:1 against what showed through. The glass now takes as much tint as that text needs. Over darker pictures and over the world nothing changes.
 

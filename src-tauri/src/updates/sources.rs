@@ -204,6 +204,18 @@ pub(crate) fn manifest_location_tag(url: &str) -> Result<Option<String>, String>
     Err("更新信息地址不在受信任的仓库端点内".into())
 }
 
+/// The highest version among the release links of GitHub's Atom feed. Release
+/// notes are escaped there, so a `<link` in the text is always an element.
+pub(crate) fn newest_feed_tag(feed: &str) -> Option<String> {
+    let page = format!("{}/releases/tag/", Source::GitHub.root());
+    feed.split("<link ")
+        .skip(1)
+        .filter_map(|link| link.split_once('>')?.0.split_once("href=\"")?.1.split_once('"')?.0.strip_prefix(&page))
+        .filter_map(|tag| Some((parse_semver(tag)?, tag)))
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, tag)| tag.to_owned())
+}
+
 /// The tag that Gitee's `releases/latest` redirects to: only a release tag page of this repository.
 pub(crate) fn gitee_latest_tag(location: &str) -> Option<(String, SemVer)> {
     let parsed = reqwest::Url::parse(location).ok()?;
