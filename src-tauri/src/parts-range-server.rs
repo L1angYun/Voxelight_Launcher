@@ -247,6 +247,10 @@ impl RangeServer {
 
     fn start(script: Vec<Scripted>, repeat: bool, gate: Option<RequestGate>) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        if script.iter().any(|reply| reply.headers.iter().any(|(name, _)| *name == "Retry-After")) {
+            // The launcher waits per address, so no later test may get this port again.
+            std::mem::forget(listener.try_clone().unwrap());
+        }
         let address = listener.local_addr().unwrap().to_string();
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));

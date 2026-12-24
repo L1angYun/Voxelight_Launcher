@@ -3,6 +3,8 @@
 pub(crate) const CONSOLE_TIMEOUT: &str = "服务端控制台写入超时，请尝试强制停止服务端";
 pub(crate) const PROCESS_UNVERIFIED: &str = "无法确认服务端进程状态";
 pub(crate) const EULA_NOT_RESTORED: &str = "无法还原 eula.txt：";
+pub(crate) const SETTINGS_CONFLICT: &str = "服务端设置已在外部更改：";
+pub(crate) const SETTINGS_RECOVERY: &str = "服务端设置没有完整保存，配置文件正被其他程序使用或更改";
 pub(crate) const SETTINGS_NOT_RESTORED: &str = "无法替换服务端配置，且无法还原 server.properties";
 pub(crate) const SERVER_STILL_RUNNING: &str = "此服务端仍在其他启动器会话中运行，请先停止该进程，PID ";
 

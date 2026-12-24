@@ -30,6 +30,16 @@ pub(crate) fn backup_world_inner(
     folder: &str,
     output: &Path,
 ) -> Result<WorldBackup, String> {
+    backup_world_using(state, root, folder, output, &crate::disk_space::available_space)
+}
+
+pub(crate) fn backup_world_using(
+    state: &LauncherState,
+    root: &Path,
+    folder: &str,
+    output: &Path,
+    free_space: &dyn Fn(&Path) -> Option<u64>,
+) -> Result<WorldBackup, String> {
     validate_id(folder)?;
     let world = safe_join(&safe_join(root, "saves")?, folder)?;
     if !safe_join(&world, "level.dat")?.is_file() {
@@ -58,14 +68,14 @@ pub(crate) fn backup_world_inner(
         parent,
         &format!(".world-backup-{}.part", uuid::Uuid::new_v4()),
     )?;
+    let space = crate::disk_space::ArchiveSpace::new(parent, free_space);
     let result = (|| {
-        let mut archive = ZipWriter::new(
-            fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&temporary)
-                .map_err(|e| e.to_string())?,
-        );
+        let file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temporary)
+            .map_err(|e| e.to_string())?;
+        let mut archive = ZipWriter::new(space.file(file));
         let options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
             .unix_permissions(0o644)
@@ -107,12 +117,12 @@ pub(crate) fn backup_world_inner(
             size_bytes: total,
         })
     })();
-    if result.is_err() {
+    // Never remove a selected output or source world on any error.
+    result.map_err(|error: String| {
         // A refused backup does not leave its staging `.part` file behind.
         let _ = fs::remove_file(&temporary);
-    }
-    // Never remove a selected output or source world on any error.
-    result
+        space.explain(total, error)
+    })
 }
 
 #[tauri::command]

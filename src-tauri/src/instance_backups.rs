@@ -2,6 +2,7 @@
 
 use crate::{
     archives::{MAX_METADATA, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES, ZipPreflightError, preflight_zip_file},
+    disk_space::ArchiveSpace,
     errors::{AppResult, instances::{BACKUP_CHANGED, BACKUP_NO_SPACE_AVAILABLE, BACKUP_NO_SPACE_NEEDED, BACKUP_NO_SPACE_PREFIX}},
     file_inventory::{FileRecord, collect_instance_files_controlled, sync_checkpoint},
     instance_guards::{RecoveryPaths, backup_folder, directory_present, instance, intent_paths, read_intent, require_no_pending_restore_for, stopped_instance_directory},
@@ -221,6 +222,18 @@ pub(crate) fn write_archive_controlled(
     manifest: &[u8],
     control: Option<&LauncherState>,
 ) -> Result<(), String> {
+    write_archive_using(source, output, files, manifest_name, manifest, control, &crate::disk_space::available_space)
+}
+
+pub(crate) fn write_archive_using(
+    source: &Path,
+    output: &Path,
+    files: &[FileRecord],
+    manifest_name: &str,
+    manifest: &[u8],
+    control: Option<&LauncherState>,
+    free_space: &dyn Fn(&Path) -> Option<u64>,
+) -> Result<(), String> {
     if manifest.len() > MAX_METADATA {
         return Err("备份清单过大".into());
     }
@@ -243,13 +256,14 @@ pub(crate) fn write_archive_controlled(
         parent,
         &format!(".launcher-export-{}.part", uuid::Uuid::new_v4()),
     )?;
+    let space = ArchiveSpace::new(parent, free_space);
     let result = (|| {
         let file = fs::OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(&temp)
             .map_err(|e| e.to_string())?;
-        let mut zip = ZipWriter::new(file);
+        let mut zip = ZipWriter::new(space.file(file));
         zip.start_file(manifest_name, backup_file_options(manifest.len() as u64))
             .map_err(|e| e.to_string())?;
         zip.write_all(manifest).map_err(|e| e.to_string())?;
@@ -287,10 +301,10 @@ pub(crate) fn write_archive_controlled(
         }
         publish_archive_file(&temp, &output).map_err(|e| e.to_string())
     })();
-    if result.is_err() {
+    result.map_err(|error| {
         let _ = fs::remove_file(temp);
-    }
-    result
+        space.explain(expanded, error)
+    })
 }
 
 pub(crate) fn read_backup(path: &Path) -> Result<BackupManifest, String> {

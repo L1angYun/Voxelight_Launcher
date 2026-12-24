@@ -572,6 +572,7 @@ fn imported_eula_recovery_is_preserved_without_blocking_new_consent() {
     let folder = root.join("survival");
     fs::create_dir(&folder).unwrap();
     jar(&folder.join("paper.jar"), Some(PAPERCLIP), &[]);
+    fs::write(folder.join(".launcher-settings.pending"), "old intent").unwrap();
     let original = b"# original\r\neula=false\r\n";
     let backup = ".launcher-eula-true.original";
     fs::write(folder.join(backup), original).unwrap();
@@ -586,6 +587,8 @@ fn imported_eula_recovery_is_preserved_without_blocking_new_consent() {
     definition.eula_accepted = true;
     save_eula(&dir, &definition).unwrap();
     require_eula(&load_definition(&dir).unwrap(), &dir).unwrap();
+    assert!(!dir.join(".launcher-settings.pending").exists());
+    assert!(folder.join(".launcher-settings.pending").exists());
     for file in [backup, staged, pending] {
         assert!(!dir.join(file).exists());
         let copy = fs::read_dir(&dir).unwrap().flatten()

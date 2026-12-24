@@ -201,6 +201,7 @@ pub(crate) async fn fetch_verified(
         touch_cache_file(&cache);
         return stage_copy(&cache, target, false, &matches).await;
     }
+    crate::disk_space::require_import_space(size, crate::disk_space::available_space(&cache_root))?;
     let network = client(&state, true)?;
     // Parts of 1 MiB or more continue across attempts, cancels and restarts
     // (U0266); a part held by another download falls back to a part of our own.
@@ -439,6 +440,8 @@ pub(crate) async fn stage_copy(
     let mut part = crate::download_io::DownloadPart::create(parent.join(format!(".pack-stage-{}.part", uuid::Uuid::new_v4())))
         .map_err(|e| e.to_string())?;
     let mut input = tokio::fs::File::open(cache).await.map_err(|e| e.to_string())?;
+    let size = input.metadata().await.map_err(|e| e.to_string())?.len();
+    crate::disk_space::require_import_space(size, crate::disk_space::available_space(parent))?;
     tokio::io::copy(&mut input, part.file()).await.map_err(|e| e.to_string())?;
     part.file().sync_all().await.map_err(|e| e.to_string())?;
     part.publish_new(target).map_err(|error| {

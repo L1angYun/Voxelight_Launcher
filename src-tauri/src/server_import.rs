@@ -1157,6 +1157,11 @@ fn import_with(
             let files = collect_files_controlled(&source, control).map_err(copy_problem)?;
             // A running server changes its world while it is copied.
             copy_snapshot_controlled(&source, &content, &files, control).map_err(copy_problem)?;
+            // An intent belongs only to the source server.
+            let intent = safe_join(&content, settings::INTENT_FILE)?;
+            if intent.is_file() {
+                fs::remove_file(intent).map_err(|_| IMPORT_CHANGED)?;
+            }
             // Consent starts over in the new server. Keep the source's recovery
             // files for manual use without replaying its pending save here.
             for accepted in [true, false] {
@@ -1170,6 +1175,7 @@ fn import_with(
         ImportKind::Jar => {
             fs::create_dir(&content).map_err(|_| "无法创建服务端目录")?;
             let (size, digest) = (fs::metadata(&source).map_err(|_| "无法读取所选服务端 JAR")?.len(), sha256(&source)?);
+            crate::disk_space::require_import_space(size, crate::disk_space::available_space(&content))?;
             let copy = safe_join(&content, &request.jar)?;
             fs::copy(&source, &copy).map_err(|error| format!("复制服务端 JAR 失败：{error}"))?;
             if fs::metadata(&copy).map_err(|error| error.to_string())?.len() != size || sha256(&copy)? != digest {

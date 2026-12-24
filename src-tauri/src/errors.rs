@@ -316,6 +316,12 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             .with_param("limit", label)
             .with_detail(detail);
     }
+    if let Some((needed, available)) = instances::backup_space_shortfall(&detail) {
+        return AppError::new("backup.noSpace")
+            .with_param("needed", needed)
+            .with_param("available", available)
+            .with_detail(detail);
+    }
     if let Some(rest) = detail.strip_prefix(adopt::SOURCE_NO_SPACE_PREFIX) {
         let (needed, available) = rest.split_once('\t').unwrap_or((rest, "0"));
         return AppError::new(LAUNCHER_SOURCE_NO_SPACE)
@@ -489,6 +495,11 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     {
         return AppError::new("server.stillRunning")
             .with_param("pid", pid)
+            .with_detail(detail);
+    }
+    if let Some(fields) = detail.strip_prefix(server_manager::SETTINGS_CONFLICT) {
+        return AppError::new("server.settingsConflict")
+            .with_param("fields", fields.split(',').collect::<Vec<_>>())
             .with_detail(detail);
     }
     if let Some(key) = detail.strip_prefix(server_manager::IMPORT_PROPERTIES) {
@@ -694,6 +705,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             server_manager::IMPORT_CHANGED => "server.importChanged",
             server_manager::CONSOLE_TIMEOUT => "server.consoleTimeout",
             server_manager::PROCESS_UNVERIFIED => "server.processUnverified",
+            server_manager::SETTINGS_RECOVERY => "server.settingsRecovery",
             server_manager::SETTINGS_NOT_RESTORED => "server.settingsNotRestored",
             "server.properties 过大" => "server.propertiesTooLarge",
             // Codes another step already chose.

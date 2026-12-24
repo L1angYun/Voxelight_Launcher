@@ -322,47 +322,52 @@ pub(crate) async fn export_confirmed_shared_pack(
     };
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        crate::file_inventory::sync_checkpoint(&state)?;
-        let file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)
-            .map_err(|e| e.to_string())?;
-        let _cleanup = RemoveOnDrop(temporary.clone());
-        let mut zip = ZipWriter::new(file);
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .unix_permissions(0o644);
-        zip.start_file("modrinth.index.json", options)
-            .map_err(|e| e.to_string())?;
-        zip.write_all(&metadata).map_err(|e| e.to_string())?;
-        for record in &raw_files {
+        let folder = temporary.parent().ok_or("导出目录无效")?;
+        let space = crate::disk_space::ArchiveSpace::new(folder, &crate::disk_space::available_space);
+        let write = || {
             crate::file_inventory::sync_checkpoint(&state)?;
-            zip.start_file(
-                format!("overrides/{}", record.relative),
-                options.large_file(record.size >= u32::MAX as u64),
-            )
-            .map_err(|e| e.to_string())?;
-            let input = fs::File::open(safe_join(&root, &record.relative)?).map_err(|e| e.to_string())?;
-            crate::content::copy_content(&state, input, &mut zip)?;
-        }
-        zip.finish()
-            .map_err(|e| e.to_string())?
-            .sync_all()
-            .map_err(|e| e.to_string())?;
-        check_export_size(fs::metadata(&temporary).map_err(|e| e.to_string())?.len(), MAX_ARCHIVE_BYTES)?;
-        inspect_zip_limits_controlled(
-            &temporary, MAX_ARCHIVE_BYTES, MAX_PACK_BYTES, MAX_ARCHIVE_BYTES, Some(&state),
-        )?;
-        let latest = crate::file_inventory::collect_instance_files_controlled(&root, Some(&state))?;
-        if latest != files {
-            return Err("导出期间实例发生变化，请关闭游戏后重试".into());
-        }
-        if output.exists() {
-            return Err("导出期间出现同名文件，现有文件未覆盖".into());
-        }
-        crate::file_inventory::sync_checkpoint(&state)?;
-        crate::storage::publish_archive_file(&temporary, &output).map_err(|e| e.to_string())
+            let file = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&temporary)
+                .map_err(|e| e.to_string())?;
+            let _cleanup = RemoveOnDrop(temporary.clone());
+            let mut zip = ZipWriter::new(space.file(file));
+            let options = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .unix_permissions(0o644);
+            zip.start_file("modrinth.index.json", options)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(&metadata).map_err(|e| e.to_string())?;
+            for record in &raw_files {
+                crate::file_inventory::sync_checkpoint(&state)?;
+                zip.start_file(
+                    format!("overrides/{}", record.relative),
+                    options.large_file(record.size >= u32::MAX as u64),
+                )
+                .map_err(|e| e.to_string())?;
+                let input = fs::File::open(safe_join(&root, &record.relative)?).map_err(|e| e.to_string())?;
+                crate::content::copy_content(&state, input, &mut zip)?;
+            }
+            zip.finish()
+                .map_err(|e| e.to_string())?
+                .sync_all()
+                .map_err(|e| e.to_string())?;
+            check_export_size(fs::metadata(&temporary).map_err(|e| e.to_string())?.len(), MAX_ARCHIVE_BYTES)?;
+            inspect_zip_limits_controlled(
+                &temporary, MAX_ARCHIVE_BYTES, MAX_PACK_BYTES, MAX_ARCHIVE_BYTES, Some(&state),
+            )?;
+            let latest = crate::file_inventory::collect_instance_files_controlled(&root, Some(&state))?;
+            if latest != files {
+                return Err("导出期间实例发生变化，请关闭游戏后重试".into());
+            }
+            if output.exists() {
+                return Err("导出期间出现同名文件，现有文件未覆盖".into());
+            }
+            crate::file_inventory::sync_checkpoint(&state)?;
+            crate::storage::publish_archive_file(&temporary, &output).map_err(|e| e.to_string())
+        };
+        write().map_err(|error: String| space.explain(bundled, error))
     }).await.map_err(|error| error.to_string())??;
     Ok(result)
 }
