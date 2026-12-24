@@ -592,7 +592,8 @@ test("managed header keeps EULA and actions on one 1050 row and quiets the accep
   const running = await accepted.evaluate((line) => {
     const probe = document.createElement("span");
     probe.style.color = "var(--text-tertiary)";
-    document.body.append(probe);
+    // The tier is a step stronger inside the page than on the document.
+    line.parentElement!.append(probe);
     const tertiary = getComputedStyle(probe).color;
     probe.remove();
     const style = getComputedStyle(line);

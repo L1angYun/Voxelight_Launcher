@@ -749,6 +749,12 @@ describe("ambient backdrop helpers", () => {
       expect(range.max).toBeGreaterThan(0);
       registerCustomBackdropGrid(new Float32Array(32 * 18).fill(1));
       expect(getBackdropLuminanceRange({ left: 100, top: 100, width: 300, height: 200 }).max).toBe(1);
+      // A menu can reach the window's last row and column, or past them.
+      for (const [width, height] of [[window.innerWidth - 100, window.innerHeight - 100], [window.innerWidth, window.innerHeight]]) {
+        const edge = getBackdropLuminanceRange({ left: 100, top: 100, width, height });
+        expect(edge.max).toBe(1);
+        expect(edge.min).toBeLessThanOrEqual(1);
+      }
       registerCustomBackdropGrid(null);
     } finally {
       setActiveAmbientController(null);

@@ -36,6 +36,13 @@ async function textContrast(page: Page, selector: string): Promise<number> {
   return values.sort((a, b) => a - b)[Math.floor(values.length * .05)];
 }
 
+/** Opens a page and lets its entrance and the camera's move end. */
+async function open(page: Page, name: string, shown: string) {
+  await page.locator(`nav button[data-page="${name}"]`).click();
+  await expect(page.locator(shown).first()).toBeVisible();
+  await page.waitForTimeout(1_200);
+}
+
 // The solid terrain is the brightest world a dark page stands on, and the darkest one a light page does.
 for (const [width, height] of [[1050, 720], [1920, 1080]]) {
   test(`${width}x${height}: small text on dark pages reads over the solid world`, async ({ page }) => {
@@ -49,9 +56,7 @@ for (const [width, height] of [[1050, 720], [1920, 1080]]) {
       ["multiplayer", [".vx-multiplayer-tabs > button:nth-of-type(2) .vx-selection__text", ".vx-multiplayer-tabs > button:nth-of-type(3) .vx-selection__text"]],
       ["settings", [".vx-settings-rail .vx-search-field__input"]],
     ] as const) {
-      await page.locator(`nav button[data-page="${name}"]`).click();
-      await expect(page.locator(selectors[0]).first()).toBeVisible();
-      await page.waitForTimeout(1_200); // the page's entrance and the camera's move
+      await open(page, name, selectors[0]);
       for (const selector of selectors) expect.soft(await textContrast(page, selector), `${name}: ${selector}`).toBeGreaterThanOrEqual(4.5);
     }
   });
@@ -66,4 +71,30 @@ for (const [width, height] of [[1050, 720], [1920, 1080]]) {
       expect(await textContrast(page, noInstances ? ".vx-home__empty > p" : ".vx-quick-play__trigger")).toBeGreaterThanOrEqual(4.5);
     });
   }
+}
+
+// A picture can be brighter or darker than any terrain, and here nothing dims it.
+for (const [theme, picture, pixel] of [
+  ["dark", "white", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg=="],
+  ["light", "black", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="],
+] as const) {
+  test(`controls and menus read over a ${picture} picture in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await installLauncherFixture(page, { theme, effects: "full", customBackground: `data:image/png;base64,${pixel}`, backgroundDim: 0, backgroundWorld: false, instanceCount: 4 });
+    await page.goto("/");
+    await expect(page.locator('.vx-app-background[data-visible="true"]')).toBeAttached();
+    for (const [name, selectors] of [
+      ["library", [".vx-library-page .vx-search-field__input", ".vx-library-page .vx-select--flat .vx-select__value"]],
+      ["multiplayer", [".vx-multiplayer-tabs > button:nth-of-type(2) .vx-selection__text", ".vx-multiplayer-tabs > button:nth-of-type(3) .vx-selection__text", ".vx-multiplayer-page .vx-button--secondary .vx-button__label"]],
+      ["settings", [".vx-settings-header-actions .vx-button--ghost .vx-button__label"]],
+      ["discover", [".vx-discover-search-form .vx-search-field__input", ".vx-discover-sort .vx-select__value", ".vx-queue-favorites .vx-button__label"]],
+    ] as const) {
+      await open(page, name, selectors[0]);
+      for (const selector of selectors) expect.soft(await textContrast(page, selector), `${name}: ${selector}`).toBeGreaterThanOrEqual(4.5);
+    }
+    await page.locator(".vx-discover-target .vx-select__button").first().click();
+    await expect(page.locator(".vx-select__listbox .vx-select__metadata").first()).toBeVisible();
+    await page.waitForTimeout(600);
+    expect.soft(await textContrast(page, ".vx-select__listbox .vx-select__metadata"), "a menu").toBeGreaterThanOrEqual(4.5);
+  });
 }

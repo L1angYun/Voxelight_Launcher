@@ -516,9 +516,9 @@ function gridRange(rect: AmbientRect, viewportWidth: number, viewportHeight: num
   const grid = customBackdropGrid;
   if (!grid) return [];
   const columnStart = clamp(Math.floor((rect.left / Math.max(1, viewportWidth)) * GRID_COLUMNS), 0, GRID_COLUMNS - 1);
-  const columnEnd = clamp(Math.ceil(((rect.left + rect.width) / Math.max(1, viewportWidth)) * GRID_COLUMNS), 0, GRID_COLUMNS);
+  const columnEnd = clamp(Math.ceil(((rect.left + rect.width) / Math.max(1, viewportWidth)) * GRID_COLUMNS), 0, GRID_COLUMNS - 1);
   const rowStart = clamp(Math.floor((rect.top / Math.max(1, viewportHeight)) * GRID_ROWS), 0, GRID_ROWS - 1);
-  const rowEnd = clamp(Math.ceil(((rect.top + rect.height) / Math.max(1, viewportHeight)) * GRID_ROWS), 0, GRID_ROWS);
+  const rowEnd = clamp(Math.ceil(((rect.top + rect.height) / Math.max(1, viewportHeight)) * GRID_ROWS), 0, GRID_ROWS - 1);
   const values: number[] = [];
   for (let row = rowStart; row <= rowEnd; row++) {
     for (let column = columnStart; column <= columnEnd; column++) {

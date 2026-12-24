@@ -51,12 +51,45 @@
      page the quietest text is a step closer to the secondary tier for it. */
   :root:not([data-theme="light"])[data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] {
     --text-tertiary: color-mix(in oklab, var(--text-secondary) 94%, var(--surface-panel));
-    /* A search field or a segmented track on the bare world is a well there,
-       so its quiet text does not compete with a lit slope behind it. */
-    & :is(
-      .vx-search-field:not(:is(.vx-overlay-surface, .vx-detail-drawer) *),
-      .vx-selection:not(:is(.vx-rail, .vx-panel, .vx-card, .vx-overlay-surface, .vx-detail-drawer) *)
-    ) { background-image: linear-gradient(var(--layer-well), var(--layer-well)); }
+    --vx-field-well: var(--layer-well);
+  }
+  /* A search field or a segmented track on the bare world is a well there, so
+     its quiet text does not compete with a lit slope behind it. */
+  .vx-glass-provider { --vx-field-well: transparent; }
+  .vx-glass-provider :is(
+    .vx-search-field:not(:is(.vx-overlay-surface, .vx-detail-drawer) *),
+    .vx-selection:not(:is(.vx-rail, .vx-panel, .vx-card, .vx-overlay-surface, .vx-detail-drawer) *)
+  ) { background-image: linear-gradient(var(--vx-field-well), var(--vx-field-well)); }
+  /* A picture can be far brighter or darker than any world. Every control on
+     the page itself stands on the lists' tint there, its own fill above it. */
+  :root:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-app-body:has(> .vx-app-background[data-visible="true"]) :is(
+    .vx-search-field,
+    .vx-selection,
+    .vx-select--flat .vx-select__surface,
+    .vx-button--secondary,
+    .vx-button--ghost
+  ):not(:is(
+    .vx-rail,
+    .vx-panel,
+    .vx-card,
+    .vx-instance-card,
+    .vx-running-strip,
+    .vx-discover-bound,
+    .vx-server-inventory,
+    .vx-network-empty,
+    .vx-empty--panel,
+    .vx-character-placeholder,
+    .vx-search-field,
+    .vx-window-chrome,
+    .vx-glass-surface,
+    .vx-overlay-surface,
+    .vx-detail-drawer
+  ) *) {
+    --vx-photo-fill: var(--surface-control);
+    --vx-photo-ground: color-mix(in oklab, var(--surface-panel) var(--vx-list-frost), transparent);
+    background-image: linear-gradient(var(--vx-photo-fill), var(--vx-photo-fill)), linear-gradient(var(--vx-photo-ground), var(--vx-photo-ground));
+    &:hover { --vx-photo-fill: var(--surface-control-hover); }
+    &:is(:active, [aria-pressed="true"]) { --vx-photo-fill: var(--fill-pressed); }
   }
   .vx-glass-provider { --vx-panel-frost: 76%; }
   :root[data-theme="light"] .vx-glass-provider { --vx-panel-frost: 70%; }

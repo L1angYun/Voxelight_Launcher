@@ -16,14 +16,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- **Lumen's automatic crash check keeps to the crash.** It sees only the instance that crashed and has 8 read-only tools instead of 23. It starts from what the launcher found, looks at the Minecraft versions that mods declare, and does not blame memory unless the records say that memory ran out. Answers are shorter and come sooner: in our test after about 10 seconds instead of 20. The launcher log notes how many tokens each answer used.
+- **Lumen's automatic crash check keeps to the crash.** It sees only the instance that crashed and has 8 read-only tools instead of 23. It starts from what the launcher found, looks at the Minecraft versions that mods declare, and does not blame memory unless the records say that memory ran out. Answers are shorter and come sooner: in our test after about 10 seconds instead of 20. If the launcher cannot tell which instance crashed, the check does not start. When a Java argument is at fault, Lumen and saved reports get its name but not a value that may hold a folder or a key. The launcher log notes how many tokens each answer used.
 
 ### Fixed
 
 - **Small text is easier to read over the world.** Hints in search fields, counts, small headings and the unselected tabs on a dark page, and Quick Play and the empty Home in the light theme, could fall as low as 3.1:1 against a bright slope or dark ground behind them. The text is a small step stronger now, and search fields and tabs that stand on the world itself have a slightly darker ground.
 - **The beta channel finds updates when GitHub limits a network.** GitHub answers 60 anonymous requests an hour for everyone behind one address, such as a school or an office. After that the beta channel could only report an error. It now reads the public list of releases, which has no such limit.
 - **A large mods folder is read faster.** For every file inside a mod, the launcher also looked for that name on the disk. It no longer does. In our test the first look at a folder with 66 mods took 0.4 seconds instead of 4.5.
-- **Menus and dialogs stay readable over a bright photo.** With a light picture as the background and little dimming, the smaller grey text in menus could fall to 2.5:1 against what showed through. The glass now takes as much tint as that text needs. Over darker pictures and over the world nothing changes.
+- **Menus, dialogs and buttons stay readable over any photo.** With a light picture as the background and little dimming, the smaller grey text in menus could fall to 2.5:1 against what showed through, and buttons, search fields and tabs on the page itself could vanish into it. A dark picture did the same in the light theme. The glass now takes as much tint as that text needs, and controls on the page have a ground of their own over a picture. Over the world nothing changes.
 
 ## [0.8.0-beta.5] - 2026-12-24
 

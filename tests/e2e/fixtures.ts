@@ -84,8 +84,9 @@ export async function installLauncherFixture(
     /** Omit both tour fields for a current profile. Explicit true alone models 0.7. */
     tourCompleted?: boolean;
     tourVersion?: string;
-    /** A configured home image path; the fixture answers with a 1×1 PNG. */
+    /** A configured home image path; the fixture answers with a 1×1 PNG, or with this value when it is an image itself. */
     customBackground?: string;
+    backgroundDim?: number;
     backgroundWorld?: boolean;
     /** Files returned by list_local_resources for the first instance's resourcepacks. */
     localResources?: Partial<LocalResource>[];
@@ -235,7 +236,7 @@ export async function installLauncherFixture(
       ambientLightEnabled: true,
       ambientLightIntensity: 60,
       backgroundBlur: 8,
-      backgroundDim: 35,
+      backgroundDim: options.backgroundDim ?? 35,
       backgroundDrift: false,
       backgroundWorld: options.backgroundWorld ?? true,
       javaAutoDownload: true,
@@ -1300,7 +1301,7 @@ export async function installLauncherFixture(
           if (name === "get_service_status")
             return { curseforgeConfigured: false, microsoftConfigured: false };
           if (name === "get_launcher_background")
-            return config.customBackground ? "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" : null;
+            return config.customBackground?.startsWith("data:") ? config.customBackground : config.customBackground ? "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" : null;
           if (name === "read_instance_icon") {
             const instance = instances.find(item => item.id === args?.instanceId);
             return (instance?.iconPath || null) === (args?.iconPath ?? null)
