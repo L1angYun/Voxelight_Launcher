@@ -108,13 +108,23 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: cargo test --locked
+        # Reading the log needs a sign-in. The names of failed tests show on the run's page.
+        run: |
+          cargo test --locked | Tee-Object -Variable log
+          $code = $LASTEXITCODE
+          $log | Select-String '^test (.+) \.\.\. FAILED' | ForEach-Object { "::error::Failed: $($_.Matches[0].Groups[1].Value)" }
+          exit $code
       - name: Voxelight Setup
         working-directory: setup/src-tauri
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: cargo test --locked
+        # Reading the log needs a sign-in. The names of failed tests show on the run's page.
+        run: |
+          cargo test --locked | Tee-Object -Variable log
+          $code = $LASTEXITCODE
+          $log | Select-String '^test (.+) \.\.\. FAILED' | ForEach-Object { "::error::Failed: $($_.Matches[0].Groups[1].Value)" }
+          exit $code
       # The license check reads every package offline, including the ones only
       # other platforms build, which cargo test on Windows never downloads.
       - name: Fetch every Rust package

@@ -1143,7 +1143,7 @@ fn direct_writers_guard_recovery_before_creating_or_downloading_resources() {
         .split_once("pub async fn import_local_resources(")
         .unwrap()
         .1
-        .split_once("\n}\n")
+        .split_once("\n}")
         .unwrap()
         .0;
     let curseforge = include_str!("../curseforge.rs")
