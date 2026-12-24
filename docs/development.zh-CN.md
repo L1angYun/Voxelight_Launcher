@@ -72,7 +72,7 @@ npm run license:check
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | i18n 检查、设计令牌检查、公开仓库检查、Vitest、Node 单元测试（`tests/unit/*.test.mjs`）。必须在 Git 仓库根目录运行。 |
+| `npm test` | i18n 检查、Rust 模块检查、设计令牌检查、公开仓库检查、Vitest、Node 单元测试（`tests/unit/*.test.mjs`）。必须在 Git 仓库根目录运行。 |
 | `npm run test:e2e` | 用 Playwright 测试 Vite 页面，Tauri IPC 由 `tests/e2e/fixtures.ts` 模拟；一个 worker，软件 WebGL（SwiftShader）。其中 21 个测量真实渲染器的 spec（包括 `design-consistency.spec.ts`）会自己用 `--use-angle=d3d11` 启动 Chromium，需要显卡，在没有显卡的机器上会失败。使用 1420 端口；未设置 `CI` 时复用已在运行的服务。`npm run test:design` 只运行设计测试。 |
 | `npx playwright test -c tests/mem/mem.config.ts` | 内存测量工具，独立于其他测试。 |
 | `python -m unittest tests/unit/test_source_package.py` | 源码打包脚本的测试，没有 npm 脚本运行它。 |
@@ -83,6 +83,8 @@ npm run license:check
 | `npm run license:update` | 依赖变更后重建 `licenses/npm`、`cargo` 和 `toolchain`。需要联网、Git，以及之前生成安装程序时留下的 NSIS 工具链。从不运行安装脚本，也不编造版权声明。 |
 
 **公开仓库检查**（`scripts/check-public-secrets.mjs`，属于 `npm test`）拦截不能公开的内容：`.cargo` 配置、本地工具配置目录与文件、`docs/` 下的内部过程文档、意外的点文件、`public/`、`src-tauri/icons/`、`src-tauri/installer/windows/assets/`、`tests/fixtures/`、`licenses/` 和 `docs/images/` 以外的图片、字体或压缩包、本机用户路径、Client ID 和 CurseForge Key，以及不符合规范的提交信息。它还会检查 Git 历史中的 `.cargo` 配置、受限本地目录、本机路径与提交信息。
+
+**Rust 模块检查**（`scripts/check-rust-cycles.mjs`，属于 `npm run check`）：`src-tauri/src` 里的顶层模块只能单向依赖，最上面是窗口命令，最下面是文件、下载和错误信息。两个或更多模块互相依赖、绕成一圈时，检查失败，并列出每一处的位置。解决办法是把双方都要用的部分移到它们下面的模块，或者改成用参数传进去。
 
 ## 源码包
 

@@ -72,7 +72,7 @@ npm run license:check
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | i18n check, design-token check, public guard, Vitest, Node unit tests (`tests/unit/*.test.mjs`). Needs the root of a Git checkout. |
+| `npm test` | i18n check, Rust module check, design-token check, public guard, Vitest, Node unit tests (`tests/unit/*.test.mjs`). Needs the root of a Git checkout. |
 | `npm run test:e2e` | Playwright against the Vite page with a faked Tauri IPC (`tests/e2e/fixtures.ts`), one worker, software WebGL (SwiftShader). The 21 specs that measure the real renderer, `design-consistency.spec.ts` among them, start their own Chromium with `--use-angle=d3d11` and need a GPU, so they fail on a machine without one. Uses port 1420; reuses a running server unless `CI` is set. `npm run test:design` runs only the design spec. |
 | `npx playwright test -c tests/mem/mem.config.ts` | Memory-measurement harness, separate from the suites. |
 | `python -m unittest tests/unit/test_source_package.py` | Source packager test; no npm script runs it. |
@@ -83,6 +83,8 @@ npm run license:check
 | `npm run license:update` | Rebuilds `licenses/npm`, `cargo` and `toolchain` after a dependency change. Needs the network, Git and the NSIS toolchain from an earlier installer build. Never runs install scripts or invents copyright lines. |
 
 **Public guard** (`scripts/check-public-secrets.mjs`, part of `npm test`) blocks what must not be published: `.cargo` configs, local tool workspace folders and files, internal process notes under `docs/`, unexpected dotfiles, images, fonts or archives outside `public/`, `src-tauri/icons/`, `src-tauri/installer/windows/assets/`, `tests/fixtures/`, `licenses/` and `docs/images/`, local user paths, Client IDs and CurseForge keys, and disallowed commit-message patterns. It also audits Git history for `.cargo` configs, excluded local folders, local paths, and commit messages.
+
+**Rust modules** (`scripts/check-rust-cycles.mjs`, part of `npm run check`): the top-level modules in `src-tauri/src` depend on each other in one direction, from the window commands at the top down to files, downloads and errors. The check fails when two or more modules depend on each other in a circle and names each place. Move what both sides need into a module below them, or hand it over as an argument.
 
 ## Source archive
 
