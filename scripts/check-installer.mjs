@@ -607,6 +607,12 @@ const langKeys = (source) => new Set([...source.matchAll(/^LangString\s+(\w+)\s+
     "${APPDATAFOLDER}\\$1", "${APPDATAFOLDER}\\${BACKUPSFOLDER}",
     "${APPDATAFOLDER}\\${PROFILESFOLDER}", "${APPDATAFOLDER}\\${SERVERSFOLDER}",
   ], "The uninstaller must not delete the whole data folder at once");
+  const confirm = functionSource(template, "un.ConfirmShow");
+  const field = confirm.indexOf("GetDlgItem $9 $1 1000");
+  assert(
+    field >= 0 && confirm.indexOf("*$8(i, i, i, i .r5)") > field && !/StrCpy\s+\$5\s+\d/.test(confirm),
+    "The boxes must start below the folder field, wherever the font puts it",
+  );
   const removal = code.slice(code.indexOf("Section Uninstall")).replace(/\s+/g, " ");
   for (const [state, folders] of [["DeleteBackups", ["BACKUPSFOLDER", "PROFILESFOLDER"]], ["DeleteServers", ["SERVERSFOLDER"]]]) {
     for (const folder of folders) {

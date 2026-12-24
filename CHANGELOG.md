@@ -13,7 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Update history takes far less space.** Every update of mods, resource packs or shaders kept a full copy of the whole folder: 19 updates of a 71 MB mods folder took 1.1 GB. Only the files an update replaced are kept now, which is all that undoing it needs. History you already have shrinks after the next update in that folder. The newest 50 updates you can undo stay, and so does everything from the last 30 days. Update history also shows how much space it takes and can clear it.
 - **Instance backups leave the update history out.** Backups are smaller. Restoring a backup or updating a modpack keeps the history of the instance.
-- **The uninstaller asks about each kind of data.** "Delete the application data" also deleted all instance backups and the servers made in the launcher, with their worlds, and did not say so. There are now separate boxes for settings, accounts and caches, for all backups the launcher keeps, and for those servers. Each one starts unticked.
+- **The uninstaller asks about each kind of data.** "Delete the application data" also deleted all instance backups and the servers made in the launcher, with their worlds, and did not say so. There are now separate boxes for settings, accounts and caches, for all backups the launcher keeps, and for those servers. Each one starts unticked, and they no longer touch the folder field above them.
 
 ### Fixed
 

@@ -471,14 +471,12 @@ Var DeleteServersCheckboxState
 !define /ifndef WS_EX_LAYOUTRTL         0x00400000
 
 ; One unticked box on the confirm page. $1 is the inner dialog, $5 its next free
-; line at 96 DPI.
+; line in pixels.
 !macro UninstallCheckbox TEXT CONTROL
-  IntOp $8 $5 * $2
-  IntOp $8 $8 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "${TEXT}", i ${__NSD_CheckBox_STYLE}, i r4, i r8, i r6, i r7, p r1, i0, i0, i0) i .s'
+  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "${TEXT}", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
   Pop ${CONTROL}
   SendMessage ${CONTROL} ${WM_SETFONT} $9 1
-  IntOp $5 $5 + 25
+  IntOp $5 $5 + $7
 !macroend
 
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
@@ -487,10 +485,10 @@ Function un.ConfirmShow ; Add a check box for each kind of data
   ; $2 window DPI
   ; $3 style
   ; $4 x
-  ; $5 y of the next box, before DPI
+  ; $5 y of the next box
   ; $6 width
   ; $7 height
-  ; $8 y
+  ; $8 rectangle of the folder field
   ; $9 font
   SetShellVarContext current
   FindWindow $1 "#32770" "" $HWNDPARENT ; Find inner dialog
@@ -502,7 +500,16 @@ Function un.ConfirmShow ; Add a check box for each kind of data
     StrCpy $3 "${__NSD_CheckBox_EXSTYLE}"
     IntOp $4 0 * $2
   ${EndIf}
-  StrCpy $5 100
+  ; Below the folder field, whose place depends on the font.
+  GetDlgItem $9 $1 1000
+  System::Call '*(i, i, i, i) p .r8'
+  System::Call 'user32::GetWindowRect(p r9, p r8)'
+  System::Call 'user32::MapWindowPoints(p 0, p r1, p r8, i 2)'
+  System::Call '*$8(i, i, i, i .r5)'
+  System::Free $8
+  IntOp $9 16 * $2
+  IntOp $9 $9 / 96
+  IntOp $5 $5 + $9
   IntOp $6 440 * $2
   IntOp $7 25 * $2
   IntOp $4 $4 / 96
