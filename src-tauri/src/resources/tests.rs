@@ -2294,7 +2294,7 @@ fn modrinth_identification_proxy_authentication_stops_the_update_check() {
             state.update(|data| {
                 data.config.proxy_mode = "custom".into();
                 data.config.proxy_scheme = "http".into();
-                data.config.proxy_host = "127.0.0.1".into();
+                data.config.proxy_host = api.address.rsplit_once(':').unwrap().0.into();
                 data.config.proxy_port = port(&api).parse().unwrap();
                 Ok(())
             }).unwrap();

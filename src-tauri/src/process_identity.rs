@@ -397,8 +397,27 @@ mod tests {
 
     #[test]
     fn restart_manager_sees_other_users_of_a_running_executable() {
-        let me = current().unwrap();
+        // Other tests start this test binary too, so the check runs in a copy that nobody else uses.
+        const CHILD: &str = "VOXELIGHT_RESTART_MANAGER_CHILD";
+        const TEST: &str = "process_identity::tests::restart_manager_sees_other_users_of_a_running_executable";
         let exe = std::env::current_exe().unwrap();
+        if std::env::var_os(CHILD).is_none() {
+            let copy = std::env::temp_dir().join(format!("vx-rm-test-{}.exe", uuid::Uuid::new_v4().simple()));
+            std::fs::copy(&exe, &copy).unwrap();
+            let child = std::process::Command::new(&copy).args(["--exact", TEST, "--nocapture"]).env(CHILD, "1").output();
+            // A virus scanner can hold a program for a moment after it ran.
+            for _ in 0..50 {
+                if std::fs::remove_file(&copy).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let child = child.unwrap();
+            let text = format!("{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+            assert!(child.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
+        let me = current().unwrap();
         // A test binary built in a folder with a Low integrity label runs at Low
         // IL, where Restart Manager cannot open its session (ERROR_WRITE_FAULT).
         // Production fails closed in that case; this check is then run from a
@@ -408,7 +427,15 @@ mod tests {
             eprintln!("skipped at low integrity: {error}");
             return;
         }
-        assert_eq!(other_users(&exe, Some(me)), Ok(false), "only this test process uses its binary");
+        // A virus scanner can still be reading the new copy.
+        let alone = (0..100).any(|_| {
+            let alone = other_users(&exe, Some(me)) == Ok(false);
+            if !alone {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            alone
+        });
+        assert!(alone, "only this test process uses its binary");
         assert_eq!(other_users(&exe, None), Ok(true), "without the exception it is in use");
         let reused = Identity { created: me.created + 1, ..me };
         assert_eq!(other_users(&exe, Some(reused)), Ok(true), "the same PID with another start time is another process");

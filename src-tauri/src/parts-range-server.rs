@@ -229,6 +229,15 @@ pub(crate) struct RangeServer {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+/// A loopback address for one server. Ports are used again quickly, and a late request
+/// from another test would take a reply from whichever server has the port by then.
+fn own_loopback() -> std::net::Ipv4Addr {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let part = |value: u32| (1 + value % 254) as u8;
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::net::Ipv4Addr::new(127, part(std::process::id() / 4), part(1 + next / 254), part(next))
+}
+
 impl RangeServer {
     pub(crate) fn new(script: Vec<Scripted>) -> Self {
         Self::start(script, false, None)
@@ -246,7 +255,7 @@ impl RangeServer {
     }
 
     fn start(script: Vec<Scripted>, repeat: bool, gate: Option<RequestGate>) -> Self {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = std::net::TcpListener::bind((own_loopback(), 0)).unwrap();
         let address = listener.local_addr().unwrap().to_string();
         // An earlier test may have had this port, and been told to wait.
         crate::request_pacing::forget_cooldown(&address);

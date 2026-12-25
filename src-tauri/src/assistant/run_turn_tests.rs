@@ -2968,16 +2968,16 @@ impl Drop for ResourceEndpoints {
     }
 }
 
-fn use_resource_endpoints(
-    modrinth_port: u16,
-    curseforge_port: u16,
-    cdn_port: u16,
-) -> ResourceEndpoints {
+fn local(port: u16) -> std::net::SocketAddr {
+    std::net::SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+fn use_resource_endpoints(api: std::net::SocketAddr, cdn: std::net::SocketAddr) -> ResourceEndpoints {
     crate::modrinth_api::TEST_ENDPOINTS.with(|endpoints| {
         *endpoints.borrow_mut() = Some(crate::modrinth_api::TestEndpoints {
-            modrinth_api: format!("http://127.0.0.1:{modrinth_port}"),
-            curseforge_api: format!("http://127.0.0.1:{curseforge_port}"),
-            cdn: std::net::SocketAddr::from(([127, 0, 0, 1], cdn_port)),
+            modrinth_api: format!("http://{api}"),
+            curseforge_api: format!("http://{api}"),
+            cdn,
             prepared_version: None,
         });
     });
@@ -3015,7 +3015,7 @@ fn check_instance_resource_updates_lists_an_update_with_its_ids() {
         }
     };
     let api = start_modrinth(route);
-    let _endpoints = use_resource_endpoints(api, api, cdn_port);
+    let _endpoints = use_resource_endpoints(local(api), cdn.address.parse().unwrap());
     let (root, ctx) = fixture("openai", 9, "readOnly");
     install_fixture_resource_version(&root.path().join("game"));
     let mods = root.path().join("game/instances/inst-1/mods");
@@ -3058,7 +3058,6 @@ fn check_instance_resource_updates_says_when_curseforge_is_skipped() {
     }
     let bytes = resource_mod_jar("Sodium", "1.0.0");
     let cdn = crate::parts::range_server::RangeServer::new(vec![]);
-    let cdn_port = cdn.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
     let api = start_modrinth(|path| {
         if path == "/version_files" {
             (200, json!({}))
@@ -3066,7 +3065,7 @@ fn check_instance_resource_updates_says_when_curseforge_is_skipped() {
             (404, json!({ "error": "not_found" }))
         }
     });
-    let _endpoints = use_resource_endpoints(api, api, cdn_port);
+    let _endpoints = use_resource_endpoints(local(api), cdn.address.parse().unwrap());
     let (root, ctx) = fixture("openai", 9, "readOnly");
     install_fixture_resource_version(&root.path().join("game"));
     let mods = root.path().join("game/instances/inst-1/mods");
@@ -3095,7 +3094,6 @@ fn check_instance_resource_updates_says_when_curseforge_is_skipped() {
 fn check_instance_resource_updates_reports_a_modrinth_failure_as_a_failed_check() {
     let bytes = resource_mod_jar("Sodium", "1.0.0");
     let cdn = crate::parts::range_server::RangeServer::new(vec![]);
-    let cdn_port = cdn.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
     let api = start_modrinth(|path| {
         if path == "/version_files" {
             (503, json!({ "error": "unavailable" }))
@@ -3103,7 +3101,7 @@ fn check_instance_resource_updates_reports_a_modrinth_failure_as_a_failed_check(
             (404, json!({ "error": "not_found" }))
         }
     });
-    let _endpoints = use_resource_endpoints(api, api, cdn_port);
+    let _endpoints = use_resource_endpoints(local(api), cdn.address.parse().unwrap());
     let (root, ctx) = fixture("openai", 9, "readOnly");
     install_fixture_resource_version(&root.path().join("game"));
     let mods = root.path().join("game/instances/inst-1/mods");
@@ -3158,7 +3156,7 @@ fn update_instance_resource_replaces_the_file_and_writes_history() {
         }
     };
     let api = start_modrinth(route);
-    let _endpoints = use_resource_endpoints(api, api, cdn_port);
+    let _endpoints = use_resource_endpoints(local(api), cdn.address.parse().unwrap());
     let (root, ctx) = fixture("openai", 9, "fullAccess");
     install_fixture_resource_version(&root.path().join("game"));
     let mods = root.path().join("game/instances/inst-1/mods");
@@ -3249,7 +3247,7 @@ fn controlled_update_instance_resource_queues_it_with_name_and_both_versions_on_
             (404, json!({ "error": "not_found" }))
         }
     }});
-    let _endpoints = use_resource_endpoints(api, api, cdn_port);
+    let _endpoints = use_resource_endpoints(local(api), cdn.address.parse().unwrap());
     let id = cid("update-resource");
     let mock = MockProvider::openai(vec![openai_calls(&[(
         id,
@@ -3320,7 +3318,7 @@ fn update_resource_card_shows_only_a_verified_modrinth_version() {
             }
         }
     });
-    let _endpoints = use_resource_endpoints(api, api, cdn_port);
+    let _endpoints = use_resource_endpoints(local(api), cdn.address.parse().unwrap());
     let good = cid("update-modrinth-good");
     let other = cid("update-modrinth-other");
     let wrong = cid("update-modrinth-wrong");
@@ -3440,8 +3438,7 @@ fn update_resource_card_shows_only_a_verified_curseforge_file() {
         })),
         answer(new_file),
     ]);
-    let api_port = api.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
-    let _endpoints = use_resource_endpoints(api_port, api_port, 9);
+    let _endpoints = use_resource_endpoints(api.address.parse().unwrap(), local(9));
     let id = cid("update-curseforge-good");
     let mock = MockProvider::openai(vec![openai_calls(&[(
         id,
@@ -3508,8 +3505,7 @@ fn update_resource_card_marks_a_curseforge_file_of_another_project_unresolved() 
         })),
         answer(other_file),
     ]);
-    let api_port = api.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
-    let _endpoints = use_resource_endpoints(api_port, api_port, 9);
+    let _endpoints = use_resource_endpoints(api.address.parse().unwrap(), local(9));
     let id = cid("update-curseforge-other");
     let mock = MockProvider::openai(vec![openai_calls(&[(
         id,
@@ -3571,7 +3567,7 @@ fn full_access_update_instance_resource_runs_without_asking() {
         }
     };
     let api = start_modrinth(route);
-    let _endpoints = use_resource_endpoints(api, api, cdn_port);
+    let _endpoints = use_resource_endpoints(local(api), cdn.address.parse().unwrap());
     let id = cid("update-resource-full");
     let mock = MockProvider::openai(vec![
         openai_calls(&[(
