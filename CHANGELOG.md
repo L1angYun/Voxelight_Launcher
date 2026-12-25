@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0-beta.7] - 2026-12-25
+
 ### Changed
 
 - **The crash report opens with the answer.** **Open crash report** on Home led to the log, where the analysis was one more button away. Now the analysis opens with it: the mod or file at fault, the loader's own advice and what to do. It opens once for each click, so coming back to the logs later shows only the log.
