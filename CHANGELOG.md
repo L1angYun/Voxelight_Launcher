@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0-beta.6] - 2026-12-25
+
 ### Added
 
 - **The launcher says what broke the game.** After a crash it names the mod, the file, the missing dependency or the Java argument at fault, and what to do about it. Home shows this right away. The instance's logs add the file and the loader's own advice. It needs neither Lumen nor a connection. Before, the logs page could only point to an area such as mods or memory. When the records show no cause, the launcher says so.
