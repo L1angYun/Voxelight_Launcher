@@ -190,7 +190,7 @@ async function render(props: {
   returning?: boolean;
   onOpenAccounts?: () => void;
   onOpenLibrary?: () => void;
-  onOpenInstance?: (id: string, tab?: "logs") => void;
+  onOpenInstance?: (id: string, tab?: "logs", report?: boolean) => void;
 } = {}) {
   const i18n = createLauncherI18n("zh-CN", "zh-CN");
   await i18n.initPromise;
@@ -878,7 +878,7 @@ describe("HomePage stage", () => {
     expect(container.textContent).toContain("另一个实例正在运行");
     const show = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "查看")!;
     await act(async () => show.click());
-    expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", undefined);
+    expect(onOpenInstance).toHaveBeenCalledWith("fixture-other");
   });
 
   it("opens the folder of a running instance that is not in the shown one before its details", async () => {
@@ -892,7 +892,7 @@ describe("HomePage stage", () => {
     await act(async () => show.click());
     expect(command).toHaveBeenCalledWith("set_active_game_folder", { path: "D:\\Games\\Packs" });
     expect(mockLauncher.reload).toHaveBeenCalledBefore(onOpenInstance);
-    expect(onOpenInstance).toHaveBeenCalledWith("elsewhere", undefined);
+    expect(onOpenInstance).toHaveBeenCalledWith("elsewhere");
   });
 
   it("drafts a question about the instance that crashed without granting a repair", async ({ onTestFinished }) => {
@@ -922,7 +922,7 @@ describe("HomePage stage", () => {
     await render({ onOpenInstance });
     const button = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).find(item => item.textContent === text);
     await act(async () => button("打开崩溃报告")!.click());
-    expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", "logs");
+    expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", "logs", true);
   });
 
   it("shows no crash card for a crash that names no instance", async () => {
@@ -1011,7 +1011,7 @@ describe("HomePage stage", () => {
     expect(notice.textContent).toContain("java.lang.Exception: fixture");
     const open = Array.from(notice.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "打开崩溃报告")!;
     await act(async () => open.click());
-    expect(onOpenInstance).toHaveBeenCalledWith("fixture-world", "logs");
+    expect(onOpenInstance).toHaveBeenCalledWith("fixture-world", "logs", true);
   });
 
   it("lets the player close the crash card, which ends its notice and leaves through the collapse", async () => {

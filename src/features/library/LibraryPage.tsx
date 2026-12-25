@@ -259,6 +259,7 @@ export function LibraryPage({
   detailRequest?: {
     instanceId: string;
     tab?: "overview" | "content" | "worlds" | "logs" | "settings";
+    report?: boolean;
     presentation?: "drawer" | "page";
     requestId: number;
   };
@@ -476,7 +477,7 @@ export function LibraryPage({
     setRecessOrigin(Math.round((viewport.top + main.clientHeight / 2 - box.top) / (scale || 1)));
   }, []);
 
-  const openDetail = useCallback((id: string, page = forcePage, tab?: InstanceTab) => {
+  const openDetail = useCallback((id: string, page = forcePage, tab?: InstanceTab, report?: boolean) => {
     if (!detailKey) {
       listScroll.current = rootRef.current?.closest("main")?.scrollTop ?? 0;
       openerIdRef.current = id;
@@ -489,7 +490,7 @@ export function LibraryPage({
       }
     }
     resetReturn.current = false;
-    setTabRequest(tab ? { tab, id: ++tabRequestId.current } : undefined);
+    setTabRequest(tab ? { tab, report, id: ++tabRequestId.current } : undefined);
     setSelectedId(id);
     if (!page && detailPresentation !== "page") pushDrawerHistory(id);
   }, [cancelIdentityFlight, detailKey, detailPresentation, findCard, forcePage, measureRecessOrigin, pushDrawerHistory, tier]);
@@ -667,7 +668,7 @@ export function LibraryPage({
     handledIntent.current = detailRequest.requestId;
     const page = detailRequest.presentation === "page" || detailPresentation === "page";
     setForcePage(page);
-    openDetail(detailRequest.instanceId, page, detailRequest.tab);
+    openDetail(detailRequest.instanceId, page, detailRequest.tab, detailRequest.report);
   }, [detailPresentation, detailRequest, openDetail]);
 
   // After a batch action the tray leaves and focus goes to the first remaining

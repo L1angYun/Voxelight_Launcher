@@ -39,7 +39,13 @@ const GameLogRows = memo(function GameLogRows({ lines }: { lines: readonly GameL
   ));
 });
 
-export function InstanceLogs({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
+export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken }: {
+  versionId: string;
+  instanceId?: string;
+  /** Set when someone came here for a crash report: it opens by itself, once per number. */
+  report?: number;
+  onReportTaken?: () => void;
+}) {
   const { t } = useTranslation();
   const { data, running = [], lastGameId, run } = useLauncher();
   const [gameLog, setGameLog] = useState<GameLog | null>(null);
@@ -54,6 +60,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
   const [exported, setExported] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const linesRef = useRef<HTMLDivElement>(null);
   const scrollFrame = useRef<number | null>(null);
   const pendingJump = useRef<number | null>(null);
@@ -183,7 +190,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   // The game's own logs, not the launcher's: they sit in this instance's folder.
   const openLogs = () => void run("folder.open", () => command("open_folder", { kind: "gameLogs", versionId, instanceId }));
 
-  const analyze = async () => {
+  const analyze = async (arriving = false) => {
     const request = ++analysis.current;
     setAnalyzing(true);
     setAnalysisError("");
@@ -194,6 +201,10 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
       const answer = await command<Diagnosis | null>("diagnose_instance", { versionId, instanceId });
       if (request !== analysis.current) return;
       setDiagnosis(answer);
+      // Nobody pressed Analyse here, so a window with nothing in it would only cover the log.
+      if (arriving && (!answer || answer.topic === "empty")) return;
+      // A drawer or tab on its way out is only a picture of itself: a window would cover what comes next.
+      if (rootRef.current?.closest(".vx-section-panel[inert], .vx-detail-drawer-layer[inert]")) return;
       setDiagnosisOpen(true);
     } catch (cause) {
       if (request === analysis.current) setAnalysisError(normalizeError(cause).code);
@@ -201,6 +212,14 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
       if (request === analysis.current) setAnalyzing(false);
     }
   };
+
+  const analyzeRef = useRef(analyze);
+  analyzeRef.current = analyze;
+  useEffect(() => {
+    if (!report) return;
+    onReportTaken?.();
+    void analyzeRef.current(true);
+  }, [onReportTaken, report]);
 
   const exportReport = async () => {
     if (!diagnosis) return;
@@ -231,7 +250,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   ) : null;
 
   return (
-    <div className="vx-logs">
+    <div className="vx-logs" ref={rootRef}>
       <PageToolbar
         className="vx-logs__toolbar"
         label={t("library:gameLog")}

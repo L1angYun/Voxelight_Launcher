@@ -64,7 +64,7 @@ export interface InstanceDetailPageProps {
   /** Paint the workspace skeleton for one frame while the sheet starts sliding. */
   deferContent?: boolean;
   /** Opens this tab; a new `id` asks again for an instance that is already open. */
-  tabRequest?: { tab: InstanceTab; id: number };
+  tabRequest?: { tab: InstanceTab; id: number; report?: boolean };
   onBack: () => void;
   /** Native deletion leaves no draft to save. */
   onDeleted?: () => void;
@@ -160,6 +160,9 @@ export function InstanceDetailPage({
   const { notify } = useToast();
   const { run, stop, config, refresh, running: runningGames = [] } = useLauncher();
   const [tab, setTab] = useState<InstanceTab>(tabRequest?.tab ?? "overview");
+  // The request whose crash report is still to be shown. Coming back to the logs later shows only the log.
+  const [report, setReport] = useState(tabRequest?.report ? tabRequest.id : 0);
+  const reportTaken = useCallback(() => setReport(0), []);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dependants, setDependants] = useState<string[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -210,13 +213,17 @@ export function InstanceDetailPage({
 
   // Another tab unmounts the settings form, so its unsaved edits are asked about first.
   const discardGuard = useContext(InstanceDiscardGuardContext);
-  const changeTab = useCallback((next: InstanceTab) => {
+  const changeTab = useCallback((next: InstanceTab, reportId = 0) => {
+    const open = () => {
+      setTab(next);
+      setReport(reportId);
+    };
     const allowed = next === tab || (discardGuard?.confirm() ?? true);
     if (allowed === true) {
-      setTab(next);
+      open();
       return;
     }
-    void allowed.then((ok) => { if (ok && shownId.current === instance.id) setTab(next); });
+    void allowed.then((ok) => { if (ok && shownId.current === instance.id) open(); });
   }, [discardGuard, instance.id, tab]);
   // The control that asks for the settings leaves with its section, so the focus goes to their tab.
   const openInstanceSettings = () => {
@@ -227,7 +234,7 @@ export function InstanceDetailPage({
   useEffect(() => {
     if (!tabRequest || tabRequest.id === handledTabRequest.current) return;
     handledTabRequest.current = tabRequest.id;
-    changeTab(tabRequest.tab);
+    changeTab(tabRequest.tab, tabRequest.report ? tabRequest.id : 0);
   }, [changeTab, tabRequest]);
 
   // State that belongs to one instance resets in the same render as the
@@ -236,6 +243,7 @@ export function InstanceDetailPage({
   if (stateInstanceId !== instance.id) {
     setStateInstanceId(instance.id);
     if (mode !== "drawer") setTab("overview");
+    setReport(0);
     setDeleteOpen(false);
     setDeleteBusy(false);
     setDependants([]);
@@ -499,7 +507,7 @@ export function InstanceDetailPage({
         {headerActions}
       </header>
 
-      <InstanceTabStrip value={tab} onChange={changeTab} />
+      <InstanceTabStrip value={tab} onChange={(next) => changeTab(next)} />
 
       <div ref={contentRef} className="vx-detail-content vx-detail-layout">
         <Collapse open={blocksLaunch}>
@@ -556,6 +564,8 @@ export function InstanceDetailPage({
                   key={instance.id}
                   versionId={instance.versionId}
                   instanceId={instance.id}
+                  report={report}
+                  onReportTaken={reportTaken}
                 />
               ) : null}
               {tab === "settings" ? (

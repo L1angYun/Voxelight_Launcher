@@ -12,12 +12,14 @@ export function isLayerPage(page: NavigationPage): page is LayerPage {
 export interface InstanceDetailRequest {
   instanceId: string;
   tab?: "overview" | "content" | "worlds" | "logs" | "settings";
+  /** With the logs: analyse the crash and show the result at once. */
+  report?: boolean;
   presentation?: "drawer" | "page";
   requestId: number;
 }
 
 export type NavigationIntent =
-  | { type: "instance"; instanceId: string; tab?: InstanceDetailRequest["tab"]; presentation?: InstanceDetailRequest["presentation"] }
+  | { type: "instance"; instanceId: string; tab?: InstanceDetailRequest["tab"]; report?: boolean; presentation?: InstanceDetailRequest["presentation"] }
   | { type: "discover"; boundInstanceId: string };
 
 export const PageBackContext = createContext<{ label: string; goBack: () => void } | null>(null);

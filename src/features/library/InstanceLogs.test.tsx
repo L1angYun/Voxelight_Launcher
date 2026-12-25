@@ -42,12 +42,12 @@ const lines = Array.from({ length: 24 }, (_, index) => ({
   message: `Fixture line ${index + 1}`,
 }));
 
-async function render() {
+async function render(props: { report?: number; onReportTaken?: () => void } = {}) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => {
     root.render(createElement(I18nextProvider, { i18n },
-      createElement(InstanceLogs, { versionId: "1.21.1", instanceId: "fixture" })));
+      createElement(InstanceLogs, { versionId: "1.21.1", instanceId: "fixture", ...props })));
     await Promise.resolve();
     await Promise.resolve();
   });
@@ -173,6 +173,37 @@ describe("instance logs workspace", () => {
     expect(openDialog()?.textContent).toContain("Export diagnostics");
   });
 
+  const arrive = (props: Parameters<typeof render>[0]) => act(async () => {
+    await render(props);
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  });
+
+  it("opens the report by itself for someone who asked for it on Home", async () => {
+    const taken = vi.fn();
+    await arrive({ report: 1, onReportTaken: taken });
+    expect(openDialog()?.textContent).toContain("Mod dependencies or versions do not match");
+    expect(taken).toHaveBeenCalledOnce();
+    expect(commandMock.mock.calls.filter(([name]) => name === "diagnose_instance")).toHaveLength(1);
+    // A second crash, with the logs still open.
+    await act(async () => [...openDialog()!.querySelectorAll("button")].find((button) => button.textContent === "Close")!.click());
+    await arrive({ report: 0, onReportTaken: taken });
+    expect(openDialog()).toBeNull();
+    await arrive({ report: 2, onReportTaken: taken });
+    expect(openDialog()).not.toBeNull();
+    expect(taken).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["there is nothing to analyse", async () => ({ kind: "empty", topic: "empty", excerpt: "", reviewHash: "none" })],
+    ["nothing was found", async () => null],
+  ])("leaves the log in view when %s", async (_name, answer) => {
+    commandMock.mockImplementation(async (name) => name === "diagnose_instance" ? answer() : { lines, truncated: false });
+    await arrive({ report: 1 });
+    expect(commandMock.mock.calls.filter(([name]) => name === "diagnose_instance")).toHaveLength(1);
+    expect(openDialog()).toBeNull();
+    expect(buttons().find((button) => button.textContent === "Analyze last error")!.disabled).toBe(false);
+  });
+
   const diagnosed = (answer: object) => commandMock.mockImplementation(async (name) => name === "diagnose_instance"
     ? { kind: "mods", excerpt: "", reviewHash: "reviewed-diagnosis", ...answer } : { lines, truncated: false });
 
@@ -197,6 +228,24 @@ describe("instance logs workspace", () => {
     await act(async () => [...openDialog()!.querySelectorAll("button")].find((button) => button.textContent === "Close")!.click());
     await analyze();
     expect(openDialog()!.textContent!.split("half.jar")).toHaveLength(2);
+  });
+
+  it("opens no report over the next page while the logs are on their way out", async () => {
+    let answer!: (value: unknown) => void;
+    commandMock.mockImplementation(async (name) => name === "diagnose_instance"
+      ? new Promise(resolve => { answer = resolve; }) : { lines, truncated: false });
+    const late = { kind: "mods", topic: "mods", excerpt: "", reviewHash: "late" };
+    container.className = "vx-section-panel";
+    container.toggleAttribute("inert", true);
+    await arrive({ report: 1 });
+    await act(async () => answer(late));
+    expect(openDialog()).toBeNull();
+    // The tour covers the whole page for a while, and the logs are still there when it closes.
+    container.className = "";
+    await arrive({ report: 2 });
+    await act(async () => answer(late));
+    expect(openDialog()).not.toBeNull();
+    container.removeAttribute("inert");
   });
 
   it("drops a diagnosis that arrives after the next start", async () => {

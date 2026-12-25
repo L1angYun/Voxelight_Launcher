@@ -9,8 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **The crash report opens with the answer.** **Open crash report** on Home led to the log, where the analysis was one more button away. Now the analysis opens with it: the mod or file at fault, the loader's own advice and what to do. It opens once for each click, so coming back to the logs later shows only the log.
+
 ### Fixed
 
+- **A crash analysis no longer opens over the page you moved on to.** Its window could still appear when the answer came while the instance drawer was closing or another tab was opening.
 - **The beta channel finds updates when Gitee limits a network.** Gitee answers only so many requests from everyone behind one address, and its link to the latest release leaves test versions out. With Gitee chosen as the update source, the beta channel could then only report an error. The launcher now reads Gitee's public release page instead and takes the newest version from there.
 
 ## [0.8.0-beta.6] - 2026-12-25

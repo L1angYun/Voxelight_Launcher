@@ -113,7 +113,7 @@ export function HomePage({
   onDownloads?: () => void;
   onOpenAccounts?: () => void;
   onOpenLibrary?: () => void;
-  onOpenInstance?: (instanceId: string, tab?: "logs") => void;
+  onOpenInstance?: (instanceId: string, tab?: "logs", report?: boolean) => void;
   onChooseWeatherPlace?: () => void;
 }) {
   const { t } = useTranslation();
@@ -612,7 +612,7 @@ export function HomePage({
   }
 
   /** Opens an instance's details; one from another game folder opens that folder first. */
-  async function showInstance(id: string, gameDirectory?: string, tab?: "logs") {
+  async function showInstance(id: string, gameDirectory?: string, crashReport = false) {
     if (!data.instances.some((item) => item.id === id)) {
       const path = gameFolderHolding(config, gameDirectory);
       const opened = path !== undefined && await run("folder.open", async () => {
@@ -625,7 +625,8 @@ export function HomePage({
         return;
       }
     }
-    onOpenInstance?.(id, tab);
+    if (crashReport) onOpenInstance?.(id, "logs", true);
+    else onOpenInstance?.(id);
   }
 
   async function copyLog() {
@@ -760,7 +761,7 @@ export function HomePage({
             <Button size="sm" variant="secondary" onClick={() => void beginLaunch()}>{t("home:startAgain")}</Button>
           ) : null}
           {onOpenInstance && crashInstanceId ? (
-            <Button size="sm" variant="secondary" onClick={() => void showInstance(crashInstanceId, crashParam("gameDirectory"), "logs")}>{t("home:openCrashReport")}</Button>
+            <Button size="sm" variant="secondary" onClick={() => void showInstance(crashInstanceId, crashParam("gameDirectory"), true)}>{t("home:openCrashReport")}</Button>
           ) : null}
           <Button size="sm" variant="ghost" onClick={() => void copyLog()}>{t("home:copyLog")}</Button>
           {lumen.configured ? (

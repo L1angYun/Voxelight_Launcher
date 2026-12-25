@@ -533,6 +533,7 @@ function AppShellContent() {
       navigate("library", undefined, () => setDetailRequest(current => ({
         instanceId: intent.instanceId,
         tab: intent.tab,
+        report: intent.report,
         presentation: intent.presentation,
         requestId: (current?.requestId ?? 0) + 1,
       })));
@@ -541,8 +542,8 @@ function AppShellContent() {
     }
   }
 
-  function onOpenInstance(instanceId: string, tab?: InstanceDetailRequest["tab"]) {
-    openIntent({ type: "instance", instanceId, tab });
+  function onOpenInstance(instanceId: string, tab?: InstanceDetailRequest["tab"], report?: boolean) {
+    openIntent({ type: "instance", instanceId, tab, report });
   }
 
   function backFromLayer() {

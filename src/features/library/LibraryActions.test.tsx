@@ -285,6 +285,19 @@ describe("library details", () => {
     expect(container.querySelector('.vx-instance-tabstrip [role="tab"][aria-selected="true"]')?.getAttribute("data-tab")).toBe("content");
   });
 
+  it.each(["drawer", "page"] as const)("analyses a crash once when its report is asked for in the %s", async (presentation) => {
+    await render({ detailRequest: { instanceId: "b", tab: "logs", report: true, requestId: 1, presentation } });
+    expect(calls("diagnose_instance")).toHaveLength(1);
+    const tab = (id: string) => container.querySelector<HTMLElement>(`.vx-instance-tabstrip [role="tab"][data-tab="${id}"]`)!;
+    await click(tab("overview"));
+    await click(tab("logs"));
+    expect(calls("diagnose_instance")).toHaveLength(1);
+    await render({ detailRequest: { instanceId: "b", tab: "logs", report: true, requestId: 2, presentation } });
+    expect(calls("diagnose_instance")).toHaveLength(2);
+    await render({ detailRequest: { instanceId: "b", tab: "logs", requestId: 3, presentation } });
+    expect(calls("diagnose_instance")).toHaveLength(2);
+  });
+
   it.each(["drawer", "page"] as const)("closes deleted settings in the %s even when the launcher cannot refresh", async (presentation) => {
     vi.mocked(launcher.refresh).mockResolvedValue(false);
     confirmMock.mockResolvedValue(false);

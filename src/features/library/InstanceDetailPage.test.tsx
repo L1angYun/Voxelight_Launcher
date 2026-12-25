@@ -407,4 +407,25 @@ describe("tabs of an open instance", () => {
     expect(asked).toHaveBeenCalledTimes(2);
     expect(selectedTab()).toBe("instance-tab-logs");
   });
+
+  it("forgets the crash report when the player stays with unsaved settings", async () => {
+    const guard = createInstanceDiscardGuard();
+    await render("drawer", false, instance, { guard, tabRequest: { tab: "settings", id: 1 } });
+    const answer = { allowed: false };
+    guard.register({ dirty: () => true, confirm: async () => answer.allowed });
+    await render("drawer", false, instance, { guard, tabRequest: { tab: "logs", id: 2, report: true } });
+    expect(selectedTab()).toBe("instance-tab-settings");
+    answer.allowed = true;
+    await act(async () => container.querySelector<HTMLButtonElement>("#instance-tab-logs")!.click());
+    expect(selectedTab()).toBe("instance-tab-logs");
+    expect(commandMock.mock.calls.filter(([name]) => name === "diagnose_instance")).toHaveLength(0);
+  });
+
+  it("does not hand a crash report over to the next instance", async () => {
+    const tabRequest = { tab: "logs", id: 1, report: true } as const;
+    await render("drawer", false, instance, { tabRequest, deferContent: true });
+    await render("drawer", false, { ...instance, id: "next-instance" }, { tabRequest });
+    expect(selectedTab()).toBe("instance-tab-logs");
+    expect(commandMock.mock.calls.filter(([name]) => name === "diagnose_instance")).toHaveLength(0);
+  });
 });
