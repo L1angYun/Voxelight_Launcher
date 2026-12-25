@@ -1661,8 +1661,12 @@ async fn run_tool(
             let state = ctx.state.clone();
             let version_id = instance.version_id.clone();
             let id = instance.id.clone();
+            let arguments = instance.jvm_arguments.clone();
             let (log, window) = tokio::task::spawn_blocking(move || {
-                let log = crate::processes::read_game_log_inner(&state, &version_id, Some(&id))?;
+                let mut log = crate::processes::read_game_log_inner(&state, &version_id, Some(&id))?;
+                let arguments = arguments.map_or_else(|| state.snapshot().map(|data| data.config.jvm_arguments), Ok)?;
+                let values = crate::crash_findings::ArgumentValues::of(&arguments);
+                for line in &mut log.lines { line.message = values.leave_out(&line.message); }
                 // Both offsets refer to this exact redacted window. Never hash
                 // the local path or the original, unredacted file.
                 let bytes = serde_json::to_vec(&(&id, log.truncated, &log.lines)).map_err(|e| e.to_string())?;

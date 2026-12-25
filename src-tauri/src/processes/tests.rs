@@ -413,7 +413,7 @@ fn patched_lwjgl_disclosure_is_scoped_to_its_session_in_a_shared_directory() {
 
 #[test]
 fn an_exported_report_names_an_option_without_its_value() {
-    let fixture = patched_session(Some(b"[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path\n"));
+    let fixture = patched_session(Some(b"[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path: D:\\Aurora\\Private\n"));
     fixture.state.update(|data| {
         for row in &mut data.instances { row.jvm_arguments = Some("-Dorg.lwjgl.librarypath=D:\\Aurora\\Private".into()); }
         Ok(())
@@ -1857,6 +1857,7 @@ fn diagnostics_identify_jvm_and_mod_failures_and_redact_credentials() {
     assert_eq!(classify("AccessDeniedException"), DiagnosisKind::Directory);
     // The code asked for an impossible array. More memory would not help.
     assert_eq!(classify("java.lang.OutOfMemoryError: Requested array size exceeds VM limit"), DiagnosisKind::Unknown);
+    assert_eq!(classify("[12:00:00] [Render thread/INFO]: [CHAT] OutOfMemoryError: Java heap space\n"), DiagnosisKind::Unknown);
     assert_eq!(classify("Unclassified fixture"), DiagnosisKind::Unknown);
     assert_eq!(classify(""), DiagnosisKind::Empty);
     let value = redact("access_token=secret123 Authorization: Bearer123 password=private");

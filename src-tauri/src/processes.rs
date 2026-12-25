@@ -776,12 +776,17 @@ pub struct Diagnosis {
     pub excerpt_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patched_lwjgl: Option<PatchedLwjgl>,
+    /// The instance's own Java arguments. Their values stay on this computer.
+    #[serde(skip)]
+    jvm_arguments: String,
 }
 
 impl Diagnosis {
     /// What leaves this computer: Lumen's answer from the tool, and a saved report.
     pub(crate) fn shared(mut self) -> Self {
-        self.finding = self.finding.as_ref().map(Finding::shared);
+        let values = crash_findings::ArgumentValues::of(&self.jvm_arguments);
+        self.finding = self.finding.as_ref().map(|finding| finding.shared(&values));
+        self.excerpt = values.leave_out(&self.excerpt);
         self
     }
     pub(crate) fn has_repair_target(&self) -> bool {
@@ -798,7 +803,7 @@ fn classify(text: &str) -> DiagnosisKind {
     }
     // Hardware and runtime inventory can name a working OpenGL backend
     // after an unrelated exception. Only classify the failure section.
-    let lower = text.split("-- System Details --").next().unwrap_or_default().to_ascii_lowercase();
+    let lower = crash_findings::without_chat(text.split("-- System Details --").next().unwrap_or_default()).to_ascii_lowercase();
     let exhausted = lower.split("outofmemoryerror").skip(1).any(|rest| !rest.starts_with(": requested array size"));
     if exhausted || lower.contains("could not reserve enough space") {
         DiagnosisKind::Memory
@@ -1028,9 +1033,10 @@ pub(crate) fn diagnose_instance_inner(
     let output = instance.and_then(|row| crate::java_output::read(&state.data_dir, &row.id, row.last_played.as_deref()?));
     let (native_text, output_text) = (native.as_ref().map_or("", |(_, text)| text), output.as_ref().map_or("", |(_, text)| text));
     let normal = |text: &str| crate::redaction::redact(&text.replace("\r\n", "\n"));
+    let jvm_arguments = instance.and_then(|row| row.jvm_arguments.as_deref()).unwrap_or(&data.config.jvm_arguments);
     let finding = crash_findings::find(&Evidence {
         report: &normal(&report), log: &normal(&log), output: &normal(output_text), native: &normal(native_text),
-        jvm_arguments: &normal(instance.and_then(|row| row.jvm_arguments.as_deref()).unwrap_or(&data.config.jvm_arguments)),
+        jvm_arguments: &normal(jvm_arguments),
     }, &root);
     let (mut text, excerpt_truncated) = if crash.is_some() { (report, report_cut) } else { (log, log_cut) };
     let own = match (&crash, &latest) {
@@ -1067,6 +1073,7 @@ pub(crate) fn diagnose_instance_inner(
         excerpt,
         excerpt_truncated,
         patched_lwjgl,
+        jvm_arguments: jvm_arguments.to_owned(),
     })
 }
 

@@ -166,7 +166,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
     if (!configured || !proactive || !desktop || !isGameCrash(notice)) return;
     const { code: exitCode, instanceId, name, hint, patchedLwjgl } = notice.params ?? {};
     // The check may see the crashed instance only, so it needs to know which one.
-    if (typeof instanceId !== "string") return;
+    if (typeof instanceId !== "string" || !instanceId) return;
     const code = typeof exitCode === "number" ? exitCode : "—";
     if (document.querySelector("dialog[open]:not(.vx-assistant-dialog), .vx-tour[data-present='true']")) return;
     const instance = data.instances.find((item) => item.id === instanceId);

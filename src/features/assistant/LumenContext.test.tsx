@@ -214,6 +214,7 @@ describe("LumenContext", () => {
     expect(latest.wakeRequest).toBeNull();
     // Nothing says which instance it was, so the check could not keep to it.
     await publishNotice({ kind: "error", code: "game.exited", params: { code: -1 } });
+    await publishNotice({ kind: "error", code: "game.exited", params: { code: -1, instanceId: "" } });
     expect(latest.open).toBe(false);
     expect(latest.wakeRequest).toBeNull();
   });

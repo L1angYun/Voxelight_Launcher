@@ -96,7 +96,7 @@ fn a_private_java_argument_stays_in_the_launcher() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (root, ctx) = fixture_context();
         std::fs::write(root.path().join("game/instances/inst-1/logs/latest.log"),
-            "[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path\n").unwrap();
+            "[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path: D:\\Aurora\\Private\n").unwrap();
         ctx.state.update(|data| {
             data.instances[0].jvm_arguments = Some("-Dorg.lwjgl.librarypath=D:\\Aurora\\Private".into());
             Ok(())
@@ -106,6 +106,10 @@ fn a_private_java_argument_stays_in_the_launcher() {
         ).await.unwrap();
         assert_eq!((&report["finding"]["cause"], &report["finding"]["subject"]), (&json!("javaOption"), &json!("-Dorg.lwjgl.librarypath")));
         assert!(!report.to_string().contains("Private"), "{report}");
+        let log = tools::execute_tool(
+            &ctx, "read_instance_log", &json!({"instanceId":"inst-1"}), tools::PermissionTier::ReadOnly, false,
+        ).await.unwrap().to_string();
+        assert!(log.contains("java.library.path: …") && !log.contains("Private"), "{log}");
     });
 }
 

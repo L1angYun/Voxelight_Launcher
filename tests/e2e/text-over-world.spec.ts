@@ -92,6 +92,15 @@ for (const [theme, picture, pixel] of [
       await open(page, name, selectors[0]);
       for (const selector of selectors) expect.soft(await textContrast(page, selector), `${name}: ${selector}`).toBeGreaterThanOrEqual(4.5);
     }
+    // A control that cannot be used does not light up under the pointer.
+    const fill = await page.locator(".vx-queue-favorites").evaluate((button: HTMLButtonElement) => {
+      const read = () => getComputedStyle(button).getPropertyValue("--vx-photo-fill").trim();
+      const usable = read();
+      button.disabled = true;
+      return { usable, disabled: read() };
+    });
+    expect(fill.disabled).toBe("transparent");
+    expect(fill.usable).not.toBe("transparent");
     await page.locator(".vx-discover-target .vx-select__button").first().click();
     await expect(page.locator(".vx-select__listbox .vx-select__metadata").first()).toBeVisible();
     await page.waitForTimeout(600);

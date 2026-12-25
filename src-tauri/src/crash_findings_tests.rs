@@ -226,6 +226,9 @@ fn tells_the_kinds_of_memory_apart() {
     let run = |text: &str, args: &str| explained(find(&Evidence { log: text, jvm_arguments: args, ..Default::default() }, pack.game())).unwrap();
     let metaspace = run("[16:50:23] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.OutOfMemoryError: Metaspace\n", "-XX:+UseG1GC -XX:MaxMetaspaceSize=96m");
     assert_eq!((metaspace.cause, metaspace.subject.as_deref()), (Cause::JavaOption, Some("-XX:MaxMetaspaceSize=96m")));
+    // A folder can be called anything.
+    let folder = run("[16:50:23] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.OutOfMemoryError: Metaspace\n", "-XX:HeapDumpPath=D:\\MaxMetaspaceSize\\x.hprof");
+    assert_eq!(folder.cause, Cause::SystemMemory);
     // Nobody set a limit, so the system had no more to give.
     for area in ["Metaspace", "Compressed class space"] {
         let found = run(&format!("[16:50:23] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.OutOfMemoryError: {area}\n"), "-XX:+UseG1GC");
@@ -415,7 +418,7 @@ fn the_loaders_advice_is_not_turned_around() {
     let forge = |range: &str| pack.log(&format!("[main/ERROR]: Missing or unsupported mandatory dependencies:\n\tMod ID: 'forge', Requested by: 'example', Expected range: '{range}', Actual version: '47.4.0'\n"));
     assert_eq!((cause(&forge("[47.5,)")), cause(&forge("(,47.3.6)")), cause(&forge("[47.0,47.3]"))), (Some(Cause::LoaderVersion), Some(Cause::LoaderAdvice), Some(Cause::LoaderAdvice)));
     // An upper limit, or "newer than", is not "this version or newer" either.
-    for range in ["[47.5,48)", "(47.5,)", "[47.5]"] { assert_eq!(cause(&forge(range)), Some(Cause::LoaderAdvice), "{range}"); }
+    for range in ["[47.5,48)", "(47.5,)", "[47.5]", "[47.5,47.6),[47.7,)"] { assert_eq!(cause(&forge(range)), Some(Cause::LoaderAdvice), "{range}"); }
     let wanted = |text: &str| cause(&pack.report(&format!("\tFailure message: Mod example requires forge {text}\n\t\tCurrently, forge is 47.4.0\n")));
     assert_eq!(wanted("47.5 or above"), Some(Cause::LoaderVersion));
     for text in ["above 47.5", "47.5 or above, and below 48", "between 47.5 (inclusive) and 48 (exclusive)", "47.5"] { assert_eq!(wanted(text), Some(Cause::LoaderAdvice), "{text}"); }
@@ -501,7 +504,35 @@ fn what_players_write_is_not_a_failure() {
         assert_eq!(cause(&pack.log(&format!("{said}\n{calm}"))), Some(Cause::NoError), "{said}");
         let real = "[16:50:00] [Render thread/ERROR]: Out of memory\njava.lang.OutOfMemoryError: Java heap space\n";
         assert_eq!(cause(&pack.log(&format!("{said}\n{calm}{real}"))), Some(Cause::HeapMemory), "{said}");
+        // As the last thing in the log it says nothing about the end either.
+        assert_eq!(cause(&pack.log(&format!("{calm}{said}\n"))), Some(Cause::NoError), "{said}");
     }
+}
+
+#[test]
+fn a_failure_after_an_ordinary_server_line_counts() {
+    let failure = "Failed loading config file example.toml of type COMMON for modid example\nCaused by: ParsingException: Not enough data available\n";
+    for before in ["[12:00:00] [Server thread/INFO]: Saving chunks\nGame crashed!\n", "[12:00:00] [Render thread/INFO]: [CHAT] hello\n#@!@# Game crashed! #@!@#\n"] {
+        assert_eq!(cause(&Pack::new().log(&format!("{before}{failure}"))), Some(Cause::BrokenConfig), "{before}");
+    }
+}
+
+#[test]
+fn what_leaves_the_launcher_has_no_value_of_an_argument() {
+    let arguments = "-Xmx4G -Dservice.key=private-value \"-javaagent:D:\\Aurora Files\\agent.jar=token\" --add-opens=java.base/java.lang=ALL-UNNAMED -Dfile.encoding=UTF-8";
+    let values = ArgumentValues::of(arguments);
+    let told = |text: &str| values.leave_out(text);
+    assert_eq!(told("Unrecognized option: -Dservice.key=private-value\n"), "Unrecognized option: -Dservice.key\n");
+    assert_eq!(told("Error opening zip file or JAR manifest missing : D:\\Aurora Files\\agent.jar\nnext"), "Error opening zip file or JAR manifest missing : …\nnext");
+    assert_eq!(told("loaded D:\\Aurora Files\\agent.jar with private-value"), "loaded … with …");
+    // Package names and short words are everywhere in a log and tell nothing.
+    let trace = "\tat java.base/java.lang.Thread.run(Thread.java:1583) UTF-8 -Xmx4G\n";
+    assert_eq!(told(trace), trace);
+    // The player may have changed the arguments since.
+    for (line, kept) in [
+        ("Unrecognized option: --key=secret\n", "Unrecognized option: --key\n"),
+        ("Improperly specified VM option 'HeapDumpPaths=D:\\Old\\x'\n", "Improperly specified VM option 'HeapDumpPaths'\n"),
+    ] { assert_eq!(told(line), kept); }
 }
 
 #[test]
@@ -529,12 +560,12 @@ fn an_option_leaves_the_launcher_without_its_value() {
     let own = find(&Evidence { log: lost, jvm_arguments: "-Dorg.lwjgl.librarypath=D:\\Aurora\\Private", ..Default::default() }, pack.game()).unwrap();
     // The player sees what they wrote.
     assert_eq!(own.subject.as_deref(), Some("-Dorg.lwjgl.librarypath=D:\\Aurora\\Private"));
-    assert_eq!(own.shared().subject.as_deref(), Some("-Dorg.lwjgl.librarypath"));
-    let option = |text: &str| Finding::about(Cause::JavaOption, text).shared().subject.unwrap();
+    assert_eq!(own.shared(&ArgumentValues::of("")).subject.as_deref(), Some("-Dorg.lwjgl.librarypath"));
+    let option = |text: &str| Finding::about(Cause::JavaOption, text).shared(&ArgumentValues::of("")).subject.unwrap();
     for kept in ["-XX:MaxMetaspaceSize=96m", "-XX:+UseZGCC", "-Xmx512m"] { assert_eq!(option(kept), kept); }
     assert_eq!(option("-XX:HeapDumpPath=D:\\Aurora\\dump.hprof"), "-XX:HeapDumpPath");
     assert_eq!(option("-javaagent:D:\\Aurora\\agent.jar"), "-javaagent");
     // Other findings name what the log says.
     let found = Finding::about(Cause::ModFailed, "Aurora = Tools");
-    assert_eq!(found.shared(), found);
+    assert_eq!(found.shared(&ArgumentValues::of("-Dname=Something")), found);
 }

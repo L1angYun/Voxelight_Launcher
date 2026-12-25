@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- **Lumen's automatic crash check keeps to the crash.** It sees only the instance that crashed and has 8 read-only tools instead of 23. It starts from what the launcher found, looks at the Minecraft versions that mods declare, and does not blame memory unless the records say that memory ran out. Answers are shorter and come sooner: in our test after about 10 seconds instead of 20. If the launcher cannot tell which instance crashed, the check does not start. When a Java argument is at fault, Lumen and saved reports get its name but not a value that may hold a folder or a key. The launcher log notes how many tokens each answer used.
+- **Lumen's automatic crash check keeps to the crash.** It sees only the instance that crashed and has 8 read-only tools instead of 23. It starts from what the launcher found, looks at the Minecraft versions that mods declare, and is told to blame memory only when the records say that memory ran out. Answers are shorter and come sooner: in our test after about 10 seconds instead of 20. If the launcher cannot tell which instance crashed, the check does not start. When a Java argument is at fault, Lumen and saved reports get its name but not a value that may hold a folder or a key. The launcher log notes how many tokens each answer used, when the service says so.
 
 ### Fixed
 

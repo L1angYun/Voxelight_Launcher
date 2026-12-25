@@ -90,10 +90,16 @@ impl Finding {
     }
     /// The same finding for Lumen and for a saved report. A Java argument can hold
     /// a folder or a key, so it goes out without its value.
-    pub(crate) fn shared(&self) -> Self {
-        let mut told = self.clone();
-        if told.cause == Cause::JavaOption { told.subject = told.subject.map(|option| option_name(&option).to_owned()); }
-        told
+    pub(crate) fn shared(&self, values: &ArgumentValues) -> Self {
+        let safe = |text: &String| values.leave_out(text);
+        let name = |option: &String| option_name(option).to_owned();
+        Self {
+            cause: self.cause,
+            subject: if self.cause == Cause::JavaOption { self.subject.as_ref().map(name) } else { self.subject.as_ref().map(safe) },
+            file: self.file.as_ref().map(safe),
+            detail: self.detail.as_ref().map(safe),
+            items: self.items.iter().map(safe).collect(),
+        }
     }
     /// The text that explains it, in `library:diagnosis`. A text only names what is known here.
     pub(crate) fn topic(&self) -> String {
@@ -143,16 +149,17 @@ pub(crate) fn find(evidence: &Evidence, game: &Path) -> Option<Finding> {
     {
         return Some(found);
     }
-    let fatal = fatal_part(evidence.log);
+    let (log, output) = (without_chat(evidence.log), without_chat(evidence.output));
+    let fatal = fatal_part(&log);
     // A loader that stops before the log exists speaks only here.
-    let output = fatal_part(evidence.output);
+    let output = fatal_part(&output);
     let mixin = failed_mixin(evidence.log);
     let texts = || [report, fatal, output, mixin].into_iter().filter(|text| !text.is_empty());
     // A report can blame a mod in general while the log says what stopped it.
     let found = texts().find_map(|text| loader_message(text, &mods).or_else(|| surroundings(text, evidence.jvm_arguments, &mods, game)))
         .or_else(|| texts().find_map(|text| forge_failure(text, &mods).or_else(|| code(text, &mods, game))));
     if found.is_some() { return found; }
-    let silent = [report, fatal, output, mixin, native].iter().all(|text| text.is_empty()) && quiet_end(evidence.log);
+    let silent = [report, fatal, output, mixin, native].iter().all(|text| text.is_empty()) && quiet_end(&log);
     if !silent { return None; }
     // A half-downloaded JAR can stop a loader without a word.
     if let Some(name) = mods.broken() { return Some(damaged(name)); }
@@ -231,9 +238,15 @@ const FATAL: [&str; 18] = [
     "The game failed to start because",
 ];
 
-/// What players and servers write, and what commands answer. It can contain any words.
-fn said(record: &str) -> bool {
-    record.contains("[CHAT] ") || (record.contains("[Server thread/INFO") && !record.contains("]: [STD"))
+/// A log without what players and servers write and what commands answer: that can contain any words.
+pub(crate) fn without_chat(log: &str) -> String {
+    let mut chat = false;
+    log.split_inclusive('\n').filter(|line| {
+        if starts_record(line) { chat = line.contains("[CHAT] "); }
+        // The game and Java write to the same output without a time or a name in front.
+        else if java_message(line) || ["#@!@# ", "Exception in thread \"", "---- Minecraft Crash Report ----"].iter().any(|own| line.starts_with(own)) { chat = false; }
+        !chat && (!line.contains("[Server thread/INFO") || line.contains("]: [STD"))
+    }).collect()
 }
 
 /// From the record that reports the end of the game to the end of the log.
@@ -253,13 +266,11 @@ fn fatal_part(log: &str) -> &str {
 /// The first such record counts: everything after it is a consequence.
 fn failure_start(log: &str) -> Option<usize> {
     let mut at = 0;
-    let (mut record, mut chat) = (0, false);
+    let mut record = 0;
     for line in log.split_inclusive('\n') {
-        if starts_record(line) { (record, chat) = (at, said(line)); }
-        // Java writes to the same output without a time or a name in front.
-        let raw = java_message(line) || line.starts_with("Exception in thread \"") || line.starts_with("---- Minecraft Crash Report ----");
-        if raw || (!chat && FATAL.iter().any(|mark| line.contains(mark))) {
-            return Some(if chat { at } else { record });
+        if starts_record(line) { record = at; }
+        if FATAL.iter().any(|mark| line.contains(mark)) || java_message(line) {
+            return Some(record);
         }
         at += line.len();
     }
@@ -506,6 +517,44 @@ fn option_name(option: &str) -> &str {
     }
 }
 
+/// The values of the player's Java arguments, which Java and the game may repeat.
+pub(crate) struct ArgumentValues(Vec<(String, String)>);
+
+impl ArgumentValues {
+    pub(crate) fn of(arguments: &str) -> Self {
+        let mut told = Vec::new();
+        // A text may have its credentials and profile folder masked already.
+        for arguments in [arguments, &crate::redaction::redact(arguments)] {
+            let own = crate::jvm_arguments::custom_jvm_arguments(arguments)
+                .unwrap_or_else(|_| own_arguments(arguments).map(str::to_owned).collect());
+            // Module options hold package names, which every stack trace repeats.
+            for option in own.iter().filter(|option| option.starts_with('-') && !option.starts_with("--add-")) {
+                let name = option_name(option);
+                let value = option[name.len()..].trim_start_matches(['=', ':']);
+                if value.is_empty() { continue; }
+                told.push((option.clone(), name.to_owned()));
+                let path = |part: &&str| part.len() > 3 && part.contains(['\\', '/']);
+                let parts = Some(value).filter(|value| value.chars().count() >= 8).into_iter().chain(value.split(['=', ',', ';']).filter(path));
+                told.extend(parts.map(|part| (part.to_owned(), "…".to_owned())));
+            }
+        }
+        Self(told)
+    }
+
+    pub(crate) fn leave_out(&self, text: &str) -> String {
+        let text = self.0.iter().fold(text.to_owned(), |text, (value, instead)| text.replace(value.as_str(), instead));
+        // Java repeats what it refuses, and the player may have changed the arguments since.
+        let refused = |line: &str| {
+            let (mark, rest) = ["Unrecognized option: ", "Unrecognized VM option '", "Improperly specified VM option '", "Error opening zip file or JAR manifest missing : "]
+                .into_iter().find_map(|mark| line.strip_prefix(mark).map(|rest| (mark, rest)))?;
+            let (told, end) = rest.split_at(rest.trim_end().trim_end_matches('\'').len());
+            let name = if mark.starts_with("Error") { "…" } else { told.split(['=', ':']).next().unwrap_or_default() };
+            Some(format!("{mark}{name}{end}"))
+        };
+        text.split_inclusive('\n').map(|line| refused(line).unwrap_or_else(|| line.to_owned())).collect()
+    }
+}
+
 /// Java stopped before the game's own code ran.
 fn java_refused(output: &str, arguments: &str) -> Option<Finding> {
     let option = |text: &str| Finding::about(Cause::JavaOption, text);
@@ -702,7 +751,7 @@ fn push_new(list: &mut Vec<String>, value: impl Into<String>) {
 
 /// The version in `[47.3.6,)`. No other range means "this version or newer".
 fn or_newer(range: &str) -> Option<String> {
-    version_in(range.trim().strip_prefix('[')?.strip_suffix(')')?.trim_end().strip_suffix(',')?)
+    version_in(range.trim().strip_prefix('[')?.strip_suffix(')')?.trim_end().strip_suffix(',').filter(|lowest| !lowest.contains(','))?)
 }
 
 fn forge_message(text: &str, mods: &Mods) -> Option<Finding> {
@@ -875,7 +924,7 @@ fn code(text: &str, mods: &Mods, game: &Path) -> Option<Finding> {
 }
 
 fn out_of_memory(text: &str, arguments: &str, mods: &Mods) -> Finding {
-    let limited = |part: &str| own_option(arguments, &["-XX:"], part).map(|option| Finding::about(Cause::JavaOption, option));
+    let limited = |name: &str| own_option(arguments, &[&format!("-XX:{name}=")], "").map(|option| Finding::about(Cause::JavaOption, option));
     for (area, limit) in [("Metaspace", "MaxMetaspaceSize"), ("Compressed class space", "CompressedClassSpaceSize")] {
         if text.contains(&format!("OutOfMemoryError: {area}")) {
             // Without a limit of the player's own, the system had no more to give.

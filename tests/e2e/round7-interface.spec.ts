@@ -335,6 +335,11 @@ test("Lumen shortcuts require setup, approvals resume chat, crash diagnosis carr
   await expect(dialog).toHaveCount(0);
 
   // 4. Proactive crash wake-up: non-zero game exit wakes Lumen automatically with crash banner.
+  const playing = await page.evaluate(async () => {
+    const { instances } = await (window as unknown as { __TAURI_INTERNALS__: { invoke: (name: string) => Promise<{ instances: { id: string; versionId: string; gameDirectory: string }[] }> } }).__TAURI_INTERNALS__.invoke("bootstrap");
+    return instances[0];
+  });
+  await emit("launcher://games", [{ gameId: "fixture-crash-1", pid: 4321, versionId: playing.versionId, instanceId: playing.id, gameDirectory: playing.gameDirectory, startedAt: new Date().toISOString() }]);
   await emit("launcher://game-exit", { gameId: "fixture-crash-1", pid: 4321, code: 1 });
   const woken = page.getByRole("dialog", { name: "Lumen" });
   await expect(woken).toBeVisible();
