@@ -216,6 +216,18 @@ pub(crate) fn newest_feed_tag(feed: &str) -> Option<String> {
         .map(|(_, tag)| tag.to_owned())
 }
 
+/// The highest version on Gitee's release page. A browser gets HTML and this
+/// launcher, which asks for JSON, gets the same list as data; both quote each
+/// release's path. Our release notes link by full address, so they add none.
+pub(crate) fn newest_page_tag(page: &str) -> Option<String> {
+    let release = format!("{GITEE_REPO}/releases/tag/");
+    page.split('"')
+        .filter_map(|text| text.strip_prefix(&release))
+        .filter_map(|tag| Some((parse_semver(tag)?, tag)))
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, tag)| tag.to_owned())
+}
+
 /// The tag that Gitee's `releases/latest` redirects to: only a release tag page of this repository.
 pub(crate) fn gitee_latest_tag(location: &str) -> Option<(String, SemVer)> {
     let parsed = reqwest::Url::parse(location).ok()?;

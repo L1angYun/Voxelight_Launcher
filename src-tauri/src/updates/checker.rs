@@ -8,9 +8,9 @@ use super::manifest::{
 };
 #[cfg(test)]
 use super::manifest::Version;
-use super::sources::{file_url, get_file, gitee_latest_tag, manifest_location_tag, newest_feed_tag, read_body, Request, Response, Transport};
+use super::sources::{file_url, get_file, gitee_latest_tag, manifest_location_tag, newest_feed_tag, newest_page_tag, read_body, Request, Response, Transport};
 use super::{
-    Channel, Preference, Source, API_LATEST, API_RELEASES, GITEE_LATEST, GITEE_RELEASES, MANIFEST_LATEST, RELEASE_FEED,
+    Channel, Preference, Source, API_LATEST, API_RELEASES, GITEE_LATEST, GITEE_PAGE, GITEE_RELEASES, MANIFEST_LATEST, RELEASE_FEED,
     MAX_METADATA_BYTES, MAX_RELEASE_LIST_BYTES,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -196,7 +196,7 @@ async fn read_gitee(transport: &dyn Transport, channel: Channel, limited: &mut b
     let response = transport.send(Request { url: GITEE_RELEASES.into(), api: false }).await?;
     if matches!(response.status, 403 | 429) {
         *limited = true;
-        return read_gitee_latest(transport, channel).await.map(Answer::Release);
+        return read_limited_gitee(transport, channel).await.map(Answer::Release);
     }
     if !(200..300).contains(&response.status) {
         return Err(format!("Gitee 更新检查失败（HTTP {}）", response.status));
@@ -215,6 +215,33 @@ async fn read_tagged_manifest(transport: &dyn Transport, source: Source, tag: &s
     let manifest = get_file(transport, &file_url(source, tag, "update.json"), "update.json", source, Some(tag)).await?;
     let json = json_of(manifest, MAX_METADATA_BYTES).await?;
     parse_release_for_channel(&json, source, Some(tag), channel)
+}
+
+/// Gitee without its API. `releases/latest` answers for the stable channel but
+/// leaves pre-releases out, so the Beta channel reads the release page first.
+async fn read_limited_gitee(transport: &dyn Transport, channel: Channel) -> Result<Release, String> {
+    if !channel.includes_prerelease() {
+        return read_gitee_latest(transport, channel).await;
+    }
+    match gitee_page_tag(transport).await {
+        // The page named the newest release, so nothing older may stand in for it.
+        Ok(tag) => read_tagged_manifest(transport, Source::Gitee, &tag, channel).await,
+        Err(page) => read_gitee_latest(transport, channel).await.map_err(|error| format!("{page}；{error}")),
+    }
+}
+
+/// The newest release on Gitee's release page, unless the page cannot be complete.
+async fn gitee_page_tag(transport: &dyn Transport) -> Result<String, String> {
+    let response = transport.send(Request { url: GITEE_PAGE.into(), api: false }).await?;
+    if !(200..300).contains(&response.status) {
+        return Err(format!("Gitee 发布页读取失败（HTTP {}）", response.status));
+    }
+    let page = read_body(response, MAX_RELEASE_LIST_BYTES).await?;
+    let tag = newest_page_tag(&String::from_utf8_lossy(&page)).ok_or("Gitee 发布页里没有可用的发布版本")?;
+    if super::manifest::parse_semver(&tag).is_none_or(|version| version < super::current_semver()) {
+        return Err("Gitee 发布页里的最新发布早于当前版本".into());
+    }
+    Ok(tag)
 }
 
 /// The newest release without the API. It knows one release only, so an answer
@@ -253,7 +280,7 @@ async fn read_source(
     let mut gitee_limited = false;
     let answer = in_time(source, GITEE_DEADLINE, read_gitee(transport, channel, &mut gitee_limited)).await;
     if gitee_limited {
-        answer.map_err(|error| format!("{GITEE_LIMITED}，改读最新发布也失败：{error}"))
+        answer.map_err(|error| format!("{GITEE_LIMITED}，不走接口读取也失败：{error}"))
     } else {
         answer
     }

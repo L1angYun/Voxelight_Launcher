@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **The beta channel finds updates when Gitee limits a network.** Gitee answers only so many requests from everyone behind one address, and its link to the latest release leaves test versions out. With Gitee chosen as the update source, the beta channel could then only report an error. The launcher now reads Gitee's public release page instead and takes the newest version from there.
+
 ## [0.8.0-beta.6] - 2026-12-25
 
 ### Added

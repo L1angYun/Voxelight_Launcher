@@ -35,6 +35,9 @@ pub(crate) const GITEE_RELEASES: &str =
 /// Redirects to the newest release's tag page. Gitee limits its API per
 /// outgoing address, which a campus, an office or a VPN shares; not this link.
 pub(crate) const GITEE_LATEST: &str = "https://gitee.com/L1angyun/Voxelight_Launcher/releases/latest";
+/// The public page with the newest releases, pre-releases included, which
+/// `releases/latest` leaves out. It stays open when the API refuses.
+pub(crate) const GITEE_PAGE: &str = "https://gitee.com/L1angyun/Voxelight_Launcher/releases";
 pub(crate) const MAX_METADATA_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_RELEASE_LIST_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;

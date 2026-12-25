@@ -218,12 +218,105 @@ fn gitee_tag_page(tag: &str) -> String {
     format!("https://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/{tag}")
 }
 
+/// Gitee's public list of releases, pre-releases included. It stays open when the API refuses.
+const GITEE_LIST_PAGE: &str = "https://gitee.com/L1angyun/Voxelight_Launcher/releases";
+
+fn html(text: String) -> Reply {
+    Reply { body: text.into_bytes(), ..status(200) }
+}
+
+/// What the launcher gets, because it asks for JSON: the same list as data, with the notes as they were written.
+fn gitee_list_data(tags: &[&str]) -> Reply {
+    let path = |tag: &str| format!("/L1angyun/Voxelight_Launcher/releases/tag/{tag}");
+    let releases: Vec<_> = tags.iter().map(|tag| json!({
+        "tag": {"name": tag, "path": format!("/L1angyun/Voxelight_Launcher/tags/{tag}")},
+        "release": {"title": format!("Voxelight Launcher {tag}"), "path": path(tag), "zip_download_url": format!("{}.zip", path("v199.0.0")),
+            "description": format!("极光 [\"{0}\"]({1})", path("v199.0.0"), gitee_tag_page("v199.0.0"))},
+    })).collect();
+    ok(json!({"releases": releases, "count": tags.len()}))
+}
+
+/// The page as a browser gets it: titles link by path, release notes are rendered HTML with full addresses.
+fn gitee_list_page(tags: &[&str]) -> Reply {
+    let entries: String = tags.iter().map(|tag| format!(
+        "<div class='release-header-main'>\n<a target=\"_blank\" class=\"title\" href=\"/L1angyun/Voxelight_Launcher/releases/tag/{tag}\">Voxelight Launcher {tag}</a>\n</div>\n\
+        <div class='markdown-body'><a href=\"{}\">极光</a></div>\n", gitee_tag_page("v199.0.0"))).collect();
+    html(format!("<!DOCTYPE html>\n<html><body><a href=\"/L1angyun/Voxelight_Launcher/releases\">发行版</a>\n{entries}</body></html>"))
+}
+
 #[test]
-fn a_limited_gitee_api_falls_back_to_the_latest_release_link() {
+fn a_limited_gitee_beta_check_reads_the_newest_release_from_the_release_page() {
+    // The page is sorted by date: a patch of the older line can come after the newest pre-release.
+    for (code, tags, newest) in [
+        (403, vec!["v98.0.1", "v99.0.0-beta.10", "v99.0.0-beta.9", "v98.0.0"], "v99.0.0-beta.10"),
+        (429, vec!["v99.0.0", "v99.0.0-rc.1"], "v99.0.0"),
+    ] {
+        for page in [gitee_list_data(&tags), gitee_list_page(&tags)] {
+            let manifest = gitee_manifest_url(newest);
+            // The latest-release link is not routed: asking it panics.
+            let fake = Fake::with(vec![
+                (GITEE_RELEASES, status(code)),
+                (GITEE_LIST_PAGE, page),
+                (&manifest, ok(release_json(newest, SHA, 10))),
+            ]);
+            let answer = run(check_channel(&fake, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
+            let Ok(Answer::Release(release)) = answer else { panic!("{newest}: {answer:?}") };
+            assert_eq!((release.tag.as_str(), release.source), (newest, Source::Gitee));
+            assert_eq!(release.package.unwrap().sha256, SHA);
+            assert_eq!(fake.urls(), [GITEE_RELEASES, GITEE_LIST_PAGE, manifest.as_str()]);
+        }
+    }
+}
+
+#[test]
+fn a_release_page_that_names_no_usable_release_leaves_the_latest_link_to_answer() {
+    let tag = "v99.0.0-rc.1";
+    let link = |href: &str| html(format!("<a class=\"title\" href=\"{href}\">Aurora</a><a href=\""));
+    for page in [
+        status(403),
+        moved("https://gitee.com/login"),
+        html("<html><body>新的页面</body></html>".into()),
+        link("/someone/Voxelight_Launcher/releases/tag/v199.0.0"),
+        link("/L1angyun/Voxelight_Launcher/releases/tag/nightly"),
+        link("/L1angyun/Voxelight_Launcher/releases/tag/v199.0.0/more"),
+        // Older than this build, so the page cannot be complete.
+        gitee_list_data(&["v0.2.0-beta.1", "v0.1.0"]),
+        gitee_list_data(&[]),
+    ] {
+        let manifest = gitee_manifest_url(tag);
+        let fake = Fake::with(vec![
+            (GITEE_RELEASES, status(403)),
+            (GITEE_LIST_PAGE, page),
+            (GITEE_LATEST_PAGE, moved(&gitee_tag_page(tag))),
+            (&manifest, ok(release_json(tag, SHA, 10))),
+        ]);
+        let answer = run(check_channel(&fake, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
+        let Ok(Answer::Release(release)) = answer else { panic!("{answer:?}") };
+        assert_eq!(release.tag, tag);
+        assert_eq!(fake.urls(), [GITEE_RELEASES, GITEE_LIST_PAGE, GITEE_LATEST_PAGE, manifest.as_str()]);
+    }
+}
+
+#[test]
+fn a_newest_release_that_cannot_be_read_is_not_replaced_by_an_older_one() {
+    let tag = "v99.0.0-beta.2";
+    // The latest-release link is not routed: it could only name an older release.
+    let fake = Fake::with(vec![
+        (GITEE_RELEASES, status(403)),
+        (GITEE_LIST_PAGE, gitee_list_data(&[tag, "v99.0.0-beta.1"])),
+        (&gitee_manifest_url(tag), status(404)),
+    ]);
+    let error = run(check_channel(&fake, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+    assert!(error.contains("HTTP 404"), "{error}");
+    assert_eq!(check_error(error).code, "update.rateLimited");
+    fake.done();
+}
+
+#[test]
+fn a_limited_gitee_stable_check_uses_the_latest_release_link() {
     for (code, channel, tag) in [
-        (403, Channel::Beta, "v99.0.0-rc.1"),
-        (429, Channel::Beta, "v99.0.0-beta.2"),
         (403, Channel::Stable, "v99.0.0"),
+        (429, Channel::Stable, "v99.0.1"),
     ] {
         let manifest = gitee_manifest_url(tag);
         let fake = Fake::with(vec![
@@ -245,6 +338,7 @@ fn aurora_beta_cannot_confirm_a_stable_tag_from_a_limited_gitee_latest_link() {
     let tag = "v98.0.0";
     let fake = Fake::with(vec![
         (GITEE_RELEASES, status(429)),
+        (GITEE_LIST_PAGE, status(502)),
         (GITEE_LATEST_PAGE, moved(&gitee_tag_page(tag))),
     ]);
     let result = run(check_channel(&fake, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now()));
@@ -285,7 +379,7 @@ fn the_gitee_fallback_follows_only_this_repositorys_release_tags() {
         "https://gitee.com/login",
     ] {
         // The fake panics on a request it does not know, so nothing follows the link.
-        let fake = Fake::with(vec![(GITEE_RELEASES, status(403)), (GITEE_LATEST_PAGE, moved(target))]);
+        let fake = Fake::with(vec![(GITEE_RELEASES, status(403)), (GITEE_LIST_PAGE, status(502)), (GITEE_LATEST_PAGE, moved(target))]);
         let error = run(check_channel(&fake, Preference::Gitee, Channel::Beta, None, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
         assert_eq!(check_error(error).code, "update.rateLimited", "{target}");
         fake.done();
@@ -314,7 +408,11 @@ fn the_gitee_fallback_never_calls_an_unclear_answer_up_to_date() {
         (Channel::Beta, status(200)),
         (Channel::Beta, status(403)),
     ] {
-        let fake = Fake::with(vec![(GITEE_RELEASES, status(403)), (GITEE_LATEST_PAGE, page)]);
+        let mut routes = vec![(GITEE_RELEASES, status(403)), (GITEE_LATEST_PAGE, page)];
+        if channel == Channel::Beta {
+            routes.push((GITEE_LIST_PAGE, status(502)));
+        }
+        let fake = Fake::with(routes);
         let error = run(check_channel(&fake, Preference::Gitee, channel, None, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
         assert_eq!(check_error(error).code, "update.rateLimited");
         fake.done();
@@ -354,10 +452,6 @@ fn the_real_fallbacks_stand_in_for_limited_apis() {
     drop(state);
     let _ = std::fs::remove_dir_all(&directory);
     for (source, answer) in answers {
-        // A stable latest link cannot confirm the Beta channel, even on the live mirror.
-        if matches!(&answer, Err(error) if error.ends_with("最新发布是正式版，无法确认最新测试版")) {
-            continue;
-        }
         let Ok(Answer::Release(release)) = answer else { panic!("{source:?}: {answer:?}") };
         println!("{:?} from {:?}", release.version, release.source);
         assert!(release.version >= current_semver());
