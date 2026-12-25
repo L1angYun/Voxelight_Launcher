@@ -52,6 +52,32 @@ test("the crash card names the cause without Lumen, and its report opens with th
   await expect(dialog).toHaveCount(0);
 });
 
+test("the crash report still opens when the drawer grows into the full page during the analysis", async ({ page }) => {
+  await installLauncherFixture(page, { language: "en-US", instanceCount: 1, diagnosis: iris, launchProgress: [1], manualLaunchCompletion: true });
+  await page.goto("/");
+  await page.locator("[data-launch-primary]").click();
+  await expect(page.locator('[data-launch-action="preparing"]')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __completeFixtureLaunch(): void }).__completeFixtureLaunch());
+  await expect(page.locator('[data-launch-action="running"]')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __appearanceFixtures: { exitGame(code: number): void } }).__appearanceFixtures.exitGame(1));
+  await expect(page.locator(".vx-home__crash-cause")).toHaveText("Iris is not compatible");
+  await page.evaluate(() => {
+    const host = window as unknown as { __TAURI_INTERNALS__: { invoke(name: string, ...rest: unknown[]): Promise<unknown> }; __answers: Array<() => void> };
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__answers = [];
+    host.__TAURI_INTERNALS__.invoke = (name, ...rest) => name !== "diagnose_instance" ? invoke(name, ...rest)
+      : new Promise((resolve) => { host.__answers.push(() => resolve(invoke(name, ...rest))); });
+  });
+  await page.locator(".vx-home__dock-notice").getByRole("button", { name: "Open crash report" }).click();
+  await expect(page.locator(".vx-detail-drawer .vx-logs")).toBeVisible();
+  await page.locator('.vx-detail-drawer button[aria-label="Open full page"]').click();
+  await expect(page.locator(".vx-detail-page--page .vx-logs")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __answers: Array<() => void> }).__answers.forEach((answer) => answer()));
+  await expect(page.locator("dialog[open]")).toContainText("File: iris-1.7.2+mc1.20.1.jar");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+});
+
 for (const [name, leave, leaving] of [
   ["the drawer closes", '.vx-detail-drawer button[aria-label="Close"]', ".vx-detail-drawer-layer[inert]"],
   ["another tab opens", '[role="tab"][data-tab="overview"]', ".vx-section-panel[inert]"],

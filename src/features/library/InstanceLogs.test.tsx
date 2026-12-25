@@ -42,7 +42,7 @@ const lines = Array.from({ length: 24 }, (_, index) => ({
   message: `Fixture line ${index + 1}`,
 }));
 
-async function render(props: { report?: number; onReportTaken?: () => void } = {}) {
+async function render(props: { report?: number; onReportTaken?: (report: number) => void } = {}) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => {
@@ -240,12 +240,33 @@ describe("instance logs workspace", () => {
     await arrive({ report: 1 });
     await act(async () => answer(late));
     expect(openDialog()).toBeNull();
-    // The tour covers the whole page for a while, and the logs are still there when it closes.
-    container.className = "";
+    container.className = "vx-detail-drawer-layer";
+    container.dataset.state = "closing";
     await arrive({ report: 2 });
+    await act(async () => answer(late));
+    expect(openDialog()).toBeNull();
+    // The tour covers an open drawer for a while, and the logs are still there when it closes.
+    container.dataset.state = "open";
+    await arrive({ report: 3 });
     await act(async () => answer(late));
     expect(openDialog()).not.toBeNull();
     container.removeAttribute("inert");
+  });
+
+  it("keeps the request for a crash report until its answer is here", async () => {
+    let answer!: (value: unknown) => void;
+    commandMock.mockImplementation(async (name) => name === "diagnose_instance"
+      ? new Promise(resolve => { answer = resolve; }) : { lines, truncated: false });
+    const taken = vi.fn();
+    await arrive({ report: 4, onReportTaken: taken });
+    expect(taken).not.toHaveBeenCalled();
+    await act(async () => answer(null));
+    expect(taken.mock.calls).toEqual([[4]]);
+    // The full page takes the place of the drawer and asks again.
+    await arrive({ report: 5, onReportTaken: taken });
+    await act(async () => root.render(null));
+    await act(async () => answer(null));
+    expect(taken).toHaveBeenCalledOnce();
   });
 
   it("drops a diagnosis that arrives after the next start", async () => {

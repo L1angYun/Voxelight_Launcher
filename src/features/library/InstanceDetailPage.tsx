@@ -72,7 +72,8 @@ export interface InstanceDetailPageProps {
   onLaunch: () => void;
   onBrowseContent?: () => void;
   onOpenSettings?: () => void;
-  onOpenFullPage?: (tab: InstanceTab) => void;
+  /** `report` says that the crash report asked for is still on its way. */
+  onOpenFullPage?: (tab: InstanceTab, report: boolean) => void;
   /**
    * Whether the page's icon joins the Library's shared layout. Off when the
    * page grows out of the drawer: the drawer's own header flies there instead
@@ -162,7 +163,7 @@ export function InstanceDetailPage({
   const [tab, setTab] = useState<InstanceTab>(tabRequest?.tab ?? "overview");
   // The request whose crash report is still to be shown. Coming back to the logs later shows only the log.
   const [report, setReport] = useState(tabRequest?.report ? tabRequest.id : 0);
-  const reportTaken = useCallback(() => setReport(0), []);
+  const reportTaken = useCallback((taken: number) => setReport((current) => current === taken ? 0 : current), []);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dependants, setDependants] = useState<string[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -444,7 +445,7 @@ export function InstanceDetailPage({
         </Button>
       )}
       {mode === "drawer" && onOpenFullPage ? (
-        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={() => onOpenFullPage(tab)} />
+        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={() => onOpenFullPage(tab, report > 0)} />
       ) : null}
       <MenuButton
         key={instance.id}

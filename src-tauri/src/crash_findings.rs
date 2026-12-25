@@ -160,7 +160,12 @@ pub(crate) fn find(evidence: &Evidence, game: &Path) -> Option<Finding> {
     let mixin = failed_mixin(evidence.log);
     let texts = || [report, fatal, output, mixin].into_iter().filter(|text| !text.is_empty());
     // A report can blame a mod in general while the log says what stopped it.
-    let found = texts().find_map(|text| loader_message(text, &mods).or_else(|| surroundings(text, evidence.jvm_arguments, &mods, game)))
+    let found = texts().find_map(|text| {
+            // A warning after the record that ended the game can tell of a mod that was only optional.
+            let record = same_record(text);
+            let told = format!("{record}{}", without_warnings(&text[record.len()..]));
+            loader_message(&told, &mods).or_else(|| surroundings(text, evidence.jvm_arguments, &mods, game))
+        })
         .or_else(|| texts().find_map(|text| {
             let blamed = |text: &str| mismatch(text, evidence.loader, &mods).or_else(|| forge_failure(text, &mods)).or_else(|| code(text, &mods, game));
             // The record that ended the game comes first. What fails after it, while the game closes,
@@ -390,14 +395,18 @@ impl Jar {
     fn read(file: &str, path: &Path) -> Option<Self> {
         let stat = std::fs::symlink_metadata(path).ok()?;
         let zip = open_jar(path)?;
-        let (mut classes, mut entries) = (HashSet::new(), HashSet::new());
+        let (mut classes, mut entries, mut others) = (HashSet::new(), HashSet::new(), 0);
         for name in zip.file_names().flatten() {
             if let Some(class) = name.strip_suffix(".class") {
                 classes.insert(class_key(class));
                 if let Some(end) = class.rfind('/') { classes.insert(class_key(&class[..=end])); }
-            // Mixin files are at the top or in a folder of their own.
-            } else if entries.len() < 256 && name.ends_with(".json") && (!name.contains('/') || name.contains("mixin")) {
-                entries.insert(name.to_string());
+            // Mixin files are at the top or in a folder of their own. Create's `mixing` recipes are neither.
+            } else if name.ends_with(".json") {
+                let mixin = name.contains("mixin") && name.replace("mixing", "").contains("mixin");
+                if entries.len() < 4096 && (mixin || (!name.contains('/') && others < 256)) {
+                    others += usize::from(!mixin);
+                    entries.insert(name.to_string());
+                }
             }
         }
         let info = match cached_metadata_from(path, &stat, || Some(zip)) {

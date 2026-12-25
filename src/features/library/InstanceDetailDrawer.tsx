@@ -559,7 +559,7 @@ export function InstanceDetailDrawer({
                   onDeleted={onClose}
                   onChanged={onChanged}
                   onLaunch={() => onLaunch(activeInstance)}
-                  onOpenFullPage={onOpenFullPage ? (tab) => whenDiscardAllowed(() => onOpenFullPage(tab)) : undefined}
+                  onOpenFullPage={onOpenFullPage ? (tab, report) => whenDiscardAllowed(() => onOpenFullPage(tab, report)) : undefined}
                   onBrowseContent={onBrowseContent ? () => onBrowseContent(activeInstance.id) : undefined}
                   onOpenSettings={onOpenSettings}
                 />

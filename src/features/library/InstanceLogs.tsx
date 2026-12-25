@@ -44,7 +44,8 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
   instanceId?: string;
   /** Set when someone came here for a crash report: it opens by itself, once per number. */
   report?: number;
-  onReportTaken?: () => void;
+  /** Called with that number once its answer is here. */
+  onReportTaken?: (report: number) => void;
 }) {
   const { t } = useTranslation();
   const { data, running = [], lastGameId, run } = useLauncher();
@@ -66,6 +67,7 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
   const pendingJump = useRef<number | null>(null);
   const logRequest = useRef(0);
   const analysis = useRef(0);
+  const mounted = useRef(false);
 
   const gameId = running.find((game) => instanceId
     ? game.instanceId === instanceId
@@ -103,7 +105,10 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
     return () => window.clearInterval(timer);
   }, [loadGameLog, gameId, sessionId]);
 
-  useEffect(() => () => { logRequest.current += 1; analysis.current += 1; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; logRequest.current += 1; analysis.current += 1; };
+  }, []);
 
   // A new start makes the diagnosis of the last one stale, also one still on its way.
   // The game can start and end between two renders, and its end alone changes nothing.
@@ -190,7 +195,7 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
   // The game's own logs, not the launcher's: they sit in this instance's folder.
   const openLogs = () => void run("folder.open", () => command("open_folder", { kind: "gameLogs", versionId, instanceId }));
 
-  const analyze = async (arriving = false) => {
+  const analyze = async (arriving = 0) => {
     const request = ++analysis.current;
     setAnalyzing(true);
     setAnalysisError("");
@@ -204,22 +209,22 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
       // Nobody pressed Analyse here, so a window with nothing in it would only cover the log.
       if (arriving && (!answer || answer.topic === "empty")) return;
       // A drawer or tab on its way out is only a picture of itself: a window would cover what comes next.
-      if (rootRef.current?.closest(".vx-section-panel[inert], .vx-detail-drawer-layer[inert]")) return;
+      if (rootRef.current?.closest(".vx-section-panel[inert], .vx-detail-drawer-layer[data-state='closing']")) return;
       setDiagnosisOpen(true);
     } catch (cause) {
       if (request === analysis.current) setAnalysisError(normalizeError(cause).code);
     } finally {
       if (request === analysis.current) setAnalyzing(false);
+      // The full page can take the drawer's place before the answer is here. Then its own logs ask again.
+      if (arriving && mounted.current) onReportTaken?.(arriving);
     }
   };
 
   const analyzeRef = useRef(analyze);
   analyzeRef.current = analyze;
   useEffect(() => {
-    if (!report) return;
-    onReportTaken?.();
-    void analyzeRef.current(true);
-  }, [onReportTaken, report]);
+    if (report) void analyzeRef.current(report);
+  }, [report]);
 
   const exportReport = async () => {
     if (!diagnosis) return;

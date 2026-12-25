@@ -201,9 +201,9 @@ fn mixins_name_the_mod_or_own_the_config() {
 /// A mod packed inside another one is not in the folder. Its mixin file still carries its name.
 #[test]
 fn a_mixin_file_names_a_mod_that_has_no_jar_here() {
-    // A built-in resource pack can bring hundreds of files of its own.
-    let textures: Vec<String> = (0..300).map(|i| format!("resourcepacks/dark/{i}.json")).collect();
-    let outer: Vec<&str> = textures.iter().map(String::as_str).chain(["outer.mixins.json", "mixins/tool.client.json"]).collect();
+    // A mod can bring hundreds of other files, and Create's mixing recipes only look like mixins.
+    let others: Vec<String> = (0..300).flat_map(|i| [format!("resourcepacks/dark/{i}.json"), format!("data/outer/recipes/mixing/{i}.json"), format!("{i}.json")]).collect();
+    let outer: Vec<&str> = others.iter().map(String::as_str).chain(["outer.mixins.json", "mixins/tool.client.json"]).collect();
     let pack = Pack::new().fabric("outer.jar", "outer", "Outer", &outer).fabric("tool.jar", "tool", "Tool", &[]);
     let log = |config: &str, level: &str| pack.log(&format!("[17:55:02] [pool-3-thread-1/{level}]: Mixin apply failed {config}:MixinItemEntity -> net.minecraft.world.entity.item.ItemEntity: org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException @Shadow method getItem in {config}:MixinItemEntity was not located in the target class net.minecraft.world.entity.item.ItemEntity. No refMap loaded.\norg.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Shadow method getItem in {config}:MixinItemEntity was not located in the target class net.minecraft.world.entity.item.ItemEntity. No refMap loaded.\n\tat org.spongepowered.asm.mixin.transformer.MixinPreProcessorStandard.attachSpecialMethod(MixinPreProcessorStandard.java:442)\n"));
     for (config, name) in [("silentgear.mixins.json", "silentgear"), ("mixins.function_api.json", "function_api"), ("aurora-tools.mixin.json", "aurora-tools"),
@@ -312,6 +312,7 @@ fn a_later_record_does_not_take_the_blame() {
     after("[12:00:01] [Render thread/ERROR]: x\njava.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'lamps'!\n");
     after("[12:00:01] [Render thread/ERROR]: x\njava.lang.RuntimeException: x\nCaused by: java.lang.IllegalStateException: y\n\tat org.lamps.Lamp.tick(Lamp.java:4)\n");
     after("[12:00:01] [main/WARNING]: Optional integration failed\n\tFailure message: Lamps (lamps) has failed to load correctly\n");
+    after("[12:00:01] [main/WARN]: Optional integration unavailable\n\tFailure message: Mod lamps requires geckolib 4 or above\n");
     // A whole report that only suspects a mod still says more than what fails after it.
     let suspect = |mods: &str| pack.log(&format!("[12:00:00] [main/ERROR]: Minecraft has crashed!\njava.lang.IllegalStateException: x\nA detailed walkthrough of the error, its code path and all known details is as follows:\n{mods}\n[12:00:01] [main/ERROR]: Shutdown failed\n\tat org.lamps.Lamp.close(Lamp.java:4)\n"));
     let found = suspect("Suspected Mod: Aurora Lib (auroralib)");

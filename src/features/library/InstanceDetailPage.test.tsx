@@ -421,6 +421,17 @@ describe("tabs of an open instance", () => {
     expect(commandMock.mock.calls.filter(([name]) => name === "diagnose_instance")).toHaveLength(0);
   });
 
+  it("takes a crash report that is still on its way to the full page, once", async () => {
+    const answers = holdCommand("diagnose_instance");
+    const onOpenFullPage = vi.fn();
+    await render("drawer", false, instance, { tabRequest: { tab: "logs", id: 3, report: true }, onOpenFullPage });
+    const expand = () => act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open full page"]')!.click());
+    await expand();
+    await act(async () => answers[0](null));
+    await expand();
+    expect(onOpenFullPage.mock.calls).toEqual([["logs", true], ["logs", false]]);
+  });
+
   it("does not hand a crash report over to the next instance", async () => {
     const tabRequest = { tab: "logs", id: 1, report: true } as const;
     await render("drawer", false, instance, { tabRequest, deferContent: true });
