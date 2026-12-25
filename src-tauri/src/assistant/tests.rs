@@ -96,9 +96,9 @@ fn a_private_java_argument_stays_in_the_launcher() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (root, ctx) = fixture_context();
         std::fs::write(root.path().join("game/instances/inst-1/logs/latest.log"),
-            "[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path: D:\\Aurora\\Private\n").unwrap();
+            "[12:00:00] [main/ERROR]: Minecraft has crashed!\nCaused by: java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path: D:\\Aurora\\Private\n[12:00:01] [Sync-Private42/INFO]: done\n").unwrap();
         ctx.state.update(|data| {
-            data.instances[0].jvm_arguments = Some("-Dorg.lwjgl.librarypath=D:\\Aurora\\Private".into());
+            data.instances[0].jvm_arguments = Some("-Dorg.lwjgl.librarypath=D:\\Aurora\\Private -Dsync.profile=Private42".into());
             Ok(())
         }).unwrap();
         let report = tools::execute_tool(

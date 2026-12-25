@@ -1666,7 +1666,10 @@ async fn run_tool(
                 let mut log = crate::processes::read_game_log_inner(&state, &version_id, Some(&id))?;
                 let arguments = arguments.map_or_else(|| state.snapshot().map(|data| data.config.jvm_arguments), Ok)?;
                 let values = crate::crash_findings::ArgumentValues::of(&arguments);
-                for line in &mut log.lines { line.message = values.leave_out(&line.message); }
+                for line in &mut log.lines {
+                    line.message = values.leave_out(&line.message);
+                    line.thread = line.thread.as_deref().map(|thread| values.leave_out(thread));
+                }
                 // Both offsets refer to this exact redacted window. Never hash
                 // the local path or the original, unredacted file.
                 let bytes = serde_json::to_vec(&(&id, log.truncated, &log.lines)).map_err(|e| e.to_string())?;

@@ -499,6 +499,7 @@ fn what_players_write_is_not_a_failure() {
         "[16:49:01] [Render thread/INFO]: [System] [CHAT] Welcome!\nMinecraft has crashed! OutOfMemoryError",
         "[16:49:01] [Render thread/INFO] [minecraft/ChatComponent]: [CHAT] Game crashed! OutOfMemoryError",
         "[16:49:01] [Server thread/INFO]: <Aurora> Minecraft has crashed! OutOfMemoryError",
+        "[16:49:01] [Server thread/INFO]: What to do when it crashes:\nMinecraft has crashed! OutOfMemoryError: Java heap space",
         "[16:49:01] [Server thread/INFO]: [Not Secure] <Aurora> Minecraft has crashed! OutOfMemoryError",
     ] {
         assert_eq!(cause(&pack.log(&format!("{said}\n{calm}"))), Some(Cause::NoError), "{said}");
@@ -519,13 +520,18 @@ fn a_failure_after_an_ordinary_server_line_counts() {
 
 #[test]
 fn what_leaves_the_launcher_has_no_value_of_an_argument() {
-    let arguments = "-Xmx4G -Dservice.key=private-value \"-javaagent:D:\\Aurora Files\\agent.jar=token\" --add-opens=java.base/java.lang=ALL-UNNAMED -Dfile.encoding=UTF-8";
+    let arguments = "-Xmx4G -Dservice.key=private-value-42 -Dfabric.debug.disableModIds=fabric-language-kotlin \"-javaagent:D:\\Aurora Files\\agent.jar=agent-secret\" --add-opens=java.base/java.lang=ALL-UNNAMED -Dfile.encoding=UTF-8";
     let values = ArgumentValues::of(arguments);
     let told = |text: &str| values.leave_out(text);
-    assert_eq!(told("Unrecognized option: -Dservice.key=private-value\n"), "Unrecognized option: -Dservice.key\n");
+    assert_eq!(told("Unrecognized option: -Dservice.key=private-value-42\n"), "Unrecognized option: -Dservice.key\n");
     assert_eq!(told("Error opening zip file or JAR manifest missing : D:\\Aurora Files\\agent.jar\nnext"), "Error opening zip file or JAR manifest missing : …\nnext");
-    assert_eq!(told("loaded D:\\Aurora Files\\agent.jar with private-value"), "loaded … with …");
+    assert_eq!(told("loaded D:\\Aurora Files\\agent.jar with private-value-42, refused agent-secret"), "loaded … with …, refused …");
     // Package names and short words are everywhere in a log and tell nothing.
+    // The name says that even a short value is private.
+    let short = ArgumentValues::of("-DserviceKey=K7p9Q2 -Dauth.enabled=true -Dfabric.gameVersion=1.20.1");
+    assert_eq!(short.leave_out("key K7p9Q2 for 1.20.1 is true"), "key … for 1.20.1 is true");
+    let missing = "- Install fabric-language-kotlin, any version.\n";
+    assert_eq!(told(missing), missing);
     let trace = "\tat java.base/java.lang.Thread.run(Thread.java:1583) UTF-8 -Xmx4G\n";
     assert_eq!(told(trace), trace);
     // The player may have changed the arguments since.
@@ -568,4 +574,14 @@ fn an_option_leaves_the_launcher_without_its_value() {
     // Other findings name what the log says.
     let found = Finding::about(Cause::ModFailed, "Aurora = Tools");
     assert_eq!(found.shared(&ArgumentValues::of("-Dname=Something")), found);
+}
+
+#[test]
+fn the_last_words_of_any_thread_count() {
+    let pack = Pack::new();
+    let failure = "Exception in thread \"modloading-worker-0\" java.lang.RuntimeException: Failed loading config file example.toml of type COMMON for modid example\n\tat example.Config.load(Config.java:42)\n";
+    assert_eq!(cause(&pack.log(failure)), Some(Cause::BrokenConfig));
+    // The game went on, so a thread of its own was not what stopped it.
+    let went_on = format!("[12:00:00] [main/INFO]: start\n{failure}{}", "[12:00:09] [Render thread/INFO]: Saving worlds\n".repeat(13));
+    assert_ne!(cause(&pack.log(&went_on)), Some(Cause::BrokenConfig));
 }

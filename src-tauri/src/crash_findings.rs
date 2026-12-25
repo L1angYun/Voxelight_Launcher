@@ -242,10 +242,10 @@ const FATAL: [&str; 18] = [
 pub(crate) fn without_chat(log: &str) -> String {
     let mut chat = false;
     log.split_inclusive('\n').filter(|line| {
-        if starts_record(line) { chat = line.contains("[CHAT] "); }
+        if starts_record(line) { chat = line.contains("[CHAT] ") || (line.contains("[Server thread/INFO") && !line.contains("]: [STD")); }
         // The game and Java write to the same output without a time or a name in front.
-        else if java_message(line) || ["#@!@# ", "Exception in thread \"", "---- Minecraft Crash Report ----"].iter().any(|own| line.starts_with(own)) { chat = false; }
-        !chat && (!line.contains("[Server thread/INFO") || line.contains("]: [STD"))
+        else if java_message(line) || ["#@!@# ", "Game crashed!", "Exception in thread \"", "---- Minecraft Crash Report ----"].iter().any(|own| line.starts_with(own)) { chat = false; }
+        !chat
     }).collect()
 }
 
@@ -277,7 +277,7 @@ fn failure_start(log: &str) -> Option<usize> {
     // A stack trace with nothing after it is the last thing the game did.
     let last = log.trim_end().rfind("\n[").map_or(0, |i| i + 1);
     let tail = &log[last..];
-    (tail.contains("\n\tat ") && tail.contains("/ERROR]")).then_some(last)
+    (tail.contains("\n\tat ") && has_any(tail, &["/ERROR]", "Exception in thread \""])).then_some(last)
 }
 
 /// Up to the next log record.
@@ -533,8 +533,14 @@ impl ArgumentValues {
                 let value = option[name.len()..].trim_start_matches(['=', ':']);
                 if value.is_empty() { continue; }
                 told.push((option.clone(), name.to_owned()));
-                let path = |part: &&str| part.len() > 3 && part.contains(['\\', '/']);
-                let parts = Some(value).filter(|value| value.chars().count() >= 8).into_iter().chain(value.split(['=', ',', ';']).filter(path));
+                // Plain words, such as the ID of a mod, stay: without them a log explains nothing.
+                let agent = option.starts_with("-javaagent:") || option.starts_with("-agent");
+                let lower = name.to_ascii_lowercase();
+                let secret = has_any(&lower, &["key", "token", "secret", "pass", "pwd", "auth", "credential"]);
+                let private = |part: &&str| (part.len() > 3 && part.contains(['\\', '/']))
+                    || (secret && part.len() > 3 && !matches!(*part, "true" | "false"))
+                    || (part.chars().count() >= 8 && (agent || part.contains(|ch: char| ch.is_ascii_digit())));
+                let parts = std::iter::once(value).chain(value.split(['=', ',', ';'])).filter(private);
                 told.extend(parts.map(|part| (part.to_owned(), "…".to_owned())));
             }
         }
