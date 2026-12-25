@@ -1034,9 +1034,12 @@ pub(crate) fn diagnose_instance_inner(
     let (native_text, output_text) = (native.as_ref().map_or("", |(_, text)| text), output.as_ref().map_or("", |(_, text)| text));
     let normal = |text: &str| crate::redaction::redact(&text.replace("\r\n", "\n"));
     let jvm_arguments = instance.and_then(|row| row.jvm_arguments.as_deref()).unwrap_or(&data.config.jvm_arguments);
+    let installed = crate::storage::configured_game_root(Path::new(&data.config.game_directory)).ok()
+        .map(|root| crate::version_context::loader_context_for(state, &root, &version_id).0);
+    let loader = crate::memory::overview_loader(instance.map_or("", |row| &row.loader), installed).unwrap_or_default();
     let finding = crash_findings::find(&Evidence {
         report: &normal(&report), log: &normal(&log), output: &normal(output_text), native: &normal(native_text),
-        jvm_arguments: &normal(jvm_arguments),
+        jvm_arguments: &normal(jvm_arguments), loader: &loader,
     }, &root);
     let (mut text, excerpt_truncated) = if crash.is_some() { (report, report_cut) } else { (log, log_cut) };
     let own = match (&crash, &latest) {

@@ -30,6 +30,7 @@ impl Pack {
         self
     }
     fn report(&self, text: &str) -> Option<Finding> { explained(find(&Evidence { report: text, ..Default::default() }, self.game())) }
+    fn report_on(&self, loader: &str, text: &str) -> Option<Finding> { explained(find(&Evidence { report: text, loader, ..Default::default() }, self.game())) }
     fn log(&self, text: &str) -> Option<Finding> { explained(find(&Evidence { log: text, ..Default::default() }, self.game())) }
 }
 
@@ -195,6 +196,152 @@ fn mixins_name_the_mod_or_own_the_config() {
     assert_eq!(cause(&pack.log(&last.replace("FATAL", "WARN"))), None);
     let later = format!("{last}[12:00:02] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.NullPointerException: x\n\tat net.minecraft.class_310.method_1574(class_310.java:1)\n");
     assert_eq!((cause(&pack.log(&later)), subject(&pack.log(&later))), (Some(Cause::MixinFailed), "Lithium"));
+}
+
+/// A mod packed inside another one is not in the folder. Its mixin file still carries its name.
+#[test]
+fn a_mixin_file_names_a_mod_that_has_no_jar_here() {
+    // A built-in resource pack can bring hundreds of files of its own.
+    let textures: Vec<String> = (0..300).map(|i| format!("resourcepacks/dark/{i}.json")).collect();
+    let outer: Vec<&str> = textures.iter().map(String::as_str).chain(["outer.mixins.json", "mixins/tool.client.json"]).collect();
+    let pack = Pack::new().fabric("outer.jar", "outer", "Outer", &outer).fabric("tool.jar", "tool", "Tool", &[]);
+    let log = |config: &str, level: &str| pack.log(&format!("[17:55:02] [pool-3-thread-1/{level}]: Mixin apply failed {config}:MixinItemEntity -> net.minecraft.world.entity.item.ItemEntity: org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException @Shadow method getItem in {config}:MixinItemEntity was not located in the target class net.minecraft.world.entity.item.ItemEntity. No refMap loaded.\norg.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Shadow method getItem in {config}:MixinItemEntity was not located in the target class net.minecraft.world.entity.item.ItemEntity. No refMap loaded.\n\tat org.spongepowered.asm.mixin.transformer.MixinPreProcessorStandard.attachSpecialMethod(MixinPreProcessorStandard.java:442)\n"));
+    for (config, name) in [("silentgear.mixins.json", "silentgear"), ("mixins.function_api.json", "function_api"), ("aurora-tools.mixin.json", "aurora-tools"),
+        ("aurora.forge.mixins.json", "aurora"), ("valkyrienskies-common.mixins.json", "valkyrienskies"), ("outer.mixins.json", "Outer"), ("mixins/tool.client.json", "Outer")] {
+        let found = log(config, "FATAL");
+        assert_eq!((cause(&found), subject(&found)), (Some(Cause::MixinFailed), name), "{config}");
+    }
+    // A module of Fabric API is Fabric API to a player.
+    assert_eq!(subject(&log("fabric-networking-api-v1.mixins.json", "FATAL")), "fabric-api");
+    // Names that say nothing or could mean two things, and a mixin the loader could do without.
+    for (config, level) in [("mixins.json", "FATAL"), ("common.mixins.json", "FATAL"), ("mixins.client.json", "FATAL"), ("mixinextras.init.mixins.json", "FATAL"), ("neoforge.mixins.json", "FATAL"), ("com.aurora.mixins.json", "FATAL"), ("silentgear.mixins.json", "WARN")] {
+        assert_eq!(cause(&log(config, level)), None, "{config} {level}");
+    }
+}
+
+/// The versions of two parts do not belong together: one calls what the other does not have.
+#[test]
+fn names_both_sides_of_a_version_mismatch() {
+    let pack = Pack::new()
+        .forge("create-1.20.1-0.5.1.c.jar", "create", "Create", &["com/simibubi/create/content/kinetics/deployer/DeployerFakePlayer.class"])
+        .forge("aurora-lib.jar", "auroralib", "Aurora Lib", &["net/aurora/lib/Shapes.class"])
+        .forge("lamps.jar", "lamps", "Lamps", &["org/lamps/Lamp.class", "org/lamps/Bulb.class"]);
+    let sides_on = |pack: &Pack, loader: &str, text: &str| pack.report_on(loader, text).map(|found| (found.cause, found.subject.unwrap_or_default(), found.detail.unwrap_or_default()));
+    let sides = |text: &str| sides_on(&pack, "forge", text);
+    let both = |a: &str, b: &str| Some((Cause::VersionMismatch, a.to_owned(), b.to_owned()));
+    let create = "---- Minecraft Crash Report ----\nDescription: Ticking block entity\n\njava.lang.NoSuchMethodError: 'void net.minecraftforge.event.entity.EntityEvent$Size.setNewEyeHeight(float)'\n\tat com.simibubi.create.content.kinetics.deployer.DeployerFakePlayer.deployerHasEyesOnHisFeet(DeployerFakePlayer.java:117) ~[create-1.20.1-0.5.1.c.jar%23200!/:0.5.1.c] {re:classloading}\n\tat net.minecraftforge.eventbus.EventBus.post(EventBus.java:315) ~[eventbus-6.0.5.jar%2387!/:?] {}\n";
+    assert_eq!(sides(create), both("Create", "Forge"));
+    assert_eq!(pack.report_on("forge", create).unwrap().file.as_deref(), Some("create-1.20.1-0.5.1.c.jar"));
+    let lamp = |error: &str| format!("Description: Ticking\n\njava.lang.RuntimeException: x\n\tat net.minecraft.world.level.Level.m_1_(Level.java:1)\nCaused by: java.lang.{error}\n\tat org.lamps.Lamp.tick(Lamp.java:4)\n\tat net.minecraft.world.level.Level.m_2_(Level.java:2)\n");
+    // Java 8 writes the signature in its own short form.
+    assert_eq!(sides(&lamp("NoSuchMethodError: net.aurora.lib.Shapes.round(Lnet/minecraft/util/math/BlockPos;)V")), both("Lamps", "Aurora Lib"));
+    assert_eq!(sides(&lamp("NoSuchFieldError: Class net.aurora.lib.Shapes does not have member field 'int ROUND'")), both("Lamps", "Aurora Lib"));
+    // Without Fabric API in the folder it is not a matter of versions.
+    let hud = lamp("NoClassDefFoundError: net/fabricmc/fabric/api/client/rendering/v1/HudRenderCallback");
+    assert_eq!(cause(&pack.report_on("fabric", &hud)), Some(Cause::FabricApi));
+    // The class was found, so the API is here in some form.
+    let called = lamp("NoSuchMethodError: 'void net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.on()'");
+    assert_eq!(cause(&pack.report_on("fabric", &called)), Some(Cause::ModFailed));
+    // It is in the API's own JAR and did not load all the same.
+    let whole = Pack::new().fabric("lamps.jar", "lamps", "Lamps", &["org/lamps/Lamp.class"]).fabric("api.jar", "fabric-api", "Fabric API", &["net/fabricmc/fabric/api/client/rendering/v1/HudRenderCallback.class"]);
+    assert_eq!(cause(&whole.report_on("fabric", &hud)), Some(Cause::ModFailed));
+    // Quilt has its own, which Fabric cannot use.
+    let quilted = Pack::new().fabric("lamps.jar", "lamps", "Lamps", &["org/lamps/Lamp.class"]).fabric("api.jar", "quilted_fabric_api", "Quilted Fabric API", &[]);
+    assert_eq!(cause(&quilted.report_on("fabric", &hud)), Some(Cause::FabricApi));
+    for (loader, id, name) in [("fabric", "fabric-api", "Fabric API"), ("quilt", "quilted_fabric_api", "Quilted Fabric API")] {
+        let pack = Pack::new().fabric("lamps.jar", "lamps", "Lamps", &["org/lamps/Lamp.class"]).fabric("api.jar", id, name, &[]);
+        assert_eq!(sides_on(&pack, loader, &hud), both("Lamps", name));
+    }
+    let hooks = lamp("NoSuchMethodError: 'void net.neoforged.neoforge.event.EventHooks.fire()'");
+    assert_eq!(sides_on(&pack, "neoforge", &hooks), both("Lamps", "NeoForge"));
+    // A mod that calls a loader which is not here has no version of it to match.
+    let alone = Some((Cause::ModFailed, "Lamps".to_owned(), String::new()));
+    assert_eq!(sides(&hooks), alone);
+    assert_eq!(sides_on(&pack, "neoforge", &lamp("NoClassDefFoundError: net/fabricmc/loader/api/FabricLoader")), alone);
+    assert_eq!(sides_on(&pack, "neoforge", &hud), alone);
+    assert_eq!(sides_on(&pack, "", &hooks), alone);
+    // The class is there, but something else kept it from loading.
+    assert_eq!(sides(&lamp("NoClassDefFoundError: net/aurora/lib/Shapes")), alone);
+    assert_eq!(sides(&format!("{}Caused by: java.lang.RuntimeException: Attempted to load class cgb for invalid side SERVER\n", lamp("NoClassDefFoundError: net/minecraftforge/client/model/ModelLoader"))), alone);
+    for side in ["net/minecraftforge/client/Model for invalid dist DEDICATED_SERVER", "net.minecraftforge.client.Model in environment type SERVER"] {
+        assert_eq!(sides(&format!("{}Caused by: java.lang.RuntimeException: Attempted to load class {side}\n", lamp("NoClassDefFoundError: net/minecraftforge/client/Model"))), alone, "{side}");
+    }
+    let broken = format!("{}Caused by: java.lang.ClassNotFoundException: net.aurora.lib.ShapeHooks\nCaused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [badcompat.mixins.json:ShapesMixin from mod badcompat] FAILED during APPLY\n", lamp("NoClassDefFoundError: net/aurora/lib/ShapeHooks"));
+    assert_eq!(sides(&broken), Some((Cause::MixinFailed, "badcompat".to_owned(), String::new())));
+    // The class is gone, but only one mod here has its package.
+    assert_eq!(sides(&lamp("NoClassDefFoundError: net/aurora/lib/ShapeHooks")), both("Lamps", "Aurora Lib"));
+    // Whoever implements an interface that has grown is behind, not the mod that calls it.
+    let grown = |interface: &str| format!("Description: Initializing game\n\njava.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'auroralib'!\n\tat net.fabricmc.loader.entrypoint.minecraft.hooks.EntrypointUtils.invoke0(EntrypointUtils.java:53)\nCaused by: java.lang.AbstractMethodError: Receiver class org.lamps.Lamp$$Lambda/0x000001cf11112d20 does not define or inherit an implementation of the resolved method 'abstract java.lang.String getModId()' of interface {interface}.\n\tat net.aurora.lib.Shapes.onInitializeClient(Shapes.java:101)\n");
+    assert_eq!(sides(&grown("net.aurora.lib.Shapes")), both("Lamps", "Aurora Lib"));
+    assert_eq!(sides_on(&pack, "neoforge", &grown("net.neoforged.neoforge.client.gui.IConfigScreenFactory")), both("Lamps", "NeoForge"));
+    // Built for another version of the game. The mod that calls it did nothing wrong.
+    assert_eq!(sides(&grown("net.minecraft.world.Tickable")), alone);
+    // An inner class that is gone, in a class that is still there.
+    assert_eq!(sides(&lamp("NoClassDefFoundError: net/aurora/lib/Shapes$Removed")), both("Lamps", "Aurora Lib"));
+    // Not two versions: its own class, a class nobody here has, and the game, which another mod may have changed.
+    for error in ["NoSuchMethodError: 'void org.lamps.Bulb.off()'", "NoClassDefFoundError: com/unknown/Thing", "NoSuchFieldError: logger",
+        "NoSuchMethodError: 'void net.minecraft.world.level.Level.m_9_()'", "NoClassDefFoundError: Could not initialize class net.minecraftforge.common.ForgeHooks"] {
+        assert_eq!(sides(&lamp(error)), Some((Cause::ModFailed, "Lamps".to_owned(), String::new())), "{error}");
+    }
+    // The game's own code made the call. Whose mixin put it there is not known.
+    let game = "Description: Ticking\n\njava.lang.NoSuchMethodError: 'void net.aurora.lib.Shapes.round()'\n\tat net.minecraft.world.level.Level.m_1_(Level.java:1)\n\tat org.lamps.Lamp.tick(Lamp.java:4)\n";
+    assert_eq!(cause(&pack.report(game)), Some(Cause::ModSuspected));
+}
+
+/// Two mods can carry the same helper, and only one of them this part of it.
+#[test]
+fn an_inner_class_names_its_own_jar() {
+    let pack = Pack::new()
+        .fabric("aurora.jar", "aurora", "Aurora", &["com/example/Helper.class", "com/example/Helper$Adapter.class"])
+        .fabric("lamps.jar", "lamps", "Lamps", &["com/example/Helper.class"]);
+    let found = pack.report("Description: Ticking\n\njava.lang.IllegalStateException: x\n\tat com.example.Helper$Adapter.run(Helper.java:12)\n");
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModFailed), "Aurora"));
+}
+
+/// The record that ended the game counts. What fails while it closes, or only earns a warning, does not.
+#[test]
+fn a_later_record_does_not_take_the_blame() {
+    let pack = Pack::new()
+        .forge("aurora-lib.jar", "auroralib", "Aurora Lib", &["net/aurora/lib/Shapes.class"])
+        .forge("lamps.jar", "lamps", "Lamps", &["org/lamps/Lamp.class", "lamps.mixins.json"]);
+    let after = |later: &str| {
+        let found = pack.log(&format!("[12:00:00] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.IllegalStateException: x\n\tat net.aurora.lib.Shapes.a(Shapes.java:1)\n{later}"));
+        assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModFailed), "Aurora Lib"), "{later}");
+    };
+    after("[12:00:01] [main/WARN]: Mixin apply failed lamps.mixins.json:OptionalMixin\norg.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Shadow method x in lamps.mixins.json:OptionalMixin was not located\n");
+    after("[12:00:01] [Render thread/ERROR]: x\njava.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'lamps'!\n");
+    after("[12:00:01] [Render thread/ERROR]: x\njava.lang.RuntimeException: x\nCaused by: java.lang.IllegalStateException: y\n\tat org.lamps.Lamp.tick(Lamp.java:4)\n");
+    after("[12:00:01] [main/WARNING]: Optional integration failed\n\tFailure message: Lamps (lamps) has failed to load correctly\n");
+    // A whole report that only suspects a mod still says more than what fails after it.
+    let suspect = |mods: &str| pack.log(&format!("[12:00:00] [main/ERROR]: Minecraft has crashed!\njava.lang.IllegalStateException: x\nA detailed walkthrough of the error, its code path and all known details is as follows:\n{mods}\n[12:00:01] [main/ERROR]: Shutdown failed\n\tat org.lamps.Lamp.close(Lamp.java:4)\n"));
+    let found = suspect("Suspected Mod: Aurora Lib (auroralib)");
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModSuspected), "Aurora Lib"));
+    assert_eq!(cause(&suspect("Suspected Mods: NONE")), None);
+    // Java writes its own failure without a time in front, so it does not belong to the warning above it.
+    let own = pack.log("[12:00:00] [main/ERROR]: Minecraft has crashed!\n[12:00:01] [main/WARN]: Optional integration unavailable\nException in thread \"main\" java.lang.IllegalStateException: x\n\tat org.lamps.Lamp.init(Lamp.java:4)\n");
+    assert_eq!((cause(&own), subject(&own)), (Some(Cause::ModFailed), "Lamps"));
+    // The fatal record can say nothing at all.
+    let warned = pack.log("[12:00:00] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.IllegalStateException: x\n[12:00:01] [main/WARN]: Mixin apply failed lamps.mixins.json:OptionalMixin\norg.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException: @Shadow method x in lamps.mixins.json:OptionalMixin was not located\n");
+    assert_eq!(cause(&warned), None);
+}
+
+/// The server hung, and this is what it was doing when someone looked. That is a lead, not a cause.
+#[test]
+fn a_watchdog_only_saw_who_was_running() {
+    let pack = Pack::new().forge("lamps.jar", "lamps", "Lamps", &["org/lamps/Lamp.class"]);
+    let found = pack.report("---- Minecraft Crash Report ----\nDescription: Watching Server\n\njava.lang.Error: ServerHangWatchdog detected that a single server tick took 60.00 seconds (should be max 0.05)\n\tat org.lamps.Lamp.fill(Lamp.java:56)\n\tat net.minecraft.world.World.func_72939_s(World.java:1939)\n");
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModSuspected), "Lamps"));
+}
+
+/// Forge says that a mod failed to load, and then why.
+#[test]
+fn a_version_mismatch_says_more_than_a_mod_that_failed_to_load() {
+    let pack = Pack::new().forge("lamps.jar", "lamps", "Lamps", &["org/lamps/Lamp.class"]);
+    let report = |inner: &str| format!("---- Minecraft Crash Report ----\nDescription: Mod loading error has occurred\n\njava.lang.Exception: Mod Loading has failed\n\tat net.minecraftforge.fml.CrashReportExtender.dumpModLoadingCrashReport(CrashReportExtender.java:85) ~[forge:?] {{re:classloading}}\n\n\nA detailed walkthrough of the error, its code path and all known details is as follows:\n---------------------------------------------------------------------------------------\n\n-- MOD lamps --\nDetails:\n\tMod File: lamps.jar\n\tFailure message: Lamps (lamps) has failed to load correctly\n\t\tjava.lang.NoSuchMethodError: 'void net.minecraftforge.common.ForgeHooks.x()'\n\tMod Version: 1.0\n\tException message: {inner}\nStacktrace:\n\tat org.lamps.Lamp.<init>(Lamp.java:4) ~[lamps:1.0] {{re:classloading}}\n\tat java.lang.Class.newInstance(Class.java:442) ~[?:1.8.0_281] {{}}\n");
+    let found = pack.report_on("forge", &report("java.lang.NoSuchMethodError: 'void net.minecraftforge.common.ForgeHooks.x()'"));
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::VersionMismatch), "Lamps"));
+    // The frames belong to another exception, so who made the call is not known.
+    assert_eq!(cause(&pack.report(&report("java.lang.IllegalStateException: x"))), Some(Cause::ModFailed));
 }
 
 #[test]
@@ -482,10 +629,10 @@ fn real_cases() {
             .map(|bytes| String::from_utf8_lossy(&bytes).replace("\r\n", "\n")).unwrap_or_default();
         let (report, log) = (read(&|name| name.starts_with("crash-")), read(&|name| name == "latest.log"));
         let (native, output) = (read(&|name| name.starts_with("hs_err")), read(&|name| name.starts_with("java-output")));
-        let (args, game) = (read(&|name| name == "jvm.txt"), read(&|name| name == "game.txt"));
+        let (args, game, loader) = (read(&|name| name == "jvm.txt"), read(&|name| name == "game.txt"), read(&|name| name == "loader.txt"));
         let native = native_excerpt(&native);
         let game = if game.is_empty() { case.clone() } else { PathBuf::from(game) };
-        let found = explained(find(&Evidence { report: &report, log: &log, output: &output, native: &native, jvm_arguments: &args }, &game));
+        let found = explained(find(&Evidence { report: &report, log: &log, output: &output, native: &native, jvm_arguments: &args, loader: &loader }, &game));
         println!("{}\t{}", case.file_name().unwrap().to_string_lossy(), serde_json::to_string(&found).unwrap());
     }
 }

@@ -520,6 +520,12 @@
                                            "firstSuggestion":  "先禁用 {{subject}}，再启动一次",
                                            "secondSuggestion":  "仍然崩溃就重新启用它，再查看日志节选"
                                        },
+                      "versionMismatch":  {
+                                          "title":  "{{subject}} 与 {{detail}} 版本不符",
+                                          "reason":  "{{subject}} 要用的内容，现在装的 {{detail}} 里没有，通常是其中一个太旧或太新",
+                                          "firstSuggestion":  "更新 {{subject}}。如果已经是最新版，就更新 {{detail}}",
+                                          "secondSuggestion":  "仍然出错，就换一个能配合 {{detail}} 的版本，或者先禁用 {{subject}}"
+                                      },
                       "mixinFailed":  {
                                           "title":  "{{subject}} 不兼容",
                                           "reason":  "{{subject}} 无法改动它需要的代码，通常是版本不符，或与另一个模组冲突",

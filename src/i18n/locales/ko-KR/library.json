@@ -520,6 +520,12 @@
                                            "firstSuggestion":  "{{subject}} 모드를 비활성화하고 다시 실행하세요",
                                            "secondSuggestion":  "계속 크래시가 나면 다시 활성화하고 로그 발췌를 확인하세요"
                                        },
+                      "versionMismatch":  {
+                                          "title":  "{{subject}} / {{detail}} 버전 불일치",
+                                          "reason":  "{{subject}} 모드에 필요한 기능이 설치된 {{detail}} 버전에 없습니다. 보통 둘 중 하나가 너무 오래되었거나 너무 새 버전입니다",
+                                          "firstSuggestion":  "{{subject}} 모드를 업데이트하세요. 이미 최신 버전이면 {{detail}} 버전을 업데이트하세요",
+                                          "secondSuggestion":  "그래도 실패하면 설치된 {{detail}}에 맞는 버전을 사용하거나 {{subject}} 모드를 비활성화하세요"
+                                      },
                       "mixinFailed":  {
                                           "title":  "{{subject}} 모드가 호환되지 않습니다",
                                           "reason":  "{{subject}} 모드가 필요한 코드를 변경하지 못했습니다. 보통 버전이 맞지 않거나 다른 모드와 충돌합니다",

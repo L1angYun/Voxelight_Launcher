@@ -523,6 +523,12 @@
                                            "firstSuggestion":  "Desactiva {{subject}} y vuelve a iniciar",
                                            "secondSuggestion":  "Si sigue fallando, vuelve a activarlo y revisa el extracto del registro"
                                        },
+                      "versionMismatch":  {
+                                          "title":  "{{subject}} y {{detail}} no encajan",
+                                          "reason":  "{{subject}} necesita algo que la versión instalada de {{detail}} no tiene. Normalmente uno de los dos es demasiado antiguo o demasiado nuevo",
+                                          "firstSuggestion":  "Actualiza {{subject}}. Si ya es la versión más reciente, actualiza {{detail}}",
+                                          "secondSuggestion":  "Si sigue fallando, prueba una versión compatible con {{detail}} o desactiva {{subject}}"
+                                      },
                       "mixinFailed":  {
                                           "title":  "{{subject}} no es compatible",
                                           "reason":  "{{subject}} no pudo cambiar el código que necesita. Normalmente su versión es incorrecta o entra en conflicto con otro mod",

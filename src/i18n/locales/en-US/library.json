@@ -523,6 +523,12 @@
                                            "firstSuggestion":  "Disable {{subject}} and start again",
                                            "secondSuggestion":  "If it still crashes, enable it again and check the log excerpt"
                                        },
+                      "versionMismatch":  {
+                                          "title":  "{{subject}} and {{detail}} do not match",
+                                          "reason":  "{{subject}} needs something that the installed {{detail}} does not have. One of them is usually too old or too new",
+                                          "firstSuggestion":  "Update {{subject}}. If it is the newest version already, update {{detail}}",
+                                          "secondSuggestion":  "If it still fails, try a version made for this {{detail}}, or disable {{subject}}"
+                                      },
                       "mixinFailed":  {
                                           "title":  "{{subject}} is not compatible",
                                           "reason":  "{{subject}} could not change the code it needs. Its version is usually wrong, or it conflicts with another mod",

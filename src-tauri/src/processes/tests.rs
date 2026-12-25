@@ -760,6 +760,23 @@ fn a_java_that_refused_to_start_is_diagnosed_from_its_own_words() {
 }
 
 #[test]
+fn a_crash_is_read_with_the_loader_of_its_instance() {
+    let log = b"[12:00:00] [main/ERROR]: Minecraft has crashed!\njava.lang.NoSuchMethodError: 'void net.minecraftforge.common.ForgeHooks.x()'\n\tat TRANSFORMER/lamps@1.0/org.lamps.Lamp.tick(Lamp.java:4)\n";
+    for recorded in ["forge", "vanilla"] {
+        let fixture = GameLogFixture::new(Some(log));
+        started_instance(&fixture, SystemTime::now() - std::time::Duration::from_secs(60));
+        fixture.state.update(|data| { data.instances[0].loader = recorded.into(); Ok(()) }).unwrap();
+        // A version brought in from outside can know its loader better than the record.
+        let version = fixture.game.join("versions/1.21.1");
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(version.join("1.21.1.json"), r#"{"id":"1.21.1","mainClass":"x","libraries":[{"name":"net.minecraftforge:forge:1.21.1-52.0.1"}]}"#).unwrap();
+        let finding = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap().finding.unwrap();
+        fixture.cleanup();
+        assert_eq!((finding.subject.as_deref(), finding.detail.as_deref()), (Some("lamps"), Some("Forge")), "{recorded}");
+    }
+}
+
+#[test]
 fn a_failure_that_never_reached_the_log_is_quoted_from_the_output() {
     let failure = "Exception in thread \"main\" java.util.zip.ZipException: zip END header not found";
     let repeated = format!("[12:00:00] [main/ERROR]: Minecraft has crashed!\n{failure}\n");

@@ -520,6 +520,12 @@
                                            "firstSuggestion":  "停用 {{subject}} 後再啟動一次",
                                            "secondSuggestion":  "如果仍然崩潰，重新啟用它並查看日誌節錄"
                                        },
+                      "versionMismatch":  {
+                                          "title":  "{{subject}} 與 {{detail}} 版本不符",
+                                          "reason":  "{{subject}} 需要的內容，目前安裝的 {{detail}} 裡沒有，通常是其中一個太舊或太新",
+                                          "firstSuggestion":  "更新 {{subject}}。如果已是最新版本，更新 {{detail}}",
+                                          "secondSuggestion":  "如果仍然失敗，換一個能搭配 {{detail}} 的版本，或停用 {{subject}}"
+                                      },
                       "mixinFailed":  {
                                           "title":  "{{subject}} 不相容",
                                           "reason":  "{{subject}} 無法修改它需要的程式碼。通常是版本不符，或與其他模組衝突",

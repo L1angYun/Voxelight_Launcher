@@ -22,6 +22,8 @@ pub(crate) enum Cause {
     ModFailed,
     /// A mod is close to the failure, but Minecraft code is in between.
     ModSuspected,
+    /// `subject` calls what the installed version of `detail` does not have.
+    VersionMismatch,
     MixinFailed,
     BrokenJar,
     BrokenConfig,
@@ -137,6 +139,8 @@ pub(crate) struct Evidence<'a> {
     pub native: &'a str,
     /// The instance's Java arguments.
     pub jvm_arguments: &'a str,
+    /// The instance's loader, such as `neoforge`. Empty when it is not known.
+    pub loader: &'a str,
 }
 
 pub(crate) fn find(evidence: &Evidence, game: &Path) -> Option<Finding> {
@@ -157,7 +161,14 @@ pub(crate) fn find(evidence: &Evidence, game: &Path) -> Option<Finding> {
     let texts = || [report, fatal, output, mixin].into_iter().filter(|text| !text.is_empty());
     // A report can blame a mod in general while the log says what stopped it.
     let found = texts().find_map(|text| loader_message(text, &mods).or_else(|| surroundings(text, evidence.jvm_arguments, &mods, game)))
-        .or_else(|| texts().find_map(|text| forge_failure(text, &mods).or_else(|| code(text, &mods, game))));
+        .or_else(|| texts().find_map(|text| {
+            let blamed = |text: &str| mismatch(text, evidence.loader, &mods).or_else(|| forge_failure(text, &mods)).or_else(|| code(text, &mods, game));
+            // The record that ended the game comes first. What fails after it, while the game closes,
+            // is another matter, and a whole report leaves nothing to add.
+            let record = same_record(text);
+            blamed(record).or_else(|| (record.len() < text.len() && !record.contains(WALKTHROUGH))
+                .then(|| blamed(&without_warnings(&text[record.len()..]))).flatten())
+        }));
     if found.is_some() { return found; }
     let silent = [report, fatal, output, mixin, native].iter().all(|text| text.is_empty()) && quiet_end(&log);
     if !silent { return None; }
@@ -244,7 +255,7 @@ pub(crate) fn without_chat(log: &str) -> String {
     log.split_inclusive('\n').filter(|line| {
         if starts_record(line) { chat = line.contains("[CHAT] ") || (line.contains("[Server thread/INFO") && !line.contains("]: [STD")); }
         // The game and Java write to the same output without a time or a name in front.
-        else if java_message(line) || ["#@!@# ", "Game crashed!", "Exception in thread \"", "---- Minecraft Crash Report ----"].iter().any(|own| line.starts_with(own)) { chat = false; }
+        else if unmarked_failure(line) { chat = false; }
         !chat
     }).collect()
 }
@@ -288,6 +299,21 @@ fn same_record(text: &str) -> &str {
         at += line.len();
     }
     text
+}
+
+/// The start of a failure that carries no time and no name.
+fn unmarked_failure(line: &str) -> bool {
+    java_message(line) || ["#@!@# ", "Game crashed!", "Exception in thread \"", "---- Minecraft Crash Report ----"].iter().any(|own| line.starts_with(own))
+}
+
+/// The game goes on after a warning. Its record can be many lines long.
+fn without_warnings(log: &str) -> String {
+    let mut warning = false;
+    log.split_inclusive('\n').filter(|line| {
+        if starts_record(line) { warning = has_any(line, &["/WARN]", "/WARNING]"]); }
+        else if unmarked_failure(line) { warning = false; }
+        !warning
+    }).collect()
 }
 
 /// A required mixin that fails takes its class away. What the game says later
@@ -357,7 +383,7 @@ fn has_any(text: &str, marks: &[&str]) -> bool {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ModFile { ids: Vec<String>, name: String, file: String, several: bool }
 
-/// Classes are kept as hashes: a large pack has hundreds of thousands.
+/// Classes and their packages are kept as hashes: a large pack has hundreds of thousands.
 struct Jar { info: ModFile, classes: HashSet<u64>, entries: HashSet<String> }
 
 impl Jar {
@@ -368,7 +394,9 @@ impl Jar {
         for name in zip.file_names().flatten() {
             if let Some(class) = name.strip_suffix(".class") {
                 classes.insert(class_key(class));
-            } else if entries.len() < 256 && !name.contains('/') && name.ends_with(".json") {
+                if let Some(end) = class.rfind('/') { classes.insert(class_key(&class[..=end])); }
+            // Mixin files are at the top or in a folder of their own.
+            } else if entries.len() < 256 && name.ends_with(".json") && (!name.contains('/') || name.contains("mixin")) {
                 entries.insert(name.to_string());
             }
         }
@@ -435,8 +463,19 @@ impl Mods {
         if found.several && found.ids.first().is_some_and(|first| first != id) { found.name = id.to_owned(); }
         Some(found)
     }
-    fn by_class(&self, class: &str) -> Option<&ModFile> {
+    fn has_class(&self, class: &str) -> bool {
         let key = class_key(&class.replace('.', "/"));
+        self.jars().iter().any(|jar| jar.classes.contains(&key))
+    }
+    fn by_class(&self, class: &str) -> Option<&ModFile> {
+        // A lambda's class is in no JAR. It belongs to the class around it.
+        let class = if self.has_class(class) { class } else { class.split('$').next()? };
+        let key = class_key(&class.replace('.', "/"));
+        self.only(|jar| jar.classes.contains(&key))
+    }
+    /// For a class that no JAR has: the one whose package it would be in.
+    fn by_package(&self, class: &str) -> Option<&ModFile> {
+        let key = class_key(&(class.rsplit_once('.')?.0.replace('.', "/") + "/"));
         self.only(|jar| jar.classes.contains(&key))
     }
     fn by_file(&self, name: &str) -> Option<&ModFile> {
@@ -444,6 +483,9 @@ impl Mods {
     }
     fn by_entry(&self, name: &str) -> Option<&ModFile> {
         self.only(|jar| jar.entries.contains(name))
+    }
+    fn has_entry(&self, name: &str) -> bool {
+        self.jars().iter().any(|jar| jar.entries.contains(name))
     }
     /// The mod's own name when its file is here, otherwise the ID from the message.
     fn named(&self, cause: Cause, id: &str) -> Finding {
@@ -921,6 +963,8 @@ fn code(text: &str, mods: &Mods, game: &Path) -> Option<Finding> {
     if let Some((owner, sure)) = chain(text).into_iter().find_map(|part| blame(frames(part), mods)) {
         let id = owner.ids.first().map(String::as_str).unwrap_or_default();
         if let Some(found) = damaged_config(text, id, mods, game) { return Some(found); }
+        // A watchdog ends a server that hangs. It saw what ran at that moment, not why.
+        let sure = sure && !text.contains("ServerHangWatchdog");
         return Some(Finding::of_mod(if sure { Cause::ModFailed } else { Cause::ModSuspected }, &owner));
     }
     // Forge lists the mods whose code is in the trace. One name is a lead, five are not.
@@ -993,20 +1037,84 @@ fn denied(text: &str, game: &Path) -> Option<Finding> {
     Some(Finding::about(Cause::NoAccess, shown.as_str()).in_file(&shown))
 }
 
+/// Two parts whose versions do not belong together: a mod wants what the loader, Fabric API or
+/// another mod does not have. Minecraft is left out: another mod may have changed its class.
+fn mismatch(text: &str, loader: &str, mods: &Mods) -> Option<Finding> {
+    let record = same_record(text);
+    // A class can be there and still not load: a mixin broke it, or it belongs to the other side.
+    if has_any(record, &MIXIN) || has_any(record, &[" for invalid side ", " for invalid dist ", " in environment type "]) { return None; }
+    let lines: Vec<&str> = record.lines().map(str::trim_start).collect();
+    let errors = lines.iter().enumerate().filter_map(|(at, line)| {
+        let line = line.strip_prefix("Exception message: ").or_else(|| line.strip_prefix("Caused by: ")).unwrap_or(line);
+        let (error, told) = line.strip_prefix("java.lang.")?.split_once(": ")?;
+        matches!(error, "NoSuchMethodError" | "NoSuchFieldError" | "NoClassDefFoundError" | "AbstractMethodError").then_some((at, error, told))
+    });
+    // A log can repeat one error thousands of times.
+    errors.take(20).find_map(|(at, error, told)| {
+        // Java throws these in the frame that made the call.
+        let caller = || {
+            let next = lines.get(at + 1).filter(|next| **next != "Stacktrace:").or_else(|| lines.get(at + 2))?;
+            owner_of(&frames(next).next()?, mods)
+        };
+        let (behind, class) = match error {
+            // 'void a.b.Owner.method(int)', and until Java 9 a.b.Owner.method(I)V
+            "NoSuchMethodError" => (caller()?, told.trim_start_matches('\'').split('(').next()?.split_whitespace().last()?.rsplit_once('.')?.0.to_owned()),
+            "NoSuchFieldError" => (caller()?, between(told, "Class ", " does not have member field")?.to_owned()),
+            "NoClassDefFoundError" => (caller()?, told.split_whitespace().next().filter(|class| class.contains('/'))?.replace('/', ".")),
+            // The caller is right here. The receiver lacks what the interface asks for by now.
+            "AbstractMethodError" => (mods.by_class(between(told, "Receiver class ", " does not define")?)?.clone(),
+                told.rsplit_once(" of interface ").or_else(|| told.rsplit_once(" of abstract class "))?.1.trim_end().trim_end_matches('.').to_owned()),
+            _ => return None,
+        };
+        // The class is there, so its version is not what kept it from loading.
+        if error == "NoClassDefFoundError" && mods.has_class(&class) { return None; }
+        let name = |owner: &ModFile| owner.name.clone();
+        let other = match loader {
+            "forge" if class.starts_with("net.minecraftforge.") => Some("Forge".to_owned()),
+            "neoforge" if class.starts_with("net.neoforged.") => Some("NeoForge".to_owned()),
+            "fabric" if class.starts_with("net.fabricmc.loader.") => Some("Fabric Loader".to_owned()),
+            "fabric" | "quilt" if class.starts_with("net.fabricmc.fabric.") => {
+                let api = mods.by_id("fabric-api").or_else(|| mods.by_id("quilted_fabric_api").filter(|_| loader == "quilt"));
+                if api.is_none() && loader == "fabric" && error == "NoClassDefFoundError" { return Some(Finding::new(Cause::FabricApi)); }
+                api.as_ref().map(name)
+            }
+            // One that carries a Java library, or calls a loader that is not here, has no version to match.
+            _ if runtime_class(&class) || game_class(&class) => None,
+            _ => mods.by_class(&class).or_else(|| mods.by_package(&class)).map(name),
+        };
+        match other.filter(|other| *other != behind.name) {
+            Some(other) => Some(Finding::of_mod(Cause::VersionMismatch, &behind).detail(Some(other))),
+            // The mod that made the call did nothing wrong, and the frames name only that one.
+            None => (error == "AbstractMethodError").then(|| Finding::of_mod(Cause::ModFailed, &behind)),
+        }
+    })
+}
+
+/// `silentgear.mixins.json`, `mixins.function_api.json` or `create-common.mixins.json`: without the usual words, one name is left.
+fn mixin_owner(config: &str) -> Option<&str> {
+    const USUAL: [&str; 14] = ["json", "mixins", "mixin", "client", "server", "common", "main", "init", "fabric", "quilt", "forge", "neoforge", "modid", "mixinextras"];
+    let mut left = file_name(config).split('.').filter(|part| !USUAL.contains(part));
+    let id = left.next().filter(|_| left.next().is_none())?;
+    let id = id.rsplit_once(['-', '_']).filter(|(_, part)| USUAL.contains(part)).map_or(id, |(id, _)| id);
+    (id.len() > 1 && !platform_id(id)).then_some(id)
+}
+
+const MIXIN: [&str; 11] = ["InvalidInjectionException", "InjectionError", "MixinApplyError", "Mixin apply ", "InvalidMixinException",
+    "MixinPreProcessorException", "Mixin prepare ", "InvalidAccessorException", "MixinTransformerError", "MixinInitialisationError", "failed injection check"];
+
 fn mixin(text: &str, mods: &Mods) -> Option<Finding> {
-    let failure = |line: &&str| has_any(line, &["InvalidInjectionException", "InjectionError", "MixinApplyError", "Mixin apply ", "InvalidMixinException",
-        "MixinPreProcessorException", "Mixin prepare ", "InvalidAccessorException", "MixinTransformerError", "MixinInitialisationError", "failed injection check"]);
-    let lines: Vec<&str> = text.lines().filter(failure).collect();
+    let lines: Vec<&str> = text.lines().filter(|line| has_any(line, &MIXIN)).collect();
+    let named = |id: &str| mods.named(Cause::MixinFailed, if is_fabric_api(id) { "fabric-api" } else { id });
     for line in &lines {
         for mark in ["from mod ", "for mod "] {
             let Some(id) = after(line, mark).and_then(|rest| rest.split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))).next()) else { continue };
-            if !id.is_empty() && id != "unknown" { return Some(mods.named(Cause::MixinFailed, id)); }
+            if !id.is_empty() && id != "unknown" { return Some(named(id)); }
         }
     }
-    lines.iter().find_map(|line| {
-        let config = line.split(|ch: char| ch.is_whitespace() || matches!(ch, '[' | ']' | '(' | ')' | ':')).find(|word| word.ends_with(".json"))?;
-        mods.by_entry(config)
-    }).map(|owner| Finding::of_mod(Cause::MixinFailed, owner))
+    let configs = || lines.iter().filter_map(|line| line.split(|ch: char| ch.is_whitespace() || matches!(ch, '[' | ']' | '(' | ')' | ':')).find(|word| word.ends_with(".json")));
+    configs().find_map(|config| mods.by_entry(config)).map(|owner| Finding::of_mod(Cause::MixinFailed, owner))
+        // A mod inside another mod's JAR is not in the folder.
+        .or_else(|| configs().filter(|config| !mods.has_entry(config)).find_map(mixin_owner).map(named))
 }
 
 /// A mod stopped while it parsed text, and its own settings file does not parse.
@@ -1035,9 +1143,12 @@ fn settings(game: &Path, name: &str) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= LIMIT).then_some(bytes)
 }
 
+/// The heading of what a crash report adds to its stack trace.
+const WALKTHROUGH: &str = "\nA detailed walkthrough of the error";
+
 /// Each exception with its own frames, the innermost cause first.
 fn chain(text: &str) -> Vec<&str> {
-    let text = text.split("\nA detailed walkthrough of the error").next().unwrap_or(text);
+    let text = text.split(WALKTHROUGH).next().unwrap_or(text);
     let mut starts = vec![0];
     let mut at = 0;
     for line in text.split_inclusive('\n') {
@@ -1114,26 +1225,23 @@ fn handler_id(method: &str) -> Option<&str> {
         && parts.next().is_some()).then_some(id).filter(|id| !id.starts_with("fabric-") && !platform_id(id))
 }
 
+fn owner_of(frame: &Frame, mods: &Mods) -> Option<ModFile> {
+    if let Some(id) = handler_id(frame.method) { return Some(mods.known(id)); }
+    if runtime_class(frame.class) || game_class(frame.class) { return None; }
+    match &frame.owner {
+        Some(Owner::Id(id)) if !platform_id(id) => Some(mods.known(id)),
+        Some(Owner::File(file)) => mods.by_file(file).cloned(),
+        _ => None,
+    }.or_else(|| mods.by_class(frame.class).cloned())
+}
+
 /// The mod closest to where the exception came from. Sure only when no
 /// Minecraft code lies in between; far away it is a mod that merely ran.
 fn blame<'a>(frames: impl Iterator<Item = Frame<'a>>, mods: &Mods) -> Option<(ModFile, bool)> {
     let mut between = 0;
     let mut fallback = None;
     for frame in frames.take(400) {
-        let owner = if let Some(id) = handler_id(frame.method) {
-            Some(mods.known(id))
-        } else if runtime_class(frame.class) {
-            continue;
-        } else if game_class(frame.class) {
-            None
-        } else {
-            match frame.owner {
-                Some(Owner::Id(id)) if !platform_id(id) => Some(mods.known(id)),
-                Some(Owner::File(file)) => mods.by_file(&file).cloned(),
-                _ => None,
-            }.or_else(|| mods.by_class(frame.class).cloned())
-        };
-        match owner {
+        match owner_of(&frame, mods) {
             Some(owner) if library(&owner) => { fallback.get_or_insert((owner, between)); }
             Some(owner) => return Some((owner, between == 0)),
             None if game_class(frame.class) => {

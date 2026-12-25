@@ -520,6 +520,12 @@
                                            "firstSuggestion":  "{{subject}} を無効にして再起動してください",
                                            "secondSuggestion":  "それでもクラッシュする場合は、再有効化してログ抜粋を確認してください"
                                        },
+                      "versionMismatch":  {
+                                          "title":  "{{subject}} と {{detail}} のバージョンが合いません",
+                                          "reason":  "{{subject}} が必要とするものが、インストール済みの {{detail}} にありません。通常はどちらかが古すぎるか新しすぎます",
+                                          "firstSuggestion":  "{{subject}} を更新してください。すでに最新の場合は {{detail}} を更新してください",
+                                          "secondSuggestion":  "それでも失敗する場合は {{detail}} に合うバージョンを試すか、{{subject}} を無効にしてください"
+                                      },
                       "mixinFailed":  {
                                           "title":  "{{subject}} は互換性がありません",
                                           "reason":  "{{subject}} が必要なコードを変更できませんでした。通常はバージョンの不一致か、別の MOD との競合が原因です",
