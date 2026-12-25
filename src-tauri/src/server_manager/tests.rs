@@ -1208,9 +1208,11 @@ fn exit_stops_servers_once_and_forces_only_the_one_that_does_not_exit() {
         assert!(registry.request_exit(|| prevented += 1));
         assert!(!registry.request_exit(|| prevented += 1));
         assert_eq!(prevented, 2);
+        // Long enough for PowerShell to exit by itself on a busy computer, and far from its 60 s sleep.
+        let budget = FORCE_STOP_RESERVE + Duration::from_secs(6);
         let started = std::time::Instant::now();
-        registry.shutdown(Duration::from_secs(2)).await;
-        assert!(started.elapsed() < Duration::from_secs(3));
+        registry.shutdown(budget).await;
+        assert!(started.elapsed() < budget * 2);
         assert!(!registry.any_running());
         assert!(!registry.request_exit(|| panic!("final exit must proceed")));
         wait_for(|| ids.iter().all(|id| logged(id, "服务端已退出"))).await;

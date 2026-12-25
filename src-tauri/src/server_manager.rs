@@ -448,8 +448,7 @@ impl ServerRegistry {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         };
-        // Force stop is queued and the child monitor polls every 100 ms.
-        let grace = deadline - Duration::from_millis(500).min(budget);
+        let grace = deadline - FORCE_STOP_RESERVE.min(budget);
         if tokio::time::timeout_at(grace, async {
             futures_util::future::join_all(ids.iter().map(|id| self.stop(id, false, &None, None))).await;
             wait().await;
@@ -805,6 +804,9 @@ fn server_directory(state: &LauncherState, id: &str) -> Result<PathBuf, String> 
     safe_join(&servers_root(state)?, id)
 }
 const MAX_DEFINITION_BYTES: u64 = 128 * 1024;
+/// The end of the exit budget, kept for the servers that have to be forced. The request is
+/// queued, the child monitor polls every 100 ms, and a busy computer is slower than that.
+const FORCE_STOP_RESERVE: Duration = Duration::from_secs(2);
 
 fn definition_bytes(dir: &Path) -> Result<Vec<u8>, String> {
     let path = safe_join(dir, "server.json")?;
