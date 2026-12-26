@@ -94,6 +94,45 @@ fn names_the_mods_that_want_another_minecraft() {
 }
 
 #[test]
+fn aurora_reads_a_separate_missing_mod_warning_only_as_a_last_resort() {
+    let pack = Pack::new().forge("aurora-lib.jar", "auroralib", "Aurora Lib", &["net/aurora/lib/Shapes.class"]);
+    let heading = "[12:00:00] [main/ERROR]: Missing or unsupported mandatory dependencies:\n";
+    let detail = "Mod ID: 'resourcefullib', Requested by: 'ad_astra', Expected range: '[2.1.23,)', Actual version: '[MISSING]'";
+    let log = format!("{heading}[12:00:00] [main/WARN]: {detail}\n");
+    let found = pack.log(&log);
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::Dependencies), "resourcefullib"));
+    assert_eq!(found.unwrap().items, [detail]);
+    let output = log.replace("/WARN]", "/WARNING] [loader/]");
+    assert_eq!(subject(&find(&Evidence { output: &output, ..Default::default() }, pack.game())), "resourcefullib");
+    let report = "java.lang.IllegalStateException: x\n\tat net.aurora.lib.Shapes.a(Shapes.java:1)\n";
+    let stronger = find(&Evidence { report, log: &log, ..Default::default() }, pack.game());
+    assert_eq!((cause(&stronger), subject(&stronger)), (Some(Cause::ModFailed), "Aurora Lib"));
+    let unrelated = log.replace(heading, "[12:00:00] [main/ERROR]: Minecraft has crashed!\n");
+    assert_eq!(cause(&pack.log(&unrelated)), None);
+    assert_eq!(cause(&pack.log(&log.replace("[MISSING]", "2.0"))), None);
+}
+
+#[test]
+fn aurora_finds_the_mandatory_list_after_a_generic_start_failure() {
+    let pack = Pack::new();
+    let heading = "[12:00:00] [main/ERROR]: Failed to start Minecraft\n[12:00:01] [main/ERROR]: Missing or unsupported mandatory dependencies:\n";
+    let warning = "[12:00:01] [main/WARN]: Mod ID: 'resourcefullib', Requested by: 'ad_astra', Expected range: '[2.1.23,)', Actual version: '[MISSING]'\n";
+    let found = pack.log(&format!("{heading}{warning}"));
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::Dependencies), "resourcefullib"));
+    assert_eq!(cause(&pack.log(&format!("{heading}[12:00:02] [main/INFO]: Closing\n{warning}"))), None);
+}
+
+#[test]
+fn aurora_keeps_compact_loader_warnings_behind_the_crash_report() {
+    let pack = Pack::new().forge("aurora-lib.jar", "auroralib", "Aurora Lib", &["net/aurora/lib/Shapes.class"]);
+    let log = "[main/ERROR]: Missing or unsupported mandatory dependencies:\n[main/WARN]: Mod ID: 'resourcefullib', Requested by: 'ad_astra', Expected range: '[2.1.23,)', Actual version: '[MISSING]'\n";
+    let report = "java.lang.IllegalStateException: x\n\tat net.aurora.lib.Shapes.a(Shapes.java:1)\n";
+    let found = find(&Evidence { report, log, ..Default::default() }, pack.game());
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModFailed), "Aurora Lib"));
+    assert_eq!(subject(&pack.log(log)), "resourcefullib");
+}
+
+#[test]
 fn names_missing_forge_mods() {
     let pack = Pack::new().forge("ad_astra.jar", "ad_astra", "Ad Astra", &[]);
     let found = pack.report("---- Minecraft Crash Report ----\nDescription: Mod loading error has occurred\n\njava.lang.Exception: Mod Loading has failed\n-- MOD ad_astra --\nDetails:\n\tMod File: /E:/game/mods/ad_astra.jar\n\tFailure message: Mod §ead_astra§r requires §6resourcefullib§r §o2.1.23 or above§r\n\t\t§7Currently, §6resourcefullib§r§7 is §o§nnot installed\n\tMod Version: 1.15.20\n");
@@ -429,6 +468,30 @@ fn reads_a_crash_of_java_itself() {
     assert_eq!((system.cause, system.subject, system.detail), (Cause::NativeCrash, None, None));
     let printed = find(&Evidence { output: "[1:00] [w/INFO]: Loading models...\n# A fatal error has been detected by the Java Runtime Environment:\n#\n# Problematic frame:\n# C  [djl_torch.dll+0x10b630]  c10::detail\n", ..Default::default() }, pack.game()).unwrap();
     assert_eq!((printed.cause, printed.subject.as_deref()), (Cause::NativeCrash, Some("djl_torch.dll")));
+}
+
+#[test]
+fn aurora_prefers_the_fatal_operation_to_a_later_io_warning() {
+    let pack = Pack::new().forge("aurora-lib.jar", "auroralib", "Aurora Lib", &["net/aurora/lib/Shapes.class"]);
+    let crash = "[12:00:00] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.IllegalStateException: x\n\tat net.aurora.lib.Shapes.a(Shapes.java:1)\n";
+    let denied = "[12:00:01] [Render thread/WARN]: Failed to save options\njava.nio.file.AccessDeniedException: D:\\Aurora\\options.txt\n";
+    let full = "[12:00:01] [IO-Worker-3/WARNING]: Failed to store chunk [12, -7]\njava.io.IOException: No space left on device\n";
+    let config = "[12:00:01] [main/WARN]: Closing\nnet.minecraftforge.fml.config.ConfigFileTypeHandler$ConfigLoadingException: Failed loading config file sophisticatedbackpacks-common.toml of type COMMON for modid sophisticatedbackpacks\nCaused by: java.nio.file.AccessDeniedException: D:\\Aurora\\config\\sophisticatedbackpacks-common.toml\n";
+    for warning in [denied, full, config] {
+        let found = pack.log(&format!("{crash}{warning}"));
+        assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModFailed), "Aurora Lib"));
+    }
+    // The server could not open its world. A different write failed later.
+    let locked = "[12:00:00] [main/ERROR]: Failed to start the minecraft server\njava.nio.file.AccessDeniedException: ./world/session.lock\n";
+    assert_eq!(cause(&pack.log(&format!("{locked}{full}"))), Some(Cause::NoAccess));
+    // Keep a warning as a lead if no source explains the crash.
+    let unknown = "[12:00:00] [main/ERROR]: Minecraft has crashed!\n";
+    assert_eq!(cause(&pack.log(&format!("{unknown}{full}"))), Some(Cause::DiskFull));
+    assert_eq!(cause(&pack.log(&format!("{unknown}{denied}"))), Some(Cause::NoAccess));
+    assert_eq!(cause(&pack.log(&format!("{unknown}{config}"))), Some(Cause::NoAccess));
+    // A genuine write failure in the fatal chain still explains a mod frame.
+    let write = "Caused by: java.io.UncheckedIOException: java.io.IOException: No space left on device\n";
+    assert_eq!(cause(&pack.log(&format!("{crash}{write}{denied}"))), Some(Cause::DiskFull));
 }
 
 #[test]

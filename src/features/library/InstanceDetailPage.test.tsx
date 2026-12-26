@@ -19,6 +19,7 @@ const rule = (css: string, selector: string) => {
   return new RegExp(`(?:^|[\\s,}])${escaped}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1] ?? "";
 };
 
+const session = { running: [] as { instanceId: string; gameId: string }[], last: "previous" };
 const notify = vi.fn();
 const refresh = vi.fn(async () => false);
 const commandMock = vi.mocked(command);
@@ -37,7 +38,8 @@ vi.mock("../../app/controller/LauncherProvider", () => ({
     config: { ...defaults, gameDirectory: "C:\\Games\\Main" },
     refresh,
     logs: [],
-    running: [],
+    running: session.running,
+    lastGameId: () => session.last,
     activeAccount: { username: "Aurora" },
   }),
 }));
@@ -107,6 +109,8 @@ const selectedTab = () => container.querySelector('[role="tab"][aria-selected="t
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  session.running = [];
+  session.last = "previous";
   commandMock.mockReset();
   onBack.mockReset();
   refresh.mockClear();
@@ -429,7 +433,28 @@ describe("tabs of an open instance", () => {
     await expand();
     await act(async () => answers[0](null));
     await expand();
-    expect(onOpenFullPage.mock.calls).toEqual([["logs", true], ["logs", false]]);
+    expect(onOpenFullPage.mock.calls).toEqual([["logs", { id: 3, gameId: "previous" }], ["logs", undefined]]);
+  });
+
+  it.each([false, true])("cancels Aurora's pending report on restart before expansion (deferred %s)", async (deferred) => {
+    const answers = holdCommand("diagnose_instance");
+    const onOpenFullPage = vi.fn();
+    const props = { tabRequest: { tab: "logs", id: 4, report: true }, onOpenFullPage } as const;
+    await render("drawer", deferred, instance, props);
+    // Even a start and exit between renders changes which run owns the log.
+    if (deferred) session.last = "next";
+    else session.running = [{ instanceId: instance.id, gameId: "next" }];
+    await render("drawer", false, instance, props);
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open full page"]')!.click());
+    expect(onOpenFullPage.mock.calls).toEqual([["logs", undefined]]);
+    expect(answers).toHaveLength(deferred ? 0 : 1);
+    if (!deferred) {
+      await render("drawer", false, instance, { ...props, tabRequest: { ...props.tabRequest, id: 5 } });
+      await act(async () => answers[0]({ kind: "mods", topic: "mods", excerpt: "old", reviewHash: "old" }));
+      expect(document.querySelector("dialog[open]")).toBeNull();
+      await act(async () => answers[1]({ kind: "mods", topic: "mods", excerpt: "new run", reviewHash: "new" }));
+      expect(document.querySelector("dialog[open]")?.textContent).toContain("new run");
+    }
   });
 
   it("does not hand a crash report over to the next instance", async () => {

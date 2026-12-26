@@ -443,7 +443,7 @@ export function LibraryPage({
   // The drawer sheet grows into the full page (detailExpandTransition). The
   // page's icon stays out of the shared layout, which would otherwise fly it in
   // from the card hidden behind the drawer.
-  const openFullPage = useCallback((tab: InstanceTab, report: boolean) => {
+  const openFullPage = useCallback<NonNullable<InstanceDetailPageProps["onOpenFullPage"]>>((tab, report) => {
     cancelIdentityFlight();
     expandDetailWithTransition(() => {
       setTabRequest({ tab, report, id: ++tabRequestId.current });

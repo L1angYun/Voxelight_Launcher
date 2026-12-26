@@ -56,7 +56,7 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
   const [search, setSearch] = useState("");
   const [level, setLevel] = useState<LogLevelFilter>("all");
   const [scrollState, setScrollState] = useState({ top: 0, span: 1 });
-  const [diagnosis, setDiagnosis] = useState<Diagnosis | null>(null);
+  const [result, setResult] = useState<{ gameId: string | undefined; answer: Diagnosis | null } | null>(null);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
@@ -113,12 +113,15 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
   // A new start makes the diagnosis of the last one stale, also one still on its way.
   // The game can start and end between two renders, and its end alone changes nothing.
   const latestGame = gameId ?? sessionId;
+  // A restart and an old reply can share a render, before the effect invalidates the request.
+  const currentResult = result?.gameId === latestGame ? result : null;
+  const diagnosis = currentResult?.answer;
   useEffect(() => {
     if (!latestGame) return;
     analysis.current += 1;
     setAnalyzing(false);
     setAnalysisError("");
-    setDiagnosis(null);
+    setResult(null);
     setDiagnosisOpen(false);
   }, [latestGame]);
 
@@ -201,11 +204,11 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
     setAnalysisError("");
     setExported(null);
     // An earlier answer must not stand in for this one when it fails.
-    setDiagnosis(null);
+    setResult(null);
     try {
       const answer = await command<Diagnosis | null>("diagnose_instance", { versionId, instanceId });
       if (request !== analysis.current) return;
-      setDiagnosis(answer);
+      setResult({ gameId: latestGame, answer });
       // Nobody pressed Analyse here, so a window with nothing in it would only cover the log.
       if (arriving && (!answer || answer.topic === "empty")) return;
       // A drawer or tab on its way out is only a picture of itself: a window would cover what comes next.
@@ -335,7 +338,7 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
       ) : null}
 
       <Dialog
-        open={diagnosisOpen}
+        open={diagnosisOpen && currentResult !== null}
         onOpenChange={(open) => { if (!open) setDiagnosisOpen(false); }}
         title={diagnosis ? diagnosisText(diagnosis, "title", t) : t("library:noDiagnosisYet")}
         description={diagnosis ? diagnosisText(diagnosis, "reason", t) : t("library:noDiagnosisDescription")}
