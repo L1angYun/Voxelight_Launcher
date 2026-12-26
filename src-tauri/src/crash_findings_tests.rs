@@ -94,6 +94,25 @@ fn names_the_mods_that_want_another_minecraft() {
 }
 
 #[test]
+fn aurora_reads_a_separate_missing_mod_warning_only_as_a_last_resort() {
+    let pack = Pack::new().forge("aurora-lib.jar", "auroralib", "Aurora Lib", &["net/aurora/lib/Shapes.class"]);
+    let heading = "[12:00:00] [main/ERROR]: Missing or unsupported mandatory dependencies:\n";
+    let detail = "Mod ID: 'resourcefullib', Requested by: 'ad_astra', Expected range: '[2.1.23,)', Actual version: '[MISSING]'";
+    let log = format!("{heading}[12:00:00] [main/WARN]: {detail}\n");
+    let found = pack.log(&log);
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::Dependencies), "resourcefullib"));
+    assert_eq!(found.unwrap().items, [detail]);
+    let output = log.replace("/WARN]", "/WARNING] [loader/]");
+    assert_eq!(subject(&find(&Evidence { output: &output, ..Default::default() }, pack.game())), "resourcefullib");
+    let report = "java.lang.IllegalStateException: x\n\tat net.aurora.lib.Shapes.a(Shapes.java:1)\n";
+    let stronger = find(&Evidence { report, log: &log, ..Default::default() }, pack.game());
+    assert_eq!((cause(&stronger), subject(&stronger)), (Some(Cause::ModFailed), "Aurora Lib"));
+    let unrelated = log.replace(heading, "[12:00:00] [main/ERROR]: Minecraft has crashed!\n");
+    assert_eq!(cause(&pack.log(&unrelated)), None);
+    assert_eq!(cause(&pack.log(&log.replace("[MISSING]", "2.0"))), None);
+}
+
+#[test]
 fn names_missing_forge_mods() {
     let pack = Pack::new().forge("ad_astra.jar", "ad_astra", "Ad Astra", &[]);
     let found = pack.report("---- Minecraft Crash Report ----\nDescription: Mod loading error has occurred\n\njava.lang.Exception: Mod Loading has failed\n-- MOD ad_astra --\nDetails:\n\tMod File: /E:/game/mods/ad_astra.jar\n\tFailure message: Mod §ead_astra§r requires §6resourcefullib§r §o2.1.23 or above§r\n\t\t§7Currently, §6resourcefullib§r§7 is §o§nnot installed\n\tMod Version: 1.15.20\n");

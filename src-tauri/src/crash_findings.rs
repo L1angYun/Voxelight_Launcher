@@ -176,7 +176,8 @@ pub(crate) fn find(evidence: &Evidence, game: &Path) -> Option<Finding> {
         }))
         // An I/O error reported only in a later warning is still useful if nothing explains the crash.
         .or_else(|| texts().filter(|text| has_any(text, &WARNINGS))
-            .find_map(|text| disk_full(text).or_else(|| denied(text, game))));
+            .find_map(|text| disk_full(text).or_else(|| denied(text, game))))
+        .or_else(|| texts().find_map(|text| missing_mod_warnings(text, &mods)));
     if found.is_some() { return found; }
     let silent = [report, fatal, output, mixin, native].iter().all(|text| text.is_empty()) && quiet_end(&log);
     if !silent { return None; }
@@ -814,6 +815,20 @@ fn push_new(list: &mut Vec<String>, value: impl Into<String>) {
 /// The version in `[47.3.6,)`. No other range means "this version or newer".
 fn or_newer(range: &str) -> Option<String> {
     version_in(range.trim().strip_prefix('[')?.strip_suffix(')')?.trim_end().strip_suffix(',').filter(|lowest| !lowest.contains(','))?)
+}
+
+/// Some logs put the mandatory list in separate warning records. Only consecutive
+/// missing entries belong to the heading, and only after all stronger findings fail.
+fn missing_mod_warnings(text: &str, mods: &Mods) -> Option<Finding> {
+    let record = same_record(text);
+    if !record.contains("Missing or unsupported mandatory dependencies") { return None; }
+    let entries = text[record.len()..].lines().map_while(|line| {
+        if !starts_record(line) || !has_any(line, &WARNINGS) { return None; }
+        let entry = line.split_once("]:")?.1.trim();
+        (entry.starts_with("Mod ID: '") && entry.contains("Actual version: '[MISSING]'")).then_some(entry)
+    }).collect::<Vec<_>>();
+    if entries.is_empty() { return None; }
+    forge_message(&entries.join("\n"), mods)
 }
 
 fn forge_message(text: &str, mods: &Mods) -> Option<Finding> {
