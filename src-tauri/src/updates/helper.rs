@@ -9,9 +9,9 @@
 //! After READY: wait for the parent to exit, hash again, run the installer
 //! with exactly `/P /UPDATE /R` (and `/D=` naming the running launcher's
 //! installation folder), then clean up. A failure writes helper.log,
-//! shows the error with the log path and starts the old launcher again.
+//! starts the old launcher with a reason and falls back to a native error.
 
-use crate::process_identity::{self, Identity};
+use crate::process_identity::{self, ExecutableUse, Identity};
 use std::{ffi::OsString, io::Write, path::{Path, PathBuf}, time::Duration};
 
 pub(crate) const ARGUMENT: &str = "--update-helper";
@@ -215,8 +215,10 @@ pub(crate) trait Deps {
     fn parent_alive(&self, parent: Identity) -> bool;
     /// Waits for the parent to exit; true once it has.
     fn wait_parent(&self, parent: Identity, timeout: Duration) -> bool;
-    /// Whether any process still uses the installed launcher.
-    fn others_running(&self, launcher: &Path) -> Result<bool, String>;
+    fn others_running(&self, launcher: &Path, except: Option<Identity>, limit: Duration) -> Result<ExecutableUse, String>;
+    fn pause(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
     /// The user's own fresh environment, for the programs started for them.
     fn user_environment(&self) -> Option<Vec<(OsString, OsString)>>;
     /// Runs the installer (working directory System32), bound to `destination`
@@ -232,7 +234,7 @@ pub(crate) trait Deps {
     fn ready(&self);
     fn not_ready(&self);
     fn show_error(&self, message: &str);
-    fn relaunch(&self, launcher: &Path, environment: Option<&[(OsString, OsString)]>);
+    fn relaunch(&self, launcher: &Path, environment: &[(OsString, OsString)], stage: &str) -> bool;
 }
 
 /// The environment for the installer and the relaunched launcher: the
@@ -291,6 +293,40 @@ fn clean(directory: &Path, installer: &Path, keep_log: bool) {
     let _ = std::fs::remove_dir(directory);
 }
 
+/// The installer refuses *any* user of the file. Wait for readers or
+/// unidentified processes to disappear, never treating a timeout as clear.
+pub(crate) fn check_users(deps: &dyn Deps, launcher: &Path, except: Option<Identity>) -> Result<ExecutableUse, String> {
+    const POLL: Duration = Duration::from_millis(200);
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    for attempt in 0..=20 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match deps.others_running(launcher, except, left)? {
+            ExecutableUse::Busy if attempt < 20 => {
+                deps.pause(POLL.min(deadline.saturating_duration_since(std::time::Instant::now())));
+            }
+            usage => return Ok(usage),
+        }
+    }
+    Ok(ExecutableUse::Busy)
+}
+
+/// Only a fixed reason crosses into the UI, never a path or message from argv.
+pub(crate) fn failure_code(argument: &str) -> Option<&'static str> {
+    Some(match argument.strip_prefix("--update-failed=")? {
+        "wait-parent" => "update.closeTimeout",
+        "other-instance" => "update.otherInstance",
+        "file-busy" => "update.fileBusy",
+        "other-instance-check" => "update.otherInstanceUnknown",
+        "verify-installer" => "update.verifyFailed",
+        "start-installer" => "update.startFailed",
+        "installer-exit" => "update.installerFailed",
+        _ => return None,
+    })
+}
+
 pub(crate) fn run(inputs: &Inputs, root: &Path, deps: &dyn Deps) -> Outcome {
     let refuse = || {
         deps.not_ready();
@@ -317,42 +353,52 @@ pub(crate) fn run(inputs: &Inputs, root: &Path, deps: &dyn Deps) -> Outcome {
         }
     }
     deps.ready();
-    // The old launcher is started again only once it has exited and no other
-    // copy runs; a second copy would be refused by its profile lock.
-    let fail = |stage: &str, code: Option<i32>, os_error: Option<i32>, locked: std::fs::File, relaunch: bool| {
+    let fail = |stage: &str, code: Option<i32>, os_error: Option<i32>, locked: std::fs::File| {
         drop(locked);
         let log = write_log(&directory, stage, code, os_error);
         clean(&directory, &inputs.installer, log.is_some());
-        let mut message = inputs.error_text.clone();
-        if let Some(log) = log {
-            message.push_str(&format!("\n\n{}\n{}", inputs.logs_text, log.display()));
+        // An executable user may be a scanner or a different profile. Only
+        // the original process still owning this profile should delay restart.
+        let show = || {
+            let mut message = inputs.error_text.clone();
+            if let Some(log) = &log {
+                message.push_str(&format!("\n\n{}\n{}", inputs.logs_text, log.display()));
+            }
+            deps.show_error(&message);
+        };
+        if stage == "wait-parent" {
+            show();
+            // The parent may have finished while the message was open.
+            if !deps.wait_parent(inputs.parent, Duration::from_secs(5)) {
+                return Outcome::Failed;
+            }
         }
-        deps.show_error(&message);
-        // The user may have reopened the launcher while the dialog was up.
-        if relaunch && !matches!(deps.others_running(&inputs.relaunch), Ok(true)) {
-            deps.relaunch(&inputs.relaunch, Some(&environment));
+        if !deps.relaunch(&inputs.relaunch, &environment, stage) && stage != "wait-parent" {
+            show();
         }
         Outcome::Failed
     };
     if !deps.wait_parent(inputs.parent, PARENT_DEADLINE) {
-        return fail("wait-parent", None, None, locked, false);
-    }
-    // Another profile may have opened the launcher while the parent exited.
-    match deps.others_running(&inputs.relaunch) {
-        Ok(false) => {}
-        Ok(true) => return fail("other-instance", None, None, locked, false),
-        Err(_) => return fail("other-instance-check", None, None, locked, true),
+        return fail("wait-parent", None, None, locked);
     }
     if !hash_matches(&mut locked, inputs.size, &inputs.sha256) {
-        return fail("verify-installer", None, None, locked, true);
+        return fail("verify-installer", None, None, locked);
     }
     let destination = install_destination(&inputs.relaunch);
+    // Check after hashing, as close as possible to the installer's own
+    // passive-mode check. Only a positively empty list permits installation.
+    match check_users(deps, &inputs.relaunch, None) {
+        Ok(ExecutableUse::Free) => {}
+        Ok(ExecutableUse::Launcher) => return fail("other-instance", None, None, locked),
+        Ok(ExecutableUse::Busy) => return fail("file-busy", None, None, locked),
+        Err(_) => return fail("other-instance-check", None, None, locked),
+    }
     let code = match deps.run_installer(&inputs.installer, &INSTALLER_ARGS, destination.as_deref(), Some(&environment)) {
         Ok(code) => code,
-        Err(os_error) => return fail("start-installer", None, os_error, locked, true),
+        Err(os_error) => return fail("start-installer", None, os_error, locked),
     };
     if code != 0 && code != 3010 {
-        return fail("installer-exit", Some(code), None, locked, true);
+        return fail("installer-exit", Some(code), None, locked);
     }
     drop(locked);
     clean(&directory, &inputs.installer, false);
@@ -415,8 +461,15 @@ impl Deps for System {
     fn wait_parent(&self, _: Identity, timeout: Duration) -> bool {
         self.parent.borrow().as_ref().is_some_and(|held| process_identity::wait_held(held, timeout))
     }
-    fn others_running(&self, launcher: &Path) -> Result<bool, String> {
-        process_identity::other_users(launcher, None)
+    fn others_running(&self, launcher: &Path, except: Option<Identity>, limit: Duration) -> Result<ExecutableUse, String> {
+        // Restart Manager itself can stall. The worker can only inspect
+        // processes. A late answer can never start an installer.
+        let path = launcher.to_owned();
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::Builder::new().spawn(move || {
+            let _ = send.send(process_identity::other_users(&path, except));
+        }).map_err(|e| e.to_string())?;
+        recv.recv_timeout(limit).map_err(|e| e.to_string())?
     }
     fn user_environment(&self) -> Option<Vec<(OsString, OsString)>> {
         process_identity::user_environment()
@@ -446,9 +499,10 @@ impl Deps for System {
     fn show_error(&self, message: &str) {
         process_identity::show_error(message);
     }
-    fn relaunch(&self, launcher: &Path, environment: Option<&[(OsString, OsString)]>) {
+    fn relaunch(&self, launcher: &Path, environment: &[(OsString, OsString)], stage: &str) -> bool {
         let mut command = std::process::Command::new(launcher);
-        with_environment(&mut command, environment);
+        command.arg(format!("--update-failed={stage}"));
+        with_environment(&mut command, Some(environment));
         if let Some(folder) = launcher.parent() {
             command.current_dir(folder);
         }
@@ -457,7 +511,7 @@ impl Deps for System {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        let _ = command.spawn();
+        crate::storage::retry_transient_io(|| command.spawn()).is_ok()
     }
 }
 

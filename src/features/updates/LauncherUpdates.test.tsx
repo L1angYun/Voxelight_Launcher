@@ -112,6 +112,16 @@ afterEach(async () => {
 });
 
 describe("launcher update session state", () => {
+  it("tells Aurora why the update stopped without offering it again on restart", async () => {
+    respond({ get_launcher_update_state: () => ({ ...idleState, failure: "update.fileBusy" }), check_launcher_update: () => newer });
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    expect(document.querySelector(".vx-toast--error")?.textContent).toContain("Another program is using the launcher file");
+    expect(latest.status).toMatchObject({ key: "installFailed", error: { code: "update.fileBusy" } });
+    expect(calls("check_launcher_update")).toHaveLength(0);
+    expect(dialog()?.open ?? false).toBe(false);
+  });
+
   it("opens the startup update dialog once with release notes instead of the toast", async () => {
     respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => newer });
     await render(createElement(UpdateNoticeBridge));

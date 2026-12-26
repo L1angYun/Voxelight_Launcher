@@ -276,7 +276,7 @@ pub fn run() {
             ));
             app.manage(path_grants::PathGrants::default());
             app.manage(std::sync::Arc::new(assistant::McpService::default()));
-            app.manage(std::sync::Arc::new(updates::UpdateService::default()));
+            app.manage(std::sync::Arc::new(updates::UpdateService::on_startup()));
             tauri::async_runtime::spawn_blocking(updates::sweep::sweep_on_startup);
             {
                 // Parts nobody resumed for a week, then the oldest above 4 GiB (U0266).

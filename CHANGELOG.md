@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 0.8.0-beta.8
+
+### Fixed
+
+- Updates now wait briefly if another program is reading the launcher. If an update stops after the launcher closes, it reopens and tells you why.
+
 ## [0.8.0-beta.7] - 2026-12-25
 
 ### Changed
