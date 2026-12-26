@@ -184,7 +184,7 @@ pub(crate) fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
 }
 
 fn read_shown_icon(state: &LauncherState, instance_id: &str, icon_path: Option<&str>) -> Option<String> {
-    let record = crate::instance_guards::instance(&state.snapshot().ok()?, instance_id).ok()?;
+    let record = state.instance_record(instance_id)?;
     icon_path
         .and_then(|path| read_saved_icon(state, &record, path))
         .or_else(|| folder_icon(&record))
@@ -274,6 +274,13 @@ pub async fn read_instance_icon(
 mod tests {
     use super::*;
     use crate::models::Persisted;
+
+    #[test]
+    fn aurora_icon_lookup_does_not_clone_a_full_snapshot_per_card() {
+        let source = include_str!("instance_icon.rs");
+        let lookup = source.split_once("fn read_shown_icon(").unwrap().1.split_once("fn folder_icon(").unwrap().0;
+        assert!(!lookup.contains(".snapshot()"));
+    }
 
     #[test]
     fn icon_headers_without_image_payload_are_rejected() {

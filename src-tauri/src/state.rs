@@ -763,6 +763,12 @@ impl LauncherState {
         }
     }
 
+    /// Copy just one record and release the state lock before reading icon files.
+    pub(crate) fn instance_record(&self, id: &str) -> Option<crate::models::Instance> {
+        let state = self.active.lock().ok()?;
+        state.data.instances.iter().find(|row| row.id == id).cloned()
+    }
+
     pub fn snapshot(&self) -> Result<Persisted, String> {
         self.active
             .lock()
