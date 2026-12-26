@@ -40,6 +40,7 @@ export function AppearancePanel({
   config,
   versionId,
   hasAccounts,
+  gameRunning = false,
   sessionUnverified = false,
   onSignInAgain,
   onChanged,
@@ -50,6 +51,7 @@ export function AppearancePanel({
   versionId?: string;
   /** The rail owns the empty-state primary only when there is no account at all. */
   hasAccounts: boolean;
+  gameRunning?: boolean;
   /** The page owns the session warning: a failed refresh or a past Microsoft expiry. */
   sessionUnverified?: boolean;
   onSignInAgain: () => void;
@@ -59,6 +61,27 @@ export function AppearancePanel({
   const { effects, reducedMotion, highContrast } = useAppearance();
   const { tier } = useMotionTier();
   const lite = effects === "lite";
+  const [resting, setResting] = useState(false);
+  useEffect(() => {
+    if (!gameRunning) { setResting(false); return; }
+    let timer: number | undefined;
+    const resume = () => {
+      window.clearTimeout(timer);
+      setResting(false);
+    };
+    const rest = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setResting(true), MOTION.delay.characterIdleMs);
+    };
+    if (!document.hasFocus()) rest();
+    window.addEventListener("blur", rest);
+    window.addEventListener("focus", resume);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("blur", rest);
+      window.removeEventListener("focus", resume);
+    };
+  }, [gameRunning]);
   const online = account?.type === "microsoft" || account?.type === "authlib";
   const editable = account?.type === "microsoft";
   const [previewMode, setPreviewMode] = useState<"account" | "local">(online ? "account" : "local");
@@ -409,6 +432,7 @@ export function AppearancePanel({
                     capeUrl={stageCape}
                     model={stageModel}
                     interactive
+                    paused={resting}
                     freeze={lite}
                     keepWarm
                     autoRotate={rotating && autoRotateAvailable}

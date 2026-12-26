@@ -362,6 +362,17 @@ describe("players page", () => {
     expect(container.querySelector(".vx-account-list .vx-button--primary")?.textContent).toContain("Add account");
   });
 
+  it("rests the Aurora preview while a game is running in another window", async () => {
+    mockLauncher.running = [{ gameId: "Aurora" }] as typeof mockLauncher.running;
+    await render();
+    vi.useFakeTimers();
+    await act(async () => { window.dispatchEvent(new Event("blur")); });
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(mocks.character).toHaveBeenLastCalledWith(expect.objectContaining({ paused: true }));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(mocks.character).toHaveBeenLastCalledWith(expect.objectContaining({ paused: false }));
+  });
+
   it("renders the two stage tools in account and local modes and exposes the pressed visual", async () => {
     await render();
     const tools = stage().querySelector<HTMLElement>(".vx-appearance-stage-tools")!;

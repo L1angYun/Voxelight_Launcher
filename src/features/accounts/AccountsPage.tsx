@@ -18,6 +18,7 @@ export function AccountsPage() {
     activeAccount,
     accountAppearance,
     selectedVersionId,
+    running,
     reload,
   } = useLauncher();
   const [loginOpen, setLoginOpen] = useState(false);
@@ -57,6 +58,7 @@ export function AccountsPage() {
           onAdd={() => setLoginOpen(true)}
         />
         <AppearancePanel
+          gameRunning={running.length > 0}
           account={activeAccount}
           appearance={accountAppearance}
           config={config}
