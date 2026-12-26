@@ -928,6 +928,34 @@ describe("multiplayer", () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25592");
   });
 
+  it("keeps Aurora commands locked when a concurrent force stop finishes first", async () => {
+    managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
+    const other = { ...managed, id: "second", name: "Aurora", pid: 23456 };
+    const normal = commandMock.getMockImplementation()!;
+    let hold = false;
+    let release!: () => void;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "list_managed_servers") return normal(name, args);
+      if (hold) {
+        hold = false;
+        await new Promise<void>(resolve => { release = resolve; });
+      }
+      return [managed, other];
+    });
+    await render();
+    await click("Managed servers");
+    await fill("Console command", "list");
+    hold = true;
+    await click("Send command");
+    await act(async () => container.querySelectorAll<HTMLButtonElement>(".vx-managed-list .vx-rail-list__button")[1].click());
+    await click("Server settings");
+    await click("Force stop");
+    const field = container.querySelector<HTMLInputElement>('[aria-label="Console command"]')!;
+    expect(field.disabled).toBe(true);
+    await act(async () => release());
+    expect(field.disabled).toBe(false);
+  });
+
   it("locks Aurora command submission until the server refresh finishes", async () => {
     managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
     await render();

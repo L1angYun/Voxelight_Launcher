@@ -262,7 +262,10 @@ export function useMultiplayer() {
   const [networkReport, setNetworkReport] = useState<NetworkCheckReport | null>(null);
   const [networkBusy, setNetworkBusy] = useState(false);
   const [networkError, setNetworkError] = useState<LauncherError | null>(null);
-  const [busy, setBusy] = useState("");
+  const [pending, setPending] = useState<{ key: string }[]>([]);
+  // Force stop remains available during ordinary operations, but cannot
+  // release their controls when its own refresh finishes first.
+  const busy = (pending.find(item => item.key === "force-stop-managed") ?? pending.at(-1))?.key ?? "";
   const [error, setError] = useState<LauncherError | null>(null);
   const [notice, setNotice] = useState("");
   const mounted = useRef(true);
@@ -292,7 +295,8 @@ export function useMultiplayer() {
     action: () => Promise<T>,
     successNotice = "",
   ): Promise<T | undefined> => {
-    setBusy(key);
+    const operation = { key };
+    setPending(previous => [...previous, operation]);
     setError(null);
     setNotice("");
     try {
@@ -303,7 +307,7 @@ export function useMultiplayer() {
       if (mounted.current) setError(normalizeError(cause));
       return undefined;
     } finally {
-      if (mounted.current) setBusy("");
+      if (mounted.current) setPending(previous => previous.filter(item => item !== operation));
     }
   }, []);
 

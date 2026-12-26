@@ -209,9 +209,11 @@ export function ManagedServerPanel({
     await startManaged();
   }
 
+  const selectedServer = useRef(selectedManagedId);
+  selectedServer.current = selectedManagedId;
   async function send(value: string, clear: () => void) {
     const result = await sendManagedCommand(value);
-    if (result !== undefined) clear();
+    if (result !== undefined && selectedServer.current === selectedManagedId) clear();
   }
 
   async function forceStop() {
@@ -622,7 +624,7 @@ export function ManagedServerPanel({
                 className="vx-managed-command"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!busy && alive && consoleInput.trim()) void send(consoleInput, () => setConsoleInput(""));
+                  if (!busy && alive && consoleInput.trim()) void send(consoleInput, () => setConsoleInput(draft => draft === consoleInput ? "" : draft));
                 }}
               >
                 <input
@@ -657,7 +659,7 @@ export function ManagedServerPanel({
                 <Button
                   variant="secondary"
                   disabled={!alive || Boolean(busy) || !/^[A-Za-z0-9_]{3,16}$/.test(player)}
-                  onClick={() => void send(`${playerAction} ${player}`, () => setPlayer(""))}
+                  onClick={() => void send(`${playerAction} ${player}`, () => setPlayer(draft => draft === player ? "" : draft))}
                 >
                   {t("multiplayer:managePlayer")}
                 </Button>

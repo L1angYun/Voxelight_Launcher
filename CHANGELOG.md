@@ -17,32 +17,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- A late server list refresh no longer switches away from the server you are editing.
-
-- A temporary profile lookup failure no longer stops an approved Discover batch.
-
-- Closing the launcher asks before stopping the remaining Discover installations.
-
-- The Discover target stays fixed while a batch installs, even with the queue minimized.
-
-- If Windows blocks cleanup after an update, Update history lets you retry cleanup without reinstalling or undoing anything.
-
-- Update history shows every selected mod installed as a dependency and keeps their undo actions together.
-
-- Updating a mod and a compatible required library works in either order when the mod allows newer versions.
-
-- If download history changes while you confirm clearing it, the list refreshes and asks you to review it again.
-
+- Update history lists every selected mod, including those installed as dependencies. Mods that changed together share one undo action.
+- Update all allows compatible library upgrades in either order and checks for conflicts even when only one mod lists them. Rollback respects those conflicts too.
+- If Windows blocks cleanup after an update, retry cleanup in Update history without reinstalling or undoing anything.
 - Installing a launcher update waits for saves and pauses editing until the handoff succeeds or fails.
-
-- Update all and individual undo now respect one-way mod incompatibilities in either selection order.
-
 - Closing waits for server bookmarks, world backups and imports. If a save takes too long, the launcher stays open.
-
-- Closing as a game ends protects the last play time even if Windows temporarily locks its record.
-
-- Lumen hides player names and IDs in standard server log messages and game launch arguments when sharing logs.
-
+- Closing as a game ends preserves your play time even if Windows temporarily locks the game record.
 - Recently played now updates when an instance passes the 14-day mark, even when no game is running.
 - Spanish download history now distinguishes world backups from instance backups at a glance.
 - Instance settings now distinguish removing an entry from deleting its files. The Russian menu makes that distinction too.
@@ -56,17 +36,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Turning on Lite releases the character preview’s graphics resources even after you leave Home.
 - Slow game logs can finish loading. Live checks pause while the launcher is hidden and resume when you return.
 - Retry now repeats the failed world backup or import and lets you pick a file again. Other world actions wait until the current one finishes.
-- Leaving Discover during a batch now asks before dropping the remaining installs, even if the queue is minimized.
-- A game closing no longer interrupts a Discover queue for an unchanged instance.
+- Leaving Discover or closing the launcher asks before stopping the remaining installations, even if the queue is minimized.
+- The Discover target stays fixed during installation. A game closing or a temporary profile lookup failure no longer interrupts the queue.
 - Submitting an account form again while sign-in is in progress no longer restarts the request.
 - Switching instances resets export choices, including permission to include assets you own.
 - A server bookmark stays read-only while its name and address are being saved.
-- Sending a server command keeps the controls locked until the server list refreshes, so the same command cannot slip through twice.
-- Adding or importing a managed server now asks before leaving unsaved settings behind.
-- Shared diagnostic reports and logs sent to Lumen hide names and UUIDs in standard Minecraft player identification lines.
+- A server command stays locked until its refresh finishes, even if you force-stop another server. A late response can no longer clear a newer command.
+- Adding or importing a managed server asks before leaving unsaved settings behind. Late server lists no longer switch away from your draft.
+- Shared reports and game and server logs sent to Lumen hide player names and IDs in standard identification messages and launch arguments.
 - Lumen can explain your network check without sending your IP addresses, ports or connection links to the provider.
 - Automatic Lumen crash checks leave out your instance name, notes, category, play history and Java installation paths when listing instances and runtimes.
-- If download history changes while you are confirming a clear, the launcher keeps the entries so you can review them again.
+- If download history changes while you confirm clearing it, the launcher keeps the entries and refreshes the list for you to review again.
 - Ctrl+Enter in Lumen sends only the draft in the conversation you are using.
 - Starting the same game again cancels its pending crash report. Opening the full log page then shows the new run without analyzing it again.
 - A warning about a full disk or a file the game could not open while closing no longer hides the cause of a crash.
