@@ -984,6 +984,36 @@ fn preview_uses_a_verified_private_client_when_the_public_jar_is_modified() {
 }
 
 #[test]
+fn aurora_preview_fetch_reclaims_only_expired_preview_archives() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let fixture = skin_fixture(Some(FIXTURE_PNG), Some(FIXTURE_PNG));
+        let bytes = fixture.jar_bytes;
+        fs::remove_file(&fixture.jar_path).unwrap();
+        let digest = format!("{:x}", sha1::Sha1::digest(&bytes));
+        let installed = crate::verified_downloads::Download {
+            path: fixture.jar_path, url: fixture.client_url, sha1: digest.clone(), size: Some(bytes.len() as u64),
+        };
+        let preview = fixture.state.data_dir.join("preview-cache/clients");
+        fs::create_dir_all(&preview).unwrap();
+        let old = preview.join(format!("{}.jar", "a".repeat(40)));
+        let other = preview.join("Aurora.jar");
+        let oversized = preview.join(format!("{}.jar", "b".repeat(40)));
+        fs::File::create(&oversized).unwrap().set_len(256 * 1024 * 1024).unwrap();
+        for path in [&old, &other] {
+            fs::File::create(path).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        }
+        let cached = crate::verified_downloads::Download { path: preview.join(format!("{digest}.jar")), ..installed.clone() };
+        preview_client_file(&fixture.state, &installed, &cached, async {
+            fs::write(&cached.path, &bytes).unwrap();
+            Ok(())
+        }).await.unwrap();
+        assert!(other.exists() && cached.path.exists());
+        assert!(!old.exists());
+        assert!(!oversized.exists());
+    });
+}
+
+#[test]
 fn concurrent_preview_misses_fill_once_and_keep_game_cache_untouched() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         use std::sync::atomic::{AtomicUsize, Ordering};

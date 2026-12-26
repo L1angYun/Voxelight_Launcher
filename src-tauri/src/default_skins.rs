@@ -128,6 +128,36 @@ pub(crate) async fn verify_client(file: &crate::verified_downloads::Download) ->
         .map_err(|error| format!("校验角色预览失败：{error}"))?
 }
 
+// Only digest-named downloads in the preview cache belong to this collector.
+// Keep the requested file even if one unusually large client exceeds the budget.
+fn trim_preview_clients(data_dir: &Path, current: &Path) {
+    const LIMIT: u64 = 256 * 1024 * 1024;
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 86_400);
+    let Ok(directory) = safe_join(data_dir, "preview-cache/clients") else { return };
+    if current.parent() != Some(&directory) { return; }
+    let Ok(entries) = fs::read_dir(&directory) else { return };
+    let mut kept = fs::metadata(current).map(|meta| meta.len()).unwrap_or(0);
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == current || path.extension().is_none_or(|ext| ext != "jar") { continue; }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if stem.len() != 40 || !stem.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        if !meta.is_file() || crate::storage::linked(&meta) { continue; }
+        let Ok(modified) = meta.modified() else { continue };
+        candidates.push((modified, path, meta.len()));
+    }
+    candidates.sort_unstable_by_key(|(time, _, _)| std::cmp::Reverse(*time));
+    for (modified, path, size) in candidates {
+        let expired = modified.elapsed().is_ok_and(|age| age > MAX_AGE);
+        if (expired || kept.saturating_add(size) > LIMIT) && fs::remove_file(path).is_ok() {
+            continue;
+        }
+        kept = kept.saturating_add(size);
+    }
+}
+
 pub(crate) async fn preview_client_file(
     state: &LauncherState,
     installed: &crate::verified_downloads::Download,
@@ -139,7 +169,11 @@ pub(crate) async fn preview_client_file(
     }
     let lock = preview_profile_lock(&state.data_dir)?;
     let _guard = lock.lock().await;
+    let directory = state.data_dir.clone();
+    let current = cached.path.clone();
+    let trim = || tokio::task::spawn_blocking(move || trim_preview_clients(&directory, &current));
     if let Some(file) = verify_client(cached).await? {
+        let _ = trim().await;
         return Ok(file);
     }
     // A modified public JAR leaves the verified client under the same basename.
@@ -153,9 +187,11 @@ pub(crate) async fn preview_client_file(
         }
     }
     fetch.await?;
-    verify_client(cached)
+    let file = verify_client(cached)
         .await?
-        .ok_or_else(|| "下载的角色预览客户端未通过 SHA-1 或文件大小校验".into())
+        .ok_or_else(|| "下载的角色预览客户端未通过 SHA-1 或文件大小校验".to_owned())?;
+    let _ = trim().await;
+    Ok(file)
 }
 
 pub(crate) async fn load_default_skin(
