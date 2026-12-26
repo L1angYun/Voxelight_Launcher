@@ -249,15 +249,16 @@ fn checkpoint_game(data: &Path, game: &RunningGame, seconds: u64) -> Result<(), 
 }
 
 #[cfg(windows)]
-pub(crate) fn checkpoint_games(state: &LauncherState) {
-    checkpoint_games_with(state, checkpoint_game);
+pub(crate) fn checkpoint_games(state: &LauncherState) -> bool {
+    checkpoint_games_with(state, checkpoint_game)
 }
 
 #[cfg(windows)]
 fn checkpoint_games_with(
     state: &LauncherState,
     mut save: impl FnMut(&Path, &RunningGame, u64) -> Result<(), String>,
-) {
+) -> bool {
+    let mut complete = true;
     // An exit can be waiting on this lock while an earlier record is written.
     // Sample once before locking so that wait never counts as time in game.
     let at = Instant::now();
@@ -265,9 +266,11 @@ fn checkpoint_games_with(
     let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
     for game in games.values() {
         if let Err(error) = save(&state.data_dir, &game.info, game.elapsed_seconds_at(at)) {
+            complete = false;
             eprintln!("[voxelight/game] cannot save play time checkpoint: {error}");
         }
     }
+    complete
 }
 
 /// Restores the games of an earlier session from their records. Returns

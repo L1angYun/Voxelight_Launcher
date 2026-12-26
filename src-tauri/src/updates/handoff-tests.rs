@@ -1,7 +1,7 @@
 //! C4c: the update helper, the install gate and the staging sweep.
 
 use crate::{
-    process_identity::{Identity, Liveness},
+    process_identity::{ExecutableUse, Identity, Liveness},
     updates::{*, helper::{self, Deps, Inputs, Outcome, inputs_from, installer_file_name, run, staging_name, validate_staging}, install::{self, Activity, busy_reason}, sweep::sweep},
 };
 use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, time::{Duration, SystemTime}};
@@ -60,10 +60,13 @@ struct FakeDeps {
     alive: bool,
     exits: bool,
     exit_code: Result<i32, Option<i32>>,
-    others: Result<bool, String>,
-    /// A launcher that is opened while the installer runs.
-    opened_during_install: bool,
-    opened_during_dialog: bool,
+    pauses: RefCell<Vec<Duration>>,
+    during_install: Option<Box<dyn Fn()>>,
+    readers: std::cell::Cell<usize>,
+    others: Result<ExecutableUse, String>,
+    parent_exited_during_dialog: bool,
+    restart_failed: bool,
+    reason: RefCell<Option<&'static str>>,
     no_environment: bool,
     calls: RefCell<Vec<String>>,
     installer_args: RefCell<Vec<String>>,
@@ -83,9 +86,13 @@ impl FakeDeps {
             alive: true,
             exits: true,
             exit_code: Ok(0),
-            others: Ok(false),
-            opened_during_install: false,
-            opened_during_dialog: false,
+            pauses: Default::default(),
+            during_install: None,
+            readers: Default::default(),
+            others: Ok(ExecutableUse::Free),
+            parent_exited_during_dialog: false,
+            restart_failed: false,
+            reason: RefCell::default(),
             no_environment: false,
             calls: RefCell::default(),
             installer_args: RefCell::default(),
@@ -114,11 +121,16 @@ impl Deps for FakeDeps {
         if let Some(during) = &self.during_wait {
             during();
         }
-        self.exits
+        self.exits || (self.parent_exited_during_dialog && self.called("error"))
     }
-    fn others_running(&self, _: &Path) -> Result<bool, String> {
-        if (self.opened_during_install && self.called("installer")) || (self.opened_during_dialog && self.called("error")) {
-            return Ok(true);
+    fn pause(&self, duration: Duration) {
+        self.pauses.borrow_mut().push(duration);
+    }
+    fn others_running(&self, _: &Path, _: Option<Identity>, limit: Duration) -> Result<ExecutableUse, String> {
+        assert!(limit <= Duration::from_secs(4));
+        if self.readers.get() > 0 {
+            self.readers.set(self.readers.get() - 1);
+            return Ok(ExecutableUse::Busy);
         }
         self.others.clone()
     }
@@ -137,6 +149,9 @@ impl Deps for FakeDeps {
         *self.installer_args.borrow_mut() = args.iter().map(|arg| arg.to_string()).collect();
         *self.installer_destination.borrow_mut() = destination.map(Path::to_owned);
         *self.installer_env.borrow_mut() = environment.map(<[_]>::to_vec);
+        if let Some(during) = &self.during_install {
+            during();
+        }
         self.exit_code
     }
     fn ready(&self) {
@@ -152,9 +167,11 @@ impl Deps for FakeDeps {
         self.calls.borrow_mut().push("error".into());
         *self.message.borrow_mut() = message.to_owned();
     }
-    fn relaunch(&self, _: &Path, environment: Option<&[(std::ffi::OsString, std::ffi::OsString)]>) {
+    fn relaunch(&self, _: &Path, environment: &[(std::ffi::OsString, std::ffi::OsString)], stage: &str) -> bool {
         self.calls.borrow_mut().push("relaunch".into());
-        *self.relaunch_env.borrow_mut() = environment.map(<[_]>::to_vec);
+        *self.relaunch_env.borrow_mut() = Some(environment.to_vec());
+        *self.reason.borrow_mut() = helper::failure_code(&format!("--update-failed={stage}"));
+        !self.restart_failed
     }
 }
 
@@ -381,17 +398,12 @@ fn an_installer_failure_keeps_the_log_reports_it_and_starts_the_old_launcher() {
     let stage = Stage::new();
     let deps = FakeDeps { exit_code: Ok(2), ..FakeDeps::working() };
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
-    assert_eq!(*deps.calls.borrow(), ["ready", "wait", "installer", "error", "relaunch"]);
+    assert_eq!(*deps.calls.borrow(), ["ready", "wait", "installer", "relaunch"]);
     assert_eq!(stage.names(), ["helper.log"], "only the failure log is kept");
     let log = std::fs::read_to_string(stage.directory.join("helper.log")).unwrap();
     assert!(log.contains("stage=installer-exit") && log.contains("installer_exit_code=2"), "{log}");
-    let message = deps.message.borrow().clone();
-    assert!(message.starts_with("update failed\n\nlogs:\n") && message.contains("helper.log"), "{message}");
-    // The installer refused because a launcher was opened again: that one stays alone.
-    let stage = Stage::new();
-    let deps = FakeDeps { exit_code: Ok(2), opened_during_install: true, ..FakeDeps::working() };
-    assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
-    assert_eq!(*deps.calls.borrow(), ["ready", "wait", "installer", "error"]);
+    assert_eq!(*deps.reason.borrow(), Some("update.installerFailed"));
+    assert_eq!(helper::failure_code("--update-failed=untrusted"), None);
 }
 
 #[test]
@@ -411,12 +423,14 @@ fn helper_and_sweep_remove_only_known_download_parts() {
 }
 
 #[test]
-fn a_launcher_opened_during_the_error_dialog_is_not_relaunched() {
+fn aurora_shows_the_native_error_with_the_log_if_windows_refuses_to_reopen() {
     for exit_code in [Ok(1), Err(Some(1260))] {
         let stage = Stage::new();
-        let deps = FakeDeps { exit_code, opened_during_dialog: true, ..FakeDeps::working() };
+        let deps = FakeDeps { exit_code, restart_failed: true, ..FakeDeps::working() };
         assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
-        assert_eq!(*deps.calls.borrow(), ["ready", "wait", "installer", "error"]);
+        assert_eq!(*deps.calls.borrow(), ["ready", "wait", "installer", "relaunch", "error"]);
+        let message = deps.message.borrow().clone();
+        assert!(message.starts_with("update failed\n\nlogs:\n") && message.contains("helper.log"), "{message}");
     }
 }
 
@@ -437,6 +451,15 @@ fn nothing_is_installed_while_the_parent_keeps_running() {
     assert!(!deps.called("installer"));
     assert!(!deps.called("relaunch"), "the old launcher is still running");
     assert!(deps.called("error"));
+}
+
+#[test]
+fn aurora_reopens_if_the_parent_finishes_after_the_deadline() {
+    let stage = Stage::new();
+    let deps = FakeDeps { exits: false, parent_exited_during_dialog: true, ..FakeDeps::working() };
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
+    assert_eq!(*deps.calls.borrow(), ["ready", "wait", "error", "wait", "relaunch"]);
+    assert_eq!(*deps.reason.borrow(), Some("update.closeTimeout"));
 }
 
 #[test]
@@ -698,12 +721,37 @@ fn the_hand_off_accepts_only_a_ready_line() {
 }
 
 #[test]
+fn aurora_waits_for_a_short_lived_reader_before_installing() {
+    let stage = Stage::new();
+    let deps = FakeDeps { readers: 2.into(), ..FakeDeps::working() };
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Installed);
+    assert!(deps.called("installer"));
+    assert_eq!(*deps.pauses.borrow(), [Duration::from_millis(200); 2]);
+}
+
+#[test]
+fn aurora_reopens_even_when_a_reader_stays_after_the_abort() {
+    let stage = Stage::new();
+    let deps = FakeDeps { readers: 1000.into(), ..FakeDeps::working() };
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
+    assert!(!deps.called("installer"));
+    assert!(deps.called("relaunch"));
+    let pauses = deps.pauses.borrow();
+    assert_eq!(pauses.len(), 20);
+    assert!(pauses.iter().all(|&delay| delay == Duration::from_millis(200)));
+    assert_eq!(pauses.iter().sum::<Duration>(), Duration::from_secs(4));
+    assert_eq!(*deps.reason.borrow(), Some("update.fileBusy"));
+}
+
+#[test]
 fn another_launcher_from_the_same_folder_stops_the_install() {
     let stage = Stage::new();
-    let deps = FakeDeps { others: Ok(true), ..FakeDeps::working() };
+    let deps = FakeDeps { others: Ok(ExecutableUse::Launcher), ..FakeDeps::working() };
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
+    assert!(deps.pauses.borrow().is_empty());
     assert!(!deps.called("installer"), "the other launcher still uses the executable");
-    assert!(!deps.called("relaunch"), "a launcher is still running");
+    assert!(deps.called("relaunch"), "restore the original profile even when another profile is open");
+    assert_eq!(*deps.reason.borrow(), Some("update.otherInstance"));
     let log = std::fs::read_to_string(stage.directory.join("helper.log")).unwrap();
     assert!(log.contains("stage=other-instance\r\n"), "{log}");
 
@@ -712,6 +760,7 @@ fn another_launcher_from_the_same_folder_stops_the_install() {
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed, "an unconfirmed check fails closed");
     assert!(!deps.called("installer"));
     assert!(deps.called("relaunch"));
+    assert_eq!(*deps.reason.borrow(), Some("update.otherInstanceUnknown"));
 }
 
 #[test]
@@ -720,6 +769,7 @@ fn a_start_failure_keeps_the_os_error_in_the_log() {
     let deps = FakeDeps { exit_code: Err(Some(1260)), ..FakeDeps::working() };
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
     let log = std::fs::read_to_string(stage.directory.join("helper.log")).unwrap();
+    assert_eq!(*deps.reason.borrow(), Some("update.startFailed"));
     assert!(log.contains("stage=start-installer") && log.contains("win32_error=1260"), "{log}");
 }
 
@@ -812,6 +862,52 @@ fn the_installer_and_the_new_launcher_get_every_folder_of_windows() {
 }
 
 #[test]
+fn aurora_review_reports_a_failure_even_with_an_unsettled_game() {
+    let stage = Stage::new();
+    let state = LauncherState::test_fixture(stage.root.path().join("Aurora"), Default::default(), crate::storage::test_client());
+    let service = UpdateService::on_startup(helper::failure_code("--update-failed=file-busy"));
+    let servers = crate::server_manager::ServerRegistry::default();
+    state.games.unsettled.store(true, std::sync::atomic::Ordering::Release);
+    assert_eq!(state_with(&state, &service, &servers).unwrap().failure, Some("update.fileBusy"));
+    assert!(state_with(&state, &service, &servers).is_err());
+}
+
+#[test]
+fn aurora_review_reopening_the_same_profile_during_install_explains_the_failure() {
+    let stage = Stage::new();
+    let profile = stage.root.path().join("Aurora");
+    std::fs::create_dir(&profile).unwrap();
+    let other = std::rc::Rc::new(RefCell::new(None));
+    let held = other.clone();
+    let directory = profile.clone();
+    let deps = FakeDeps {
+        during_install: Some(Box::new(move || {
+            *held.borrow_mut() = Some(crate::state::open_profile_lock(&directory).ok().unwrap());
+        })),
+        exit_code: Ok(1),
+        ..FakeDeps::working()
+    };
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
+    assert_eq!(*deps.reason.borrow(), Some("update.installerFailed"));
+    assert!(matches!(crate::state::open_profile_lock(&profile), Err(crate::state::ProfileLoadError::InUse(_))));
+    let conflict = crate::integrity::profile_in_use(&profile, None);
+    let text = crate::integrity::with_update_failure(conflict.clone(), *deps.reason.borrow());
+    assert!(text.ends_with(&conflict));
+    assert!(text.contains("installer") || text.contains("安装程序"), "{text}");
+}
+
+#[test]
+fn aurora_reads_the_reason_once_before_checking_for_updates() {
+    let stage = Stage::new();
+    let state = LauncherState::test_fixture(stage.root.path().join("Aurora"), Default::default(), crate::storage::test_client());
+    let service = UpdateService::default();
+    let servers = crate::server_manager::ServerRegistry::default();
+    *service.failure.lock().unwrap() = helper::failure_code("--update-failed=other-instance-check");
+    assert_eq!(state_with(&state, &service, &servers).unwrap().failure, Some("update.otherInstanceUnknown"));
+    assert_eq!(state_with(&state, &service, &servers).unwrap().failure, None);
+}
+
+#[test]
 fn the_gate_holds_both_locks_and_blocks_downloads_until_exit() {
     let stage = Stage::new();
     let state = LauncherState::test_fixture(stage.root.path().join("profile"), Default::default(), crate::storage::test_client());
@@ -820,7 +916,7 @@ fn the_gate_holds_both_locks_and_blocks_downloads_until_exit() {
     let exe = stage.root.path().join("voxelight-launcher.exe");
     let me = Identity { pid: 5, created: 6 };
     let code = |result: AppResult<InstallGate>| result.err().map(|error| error.code);
-    let alone = |_: &Path, _: Option<Identity>| Ok(false);
+    let alone = |_: &Path, _: Option<Identity>| Ok(ExecutableUse::Free);
 
     {
         let _busy = state.operation.try_lock().unwrap();
@@ -836,9 +932,11 @@ fn the_gate_holds_both_locks_and_blocks_downloads_until_exit() {
 
     let other = |_: &Path, except: Option<Identity>| {
         assert_eq!(except, Some(Identity { pid: 5, created: 6 }), "this launcher is the exception");
-        Ok(true)
+        Ok(ExecutableUse::Launcher)
     };
     assert_eq!(code(hold_idle(&state, &service, &servers, &exe, me, other)).as_deref(), Some("update.otherInstance"));
+    let busy = |_: &Path, _: Option<Identity>| Ok(ExecutableUse::Busy);
+    assert_eq!(code(hold_idle(&state, &service, &servers, &exe, me, busy)).as_deref(), Some("update.fileBusy"));
     let unknown = |_: &Path, _: Option<Identity>| Err("rm failed".to_owned());
     assert_eq!(code(hold_idle(&state, &service, &servers, &exe, me, unknown)).as_deref(), Some("update.otherInstanceUnknown"));
     assert_eq!(service.download_state.load(std::sync::atomic::Ordering::SeqCst), IDLE, "a refusal gives the state back");

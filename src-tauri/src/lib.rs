@@ -29,6 +29,7 @@ mod download_commands;
 mod download_io;
 mod downloads;
 mod errors;
+mod exit_timing;
 mod file_inventory;
 mod game_folder_commands;
 mod game_folders;
@@ -135,6 +136,7 @@ mod server_manager;
 mod server_properties;
 mod servers;
 mod settings;
+mod shutdown;
 mod source_select;
 mod sources;
 mod staged_pack;
@@ -230,9 +232,12 @@ pub fn run_update_helper() -> i32 {
 
 pub fn run() {
     let result = tauri::Builder::default()
+        .manage(shutdown::Exit::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            let failure = std::env::args_os().nth(1)
+                .and_then(|arg| updates::helper::failure_code(arg.to_str()?));
             let state = match crate::state::LauncherState::load() {
                 Ok(state) => state,
                 Err(error) => {
@@ -240,7 +245,7 @@ pub fn run() {
                         Some((path, primary)) => integrity::profile_in_use(path, primary.as_deref()),
                         None => integrity::data_directory_failure(&error.to_string()),
                     };
-                    fail_startup(message)
+                    fail_startup(integrity::with_update_failure(message, failure))
                 }
             };
             // Upgrade offline before the first settings draft takes a revision.
@@ -276,7 +281,7 @@ pub fn run() {
             ));
             app.manage(path_grants::PathGrants::default());
             app.manage(std::sync::Arc::new(assistant::McpService::default()));
-            app.manage(std::sync::Arc::new(updates::UpdateService::default()));
+            app.manage(std::sync::Arc::new(updates::UpdateService::on_startup(failure)));
             tauri::async_runtime::spawn_blocking(updates::sweep::sweep_on_startup);
             {
                 // Parts nobody resumed for a week, then the oldest above 4 GiB (U0266).
@@ -318,6 +323,7 @@ pub fn run() {
                 let window = builder
                     .build()
                     .map_err(|error| format!("创建主窗口失败：{error}"))?;
+                shutdown::listen(&window);
                 let safety_window = window.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
@@ -334,7 +340,7 @@ pub fn run() {
                         notifications::clear(&handle);
                     }
                     if matches!(event, tauri::WindowEvent::Destroyed) {
-                        handle.state::<std::sync::Arc<assistant::session::Sessions>>().close_window(&label);
+                        shutdown::destroyed(&handle, &label);
                     }
                     if let tauri::WindowEvent::DragDrop(drop_event) = event {
                         match drop_event {
@@ -602,31 +608,33 @@ pub fn run() {
         .build(tauri::generate_context!())
         .map(|app| app.run(|handle, event| {
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                shutdown::step(handle, "server-gate");
+                let mut prevented = false;
                 if let Some(servers) = handle.try_state::<std::sync::Arc<server_manager::ServerRegistry>>() {
-                    if servers.request_exit(|| api.prevent_exit()) {
-                        for window in handle.webview_windows().values() {
-                            let _ = window.hide();
-                        }
+                    if servers.request_exit(|| {
+                        prevented = true;
+                        api.prevent_exit();
+                    }) {
                         let servers = servers.inner().clone();
                         let handle = handle.clone();
                         let code = code.unwrap_or(0);
+                        shutdown::step(&handle, "server-stop");
                         tauri::async_runtime::spawn(async move {
-                            servers.shutdown(std::time::Duration::from_secs(30)).await;
-                            handle.exit(code);
+                            if servers.shutdown(std::time::Duration::from_secs(30)).await {
+                                shutdown::step(&handle, "exit-request");
+                                handle.exit(code);
+                            } else {
+                                shutdown::blocked(&handle);
+                            }
                         });
                     }
                 }
+                if !prevented {
+                    shutdown::step(handle, "event-loop-exit");
+                }
             }
             if matches!(event, tauri::RunEvent::Exit) {
-                notifications::clear(handle);
-                if let Some(mcp) = handle.try_state::<std::sync::Arc<assistant::McpService>>() {
-                    mcp.stop();
-                }
-                if let Some(state) = handle.try_state::<std::sync::Arc<crate::state::LauncherState>>() {
-                    #[cfg(windows)]
-                    processes::checkpoint_games(&state);
-                    state.control.unbind_events();
-                }
+                shutdown::finish(handle);
             }
         }));
     if let Err(error) = result {

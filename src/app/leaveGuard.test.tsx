@@ -20,6 +20,32 @@ import {
 } from "./leaveGuard";
 import { AppShell } from "./App";
 
+const close = vi.hoisted(() => ({
+  enabled: false,
+  blocked: () => {},
+  ack: (_event: { payload: boolean }) => {},
+  stage: vi.fn(async (_name: string) => {}),
+  listen: vi.fn(async (_handler: () => void) => () => {}),
+  finish: vi.fn(async (..._args: unknown[]) => {}),
+  ready: vi.fn(async () => { close.ack({ payload: false }); }),
+}));
+vi.mock("../lib/window", async (original) => ({
+  ...await original<typeof import("../lib/window")>(),
+  getLauncherWindow: () => close.enabled ? {
+    label: "main",
+    listen: async (name: string, handler: () => void) => {
+      if (name === "launcher://close-requested") return close.listen(handler);
+      if (name === "launcher://close-blocked") close.blocked = handler;
+      if (name === "launcher://close-guard-ack") close.ack = handler as typeof close.ack;
+      return () => {};
+    },
+    emitTo: (...args: unknown[]) => {
+      if (args[1] === "launcher://close-guard-ready") return close.ready();
+      if (args[1] === "launcher://close-stage") return close.stage(String(args[2]));
+      return close.finish(...args);
+    },
+  } : null,
+}));
 const allPages: NavigationPage[] = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"];
 
 const shellState = vi.hoisted(() => ({ launcher: null as unknown as LauncherContextValue }));
@@ -359,10 +385,133 @@ afterEach(async () => {
   document.querySelectorAll("dialog").forEach((dialogElement) => dialogElement.remove());
   if (originalScrollTo) Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: originalScrollTo });
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+  close.enabled = false;
   vi.restoreAllMocks();
 });
 
 describe("leave guard", () => {
+  it("prevents edits after Aurora approves closing and restores interaction on cancellation", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    await render(createElement(LeaveGuardProvider, null, createElement(Harness, { initialDirty: false })));
+    const request = () => close.listen.mock.calls.at(-1)![0]();
+    await act(async () => { request(); });
+    expect(document.body.hasAttribute("inert")).toBe(true);
+    const shortcut = vi.fn();
+    window.addEventListener("keydown", shortcut, { once: true });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true }));
+    expect(shortcut).not.toHaveBeenCalled();
+    await act(async () => { request(); });
+    expect(close.finish).toHaveBeenCalledOnce();
+    await act(async () => { close.blocked(); });
+    expect(document.body.hasAttribute("inert")).toBe(false);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true }));
+    expect(shortcut).toHaveBeenCalledOnce();
+    close.finish.mockRejectedValueOnce(new Error("delivery failed"));
+    await act(async () => { request(); });
+    expect(close.finish).toHaveBeenCalledTimes(2);
+    expect(document.body.hasAttribute("inert")).toBe(false);
+  });
+
+  it("replays an early Aurora close only after native registration is acknowledged", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    close.ready.mockResolvedValueOnce(undefined);
+    await render(createElement(LeaveGuardProvider, null, createElement(Harness, { initialDirty: false })));
+    await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+    expect(close.finish).not.toHaveBeenCalled();
+    await act(async () => { close.ack({ payload: true }); });
+    expect(close.finish).toHaveBeenCalledOnce();
+    expect(document.body.hasAttribute("inert")).toBe(true);
+  });
+
+  it("retries a stalled Aurora readiness message without duplicating listeners", async () => {
+    close.enabled = true;
+    close.listen.mockClear();
+    close.ready.mockClear().mockImplementationOnce(() => new Promise<void>(() => {}));
+    vi.useFakeTimers();
+    try {
+      await render(createElement(LeaveGuardProvider, null, createElement(Harness)));
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(close.ready).toHaveBeenCalledTimes(2);
+      expect(close.listen).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries Aurora listener and readiness failures before handling an unsaved draft", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    close.ready.mockClear().mockRejectedValueOnce(new Error("delivery failed")).mockResolvedValueOnce(undefined);
+    close.listen.mockRejectedValueOnce(new Error("listener failed"));
+    vi.useFakeTimers();
+    try {
+      await render(createElement(LeaveGuardProvider, null, createElement(Harness)));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(close.ready).toHaveBeenCalledTimes(3);
+      await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+      expect(dialog()?.textContent).toContain("before closing the launcher");
+      expect(close.finish).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds Aurora open on a native close until a running save has finished", async () => {
+    close.enabled = true;
+    close.listen.mockClear();
+    close.finish.mockClear();
+    const pending = deferred<LeaveGuardSaveResult>();
+    await render(createElement(LeaveGuardProvider, null, createElement(OwnSaveHarness, {
+      pendingSave: pending.promise, save: vi.fn(), discard: vi.fn(),
+    })));
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="page-save"]')!);
+    expect(close.listen).toHaveBeenCalled();
+    expect(close.ready).toHaveBeenCalled();
+    await act(async () => {
+      close.listen.mock.calls.at(-1)![0]();
+      close.listen.mock.calls.at(-1)![0]();
+    });
+    expect(close.finish).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({ ok: true }));
+    expect(close.finish).toHaveBeenCalledTimes(1);
+    expect(close.stage).toHaveBeenCalledWith("settings");
+  });
+
+  it("cancels a slow Aurora close without interrupting its save or closing on a late reply", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    const pending = deferred<LeaveGuardSaveResult>();
+    await render(createElement(LeaveGuardProvider, null, createElement(OwnSaveHarness, {
+      pendingSave: pending.promise, save: vi.fn(), discard: vi.fn(),
+    })));
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="page-save"]')!);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+      await act(async () => pending.resolve({ ok: true }));
+      expect(close.finish).not.toHaveBeenCalled();
+      await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+      expect(close.finish).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps Aurora open when a close would discard an unsaved draft", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    await render(createElement(LeaveGuardProvider, null, createElement(Harness)));
+    await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+    expect(dialog()?.textContent).toContain("before closing the launcher");
+    expect(close.stage).toHaveBeenLastCalledWith("decision");
+    await click(namedButton(dialog()!, "Stay"));
+    expect(close.stage).toHaveBeenLastCalledWith("cancel");
+    expect(close.finish).not.toHaveBeenCalled();
+  });
+
   it("lets navigation proceed when no page is dirty", async () => {
     await render(createElement(LeaveGuardProvider, null, createElement(Harness, { initialDirty: false })));
     await click(container.querySelector<HTMLButtonElement>('[data-testid="nav-library"]')!);

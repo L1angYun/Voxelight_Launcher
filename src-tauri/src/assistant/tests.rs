@@ -1864,12 +1864,12 @@ fn mcp_stop_waits_for_a_start_in_progress() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let (_root, ctx) = fixture_context();
     let mut service = McpService::default();
-    service.pause_starts(std::time::Duration::from_millis(400));
+    let starting_locked = service.pause_starts(std::time::Duration::from_millis(400));
     let service = Arc::new(service);
     let starting = service.clone();
     let handle = rt.handle().clone();
     let start = std::thread::spawn(move || starting.start(ctx, 0, handle).unwrap());
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    starting_locked.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
     let stopped = service.stop();
     assert!(!stopped.running);
     let started = start.join().unwrap();

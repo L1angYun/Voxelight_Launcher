@@ -487,6 +487,7 @@ type AssistantWatcher = Box<dyn Fn(Option<&crate::models::assistant::AssistantCo
 
 pub struct LauncherState {
     active: Mutex<ActiveState>,
+    closing: std::sync::atomic::AtomicBool,
     pub data_dir: PathBuf,
     client: Result<reqwest::Client, String>,
     mirror_client: Result<reqwest::Client, String>,
@@ -694,6 +695,7 @@ impl LauncherState {
     ) -> Self {
         control.set_retry_folder(&data.config.game_directory);
         Self {
+            closing: Default::default(),
             active: Mutex::new(ActiveState {
                 data,
                 revision,
@@ -768,8 +770,27 @@ impl LauncherState {
             .map_err(|_| "配置锁异常".into())
     }
 
+    /// The close coordinator owns this gate. A late worker can finish
+    /// draining the mutex, but cannot freeze a window after cancellation.
+    pub(crate) fn set_closing(&self, closing: bool) {
+        self.closing.store(closing, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Both writers hold this mutex through the final file replacement.
+    pub(crate) fn wait_for_save(&self) -> bool {
+        self.active.lock().is_ok()
+    }
+
+    fn writer(&self) -> Result<std::sync::MutexGuard<'_, ActiveState>, String> {
+        let state = self.active.lock().map_err(|_| "配置锁异常")?;
+        if self.closing.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Launcher is closing".into());
+        }
+        Ok(state)
+    }
+
     pub fn save(&self) -> Result<(), String> {
-        let mut state = self.active.lock().map_err(|_| "配置锁异常")?;
+        let mut state = self.writer()?;
         state.revision =
             Some(self.write(&state.data, state.revision.as_ref(), &state.retained_fields)?);
         Ok(())
@@ -779,7 +800,7 @@ impl LauncherState {
         &self,
         action: impl FnOnce(&mut Persisted) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut state = self.active.lock().map_err(|_| "配置锁异常")?;
+        let mut state = self.writer()?;
         self.check_current(state.revision.as_ref())?;
         let mut next = state.data.clone();
         let result = action(&mut next)?;

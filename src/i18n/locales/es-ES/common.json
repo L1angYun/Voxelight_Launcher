@@ -47,6 +47,8 @@
     "waitingForSave": "Tus cambios se siguen guardando. Saldrás de esta página cuando termine el guardado.",
     "sectionDescription": "Guarda los cambios antes de cambiar a otra sección o descártalos.",
     "sectionWaitingForSave": "Tus cambios se siguen guardando. La sección cambiará cuando termine el guardado.",
+    "closeDescription": "Guarda los cambios antes de cerrar el iniciador o descártalos.",
+    "closeWaitingForSave": "El iniciador se cerrará cuando se guarden los cambios.",
     "installDescription": "Instalar la actualización cierra el lanzador. Guarda antes los cambios o descártalos.",
     "installStay": "Ahora no",
     "installWaitingForSave": "Los cambios aún se están guardando. La actualización se instalará cuando terminen."

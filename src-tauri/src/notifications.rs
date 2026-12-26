@@ -58,6 +58,13 @@ pub fn clear(app: &AppHandle) {
     logged(native::clear(app));
 }
 
+/// Toasts live on the window thread. Take them there, then release them
+/// and contact the Windows notification service on a bounded worker.
+pub(crate) fn clear_on_exit(app: &AppHandle) {
+    #[cfg(windows)]
+    native::clear_on_exit(&app.config().identifier);
+}
+
 #[cfg(windows)]
 mod native {
     use super::*;
@@ -158,6 +165,24 @@ mod native {
         notifier.Show(&toast)?;
         LIVE.with_borrow_mut(|live| live.insert(tag.to_owned(), toast));
         Ok(true)
+    }
+
+    pub(super) fn clear_on_exit(identifier: &str) {
+        #[link(name = "runtimeobject")]
+        unsafe extern "system" {
+            fn RoInitialize(kind: i32) -> i32;
+            fn RoUninitialize();
+        }
+        let live = LIVE.take();
+        let id = identifier.to_owned();
+        crate::exit_timing::bounded(std::time::Duration::from_millis(250), move || {
+            // This is a fresh worker. Balance both S_OK and S_FALSE on it.
+            if unsafe { RoInitialize(1) } >= 0 { // RO_INIT_MULTITHREADED
+                drop(live);
+                logged(ToastNotificationManager::History().and_then(|history| history.ClearWithId(&HSTRING::from(id))));
+                unsafe { RoUninitialize() };
+            }
+        });
     }
 
     pub(super) fn clear(app: &AppHandle) -> Result<()> {

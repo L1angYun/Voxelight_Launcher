@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Starting the same game again cancels its pending crash report. Opening the full log page then shows the new run without analyzing it again.
 - A warning about a full disk or a file the game could not open while closing no longer hides the cause of a crash.
 - Crash reports can name a missing mod when the loader lists it in a separate warning.
+- Updates now wait briefly if another program is reading the launcher. If an update stops after the launcher closes, it reopens and tells you why.
+- Closing the launcher no longer waits indefinitely for Windows to clear notifications.
+- Closing the window now lets settings finish saving and asks what to do with unsaved changes.
+- The launcher stays open if it cannot save your play time or confirm that your servers have stopped.
 
 ## [0.8.0-beta.7] - 2026-12-25
 

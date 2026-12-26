@@ -30,6 +30,8 @@ export interface UpdateState {
   staged: StagedView | null;
   /** Why the install would be refused now (an update.* code), or null. */
   busy: string | null;
+  /** One reason from the helper on a failed install, consumed at startup. */
+  failure?: string | null;
 }
 
 export type UpdateStatus =
@@ -47,6 +49,7 @@ export interface LauncherUpdates {
   installing: boolean;
   /** The startup check found a newer version; shown once, until dismissed or reviewed. */
   notice: UpdateView | null;
+  failure?: string;
   check: () => Promise<void>;
   install: () => Promise<void>;
   cancel: () => void;
@@ -103,6 +106,7 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
   const [progress, setProgress] = useState(0);
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [failure, setFailure] = useState<string>();
   const [notice, setNotice] = useState<UpdateView | null>(null);
   const busy = useRef(false);
   const started = useRef(false);
@@ -239,6 +243,7 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
   const dismissNotice = useCallback(() => {
     noticeDismissed.current = true;
     setNotice(null);
+    setFailure(undefined);
   }, []);
 
   // A source or channel saved another way (a preset import, the settings form) clears a
@@ -271,13 +276,20 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
     if (!bootstrapped || started.current || !desktop) return;
     started.current = true;
     void (async () => {
-      let state: UpdateState | null = null;
+      let state: UpdateState;
       try {
         state = await command<UpdateState>("get_launcher_update_state");
       } catch {
-        state = null;
+        // A previous install may have failed. Never cover its reason with a new offer.
+        return;
       }
       if (!mounted.current) return;
+      if (state?.failure) {
+        // Leave the reason in Settings too. Do not cover it with the same update offer.
+        setFailure(state.failure);
+        setStatus({ key: "installFailed", error: new LauncherError(state.failure) });
+        return;
+      }
       if (state?.check) {
         resultSource.current = preferenceKey;
         setResult(state.check);
@@ -308,9 +320,9 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
   }, [bootstrapped, check, config.checkForUpdates, preferenceKey, pollMs]);
 
   const value = useMemo<LauncherUpdates>(() => ({
-    result, status, progress, checking, installing, notice,
+    result, status, progress, checking, installing, notice, failure,
     check: () => check(false), install, cancel, sourceChanged, dismissNotice, guardInstall,
-  }), [result, status, progress, checking, installing, notice, check, install, cancel, sourceChanged, dismissNotice, guardInstall]);
+  }), [result, status, progress, checking, installing, notice, failure, check, install, cancel, sourceChanged, dismissNotice, guardInstall]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
@@ -333,7 +345,7 @@ export function UpdateNoticeBridge({ launcherNoticeHidden = false }: { launcherN
   const { t } = useTranslation();
   const { notice: launcherNotice, preparing, running } = useLauncher();
   const { stage: introStage } = useIntroStage();
-  const { notice, dismissNotice, guardInstall } = useLauncherUpdates();
+  const { notice, failure, dismissNotice, guardInstall } = useLauncherUpdates();
   const { requestLeave } = useLeaveGuardController();
   useEffect(() => {
     guardInstall(() => requestLeave("install"));
@@ -344,6 +356,15 @@ export function UpdateNoticeBridge({ launcherNoticeHidden = false }: { launcherN
   // HSR shows it only while no session runs (StartupUpdateNotice Visible()).
   const waiting = introStage !== "off" || (Boolean(launcherNotice) && !launcherNoticeHidden) || preparing || running.length > 0;
   useEffect(() => {
+    if (failure) {
+      if (!waiting) notify({
+        id: "launcher-update",
+        kind: "error",
+        message: t(`shell:errors.${failure}`),
+        onDismiss: dismissNotice,
+      });
+      return;
+    }
     if (!notice) {
       dismiss("launcher-update");
       return;
@@ -379,7 +400,7 @@ export function UpdateNoticeBridge({ launcherNoticeHidden = false }: { launcherN
       },
       onDismiss: dismissNotice,
     });
-  }, [notice, waiting, dismissNotice, dismiss, notify, t]);
+  }, [notice, failure, waiting, dismissNotice, dismiss, notify, t]);
   return dialog ? (
     <UpdateDialog
       open={dialog.open}

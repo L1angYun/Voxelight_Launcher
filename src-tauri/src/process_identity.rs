@@ -17,9 +17,18 @@ pub(crate) enum Liveness {
     Unknown,
 }
 
+/// Only an empty Restart Manager list permits replacement. A process whose
+/// image cannot be identified is busy too, even if its PID has since changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExecutableUse {
+    Free,
+    Busy,
+    Launcher,
+}
+
 #[cfg(windows)]
 mod win32 {
-    use super::{Identity, Liveness};
+    use super::{ExecutableUse, Identity, Liveness};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::time::Duration;
     use windows::core::HRESULT;
@@ -169,9 +178,29 @@ mod win32 {
         restartable: i32,
     }
 
+    pub(super) fn runs_image(who: Identity, executable: &std::path::Path) -> bool {
+        use std::os::windows::ffi::OsStringExt;
+        use windows::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
+
+        // Check creation time and image on the same handle. A failed query
+        // or an alternate spelling can only delay the refusal, never permit installation.
+        let Ok(process) = open(who) else { return false };
+        let mut path = vec![0u16; 32768];
+        let mut length = path.len() as u32;
+        // The handle is owned here and the buffer holds length UTF-16 units.
+        let result = unsafe {
+            QueryFullProcessImageNameW(
+                HANDLE(process.as_raw_handle()), PROCESS_NAME_WIN32,
+                windows::core::PWSTR(path.as_mut_ptr()), &mut length,
+            )
+        };
+        result.is_ok() && std::ffi::OsString::from_wide(&path[..length as usize])
+            .eq_ignore_ascii_case(executable.as_os_str())
+    }
+
     /// The processes using `executable`, as the installer's Restart Manager
     /// check will see them, except `except`.
-    pub(super) fn other_users(executable: &std::path::Path, except: Option<Identity>) -> Result<bool, String> {
+    pub(super) fn other_users(executable: &std::path::Path, except: Option<Identity>) -> Result<ExecutableUse, String> {
         use std::os::windows::ffi::OsStrExt;
         #[link(name = "Rstrtmgr")]
         unsafe extern "system" {
@@ -218,9 +247,18 @@ mod win32 {
                 let started = |info: &ProcessInfo| {
                     (u64::from(info.process.started.dwHighDateTime) << 32) | u64::from(info.process.started.dwLowDateTime)
                 };
-                return Ok(list.iter().any(|info| {
-                    except.is_none_or(|me| info.process.pid != me.pid || started(info) != me.created)
-                }));
+                let mut usage = ExecutableUse::Free;
+                for info in &list {
+                    let who = Identity { pid: info.process.pid, created: started(info) };
+                    if Some(who) == except {
+                        continue;
+                    }
+                    if runs_image(who, executable) {
+                        return Ok(ExecutableUse::Launcher);
+                    }
+                    usage = ExecutableUse::Busy;
+                }
+                return Ok(usage);
             }
             if status != ERROR_MORE_DATA {
                 return Err(failed("list", status));
@@ -329,8 +367,8 @@ pub(crate) fn user_environment() -> Option<Vec<(std::ffi::OsString, std::ffi::Os
     }
 }
 
-/// Whether any process other than `except` uses `executable` (fails closed).
-pub(crate) fn other_users(executable: &std::path::Path, except: Option<Identity>) -> Result<bool, String> {
+/// How processes other than `except` use `executable` (fails closed).
+pub(crate) fn other_users(executable: &std::path::Path, except: Option<Identity>) -> Result<ExecutableUse, String> {
     #[cfg(windows)]
     {
         win32::other_users(executable, except)
@@ -396,6 +434,15 @@ mod tests {
     }
 
     #[test]
+    fn aurora_identifies_the_running_image_only_for_the_matching_process() {
+        let me = current().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        assert!(win32::runs_image(me, &exe));
+        assert!(!win32::runs_image(Identity { created: me.created + 1, ..me }, &exe));
+        assert!(!win32::runs_image(me, std::path::Path::new(r"D:\Aurora\launcher.exe")));
+    }
+
+    #[test]
     fn restart_manager_sees_other_users_of_a_running_executable() {
         // Other tests start this test binary too, so the check runs in a copy that nobody else uses.
         const CHILD: &str = "VOXELIGHT_RESTART_MANAGER_CHILD";
@@ -429,20 +476,20 @@ mod tests {
         }
         // A virus scanner can still be reading the new copy.
         let alone = (0..100).any(|_| {
-            let alone = other_users(&exe, Some(me)) == Ok(false);
+            let alone = other_users(&exe, Some(me)) == Ok(ExecutableUse::Free);
             if !alone {
                 std::thread::sleep(Duration::from_millis(100));
             }
             alone
         });
         assert!(alone, "only this test process uses its binary");
-        assert_eq!(other_users(&exe, None), Ok(true), "without the exception it is in use");
+        assert_eq!(other_users(&exe, None), Ok(ExecutableUse::Launcher), "without the exception it is in use");
         let reused = Identity { created: me.created + 1, ..me };
-        assert_eq!(other_users(&exe, Some(reused)), Ok(true), "the same PID with another start time is another process");
+        assert_eq!(other_users(&exe, Some(reused)), Ok(ExecutableUse::Launcher), "the same PID with another start time is another process");
         let unused = std::env::temp_dir().join(format!("vx-rm-{}.exe", uuid::Uuid::new_v4().simple()));
         std::fs::write(&unused, b"not running").unwrap();
         let result = other_users(&unused, None);
         let _ = std::fs::remove_file(&unused);
-        assert_eq!(result, Ok(false));
+        assert_eq!(result, Ok(ExecutableUse::Free));
     }
 }

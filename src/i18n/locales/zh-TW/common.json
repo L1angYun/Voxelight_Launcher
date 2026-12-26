@@ -47,6 +47,8 @@
     "waitingForSave": "變更仍在儲存中，儲存完成後將離開此頁面。",
     "sectionDescription": "切換到其他分組前儲存變更，或捨棄這些變更。",
     "sectionWaitingForSave": "變更仍在儲存中，儲存完成後將切換分組。",
+    "closeDescription": "關閉啟動器前，請儲存或捨棄變更。",
+    "closeWaitingForSave": "正在儲存變更，儲存後將關閉啟動器。",
     "installDescription": "安裝更新會關閉啟動器。先儲存變更，或放棄這些變更。",
     "installStay": "暫不安裝",
     "installWaitingForSave": "變更仍在儲存中，儲存完成後開始安裝更新。"

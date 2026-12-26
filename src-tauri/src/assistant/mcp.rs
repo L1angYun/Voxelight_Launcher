@@ -85,9 +85,9 @@ pub struct McpService {
     /// MAX_TOOL_SLOTS slots, shared by every run of the server.
     tool_slots: Arc<Semaphore>,
     tool_deadline: Duration,
-    /// How long start() waits, holding the service lock, before it records a new server.
+    /// Signal the test while start holds the service lock, before publishing the server.
     #[cfg(test)]
-    start_pause: Duration,
+    start_pause: Option<(std::sync::mpsc::SyncSender<()>, Duration)>,
     /// How long every read tool waits before it runs.
     #[cfg(test)]
     read_pause: Duration,
@@ -190,7 +190,7 @@ impl McpService {
             tool_slots: Arc::new(Semaphore::new(MAX_TOOL_SLOTS)),
             tool_deadline,
             #[cfg(test)]
-            start_pause: Duration::ZERO,
+            start_pause: None,
             #[cfg(test)]
             read_pause: Duration::ZERO,
         }
@@ -250,7 +250,10 @@ impl McpService {
             .map(|value| mask_token(&value.token))
             .unwrap_or_else(|_| "******".into());
         #[cfg(test)]
-        thread::sleep(self.start_pause);
+        if let Some((entered, pause)) = &self.start_pause {
+            let _ = entered.send(());
+            thread::sleep(*pause);
+        }
         *guard = Some(RunningMcp {
             port: bound_port,
             credentials,
@@ -366,8 +369,10 @@ impl McpService {
     }
 
     #[cfg(test)]
-    pub(crate) fn pause_starts(&mut self, pause: Duration) {
-        self.start_pause = pause;
+    pub(crate) fn pause_starts(&mut self, pause: Duration) -> std::sync::mpsc::Receiver<()> {
+        let (entered, waiting) = std::sync::mpsc::sync_channel(0);
+        self.start_pause = Some((entered, pause));
+        waiting
     }
 
     #[cfg(test)]

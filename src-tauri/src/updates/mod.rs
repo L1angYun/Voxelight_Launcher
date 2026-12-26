@@ -259,6 +259,7 @@ struct CheckResult {
 /// a URL, hash or path: the download uses the package of the last check.
 #[derive(Default)]
 pub(crate) struct UpdateService {
+    failure: std::sync::Mutex<Option<&'static str>>,
     rate_limit: checker::RateLimit,
     check: std::sync::Mutex<CheckResult>,
     staged: tokio::sync::Mutex<Option<Staged>>,
@@ -403,6 +404,10 @@ impl CheckResult {
 }
 
 impl UpdateService {
+    pub(crate) fn on_startup(failure: Option<&'static str>) -> Self {
+        Self { failure: std::sync::Mutex::new(failure), ..Self::default() }
+    }
+
     /// A factory reset can commit a new channel while a transfer owns the slot.
     /// Cancel slow reads, then wait for any final publication before dropping it.
     pub(crate) async fn reset_channel(&self, saved: &str) {
@@ -598,6 +603,8 @@ pub(crate) async fn download_launcher_update(
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UpdateState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<&'static str>,
     current_version: String,
     /// The last check, if it used the source saved now.
     check: Option<UpdateView>,
@@ -615,6 +622,14 @@ pub(crate) fn state_with(
     service: &UpdateService,
     servers: &crate::server_manager::ServerRegistry,
 ) -> Result<UpdateState, String> {
+    // A failed hand-off belongs to the previous session. Deliver it even
+    // when this session cannot yet determine whether installing is safe.
+    if let Some(reason) = service.failure.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        return Ok(UpdateState {
+            failure: Some(reason), current_version: current_version_string(),
+            check: None, download: "idle", staged: None, busy: Some(reason),
+        });
+    }
     let cfg = state.snapshot()?.config;
     let preference = Preference::parse(&cfg.update_source);
     let channel = Channel::effective(&cfg.update_channel);
@@ -641,7 +656,7 @@ pub(crate) fn state_with(
         Err(_) => Some("update.tasksRunning"),
         Ok(_) => install::busy_reason(activity(state, service, servers)?),
     };
-    Ok(UpdateState { current_version: current_version_string(), check, download, staged, busy })
+    Ok(UpdateState { failure: None, current_version: current_version_string(), check, download, staged, busy })
 }
 
 /// What the backend still holds for this session, for a window that reloads.
@@ -759,7 +774,7 @@ pub(crate) fn hold_idle<'a>(
     servers: &'a crate::server_manager::ServerRegistry,
     executable: &std::path::Path,
     me: crate::process_identity::Identity,
-    others: impl Fn(&std::path::Path, Option<crate::process_identity::Identity>) -> Result<bool, String>,
+    others: impl Fn(&std::path::Path, Option<crate::process_identity::Identity>) -> Result<crate::process_identity::ExecutableUse, String>,
 ) -> AppResult<InstallGate<'a>> {
     use crate::errors::AppError;
     use std::sync::atomic::Ordering;
@@ -773,9 +788,11 @@ pub(crate) fn hold_idle<'a>(
         .compare_exchange(IDLE, INSTALLING, Ordering::SeqCst, Ordering::SeqCst)
         .map_err(|_| AppError::new("update.downloading"))?;
     let gate = InstallGate { _operation: operation, _servers: server_lock, service };
+    use crate::process_identity::ExecutableUse;
     match others(executable, Some(me)) {
-        Ok(false) => Ok(gate),
-        Ok(true) => Err(AppError::new("update.otherInstance")),
+        Ok(ExecutableUse::Free) => Ok(gate),
+        Ok(ExecutableUse::Launcher) => Err(AppError::new("update.otherInstance")),
+        Ok(ExecutableUse::Busy) => Err(AppError::new("update.fileBusy")),
         Err(detail) => Err(AppError::new("update.otherInstanceUnknown").with_detail(detail)),
     }
 }
@@ -834,7 +851,9 @@ pub(crate) async fn install_launcher_update_and_exit(
             let (error_text, logs_text) = (bounded(error_text)?, bounded(logs_text)?);
             let executable = std::env::current_exe().map_err(|_| AppError::new("update.handOffFailed"))?;
             let parent = install::current_identity()?;
-            let gate = hold_idle(&state, &service, &servers, &executable, parent, crate::process_identity::other_users)?;
+            let gate = hold_idle(&state, &service, &servers, &executable, parent, |path, except| {
+                helper::check_users(&helper::System::default(), path, except)
+            })?;
             let mut slot = service.staged.lock().await;
             let (staged, helper_exe) = prepare_hand_off(&state, &mut slot, &executable)?;
             let command = install::helper_command(&helper_exe, &staged.update, parent, &executable, &error_text, &logs_text);
@@ -846,7 +865,6 @@ pub(crate) async fn install_launcher_update_and_exit(
                 return Err(AppError::new("update.handOffFailed").with_detail(error));
             }
             staged.update.hand_off();
-            state.control.unbind_events();
             // Keep the locks and the INSTALLING state for the rest of this process's life.
             std::mem::forget(gate);
             app.exit(0);
