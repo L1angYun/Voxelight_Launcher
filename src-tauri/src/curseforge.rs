@@ -1626,6 +1626,7 @@ pub(crate) async fn install_curseforge(
                 changed_count: 0,
                 already_installed: true,
                 kept_files: Vec::new(),
+                verified_updates: Vec::new(),
             });
         }
         let prepared = prepare_install(
@@ -1658,6 +1659,7 @@ pub(crate) async fn install_curseforge(
                 changed_count: 0,
                 already_installed: true,
                 kept_files: Vec::new(),
+                verified_updates: Vec::new(),
             });
         }
         let installed = install_prepared(
@@ -1772,6 +1774,7 @@ pub(crate) async fn replace_with_file(
         changed_count: usize::from(written),
         already_installed: false,
         kept_files: Vec::new(),
+        verified_updates: Vec::new(),
     })
 }
 

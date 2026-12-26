@@ -328,7 +328,8 @@ async fn stage_updates(
     batch.save(&transaction)?;
     let work = transaction.join("work");
     let mut prepared = std::collections::BTreeMap::new();
-    let mut result = UpdateResult::default();
+    let mut verified = std::collections::BTreeSet::new();
+    let mut failures = Vec::new();
     for (index, item) in updates.iter().enumerate() {
         let kind = ResourceKind::parse(&item.resource_type)?;
         let folder = kind.folder();
@@ -346,19 +347,37 @@ async fn stage_updates(
                     let root = resource_history::history_root(&directory)?;
                     let path = resource_history::journal_path(&root, &id)?;
                     let journal = resource_history::read_journal(&path, &directory)?;
-                    batch.record(kind.folder(), &item.file_name, &install.name, journal.projects, install.kept_files,
-                        &journal.before, &journal.after)?;
+                    if !batch.record(folder, &item.file_name, &install.name, journal.projects,
+                        install.kept_files, &journal.before, &journal.after)?
+                    {
+                        // Never publish a working copy we could not restore.
+                        crate::resource_transactions::rollback(&directory, &id)?;
+                        failures.push((index, expected(crate::errors::RESOURCE_PLAN_CHANGED)));
+                        continue;
+                    }
+                    verified.extend(install.verified_updates.into_iter().map(|(file, id)| (folder, file, id)));
                 }
             }
             Err(error) => {
-                result.failed.push(index);
-                result.failure.get_or_insert(error);
-                if state.control.checkpoint().await.is_err() {
-                    result.failed.extend(index + 1..updates.len());
+                failures.push((index, error));
+                if let Err(cancelled) = state.control.checkpoint().await {
+                    failures.extend((index + 1..updates.len()).map(|i| (i, expected(cancelled.clone()))));
                     break;
                 }
             }
         }
+    }
+    let mut result = UpdateResult::default();
+    for (index, error) in failures {
+        let item = &updates[index];
+        let folder = ResourceKind::parse(&item.resource_type)?.folder();
+        if matches!(item.source.as_deref(), None | Some("modrinth"))
+            && verified.contains(&(folder, item.file_name.clone(), item.new_version_id.clone()))
+        {
+            continue;
+        }
+        result.failed.push(index);
+        result.failure.get_or_insert(error);
     }
     if !batch.items.is_empty() {
         batch.prepare(&transaction)?;

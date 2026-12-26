@@ -592,6 +592,7 @@ where
             changed_count: 0,
             already_installed: true,
             kept_files: Vec::new(),
+            verified_updates: Vec::new(),
         });
     }
     let entries = entries.as_slice();
@@ -703,6 +704,7 @@ where
         already_installed: false,
         kept_files: entries.iter().filter_map(|entry| entry.keep.as_ref())
             .map(|name| format!("{}/{name}", kind.folder())).collect(),
+        verified_updates: Vec::new(),
     })
 }
 
@@ -1429,6 +1431,7 @@ async fn install_from_scan(
             changed_count: 0,
             already_installed: true,
             kept_files: Vec::new(),
+            verified_updates: Vec::new(),
         });
     }
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
@@ -1459,7 +1462,12 @@ async fn install_from_scan(
             })
         }
     };
-    install_entries(
+    // Each removal belongs to the same identified project and enabled
+    // state as its replacement. Only return this proof after verification.
+    let verified = entries.iter().flat_map(|entry| {
+        entry.remove.iter().map(|(name, _)| (name.clone(), entry.source.id.clone()))
+    }).collect();
+    let mut install = install_entries(
         state,
         directory,
         name,
@@ -1472,7 +1480,9 @@ async fn install_from_scan(
         reuse,
         download,
     )
-    .await
+    .await?;
+    install.verified_updates = verified;
+    Ok(install)
 }
 
 /// Stages a copy of `directory`, lets `apply` change the copy (moving every

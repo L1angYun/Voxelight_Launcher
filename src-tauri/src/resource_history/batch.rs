@@ -119,15 +119,20 @@ impl Batch {
         }
     }
 
-    /// Each provider has already verified its change in the private working copy.
-    /// Keep only the endpoints of a chain, including files changed as dependencies.
+    /// A successful selection reserves its destinations and the unchanged
+    /// dependencies its provider verified. Reject a later conflicting plan
+    /// while it can still be rolled back in the private working copy.
     pub(crate) fn record(
         &mut self, folder: &str, file_name: &str, name: &str, projects: Vec<String>,
         kept: Vec<String>, before: &[FileRecord], after: &[FileRecord],
-    ) -> Result<(), String> {
-        let paths = changed(before, after);
+    ) -> Result<bool, String> {
+        let paths: BTreeSet<_> = changed(before, after).into_iter()
+            .map(|path| format!("{folder}/{path}")).collect();
         if paths.is_empty() {
-            return Ok(());
+            return Ok(true);
+        }
+        if self.items.iter().any(|item| !paths.is_disjoint(&item.paths) || !paths.is_disjoint(&item.kept)) {
+            return Ok(false);
         }
         let state = self.folders.entry(folder.to_owned()).or_insert_with(|| Folder {
             before: before.to_vec(), after: before.to_vec(),
@@ -138,11 +143,10 @@ impl Batch {
         state.after = after.to_vec();
         self.items.push(Item {
             name: name.into(), file_name: format!("{folder}/{file_name}"), projects,
-            paths: paths.into_iter().map(|path| format!("{folder}/{path}")).collect(),
-            kept: kept.into_iter().collect(),
+            paths, kept: kept.into_iter().collect(),
             shared: false, undone: false,
         });
-        Ok(())
+        Ok(true)
     }
 
     // Two mods that merely use the same unchanged library remain independent.

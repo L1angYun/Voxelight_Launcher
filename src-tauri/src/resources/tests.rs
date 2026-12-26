@@ -1125,6 +1125,7 @@ fn resource_creation_records_the_instance_in_history() {
             name: "Example".into(), file_name: "file.jar".into(), path: "mods/file.jar".into(),
             warning: None, update_id: None, dependency_count: 0, changed_count: 1, already_installed: false,
             kept_files: Vec::new(),
+            verified_updates: Vec::new(),
         }) },
     )).unwrap();
     finish_resource_task(&state, &task, None);
@@ -2527,6 +2528,50 @@ fn aurora_pin(version: &mut serde_json::Value, id: &str) {
     }]);
 }
 
+#[test]
+fn aurora_review_later_plan_cannot_reverse_an_update_or_its_pinned_requirement() {
+    for pin_first in [false, true] {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("a1.jar"), b"a1").unwrap();
+        fs::write(directory.join("n1.jar"), b"n1").unwrap();
+        let downloads = if pin_first { vec!["n2", "a2"] } else { vec!["a2", "a1", "n2"] };
+        let cdn = RangeServer::new(downloads.into_iter().map(|id| Scripted::ok(id.as_bytes(), "\"a\"")).collect());
+        let a1 = aurora_version("a1", "Aurora", 1, &cdn);
+        let a2 = aurora_version("a2", "Aurora", 2, &cdn);
+        let n1 = aurora_version("n1", "Night", 1, &cdn);
+        let mut n2 = aurora_version("n2", "Night", 2, &cdn);
+        aurora_pin(&mut n2, "a1");
+        let local = json(serde_json::json!({
+            format!("{:x}", Sha512::digest(b"a1")): a1,
+            format!("{:x}", Sha512::digest(b"a2")): a2,
+            format!("{:x}", Sha512::digest(b"n1")): n1,
+            format!("{:x}", Sha512::digest(b"n2")): n2,
+        }));
+        let mut updates = vec![aurora_request("a1.jar", "a2"), aurora_request("n1.jar", "n2")];
+        let api = RangeServer::new(if pin_first {
+            updates.reverse();
+            vec![local.clone(), json(n2), json(a1), local, json(a2)]
+        } else {
+            vec![local.clone(), json(a2), local, json(n2), json(a1)]
+        });
+        let endpoints = Endpoints::set(&state, &api, &cdn);
+        let result = c8_runtime().block_on(crate::resource_updates::update_resources_for_state(
+            &state, "fabric-test".into(), None, updates,
+        )).unwrap();
+        assert_eq!(result.failed, [1], "pin_first={pin_first}, {:?}", result.failure);
+        assert_eq!(result.failure.unwrap().code, "resource.planChanged");
+        assert_eq!(directory.join("a1.jar").exists(), pin_first);
+        assert_eq!(directory.join("a2.jar").exists(), !pin_first);
+        assert_eq!(directory.join("n2.jar").exists(), pin_first);
+        assert_eq!(resource_transactions::history(&directory).unwrap()[0].items.len(), 1);
+        drop(endpoints);
+        drop(state);
+        cleanup_fixture(root);
+    }
+}
+
 fn aurora_curseforge_request() -> crate::resource_updates::UpdateRequest {
     serde_json::from_value(serde_json::json!({
         "fileName": "old.jar", "resourceType": "mod", "newVersionId": "1001",
@@ -2607,6 +2652,37 @@ fn aurora_review_locked_shader_does_not_stop_independent_curseforge_updates() {
         assert_eq!(result.failed, if selected { vec![0] } else { vec![] });
         assert_eq!(fs::read(directory.join("new.jar")).unwrap(), b"new");
         drop(lock);
+        drop(endpoints);
+        drop(state);
+        cleanup_fixture(root);
+    }
+}
+
+#[test]
+fn aurora_review_only_the_requested_dependency_version_clears_a_failure() {
+    for requested in ["a3", "a2"] {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("a1.jar"), b"a1").unwrap();
+        fs::write(directory.join("n1.jar"), b"n1").unwrap();
+        let cdn = RangeServer::new(vec![Scripted::ok(b"a2", "\"a\""), Scripted::ok(b"n2", "\"n\"")]);
+        let mut n2 = aurora_version("n2", "Night", 2, &cdn);
+        aurora_pin(&mut n2, "a2");
+        let api = RangeServer::new(vec![
+            json(serde_json::json!({})),
+            json(serde_json::json!({
+                format!("{:x}", Sha512::digest(b"a1")): aurora_version("a1", "Aurora", 1, &cdn),
+                format!("{:x}", Sha512::digest(b"n1")): aurora_version("n1", "Night", 1, &cdn),
+            })), json(n2), json(aurora_version("a2", "Aurora", 2, &cdn)),
+        ]);
+        let endpoints = Endpoints::set(&state, &api, &cdn);
+        let result = c8_runtime().block_on(crate::resource_updates::update_resources_for_state(
+            &state, "fabric-test".into(), None, vec![aurora_request("a1.jar", requested), aurora_request("n1.jar", "n2")],
+        )).unwrap();
+        assert_eq!(fs::read(directory.join("a2.jar")).unwrap(), b"a2");
+        assert_eq!(result.failed, if requested == "a3" { vec![0] } else { vec![] });
+        assert_eq!(result.failure.is_some(), requested == "a3");
         drop(endpoints);
         drop(state);
         cleanup_fixture(root);
