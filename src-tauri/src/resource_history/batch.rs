@@ -139,7 +139,7 @@ impl Batch {
         self.items.push(Item {
             name: name.into(), file_name: format!("{folder}/{file_name}"), projects,
             paths: paths.into_iter().map(|path| format!("{folder}/{path}")).collect(),
-            kept: kept.into_iter().map(|path| format!("{folder}/{path}")).collect(),
+            kept: kept.into_iter().collect(),
             shared: false, undone: false,
         });
         Ok(())

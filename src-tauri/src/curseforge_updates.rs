@@ -94,6 +94,7 @@ pub(crate) async fn update_one(
     resource_type: &str,
     file_name: &str,
     new_file_id: u64,
+    live_game: Option<&Path>,
 ) -> AppResult<ResourceInstall> {
     validate_id(file_name)?;
     if !(1..=u64::from(u32::MAX)).contains(&new_file_id) {
@@ -125,9 +126,11 @@ pub(crate) async fn update_one(
         return Err(crate::errors::resources::no_compatible_version(minecraft, loader));
     }
     let game_dir = directory.parent().ok_or("目标游戏目录无效")?;
-    check_dependencies(state, &client, &key, &file, game_dir, minecraft, detected).await?;
+    let kept = check_dependencies(state, &client, &key, &file, game_dir, minecraft, detected, live_game).await?;
     let local = locals.first().ok_or("待更新资源不存在")?;
-    Ok(replace_with_file(state, directory, kind, &project, &file, local, enabled).await?)
+    let mut install = replace_with_file(state, directory, kind, &project, &file, local, enabled).await?;
+    install.kept_files = kept;
+    Ok(install)
 }
 
 /// The readable label of the CurseForge file an update will install. The local

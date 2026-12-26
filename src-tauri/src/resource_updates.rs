@@ -234,6 +234,7 @@ async fn update_file(
             state, directory, &target.minecraft, target.loader.as_deref(), target.detected_loader.as_deref(),
             kind, &request.resource_type, &request.file_name,
             request.new_file_id.ok_or_else(|| expected("CurseForge 文件标识无效"))?,
+            staged.and_then(|_| target.directory.parent()),
         ).await,
         Some(_) => Err(expected("资源来源无效")),
     }
@@ -276,13 +277,13 @@ pub(crate) async fn update_resources_for_state(
 ) -> AppResult<UpdateResult> {
     let _operation = state.operation.lock().await;
     require_resource_stopped(state, &version_id, instance_id.as_deref())?;
-    let first = updates.first().ok_or("Empty resource update")?;
-    let directory = history_target(state, &version_id, instance_id.as_deref(), ResourceKind::parse(&first.resource_type)?)?;
-    let game = directory.parent().ok_or("Invalid game folder")?;
-    crate::resource_transactions::require_no_resource_transaction(game)?;
+    if updates.is_empty() {
+        return Err("Empty resource update".into());
+    }
+    let game = crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())?;
     let total = updates.len();
     let task = state.control.begin("resource-update", &format!("batch:{total}"), "更新资源及必需前置")?;
-    let result = stage_updates(state, &version_id, instance_id.as_deref(), game, updates).await;
+    let result = stage_updates(state, &version_id, instance_id.as_deref(), &game, updates).await;
     let failure = match &result {
         Ok(done) => done.failure.as_ref(),
         Err(error) => Some(error),
@@ -290,6 +291,24 @@ pub(crate) async fn update_resources_for_state(
     let target = result.as_ref().ok().map(|outcome| format!("batch:{total}:{}", outcome.failed.len()));
     state.control.finish_with_target(&task, failure.map(|error| error.detail.as_deref().unwrap_or(&error.code)), target);
     result
+}
+
+async fn prepare_folder(
+    state: &Arc<LauncherState>, game: &Path, work: &Path, kind: ResourceKind,
+) -> AppResult<()> {
+    let from = crate::storage::safe_join(game, kind.folder())?;
+    crate::resource_transactions::require_no_pending(&from)?;
+    let control = state.clone();
+    let target = work.join(kind.folder());
+    // A failed copy must not look like an installed dependency inventory.
+    let scratch = work.join(format!("copy-{}", kind.folder()));
+    tokio::task::spawn_blocking(move || {
+        let files = crate::file_inventory::collect_files_controlled(&from, Some(&control))?;
+        crate::file_inventory::copy_snapshot_controlled(&from, &scratch, &files, Some(&control))?;
+        fs::rename(scratch, target).map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?.map_err(|error| {
+        if error == CANCELLED { expected(error) } else { AppError::new("resource.unavailable").with_detail(error) }
+    })
 }
 
 /// Providers inspect earlier successes, including dependencies, in a private
@@ -308,29 +327,20 @@ async fn stage_updates(
     let transaction = stage.path().to_owned();
     batch.save(&transaction)?;
     let work = transaction.join("work");
-    // CurseForge may check installed dependencies in the other two folders.
-    let all = updates.iter().any(|item| item.source.as_deref() == Some("curseforge"));
-    let kinds = [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader];
-    let folders: Vec<_> = kinds.into_iter().filter(|kind| {
-        all || updates.iter().any(|item| item.resource_type == kind.project_type())
-    }).collect();
-    let (source, target, control) = (game.to_owned(), work.clone(), state.clone());
-    tokio::task::spawn_blocking(move || -> Result<(), String> {
-        for kind in folders {
-            let from = crate::storage::safe_join(&source, kind.folder())?;
-            if from.try_exists().map_err(|error| error.to_string())? {
-                let files = crate::file_inventory::collect_files_controlled(&from, Some(&control))?;
-                crate::file_inventory::copy_snapshot_controlled(&from, &target.join(kind.folder()), &files, Some(&control))?;
-            }
-        }
-        Ok(())
-    }).await.map_err(|error| error.to_string())??;
-
+    let mut prepared = std::collections::BTreeMap::new();
     let mut result = UpdateResult::default();
     for (index, item) in updates.iter().enumerate() {
         let kind = ResourceKind::parse(&item.resource_type)?;
-        let directory = work.join(kind.folder());
-        match update_file(state, version, instance, kind, item, Some(&directory)).await {
+        let folder = kind.folder();
+        let directory = work.join(folder);
+        if let std::collections::btree_map::Entry::Vacant(slot) = prepared.entry(folder) {
+            slot.insert(prepare_folder(state, game, &work, kind).await);
+        }
+        let attempt = match &prepared[folder] {
+            Ok(()) => update_file(state, version, instance, kind, item, Some(&directory)).await,
+            Err(error) => Err(error.clone()),
+        };
+        match attempt {
             Ok(install) => {
                 if let Some(id) = install.update_id {
                     let root = resource_history::history_root(&directory)?;
@@ -352,7 +362,6 @@ async fn stage_updates(
     }
     if !batch.items.is_empty() {
         batch.prepare(&transaction)?;
-        crate::resource_transactions::require_no_resource_transaction(game)?;
         // The empty staged record is sufficient until publish writes the
         // complete intent. The stage must outlive any interrupted file move.
         stage.preserve();

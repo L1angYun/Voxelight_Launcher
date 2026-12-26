@@ -475,49 +475,45 @@ async fn installed_dependencies(
     Ok(group_installed(identified, preferred))
 }
 
-fn local_enabled_hashes(
-    game_dir: &Path,
-    checkpoint: &dyn Fn() -> Result<(), String>,
-) -> Result<HashMap<u64, HashSet<String>>, String> {
-    let mut output = HashMap::new();
-    for (class, folder, extension) in [
-        (6, "mods", ".jar"),
-        (12, "resourcepacks", ".zip"),
-        (6552, "shaderpacks", ".zip"),
-    ] {
+// Consult previous successes in the private copy first. An unselected
+// directory is read directly, and only for dependencies that need it.
+fn dependency_directory(game: &Path, live_game: Option<&Path>, kind: ResourceKind) -> Result<PathBuf, String> {
+    let staged = safe_join(game, kind.folder())?;
+    if let Some(live) = live_game {
+        if !staged.try_exists().map_err(|error| error.to_string())? {
+            return safe_join(live, kind.folder());
+        }
+    }
+    Ok(staged)
+}
+
+async fn enabled_hashes(
+    state: &LauncherState, directory: PathBuf, kind: ResourceKind,
+) -> Result<HashMap<String, String>, String> {
+    let checkpoint = state.control.blocking_checkpoint();
+    tokio::task::spawn_blocking(move || {
+        let mut known = HashMap::new();
         checkpoint()?;
-        let directory = safe_join(game_dir, folder)?;
-        let mut known = HashSet::new();
-        if directory.exists() {
-            for entry in fs::read_dir(&directory).map_err(|_| "无法读取本地依赖目录")? {
-                checkpoint()?;
-                let path = entry.map_err(|_| "读取本地依赖失败")?.path();
-                let metadata = fs::symlink_metadata(&path).map_err(|_| "读取依赖信息失败")?;
-                if !metadata.is_file() {
-                    continue;
-                }
-                let mut linked = metadata.file_type().is_symlink();
-                #[cfg(windows)]
-                {
-                    use std::os::windows::fs::MetadataExt;
-                    linked |= metadata.file_attributes() & 0x400 != 0;
-                }
-                if linked
-                    || !path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|s| s.to_ascii_lowercase().ends_with(extension))
-                {
-                    continue;
-                }
-                let (a, b, _) = file_hashes_checked(&path, checkpoint)?;
-                known.insert(format!("1:{a}"));
-                known.insert(format!("2:{b}"));
+        if !directory.try_exists().map_err(|error| error.to_string())? {
+            return Ok(known);
+        }
+        for entry in fs::read_dir(&directory).map_err(|error| error.to_string())? {
+            checkpoint()?;
+            let path = entry.map_err(|error| error.to_string())?.path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()).filter(|name| kind.accepts(name)) else {
+                continue;
+            };
+            let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+            if !metadata.is_file() || crate::storage::linked(&metadata) {
+                continue;
+            }
+            let (a, b, _) = file_hashes_checked(&path, &checkpoint)?;
+            for hash in [format!("1:{a}"), format!("2:{b}")] {
+                known.insert(hash, format!("{}/{name}", kind.folder()));
             }
         }
-        output.insert(class, known);
-    }
-    Ok(output)
+        Ok(known)
+    }).await.map_err(|error| error.to_string())?
 }
 
 pub(crate) async fn check_dependencies(
@@ -528,22 +524,20 @@ pub(crate) async fn check_dependencies(
     game_dir: &Path,
     minecraft: &str,
     loader: Option<&str>,
-) -> Result<(), String> {
+    live_game: Option<&Path>,
+) -> Result<Vec<String>, String> {
     if !selected
         .dependencies
         .iter()
         .any(|d| d.relation_type == 3 || d.relation_type == 5)
     {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    crate::resource_transactions::require_no_resource_transaction(game_dir)?;
-    let directory = game_dir.to_owned();
-    let checkpoint = state.control.blocking_checkpoint();
-    let installed = tokio::task::spawn_blocking(move || local_enabled_hashes(&directory, &checkpoint))
-        .await
-        .map_err(|_| "读取依赖时出现异常")??;
+    crate::resource_transactions::require_no_resource_transaction(live_game.unwrap_or(game_dir))?;
+    let mut installed = HashMap::new();
+    let mut kept = Vec::new();
     let mut enabled_projects = HashMap::new();
-    let mut conflict_hashes = HashSet::new();
+    let mut conflict_hashes = HashMap::new();
     let mut scanned_projects = false;
     let mut pending: VecDeque<Dependency> = selected.dependencies.clone().into();
     let mut visited = HashSet::new();
@@ -573,7 +567,10 @@ pub(crate) async fn check_dependencies(
             // enabled on disk. Identify all three folders once per update.
             if !scanned_projects {
                 for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
-                    let directory = safe_join(game_dir, kind.folder())?;
+                    let directory = dependency_directory(game_dir, live_game, kind)?;
+                    if let std::collections::hash_map::Entry::Vacant(slot) = installed.entry(class_id(kind.project_type())?) {
+                        slot.insert(enabled_hashes(state, directory.clone(), kind).await?);
+                    }
                     enabled_projects.extend(installed_dependencies(state, client, key, &directory, kind, None).await?);
                 }
                 // Only search file lists if some enabled bytes remain unidentified.
@@ -581,8 +578,8 @@ pub(crate) async fn check_dependencies(
                     .filter_map(|(_, file)| file.hashes.iter().find(|hash| hash.algo == 1))
                     .map(|hash| format!("1:{}", hash.value.to_ascii_lowercase()))
                     .collect();
-                if installed.values().flatten().any(|hash| hash.starts_with("1:") && !identified.contains(hash)) {
-                    conflict_hashes.extend(installed.values().flatten().cloned());
+                if installed.values().flat_map(|files| files.keys()).any(|hash| hash.starts_with("1:") && !identified.contains(hash)) {
+                    conflict_hashes.extend(installed.values().flat_map(|files| files.clone()));
                 }
                 scanned_projects = true;
             }
@@ -596,6 +593,12 @@ pub(crate) async fn check_dependencies(
         let (hashes, game_version, dependency_loader) = if incompatible {
             (Some(&conflict_hashes), "", None)
         } else {
+            if let Some(kind) = kind_for_class(class) {
+                if let std::collections::hash_map::Entry::Vacant(slot) = installed.entry(class) {
+                    let directory = dependency_directory(game_dir, live_game, kind)?;
+                    slot.insert(enabled_hashes(state, directory, kind).await?);
+                }
+            }
             (installed.get(&class), minecraft, (class == 6).then_some(loader).flatten())
         };
         let known = hashes.filter(|hashes| !hashes.is_empty());
@@ -622,7 +625,8 @@ pub(crate) async fn check_dependencies(
                     if let Some(hashes) = known {
                         if let Ok(expected) = expected_hashes(&file) {
                             let best = expected.iter().find(|v| v.0 == 1).unwrap_or(&expected[0]);
-                            if hashes.contains(&format!("{}:{}", best.0, best.1)) {
+                            if let Some(path) = hashes.get(&format!("{}:{}", best.0, best.1)) {
+                                kept.push(path.clone());
                                 found = Some(file);
                                 break;
                             }
@@ -666,7 +670,7 @@ pub(crate) async fn check_dependencies(
             missing.join("、")
         ));
     }
-    Ok(())
+    Ok(kept)
 }
 
 #[allow(clippy::too_many_arguments)]

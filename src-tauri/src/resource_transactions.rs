@@ -701,7 +701,8 @@ where
         dependency_count,
         changed_count: changed,
         already_installed: false,
-        kept_files: entries.iter().filter_map(|entry| entry.keep.clone()).collect(),
+        kept_files: entries.iter().filter_map(|entry| entry.keep.as_ref())
+            .map(|name| format!("{}/{name}", kind.folder())).collect(),
     })
 }
 

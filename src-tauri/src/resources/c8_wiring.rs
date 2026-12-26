@@ -90,7 +90,9 @@ fn c8_curseforge_installs_and_updates_go_through_the_journaled_replace() {
     assert!(commit_compact.contains("resource_transactions::install_entries(state,directory,name,InstallSource::Curseforge,root_destination,projects,entries,kind,Some(progress),reuse,fetch,)"));
     let update = body(&curseforge, "pub(crate) async fn update_one(");
     assert!(update.find("identify(&client, &key, &locals)").unwrap() < update.find("get_pinned_file(").unwrap());
-    assert!(update.trim_end().ends_with("Ok(replace_with_file(state, directory, kind, &project, &file, local, enabled).await?)"));
+    assert!(update.contains("let mut install = replace_with_file(state, directory, kind, &project, &file, local, enabled).await?;"));
+    assert!(update.contains("install.kept_files = kept;"));
+    assert!(update.trim_end().ends_with("Ok(install)"));
     let replace = body(&curseforge, "async fn replace_with_file(");
     assert!(replace.find("require_no_pending(directory)").unwrap() < replace.find("stage_commit_checked(").unwrap());
     assert!(replace.contains("download(state, project, file, &next, kind, duplicates, reuse, None)"), "writes only into the staged copy");
