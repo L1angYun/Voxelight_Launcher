@@ -356,6 +356,7 @@ export function ServerList({ model, onImport }: {
                         ref={nameInput}
                         aria-label={t("multiplayer:fields.serverName")}
                         value={form.name}
+                        readOnly={formBusy}
                         maxLength={256}
                         required
                         onChange={(event) => setForm({ ...form, name: event.target.value })}
@@ -366,6 +367,7 @@ export function ServerList({ model, onImport }: {
                       <input
                         aria-label={t("multiplayer:fields.serverAddress")}
                         value={form.address}
+                        readOnly={formBusy}
                         maxLength={300}
                         required
                         placeholder="example.org:25565"

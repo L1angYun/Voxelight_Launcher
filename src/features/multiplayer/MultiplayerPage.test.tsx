@@ -993,6 +993,18 @@ describe("multiplayer", () => {
     expect(container.querySelector(".vx-managed-create, dialog[open]")).toBeNull();
   });
 
+  it("protects Aurora bookmark fields while saving", async () => {
+    await render();
+    await chooseServerMenu("Edit server");
+    const form = container.querySelector<HTMLFormElement>(".vx-server-form")!;
+    await fill("Server name", "Aurora");
+    commandMock.mockReturnValueOnce(new Promise(() => {}));
+    await click("Save server", form);
+    for (const label of ["Server name", "Server address"]) {
+      expect(form.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!.readOnly).toBe(true);
+    }
+  });
+
   it("confirms before switching servers when the settings draft is dirty", async () => {
     const second: ManagedServer = {
       ...managedFixture(),
