@@ -161,10 +161,10 @@ pub(crate) fn find(evidence: &Evidence, game: &Path) -> Option<Finding> {
     let texts = || [report, fatal, output, mixin].into_iter().filter(|text| !text.is_empty());
     // A report can blame a mod in general while the log says what stopped it.
     let found = texts().find_map(|text| {
-            // A warning after the record that ended the game can tell of a mod that was only optional.
+            // A later warning can be about an optional mod or a different write during shutdown.
             let record = same_record(text);
             let told = format!("{record}{}", without_warnings(&text[record.len()..]));
-            loader_message(&told, &mods).or_else(|| surroundings(text, evidence.jvm_arguments, &mods, game))
+            loader_message(&told, &mods).or_else(|| surroundings(text, &told, evidence.jvm_arguments, &mods, game))
         })
         .or_else(|| texts().find_map(|text| {
             let blamed = |text: &str| mismatch(text, evidence.loader, &mods).or_else(|| forge_failure(text, &mods)).or_else(|| code(text, &mods, game));
@@ -173,7 +173,10 @@ pub(crate) fn find(evidence: &Evidence, game: &Path) -> Option<Finding> {
             let record = same_record(text);
             blamed(record).or_else(|| (record.len() < text.len() && !record.contains(WALKTHROUGH))
                 .then(|| blamed(&without_warnings(&text[record.len()..]))).flatten())
-        }));
+        }))
+        // An I/O error reported only in a later warning is still useful if nothing explains the crash.
+        .or_else(|| texts().filter(|text| has_any(text, &WARNINGS))
+            .find_map(|text| disk_full(text).or_else(|| denied(text, game))));
     if found.is_some() { return found; }
     let silent = [report, fatal, output, mixin, native].iter().all(|text| text.is_empty()) && quiet_end(&log);
     if !silent { return None; }
@@ -311,11 +314,13 @@ fn unmarked_failure(line: &str) -> bool {
     java_message(line) || ["#@!@# ", "Game crashed!", "Exception in thread \"", "---- Minecraft Crash Report ----"].iter().any(|own| line.starts_with(own))
 }
 
+const WARNINGS: [&str; 2] = ["/WARN]", "/WARNING]"];
+
 /// The game goes on after a warning. Its record can be many lines long.
 fn without_warnings(log: &str) -> String {
     let mut warning = false;
     log.split_inclusive('\n').filter(|line| {
-        if starts_record(line) { warning = has_any(line, &["/WARN]", "/WARNING]"]); }
+        if starts_record(line) { warning = has_any(line, &WARNINGS); }
         else if unmarked_failure(line) { warning = false; }
         !warning
     }).collect()
@@ -935,14 +940,18 @@ fn broken_jar(text: &str, mods: &Mods) -> Option<Finding> {
 const DISK_FULL: [&str; 9] = ["No space left on device", "There is not enough space on the disk", "磁盘空间不足", "磁碟空間不足",
     "ディスクに十分な空き領域がありません", "디스크 공간이 부족", "Недостаточно места на диске", "Espacio en disco insuficiente", "空间不足"];
 
+fn disk_full(text: &str) -> Option<Finding> {
+    has_any(text, &DISK_FULL).then(|| Finding::new(Cause::DiskFull))
+}
+
 /// Causes outside a mod's code: the disk, memory, Java, a settings file, the driver.
-fn surroundings(text: &str, arguments: &str, mods: &Mods, game: &Path) -> Option<Finding> {
-    if has_any(text, &DISK_FULL) { return Some(Finding::new(Cause::DiskFull)); }
+fn surroundings(text: &str, without_later_warnings: &str, arguments: &str, mods: &Mods, game: &Path) -> Option<Finding> {
+    if let Some(found) = disk_full(without_later_warnings) { return Some(found); }
     // An impossible array is a mistake in the code that asked for it.
     if text.contains("OutOfMemoryError") && !text.contains("Requested array size exceeds VM limit") { return Some(out_of_memory(text, arguments, mods)); }
     if let Some(found) = wrong_java(text, mods) { return Some(found); }
     // A file that cannot be opened need not be damaged.
-    if let Some(found) = denied(text, game) { return Some(found); }
+    if let Some(found) = denied(without_later_warnings, game) { return Some(found); }
     if let Some(name) = between(text, "Failed loading config file ", " of type ").filter(|name| stays_inside(name)) {
         let id = after(text, " for modid ").map(|rest| words(first_line(rest)).next().unwrap_or_default().to_owned());
         let owner = id.as_deref().map(|id| mods.known(id).name);

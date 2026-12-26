@@ -432,6 +432,28 @@ fn reads_a_crash_of_java_itself() {
 }
 
 #[test]
+fn aurora_prefers_the_fatal_operation_to_a_later_io_warning() {
+    let pack = Pack::new().forge("aurora-lib.jar", "auroralib", "Aurora Lib", &["net/aurora/lib/Shapes.class"]);
+    let crash = "[12:00:00] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.IllegalStateException: x\n\tat net.aurora.lib.Shapes.a(Shapes.java:1)\n";
+    let denied = "[12:00:01] [Render thread/WARN]: Failed to save options\njava.nio.file.AccessDeniedException: D:\\Aurora\\options.txt\n";
+    let full = "[12:00:01] [IO-Worker-3/WARNING]: Failed to store chunk [12, -7]\njava.io.IOException: No space left on device\n";
+    for warning in [denied, full] {
+        let found = pack.log(&format!("{crash}{warning}"));
+        assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModFailed), "Aurora Lib"));
+    }
+    // The server could not open its world. A different write failed later.
+    let locked = "[12:00:00] [main/ERROR]: Failed to start the minecraft server\njava.nio.file.AccessDeniedException: ./world/session.lock\n";
+    assert_eq!(cause(&pack.log(&format!("{locked}{full}"))), Some(Cause::NoAccess));
+    // Keep a warning as a lead if no source explains the crash.
+    let unknown = "[12:00:00] [main/ERROR]: Minecraft has crashed!\n";
+    assert_eq!(cause(&pack.log(&format!("{unknown}{full}"))), Some(Cause::DiskFull));
+    assert_eq!(cause(&pack.log(&format!("{unknown}{denied}"))), Some(Cause::NoAccess));
+    // A genuine write failure in the fatal chain still explains a mod frame.
+    let write = "Caused by: java.io.UncheckedIOException: java.io.IOException: No space left on device\n";
+    assert_eq!(cause(&pack.log(&format!("{crash}{write}{denied}"))), Some(Cause::DiskFull));
+}
+
+#[test]
 fn names_a_denied_path_and_a_full_disk() {
     let pack = Pack::new();
     let path = pack.game().join("config").join("ferritecore.mixin.properties");
