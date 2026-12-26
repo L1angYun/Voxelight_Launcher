@@ -260,6 +260,33 @@ mod tests {
     }
 
     #[test]
+    fn aurora_close_waits_for_an_admitted_bookmark_behind_an_operation() {
+        use std::{future::Future, task::{Context, Waker}};
+        let directory = crate::staging::StagingDirectory::create(
+            std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
+        ).unwrap();
+        let state = Arc::new(LauncherState::test_fixture(
+            directory.path().to_owned(), Default::default(), crate::storage::test_client(),
+        ));
+        let _busy = state.operation.try_lock().unwrap();
+        let bookmark = || Box::pin(crate::servers::save_server_for_state(
+            &state, "Aurora", None, "Aurora".into(), "localhost".into(), false,
+        ));
+        let mut context = Context::from_waker(Waker::noop());
+        let mut queued = bookmark();
+        assert!(queued.as_mut().poll(&mut context).is_pending());
+        state.set_closing(true);
+        let closing = state.clone();
+        let (done, wait) = std::sync::mpsc::channel();
+        let drain = std::thread::spawn(move || done.send(closing.wait_for_save()).unwrap());
+        assert!(wait.recv_timeout(Duration::from_millis(100)).is_err());
+        assert!(matches!(bookmark().as_mut().poll(&mut context), std::task::Poll::Ready(Err(_))));
+        drop(queued);
+        assert!(wait.recv_timeout(Duration::from_secs(5)).unwrap());
+        drain.join().unwrap();
+    }
+
+    #[test]
     fn aurora_review_drains_the_writer_and_excludes_late_writes() {
         use std::sync::mpsc::channel;
         let directory = crate::staging::StagingDirectory::create(

@@ -140,6 +140,7 @@ pub async fn backup_world(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
+            let write = state.admit_file_write()?;
             let output_path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldWrite, &output_path, &window)?);
             let _guard = state.operation.lock().await;
             let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
@@ -149,6 +150,7 @@ pub async fn backup_world(
                 .begin("world-backup", &world_folder, "备份世界")?;
             let shared = state.inner().clone();
             let result = tokio::task::spawn_blocking(move || {
+                let _write = write;
                 backup_world_inner(&shared, &root, &world_folder, Path::new(&output_path))
             })
             .await
@@ -483,6 +485,7 @@ pub async fn import_world(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
+            let write = state.admit_file_write()?;
             let path = crate::storage::display_profile_path(&grants.consume(PathUse::WorldRead, &path, &window)?);
             let _guard = state.operation.lock().await;
             let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
@@ -497,7 +500,10 @@ pub async fn import_world(
             let task = state.control.begin("world-import", &version_id, "导入世界")?;
             let shared = state.inner().clone();
             let result =
-                tokio::task::spawn_blocking(move || import_world_inner(&shared, &root, &path, name))
+                tokio::task::spawn_blocking(move || {
+                    let _write = write;
+                    import_world_inner(&shared, &root, &path, name)
+                })
                     .await
                     .unwrap_or_else(|error| Err(error.to_string()));
             state

@@ -485,7 +485,26 @@ pub(crate) fn state_contents(directory: &Path) -> Result<Option<(Value, StateSta
 /// Runs under the state's lock, so it must not call back into the state.
 type AssistantWatcher = Box<dyn Fn(Option<&crate::models::assistant::AssistantConfigV2>) + Send + Sync>;
 
+#[derive(Default)]
+struct FileWrites {
+    count: Mutex<usize>,
+    drained: std::sync::Condvar,
+}
+
+pub(crate) struct FileWrite(Arc<FileWrites>);
+
+impl Drop for FileWrite {
+    fn drop(&mut self) {
+        let mut count = self.0.count.lock().unwrap_or_else(|e| e.into_inner());
+        *count -= 1;
+        if *count == 0 {
+            self.0.drained.notify_all();
+        }
+    }
+}
+
 pub struct LauncherState {
+    file_writes: Arc<FileWrites>,
     active: Mutex<ActiveState>,
     closing: std::sync::atomic::AtomicBool,
     pub data_dir: PathBuf,
@@ -695,6 +714,7 @@ impl LauncherState {
     ) -> Self {
         control.set_retry_folder(&data.config.game_directory);
         Self {
+            file_writes: Default::default(),
             closing: Default::default(),
             active: Mutex::new(ActiveState {
                 data,
@@ -782,8 +802,25 @@ impl LauncherState {
         self.closing.store(closing, std::sync::atomic::Ordering::Release);
     }
 
-    /// Both writers hold this mutex through the final file replacement.
+    /// Reserve before waiting on the operation lock. Move the reservation into
+    /// blocking workers so cancellation of the caller cannot release it early.
+    pub(crate) fn admit_file_write(&self) -> Result<FileWrite, String> {
+        let mut count = self.file_writes.count.lock().map_err(|_| "File write lock failed")?;
+        if self.closing.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Launcher is closing".into());
+        }
+        *count += 1;
+        Ok(FileWrite(self.file_writes.clone()))
+    }
+
     pub(crate) fn wait_for_save(&self) -> bool {
+        let writes = &self.file_writes;
+        let Ok(count) = writes.count.lock() else { return false };
+        let drained = writes.drained.wait_timeout_while(count, std::time::Duration::from_secs(5), |n| *n != 0);
+        if !drained.is_ok_and(|(count, _)| *count == 0) {
+            return false;
+        }
+        // Profile writers hold this mutex through the final file replacement.
         self.active.lock().is_ok()
     }
 

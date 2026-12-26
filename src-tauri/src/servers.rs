@@ -286,6 +286,7 @@ pub(crate) async fn save_server_for_state(
     address: String,
     hide_address: bool,
 ) -> Result<Vec<ServerEntry>, String> {
+    let _write = state.admit_file_write()?;
     let _guard = state.operation.lock().await;
     let target = target(state, version_id, instance_id, true)?;
     save_server_inner(
@@ -372,6 +373,7 @@ pub async fn save_server(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
+            let _write = state.admit_file_write()?;
             let _guard = state.operation.lock().await;
             let target = target(&state, &version_id, instance_id.as_deref(), true)?;
             save_server_inner(&target, entry, index, expected.as_ref())
@@ -406,6 +408,7 @@ pub async fn remove_server(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
+            let _write = state.admit_file_write()?;
             let _guard = state.operation.lock().await;
             let target = target(&state, &version_id, instance_id.as_deref(), true)?;
             remove_server_inner(&target, index, expected.as_ref())
