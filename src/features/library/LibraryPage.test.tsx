@@ -1939,7 +1939,7 @@ describe("library and instance details", () => {
     commandMock.mockImplementation(base);
   });
 
-  it("opens hidden instances from the rail view and restores one", async () => {
+  it("restores hidden Aurora instances and moves focus to Close", async () => {
     const hidden = { ...instance, id: "hidden-world", name: "隐藏世界", hidden: true };
     const baseHidden = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {
@@ -1952,7 +1952,9 @@ describe("library and instance details", () => {
       .find((button) => button.textContent === "已隐藏")!;
     await act(async () => view.click());
     expect(document.body.textContent).toContain("隐藏世界");
-    await act(async () => Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "恢复")!.click());
+    const restore = Array.from(document.querySelectorAll("button")).find(button => button.textContent === "恢复")!;
+    await act(async () => { restore.focus(); restore.click(); });
+    expect(document.activeElement?.textContent).toBe("关闭");
     expect(commandMock).toHaveBeenCalledWith("restore_instance", { instanceId: "hidden-world" });
     expect(mockLauncher.reload).toHaveBeenCalled();
   });

@@ -839,9 +839,16 @@ export function LibraryPage({
     }
   }
 
-  async function restoreHidden(instance: Instance) {
+  const hiddenClose = useRef<HTMLButtonElement>(null);
+
+  async function restoreHidden(instance: Instance, trigger: HTMLButtonElement) {
     await run("instance.restore", async () => {
       await command("restore_instance", { instanceId: instance.id });
+      if (trigger.isConnected && document.activeElement === trigger && trigger.closest("dialog[open]")) {
+        const row = trigger.closest("li");
+        const next = row?.nextElementSibling ?? row?.previousElementSibling;
+        (next?.querySelector<HTMLButtonElement>("button") ?? hiddenClose.current)?.focus();
+      }
       setHiddenInstances((list) => list.filter((item) => item.id !== instance.id));
       await refresh();
     });
@@ -1398,7 +1405,7 @@ export function LibraryPage({
             onOpenChange={setHiddenOpen}
             title={t("library:hiddenInstancesTitle")}
             description={t("library:hiddenInstancesDescription")}
-            footer={<Button variant="ghost" onClick={() => setHiddenOpen(false)}>{t("common:actions.close")}</Button>}
+            footer={<Button ref={hiddenClose} variant="ghost" onClick={() => setHiddenOpen(false)}>{t("common:actions.close")}</Button>}
           >
             {hiddenError ? (
               <Notice tone="danger" actions={<Button variant="secondary" size="sm" loading={hiddenLoading} onClick={() => void openHidden()}>{t("common:actions.retry")}</Button>}>
@@ -1417,7 +1424,7 @@ export function LibraryPage({
                       variant="secondary"
                       size="sm"
                       icon={<RotateCcw size={ICON.sm} />}
-                      onClick={() => void restoreHidden(instance)}
+                      onClick={event => void restoreHidden(instance, event.currentTarget)}
                     >
                       {t("library:restoreInstance")}
                     </Button>

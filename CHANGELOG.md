@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Restoring a hidden instance moves keyboard focus to a nearby Restore button or to Close.
 - Closing one of two Lumen conversations returns keyboard focus to the remaining one.
 - Menus with no available actions no longer stay open when you tab away.
 - The default skin preview clears old downloaded game archives from its own cache after 30 days or when the cache exceeds 256 MiB.
