@@ -136,19 +136,25 @@ export function ManagedServerPanel({
     }
   }, [current?.eulaAccepted, busy]);
 
-  async function chooseServer(server: ManagedServer) {
-    if (server.id === selectedManagedId) return;
-    if (dirty && !await confirm(t("common:leaveGuard.sectionDescription"), {
+  async function canReplaceServer() {
+    return !dirty || await confirm(t("common:leaveGuard.sectionDescription"), {
       title: t("common:leaveGuard.title"),
       confirmLabel: t("common:leaveGuard.discard"),
       cancelLabel: t("common:leaveGuard.stay"),
       tone: "danger",
-    })) return;
-    setSelectedManagedId(server.id);
+    });
   }
 
-  function openCreate() {
-    setCreating(true);
+  async function chooseServer(server: ManagedServer) {
+    if (server.id !== selectedManagedId && await canReplaceServer()) setSelectedManagedId(server.id);
+  }
+
+  async function openCreate() {
+    if (await canReplaceServer()) setCreating(true);
+  }
+
+  async function openImport() {
+    if (await canReplaceServer()) onImportOpenChange(true);
   }
 
   function closeCreate() {
@@ -420,7 +426,7 @@ export function ManagedServerPanel({
                     label={t("multiplayer:importServer")}
                     icon={<Upload />}
                     disabled={Boolean(busy)}
-                    onClick={() => onImportOpenChange(true)}
+                    onClick={openImport}
                   />
                 </div>
               </header>
@@ -668,7 +674,7 @@ export function ManagedServerPanel({
             action={
               <div className="vx-action-row">
                 <Button variant="primary" onClick={openCreate}>{t("multiplayer:createServer")}</Button>
-                <Button variant="secondary" icon={<Upload />} disabled={Boolean(busy)} onClick={() => onImportOpenChange(true)}>
+                <Button variant="secondary" icon={<Upload />} disabled={Boolean(busy)} onClick={openImport}>
                   {t("multiplayer:importServer")}
                 </Button>
                 <IconButton size="sm" label={t("multiplayer:refresh")} icon={<RefreshCw />} disabled={Boolean(busy)} onClick={() => void refreshManaged()} />

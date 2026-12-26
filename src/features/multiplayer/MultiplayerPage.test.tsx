@@ -964,6 +964,18 @@ describe("multiplayer", () => {
     expect(button(container, "Save settings").disabled).toBe(true);
   });
 
+  it.each(["Add", "Import server"])("guards the Aurora draft before %s", async label => {
+    await render();
+    await click("Managed servers");
+    await click("Server settings");
+    await fill("Port", "25570");
+    confirmMock.mockResolvedValueOnce(false);
+    await click(label);
+    expect(confirmMock).toHaveBeenCalledOnce();
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25570");
+    expect(container.querySelector(".vx-managed-create, dialog[open]")).toBeNull();
+  });
+
   it("confirms before switching servers when the settings draft is dirty", async () => {
     const second: ManagedServer = {
       ...managedFixture(),
