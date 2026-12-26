@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -74,6 +75,7 @@ type LeaveRequest = {
 };
 
 interface LeaveGuardContextValue extends LeaveGuardController {
+  confirmations: Set<() => Promise<boolean>>;
   register: (registration: LeaveGuardRegistration) => () => void;
   /** Ask only about the registrations `source` returns. */
   requestLeaveWithin: (source: RegistrationSource, kind: LeaveKind) => Promise<boolean>;
@@ -99,6 +101,8 @@ async function settle(run: () => LeaveGuardSaveOutcome | Promise<LeaveGuardSaveO
 export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   const { t } = useTranslation();
   const registrations = useRef(new Set<LeaveGuardRegistration>());
+  const confirmations = useRef(new Set<() => Promise<boolean>>()).current;
+  const confirming = useRef(false);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   // True while the prompt waits for a save the page started itself.
@@ -223,14 +227,30 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     return promise;
   }, [blocking, openPrompt, waitSilently]);
 
+  const requestAll = useCallback(async (kind: LeaveKind) => {
+    if (confirming.current || !await requestLeaveWithin(everything, kind)) return false;
+    if (!confirmations.size) return true;
+    if (confirming.current) return false;
+    confirming.current = true;
+    if (kind === "close") closeStage("decision");
+    try {
+      for (const confirm of confirmations) {
+        if (!await confirm()) return false;
+      }
+      return true;
+    } finally {
+      confirming.current = false;
+    }
+  }, [confirmations, everything, requestLeaveWithin]);
+
   useWindowClose(
-    () => pending.current ? Promise.resolve(false) : requestLeaveWithin(everything, "close"),
+    () => pending.current ? Promise.resolve(false) : requestAll("close"),
     () => notify({ id: "window-control", message: t("shell:window.controlFailed"), kind: "error" }),
   );
 
   const requestLeave = useCallback(
-    (leaveKind: LeaveKind = "page"): Promise<boolean> => requestLeaveWithin(everything, leaveKind),
-    [everything, requestLeaveWithin],
+    (leaveKind: LeaveKind = "page"): Promise<boolean> => requestAll(leaveKind),
+    [requestAll],
   );
 
   useEffect(() => {
@@ -292,8 +312,8 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   }
 
   const context = useMemo<LeaveGuardContextValue>(
-    () => ({ requestLeave, requestLeaveWithin, register }),
-    [register, requestLeave, requestLeaveWithin],
+    () => ({ requestLeave, requestLeaveWithin, register, confirmations }),
+    [confirmations, register, requestLeave, requestLeaveWithin],
   );
 
   return (
@@ -338,6 +358,19 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   );
 }
 
+/** Confirm abandoning ongoing work after saves and before navigation or exit. */
+export function useLeaveConfirmation(active: boolean, confirm: () => Promise<boolean>) {
+  const confirmations = useContext(LeaveGuardContext)?.confirmations;
+  const latest = useRef(confirm);
+  latest.current = confirm;
+  useLayoutEffect(() => {
+    if (!active || !confirmations) return;
+    const ask = () => latest.current();
+    confirmations.add(ask);
+    return () => { confirmations.delete(ask); };
+  }, [active, confirmations]);
+}
+
 /** Register unsaved work for as long as `dirty` is true. */
 export function useLeaveGuard(dirty: boolean, actions: LeaveGuardActions): void {
   const context = useContext(LeaveGuardContext);
@@ -377,6 +410,7 @@ export function useLeaveGuardScope(): LeaveGuardScopeHandle {
   const registrations = useRef(new Set<LeaveGuardRegistration>());
   const source = useCallback<RegistrationSource>(() => registrations.current, []);
   const context = useMemo<LeaveGuardContextValue | null>(() => parent && {
+    confirmations: parent.confirmations,
     requestLeave: parent.requestLeave,
     requestLeaveWithin: parent.requestLeaveWithin,
     register: (registration) => {

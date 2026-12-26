@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useLeaveConfirmation } from "../../app/leaveGuard";
+import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import type { Instance } from "../../lib/launcher";
 import { checkQueue, runBatch, toggleItem, type CheckedItem, type FilePin, type QueueItem, type QueueTarget } from "./installQueue";
@@ -97,6 +100,15 @@ export function useInstallQueue(options: {
     active.cancelled = true;
     return true;
   }
+
+  const { t } = useTranslation();
+  const ask = useConfirm();
+  useLeaveConfirmation(installing, () => requestLeave(() => ask(t("discover:queue.leave"), {
+    title: t("discover:queue.title"),
+    confirmLabel: t("discover:queue.stopRemaining"),
+    cancelLabel: t("common:leaveGuard.stay"),
+    tone: "danger",
+  })));
 
   async function cancel() {
     const active = operation.current;

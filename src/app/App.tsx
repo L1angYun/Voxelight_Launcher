@@ -434,7 +434,6 @@ function AppShellContent() {
   );
   const { notify } = useToast();
   const leaveGuard = useLeaveGuardController();
-  const discoverLeave = useRef<(() => Promise<boolean>) | null>(null);
   const navigationPending = useRef(false);
   // The page last asked for. `page` follows once the new page has been drawn.
   const lastAsked = useRef(page);
@@ -470,8 +469,7 @@ function AppShellContent() {
     navigationPending.current = true;
     void (async () => {
       try {
-        if (!await leaveGuard.requestLeave()
-          || (from === "discover" && discoverLeave.current && !await discoverLeave.current())) {
+        if (!await leaveGuard.requestLeave()) {
           if (restoreOpener) layerHistory.restore();
           return;
         }
@@ -734,7 +732,7 @@ function AppShellContent() {
               returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} onDownloads={() => navigate("downloads", 1)} onOpenAccounts={() => navigate("accounts")} onOpenLibrary={() => navigate("library")} onOpenInstance={onOpenInstance}
               onChooseWeatherPlace={() => openSetting("appearance-weather-place")} /> : null}
             {page === "library" ? <LibraryPage {...{ detailRequest, onOpenInstance, onBrowseContent: (id: string) => openIntent({ type: "discover", boundInstanceId: id }), onOpenSettings: () => navigate("settings") }} navResetTick={navResetTick} onDownloads={() => navigate("downloads", 1)} /> : null}
-            {page === "discover" ? <DiscoverPage leaveCheck={discoverLeave} {...{ boundInstanceId, onOpenInstance }} onOpenSettings={() => navigate("settings")} onDownloads={() => navigate("downloads", 1)} /> : null}
+            {page === "discover" ? <DiscoverPage {...{ boundInstanceId, onOpenInstance }} onOpenSettings={() => navigate("settings")} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "multiplayer" ? <MultiplayerPage /> : null}
             {page === "downloads" ? <DownloadsPage model={downloadTasks} onNavigate={navigate} onFlightArrive={onLibraryArrival} /> : null}
             {page === "accounts" ? <AccountsPage /> : null}

@@ -8,6 +8,25 @@ import { queueItem } from "./installQueue";
 import { useDiscover } from "./useDiscover";
 import type { ResourceProjectDetails, ResourceVersion, ResourceVersionPage } from "./types";
 
+import { LeaveGuardProvider } from "../../app/leaveGuard";
+
+const native = vi.hoisted(() => ({
+  listeners: new Map<string, (event?: unknown) => void>(),
+  emitTo: vi.fn(async (..._args: unknown[]) => {}),
+  confirm: vi.fn(),
+}));
+vi.mock("../../lib/window", async (original) => ({
+  ...await original<typeof import("../../lib/window")>(),
+  getLauncherWindow: () => ({
+    label: "main", emitTo: native.emitTo,
+    listen: async (name: string, handler: () => void) => {
+      native.listeners.set(name, handler);
+      return () => native.listeners.delete(name);
+    },
+  }),
+}));
+vi.mock("../../components/ui/ConfirmDialog", () => ({ useConfirm: () => native.confirm }));
+
 vi.mock("../../lib/launcher", () => ({ command: vi.fn() }));
 vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({
   selectedVersionId: "1.21.1", selectedInstance: { id: "fixture", loader: "fabric" },
@@ -49,8 +68,8 @@ function deferredVersions() {
 async function flush() {
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 }
-async function render() {
-  await act(async () => root.render(<Harness />));
+async function render(guard = false) {
+  await act(async () => root.render(guard ? <LeaveGuardProvider><Harness /></LeaveGuardProvider> : <Harness />));
   await flush();
 }
 function lastSearch() {
@@ -80,7 +99,7 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-async function startAuroraQueue() {
+async function startAuroraQueue(guard = false) {
   options = { boundInstance: { id: "Aurora", versionId: "1.21.1", loader: "fabric" } as Instance };
   const normal = vi.mocked(command).getMockImplementation()!;
   let release!: () => void;
@@ -93,7 +112,7 @@ async function startAuroraQueue() {
     if (name === "install_resource" && args?.projectId === project.project_id) await wait;
     return normal(name, args);
   });
-  await render();
+  await render(guard);
   await act(async () => {
     for (const item of [project, second]) current.queue.toggle(queueItem(item, "modrinth", "mod")!);
   });
@@ -115,6 +134,20 @@ it("stops the Aurora batch when the resolved loader changes", async () => {
   const release = await startAuroraQueue();
   vi.mocked(command).mockResolvedValueOnce({ gameVersion: "1.21.1", loader: null });
   await act(async () => recheckInstanceGameVersions());
+  await act(async () => release());
+  expect(vi.mocked(command).mock.calls.filter(([name]) => name === "install_resource")).toHaveLength(1);
+});
+
+it("asks before native close stops a minimized Aurora batch", async () => {
+  native.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const release = await startAuroraQueue(true);
+  await act(async () => { native.listeners.get("launcher://close-guard-ack")!({ payload: false }); });
+  const request = native.listeners.get("launcher://close-requested")!;
+  await act(async () => { request(); });
+  expect(native.confirm).toHaveBeenCalledOnce();
+  expect(native.emitTo).not.toHaveBeenCalledWith("main", "launcher://close-approved");
+  await act(async () => { request(); });
+  expect(native.emitTo).toHaveBeenCalledWith("main", "launcher://close-approved");
   await act(async () => release());
   expect(vi.mocked(command).mock.calls.filter(([name]) => name === "install_resource")).toHaveLength(1);
 });
