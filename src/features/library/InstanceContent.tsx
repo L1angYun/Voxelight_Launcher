@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   Download,
   FileText,
@@ -322,9 +322,9 @@ export function InstanceContent({
     resourcepack: files.filter((file) => file.kind === "resourcepack").length,
     shader: files.filter((file) => file.kind === "shader").length,
   };
-  const kindFiles = kind === "all" ? files : files.filter((file) => file.kind === kind);
-  const listed = { query, state: "all", sort: "name" } as const;
-  const visible = visibleResources(kindFiles, listed);
+  const kindFiles = useMemo(() => kind === "all" ? files : files.filter((file) => file.kind === kind), [files, kind]);
+  const listed = useMemo(() => ({ query, state: "all", sort: "name" } as const), [query]);
+  const visible = useMemo(() => visibleResources(kindFiles, listed), [kindFiles, listed]);
   // Deleted files keep their places while they leave. One that is already back
   // under the same name waits for its place.
   const leaving = new Set<LocalResource>(leavingFiles.filter((file) => kind === "all" || file.kind === kind));
@@ -342,8 +342,7 @@ export function InstanceContent({
   }, [forgetLeaving, leavingFiles, tier]);
   const selectableUpdates = (updates ?? []).filter((update) => !update.manualOnly);
   const manualOnlyUpdates = (updates ?? []).filter((update) => update.manualOnly).length;
-  const selectedUpdates = selectableUpdates.filter((update) =>
-    selectedFiles.some((file) => file.fileName === update.fileName && file.kind === update.kind));
+  const selectedUpdates = selectableUpdates.filter((update) => selectedKeys.has(workspaceFileKey(update)));
   const updatesByKey = new Map((updates ?? []).map((update) => [workspaceFileKey(update), update]));
   const updateFor = (file: LocalResource) => updatesByKey.get(workspaceFileKey(file));
   const rowKey = workspaceRowKeys(leaving.size ? [...files, ...leaving] : files);

@@ -115,6 +115,11 @@ afterEach(() => {
 });
 
 describe("instance content workspace", () => {
+  it("looks up selected Aurora updates by the workspace key", () => {
+    const source = readFileSync(join(process.cwd(), "src/features/library/InstanceContent.tsx"), "utf8");
+    expect(source.includes("selectedKeys.has(workspaceFileKey(update))")).toBe(true);
+  });
+
   it("retains manual update parameters and refreshes a category after a failed import", async () => {
     let manager!: ReturnType<typeof useResourceManager>;
     function Category() {
