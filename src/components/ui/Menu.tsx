@@ -46,8 +46,9 @@ export function MenuButton({ label, title, size = "sm", className, popupClassNam
   useLayoutEffect(() => {
     if (!open) return;
     const items = menuItems(scrollRef.current);
+    if (!items.length) { close(); return; }
     (focusLast.current ? items.at(-1) : items[0])?.focus({ preventScroll: true });
-  }, [open, scrollRef]);
+  }, [open, scrollRef, close]);
 
   const openMenu = (last = false) => {
     focusLast.current = last;

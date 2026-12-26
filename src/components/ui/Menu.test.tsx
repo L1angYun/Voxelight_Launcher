@@ -12,7 +12,7 @@ vi.mock("../../visual/glass/GlassSystem", () => ({
     <div className={className}>{children}</div>,
 }));
 
-it("uses roving focus, opens at either end, and restores focus on Escape or selection", async () => {
+it("skips a disabled Aurora menu, uses roving focus, opens at either end, and restores focus on Escape or selection", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   const provider = document.createElement("div");
@@ -40,6 +40,18 @@ it("uses roving focus, opens at either end, and restores focus on Escape or sele
       await act(async () => { document.activeElement!.dispatchEvent(event); });
       return event;
     };
+    await act(async () => root.render(
+      <MenuButton label="More"><MenuItem onSelect={choose} disabled>Aurora</MenuItem></MenuButton>,
+    ));
+    await press("ArrowUp");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => root.render(
+      <MenuButton label="More">
+        <MenuItem onSelect={choose}>First</MenuItem>
+        <MenuItem onSelect={choose} disabled>Unavailable</MenuItem>
+        <MenuItem onSelect={choose} tone="danger">Last</MenuItem>
+      </MenuButton>,
+    ));
     await press("ArrowUp");
     const popup = dialog.querySelector("[popover=manual]")!;
     expect(popup.parentElement).toBe(dialog);

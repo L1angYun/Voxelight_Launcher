@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Menus with no available actions no longer stay open when you tab away.
 - The default skin preview clears old downloaded game archives from its own cache after 30 days or when the cache exceeds 256 MiB.
 - A successful session refresh no longer shows a sign-in warning if the library fails to reload.
 - The Accounts character preview pauses when a game is running and you switch away from the launcher.
