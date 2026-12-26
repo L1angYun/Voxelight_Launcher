@@ -258,6 +258,7 @@ export function LoginDialog({
   }
 
   async function addOffline() {
+    if (busy) return;
     if (!/^[A-Za-z0-9_]{3,16}$/.test(offlineName.trim())) {
       report(new LauncherError("auth.offlineNameInvalid"));
       return;
@@ -272,6 +273,7 @@ export function LoginDialog({
   }
 
   async function loginAuthlib() {
+    if (busy || !authlibValid) return;
     const attempt = newAttempt();
     const enteredPassword = password;
     setPassword("");
@@ -549,7 +551,7 @@ export function LoginDialog({
                 disabled={busy}
               />
             </label>
-            <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
+            <button type="submit" disabled={busy || !offlineValid} className="sr-only" tabIndex={-1} aria-hidden="true" />
           </form>
         ) : null}
 
@@ -585,7 +587,7 @@ export function LoginDialog({
               <span>{t("accounts:authlib.password")}</span>
               <input aria-label={t("accounts:fields.password")} type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={busy} />
             </label>
-            <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
+            <button type="submit" disabled={busy || !authlibValid} className="sr-only" tabIndex={-1} aria-hidden="true" />
           </form>
         ) : null}
       </SectionPanel>

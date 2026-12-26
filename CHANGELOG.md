@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Submitting an account form again while sign-in is in progress no longer restarts the request.
 - Switching instances resets export choices, including permission to include assets you own.
 - A server bookmark stays read-only while its name and address are being saved.
 - Sending a server command keeps the controls locked until the server list refreshes, so the same command cannot slip through twice.

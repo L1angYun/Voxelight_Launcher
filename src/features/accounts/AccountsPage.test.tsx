@@ -911,6 +911,20 @@ describe("login dialog", () => {
     expect(mockLauncher.reload).not.toHaveBeenCalled();
   });
 
+  it("ignores a second Aurora form submission during Authlib sign-in", async () => {
+    await openLogin();
+    await click("Authlib");
+    await fill("Authlib API URL", "https://auth.example.invalid/api/");
+    await fill("Username or email", "Aurora");
+    await fill("Password", "example");
+    commandMock.mockReturnValueOnce(new Promise(() => {}));
+    await click("Sign in with Authlib");
+    const form = container.querySelector<HTMLInputElement>('input[aria-label="Password"]')!.form!;
+    await act(async () => form.requestSubmit());
+    expect(commandMock.mock.calls.filter(([name]) => name === "login_authlib")).toHaveLength(1);
+    expect(form.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
+  });
+
   it("selects an Authlib profile and clears the password immediately", async () => {
     await openLogin();
     await click("Authlib");
