@@ -914,6 +914,15 @@ describe("AssistantDialog", () => {
       expect(document.querySelector('[role="tab"][data-thread="3"]')?.getAttribute("aria-selected")).toBe("true");
     });
 
+    it("rejects a manual submit from a hidden Aurora draft", async () => {
+      commandMock.mockImplementation(async (name) => name === "get_assistant_status" ? statusFixture() : "session");
+      await renderDialog();
+      await typeMessage("Unsent");
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+      await act(async () => document.querySelector<HTMLFormElement>("[inert] form")!.requestSubmit());
+      expect(commandMock.mock.calls.some(([name]) => name === "assistant_chat")).toBe(false);
+    });
+
     it("keeps an Aurora approval with its original thread and handle", async () => {
       let count = 0;
       commandMock.mockImplementation(async (name, args) => {

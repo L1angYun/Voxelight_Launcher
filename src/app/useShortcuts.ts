@@ -99,10 +99,20 @@ export function useShortcuts(options: UseShortcutsOptions): ShortcutsController 
       const dialog = document.querySelector("dialog[open]");
       if (dialog || modal) {
         if (event.ctrlKey && !event.altKey && event.key === "Enter") {
-          const form = dialog?.querySelector("form");
-          const submit = form && Array.from(form.elements).find((element): element is HTMLButtonElement =>
-            element instanceof HTMLButtonElement && element.type === "submit" && !element.disabled);
-          if (form && submit) {
+          const focus = document.activeElement;
+          const owner = focus?.closest("dialog[open]");
+          const form = focus instanceof HTMLButtonElement || focus instanceof HTMLInputElement
+            ? focus.form : focus?.closest("form");
+          if (!form || !owner || form.closest("dialog") !== owner || !isVisible(form)
+            || !(focus instanceof HTMLElement) || !isVisible(focus)) return;
+          const submit = Array.from(form.elements).find((element): element is HTMLButtonElement => {
+            if (!(element instanceof HTMLButtonElement) || element.type !== "submit"
+              || element.matches(":disabled") || element.closest("dialog") !== owner) return false;
+            // Login uses an implicit submit button inside the active form.
+            return isVisible(element) || (element.classList.contains("sr-only") && !element.hidden
+              && !element.inert && !!element.parentElement && isVisible(element.parentElement));
+          });
+          if (submit) {
             event.preventDefault();
             form.requestSubmit(submit);
           }

@@ -142,6 +142,32 @@ afterEach(async () => {
 });
 
 describe("useShortcuts", () => {
+  it("keeps Ctrl+Enter on a valid Aurora form with a screen-reader-only submitter", async () => {
+    await render(<Harness onNavigate={() => {}} />);
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    dialog.innerHTML = '<form><input required value="Aurora"><button type="submit" class="sr-only" aria-hidden="true"></button></form>';
+    container.append(dialog);
+    const submit = vi.fn((event: Event) => event.preventDefault());
+    dialog.addEventListener("submit", submit);
+    dialog.querySelector("input")!.focus();
+    await press({ key: "Enter", ctrlKey: true });
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
+  it("submits only the focused Aurora conversation with Ctrl+Enter", async () => {
+    await render(<Harness onNavigate={() => {}} />);
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    dialog.innerHTML = "<div inert><form><button>Hidden</button></form></div><form><button>Send</button></form>";
+    container.append(dialog);
+    const submitted: string[] = [];
+    dialog.onsubmit = (event) => { event.preventDefault(); submitted.push((event.target as HTMLElement).textContent!); };
+    dialog.querySelectorAll("button")[1].focus();
+    await press({ key: "Enter", ctrlKey: true });
+    expect(submitted).toEqual(["Send"]);
+  });
+
   it("suppresses browser printing in text fields and dialogs, including held Ctrl+P", async () => {
     const onTogglePalette = vi.fn();
     await render(<Harness onNavigate={vi.fn()} onTogglePalette={onTogglePalette} />);

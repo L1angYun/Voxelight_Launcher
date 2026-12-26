@@ -1005,7 +1005,7 @@ function AssistantConversation({
   }
 
   function sendMessage() {
-    if (busy || pendingApprovals.length > 0 || !status?.ready) return;
+    if (!open || !active || busy || pendingApprovals.length > 0 || !status?.ready) return;
     if (currentRepair?.draft && (currentRepair.expires <= Date.now() || afterWakeRef.current?.id !== currentRepair.wakeId)) {
       setRepair(null);
       return;

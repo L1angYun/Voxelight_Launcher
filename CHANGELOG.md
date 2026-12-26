@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Ctrl+Enter in Lumen sends only the draft in the conversation you are using.
 - Starting the same game again cancels its pending crash report. Opening the full log page then shows the new run without analyzing it again.
 - A warning about a full disk or a file the game could not open while closing no longer hides the cause of a crash.
 - Crash reports can name a missing mod when the loader lists it in a separate warning.
