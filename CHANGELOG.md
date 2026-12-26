@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The Discover target stays fixed while a batch installs, even with the queue minimized.
+
 - If Windows blocks cleanup after an update, Update history lets you retry cleanup without reinstalling or undoing anything.
 
 - Update history shows every selected mod installed as a dependency and keeps their undo actions together.

@@ -142,7 +142,7 @@ export function useInstallQueue(options: {
   }
 
   return {
-    items, instance, busy, stopping, check, confirm, cancel, close, requestLeave,
+    items, instance, busy, installing, stopping, check, confirm, cancel, close, requestLeave,
     installingKey: options.installingKey,
     minimized: minimized && review?.scope === scope,
     review: !minimized && review?.scope === scope ? review : undefined,

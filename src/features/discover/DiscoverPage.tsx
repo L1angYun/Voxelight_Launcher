@@ -295,9 +295,8 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     </div>
   ) : (
     <div className="vx-discover-target">
-      <Select aria-labelledby={targetHeadingId} aria-label={t("discover:installTo")} value={selectedInstance?.id ?? ""} onChange={(id) => {
-        if (id) selectInstance(id);
-        else selectInstance(undefined);
+      <Select aria-labelledby={targetHeadingId} aria-label={t("discover:installTo")} value={selectedInstance?.id ?? ""} disabled={queue.installing} onChange={(id) => {
+        if (!queue.installing && id !== (selectedInstance?.id ?? "")) selectInstance(id || undefined);
       }} options={[
         { value: "", label: t("discover:chooseWhenInstalling") },
         ...instanceOptions,

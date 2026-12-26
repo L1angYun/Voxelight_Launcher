@@ -750,6 +750,15 @@ describe("DiscoverPage", () => {
     expect(target?.textContent).toContain("合成测试世界");
   });
 
+  it("does not reselect the current Aurora target", async () => {
+    await render();
+    const target = combobox("安装到");
+    await act(async () => target.click());
+    const popup = document.getElementById(target.getAttribute("aria-controls")!)!;
+    await act(async () => popup.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')!.click());
+    expect(mockLauncher.selectInstance).not.toHaveBeenCalled();
+  });
+
   it("names the target list by its visible heading and the source control by its group label", async () => {
     await render();
     const target = combobox("安装到");
