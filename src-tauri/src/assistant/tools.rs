@@ -1911,7 +1911,7 @@ async fn run_tool(
                 .map(|v| v.clamp(1, 200) as usize);
             let state = ctx.state.clone();
             let servers = ctx.servers.clone();
-            let rows = tokio::task::spawn_blocking(move || {
+            let mut rows = tokio::task::spawn_blocking(move || {
                 crate::server_manager::read_managed_server_logs_for_state(
                     &state,
                     &servers,
@@ -1922,6 +1922,9 @@ async fn run_tool(
             .await
             .map_err(|error| ToolExecError::Failed(error.to_string()))?
             .map_err(ToolExecError::Failed)?;
+            for row in &mut rows {
+                row.message = crate::redaction::shared_log(&row.message);
+            }
             Ok(json!({ "count": rows.len(), "logs": rows }))
         }
         "check_network_environment" => {

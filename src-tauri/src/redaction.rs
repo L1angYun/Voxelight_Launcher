@@ -190,5 +190,10 @@ pub(crate) fn shared_log(text: &str) -> String {
         regex::Regex::new(r"(?i)\b(setting user:|uuid of player|user uuid:)[ \t]+[^\r\n]+")
             .expect("constant player log pattern")
     });
-    PLAYER.replace_all(text, "$1 [redacted]").into_owned()
+    static ARGUMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(--(?:username|uuid)(?:[ \t]*[,=][ \t]*|[ \t]+))[^,\]\s]+")
+            .expect("constant player argument pattern")
+    });
+    let lines = PLAYER.replace_all(text, "$1 [redacted]");
+    ARGUMENT.replace_all(&lines, "$1[redacted]").into_owned()
 }

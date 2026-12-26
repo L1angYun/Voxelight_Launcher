@@ -287,6 +287,13 @@ impl ServerRegistry {
     }
 
     #[cfg(test)]
+    pub(crate) async fn fixture_console(&self, id: &str, dir: PathBuf, text: &str) {
+        self.fixture_alive(id);
+        let entry = self.process(id).unwrap().unwrap();
+        self.pump(text.as_bytes(), entry, id.into(), dir, "stdout", None).await;
+    }
+
+    #[cfg(test)]
     pub(crate) fn fixture_alive(&self, id: &str) {
         let (kill, _) = mpsc::channel(1);
         let entry = Arc::new(OwnedServer {

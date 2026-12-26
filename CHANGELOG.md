@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Lumen hides player names and IDs in standard server log messages and game launch arguments when sharing logs.
+
 - Recently played now updates when an instance passes the 14-day mark, even when no game is running.
 - Spanish download history now distinguishes world backups from instance backups at a glance.
 - Instance settings now distinguish removing an entry from deleting its files. The Russian menu makes that distinction too.

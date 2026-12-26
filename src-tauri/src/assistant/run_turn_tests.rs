@@ -2605,6 +2605,28 @@ fn managed_server_and_running_game_details_name_the_call_target() {
 }
 
 #[test]
+fn aurora_server_tool_masks_players_in_live_and_saved_logs() {
+    let (_root, mut ctx) = fixture("openai", 9, "readOnly");
+    let id = uuid::Uuid::new_v4().to_string();
+    write_managed_server(&ctx, &id, "Aurora", "1.20.1", "2026-01-01");
+    let dir = ctx.state.data_dir.join("servers").join(&id);
+    let player = uuid::Uuid::new_v4().to_string();
+    let text = format!("UUID of player Aurora is {player}\n[--username, Aurora, --version, 1.20.1]\n");
+    block_on(ctx.servers.fixture_console(&id, dir, &text));
+    for _ in 0..2 {
+        let local = crate::server_manager::read_managed_server_logs_for_state(&ctx.state, &ctx.servers, &id, None).unwrap();
+        assert!(local[0].message.contains("Aurora"));
+        let result = block_on(tools::execute_tool(&ctx, "read_managed_server_logs",
+            &json!({ "serverId": id }), tools::PermissionTier::ReadOnly, false)).unwrap();
+        assert_eq!(result["count"], 2);
+        let shared = result.to_string();
+        assert!(shared.contains("1.20.1"));
+        assert!(!shared.contains("Aurora") && !shared.contains(&player));
+        ctx.servers = Arc::new(ServerRegistry::default());
+    }
+}
+
+#[test]
 fn managed_server_list_reports_the_port_an_imported_server_starts_on() {
     let (_root, ctx) = fixture("openai", 9, "readOnly");
     let id = uuid::Uuid::new_v4().to_string();
