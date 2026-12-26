@@ -383,12 +383,24 @@ pub(crate) fn checked_absolute(path: &Path) -> Result<PathBuf, String> {
 // Use only with verified absolute siblings, within an operation lock.
 #[cfg(windows)]
 pub(crate) fn rename_owned_directory(source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::{Component, Prefix};
     #[link(name = "Kernel32")]
     unsafe extern "system" {
         fn MoveFileW(source: *const u16, target: *const u16) -> i32;
     }
+    let (source, target) = (native_move_path(source)?, native_move_path(target)?);
+    // Both arguments are live, terminated UTF-16 strings; MoveFileW neither
+    // changes them nor replaces an occupied directory.
+    if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn native_move_path(path: &Path) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
     // Windows extended-length paths preserve the existing long-path behavior.
     fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
         let path_wire = path.as_os_str().encode_wide();
@@ -414,20 +426,10 @@ pub(crate) fn rename_owned_directory(source: &Path, target: &Path) -> std::io::R
     }
     // Canonicalizing the already verified parent also converts slash spelling
     // consistently and handles UNC before accessing its leaf.
-    fn native(path: &Path) -> std::io::Result<Vec<u16>> {
-        let invalid = std::io::ErrorKind::InvalidInput;
-        let parent = path.parent().ok_or(invalid)?;
-        let name = path.file_name().ok_or(invalid)?;
-        wide(&parent.canonicalize()?.join(name))
-    }
-    let (source, target) = (native(source)?, native(target)?);
-    // Both arguments are live, terminated UTF-16 strings; MoveFileW neither
-    // changes them nor replaces an occupied directory.
-    if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } != 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
+    let invalid = std::io::ErrorKind::InvalidInput;
+    let parent = path.parent().ok_or(invalid)?;
+    let name = path.file_name().ok_or(invalid)?;
+    wide(&parent.canonicalize()?.join(name))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

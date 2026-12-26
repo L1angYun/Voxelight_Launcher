@@ -155,6 +155,8 @@ pub struct ResourceUpdate {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceHistory {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<crate::resource_history::batch::Item>,
     pub update_id: String,
     pub name: String,
     pub created_at: String,
@@ -589,6 +591,8 @@ where
             dependency_count,
             changed_count: 0,
             already_installed: true,
+            kept_files: Vec::new(),
+            verified_updates: Vec::new(),
         });
     }
     let entries = entries.as_slice();
@@ -698,6 +702,9 @@ where
         dependency_count,
         changed_count: changed,
         already_installed: false,
+        kept_files: entries.iter().filter_map(|entry| entry.keep.as_ref())
+            .map(|name| format!("{}/{name}", kind.folder())).collect(),
+        verified_updates: Vec::new(),
     })
 }
 
@@ -1267,6 +1274,12 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
 }
 
 pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
+    crate::resource_history::batch::require_idle(game)?;
+    legacy_launch_ready(game)
+}
+
+// Keep this check compatible with the last launcher without batch support.
+pub(crate) fn legacy_launch_ready(game: &Path) -> Result<(), String> {
     crate::resource_deletion::require_no_deletions(game)?;
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
@@ -1292,7 +1305,9 @@ pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
-    crate::resource_deletion::require_no_deletions(directory.parent().ok_or("资源目录无效")?)?;
+    let game = directory.parent().ok_or("资源目录无效")?;
+    crate::resource_history::batch::require_idle(game)?;
+    crate::resource_deletion::require_no_deletions(game)?;
     if read_history(directory, true)?.iter().any(|entry| entry.can_recover) {
         return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
     }
@@ -1415,6 +1430,8 @@ async fn install_from_scan(
             dependency_count: entries.len().saturating_sub(1),
             changed_count: 0,
             already_installed: true,
+            kept_files: Vec::new(),
+            verified_updates: Vec::new(),
         });
     }
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
@@ -1445,7 +1462,12 @@ async fn install_from_scan(
             })
         }
     };
-    install_entries(
+    // Each removal belongs to the same identified project and enabled
+    // state as its replacement. Only return this proof after verification.
+    let verified = entries.iter().flat_map(|entry| {
+        entry.remove.iter().map(|(name, _)| (name.clone(), entry.source.id.clone()))
+    }).collect();
+    let mut install = install_entries(
         state,
         directory,
         name,
@@ -1458,7 +1480,9 @@ async fn install_from_scan(
         reuse,
         download,
     )
-    .await
+    .await?;
+    install.verified_updates = verified;
+    Ok(install)
 }
 
 /// Stages a copy of `directory`, lets `apply` change the copy (moving every
@@ -1722,6 +1746,36 @@ pub(super) fn history(directory: &Path) -> Result<Vec<ResourceHistory>, String> 
     for row in &mut rows {
         row.size_bytes = crate::resource_history::folder_size(&root.join(&row.update_id));
     }
+    // The workspace merges the three kinds. Return each instance-wide
+    // transaction once, even when its files span several kinds.
+    if directory.ends_with("mods") {
+        let game = directory.parent().ok_or("Invalid game folder")?;
+        for row in crate::resource_history::batch::list(game)? {
+            let (batch, transaction) = match row {
+                Ok(row) => row,
+                Err(id) => {
+                    rows.push(ResourceHistory {
+                        update_id: format!("{}{}", crate::resource_history::batch::PREFIX, id),
+                        name: format!("{}/batches/{id}", crate::file_inventory::RESOURCE_HISTORY),
+                        status: "unreadable".into(), created_at: String::new(),
+                        can_recover: false, projects: Vec::new(), size_bytes: 0, items: Vec::new(),
+                    });
+                    continue;
+                }
+            };
+            rows.push(ResourceHistory {
+                update_id: format!("{}{}", crate::resource_history::batch::PREFIX, batch.id),
+                name: batch.items[0].name.clone(),
+                created_at: batch.created_at,
+                can_recover: matches!(batch.status.as_str(), "committing" | "rollingBack"),
+                status: batch.status,
+                projects: batch.items.iter().flat_map(|item| item.projects.iter().cloned()).collect(),
+                size_bytes: crate::resource_history::folder_size(&transaction),
+                items: batch.items,
+            });
+        }
+        rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    }
     Ok(rows)
 }
 
@@ -1756,6 +1810,7 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
             Some(Recovery::Rollback) => false,
         };
         Ok(Some(ResourceHistory {
+            items: Vec::new(),
             can_recover,
             update_id: journal.id,
             name: journal.name,

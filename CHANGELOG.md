@@ -11,6 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## 0.8.0-beta.8
 
+### Changed
+
+- **Roll back several updates at once.** Mods, resource packs and shaders updated together now share one history entry. Open it to see the items or roll back an individual update. Updates that share files can be rolled back together. If a file has changed since the update, the launcher names it and stops.
+
 ### Fixed
 
 - Starting the same game again cancels its pending crash report. Opening the full log page then shows the new run without analyzing it again.

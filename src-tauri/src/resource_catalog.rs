@@ -31,6 +31,14 @@ pub struct ResourceInstall {
     pub changed_count: usize,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub already_installed: bool,
+    /// Files this plan relied on without replacing them. An earlier item
+    /// that supplied one cannot be undone while it is still needed.
+    #[serde(skip)]
+    pub(crate) kept_files: Vec<String>,
+    /// Exact local filenames and Modrinth version IDs replaced by this plan.
+    /// Used only to reconcile the selections in a single multi-update request.
+    #[serde(skip)]
+    pub(crate) verified_updates: Vec<(String, String)>,
 }
 
 /// Resource transfers use the same progress/task channel as the loader phase.

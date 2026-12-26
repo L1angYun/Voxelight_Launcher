@@ -413,6 +413,7 @@
     "resource.historyUnreadable": "无法读取 {{path}} 中的更新记录，已阻止更改。请检查该文件夹后重试。",
     "resource.planChanged": "准备更新时，已安装的文件发生了变化。请重新检查更新。",
     "resource.notNewer": "无法确认所选版本的发布时间晚于已安装版本。如需安装，请手动选择版本。",
+    "resource.batchConflict": "更新后这些文件发生了变化，未回滚任何项目。{{names}}",
     "resource.recoveryConflict": "资源副本未通过校验，文件未被覆盖。请保留现有副本，再检查“更新历史”。",
     "resource.recoveryRunning": "请先退出正在使用这个游戏目录的游戏，再恢复中断的资源操作。",
     "resource.recoveryIncomplete": "恢复未完成，资源可能已移到备份目录。请关闭占用资源的程序，然后从更新历史重试。",

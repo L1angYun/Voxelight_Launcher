@@ -59,7 +59,14 @@ export interface ResourceUpdateCheck {
   /** Modrinth could not be checked in full; CurseForge still checked every file Modrinth did not identify. */
   modrinthError?: string;
 }
+export interface ResourceHistoryItem {
+  name: string;
+  fileName: string;
+  undone: boolean;
+  shared: boolean;
+}
 export interface ResourceHistory {
+  items?: ResourceHistoryItem[];
   /** The folder the history entry belongs to when all three are loaded together. */
   kind?: ResourceKind;
   updateId: string;

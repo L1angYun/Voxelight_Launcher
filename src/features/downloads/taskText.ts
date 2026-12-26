@@ -3,8 +3,21 @@ import { localizedErrorParams } from "../../lib/errorReasons";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import type { DownloadTask } from "./useDownloadTasks";
 
+// The native resource task carries counts instead of a representative file.
+// A colon cannot occur in a valid resource filename.
+export function updateBatchTitle(task: DownloadTask, t: TFunction): string | undefined {
+  const batch = task.kind === "resource-update" && /^batch:(\d+)(?::(\d+))?$/.exec(task.target);
+  if (!batch) return;
+  const total = Number(batch[1]);
+  return batch[2] === undefined
+    ? t(total === 1 ? "library:historyBatchOne" : "library:historyBatch", { total })
+    : t("library:updatesCompleted", { done: total - Number(batch[2]), total });
+}
+
 /** The short name a task goes by outside the Downloads page: its target, or its kind. */
 export function taskTitle(task: DownloadTask, t: TFunction): string {
+  const batch = updateBatchTitle(task, t);
+  if (batch) return batch;
   const target = (task.displayTarget || task.target).trim().split(/[\\/]/).filter(Boolean).at(-1) ?? "";
   const targetIsId = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(target);
   return target && !targetIsId && target !== "." && target !== ".." ? target

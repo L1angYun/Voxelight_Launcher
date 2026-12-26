@@ -397,6 +397,7 @@ export const requestGuardedCommands: ReadonlySet<string> = new Set([
   "update_instance",
   "update_managed_server",
   "update_resource",
+  "update_resources",
   "upload_account_skin",
 ]);
 export async function command<T>(

@@ -177,6 +177,10 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
         }
     }
     for game in games {
+        if let Err(error) = crate::resource_history::batch::recover_interrupted(state, &game) {
+            deletion_warning(&state.data_dir.join("logs"), &format!("{}: {error}", game.display()));
+            continue;
+        }
         let _ = recover_game_deletions(state, &game);
         remove_empty_stages(&game);
     }
@@ -254,6 +258,7 @@ pub(crate) fn recover_game_deletions(state: &LauncherState, game: &Path) -> Resu
     if stages.is_empty() {
         return Ok(());
     }
+    crate::resource_history::batch::require_idle(game)?;
     crate::instance_guards::require_directory_available(state, game)?;
     state.games.require_directory_stopped(game, None, false)?;
     let mut pending = None;

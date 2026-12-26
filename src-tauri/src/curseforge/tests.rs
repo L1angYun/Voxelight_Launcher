@@ -178,7 +178,7 @@ fn shader_planning_waits_for_parked_mods_before_checking_conflicts() {
     ));
     assert_eq!(install.err().as_deref(), Some(crate::errors::RESOURCE_RECOVERY_REQUIRED));
     let update = run_api(&api, check_dependencies(
-        &state, &client, "fixture-key", &shader, game, "1.21.1", Some("fabric"),
+        &state, &client, "fixture-key", &shader, game, "1.21.1", Some("fabric"), None,
     ));
     assert_eq!(update.err().as_deref(), Some(crate::errors::RESOURCE_RECOVERY_REQUIRED));
     assert_eq!(api.count(), 0);
@@ -435,7 +435,7 @@ fn shader_update_rejects_an_enabled_mod_even_without_class_or_matching_game_tags
         api_answer(serde_json::json!({"exactMatches": [{"id": 999, "file": installed}]})),
     ]);
     let error = expected(run_api(&api, check_dependencies(
-        &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
+        &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"), None,
     )).unwrap_err());
     assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
     assert_eq!(api.header(1, ":path").as_deref(), Some("/fingerprints/432"));
@@ -465,7 +465,7 @@ fn assert_shader_hash_conflict(name: &str, md5_only: bool, class: Option<u64>, t
     answers.push(api_answer(serde_json::json!([installed])));
     let api = RangeServer::new(answers);
     let error = expected(run_api(&api, check_dependencies(
-        &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
+        &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"), None,
     )).unwrap_err());
     assert_eq!(error.code, "resource.dependencyIncompatible", "{error:?}");
     assert_eq!(api.count(), if md5_only { 3 } else { 2 });
@@ -514,7 +514,7 @@ fn shader_update_stops_after_a_complete_conflict_listing() {
         Scripted::ok(page.to_string().as_bytes(), "\"j\""), Scripted::status(403),
     ]);
     let result = run_api(&api, check_dependencies(
-        &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"),
+        &state, &client, "fixture-key", &shader, folder.path(), "1.21.1", Some("fabric"), None,
     ));
     assert_eq!(api.count(), 3, "one complete page, without an extra lookup");
     result.unwrap();
@@ -530,7 +530,7 @@ fn update_dependency_reports_the_manual_file_and_folder() {
     file["modId"] = 789.into();
     let api = RangeServer::new(vec![api_answer(dependency), api_answer(serde_json::json!([file]))]);
     let error = expected(run_api(&api, check_dependencies(
-        &state, &client, "fixture-key", &example(), folder.path(), "1.21.1", Some("fabric"),
+        &state, &client, "fixture-key", &example(), folder.path(), "1.21.1", Some("fabric"), None,
     )).unwrap_err());
     assert_eq!(error.code, "resource.dependencyManualDownload");
     assert_eq!(error.params["name"], "Fixture");
@@ -555,7 +555,7 @@ fn update_dependency_scan_stops_when_cancelled() {
     let (result, cancelled) = run_api(&api, async {
         let selected = example();
         let check = check_dependencies(
-            &state, &client, "fixture-key", &selected, folder.path(), "1.21.1", Some("fabric"),
+            &state, &client, "fixture-key", &selected, folder.path(), "1.21.1", Some("fabric"), None,
         );
         let cancel = async {
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -601,7 +601,7 @@ fn update_dependency_reports_a_missing_incompatible_project() {
     selected.dependencies[0].relation_type = 5;
     let api = RangeServer::new(vec![Scripted::status(404)]);
     let error = expected(run_api(&api, check_dependencies(
-        &state, &client, "fixture-key", &selected, folder.path(), "1.21.1", Some("fabric"),
+        &state, &client, "fixture-key", &selected, folder.path(), "1.21.1", Some("fabric"), None,
     )).unwrap_err());
     assert_eq!(error.code, "resource.dependencyUnavailable");
     assert_eq!(error.params["name"], "789");

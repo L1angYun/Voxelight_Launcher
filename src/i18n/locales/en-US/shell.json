@@ -414,6 +414,7 @@
     "resource.historyUnreadable": "Changes are blocked because the update record in {{path}} could not be read. Check the folder and try again.",
     "resource.planChanged": "The installed file changed while the update was being prepared. Check for updates again.",
     "resource.notNewer": "Voxelight couldn’t verify that the selected version is newer. To install it anyway, select the version manually.",
+    "resource.batchConflict": "The following files changed after the update. Nothing was rolled back. {{names}}",
     "resource.recoveryConflict": "The resource copies couldn’t be verified. No files were overwritten. Keep the existing copies and check Update history.",
     "resource.recoveryRunning": "Close the game using this directory before recovering the interrupted change.",
     "resource.recoveryIncomplete": "Recovery didn’t finish. Some files may be in the backup folder. Close any programs using them and retry from Update history.",

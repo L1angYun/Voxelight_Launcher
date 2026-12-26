@@ -119,6 +119,17 @@ pub(crate) fn journal_head(transaction: &Path) -> io::Result<String> {
 /// How an update ended. Its files are then only copies for undoing it, while an interrupted
 /// update can hold the only mods an instance has. An error says that nobody can tell right now.
 pub(crate) fn update_end(transaction: &Path) -> io::Result<Option<UpdateEnd>> {
+    // A crash can leave the beta.7 launch guard just past the final journal
+    // write. Back up both halves until startup can safely retire the guard.
+    if let Some(root) = transaction.parent().filter(|root| root.ends_with("batches")) {
+        if let (Some(history), Some(id)) = (root.parent().filter(|path| is_resource_history(path)), transaction.file_name()) {
+            let guard = history.join("mods").join(id).join("before");
+            checked_absolute(&guard).map_err(io::Error::other)?;
+            if guard.try_exists()? {
+                return Ok(None);
+            }
+        }
+    }
     Ok(match journal_field(&journal_head(transaction)?, "status") {
         Some("failed" | "recovered" | "rolledBack") => Some(UpdateEnd::Closed),
         // Earlier versions could save this for a rollback that stopped halfway.

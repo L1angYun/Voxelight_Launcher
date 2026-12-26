@@ -492,6 +492,15 @@ describe("Windows notifications", () => {
     expect(sent()).toHaveLength(2);
   });
 
+  it("reports a partial Aurora batch on the desktop without blaming its first file", async () => {
+    fixture.config.language = "zh-CN";
+    await renderApp();
+    await emit("launcher://tasks", { revision: 1, tasks: [
+      { ...task("a", "failed", "resource-update"), target: "batch:3:1", displayTarget: "Aurora.jar" },
+    ] });
+    expect(sent()).toEqual([{ id: "downloads", title: "下载失败", body: "共 3 项，已更新 2 项" }]);
+  });
+
   it("keeps paths and addresses out of single downloads", async () => {
     fixture.config.language = "zh-CN";
     await renderApp();

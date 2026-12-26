@@ -10,6 +10,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, io::{self, BufReader, ErrorKind, Read}, path::{Path, PathBuf}, time::{Duration, Instant, SystemTime}};
 
+pub(crate) mod batch;
+
 /// The record of one update, saved before anything of the live folder moves.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +47,10 @@ pub(crate) fn journal_path(root: &Path, id: &str) -> Result<PathBuf, String> {
 const MAX_JOURNAL_BYTES: u64 = 2 * 100_000 * (65 * 161 + 192) + MAX_METADATA_BYTES as u64;
 
 pub(crate) fn save_journal(path: &Path, journal: &Journal) -> Result<(), String> {
+    save_record(path, journal, &journal.status)
+}
+
+fn save_record(path: &Path, journal: &impl Serialize, status: &str) -> Result<(), String> {
     checked_absolute(path)?;
     let parent = path.parent().ok_or("事务日志目录无效")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -60,17 +66,50 @@ pub(crate) fn save_journal(path: &Path, journal: &Journal) -> Result<(), String>
         let file = writer.into_inner().map_err(|e| e.to_string())?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
         // Leave room for the longest status before moving the live directory.
-        if size + "recoveryRequired".len().saturating_sub(journal.status.len()) as u64 > MAX_JOURNAL_BYTES {
+        if size + "recoveryRequired".len().saturating_sub(status.len()) as u64 > MAX_JOURNAL_BYTES {
             return Err("资源事务日志过大".into());
         }
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
-        fs::rename(&temp, path).map_err(|e| e.to_string())
+        durable_move(&temp, path, true).map_err(|e| e.to_string())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Keep the namespace changes in journal order across a power failure. Only
+/// the journal can replace its destination. Resource moves require a vacancy.
+#[cfg(windows)]
+fn durable_move(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
+    use crate::storage::native_move_path;
+    #[link(name = "Kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    }
+    const REPLACE_EXISTING: u32 = 1;
+    const WRITE_THROUGH: u32 = 8;
+    let flags = WRITE_THROUGH | if replace { REPLACE_EXISTING } else { 0 };
+    let (from, to) = (native_move_path(from)?, native_move_path(to)?);
+    // Both paths are checked, terminated UTF-16 buffers alive for the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn durable_move(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
+    if replace {
+        fs::rename(from, to)?;
+    } else {
+        crate::storage::publish_archive_file(from, to)?;
+    }
+    for directory in [to.parent(), from.parent()].into_iter().flatten() {
+        fs::File::open(directory)?.sync_all()?;
+    }
+    Ok(())
 }
 
 pub(crate) fn read_journal(path: &Path, directory: &Path) -> Result<Journal, String> {
@@ -255,6 +294,9 @@ fn finished_updates(root: &Path) -> io::Result<Vec<(PathBuf, UpdateEnd, SystemTi
         if !uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id) || !ordinary_folder(&path) {
             continue;
         }
+        if root.ends_with("batches") && !batch::readable(root, id) {
+            continue;
+        }
         match update_end(&path) {
             Ok(Some(end)) => {
                 // A restored or copied folder has new file times.
@@ -312,10 +354,19 @@ pub(crate) fn tidy(directory: &Path) {
 }
 
 fn tidy_within(directory: &Path, time: Duration) {
-    let started = Instant::now();
     let Ok(root) = history_root(directory) else { return };
-    sweep_removed(&root);
-    let updates = finished_updates(&root).unwrap_or_else(|error| {
+    tidy_root(&root, Some(directory), time);
+}
+
+pub(crate) fn tidy_batches(game: &Path) {
+    let Ok(root) = batch::batch_root(game) else { return };
+    tidy_root(&root, None, TIDY_TIME);
+}
+
+fn tidy_root(root: &Path, directory: Option<&Path>, time: Duration) {
+    let started = Instant::now();
+    sweep_removed(root);
+    let updates = finished_updates(root).unwrap_or_else(|error| {
         eprintln!("[voxelight/resources] cannot read {}: {error}", root.display());
         Vec::new()
     });
@@ -326,14 +377,15 @@ fn tidy_within(directory: &Path, time: Duration) {
         let count = if *end == UpdateEnd::Undoable { &mut undoable } else { &mut closed };
         *count += 1;
         let result = if *count > KEPT_UPDATES && ran.elapsed().is_ok_and(|age| age > KEPT_FOR) {
-            remove(&root, transaction).map(drop)
-        } else if transaction.join(TRIMMED).is_file() || reduced && started.elapsed() >= time {
-            Ok(())
-        } else {
+            remove(root, transaction).map(drop)
+        } else if let Some(directory) = directory.filter(|_| !transaction.join(TRIMMED).is_file()
+            && (!reduced || started.elapsed() < time)) {
             reduced = true;
             read_journal(&transaction.join("journal.json"), directory)
                 .map_err(io::Error::other)
                 .and_then(|journal| trim(transaction, &journal))
+        } else {
+            Ok(())
         };
         if let Err(error) = result {
             eprintln!("[voxelight/resources] cannot reduce {}: {error}", transaction.display());
@@ -362,16 +414,26 @@ pub struct ClearedHistory {
 /// Removes every update that ended from the history of `directory`. An interrupted one stays: it
 /// can hold the only copy of the folder.
 pub(crate) fn clear(directory: &Path) -> Result<ClearedHistory, String> {
-    let root = history_root(directory)?;
-    if !ordinary_folder(&root) {
+    let mut result = clear_root(&history_root(directory)?)?;
+    // The workspace asks once per kind. Count the instance-wide bucket once.
+    if directory.ends_with("mods") {
+        let batches = clear_root(&batch::batch_root(directory.parent().ok_or("Invalid game folder")?)?)?;
+        result.removed += batches.removed;
+        result.freed_bytes = result.freed_bytes.saturating_add(batches.freed_bytes);
+    }
+    Ok(result)
+}
+
+fn clear_root(root: &Path) -> Result<ClearedHistory, String> {
+    if !ordinary_folder(root) {
         return Ok(ClearedHistory::default());
     }
-    let held = hold(&root)?;
-    sweep_removed(&root);
+    let held = hold(root)?;
+    sweep_removed(root);
     let mut cleared = ClearedHistory::default();
     let mut failure = None;
-    for (transaction, ..) in finished_updates(&root).map_err(|error| error.to_string())? {
-        match remove(&root, &transaction) {
+    for (transaction, ..) in finished_updates(root).map_err(|error| error.to_string())? {
+        match remove(root, &transaction) {
             Ok(freed) => {
                 cleared.removed += 1;
                 cleared.freed_bytes = cleared.freed_bytes.saturating_add(freed);
@@ -381,7 +443,7 @@ pub(crate) fn clear(directory: &Path) -> Result<ClearedHistory, String> {
     }
     drop(held);
     // Refused while something is left.
-    if fs::remove_dir(&root).is_ok() {
+    if fs::remove_dir(root).is_ok() {
         let _ = root.parent().map(fs::remove_dir);
     }
     failure.map_or(Ok(cleared), Err)

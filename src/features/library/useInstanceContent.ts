@@ -518,7 +518,7 @@ function uniqueHistory(entries: readonly ResourceHistory[]): ResourceHistory[] {
     // whichever folder happened to be listed last.
     if (!unique.has(entry.updateId)) unique.set(entry.updateId, entry);
   }
-  return [...unique.values()];
+  return [...unique.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 /** One stable key across folders: the same file name can exist in two of them. */
@@ -545,10 +545,8 @@ export interface UnfinishedBatch {
   completed?: { action: "removed" | "imported"; names: string[] };
 }
 
-/** Applies one change per item and reports what worked, what did not and the
- * first reason. A batch that goes on after a failure still ends when its first
- * two items fail alike: a running game or a lost connection stops them all. */
-async function runBatch<T>(items: readonly T[], stopAtFailure: boolean, change: (item: T) => Promise<unknown>) {
+/** A failed toggle leaves the rest of the selection as it was. */
+async function runBatch<T>(items: readonly T[], change: (item: T) => Promise<unknown>) {
   const done: T[] = [];
   const left: T[] = [];
   let failure: LauncherError | undefined;
@@ -557,13 +555,9 @@ async function runBatch<T>(items: readonly T[], stopAtFailure: boolean, change: 
       await change(item);
       done.push(item);
     } catch (cause) {
-      left.push(item);
-      const error = normalizeError(cause);
-      failure ??= error;
-      if (stopAtFailure || (!done.length && left.length === 2 && failure.code === error.code)) {
-        left.push(...items.slice(index + 1));
-        break;
-      }
+      failure = normalizeError(cause);
+      left.push(...items.slice(index));
+      break;
     }
   }
   return { done, left, failure };
@@ -814,7 +808,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     return run("toggle", async (current) => {
       dropUpdateCheck(versionId, instanceId);
       const renamed = new Map<string, LocalResource>();
-      const { done, left, failure } = await runBatch(pending, true, async (file) => {
+      const { done, left, failure } = await runBatch(pending, async (file) => {
         const resourceType = file.kind ?? "resourcepack";
         const result = await command<LocalResource>("toggle_resource", {
           versionId, instanceId, resourceType, fileName: file.fileName,
@@ -908,12 +902,13 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     if (current()) await readHistory(current);
   }), [loadAll, readError, readHistory, run]);
 
-  const rollback = useCallback(async (entry: ResourceHistory, confirmation = entry.name) => !entry.canRecover
+  const rollback = useCallback(async (entry: ResourceHistory, confirmation = entry.name, itemIndex?: number) => !entry.canRecover
     && entry.status === "committed" && await ask(confirmation, { tone: "danger" }) && run("rollback", async (current) => {
     dropUpdateCheck(versionId, instanceId);
     const resourceType = entry.kind ?? "resourcepack";
     const result = await command<RollbackResult>("rollback_resource_update", {
       versionId, instanceId, resourceType, updateId: entry.updateId,
+      ...(itemIndex === undefined ? {} : { itemIndex }),
     });
     if (!current()) return;
     setHistory((previous) => previous?.map((item) => item.updateId === result.updateId && item.kind === entry.kind
@@ -924,7 +919,8 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     setUpdatesIncomplete(false);
     setNotice("resourceRolledBack");
     await loadAll(current);
-  }), [ask, instanceId, loadAll, run, versionId]);
+    if (entry.items && current()) await readHistory(current);
+  }), [ask, instanceId, loadAll, readHistory, run, versionId]);
 
   const recover = useCallback(async (entry: ResourceHistory, confirmation: string) => entry.canRecover
     && await ask(confirmation) && run("recover", async (current) => {
@@ -969,26 +965,35 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     const pending = targets.filter((update) => !update.manualOnly);
     if (!pending.length) return false;
     dropUpdateCheck(versionId, instanceId);
-    const { done, left, failure } = await runBatch(pending, false, (update) => command("update_resource", {
-      versionId, instanceId,
+    const updates = pending.map((update) => ({
       resourceType: update.kind ?? (kind === "all" ? "mod" : kind),
       fileName: update.fileName,
       newVersionId: update.newVersionId,
       source: update.source,
       newFileId: update.newFileId ?? null,
     }));
+    const failed = new Set<number>();
+    let failure: LauncherError | undefined;
+    if (updates.length === 1) {
+      await command("update_resource", { versionId, instanceId, ...updates[0] });
+    } else {
+      const result = await command<{ failed: number[]; failure?: LauncherError }>("update_resources", {
+        versionId, instanceId, updates,
+      });
+      for (const index of result.failed) failed.add(index);
+      if (result.failure) failure = normalizeError(result.failure);
+    }
+    const done = pending.filter((_, index) => !failed.has(index));
+    const left = pending.filter((_, index) => failed.has(index));
     if (!current()) return;
-    let remaining = left;
     if (done.length) {
       const applied = new Set(done.map(workspaceFileKey));
       setUpdates((previous) => previous?.filter((item) => !applied.has(workspaceFileKey(item))) ?? previous);
       setNotice("resourceUpdated");
       const present = await loadAll(current);
       if (!current()) return;
-      if (present) {
-        // An update may also replace a dependency that failed earlier.
-        remaining = left.filter((item) => present.has(workspaceFileKey(item)));
-      } else {
+      // The scan controls retry buttons. Only the backend has version proof.
+      if (!present) {
         setFiles([]);
         setUpdates(left.length ? left : null);
         setCurseforgeSkipped(false);
@@ -996,9 +1001,9 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
         setUpdatesIncomplete(false);
       }
     }
-    if (remaining.length && failure) {
+    if (left.length && failure) {
       if (pending.length > 1) {
-        setUnfinished({ done: pending.length - remaining.length, total: pending.length, names: remaining.map((item) => item.name) });
+        setUnfinished({ done: done.length, total: pending.length, names: left.map((item) => item.name) });
       }
       throw failure;
     }

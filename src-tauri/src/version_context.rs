@@ -15,6 +15,12 @@ pub(crate) fn resource_directory(
     instance_id: Option<&str>,
     kind: ResourceKind,
 ) -> Result<PathBuf, String> {
+    safe_join(&resource_game(data, version_id, instance_id)?, kind.folder())
+}
+
+pub(crate) fn resource_game(
+    data: &Persisted, version_id: &str, instance_id: Option<&str>,
+) -> Result<PathBuf, String> {
     validate_id(version_id)?;
     // A request that names only a version still means the instance of that
     // version, exactly like launch. Otherwise a shared instance would receive
@@ -27,7 +33,7 @@ pub(crate) fn resource_directory(
     }
     let game_directory = crate::instance_paths::game_directory(&data.config, version_id, instance)?;
     reject_links(&game_directory)?;
-    safe_join(&game_directory, kind.folder())
+    Ok(game_directory)
 }
 
 /// Reject reparse points as well as ordinary links, including a linked game root.

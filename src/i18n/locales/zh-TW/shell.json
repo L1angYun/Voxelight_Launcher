@@ -413,6 +413,7 @@
     "resource.historyUnreadable": "無法讀取 {{path}} 中的更新記錄，已阻止變更。請檢查該資料夾後再試。",
     "resource.planChanged": "準備更新時，已安裝的檔案發生變更。請重新檢查更新。",
     "resource.notNewer": "無法確認所選版本的發布時間晚於已安裝版本。如需安裝，請手動選擇版本。",
+    "resource.batchConflict": "更新後這些檔案有所變更，未回溯任何項目。{{names}}",
     "resource.recoveryConflict": "資源副本未通過驗證，檔案未被覆寫。請保留現有副本，再檢查「更新歷史」。",
     "resource.recoveryRunning": "請先結束正在使用此遊戲資料夾的遊戲，再復原資源作業。",
     "resource.recoveryIncomplete": "復原未完成，資源可能已移至作業備份資料夾。請關閉佔用資源的程式，再從更新歷史重試。",

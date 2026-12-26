@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { MotionConfig } from "motion/react";
 import { createLauncherI18n } from "../../i18n";
-import { TaskList } from "./TaskList";
+import { TaskList, downloadTaskTitle } from "./TaskList";
+import { taskTitle } from "./taskText";
 import type { DownloadTask } from "./useDownloadTasks";
 
 vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({
@@ -226,4 +227,13 @@ describe("active task list in full motion", () => {
       "A file could not be downloaded: the download server answered HTTP 503. Try again later.",
     );
   });
+});
+
+it("shows the partial Aurora batch outcome in Downloads and notification titles", async () => {
+  const i18n = createLauncherI18n("en-US", "en-US");
+  await i18n.initPromise;
+  const job = { ...task("Aurora"), kind: "resource-update", target: "batch:3:1", status: "failed" };
+  const t = i18n.t.bind(i18n);
+  expect(taskTitle(job, t)).toContain("2 of 3 updated");
+  expect(downloadTaskTitle(job, "Update", t)).toContain("2 of 3 updated");
 });
