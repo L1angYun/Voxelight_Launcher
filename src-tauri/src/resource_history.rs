@@ -294,6 +294,9 @@ fn finished_updates(root: &Path) -> io::Result<Vec<(PathBuf, UpdateEnd, SystemTi
         if !uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id) || !ordinary_folder(&path) {
             continue;
         }
+        if root.ends_with("batches") && !batch::readable(root, id) {
+            continue;
+        }
         match update_end(&path) {
             Ok(Some(end)) => {
                 // A restored or copied folder has new file times.

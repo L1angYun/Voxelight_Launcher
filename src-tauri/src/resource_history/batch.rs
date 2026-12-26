@@ -10,7 +10,7 @@ use crate::{
     storage::{checked_absolute, retry_transient_io, safe_join, sha256, validate_id},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, BufReader, Read}, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, BufReader, Read, Write}, path::{Path, PathBuf}};
 
 pub(crate) const PREFIX: &str = "batch/";
 const INVALID: &str = "Invalid resource update history";
@@ -69,6 +69,46 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
 
 fn io_error(error: io::Error) -> String {
     error.to_string()
+}
+
+fn unavailable(error: impl ToString) -> AppError {
+    AppError::new("resource.unavailable").with_detail(error.to_string())
+}
+
+// beta.7 treats a non-directory "before" as unsafe to launch. Without a
+// journal it can neither offer individual undo nor sweep this as staging.
+// Publish the complete marker before moving anything, and remove it only
+// after writing a terminal journal. The batch and mods locks cover both.
+fn guard_path(game: &Path, id: &str) -> Result<PathBuf, String> {
+    let root = super::history_root(&game.join("mods"))?;
+    safe_join(&root, &format!("{id}/before"))
+}
+
+fn block_launch(game: &Path, transaction: &Path, id: &str) -> AppResult<()> {
+    let guard = guard_path(game, id)?;
+    let temp = safe_join(transaction, "launch-guard")?;
+    let mut file = fs::File::options().write(true).create_new(true).open(&temp).map_err(unavailable)?;
+    write!(file, "voxelight-batch:{id}").map_err(unavailable)?;
+    file.sync_all().map_err(unavailable)?;
+    drop(file);
+    fs::create_dir(guard.parent().ok_or(INVALID)?).map_err(unavailable)?;
+    move_file(&temp, &guard).map_err(unavailable)
+}
+
+fn unblock_launch(game: &Path, id: &str) -> Result<(), String> {
+    let guard = guard_path(game, id)?;
+    let dir = guard.parent().ok_or(INVALID)?;
+    if guard.try_exists().map_err(io_error)? {
+        let expected = format!("voxelight-batch:{id}");
+        if fs::metadata(&guard).map_err(io_error)?.len() != expected.len() as u64
+            || fs::read(&guard).map_err(io_error)? != expected.as_bytes()
+        {
+            return Err(INVALID.into());
+        }
+        retry_transient_io(|| fs::remove_file(&guard)).map_err(io_error)?;
+    }
+    let _ = fs::remove_dir(dir);
+    Ok(())
 }
 
 impl Batch {
@@ -164,7 +204,9 @@ impl Batch {
     // A second launcher can be about to commit a conventional update.
     // Share its locks until the last move or recovery is durable.
     fn hold_folders(&self, game: &Path) -> Result<Vec<fs::File>, String> {
-        self.folders.keys().map(|folder| {
+        let mut folders: BTreeSet<_> = self.folders.keys().map(String::as_str).collect();
+        folders.insert("mods");
+        folders.into_iter().map(|folder| {
             let root = super::history_root(&safe_join(game, folder)?)?;
             fs::create_dir_all(&root).map_err(io_error)?;
             hold(&root)
@@ -188,8 +230,8 @@ impl Batch {
             let expected: Vec<_> = state.before.iter().filter(original)
                 .chain(state.after.iter().filter(|file| !original(file))).cloned().collect();
             let directory = safe_join(game, folder)?;
-            let actual = if directory.try_exists().map_err(io_error)? {
-                collect_files(&directory)?
+            let actual = if directory.try_exists().map_err(unavailable)? {
+                collect_files(&directory).map_err(unavailable)?
             } else {
                 conflicts.insert(folder.clone());
                 Vec::new()
@@ -233,8 +275,11 @@ impl Batch {
         Ok(moves)
     }
 
-    pub(crate) fn publish(&mut self, game: &Path, transaction: &Path) -> AppResult<()> {
-        self.apply(game, transaction, None, move_file)
+    pub(crate) fn publish(
+        &mut self, game: &Path, transaction: &Path,
+        require_no_pending: impl Fn(&Path) -> Result<(), String>,
+    ) -> AppResult<()> {
+        self.apply(game, transaction, None, require_no_pending, move_file)
     }
 
     pub(crate) fn restored_files(&self) -> usize {
@@ -245,6 +290,7 @@ impl Batch {
 
     fn apply(
         &mut self, game: &Path, transaction: &Path, selected: Option<usize>,
+        require_no_pending: impl Fn(&Path) -> Result<(), String>,
         mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
     ) -> AppResult<()> {
         let undo = match self.status.as_str() {
@@ -259,17 +305,21 @@ impl Batch {
             }
         }
         let _folders = self.hold_folders(game)?;
+        if !undo {
+            for folder in self.folders.keys() {
+                require_no_pending(&safe_join(game, folder)?)?;
+            }
+        }
         self.verify_live(game, !undo)?;
         self.selected = selected;
         let moves = self.moves(game, transaction, undo)?;
         for step in &moves {
             if step.park {
-                fs::create_dir_all(step.saved.parent().ok_or(INVALID)?).map_err(io_error)?;
-                if step.saved.try_exists().map_err(io_error)? {
+                if step.saved.try_exists().map_err(unavailable)? {
                     return Err(INVALID.into());
                 }
-            } else if !step.matches(&step.saved) {
-                return Err(self.conflict(BTreeSet::from([step.relative.clone()])));
+            } else {
+                step.verify(self, &step.saved)?;
             }
         }
         // From this durable intent through the final journal write there is
@@ -277,8 +327,9 @@ impl Batch {
         self.status = if undo { "rollingBack" } else { "committing" }.into();
         self.save(transaction)?;
         let commit = || -> AppResult<()> {
+            block_launch(game, transaction, &self.id)?;
             for step in moves {
-                step.execute(&mut rename).map_err(|_| self.conflict(BTreeSet::from([step.relative])))?;
+                step.execute(self, &mut rename)?;
             }
             if undo {
                 for (index, item) in self.items.iter_mut().enumerate() {
@@ -298,7 +349,7 @@ impl Batch {
             recover_locked(game, &self.id)?;
             return Err(error);
         }
-        Ok(())
+        unblock_launch(game, &self.id).map_err(unavailable)
     }
 }
 
@@ -311,20 +362,32 @@ struct Transfer {
 }
 
 impl Transfer {
-    fn matches(&self, path: &Path) -> bool {
-        checked_absolute(path).is_ok() && path.is_file() && sha256(path).is_ok_and(|hash| hash == self.hash)
+    fn verify(&self, batch: &Batch, path: &Path) -> AppResult<()> {
+        checked_absolute(path)?;
+        if !path.try_exists().map_err(unavailable)? || sha256(path).map_err(unavailable)? != self.hash {
+            return Err(batch.conflict(BTreeSet::from([self.relative.clone()])));
+        }
+        Ok(())
     }
 
-    fn execute(&self, rename: &mut impl FnMut(&Path, &Path) -> io::Result<()>) -> Result<(), String> {
+    fn execute(&self, batch: &Batch, rename: &mut impl FnMut(&Path, &Path) -> io::Result<()>) -> AppResult<()> {
         let (from, to) = if self.park { (&self.live, &self.saved) } else { (&self.saved, &self.live) };
+        // A restored ZIP lacks directories that were empty at backup time.
         checked_absolute(to)?;
-        if !self.matches(from) { return Err(INVALID.into()); }
-        rename(from, to).map_err(io_error)?;
-        if !self.matches(to) {
-            // A concurrent edit travelled with the file. Leave it at its original
-            // name if still vacant, otherwise retain both copies for inspection.
+        fs::create_dir_all(to.parent().ok_or(INVALID)?).map_err(unavailable)?;
+        checked_absolute(to)?;
+        self.verify(batch, from)?;
+        if let Err(error) = rename(from, to) {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                return Err(batch.conflict(BTreeSet::from([self.relative.clone()])));
+            }
+            return Err(unavailable(error));
+        }
+        if let Err(error) = self.verify(batch, to) {
+            // A concurrent edit travelled with the file. Never replace a new
+            // occupant of the original path, even during compensation.
             let _ = move_file(to, from);
-            return Err(INVALID.into());
+            return Err(error);
         }
         Ok(())
     }
@@ -335,11 +398,21 @@ pub(crate) fn rollback(game: &Path, id: &str, selected: Option<usize>) -> AppRes
     require_idle(game)?;
     let (mut batch, transaction) = Batch::read(game, id)?;
     if batch.status != "committed" { return Err(INVALID.into()); }
-    batch.apply(game, &transaction, selected, move_file)?;
+    batch.apply(game, &transaction, selected, |_| Ok(()), move_file)?;
     Ok(batch)
 }
 
 fn recover_locked(game: &Path, id: &str) -> AppResult<Batch> {
+    compensate(game, id).map_err(|error| {
+        if error.code == crate::errors::RESOURCE_RECOVERY_NOT_NEEDED {
+            return error;
+        }
+        let detail = error.detail.or_else(|| error.params.get("names")?.as_str().map(str::to_owned));
+        AppError::new(crate::errors::RESOURCE_RECOVERY_INCOMPLETE).with_detail(detail.unwrap_or(error.code))
+    })
+}
+
+fn compensate(game: &Path, id: &str) -> AppResult<Batch> {
     let (mut batch, transaction) = Batch::read(game, id)?;
     let undo = match batch.status.as_str() {
         "committing" => false,
@@ -363,19 +436,19 @@ fn recover_locked(game: &Path, id: &str) -> AppResult<Batch> {
     // Repeating this after another interruption makes the same decision.
     for step in batch.moves(game, &transaction, !undo)? {
         let saved = step.saved.try_exists().map_err(io_error)?;
-        if saved == step.park {
-            let present = if saved { &step.saved } else { &step.live };
-            if !step.matches(present) {
-                return Err(batch.conflict(BTreeSet::from([step.relative])));
-            }
-        } else {
-            step.execute(&mut move_file)
-                .map_err(|_| batch.conflict(BTreeSet::from([step.relative])))?;
+        // If the original was never parked (or has already been put back),
+        // it still belongs to the player. A concurrent edit there must not
+        // prevent reversal of the other moves.
+        if saved != step.park {
+            step.execute(&batch, &mut move_file)?;
         }
     }
     batch.selected = None;
     batch.status = if undo { "committed" } else { "recovered" }.into();
     batch.save(&transaction)?;
+    unblock_launch(game, id)?;
+    // A crash before publishing the blocker could leave its private file.
+    let _ = fs::remove_file(transaction.join("launch-guard"));
     Ok(batch)
 }
 
@@ -386,7 +459,7 @@ pub(crate) fn recover(game: &Path, id: &str) -> AppResult<Batch> {
     recover_locked(game, id)
 }
 
-fn entries(game: &Path) -> Result<Vec<(String, String)>, String> {
+fn entries(game: &Path) -> Result<Vec<String>, String> {
     let root = batch_root(game)?;
     let entries = match retry_transient_io(|| fs::read_dir(&root)) {
         Ok(entries) => entries,
@@ -398,13 +471,27 @@ fn entries(game: &Path) -> Result<Vec<(String, String)>, String> {
         let entry = entry.map_err(io_error)?;
         let name = entry.file_name();
         let Some(id) = name.to_str().filter(|name| crate::staging::stage_token(name, "").is_some()) else { continue };
-        let path = journal_path(&root, id)?;
-        let head = journal_head(path.parent().ok_or(INVALID)?).map_err(io_error)?;
-        if head.is_empty() && !path.try_exists().map_err(io_error)? { continue; }
-        let status = journal_field(&head, "status").ok_or(INVALID)?;
-        found.push((id.to_owned(), status.to_owned()));
+        found.push(id.to_owned());
     }
     Ok(found)
+}
+
+fn status(game: &Path, id: &str) -> Result<Option<String>, String> {
+    let path = journal_path(&batch_root(game)?, id)?;
+    let head = journal_head(path.parent().ok_or(INVALID)?).map_err(io_error)?;
+    if head.is_empty() && !path.try_exists().map_err(io_error)? {
+        return Ok(None);
+    }
+    match journal_field(&head, "status") {
+        Some(value @ ("staged" | "committing" | "rollingBack" | "committed" | "rolledBack" | "recovered")) =>
+            Ok(Some(value.to_owned())),
+        _ => Err(format!("{}batches/{id}", crate::errors::RESOURCE_HISTORY_UNREADABLE_PREFIX)),
+    }
+}
+
+pub(super) fn readable(root: &Path, id: &str) -> bool {
+    let Some(game) = root.parent().and_then(Path::parent) else { return false };
+    Batch::read(game, id).is_ok()
 }
 
 fn interrupted(status: &str) -> bool {
@@ -412,31 +499,46 @@ fn interrupted(status: &str) -> bool {
 }
 
 pub(crate) fn require_idle(game: &Path) -> Result<(), String> {
-    if entries(game)?.iter().any(|(_, status)| interrupted(status)) {
-        return Err(RESOURCE_RECOVERY_REQUIRED.into());
+    for id in entries(game)? {
+        if status(game, &id)?.as_deref().is_some_and(interrupted) {
+            return Err(RESOURCE_RECOVERY_REQUIRED.into());
+        }
     }
     Ok(())
 }
 
-pub(crate) fn list(game: &Path) -> Result<Vec<(Batch, PathBuf)>, String> {
+/// Only listing tolerates a damaged record. Never act on a placeholder.
+pub(crate) fn list(game: &Path) -> Result<Vec<Result<(Batch, PathBuf), String>>, String> {
     let mut rows = Vec::new();
-    for (id, status) in entries(game)? {
-        if status != "staged" {
-            let (batch, path) = Batch::read(game, &id)?;
-            if !batch.items.is_empty() {
-                rows.push((batch, path));
-            }
+    for id in entries(game)? {
+        match status(game, &id) {
+            Ok(None) => continue,
+            Ok(Some(status)) if status == "staged" => continue,
+            _ => {}
+        }
+        match Batch::read(game, &id) {
+            Ok((batch, _)) if batch.items.is_empty() => continue,
+            Ok(row) => rows.push(Ok(row)),
+            Err(_) => rows.push(Err(id)),
         }
     }
     Ok(rows)
 }
 
 pub(crate) fn recover_interrupted(state: &crate::state::LauncherState, game: &Path) -> Result<(), String> {
-    for (id, status) in entries(game)? {
+    for id in entries(game)? {
+        let Some(status) = status(game, &id)? else { continue };
         if interrupted(&status) || status == "staged" {
             crate::instance_guards::require_directory_available(state, game)?;
             state.games.require_directory_stopped(game, None, false)?;
             recover(game, &id).map_err(|error| error.detail.unwrap_or(error.code))?;
+        } else if guard_path(game, &id)?.try_exists().map_err(io_error)? {
+            let _held = hold(&batch_root(game)?)?;
+            let (batch, _) = Batch::read(game, &id)?;
+            let _folders = batch.hold_folders(game)?;
+            if matches!(batch.status.as_str(), "committed" | "rolledBack" | "recovered") {
+                unblock_launch(game, &id)?;
+            }
         }
     }
     Ok(())

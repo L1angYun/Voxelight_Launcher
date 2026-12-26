@@ -1272,6 +1272,11 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
 
 pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
     crate::resource_history::batch::require_idle(game)?;
+    legacy_launch_ready(game)
+}
+
+// Keep this check compatible with the last launcher without batch support.
+pub(crate) fn legacy_launch_ready(game: &Path) -> Result<(), String> {
     crate::resource_deletion::require_no_deletions(game)?;
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
@@ -1734,7 +1739,19 @@ pub(super) fn history(directory: &Path) -> Result<Vec<ResourceHistory>, String> 
     // transaction once, even when its files span several kinds.
     if directory.ends_with("mods") {
         let game = directory.parent().ok_or("Invalid game folder")?;
-        for (batch, transaction) in crate::resource_history::batch::list(game)? {
+        for row in crate::resource_history::batch::list(game)? {
+            let (batch, transaction) = match row {
+                Ok(row) => row,
+                Err(id) => {
+                    rows.push(ResourceHistory {
+                        update_id: format!("{}{}", crate::resource_history::batch::PREFIX, id),
+                        name: format!("{}/batches/{id}", crate::file_inventory::RESOURCE_HISTORY),
+                        status: "unreadable".into(), created_at: String::new(),
+                        can_recover: false, projects: Vec::new(), size_bytes: 0, items: Vec::new(),
+                    });
+                    continue;
+                }
+            };
             rows.push(ResourceHistory {
                 update_id: format!("{}{}", crate::resource_history::batch::PREFIX, batch.id),
                 name: batch.items[0].name.clone(),

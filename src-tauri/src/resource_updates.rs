@@ -354,7 +354,7 @@ async fn stage_updates(
         // The empty staged record is sufficient until publish writes the
         // complete intent. The stage must outlive any interrupted file move.
         stage.preserve();
-        batch.publish(game, &transaction)?;
+        batch.publish(game, &transaction, crate::resource_transactions::require_no_pending)?;
         resource_history::tidy_batches(game);
     }
     Ok(result)
