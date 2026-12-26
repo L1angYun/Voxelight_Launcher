@@ -922,6 +922,17 @@ describe("multiplayer", () => {
     expect(container.querySelector<HTMLInputElement>('[aria-label="Console command"]')!.value).toBe("");
   });
 
+  it("reads Aurora console history only while Managed servers is visible", async () => {
+    await render();
+    expect(listeners.has("launcher://server-log")).toBe(false);
+    await click("Managed servers");
+    expect(listeners.has("launcher://server-log")).toBe(true);
+    await click("Network check");
+    expect(listeners.has("launcher://server-log")).toBe(false);
+    await click("Managed servers");
+    expect(commandMock.mock.calls.filter(([name]) => name === "read_managed_server_logs")).toHaveLength(2);
+  });
+
   it("preserves managed stop, console commands and live logs", async () => {
     managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
     await render();
@@ -930,7 +941,13 @@ describe("multiplayer", () => {
     await fill("Console command", "list");
     await click("Send command");
     expect(commandMock).toHaveBeenCalledWith("send_managed_server_command", { serverId: managed.id, command: "list" });
-    await act(async () => listeners.get("launcher://server-log")?.({ serverId: managed.id, timestamp: "2026-01-01T00:00:01Z", stream: "stdout", message: "There are 3 players online" }));
+    vi.useFakeTimers();
+    try {
+      await act(async () => listeners.get("launcher://server-log")?.({ serverId: managed.id, timestamp: "2026-01-01T00:00:01Z", stream: "stdout", message: "There are 3 players online" }));
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+    } finally {
+      vi.useRealTimers();
+    }
     expect(container.textContent).toContain("There are 3 players online");
     await click("Save and stop");
     expect(commandMock).toHaveBeenCalledWith("stop_managed_server", { serverId: managed.id, force: false });

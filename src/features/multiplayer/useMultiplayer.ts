@@ -266,9 +266,7 @@ export function useMultiplayer() {
   const [error, setError] = useState<LauncherError | null>(null);
   const [notice, setNotice] = useState("");
   const mounted = useRef(true);
-  const selectedRef = useRef(selectedManagedId);
   const logGeneration = useRef(0);
-  selectedRef.current = selectedManagedId;
   const currentManaged = managedServers.find((server) => server.id === selectedManagedId);
   const visibleView = serverView?.environment === environment ? serverView : null;
   const visibleFeedback = serverFeedback?.environment === environment ? serverFeedback : null;
@@ -341,17 +339,11 @@ export function useMultiplayer() {
   useEffect(() => {
     mounted.current = true;
     void refreshManaged();
-    const logDisposer = events<ServerLog>("launcher://server-log", (log) => {
-      if (mounted.current && log.serverId === selectedRef.current) {
-        setLogs((previous) => mergeLogs(previous, [log]));
-      }
-    });
     const stateDisposer = events<{ serverId: string }>("launcher://server-state", () => {
       if (mounted.current) void refreshManaged();
     });
     return () => {
       mounted.current = false;
-      void logDisposer.then((dispose) => dispose());
       void stateDisposer.then((dispose) => dispose());
     };
   }, [refreshManaged]);
@@ -364,19 +356,38 @@ export function useMultiplayer() {
   useEffect(() => {
     const request = ++logGeneration.current;
     setLogs([]);
-    if (selectedManagedId) {
-      void command<ServerLog[]>("read_managed_server_logs", { serverId: selectedManagedId, limit: 200 })
+    if (tab !== "managed" || !selectedManagedId) return;
+    const current = () => mounted.current && logGeneration.current === request;
+    let pending: ServerLog[] = [];
+    let timer: number | undefined;
+    const flush = () => {
+      timer = undefined;
+      const batch = pending;
+      pending = [];
+      if (current()) setLogs(previous => mergeLogs(previous, batch));
+    };
+    const logDisposer = events<ServerLog>("launcher://server-log", log => {
+      if (!current() || log.serverId !== selectedManagedId) return;
+      pending.push(log);
+      if (pending.length > 500) pending.shift();
+      timer ??= window.setTimeout(flush, 50);
+    });
+    void logDisposer.then(() => {
+      if (!current()) return;
+      void command<ServerLog[]>("read_managed_server_logs", { serverId: selectedManagedId, limit: 500 })
         .then((values) => {
-          if (mounted.current && logGeneration.current === request) setLogs((previous) => mergeLogs(previous, values));
+          if (current()) setLogs((previous) => mergeLogs(previous, values));
         })
         .catch((cause) => {
-          if (mounted.current) setError(normalizeError(cause));
+          if (current()) setError(normalizeError(cause));
         });
-    }
+    });
     return () => {
       logGeneration.current++;
+      window.clearTimeout(timer);
+      void logDisposer.then(dispose => dispose());
     };
-  }, [selectedManagedId]);
+  }, [selectedManagedId, tab]);
 
   const managedRun = useCallback(async <T,>(key: string, action: () => Promise<T>, successNotice = "") => {
     return perform(key, async () => {
