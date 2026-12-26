@@ -121,10 +121,22 @@ export function useConversations(open: boolean, request?: LumenWakeRequest | nul
       ...item, ...info, ...(item.occupied && !info.occupied ? { instanceId: undefined, target: undefined } : {}),
     }));
   }, []);
-  const remove = (id: number) => {
+  const returnFocus = useRef<HTMLDialogElement | null>(null);
+  useLayoutEffect(() => {
+    const dialog = returnFocus.current;
+    returnFocus.current = null;
+    if (!dialog?.open) return;
+    const field = dialog.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) textarea:not(:disabled)");
+    (field ?? dialog.querySelector<HTMLElement>(".vx-threads__slot:not([inert]) [role=log]") ?? dialog)
+      .focus({ preventScroll: true });
+  }, [threads.length]);
+  const remove = (id: number, trigger?: HTMLButtonElement) => {
     const index = threads.findIndex(item => item.id === id);
     const item = threads[index];
     if (!item || item.locked || item.phase || switching || threads.length === 1) return;
+    if (threads.length === 2 && trigger && document.activeElement === trigger) {
+      returnFocus.current = trigger.closest("dialog");
+    }
     if (id === selected) select((threads[index + 1] ?? threads[index - 1]).id);
     liveIds.current.delete(id);
     setThreads(list => list.filter(item => item.id !== id));
@@ -206,7 +218,7 @@ export function ConversationTabs({ deck }: { deck: ReturnType<typeof useConversa
       </div>
       <IconButton label={t("shell:assistant.threads.close")} icon={<X />} size="sm"
         disabled={Boolean(current.phase || current.locked || deck.switching)}
-        onClick={() => deck.remove(selected)} />
+        onClick={event => deck.remove(selected, event.currentTarget)} />
       {held && <small role="status">{t("shell:assistant.threads.held")}</small>}
     </div>
   );

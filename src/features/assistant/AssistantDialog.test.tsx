@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import { act, createElement, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -912,6 +913,15 @@ describe("AssistantDialog", () => {
       await act(async () => tauriEvents.emit("launcher://notification", "reply-2"));
       expect(open).toHaveBeenCalledWith(true);
       expect(document.querySelector('[role="tab"][data-thread="3"]')?.getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("moves focus to the last Aurora composer when its rail disappears", async () => {
+      commandMock.mockImplementation(async name => name === "get_assistant_status" ? statusFixture() : "session");
+      await renderDialog();
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+      const close = document.querySelector<HTMLButtonElement>('[aria-label="Close current conversation"]')!;
+      await act(async () => { close.focus(); close.click(); });
+      expect(document.activeElement).toBe(document.querySelector(".vx-threads__slot:not([inert]) textarea"));
     });
 
     it("rejects a manual submit from a hidden Aurora draft", async () => {
