@@ -2760,6 +2760,12 @@ fn aurora_review_only_the_requested_dependency_version_clears_a_failure() {
         )).unwrap();
         assert_eq!(fs::read(directory.join("a2.jar")).unwrap(), b"a2");
         assert_eq!(result.failed, if requested == "a3" { vec![0] } else { vec![] });
+        if requested == "a2" {
+            let rows = resource_transactions::history(&directory).unwrap();
+            let names: Vec<_> = rows[0].items.iter().map(|item| item.name.as_str()).collect();
+            assert_eq!(names, ["Night", "Aurora"]);
+            assert!(rows[0].items.iter().all(|item| item.shared));
+        }
         assert_eq!(result.failure.is_some(), requested == "a3");
         drop(endpoints);
         drop(state);

@@ -72,9 +72,9 @@ pub struct ResourceInstall {
     pub(crate) kept_files: Vec<String>,
     #[serde(skip)]
     pub(crate) batch_plan: BatchPlan,
-    /// Exact local filenames and Modrinth version IDs replaced by this plan.
+    /// Replaced local filename, verified Modrinth version ID and display name.
     #[serde(skip)]
-    pub(crate) verified_updates: Vec<(String, String)>,
+    pub(crate) verified_updates: Vec<(String, String, String)>,
 }
 
 /// Resource transfers use the same progress/task channel as the loader phase.

@@ -39,7 +39,7 @@ struct Folder {
     after: Vec<FileRecord>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Item {
     pub name: String,
@@ -153,6 +153,14 @@ impl Batch {
             shared: false, undone: false,
         });
         Ok(true)
+    }
+
+    /// A selected file installed by another plan belongs to the very same
+    /// undo group. Shared paths disable individual undo for both rows.
+    pub(crate) fn include_selection(&mut self, owner: usize, file_name: String, name: &str) {
+        if !self.items.iter().any(|item| item.file_name == file_name) {
+            self.items.push(Item { file_name, name: name.into(), ..self.items[owner].clone() });
+        }
     }
 
     // Two mods that merely use the same unchanged library remain independent.

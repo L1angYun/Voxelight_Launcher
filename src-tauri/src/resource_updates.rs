@@ -328,7 +328,7 @@ async fn stage_updates(
     batch.save(&transaction)?;
     let work = transaction.join("work");
     let mut prepared = std::collections::BTreeMap::new();
-    let mut verified = std::collections::BTreeSet::new();
+    let mut verified = std::collections::BTreeMap::new();
     let mut failures = Vec::new();
     for (index, item) in updates.iter().enumerate() {
         let kind = ResourceKind::parse(&item.resource_type)?;
@@ -355,7 +355,11 @@ async fn stage_updates(
                         failures.push((index, expected(crate::errors::RESOURCE_PLAN_CHANGED)));
                         continue;
                     }
-                    verified.extend(install.verified_updates.into_iter().map(|(file, id)| (folder, file, id)));
+                    if let Some(owner) = batch.items.len().checked_sub(1) {
+                        verified.extend(install.verified_updates.into_iter().map(|(file, id, label)| {
+                            ((folder, file, id), (owner, label))
+                        }));
+                    }
                 }
             }
             Err(error) => {
@@ -371,10 +375,11 @@ async fn stage_updates(
     for (index, error) in failures {
         let item = &updates[index];
         let folder = ResourceKind::parse(&item.resource_type)?.folder();
-        if matches!(item.source.as_deref(), None | Some("modrinth"))
-            && verified.contains(&(folder, item.file_name.clone(), item.new_version_id.clone()))
-        {
-            continue;
+        if matches!(item.source.as_deref(), None | Some("modrinth")) {
+            if let Some((owner, label)) = verified.get(&(folder, item.file_name.clone(), item.new_version_id.clone())) {
+                batch.include_selection(*owner, format!("{folder}/{}", item.file_name), label);
+                continue;
+            }
         }
         result.failed.push(index);
         result.failure.get_or_insert(error);

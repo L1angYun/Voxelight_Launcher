@@ -1500,7 +1500,11 @@ async fn install_from_scan(
     // Each removal belongs to the same identified project and enabled
     // state as its replacement. Only return this proof after verification.
     let verified = entries.iter().flat_map(|entry| {
-        entry.remove.iter().map(|(name, _)| (name.clone(), entry.source.id.clone()))
+        entry.remove.iter().map(|(name, _)| {
+            let version = &entry.source;
+            let label = if version.name.is_empty() { &version.project_id } else { &version.name };
+            (name.clone(), version.id.clone(), label.clone())
+        })
     }).collect();
     let mut install = install_entries(
         state,
