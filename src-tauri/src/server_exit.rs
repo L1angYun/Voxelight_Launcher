@@ -136,6 +136,32 @@ pub(crate) async fn cleanup_failed_spawn_after_start(
     .map_err(|_| "清理未完成启动的服务端进程的任务异常中断".to_owned())?
 }
 
+/// A batch of failed queries is worth reporting, but does not establish
+/// that the server exited. Retain the child and keep servicing stop requests
+/// until its handle confirms termination, even across canceled closes.
+pub(crate) async fn wait_for_confirmed_exit<T>(
+    state: &mut T,
+    receiver: &mut mpsc::Receiver<()>,
+    mut query: impl FnMut(&mut T) -> ExitQuery,
+    mut on_stop: impl FnMut(&mut T) -> Result<(), String>,
+    mut on_stop_error: impl FnMut(&mut T, String),
+    on_query_error: impl FnOnce(&ExitOutcome),
+) -> ExitOutcome {
+    let mut report = Some(on_query_error);
+    loop {
+        let outcome = wait_for_child_exit(
+            state, receiver, &mut query, &mut on_stop, &mut on_stop_error,
+        ).await;
+        if matches!(outcome, ExitOutcome::Exited(_)) {
+            return outcome;
+        }
+        if let Some(report) = report.take() {
+            report(&outcome);
+        }
+        tokio::time::sleep(EXIT_POLL_INTERVAL).await;
+    }
+}
+
 pub(crate) async fn wait_for_child_exit<T>(
     state: &mut T,
     receiver: &mut mpsc::Receiver<()>,

@@ -121,6 +121,13 @@ describe("window chrome navigation track", () => {
 
   const closeButton = () => [...container.querySelectorAll<HTMLButtonElement>(".vx-window-chrome__controls button")].at(-1)!;
 
+  it("runs the Aurora server lookup away from the window thread", () => {
+    const source = readFileSync("src-tauri/src/server_manager.rs", "utf8");
+    const lookup = source.slice(source.indexOf("fn list_managed_servers("), source.indexOf("fn create_managed_server("));
+    expect(source.includes("async fn list_managed_servers(")).toBe(true);
+    expect(lookup).toMatch(/spawn_blocking\(move \|\| list_managed_servers_inner/);
+  });
+
   it("asks before closing stops a server someone may be playing on", async () => {
     servers.list.mockResolvedValue([
       { name: "Aurora Realm", status: "running", pid: 4120 },

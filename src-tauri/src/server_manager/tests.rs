@@ -1,6 +1,6 @@
 use crate::{
     process_identity as process,
-    server_exit::{ChildExit, EXIT_QUERY_RETRIES, ExitOutcome, ExitQuery, cleanup_spawned_child},
+    server_exit::{ChildExit, EXIT_QUERY_RETRIES, ExitOutcome, ExitQuery, cleanup_spawned_child, wait_for_child_exit},
     server_manager::*, server_properties::read_property_text,
 };
 
@@ -1183,6 +1183,18 @@ fn server_records_refuse_only_verified_processes_and_discard_stale_data() {
 }
 
 #[test]
+fn aurora_review_stop_failure_keeps_the_window_and_permits_another_close() {
+    run(async {
+        let registry = ServerRegistry::default();
+        registry.fixture_alive("Aurora");
+        assert!(registry.request_exit(|| {}));
+        assert!(!registry.shutdown(Duration::from_millis(50)).await);
+        assert!(registry.any_running());
+        assert!(registry.reserve_exit(), "failed stop must allow retry");
+    });
+}
+
+#[test]
 fn aurora_cannot_close_mid_spawn_or_spawn_after_close_is_reserved() {
     let registry = ServerRegistry::default();
     let spawn = registry.exit.lock().unwrap();
@@ -1226,7 +1238,7 @@ fn exit_stops_servers_once_and_forces_only_the_one_that_does_not_exit() {
         // Long enough for PowerShell to exit by itself on a busy computer, and far from its 60 s sleep.
         let budget = FORCE_STOP_RESERVE + Duration::from_secs(6);
         let started = std::time::Instant::now();
-        registry.shutdown(budget).await;
+        assert!(registry.shutdown(budget).await);
         assert!(started.elapsed() < budget * 2);
         assert!(!registry.any_running());
         assert!(!registry.request_exit(|| panic!("final exit must proceed")));
@@ -1465,6 +1477,32 @@ fn monitor_retries_transient_exit_query_errors_before_finishing() {
         .await;
         assert!(matches!(outcome, ExitOutcome::Exited(exit) if exit == ChildExit { code: Some(0), success: true }));
         assert_eq!(calls, 4, "a transient query error must be retried, not treated as an exit");
+    });
+}
+
+#[test]
+fn aurora_waits_for_confirmed_termination_after_repeated_query_errors() {
+    run(async {
+        let (_tx, mut rx) = mpsc::channel(1);
+        let mut calls = 0;
+        let mut reported = false;
+        let outcome = wait_for_confirmed_exit(
+            &mut (),
+            &mut rx,
+            |_| {
+                calls += 1;
+                if calls <= EXIT_QUERY_RETRIES {
+                    ExitQuery::Error(std::io::Error::other("Aurora"))
+                } else {
+                    ExitQuery::Exited(ChildExit { code: Some(0), success: true })
+                }
+            },
+            |_| Ok(()),
+            |_, _| {},
+            |_| reported = true,
+        ).await;
+        assert!(reported);
+        assert!(matches!(outcome, ExitOutcome::Exited(_)));
     });
 }
 

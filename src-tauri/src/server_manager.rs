@@ -4,7 +4,7 @@
 use crate::{
     errors::{AppResult, expected, server_manager::{CONSOLE_TIMEOUT, EULA_NOT_RESTORED, IMPORTED_JAR_MISSING, IMPORTED_RECORD_INVALID, PROCESS_UNVERIFIED, SERVER_STILL_RUNNING, SETTINGS_NOT_RESTORED}},
     process_identity::{self, Identity, Liveness},
-    server_exit::{ExitPhase, FailedSpawn, SpawnCleanupTarget, cleanup_failed_spawn_after_start, finish_monitored_exit, query_child_exit, wait_for_child_exit},
+    server_exit::{ExitPhase, FailedSpawn, SpawnCleanupTarget, cleanup_failed_spawn_after_start, finish_monitored_exit, query_child_exit, wait_for_confirmed_exit},
     server_properties::{EULA_URL, MAX_PROPERTIES_BYTES, ServerSettings, StagedFile, atomic_write, eula_file_accepted, eula_files, eula_text, existing_eula, existing_properties, properties, recover_eula, restore_eula, set_aside_eula, settings_from_properties, update_properties, validate_settings},
     staging::StagingDirectory, state::LauncherState,
     storage::{safe_join, validate_id},
@@ -455,7 +455,7 @@ impl ServerRegistry {
         }
     }
 
-    pub(crate) async fn shutdown(&self, budget: Duration) {
+    pub(crate) async fn shutdown(&self, budget: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + budget;
         let ids = self.processes.lock().unwrap_or_else(|error| error.into_inner())
             .iter().filter(|(_, entry)| entry.alive.load(Ordering::SeqCst))
@@ -471,11 +471,26 @@ impl ServerRegistry {
             wait().await;
         }).await.is_err() {
             for id in &ids {
-                let _ = self.stop(id, true, &None, None).await;
+                if let Err(error) = self.stop(id, true, &None, None).await {
+                    if self.running(id) {
+                        eprintln!("[voxelight/server] force stop failed: {error}");
+                    }
+                }
             }
-            let _ = tokio::time::timeout_at(deadline, wait()).await;
+            // A queued kill is not proof of termination. Only the monitor
+            // can clear alive, including if the request raced a normal exit.
+            if tokio::time::timeout_at(deadline, wait()).await.is_err() && self.any_running() {
+                *self.exit.lock().unwrap_or_else(|e| e.into_inner()) = ExitPhase::Open;
+                return false;
+            }
         }
-        *self.exit.lock().unwrap_or_else(|error| error.into_inner()) = ExitPhase::Ready;
+        // A window close is still reversible until checkpoint and destroy
+        // succeed. Only a direct app exit can advance straight to Ready.
+        let mut phase = self.exit.lock().unwrap_or_else(|e| e.into_inner());
+        if *phase == ExitPhase::Stopping {
+            *phase = ExitPhase::Ready;
+        }
+        true
     }
 
     #[cfg(test)]
@@ -719,7 +734,7 @@ impl ServerRegistry {
         dir: PathBuf,
         app: Option<AppHandle>,
     ) {
-        let outcome = wait_for_child_exit(
+        let outcome = wait_for_confirmed_exit(
             &mut child,
             &mut receiver,
             query_child_exit,
@@ -733,6 +748,12 @@ impl ServerRegistry {
                         &format!("强制停止请求失败：{error}"),
                         &app,
                     );
+                }
+            },
+            |failure| {
+                if self.current_session(&id, &entry) {
+                    let report = finish_monitored_exit(failure, entry.record.as_deref());
+                    self.log(&id, &dir, "launcher", &report.message, &app);
                 }
             },
         )
@@ -1165,11 +1186,14 @@ pub(crate) fn managed_server_java_majors(state: &LauncherState) -> Option<Vec<u3
 }
 
 #[tauri::command]
-pub fn list_managed_servers(
+pub async fn list_managed_servers(
     state: State<'_, Arc<LauncherState>>,
     registry: State<'_, Arc<ServerRegistry>>,
 ) -> Result<Vec<ManagedServerInfo>, String> {
-    list_managed_servers_inner(&state, &registry)
+    let state = state.inner().clone();
+    let registry = registry.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || list_managed_servers_inner(&state, &registry))
+        .await.map_err(|error| error.to_string())?
 }
 #[tauri::command]
 pub async fn create_managed_server(
