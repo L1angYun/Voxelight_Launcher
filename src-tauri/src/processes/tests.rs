@@ -1349,6 +1349,33 @@ fn an_ended_game_credits_only_its_last_checkpoint() {
 
 #[cfg(windows)]
 #[test]
+fn aurora_close_retries_the_final_checkpoint_after_unregister() {
+    use std::{fs, os::windows::fs::OpenOptionsExt, time::Duration};
+    let (fixture, game, path) = ended_session();
+    let state = &fixture.state;
+    let id = game.game_id.clone();
+    state.games.track(game, None, 0, |_| {});
+    let exit = state.games.games.lock().unwrap()[&id].clock + Duration::from_secs(42);
+    state.games.mark_exited(&id, exit);
+    let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+    state.set_closing(true);
+    assert!(unregister(state, &id, |_| {}).is_err());
+    assert!(!checkpoint_games(state));
+    drop(lock);
+    // A delayed startup scan must not collect the older record after a cancelled close.
+    state.set_closing(false);
+    recover_records(state, |_| {}, |_, _, _| panic!("dead game restored"));
+    assert!(path.exists());
+    state.set_closing(true);
+    assert!(checkpoint_games(state));
+    assert_eq!(read_game_record(&path).unwrap().unwrap().checkpoint, Some(42));
+    state.set_closing(false);
+    recover_records(state, |_| {}, |_, _, _| panic!("dead game restored"));
+    assert_eq!(state.snapshot().unwrap().instances[0].total_play_time, 42);
+}
+
+#[cfg(windows)]
+#[test]
 fn aurora_review_checkpoint_failure_prevents_closing_and_preserves_the_record() {
     use std::{fs, os::windows::fs::OpenOptionsExt, time::Duration};
     let (fixture, game, path) = ended_session();

@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Closing as a game ends protects the last play time even if Windows temporarily locks its record.
+
 - Lumen hides player names and IDs in standard server log messages and game launch arguments when sharing logs.
 
 - Recently played now updates when an instance passes the 14-day mark, even when no game is running.

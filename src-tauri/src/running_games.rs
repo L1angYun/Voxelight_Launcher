@@ -45,6 +45,9 @@ pub struct GameRegistry {
     /// final play time is credited and the record is removed or left for retry.
     #[cfg(windows)]
     pub(crate) watched_records: Mutex<std::collections::HashSet<String>>,
+    /// Failed final writes outlive the live game, with its elapsed time frozen.
+    #[cfg(windows)]
+    pub(crate) final_checkpoints: Mutex<HashMap<String, (RunningGame, u64)>>,
     /// A record from an earlier session is not settled yet (a scanner held it,
     /// or its process could not be checked). Its game may still be running in
     /// any folder, so every running-game check refuses until a retry settles it.

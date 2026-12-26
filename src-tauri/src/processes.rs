@@ -270,7 +270,9 @@ fn checkpoint_games_with(
             eprintln!("[voxelight/game] cannot save play time checkpoint: {error}");
         }
     }
-    complete
+    let mut pending = state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner());
+    pending.retain(|_, (game, seconds)| save(&state.data_dir, game, *seconds).is_err());
+    complete && pending.is_empty()
 }
 
 /// Restores the games of an earlier session from their records. Returns
@@ -316,7 +318,10 @@ fn recover_each_record(
         // Check ownership before reading. A watcher could otherwise delete
         // the record and finish between the read and the ownership check.
         if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
-            if state.games.watched_records.lock().unwrap_or_else(|e| e.into_inner()).contains(id) {
+            let watched = state.games.watched_records.lock().unwrap_or_else(|e| e.into_inner()).contains(id);
+            // A delayed startup retry must not collect a stale record while
+            // this session still owns its more recent final checkpoint.
+            if watched || state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
                 continue;
             }
         }
@@ -540,6 +545,9 @@ fn unregister(
         let seconds = game.elapsed_seconds_at(Instant::now());
         #[cfg(windows)]
         if let Err(error) = checkpoint_game(&state.data_dir, &game.info, seconds) {
+            // Still under the registry lock, so close sees the game or its pending record.
+            state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner())
+                .insert(game_id.to_owned(), (game.info.clone(), seconds));
             eprintln!("[voxelight/game] cannot save final play time checkpoint: {error}");
         }
         Some((game.info, seconds))
@@ -549,6 +557,7 @@ fn unregister(
     #[cfg(windows)]
     {
         if credited.is_ok() {
+            state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner()).remove(game_id);
             if let Ok(path) = record_path(&state.data_dir, game_id) {
                 let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
             }
