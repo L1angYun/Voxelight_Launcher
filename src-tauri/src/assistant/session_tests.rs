@@ -464,7 +464,7 @@ fn aurora_diagnosis_offers_only_an_actionable_unambiguous_wake_followup() {
 }
 
 #[test]
-fn an_automatic_crash_check_sees_one_instance_and_eight_read_tools() {
+fn aurora_automatic_crash_check_sees_one_instance_and_eight_read_tools() {
     use crate::assistant::tools::CRASH_SCOPE;
     for (crash, all) in [(Some("inst-1"), false), (None, true), (Some("deleted"), false)] {
         let mock = MockProvider::openai(vec![openai_calls(&[
@@ -476,6 +476,8 @@ fn an_automatic_crash_check_sees_one_instance_and_eight_read_tools() {
         ]), openai_text("Aurora")]);
         let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
         ctx.state.update(|data| {
+            data.instances[0].notes = "Aurora private journal".into();
+            data.instances[0].name = "Aurora private name".into();
             let mut other = data.instances[0].clone();
             other.id = "inst-2".into();
             data.instances.push(other);
@@ -491,6 +493,11 @@ fn an_automatic_crash_check_sees_one_instance_and_eight_read_tools() {
         let answers: Vec<&str> = messages[messages.len() - 5..].iter().map(|message| message["content"].as_str().unwrap()).collect();
         let own = crash != Some("deleted");
         assert_eq!((offered == 8, answers[0].contains("inst-1"), answers[0].contains("inst-2")), (!all, own, all), "{crash:?} {offered} {answers:?}");
+        assert_eq!(answers[0].contains("Aurora private journal"), all);
+        assert_eq!(answers[0].contains("Aurora private name"), all);
+        for key in ["totalPlayTimeSeconds", "category", "lastPlayed", "createdAt", "notes"] {
+            assert_eq!(answers[0].contains(key), all, "{key}");
+        }
         // Naming another instance or a tool that was not offered does not get past the lists.
         assert_eq!(answers[1..].iter().map(|text| text.contains(CRASH_SCOPE) || text.contains("not offered")).collect::<Vec<_>>(), [!own, !all, !all, !all], "{crash:?} {answers:?}");
     }

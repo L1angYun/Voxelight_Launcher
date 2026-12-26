@@ -1140,22 +1140,35 @@ pub(crate) fn refusal_before_approval(name: &str, arguments: &Value) -> Option<S
     }
 }
 
+fn runtime_summary(runtimes: &[crate::models::JavaRuntime], automatic: bool) -> Value {
+    if automatic {
+        let versions: Vec<_> = runtimes.iter().map(|java| json!({
+            "version": java.version, "major": java.major, "is64bit": java.is_64bit,
+        })).collect();
+        return json!({ "count": versions.len(), "runtimes": versions });
+    }
+    json!({ "count": runtimes.len(), "runtimes": runtimes })
+}
+
+#[test]
+fn aurora_automatic_runtime_summary_omits_paths() {
+    let runtime = crate::models::JavaRuntime {
+        path: r"D:\Aurora\java.exe".into(), version: "21.0.1".into(), major: 21, is_64bit: true,
+    };
+    let data = runtime_summary(&[runtime], true);
+    assert_eq!(data["runtimes"][0], json!({"version":"21.0.1", "major":21, "is64bit":true}));
+}
+
 /// What a tool result says about an instance. The Java path and the JVM arguments (which can
 /// hold proxy credentials), the icon and the folder stay out; only whether a custom Java path
 /// or JVM arguments are set is told.
-fn instance_summary(item: &crate::models::Instance) -> Value {
+fn diagnostic_settings(item: &crate::models::Instance) -> Value {
     let set = |value: &Option<String>| value.as_deref().is_some_and(|text| !text.trim().is_empty());
     json!({
         "id": item.id,
-        "name": item.name,
         "versionId": item.version_id,
         "loader": item.loader,
         "loaderVersion": item.loader_version,
-        "category": item.category,
-        "createdAt": item.created_at,
-        "lastPlayed": item.last_played,
-        "totalPlayTimeSeconds": item.total_play_time,
-        "notes": item.notes,
         "memoryMode": item.memory_mode,
         "maxMemoryMb": item.max_memory_mb,
         "minMemoryMb": item.min_memory_mb,
@@ -1165,6 +1178,17 @@ fn instance_summary(item: &crate::models::Instance) -> Value {
         "customJavaPath": set(&item.java_path),
         "customJvmArguments": set(&item.jvm_arguments),
     })
+}
+
+fn instance_summary(item: &crate::models::Instance) -> Value {
+    let mut summary = diagnostic_settings(item);
+    summary["name"] = json!(item.name);
+    summary["category"] = json!(item.category);
+    summary["createdAt"] = json!(item.created_at);
+    summary["lastPlayed"] = json!(item.last_played);
+    summary["totalPlayTimeSeconds"] = json!(item.total_play_time);
+    summary["notes"] = json!(item.notes);
+    summary
 }
 
 fn multiplayer_servers(servers: &[crate::servers::ServerEntry]) -> Value {
@@ -1443,7 +1467,10 @@ async fn run_tool(
         "list_instances" => {
             let data = ctx.state.snapshot().map_err(ToolExecError::Failed)?;
             let visible = crate::instance_profiles::active_folder_instances(&data);
-            let instances: Vec<Value> = visible.iter().filter(|row| crashed.as_ref().is_none_or(|id| &row.id == id)).map(instance_summary).collect();
+            let instances: Vec<Value> = visible.iter()
+                .filter(|row| crashed.as_ref().is_none_or(|id| &row.id == id))
+                .map(|row| if crashed.is_some() { diagnostic_settings(row) } else { instance_summary(row) })
+                .collect();
             Ok(json!({ "count": instances.len(), "instances": instances }))
         }
         "list_installed_versions" => {
@@ -1508,7 +1535,7 @@ async fn run_tool(
         "detect_java_runtimes" => {
             let config = ctx.state.snapshot().map_err(ToolExecError::Failed)?.config;
             let runtimes = crate::java_runtimes::detect_java(&config, &ctx.state.data_dir).await;
-            Ok(json!({ "count": runtimes.len(), "runtimes": runtimes }))
+            Ok(runtime_summary(&runtimes, crashed.is_some()))
         }
         "list_remote_versions" => {
             let category = optional_string(args, "category")?;

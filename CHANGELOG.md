@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Automatic Lumen crash checks leave out your instance name, notes, category, play history and Java installation paths when listing instances and runtimes.
 - If download history changes while you are confirming a clear, the launcher keeps the entries so you can review them again.
 - Ctrl+Enter in Lumen sends only the draft in the conversation you are using.
 - Starting the same game again cancels its pending crash report. Opening the full log page then shows the new run without analyzing it again.
