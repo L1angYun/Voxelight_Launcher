@@ -1182,6 +1182,21 @@ fn server_records_refuse_only_verified_processes_and_discard_stale_data() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn aurora_cannot_close_mid_spawn_or_spawn_after_close_is_reserved() {
+    let registry = ServerRegistry::default();
+    let spawn = registry.exit.lock().unwrap();
+    assert!(!registry.reserve_exit());
+    drop(spawn);
+    assert!(registry.reserve_exit());
+    assert!(!registry.reserve_exit());
+    registry.cancel_exit();
+    assert!(registry.reserve_exit());
+    assert!(!registry.request_exit(|| panic!("no servers")));
+    registry.cancel_exit();
+    assert!(!registry.reserve_exit());
+}
+
 #[cfg(windows)]
 #[test]
 fn exit_stops_servers_once_and_forces_only_the_one_that_does_not_exit() {

@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { getLauncherWindow } from "../lib/window";
+import { useToast } from "../components/ui/ToastProvider";
 import { Button } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Dialog";
 
@@ -62,7 +64,7 @@ type LeaveGuardRegistration = {
 
 type RegistrationSource = () => Iterable<LeaveGuardRegistration>;
 /** "page" names leaving the page; "section" names switching a part of it; "install" closes the launcher for an update. */
-type LeaveKind = "page" | "section" | "install";
+type LeaveKind = "page" | "section" | "install" | "close";
 
 type LeaveRequest = {
   promise: Promise<boolean>;
@@ -131,8 +133,29 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     current?.resolve(allowed);
   }, []);
 
+  const { notify } = useToast();
+  const savingMs = useRef(0);
+  // Count actual saves, excluding time spent deciding what to keep. A slow
+  // save cancels only this close request. Its eventual result still belongs
+  // to the page, and can never close the window behind the user.
+  const trackSave = useCallback(async <T,>(request: LeaveRequest, operation: Promise<T>) => {
+    if (request.kind !== "close") return operation;
+    const started = performance.now();
+    const limit = setTimeout(() => {
+      if (pending.current !== request) return;
+      finish(false);
+      notify({ id: "window-control", message: t("shell:window.controlFailed"), kind: "error" });
+    }, 10_000);
+    try {
+      return await operation;
+    } finally {
+      clearTimeout(limit);
+      if (pending.current === request) savingMs.current += performance.now() - started;
+    }
+  }, [finish, notify, t]);
+
   const waitForRunning = useCallback(async (request: LeaveRequest, running: Promise<LeaveGuardSaveOutcome>[]) => {
-    const outcomes = await Promise.all(running.map((promise) => settle(() => promise)));
+    const outcomes = await trackSave(request, Promise.all(running.map((promise) => settle(() => promise))));
     if (pending.current !== request) return;
     setWaiting(false);
     const failure = outcomes.find((outcome) => !outcome.ok);
@@ -143,16 +166,16 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     }
     // Decide only after the pages have rendered what that save left behind.
     setRecheck({ request });
-  }, []);
+  }, [trackSave]);
 
   // Wait for saves that need no user choice (a coalesced auto-save, or one the
   // page started itself) without showing a prompt, then re-check what remains.
   const waitSilently = useCallback(async (request: LeaveRequest, running: Promise<LeaveGuardSaveOutcome>[]) => {
-    const outcomes = await Promise.all(running.map((promise) => settle(() => promise)));
+    const outcomes = await trackSave(request, Promise.all(running.map((promise) => settle(() => promise))));
     if (pending.current !== request) return;
     const failure = outcomes.find((outcome) => !outcome.ok);
     setRecheck({ request, message: failure && !failure.ok ? failure.message : undefined });
-  }, []);
+  }, [trackSave]);
 
   const openPrompt = useCallback((request: LeaveRequest, candidates: LeaveGuardRegistration[], options: {
     running?: Promise<LeaveGuardSaveOutcome>[];
@@ -199,6 +222,41 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     openPrompt(request, candidates, { running });
     return promise;
   }, [blocking, openPrompt, waitSilently]);
+
+  // Both the title bar and Alt+F4 request a native close. Keep the window
+  // alive until the same drafts and running saves as on navigation are safe.
+  useEffect(() => {
+    const win = getLauncherWindow();
+    if (!win) return;
+    let active = true;
+    let closing = false;
+    const blocked = win.listen("launcher://close-blocked", () => {
+      if (active) notify({ id: "window-control", message: t("shell:window.controlFailed"), kind: "error" });
+    }).catch(() => null);
+    const listen = win.onCloseRequested(async (event) => {
+      event.preventDefault();
+      if (!active || closing || pending.current) return;
+      closing = true;
+      savingMs.current = 0;
+      try {
+        if (await requestLeaveWithin(everything, "close") && active) {
+          await win.emitTo(win.label, "launcher://close-approved", Math.round(savingMs.current));
+        }
+      } catch {
+        notify({ id: "window-control", message: t("shell:window.controlFailed"), kind: "error" });
+      } finally {
+        closing = false;
+      }
+    }).catch(() => null);
+    void listen.then((dispose) => {
+      if (active && dispose) return win.emitTo(win.label, "launcher://close-guard-ready");
+    }).catch(() => {});
+    return () => {
+      active = false;
+      void listen.then((dispose) => dispose?.());
+      void blocked.then((dispose) => dispose?.());
+    };
+  }, [everything, requestLeaveWithin, notify, t]);
 
   const requestLeave = useCallback(
     (leaveKind: LeaveKind = "page"): Promise<boolean> => requestLeaveWithin(everything, leaveKind),
@@ -251,7 +309,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     setSaving(true);
     setError(null);
     for (const registration of blocking(request.source)) {
-      const outcome = await settle(() => registration.save());
+      const outcome = await trackSave(request, settle(() => registration.save()));
       if (pending.current !== request) return;
       if (!outcome.ok) {
         setSaving(false);
@@ -278,6 +336,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
           }}
           title={t("common:leaveGuard.title")}
           description={kind === "section" ? t("common:leaveGuard.sectionDescription")
+            : kind === "close" ? t("common:leaveGuard.closeDescription")
             : kind === "install" ? t("common:leaveGuard.installDescription") : t("common:leaveGuard.description")}
           closeLabel={t("common:a11y.closeDialog")}
           footer={
@@ -297,6 +356,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
           {waiting ? (
             <p className="vx-settings-notice" role="status">
               {kind === "section" ? t("common:leaveGuard.sectionWaitingForSave")
+                : kind === "close" ? t("common:leaveGuard.closeWaitingForSave")
                 : kind === "install" ? t("common:leaveGuard.installWaitingForSave") : t("common:leaveGuard.waitingForSave")}
             </p>
           ) : null}

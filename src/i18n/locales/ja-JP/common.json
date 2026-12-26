@@ -47,6 +47,8 @@
     "waitingForSave": "変更を保存しています。保存が完了すると、このページから移動します。",
     "sectionDescription": "別のセクションに切り替える前に変更を保存するか、破棄してください。",
     "sectionWaitingForSave": "変更を保存しています。保存が完了すると、セクションが切り替わります。",
+    "closeDescription": "ランチャーを閉じる前に変更を保存するか、破棄してください。",
+    "closeWaitingForSave": "変更の保存が完了するとランチャーが閉じます。",
     "installDescription": "更新をインストールするとランチャーが閉じます。先に変更を保存するか、破棄してください。",
     "installStay": "後でインストール",
     "installWaitingForSave": "変更を保存しています。保存が終わると更新をインストールします。"

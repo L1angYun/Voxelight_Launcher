@@ -768,6 +768,11 @@ impl LauncherState {
             .map_err(|_| "配置锁异常".into())
     }
 
+    /// Both save and update hold this guard through the final file replacement.
+    pub(crate) fn wait_for_save(&self) {
+        drop(self.active.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
     pub fn save(&self) -> Result<(), String> {
         let mut state = self.active.lock().map_err(|_| "配置锁异常")?;
         state.revision =

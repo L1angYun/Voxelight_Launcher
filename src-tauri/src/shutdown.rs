@@ -2,17 +2,18 @@
 //! is disposing of the webview after the last callback.
 
 use crate::exit_timing::{bounded, Timing, SLOW};
-use crate::state::LauncherState;
+use crate::{server_manager::ServerRegistry, state::LauncherState};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     time::{Duration, Instant},
 };
-use tauri::Manager;
+use tauri::{Emitter, Listener, Manager};
 
 #[derive(Default)]
 pub(crate) struct Exit {
     watch: Mutex<Option<Arc<Watch>>>,
+    preparing: AtomicBool,
 }
 
 struct Watch {
@@ -53,11 +54,92 @@ impl Exit {
             clock
         }).clone()
     }
+
+    fn cancel(&self) {
+        self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
 }
 
 pub(crate) fn step(handle: &tauri::AppHandle, name: &'static str) {
     let state = handle.state::<Arc<LauncherState>>();
     handle.state::<Exit>().start(state.data_dir.join("logs"), name, Duration::ZERO).step(name);
+}
+
+/// The main window answers a native close request once its save guard agrees.
+pub(crate) fn listen(window: &tauri::WebviewWindow) {
+    // The first close can precede the renderer, including when games have
+    // just been recovered. In that case only native saves need draining.
+    let ready = Arc::new(AtomicBool::new(false));
+    let guard = ready.clone();
+    window.once("launcher://close-guard-ready", move |_| guard.store(true, Ordering::Release));
+    let app = window.app_handle().clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if !ready.load(Ordering::Acquire) {
+                api.prevent_close();
+                approve(&app, 0);
+            }
+        }
+    });
+    let app = window.app_handle().clone();
+    window.listen("launcher://close-approved", move |event| {
+        if let Ok(elapsed_ms) = serde_json::from_str::<u32>(event.payload()) {
+            approve(&app, elapsed_ms);
+        }
+    });
+}
+
+fn approve(app: &tauri::AppHandle, elapsed_ms: u32) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let exit = app.state::<Exit>();
+    if exit.preparing.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let state = app.state::<Arc<LauncherState>>().inner().clone();
+    let elapsed = Duration::from_millis(u64::from(elapsed_ms.min(86_400_000)));
+    let clock = exit.start(state.data_dir.join("logs"), "settings", elapsed);
+    clock.step("save-queue");
+    tauri::async_runtime::spawn(async move {
+        if !finish_window_close(&window, state, clock).await {
+            let exit = window.state::<Exit>();
+            exit.cancel();
+            exit.preparing.store(false, Ordering::Release);
+            let _ = window.emit_to("main", "launcher://close-blocked", ());
+        }
+    });
+}
+
+/// Wait before destroying the only window. A deadline cancels the close,
+/// never the write. The blocking worker cannot close a window on a late result.
+async fn finish_window_close(window: &tauri::WebviewWindow, state: Arc<LauncherState>, clock: Arc<Watch>) -> bool {
+    let worker = clock.clone();
+    let prepare = tauri::async_runtime::spawn_blocking(move || finish_saves(&state, &worker));
+    if !matches!(tokio::time::timeout(Duration::from_secs(5), prepare).await, Ok(Ok(()))) {
+        return false;
+    }
+    clock.step("server-start");
+    // A spawn holds this gate through process creation and writing its record.
+    // Never wait for that work on the window thread.
+    let servers = window.state::<Arc<ServerRegistry>>();
+    if !servers.reserve_exit() {
+        return false;
+    }
+    clock.step("window-destroy");
+    if window.destroy().is_err() {
+        servers.cancel_exit();
+        return false;
+    }
+    true
+}
+
+fn finish_saves(state: &LauncherState, clock: &Watch) {
+    clock.step("profile-save");
+    state.wait_for_save();
+    #[cfg(windows)]
+    {
+        clock.step("game-checkpoint");
+        crate::processes::checkpoint_games(state);
+    }
 }
 
 pub(crate) fn destroyed(handle: &tauri::AppHandle, label: &str) {
@@ -76,11 +158,6 @@ pub(crate) fn finish(handle: &tauri::AppHandle) {
     clock.step("mcp-stop");
     let mcp = handle.state::<Arc<crate::assistant::McpService>>().inner().clone();
     bounded(Duration::from_millis(300), move || { mcp.stop(); });
-    #[cfg(windows)]
-    {
-        clock.step("game-checkpoint");
-        crate::processes::checkpoint_games(&state);
-    }
     clock.step("download-events");
     bounded(Duration::from_millis(100), move || state.control.unbind_events());
     clock.step("tauri-cleanup");
@@ -92,6 +169,43 @@ pub(crate) fn finish(handle: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aurora_waits_for_the_profile_writer_before_finishing_a_close() {
+        use std::sync::mpsc::channel;
+        let directory = crate::staging::StagingDirectory::create(
+            std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
+        ).unwrap();
+        let state = Arc::new(LauncherState::test_fixture(
+            directory.path().to_owned(), Default::default(), crate::storage::test_client(),
+        ));
+        let exit = Exit::default();
+        let clock = exit.start(directory.path().join("logs"), "settings", Duration::ZERO);
+        let writer = state.clone();
+        let (entered, saving) = channel();
+        let (release, held) = channel();
+        let save = std::thread::spawn(move || {
+            writer.update(|data| {
+                entered.send(()).unwrap();
+                held.recv_timeout(Duration::from_secs(10)).unwrap();
+                data.config.check_for_updates = !data.config.check_for_updates;
+                Ok(())
+            }).unwrap();
+        });
+        saving.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (done, wait) = channel();
+        let closing = state.clone();
+        let drain = std::thread::spawn(move || {
+            finish_saves(&closing, &clock);
+            done.send(()).unwrap();
+        });
+        assert!(wait.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        save.join().unwrap();
+        drain.join().unwrap();
+        wait.try_recv().unwrap();
+        assert!(directory.path().join("state.json").is_file());
+    }
 
     #[test]
     fn aurora_watchdog_reports_a_blocked_exit_once_in_the_launcher_log() {

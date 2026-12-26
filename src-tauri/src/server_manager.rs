@@ -418,6 +418,23 @@ impl ServerRegistry {
             let _ = app.emit("launcher://server-log", &event);
         }
     }
+    /// Close the spawn gate while the window can still report a busy server.
+    pub(crate) fn reserve_exit(&self) -> bool {
+        let Ok(mut phase) = self.exit.try_lock() else { return false };
+        if *phase != ExitPhase::Open {
+            return false;
+        }
+        *phase = ExitPhase::Reserved;
+        true
+    }
+
+    pub(crate) fn cancel_exit(&self) {
+        let mut phase = self.exit.lock().unwrap_or_else(|e| e.into_inner());
+        if *phase == ExitPhase::Reserved {
+            *phase = ExitPhase::Open;
+        }
+    }
+
     pub(crate) fn request_exit(&self, prevent: impl FnOnce()) -> bool {
         let mut phase = self.exit.lock().unwrap_or_else(|error| error.into_inner());
         match *phase {
@@ -426,11 +443,11 @@ impl ServerRegistry {
                 prevent();
                 false
             }
-            ExitPhase::Open if !self.any_running() => {
+            ExitPhase::Open | ExitPhase::Reserved if !self.any_running() => {
                 *phase = ExitPhase::Ready;
                 false
             }
-            ExitPhase::Open => {
+            ExitPhase::Open | ExitPhase::Reserved => {
                 *phase = ExitPhase::Stopping;
                 prevent();
                 true

@@ -321,6 +321,7 @@ pub fn run() {
                 let window = builder
                     .build()
                     .map_err(|error| format!("创建主窗口失败：{error}"))?;
+                shutdown::listen(&window);
                 let safety_window = window.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(3000)).await;

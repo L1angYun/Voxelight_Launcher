@@ -7,6 +7,7 @@ use tokio::{process::Child, sync::mpsc};
 pub(crate) enum ExitPhase {
     #[default]
     Open,
+    Reserved,
     Stopping,
     Ready,
 }

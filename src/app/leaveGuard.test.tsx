@@ -20,6 +20,19 @@ import {
 } from "./leaveGuard";
 import { AppShell } from "./App";
 
+const close = vi.hoisted(() => ({
+  enabled: false,
+  listen: vi.fn(async (_handler: (event: { preventDefault: () => void }) => void) => () => {}),
+  finish: vi.fn(async (..._args: unknown[]) => {}),
+  ready: vi.fn(async () => {}),
+}));
+vi.mock("../lib/window", async (original) => ({
+  ...await original<typeof import("../lib/window")>(),
+  getLauncherWindow: () => close.enabled ? {
+    label: "main", onCloseRequested: close.listen, listen: async () => () => {},
+    emitTo: (...args: unknown[]) => args[1] === "launcher://close-guard-ready" ? close.ready() : close.finish(...args),
+  } : null,
+}));
 const allPages: NavigationPage[] = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"];
 
 const shellState = vi.hoisted(() => ({ launcher: null as unknown as LauncherContextValue }));
@@ -359,10 +372,65 @@ afterEach(async () => {
   document.querySelectorAll("dialog").forEach((dialogElement) => dialogElement.remove());
   if (originalScrollTo) Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: originalScrollTo });
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+  close.enabled = false;
   vi.restoreAllMocks();
 });
 
 describe("leave guard", () => {
+  it("holds Aurora open on a native close until a running save has finished", async () => {
+    close.enabled = true;
+    close.listen.mockClear();
+    close.finish.mockClear();
+    const pending = deferred<LeaveGuardSaveResult>();
+    await render(createElement(LeaveGuardProvider, null, createElement(OwnSaveHarness, {
+      pendingSave: pending.promise, save: vi.fn(), discard: vi.fn(),
+    })));
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="page-save"]')!);
+    expect(close.listen).toHaveBeenCalled();
+    expect(close.ready).toHaveBeenCalled();
+    const preventDefault = vi.fn();
+    await act(async () => {
+      close.listen.mock.calls.at(-1)![0]({ preventDefault });
+      close.listen.mock.calls.at(-1)![0]({ preventDefault });
+    });
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+    expect(close.finish).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({ ok: true }));
+    expect(close.finish).toHaveBeenCalledTimes(1);
+    expect(close.finish).toHaveBeenCalledWith("main", "launcher://close-approved", expect.any(Number));
+  });
+
+  it("cancels a slow Aurora close without interrupting its save or closing on a late reply", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    const pending = deferred<LeaveGuardSaveResult>();
+    await render(createElement(LeaveGuardProvider, null, createElement(OwnSaveHarness, {
+      pendingSave: pending.promise, save: vi.fn(), discard: vi.fn(),
+    })));
+    await click(container.querySelector<HTMLButtonElement>('[data-testid="page-save"]')!);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { close.listen.mock.calls.at(-1)![0]({ preventDefault: vi.fn() }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+      await act(async () => pending.resolve({ ok: true }));
+      expect(close.finish).not.toHaveBeenCalled();
+      await act(async () => { close.listen.mock.calls.at(-1)![0]({ preventDefault: vi.fn() }); });
+      expect(close.finish).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps Aurora open when a close would discard an unsaved draft", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    await render(createElement(LeaveGuardProvider, null, createElement(Harness)));
+    await act(async () => { close.listen.mock.calls.at(-1)![0]({ preventDefault: vi.fn() }); });
+    expect(dialog()?.textContent).toContain("before closing the launcher");
+    await click(namedButton(dialog()!, "Stay"));
+    expect(close.finish).not.toHaveBeenCalled();
+  });
+
   it("lets navigation proceed when no page is dirty", async () => {
     await render(createElement(LeaveGuardProvider, null, createElement(Harness, { initialDirty: false })));
     await click(container.querySelector<HTMLButtonElement>('[data-testid="nav-library"]')!);
