@@ -132,6 +132,21 @@ primary: {detail}"
     )
 }
 
+/// The helper can start successfully and still lose the profile lock to a
+/// manual restart. Use the native startup dialog's locale until settings load.
+pub(crate) fn with_update_failure(message: String, failure: Option<&str>) -> String {
+    let Some(code) = failure else { return message };
+    let shell = match startup_locale() {
+        "zh-CN" => include_str!("../../src/i18n/locales/zh-CN/shell.json"),
+        _ => include_str!("../../src/i18n/locales/en-US/shell.json"),
+    };
+    let Ok(text) = serde_json::from_str::<serde_json::Value>(shell) else { return message };
+    match text["errors"][code].as_str() {
+        Some(reason) => format!("{reason}\n\n{message}"),
+        None => message,
+    }
+}
+
 pub(crate) fn profile_in_use(directory: &std::path::Path, primary: Option<&str>) -> String {
     format_profile_in_use(directory, primary, startup_locale())
 }

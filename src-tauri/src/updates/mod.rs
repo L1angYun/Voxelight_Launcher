@@ -404,8 +404,7 @@ impl CheckResult {
 }
 
 impl UpdateService {
-    pub(crate) fn on_startup() -> Self {
-        let failure = std::env::args_os().nth(1).and_then(|arg| helper::failure_code(arg.to_str()?));
+    pub(crate) fn on_startup(failure: Option<&'static str>) -> Self {
         Self { failure: std::sync::Mutex::new(failure), ..Self::default() }
     }
 
@@ -623,6 +622,14 @@ pub(crate) fn state_with(
     service: &UpdateService,
     servers: &crate::server_manager::ServerRegistry,
 ) -> Result<UpdateState, String> {
+    // A failed hand-off belongs to the previous session. Deliver it even
+    // when this session cannot yet determine whether installing is safe.
+    if let Some(reason) = service.failure.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        return Ok(UpdateState {
+            failure: Some(reason), current_version: current_version_string(),
+            check: None, download: "idle", staged: None, busy: Some(reason),
+        });
+    }
     let cfg = state.snapshot()?.config;
     let preference = Preference::parse(&cfg.update_source);
     let channel = Channel::effective(&cfg.update_channel);
@@ -649,8 +656,7 @@ pub(crate) fn state_with(
         Err(_) => Some("update.tasksRunning"),
         Ok(_) => install::busy_reason(activity(state, service, servers)?),
     };
-    let failure = service.failure.lock().ok().and_then(|mut failure| failure.take());
-    Ok(UpdateState { failure, current_version: current_version_string(), check, download, staged, busy })
+    Ok(UpdateState { failure: None, current_version: current_version_string(), check, download, staged, busy })
 }
 
 /// What the backend still holds for this session, for a window that reloads.

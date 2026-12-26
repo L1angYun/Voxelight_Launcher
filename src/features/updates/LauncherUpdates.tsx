@@ -276,11 +276,12 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
     if (!bootstrapped || started.current || !desktop) return;
     started.current = true;
     void (async () => {
-      let state: UpdateState | null = null;
+      let state: UpdateState;
       try {
         state = await command<UpdateState>("get_launcher_update_state");
       } catch {
-        state = null;
+        // A previous install may have failed. Never cover its reason with a new offer.
+        return;
       }
       if (!mounted.current) return;
       if (state?.failure) {

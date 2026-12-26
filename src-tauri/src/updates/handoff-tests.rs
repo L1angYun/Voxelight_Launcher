@@ -60,6 +60,8 @@ struct FakeDeps {
     alive: bool,
     exits: bool,
     exit_code: Result<i32, Option<i32>>,
+    pauses: RefCell<Vec<Duration>>,
+    during_install: Option<Box<dyn Fn()>>,
     readers: std::cell::Cell<usize>,
     others: Result<ExecutableUse, String>,
     parent_exited_during_dialog: bool,
@@ -84,6 +86,8 @@ impl FakeDeps {
             alive: true,
             exits: true,
             exit_code: Ok(0),
+            pauses: Default::default(),
+            during_install: None,
             readers: Default::default(),
             others: Ok(ExecutableUse::Free),
             parent_exited_during_dialog: false,
@@ -119,7 +123,9 @@ impl Deps for FakeDeps {
         }
         self.exits || (self.parent_exited_during_dialog && self.called("error"))
     }
-    fn pause(&self, _: Duration) {}
+    fn pause(&self, duration: Duration) {
+        self.pauses.borrow_mut().push(duration);
+    }
     fn others_running(&self, _: &Path, _: Option<Identity>, limit: Duration) -> Result<ExecutableUse, String> {
         assert!(limit <= Duration::from_secs(4));
         if self.readers.get() > 0 {
@@ -143,6 +149,9 @@ impl Deps for FakeDeps {
         *self.installer_args.borrow_mut() = args.iter().map(|arg| arg.to_string()).collect();
         *self.installer_destination.borrow_mut() = destination.map(Path::to_owned);
         *self.installer_env.borrow_mut() = environment.map(<[_]>::to_vec);
+        if let Some(during) = &self.during_install {
+            during();
+        }
         self.exit_code
     }
     fn ready(&self) {
@@ -717,6 +726,7 @@ fn aurora_waits_for_a_short_lived_reader_before_installing() {
     let deps = FakeDeps { readers: 2.into(), ..FakeDeps::working() };
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Installed);
     assert!(deps.called("installer"));
+    assert_eq!(*deps.pauses.borrow(), [Duration::from_millis(200); 2]);
 }
 
 #[test]
@@ -726,7 +736,10 @@ fn aurora_reopens_even_when_a_reader_stays_after_the_abort() {
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
     assert!(!deps.called("installer"));
     assert!(deps.called("relaunch"));
-    assert!(deps.readers.get() > 900, "bounded retries");
+    let pauses = deps.pauses.borrow();
+    assert_eq!(pauses.len(), 20);
+    assert!(pauses.iter().all(|&delay| delay == Duration::from_millis(200)));
+    assert_eq!(pauses.iter().sum::<Duration>(), Duration::from_secs(4));
     assert_eq!(*deps.reason.borrow(), Some("update.fileBusy"));
 }
 
@@ -735,6 +748,7 @@ fn another_launcher_from_the_same_folder_stops_the_install() {
     let stage = Stage::new();
     let deps = FakeDeps { others: Ok(ExecutableUse::Launcher), ..FakeDeps::working() };
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
+    assert!(deps.pauses.borrow().is_empty());
     assert!(!deps.called("installer"), "the other launcher still uses the executable");
     assert!(deps.called("relaunch"), "restore the original profile even when another profile is open");
     assert_eq!(*deps.reason.borrow(), Some("update.otherInstance"));
@@ -845,6 +859,41 @@ fn the_installer_and_the_new_launcher_get_every_folder_of_windows() {
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(text.contains("ProgramData="), "{text}");
     assert!(!text.contains("%SystemDrive%"), "{text}");
+}
+
+#[test]
+fn aurora_review_reports_a_failure_even_with_an_unsettled_game() {
+    let stage = Stage::new();
+    let state = LauncherState::test_fixture(stage.root.path().join("Aurora"), Default::default(), crate::storage::test_client());
+    let service = UpdateService::on_startup(helper::failure_code("--update-failed=file-busy"));
+    let servers = crate::server_manager::ServerRegistry::default();
+    state.games.unsettled.store(true, std::sync::atomic::Ordering::Release);
+    assert_eq!(state_with(&state, &service, &servers).unwrap().failure, Some("update.fileBusy"));
+    assert!(state_with(&state, &service, &servers).is_err());
+}
+
+#[test]
+fn aurora_review_reopening_the_same_profile_during_install_explains_the_failure() {
+    let stage = Stage::new();
+    let profile = stage.root.path().join("Aurora");
+    std::fs::create_dir(&profile).unwrap();
+    let other = std::rc::Rc::new(RefCell::new(None));
+    let held = other.clone();
+    let directory = profile.clone();
+    let deps = FakeDeps {
+        during_install: Some(Box::new(move || {
+            *held.borrow_mut() = Some(crate::state::open_profile_lock(&directory).ok().unwrap());
+        })),
+        exit_code: Ok(1),
+        ..FakeDeps::working()
+    };
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
+    assert_eq!(*deps.reason.borrow(), Some("update.installerFailed"));
+    assert!(matches!(crate::state::open_profile_lock(&profile), Err(crate::state::ProfileLoadError::InUse(_))));
+    let conflict = crate::integrity::profile_in_use(&profile, None);
+    let text = crate::integrity::with_update_failure(conflict.clone(), *deps.reason.borrow());
+    assert!(text.ends_with(&conflict));
+    assert!(text.contains("installer") || text.contains("安装程序"), "{text}");
 }
 
 #[test]

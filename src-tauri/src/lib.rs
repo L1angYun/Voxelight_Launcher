@@ -236,6 +236,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            let failure = std::env::args_os().nth(1)
+                .and_then(|arg| updates::helper::failure_code(arg.to_str()?));
             let state = match crate::state::LauncherState::load() {
                 Ok(state) => state,
                 Err(error) => {
@@ -243,7 +245,7 @@ pub fn run() {
                         Some((path, primary)) => integrity::profile_in_use(path, primary.as_deref()),
                         None => integrity::data_directory_failure(&error.to_string()),
                     };
-                    fail_startup(message)
+                    fail_startup(integrity::with_update_failure(message, failure))
                 }
             };
             // Upgrade offline before the first settings draft takes a revision.
@@ -279,7 +281,7 @@ pub fn run() {
             ));
             app.manage(path_grants::PathGrants::default());
             app.manage(std::sync::Arc::new(assistant::McpService::default()));
-            app.manage(std::sync::Arc::new(updates::UpdateService::on_startup()));
+            app.manage(std::sync::Arc::new(updates::UpdateService::on_startup(failure)));
             tauri::async_runtime::spawn_blocking(updates::sweep::sweep_on_startup);
             {
                 // Parts nobody resumed for a week, then the oldest above 4 GiB (U0266).

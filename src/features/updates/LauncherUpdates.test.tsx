@@ -122,6 +122,13 @@ describe("launcher update session state", () => {
     expect(dialog()?.open ?? false).toBe(false);
   });
 
+  it("does not offer Aurora an update when the startup result could not be read", async () => {
+    respond({ get_launcher_update_state: () => { throw new Error("unavailable"); }, check_launcher_update: () => newer });
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    expect(calls("check_launcher_update")).toHaveLength(0);
+  });
+
   it("opens the startup update dialog once with release notes instead of the toast", async () => {
     respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => newer });
     await render(createElement(UpdateNoticeBridge));
