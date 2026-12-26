@@ -47,6 +47,8 @@ pub(crate) struct Item {
     pub projects: Vec<String>,
     paths: BTreeSet<String>,
     kept: BTreeSet<String>,
+    #[serde(skip)]
+    plan: crate::resource_catalog::BatchPlan,
     pub undone: bool,
     pub shared: bool,
 }
@@ -124,14 +126,18 @@ impl Batch {
     /// while it can still be rolled back in the private working copy.
     pub(crate) fn record(
         &mut self, folder: &str, file_name: &str, name: &str, projects: Vec<String>,
-        kept: Vec<String>, before: &[FileRecord], after: &[FileRecord],
+        plan: crate::resource_catalog::BatchPlan, mut kept: Vec<String>, before: &[FileRecord], after: &[FileRecord],
     ) -> Result<bool, String> {
         let paths: BTreeSet<_> = changed(before, after).into_iter()
             .map(|path| format!("{folder}/{path}")).collect();
         if paths.is_empty() {
             return Ok(true);
         }
-        if self.items.iter().any(|item| !paths.is_disjoint(&item.paths) || !paths.is_disjoint(&item.kept)) {
+        if self.items.iter().any(|item| {
+            !plan.compatible_with(&item.plan, &mut kept)
+                || !paths.is_disjoint(&item.paths)
+                || paths.intersection(&item.kept).any(|path| !plan.replaces_flexible(&item.plan, path))
+        }) {
             return Ok(false);
         }
         let state = self.folders.entry(folder.to_owned()).or_insert_with(|| Folder {
@@ -143,7 +149,7 @@ impl Batch {
         state.after = after.to_vec();
         self.items.push(Item {
             name: name.into(), file_name: format!("{folder}/{file_name}"), projects,
-            paths, kept: kept.into_iter().collect(),
+            paths, plan, kept: kept.into_iter().collect(),
             shared: false, undone: false,
         });
         Ok(true)

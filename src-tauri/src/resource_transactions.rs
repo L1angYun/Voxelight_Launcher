@@ -1403,9 +1403,18 @@ async fn install_from_scan(
     let (nodes, mut batch_plan) = resolve_with_constraints(
         state, &source, selected, enabled, source.minecraft, source.loader, kind,
     ).await?;
+    // A transitive exact pin overrides any looser requirement for the same version.
+    let exact: HashSet<_> = nodes.iter().flat_map(|node| &node.version.dependencies)
+        .filter(|dependency| dependency.dependency_type == "required")
+        .filter_map(|dependency| dependency.version_id.clone()).collect();
     let plan = actions(nodes, source.locals)?;
     for action in plan.iter().filter(|action| action.node.enabled) {
         let version = &action.node.version;
+        if let Some(name) = &action.keep {
+            if version.project_id != root_project && !exact.contains(&version.id) {
+                batch_plan.flexible.push((version.project_id.clone(), format!("{}/{name}", kind.folder())));
+            }
+        }
         batch_plan.enabled.push((version.project_id.clone(), version.id.clone()));
         for (name, _) in &action.remove {
             if let Some(old) = source.locals.iter().find(|entry| &entry.file_name == name).and_then(|entry| entry.version.as_ref()) {

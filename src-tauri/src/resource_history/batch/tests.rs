@@ -33,7 +33,7 @@ impl Aurora {
             }
             let before = collect_files(&game.join(folder)).unwrap();
             let after = collect_files(&work.join(folder)).unwrap();
-            batch.record(folder, old, name, vec![name.into()], vec![], &before, &after).unwrap();
+            batch.record(folder, old, name, vec![name.into()], Default::default(), vec![], &before, &after).unwrap();
         }
         batch.prepare(&transaction).unwrap();
         Self { _root: root, game, transaction, batch }

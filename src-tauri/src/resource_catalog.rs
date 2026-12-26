@@ -19,6 +19,8 @@ pub(crate) const MAX_RESOURCE_BYTES: u64 = 1024 * 1024 * 1024;
 /// reservations need to survive in the existing undo journal.
 #[derive(Clone, Default)]
 pub(crate) struct BatchPlan {
+    /// A compatible replacement for an unpinned, enabled dependency is allowed.
+    pub flexible: Vec<(String, String)>,
     pub excludes: Vec<(String, Option<String>)>,
     pub enabled: Vec<(String, String)>,
     pub removed: Vec<(String, String, String)>,
@@ -27,6 +29,11 @@ pub(crate) struct BatchPlan {
 impl BatchPlan {
     fn forbids(&self, project: &str, version: &str) -> bool {
         self.excludes.iter().any(|(id, pin)| id == project && pin.as_deref().is_none_or(|v| v == version))
+    }
+
+    pub(crate) fn replaces_flexible(&self, earlier: &Self, path: &str) -> bool {
+        self.removed.iter().any(|(project, _, old)| old == path &&
+            earlier.flexible.iter().any(|(id, kept)| kept == old && id == project))
     }
 
     pub(crate) fn compatible_with(&self, earlier: &Self, kept: &mut Vec<String>) -> bool {

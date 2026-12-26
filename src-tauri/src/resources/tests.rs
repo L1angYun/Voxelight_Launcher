@@ -2598,6 +2598,15 @@ fn aurora_pair_undo_cannot_restore_an_incompatible_version() {
 }
 
 #[test]
+fn aurora_pair_allows_compatible_unpinned_upgrades_in_either_order() {
+    for first in [true, false] {
+        let (failed, shared) = aurora_pair(first, "required", None);
+        assert!(failed.is_empty());
+        assert_eq!(shared.len(), 2);
+    }
+}
+
+#[test]
 fn aurora_review_later_plan_cannot_reverse_an_update_or_its_pinned_requirement() {
     for pin_first in [false, true] {
         let (root, state) = resource_fixture();

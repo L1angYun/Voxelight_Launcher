@@ -328,7 +328,6 @@ async fn stage_updates(
     batch.save(&transaction)?;
     let work = transaction.join("work");
     let mut prepared = std::collections::BTreeMap::new();
-    let mut accepted = Vec::new();
     let mut verified = std::collections::BTreeSet::new();
     let mut failures = Vec::new();
     for (index, item) in updates.iter().enumerate() {
@@ -343,21 +342,19 @@ async fn stage_updates(
             Err(error) => Err(error.clone()),
         };
         match attempt {
-            Ok(mut install) => {
+            Ok(install) => {
                 if let Some(id) = install.update_id {
                     let root = resource_history::history_root(&directory)?;
                     let path = resource_history::journal_path(&root, &id)?;
                     let journal = resource_history::read_journal(&path, &directory)?;
-                    if !accepted.iter().all(|earlier| install.batch_plan.compatible_with(earlier, &mut install.kept_files))
-                        || !batch.record(folder, &item.file_name, &install.name, journal.projects,
-                        install.kept_files, &journal.before, &journal.after)?
+                    if !batch.record(folder, &item.file_name, &install.name, journal.projects,
+                        install.batch_plan, install.kept_files, &journal.before, &journal.after)?
                     {
                         // Never publish a working copy we could not restore.
                         crate::resource_transactions::rollback(&directory, &id)?;
                         failures.push((index, expected(crate::errors::RESOURCE_PLAN_CHANGED)));
                         continue;
                     }
-                    accepted.push(install.batch_plan);
                     verified.extend(install.verified_updates.into_iter().map(|(file, id)| (folder, file, id)));
                 }
             }

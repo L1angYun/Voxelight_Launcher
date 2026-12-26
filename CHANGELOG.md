@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Updating a mod and a compatible required library works in either order when the mod allows newer versions.
+
 - If download history changes while you confirm clearing it, the list refreshes and asks you to review it again.
 
 - Installing a launcher update waits for saves and pauses editing until the handoff succeeds or fails.
