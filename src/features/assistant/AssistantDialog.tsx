@@ -384,8 +384,10 @@ interface ConversationProps extends AssistantDialogProps {
 
 // Each keyed controller owns its transcript, draft, approval handle, streams
 // and cancellation. The outer window survives switches and owns the glide.
+const emptyProfiles: ModelProfile[] = [];
+
 function AssistantConversation({
-  open, onOpenChange, onConfigure, onMutated, notificationsEnabled, wakeRequest, onConsumeWake, profiles = [],
+  open, onOpenChange, onConfigure, onMutated, notificationsEnabled, wakeRequest, onConsumeWake, profiles = emptyProfiles,
   active, visual, direction, threadId, report, maximized, activeTranscript, profileSlot, blockProfileChange,
 }: ConversationProps) {
   const { tier } = useMotionTier();
@@ -1242,6 +1244,78 @@ function AssistantConversation({
     for (const animation of layerAnimations.current) animation.cancel();
     layerAnimations.current = [];
   }, []);
+  // Draft edits do not change completed messages or their tool trajectories.
+  const transcriptRows = useMemo(() => (
+    entries.map((entry) => entry.role === "assistant" && !entry.content && !entry.traces?.length
+      && !entry.steps?.some((step) => step.hasText || step.tokens !== undefined || step.durationMs !== undefined) ? null
+      : entry.role === "boundary" ? (
+      <p key={entry.id} role="status" className="vx-assistant-divider">{boundaryText(entry)}</p>
+    ) : entry.role === "wake" ? (
+      <p key={entry.id} className="vx-assistant-divider vx-assistant-divider--wake">{t("shell:assistant.continuedFromWake")}</p>
+    ) : entry.role === "auto" ? (
+      <p key={entry.id} className="vx-assistant-divider">{t("shell:assistant.autoHere")}</p>
+    ) : entry.role === "condensed" ? (
+      <CondensedMark key={entry.id} recap={entry.recap} />
+    ) : (
+      <article
+        key={entry.id}
+        data-streamed={entry.streamed?.length ? true : undefined}
+        className={`vx-assistant-message vx-assistant-message--${entry.role}`}
+      >
+        {entry.role === "user" ? null : (
+          <span className="vx-assistant-avatar" aria-hidden="true"><LumenMark width={16} height={16} /></span>
+        )}
+        <div className="vx-assistant-message__content">
+        {/* The bubble's side already says who wrote it; the name stays for screen readers. */}
+        <span className={entry.role === "user" ? "vx-assistant-message__role sr-only" : "vx-assistant-message__role"}>
+          {entry.role === "user"
+            ? t("shell:assistant.roleUser")
+            : t("shell:assistant.roleAssistant")}
+        </span>
+        {entry.streamed?.length ? <MessageText entry={entry} /> : null}
+        {entry.role === "assistant" && entry.steps?.length ? (
+          // A closed conversation takes its reasoning text with it.
+          <ReasoningRow key={entry.sessionId ? "live" : "closed"} steps={entry.steps} sessionId={entry.sessionId} />
+        ) : null}
+        {entry.traces && entry.traces.length > 0 ? (
+          <StepTrajectory
+            steps={entry.traces.map((trace) => ({
+              id: `${entry.id}-${trace.id}`,
+              label: toolLabel(trace.name),
+              title: trace.name,
+              status: mapTraceStatus(trace.status),
+              rawStatus: trace.status,
+              statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
+              // A sub-agent's report carries its own summary.
+              summary: trace.child ? undefined : visibleSummary(trace, t),
+              detail: trace.child ? <ChildReport child={trace.child} toolLabel={toolLabel} transcript={transcriptRef} /> : undefined,
+            }))}
+            ariaLabel={t("shell:assistant.toolActivity")}
+            expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}
+            collapseLabel={t("shell:assistant.stepsCollapse")}
+            className="vx-assistant-traces"
+            itemClassName="vx-assistant-trace"
+            nameClassName="vx-assistant-trace__name"
+            statusClassName="vx-assistant-trace__status"
+            summaryClassName="vx-assistant-trace__summary"
+          />
+        ) : null}
+        {entry.streamed?.length ? null : <MessageText entry={entry} />}
+        {entry.repairable ? (
+          <Collapse className="vx-assistant-repair" open={currentRepair?.entryId === entry.id && !currentRepair.draft && !busy}>
+            <Button variant="ghost" size="sm" icon={<Wrench size={ICON.sm} />} onClick={prepareRepair}>
+              {t("shell:assistant.wake.repair")}
+            </Button>
+          </Collapse>
+        ) : null}
+        {entry.cutOff ? (
+          <span className="vx-assistant-message__role">{errorMessage(entry.cutOff)}</span>
+        ) : null}
+        </div>
+      </article>
+    ))
+  ), [entries, profiles, t, i18n, status?.provider, currentRepair, busy]);
+
   return <>
     {active && profileSlot && switcher && status ? createPortal(
           <Select
@@ -1343,74 +1417,7 @@ function AssistantConversation({
                 ) : null}
               </div>
             ) : (
-              entries.map((entry) => entry.role === "assistant" && !entry.content && !entry.traces?.length
-                && !entry.steps?.some((step) => step.hasText || step.tokens !== undefined || step.durationMs !== undefined) ? null
-                : entry.role === "boundary" ? (
-                <p key={entry.id} role="status" className="vx-assistant-divider">{boundaryText(entry)}</p>
-              ) : entry.role === "wake" ? (
-                <p key={entry.id} className="vx-assistant-divider vx-assistant-divider--wake">{t("shell:assistant.continuedFromWake")}</p>
-              ) : entry.role === "auto" ? (
-                <p key={entry.id} className="vx-assistant-divider">{t("shell:assistant.autoHere")}</p>
-              ) : entry.role === "condensed" ? (
-                <CondensedMark key={entry.id} recap={entry.recap} />
-              ) : (
-                <article
-                  key={entry.id}
-                  data-streamed={entry.streamed?.length ? true : undefined}
-                  className={`vx-assistant-message vx-assistant-message--${entry.role}`}
-                >
-                  {entry.role === "user" ? null : (
-                    <span className="vx-assistant-avatar" aria-hidden="true"><LumenMark width={16} height={16} /></span>
-                  )}
-                  <div className="vx-assistant-message__content">
-                  {/* The bubble's side already says who wrote it; the name stays for screen readers. */}
-                  <span className={entry.role === "user" ? "vx-assistant-message__role sr-only" : "vx-assistant-message__role"}>
-                    {entry.role === "user"
-                      ? t("shell:assistant.roleUser")
-                      : t("shell:assistant.roleAssistant")}
-                  </span>
-                  {entry.streamed?.length ? <MessageText entry={entry} /> : null}
-                  {entry.role === "assistant" && entry.steps?.length ? (
-                    // A closed conversation takes its reasoning text with it.
-                    <ReasoningRow key={entry.sessionId ? "live" : "closed"} steps={entry.steps} sessionId={entry.sessionId} />
-                  ) : null}
-                  {entry.traces && entry.traces.length > 0 ? (
-                    <StepTrajectory
-                      steps={entry.traces.map((trace) => ({
-                        id: `${entry.id}-${trace.id}`,
-                        label: toolLabel(trace.name),
-                        title: trace.name,
-                        status: mapTraceStatus(trace.status),
-                        rawStatus: trace.status,
-                        statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
-                        // A sub-agent's report carries its own summary.
-                        summary: trace.child ? undefined : visibleSummary(trace, t),
-                        detail: trace.child ? <ChildReport child={trace.child} toolLabel={toolLabel} transcript={transcriptRef} /> : undefined,
-                      }))}
-                      ariaLabel={t("shell:assistant.toolActivity")}
-                      expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}
-                      collapseLabel={t("shell:assistant.stepsCollapse")}
-                      className="vx-assistant-traces"
-                      itemClassName="vx-assistant-trace"
-                      nameClassName="vx-assistant-trace__name"
-                      statusClassName="vx-assistant-trace__status"
-                      summaryClassName="vx-assistant-trace__summary"
-                    />
-                  ) : null}
-                  {entry.streamed?.length ? null : <MessageText entry={entry} />}
-                  {entry.repairable ? (
-                    <Collapse className="vx-assistant-repair" open={currentRepair?.entryId === entry.id && !currentRepair.draft && !busy}>
-                      <Button variant="ghost" size="sm" icon={<Wrench size={ICON.sm} />} onClick={prepareRepair}>
-                        {t("shell:assistant.wake.repair")}
-                      </Button>
-                    </Collapse>
-                  ) : null}
-                  {entry.cutOff ? (
-                    <span className="vx-assistant-message__role">{errorMessage(entry.cutOff)}</span>
-                  ) : null}
-                  </div>
-                </article>
-              ))
+              transcriptRows
             )}
 
             {answerPhase === "writing" && liveAnswer.current ? (

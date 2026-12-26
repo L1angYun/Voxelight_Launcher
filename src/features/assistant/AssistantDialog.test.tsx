@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-
+import * as markdown from "../../components/ui/MarkdownText";
 import { act, createElement, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -922,6 +922,22 @@ describe("AssistantDialog", () => {
       const close = document.querySelector<HTMLButtonElement>('[aria-label="Close current conversation"]')!;
       await act(async () => { close.focus(); close.click(); });
       expect(document.activeElement).toBe(document.querySelector(".vx-threads__slot:not([inert]) textarea"));
+    });
+
+    it("does not render Aurora history again on every draft edit", async () => {
+      commandMock.mockImplementation(async name => name === "get_assistant_status" ? statusFixture()
+        : name === "assistant_chat" ? answer("**Aurora**") : "session");
+      const renders = vi.spyOn(markdown, "MarkdownText");
+      try {
+        await renderDialog();
+        await askTyped("Aurora history");
+        expect(renders).toHaveBeenCalled();
+        renders.mockClear();
+        await typeMessage("Another question");
+        expect(renders).not.toHaveBeenCalled();
+      } finally {
+        renders.mockRestore();
+      }
     });
 
     it("rejects a manual submit from a hidden Aurora draft", async () => {
