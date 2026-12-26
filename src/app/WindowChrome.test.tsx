@@ -10,6 +10,8 @@ import { GlassProvider, GlassSurface } from "../visual/glass/GlassSystem";
 import { WindowChrome } from "./WindowChrome";
 
 const desktopWindow = vi.hoisted(() => ({
+  label: "main",
+  emitTo: vi.fn(async (_label: string, _event: string, _step: string) => {}),
   maximized: false,
   isMaximized: vi.fn(async (): Promise<boolean> => desktopWindow.maximized),
   toggleMaximize: vi.fn(async (): Promise<void> => { desktopWindow.maximized = !desktopWindow.maximized; }),
@@ -126,6 +128,17 @@ describe("window chrome navigation track", () => {
     const lookup = source.slice(source.indexOf("fn list_managed_servers("), source.indexOf("fn create_managed_server("));
     expect(source.includes("async fn list_managed_servers(")).toBe(true);
     expect(lookup).toMatch(/spawn_blocking\(move \|\| list_managed_servers_inner/);
+  });
+
+  it("starts timing Aurora before lookup and pauses only for the server prompt", async () => {
+    await render("en-US");
+    servers.list.mockResolvedValueOnce([{ name: "Aurora", status: "running", pid: 123 }]);
+    await act(async () => closeButton().click());
+    expect(desktopWindow.emitTo.mock.calls.map(([, , step]) => step)).toEqual(["server-lookup", "decision", "cancel"]);
+    expect(desktopWindow.emitTo.mock.invocationCallOrder[0]).toBeLessThan(servers.list.mock.invocationCallOrder[0]);
+    await act(async () => closeButton().click());
+    expect(desktopWindow.emitTo.mock.calls.at(-1)?.[2]).toBe("renderer");
+    expect(desktopWindow.close).toHaveBeenCalledOnce();
   });
 
   it("asks before closing stops a server someone may be playing on", async () => {

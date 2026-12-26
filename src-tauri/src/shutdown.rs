@@ -1,7 +1,7 @@
 //! The shutdown clock runs independently of Tauri, including while Windows
 //! is disposing of the webview after the last callback.
 
-use crate::exit_timing::{bounded, Timing, SLOW};
+use crate::exit_timing::{bounded, Timing, RENDERER_LIMIT};
 use crate::{server_manager::ServerRegistry, state::LauncherState};
 use std::{
     path::PathBuf,
@@ -13,13 +13,14 @@ use tauri::{Emitter, Listener, Manager};
 #[derive(Default)]
 pub(crate) struct Exit {
     watch: Mutex<Option<Arc<Watch>>>,
+    requested: AtomicBool,
+    registered: AtomicBool,
     preparing: AtomicBool,
 }
 
 struct Watch {
     timing: Mutex<Timing>,
     logs: PathBuf,
-    start: Instant,
 }
 
 impl Watch {
@@ -37,67 +38,120 @@ impl Watch {
 }
 
 impl Exit {
-    fn start(&self, logs: PathBuf, step: &'static str, elapsed: Duration) -> Arc<Watch> {
+    fn start(&self, logs: PathBuf, step: &'static str) -> Arc<Watch> {
         let mut watch = self.watch.lock().unwrap_or_else(|e| e.into_inner());
         watch.get_or_insert_with(|| {
-            let now = Instant::now();
-            let start = now.checked_sub(elapsed).unwrap_or(now);
-            let clock = Arc::new(Watch { timing: Mutex::new(Timing::new(step, start)), logs, start });
+            let clock = Arc::new(Watch { timing: Mutex::new(Timing::new(step, Instant::now())), logs });
             let weak = Arc::downgrade(&clock);
             // A wedged event loop or async runtime must not silence the report.
             let _ = std::thread::Builder::new().name("exit-watch".into()).spawn(move || {
-                std::thread::sleep(SLOW.saturating_sub(start.elapsed()) + Duration::from_millis(1));
-                if let Some(clock) = weak.upgrade() {
+                while let Some(clock) = weak.upgrade() {
                     clock.report();
+                    let left = clock.timing.lock().unwrap_or_else(|e| e.into_inner()).remaining(Instant::now());
+                    let Some(delay) = left else { break };
+                    drop(clock);
+                    std::thread::sleep(delay);
                 }
             });
             clock
         }).clone()
     }
 
+    fn expire_renderer(&self, clock: &Watch) -> bool {
+        let mut watch = self.watch.lock().unwrap_or_else(|e| e.into_inner());
+        if watch.as_deref().is_some_and(|current| std::ptr::eq(current, clock))
+            && clock.timing.lock().unwrap_or_else(|e| e.into_inner()).renderer_expired(Instant::now())
+            && self.requested.swap(false, Ordering::AcqRel)
+        {
+            watch.take();
+            return true;
+        }
+        false
+    }
+
+    fn begin_preparation(&self) -> bool {
+        self.registered.load(Ordering::Acquire)
+            && self.requested.swap(false, Ordering::AcqRel)
+            && !self.preparing.swap(true, Ordering::AcqRel)
+    }
+
     fn cancel(&self) {
+        self.requested.store(false, Ordering::Release);
         self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 }
 
 pub(crate) fn step(handle: &tauri::AppHandle, name: &'static str) {
     let state = handle.state::<Arc<LauncherState>>();
-    handle.state::<Exit>().start(state.data_dir.join("logs"), name, Duration::ZERO).step(name);
+    handle.state::<Exit>().start(state.data_dir.join("logs"), name).step(name);
 }
 
 /// The main window answers a native close request once its save guard agrees.
 pub(crate) fn listen(window: &tauri::WebviewWindow) {
-    // The first close can precede the renderer, including when games have
-    // just been recovered. In that case only native saves need draining.
-    let ready = Arc::new(AtomicBool::new(false));
-    let guard = ready.clone();
-    window.once("launcher://close-guard-ready", move |_| guard.store(true, Ordering::Release));
+    // Never infer approval from a missing renderer. Queue an early close
+    // until React has installed both its guard and its cancellation listener.
     let app = window.app_handle().clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            if !ready.load(Ordering::Acquire) {
-                api.prevent_close();
-                approve(&app, 0);
-            }
+            api.prevent_close();
+            let exit = app.state::<Exit>();
+            if exit.preparing.load(Ordering::Acquire) { return; }
+            let logs = app.state::<Arc<LauncherState>>().data_dir.join("logs");
+            let clock = Arc::downgrade(&exit.start(logs, "renderer"));
+            exit.requested.store(true, Ordering::SeqCst);
+            let registered = exit.registered.load(Ordering::SeqCst);
+            // Queue delivery outside the native window callback. If the page
+            // never answers, withdraw this attempt without touching its data.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if registered && app.emit_to("main", "launcher://close-requested", ()).is_err() {
+                    blocked(&app);
+                    return;
+                }
+                tokio::time::sleep(RENDERER_LIMIT).await;
+                if let Some(clock) = clock.upgrade() {
+                    if app.state::<Exit>().expire_renderer(&clock) {
+                        let _ = app.emit_to("main", "launcher://close-blocked", ());
+                    }
+                }
+            });
         }
     });
     let app = window.app_handle().clone();
-    window.listen("launcher://close-approved", move |event| {
-        if let Ok(elapsed_ms) = serde_json::from_str::<u32>(event.payload()) {
-            approve(&app, elapsed_ms);
+    window.listen("launcher://close-guard-ready", move |_| {
+        let exit = app.state::<Exit>();
+        exit.registered.store(true, Ordering::SeqCst);
+        let _ = app.emit_to("main", "launcher://close-guard-ack", exit.requested.load(Ordering::SeqCst));
+    });
+    let app = window.app_handle().clone();
+    window.listen("launcher://close-stage", move |event| {
+        let exit = app.state::<Exit>();
+        if exit.preparing.load(Ordering::Acquire) { return; }
+        match serde_json::from_str::<&str>(event.payload()) {
+            Ok("server-lookup") => step(&app, "server-lookup"),
+            Ok("renderer") => step(&app, "renderer"),
+            Ok("settings") => step(&app, "settings"),
+            Ok("decision") => step(&app, "decision"),
+            Ok("cancel") => exit.cancel(),
+            _ => {}
         }
     });
+    let app = window.app_handle().clone();
+    window.listen("launcher://close-approved", move |_| approve(&app));
 }
 
-fn approve(app: &tauri::AppHandle, elapsed_ms: u32) {
+fn approve(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else { return };
     let exit = app.state::<Exit>();
-    if exit.preparing.swap(true, Ordering::AcqRel) {
+    if !exit.begin_preparation() {
+        // A renderer can wake and answer a request that already expired.
+        if !exit.preparing.load(Ordering::Acquire) {
+            blocked(app);
+        }
         return;
     }
     let state = app.state::<Arc<LauncherState>>().inner().clone();
-    let elapsed = Duration::from_millis(u64::from(elapsed_ms.min(86_400_000)));
-    let clock = exit.start(state.data_dir.join("logs"), "settings", elapsed);
+    let clock = exit.start(state.data_dir.join("logs"), "save-queue");
     clock.step("save-queue");
     tauri::async_runtime::spawn(async move {
         if !finish_window_close(&window, state, clock).await {
@@ -172,7 +226,7 @@ pub(crate) fn destroyed(handle: &tauri::AppHandle, label: &str) {
 
 pub(crate) fn finish(handle: &tauri::AppHandle) {
     let state = handle.state::<Arc<LauncherState>>().inner().clone();
-    let clock = handle.state::<Exit>().start(state.data_dir.join("logs"), "exit", Duration::ZERO);
+    let clock = handle.state::<Exit>().start(state.data_dir.join("logs"), "exit");
     clock.step("notifications");
     crate::notifications::clear_on_exit(handle);
     clock.step("mcp-stop");
@@ -181,7 +235,8 @@ pub(crate) fn finish(handle: &tauri::AppHandle) {
     clock.step("download-events");
     bounded(Duration::from_millis(100), move || state.control.unbind_events());
     clock.step("tauri-cleanup");
-    if clock.start.elapsed() > SLOW {
+    let due = clock.timing.lock().unwrap_or_else(|e| e.into_inner()).due(Instant::now());
+    if due {
         bounded(Duration::from_millis(100), move || clock.report());
     }
 }
@@ -189,6 +244,20 @@ pub(crate) fn finish(handle: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aurora_requires_registration_and_approval_for_each_close() {
+        let exit = Exit::default();
+        exit.requested.store(true, Ordering::Release);
+        assert!(!exit.begin_preparation());
+        assert!(exit.requested.load(Ordering::Acquire));
+        exit.registered.store(true, Ordering::Release);
+        exit.cancel();
+        assert!(!exit.begin_preparation());
+        exit.requested.store(true, Ordering::Release);
+        assert!(exit.begin_preparation());
+        assert!(!exit.begin_preparation());
+    }
 
     #[test]
     fn aurora_review_drains_the_writer_and_excludes_late_writes() {
@@ -200,7 +269,7 @@ mod tests {
             directory.path().to_owned(), Default::default(), crate::storage::test_client(),
         ));
         let exit = Exit::default();
-        let clock = exit.start(directory.path().join("logs"), "settings", Duration::ZERO);
+        let clock = exit.start(directory.path().join("logs"), "settings");
         let writer = state.clone();
         let (entered, saving) = channel();
         let (release, held) = channel();
@@ -240,7 +309,7 @@ mod tests {
         ).unwrap();
         let log = directory.path().join("launcher-current.log");
         let exit = Exit::default();
-        let clock = exit.start(directory.path().to_owned(), "settings", Duration::from_millis(30));
+        let clock = exit.start(directory.path().to_owned(), "settings");
         clock.step("server-stop");
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {

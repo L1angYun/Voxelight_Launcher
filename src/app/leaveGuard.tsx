@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { getLauncherWindow } from "../lib/window";
+import { closeStage, useWindowClose } from "./useWindowClose";
 import { useToast } from "../components/ui/ToastProvider";
 import { Button } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Dialog";
@@ -134,13 +134,12 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   }, []);
 
   const { notify } = useToast();
-  const savingMs = useRef(0);
   // Count actual saves, excluding time spent deciding what to keep. A slow
   // save cancels only this close request. Its eventual result still belongs
   // to the page, and can never close the window behind the user.
   const trackSave = useCallback(async <T,>(request: LeaveRequest, operation: Promise<T>) => {
     if (request.kind !== "close") return operation;
-    const started = performance.now();
+    closeStage("settings");
     const limit = setTimeout(() => {
       if (pending.current !== request) return;
       finish(false);
@@ -150,7 +149,6 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
       return await operation;
     } finally {
       clearTimeout(limit);
-      if (pending.current === request) savingMs.current += performance.now() - started;
     }
   }, [finish, notify, t]);
 
@@ -161,6 +159,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     const failure = outcomes.find((outcome) => !outcome.ok);
     if (failure && !failure.ok) {
       setSaving(false);
+      if (request.kind === "close") closeStage("decision");
       setError({ message: failure.message });
       return;
     }
@@ -189,6 +188,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     setWaiting(running.length > 0);
     setError(options.message ? { message: options.message } : null);
     if (running.length) void waitForRunning(request, running);
+    else if (request.kind === "close") closeStage("decision");
   }, [waitForRunning]);
 
   const requestLeaveWithin = useCallback(function ask(source: RegistrationSource, leaveKind: LeaveKind): Promise<boolean> {
@@ -223,40 +223,10 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     return promise;
   }, [blocking, openPrompt, waitSilently]);
 
-  // Both the title bar and Alt+F4 request a native close. Keep the window
-  // alive until the same drafts and running saves as on navigation are safe.
-  useEffect(() => {
-    const win = getLauncherWindow();
-    if (!win) return;
-    let active = true;
-    let closing = false;
-    const blocked = win.listen("launcher://close-blocked", () => {
-      if (active) notify({ id: "window-control", message: t("shell:window.controlFailed"), kind: "error" });
-    }).catch(() => null);
-    const listen = win.onCloseRequested(async (event) => {
-      event.preventDefault();
-      if (!active || closing || pending.current) return;
-      closing = true;
-      savingMs.current = 0;
-      try {
-        if (await requestLeaveWithin(everything, "close") && active) {
-          await win.emitTo(win.label, "launcher://close-approved", Math.round(savingMs.current));
-        }
-      } catch {
-        notify({ id: "window-control", message: t("shell:window.controlFailed"), kind: "error" });
-      } finally {
-        closing = false;
-      }
-    }).catch(() => null);
-    void listen.then((dispose) => {
-      if (active && dispose) return win.emitTo(win.label, "launcher://close-guard-ready");
-    }).catch(() => {});
-    return () => {
-      active = false;
-      void listen.then((dispose) => dispose?.());
-      void blocked.then((dispose) => dispose?.());
-    };
-  }, [everything, requestLeaveWithin, notify, t]);
+  useWindowClose(
+    () => pending.current ? Promise.resolve(false) : requestLeaveWithin(everything, "close"),
+    () => notify({ id: "window-control", message: t("shell:window.controlFailed"), kind: "error" }),
+  );
 
   const requestLeave = useCallback(
     (leaveKind: LeaveKind = "page"): Promise<boolean> => requestLeaveWithin(everything, leaveKind),
@@ -313,6 +283,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
       if (pending.current !== request) return;
       if (!outcome.ok) {
         setSaving(false);
+        if (request.kind === "close") closeStage("decision");
         setError({ message: outcome.message });
         return;
       }

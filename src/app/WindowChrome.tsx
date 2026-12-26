@@ -31,6 +31,7 @@ async function runningServers(): Promise<string[]> {
 export function WindowChrome({ children, cluster, inert }: { children?: ReactNode; cluster?: ReactNode; inert?: boolean }) {
   const { t } = useTranslation();
   const barRef = useRef<HTMLDivElement>(null);
+  const checkingClose = useRef(false);
   const [material] = useState(getBarMaterial);
   const expandedLabels = import.meta.env.DEV && new URLSearchParams(window.location.search).has("stress-locale");
   useGlassTint(barRef, "bar", material !== "clear");
@@ -75,12 +76,30 @@ export function WindowChrome({ children, cluster, inert }: { children?: ReactNod
   }
 
   async function close(window: LauncherWindow) {
-    const names = await runningServers();
-    if (names.length > 0 && !await confirm(
-      t("shell:window.closeServer", { name: names.join(", ") }),
-      { title: t("shell:window.closeServerTitle"), confirmLabel: t("shell:window.closeServerConfirm"), tone: "danger" },
-    )) return;
-    await window.close();
+    if (checkingClose.current) return;
+    checkingClose.current = true;
+    const stage = (name: string) => window.emitTo(window.label, "launcher://close-stage", name);
+    try {
+      await stage("server-lookup");
+      const names = await runningServers();
+      if (names.length > 0) {
+        await stage("decision");
+        if (!await confirm(
+          t("shell:window.closeServer", { name: names.join(", ") }),
+          { title: t("shell:window.closeServerTitle"), confirmLabel: t("shell:window.closeServerConfirm"), tone: "danger" },
+        )) {
+          await stage("cancel");
+          return;
+        }
+      }
+      await stage("renderer");
+      await window.close();
+    } catch (error) {
+      await stage("cancel").catch(() => {});
+      throw error;
+    } finally {
+      checkingClose.current = false;
+    }
   }
 
   return (
