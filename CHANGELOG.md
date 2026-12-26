@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Slow game logs can finish loading. Live checks pause while the launcher is hidden and resume when you return.
 - Retry now repeats the failed world backup or import and lets you pick a file again. Other world actions wait until the current one finishes.
 - Leaving Discover during a batch now asks before dropping the remaining installs, even if the queue is minimized.
 - A game closing no longer interrupts a Discover queue for an unchanged instance.

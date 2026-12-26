@@ -66,6 +66,7 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
   const scrollFrame = useRef<number | null>(null);
   const pendingJump = useRef<number | null>(null);
   const logRequest = useRef(0);
+  const refreshLog = useRef<() => void>(() => {});
   const analysis = useRef(0);
   const mounted = useRef(false);
 
@@ -99,10 +100,33 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
   useEffect(() => {
     setGameLog(null);
     setLogError("");
-    void loadGameLog();
-    if (!gameId) return;
-    const timer = window.setInterval(() => void loadGameLog(), GAME_LOG_REFRESH_MS);
-    return () => window.clearInterval(timer);
+    let timer: number | undefined;
+    let reading = false;
+    let disposed = false;
+    const read = async () => {
+      if (disposed || reading) return;
+      window.clearTimeout(timer);
+      reading = true;
+      await loadGameLog();
+      reading = false;
+      if (!disposed && gameId && !document.hidden) {
+        timer = window.setTimeout(read, GAME_LOG_REFRESH_MS);
+      }
+    };
+    const visibility = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden) void read();
+    };
+    refreshLog.current = read;
+    if (gameId) document.addEventListener("visibilitychange", visibility);
+    if (!gameId || !document.hidden) void read();
+    else setLogLoading(false);
+    return () => {
+      disposed = true;
+      logRequest.current += 1;
+      document.removeEventListener("visibilitychange", visibility);
+      window.clearTimeout(timer);
+    };
   }, [loadGameLog, gameId, sessionId]);
 
   useEffect(() => {
@@ -283,12 +307,12 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
             reason={t("shell:assistant.wake.logReason", { target: instanceId ?? versionId })}
             prompt={t("shell:assistant.wake.logPrompt", { target: assistantTarget(instanceId) })}
           />
-          <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={logLoading} onClick={() => void loadGameLog()} />
+          <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={logLoading} onClick={() => refreshLog.current()} />
         </>}
       />
       <Collapse open={Boolean(logError)}>
         {logError ? (
-          <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void loadGameLog()}>{t("common:actions.retry")}</Button>}>
+          <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => refreshLog.current()}>{t("common:actions.retry")}</Button>}>
             {errorText(logError, t)}
           </Notice>
         ) : null}

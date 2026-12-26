@@ -99,6 +99,31 @@ describe("instance logs workspace", () => {
     expect(buttons().some((button) => button.textContent === "Analyze last error")).toBe(true);
   });
 
+  it("lets a slow Aurora log read finish and pauses hidden polls", async () => {
+    vi.useFakeTimers();
+    launcher.running = [{ gameId: "one", instanceId: "fixture" }];
+    let finish!: (value: unknown) => void;
+    commandMock.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const reads = () => commandMock.mock.calls.filter(([name]) => name === "read_game_log").length;
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      await render();
+      await act(async () => vi.advanceTimersByTimeAsync(9000));
+      expect(reads()).toBe(1);
+      await act(async () => finish({ lines, truncated: false }));
+      hidden.mockReturnValue(true);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await act(async () => vi.advanceTimersByTimeAsync(9000));
+      expect(reads()).toBe(1);
+      hidden.mockReturnValue(false);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(reads()).toBe(2);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("refreshes on game ID changes and exit even before the first polling tick", async () => {
     const report = (message: string) => ({ lines: [{ ...lines[0], message }], truncated: false });
     let resolveOld!: (value: unknown) => void;
