@@ -42,6 +42,7 @@ vi.mock("../components/WorldScene", () => ({
 
 vi.mock("../visual/character/CharacterCanvas", () => ({
   CharacterCanvas: () => <div data-testid="character-canvas" />,
+  disposeWarmCharacterViewer: vi.fn(),
 }));
 
 let root: Root;

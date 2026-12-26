@@ -9,6 +9,9 @@ import { buildAccentScale, contrast, DEFAULT_ACCENT } from "../design/accent";
 import { getColourSnapshot, resetColourStoreForTests } from "../design/colourStore";
 import { RESOLVED_THEME_STORAGE_KEY } from "./earlyTheme";
 
+const releaseViewer = vi.hoisted(() => vi.fn());
+vi.mock("../visual/character/CharacterCanvas", () => ({ disposeWarmCharacterViewer: releaseViewer }));
+
 let root: Root;
 let container: HTMLDivElement;
 let current: AppearanceContextValue;
@@ -216,6 +219,13 @@ describe("appearance and accessibility preferences", () => {
     expect(resolveEffects({ effects: "full", reducedTransparency: true }).transparency).toBe(false);
     expect(resolveEffects({ effects: "lite", reducedMotion: false }).ambientMotion).toBe(false);
     expect(resolveEffects({ effects: "full", reducedMotion: false }).ambientMotion).toBe(true);
+  });
+
+  it("releases a parked Aurora viewer on entering Lite with no character mounted", () => {
+    render({ ...defaults, effects: "full" }, systemAppearance);
+    releaseViewer.mockClear();
+    render({ ...defaults, effects: "lite" }, systemAppearance);
+    expect(releaseViewer).toHaveBeenCalledOnce();
   });
 
   it("writes the one motion tier the CSS keys off on <html> and follows live preference changes", () => {

@@ -1,3 +1,4 @@
+import { disposeWarmCharacterViewer } from "../visual/character/CharacterCanvas";
 import { OVERLAY_MATERIAL } from "./overlayMaterial";
 import { DRAWER_BANDS, INNER_MATERIAL, LIGHT_GLASS, LIGHT_SCRIM, MENU_TINT, PANEL_MATERIAL } from "./lookMaterial";
 import {
@@ -141,6 +142,10 @@ export function AppearanceProvider({
   const reducedTransparency =
     reducedTransparencyMedia || !systemAppearance.advancedEffectsEnabled;
   const highContrast = forcedColors || moreContrast;
+  useEffect(() => {
+    if (config.effects === "lite") disposeWarmCharacterViewer();
+  }, [config.effects]);
+
   const { tier } = resolveMotionTier({ effects: config.effects, reducedMotion, reducedTransparency, highContrast });
   // "voxelight" is a legacy source from configurations written before the
   // brand accent was removed. It follows the system now instead of falling
