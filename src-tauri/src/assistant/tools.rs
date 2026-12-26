@@ -1159,6 +1159,51 @@ fn aurora_automatic_runtime_summary_omits_paths() {
     assert_eq!(data["runtimes"][0], json!({"version":"21.0.1", "major":21, "is64bit":true}));
 }
 
+fn network_summary(report: &crate::network_check::NetworkCheckReport) -> Value {
+    let v4 = &report.ipv4;
+    let v6 = &report.ipv6;
+    json!({
+        "natType": report.nat_type,
+        "cgnatSuspected": report.cgnat_suspected,
+        "advice": report.advice,
+        "ipv4": {
+            "available": v4.available, "publicIpConsistent": v4.public_ip_consistent,
+            "probesSucceeded": v4.probes_succeeded, "probesAttempted": v4.probes_attempted,
+            "resolutionFailures": v4.resolution_failures, "rttMs": v4.rtt_ms,
+        },
+        "ipv6": {
+            "status": v6.status, "probesSucceeded": v6.probes_succeeded,
+            "probesAttempted": v6.probes_attempted, "resolutionFailures": v6.resolution_failures,
+            "rttMs": v6.rtt_ms,
+        },
+    })
+}
+
+#[test]
+fn aurora_network_summary_keeps_addresses_and_ports_local() {
+    use crate::network_check::*;
+    let report = NetworkCheckReport {
+        checked_at: String::new(), nat_type: NatType::BehindNat, cgnat_suspected: false,
+        ipv4: Ipv4Report {
+            available: true, local_ip: Some("192.168.1.2".into()), public_ip: Some("192.0.2.1".into()),
+            local_port: Some(50001), mapped_port: Some(50002), probes_succeeded: 2,
+            probes_attempted: Some(2), resolution_failures: None, rtt_ms: Some(5), public_ip_consistent: Some(true),
+        },
+        ipv6: Ipv6Report {
+            status: Ipv6Status::GlobalPublic, local_ip: Some("2001:db8::1".into()), public_ip: Some("2001:db8::2".into()),
+            mapped_port: Some(50003), probes_succeeded: 1, probes_attempted: None, resolution_failures: None, rtt_ms: None,
+        },
+        direct_connect_ipv4: Some("192.0.2.1:50002".into()), direct_connect_ipv6: Some("[2001:db8::2]:50003".into()),
+        stun_hosts_queried: vec!["aurora.example".into()], advice: vec![],
+    };
+    let data = network_summary(&report);
+    assert_eq!(data["natType"], "behindNat");
+    assert_eq!(data["ipv4"]["publicIpConsistent"], true);
+    for private in ["192.", "2001:", "5000", "aurora.example"] {
+        assert!(!data.to_string().contains(private));
+    }
+}
+
 /// What a tool result says about an instance. The Java path and the JVM arguments (which can
 /// hold proxy credentials), the icon and the folder stay out; only whether a custom Java path
 /// or JVM arguments are set is told.
@@ -1890,8 +1935,7 @@ async fn run_tool(
             })
             .await
             .map_err(|error| ToolExecError::Failed(error.to_string()))?;
-            serde_json::to_value(report)
-                .map_err(|error| ToolExecError::Failed(error.to_string()))
+            Ok(network_summary(&report))
         }
 
         // ---- Controlled write tools ----
