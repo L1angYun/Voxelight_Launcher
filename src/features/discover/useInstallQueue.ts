@@ -88,6 +88,16 @@ export function useInstallQueue(options: {
     else if (operation.current === active) close();
   }
 
+  async function requestLeave(confirm: () => Promise<boolean>) {
+    const active = operation.current;
+    if (!active?.installing || active.cancelled) return true;
+    if (!await confirm()) return false;
+    // The task already handed to Downloads can finish. Stop before the
+    // next dispatch, including during the outgoing page transition.
+    active.cancelled = true;
+    return true;
+  }
+
   async function cancel() {
     const active = operation.current;
     if (!active?.installing) { close(); return; }
@@ -132,7 +142,7 @@ export function useInstallQueue(options: {
   }
 
   return {
-    items, instance, busy, stopping, check, confirm, cancel, close,
+    items, instance, busy, stopping, check, confirm, cancel, close, requestLeave,
     installingKey: options.installingKey,
     minimized: minimized && review?.scope === scope,
     review: !minimized && review?.scope === scope ? review : undefined,

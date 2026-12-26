@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useConfirm } from "../../components/ui/ConfirmDialog";
+import { useLayoutEffect, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Box, Folder, Layers3, Lock, Package, Sparkles, Star } from "lucide-react";
 import { command, type Instance } from "../../lib/launcher";
@@ -85,7 +86,8 @@ function useInstanceContexts(instances: readonly Instance[]): Record<string, Res
   return contexts;
 }
 
-export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, onDownloads }: {
+export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, onDownloads, leaveCheck }: {
+  leaveCheck?: RefObject<(() => Promise<boolean>) | null>;
   boundInstanceId?: string;
   onOpenInstance?: (instanceId: string, tab?: "overview" | "content" | "worlds" | "logs" | "settings") => void;
   onOpenSettings?: () => void;
@@ -130,6 +132,17 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     installingKey, isLanded, isInstalled,
   } = discover;
   const { queue, favoritesOnly, setFavoritesOnly, saved, favorite } = discover;
+  const confirm = useConfirm();
+  useLayoutEffect(() => {
+    if (!leaveCheck) return;
+    leaveCheck.current = () => queue.requestLeave(() => confirm(t("discover:queue.leave"), {
+      title: t("discover:queue.title"),
+      confirmLabel: t("discover:queue.stopRemaining"),
+      cancelLabel: t("common:leaveGuard.stay"),
+      tone: "danger",
+    }));
+    return () => { leaveCheck.current = null; };
+  }, [leaveCheck, queue.requestLeave, confirm, t]);
   const flight = useQueueFlight(queue, tier === "full");
   const queued = new Set(queue.items.map(item => item.key));
   const resultsRef = useRef<HTMLElement>(null);

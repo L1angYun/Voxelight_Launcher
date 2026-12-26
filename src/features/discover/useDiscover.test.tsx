@@ -119,6 +119,15 @@ it("stops the Aurora batch when the resolved loader changes", async () => {
   expect(vi.mocked(command).mock.calls.filter(([name]) => name === "install_resource")).toHaveLength(1);
 });
 
+it("requires explicit approval to leave a minimized Aurora batch", async () => {
+  const release = await startAuroraQueue();
+  const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  expect(await current.queue.requestLeave(confirm)).toBe(false);
+  expect(await current.queue.requestLeave(confirm)).toBe(true);
+  await act(async () => release());
+  expect(vi.mocked(command).mock.calls.filter(([name]) => name === "install_resource")).toHaveLength(1);
+});
+
 it("searches the first page with the active sort and bounded page size", async () => {
   await render();
   expect(current.resources).toEqual([project]);

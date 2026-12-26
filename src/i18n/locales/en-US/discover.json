@@ -152,6 +152,8 @@
     }
   },
   "queue": {
+    "leave": "Leave Discover? The current download can finish, but the remaining items will be removed from the queue.",
+    "stopRemaining": "Stop queue and leave",
     "title": "Install queue",
     "count": "Selected ({{count}})",
     "add": "Add {{name}} to queue",

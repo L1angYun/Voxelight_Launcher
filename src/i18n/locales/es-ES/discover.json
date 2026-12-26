@@ -152,6 +152,8 @@
     }
   },
   "queue": {
+    "leave": "¿Salir de Descubrir? La descarga actual podrá terminar, pero se quitarán los demás elementos de la cola.",
+    "stopRemaining": "Detener la cola y salir",
     "title": "Cola de instalación",
     "count": "Selección ({{count}})",
     "add": "Añadir {{name}} a la cola",

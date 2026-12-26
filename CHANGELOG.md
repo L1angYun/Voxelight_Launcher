@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Leaving Discover during a batch now asks before dropping the remaining installs, even if the queue is minimized.
 - A game closing no longer interrupts a Discover queue for an unchanged instance.
 - Submitting an account form again while sign-in is in progress no longer restarts the request.
 - Switching instances resets export choices, including permission to include assets you own.
