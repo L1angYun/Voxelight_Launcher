@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A late server list refresh no longer switches away from the server you are editing.
+
 - A temporary profile lookup failure no longer stops an approved Discover batch.
 
 - Closing the launcher asks before stopping the remaining Discover installations.

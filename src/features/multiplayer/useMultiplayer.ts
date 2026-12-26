@@ -324,15 +324,18 @@ export function useMultiplayer() {
     }
   }, [acceptsEnvironment, environment, publishView, target]);
 
+  const managedGeneration = useRef(0);
   const refreshManaged = useCallback(async () => {
+    const generation = ++managedGeneration.current;
+    const current = () => mounted.current && generation === managedGeneration.current;
     try {
       const values = await command<ManagedServer[]>("list_managed_servers");
-      if (!mounted.current) return;
+      if (!current()) return;
       setManagedServers(values);
       setSelectedManagedId((previous) => values.some((value) => value.id === previous) ? previous : values[0]?.id ?? "");
       return values;
     } catch (cause) {
-      if (mounted.current) setError(normalizeError(cause));
+      if (current()) setError(normalizeError(cause));
     }
   }, []);
 

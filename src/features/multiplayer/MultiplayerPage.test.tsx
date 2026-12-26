@@ -905,6 +905,29 @@ describe("multiplayer", () => {
     expect([...header.children].some((child) => child.classList.contains("vx-server-row__state"))).toBe(false);
   });
 
+  it("ignores an older Aurora server list after a new selection", async () => {
+    await render();
+    await click("Managed servers");
+    const second = { ...managed, id: "second", name: "Aurora" };
+    const normal = commandMock.getMockImplementation()!;
+    let release!: () => void;
+    let calls = 0;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "list_managed_servers") return normal(name, args);
+      if (++calls > 1) return [managed, second];
+      await new Promise<void>(resolve => { release = resolve; });
+      return [managed];
+    });
+    const refresh = () => listeners.get("launcher://server-state")?.({ serverId: managed.id });
+    await act(async () => { refresh(); });
+    await act(async () => { refresh(); });
+    await act(async () => container.querySelectorAll<HTMLButtonElement>(".vx-managed-list .vx-rail-list__button")[1].click());
+    await fill("Port", "25592");
+    await act(async () => release());
+    expect(container.querySelector(".vx-managed-list button[aria-selected='true']")?.textContent).toContain("Aurora");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25592");
+  });
+
   it("locks Aurora command submission until the server refresh finishes", async () => {
     managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
     await render();
