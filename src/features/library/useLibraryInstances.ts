@@ -207,6 +207,8 @@ export function matchesLibraryQuery(instance: Instance, query: string): boolean 
     .some((value) => value.toLowerCase().includes(needle));
 }
 
+const RECENT_WINDOW_MS = 14 * 86_400_000;
+
 export function applyLibraryFilter(
   instances: readonly Instance[],
   filter: LibraryFilter,
@@ -221,7 +223,7 @@ export function applyLibraryFilter(
     case "recent":
       return instances.filter((instance) => {
         const played = instance.lastPlayed ? Date.parse(instance.lastPlayed) : Number.NaN;
-        return Number.isFinite(played) && now - played <= 14 * 86_400_000;
+        return Number.isFinite(played) && now - played <= RECENT_WINDOW_MS;
       });
     default:
       return [...instances];
@@ -413,7 +415,7 @@ export function useLibraryInstances({
   const [visibleLimit, setVisibleLimit] = useState(LIBRARY_BATCH);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [now, setNow] = useState(() => Date.now());
+  const [recentRevision, setRecentRevision] = useState(0);
   const lastSelectedId = useRef<string | null>(null);
   // What the folder error's Retry repeats.
   const failedFolderAction = useRef<(() => Promise<unknown>) | null>(null);
@@ -501,16 +503,21 @@ export function useLibraryInstances({
     };
   }, [activeInstanceId, folderInstances, preparing, preparingInstanceId, runningInFolder]);
 
-  useEffect(() => {
-    if (strip?.kind !== "running") return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [strip?.kind, strip?.startedAt]);
-
   const filtered = useMemo(() => {
     const byQuery = folderInstances.filter((instance) => matchesLibraryQuery(instance, query));
-    return sortLibraryInstances(applyLibraryFilter(byQuery, filter, runningIds, now), sort);
-  }, [filter, folderInstances, now, query, runningIds, sort]);
+    return sortLibraryInstances(applyLibraryFilter(byQuery, filter, runningIds), sort);
+  }, [filter, folderInstances, recentRevision, query, runningIds, sort]);
+
+  // The page owns the elapsed-time display. Only the Recent view needs a
+  // clock here, at the first millisecond a listed instance stops qualifying.
+  useEffect(() => {
+    if (filter !== "recent" || !filtered.length) return;
+    const oldest = filtered.reduce((time, row) => Math.min(time, Date.parse(row.lastPlayed!)), Infinity);
+    const delay = Math.max(0, oldest + RECENT_WINDOW_MS + 1 - Date.now());
+    const timer = window.setTimeout(() => setRecentRevision(value => value + 1), Math.min(delay, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [filter, filtered]);
+
   const groups = useMemo(
     () => groupLibraryInstances(filtered.slice(0, visibleLimit), groupBy, t),
     [filtered, groupBy, t, visibleLimit],

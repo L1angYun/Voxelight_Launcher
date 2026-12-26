@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Recently played now updates when an instance passes the 14-day mark, even when no game is running.
 - Spanish download history now distinguishes world backups from instance backups at a glance.
 - Instance settings now distinguish removing an entry from deleting its files. The Russian menu makes that distinction too.
 - If Windows file dropping is unavailable, the launcher no longer invites you to drop files.

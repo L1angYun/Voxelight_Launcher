@@ -445,6 +445,47 @@ describe("library and instance details", () => {
     const gridCss = readFileSync(join(process.cwd(), "src/features/library/library-grid.css"), "utf8");
     expect(gridCss).toMatch(/\.vx-instance-card__date time\s*\{[^}]*white-space:\s*nowrap;/);
   });
+  it("rechecks Aurora recent membership when the fourteen-day window expires", async () => {
+    vi.useFakeTimers();
+    const date = new Date(Date.now() - 14 * 86_400_000 + 3000).toISOString();
+    mockLauncher.data.instances = [{ ...instance, lastPlayed: date }, { ...instance, id: "Aurora", lastPlayed: date }];
+    const compare = vi.spyOn(String.prototype, "localeCompare");
+    try {
+      await render(createElement(LibraryPage), "en-US");
+      const recent = [...container.querySelectorAll<HTMLButtonElement>(".vx-library-rail__action")]
+        .find(button => button.textContent === "Recently played")!;
+      await act(async () => recent.click());
+      const cards = () => container.querySelectorAll(".vx-instance-card").length;
+      expect(cards()).toBe(2);
+      compare.mockClear();
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(compare.mock.calls.some(([other]) => other === date)).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(1001));
+      expect(cards()).toBe(0);
+    } finally {
+      compare.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("skips sorting the Aurora library on elapsed-time ticks", async () => {
+    const date = "2026-02-03T01:02:03Z";
+    mockLauncher.data.instances = [{ ...instance, lastPlayed: date }, { ...instance, id: "Aurora", lastPlayed: date }];
+    mockLauncher.running = [{ gameId: "Aurora", pid: 4242, versionId: "1.21.1", instanceId: instance.id, startedAt: date }];
+    vi.useFakeTimers();
+    const compare = vi.spyOn(String.prototype, "localeCompare");
+    try {
+      await render(createElement(LibraryPage));
+      expect(compare.mock.calls.some(([other]) => other === date)).toBe(true);
+      compare.mockClear();
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(compare.mock.calls.some(([other]) => other === date)).toBe(false);
+    } finally {
+      compare.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the running state on a card instead of a launch action", async () => {
     mockLauncher.running = [{ gameId: "fixture-game", pid: 4242, versionId: "1.21.1", instanceId: "fixture-world", startedAt: "2026-12-03T08:00:00Z" }];
     await render(createElement(LibraryPage));
