@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Closing the launcher no longer waits indefinitely for Windows to clear notifications.
 - Closing the window now lets settings finish saving and asks what to do with unsaved changes.
 - The launcher stays open if it cannot save your play time or confirm that your servers have stopped.
+- On Windows, you can now drag files from deeply nested folders into the launcher even when the path is 260 characters or longer.
 
 ## [0.8.0-beta.7] - 2026-12-25
 

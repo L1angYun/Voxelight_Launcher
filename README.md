@@ -222,7 +222,7 @@ Download `VoxelightLauncher-<version>-x64-setup.exe`. Gitee mirrors installers a
 
 ## Build from source
 
-Voxelight is built with Rust, Tauri 2 and React 19. It requires Windows x64, Node.js 22.13.0+ (22.x) or 24.0.0+, Rust 1.90+ (MSVC), Visual Studio C++ build tools with the Windows SDK, WebView2 and Git.
+Voxelight is built with Rust, Tauri 2 and React 19. It requires Windows x64, Node.js 22.13.0+ (22.x) or 24.0.0+, Rust 1.94+ (MSVC), Visual Studio C++ build tools with the Windows SDK, WebView2 and Git.
 
 ```powershell
 npm ci

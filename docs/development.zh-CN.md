@@ -9,7 +9,7 @@
 只支持 Windows x64。
 
 - Node.js 22.13.0 及以上的 22.x，或 24.0.0 及以上（不支持 23）。
-- Rust 1.90 及以上（MSVC 工具链），Visual Studio C++ 生成工具和 Windows SDK。
+- Rust 1.94 及以上（MSVC 工具链），Visual Studio C++ 生成工具和 Windows SDK。
 - WebView2 运行时、Git、Windows PowerShell 5.1 和 `icacls`。
 - 第一次构建需要联网（npm 包、crate，以及第一次生成安装程序时 Tauri 下载的 NSIS 工具链）。
 
@@ -76,11 +76,11 @@ npm run license:check
 | `npm run test:e2e` | 用 Playwright 测试 Vite 页面，Tauri IPC 由 `tests/e2e/fixtures.ts` 模拟；一个 worker，软件 WebGL（SwiftShader）。其中 21 个测量真实渲染器的 spec（包括 `design-consistency.spec.ts`）会自己用 `--use-angle=d3d11` 启动 Chromium，需要显卡，在没有显卡的机器上会失败。使用 1420 端口；未设置 `CI` 时复用已在运行的服务。`npm run test:design` 只运行设计测试。 |
 | `npx playwright test -c tests/mem/mem.config.ts` | 内存测量工具，独立于其他测试。 |
 | `python -m unittest tests/unit/test_source_package.py` | 源码打包脚本的测试，没有 npm 脚本运行它。 |
-| `npm run check:msrv` | 用声明的 Rust 版本在 `src-tauri/target/msrv` 中运行 `cargo check --locked --all-targets`。没有 rustup 或该工具链时跳过；加 `-- --strict` 则改为报错。安装：`rustup toolchain install 1.90 --profile minimal`。 |
+| `npm run check:msrv` | 用声明的 Rust 版本在 `src-tauri/target/msrv` 中运行 `cargo check --locked --all-targets`。没有 rustup 或该工具链时跳过；加 `-- --strict` 则改为报错。安装：`rustup toolchain install 1.94 --profile minimal`。 |
 | `npm run audit:deps` | 运行 `npm audit` 和 `cargo audit`（或 OSV-Scanner）；`-- --only=npm` 或 `-- --only=cargo` 只查其一。没有 Rust 扫描器时跳过 Cargo 部分，加 `-- --strict` 则改为失败（发版前用这个）。需要联网。只要有公告命中就失败，除非 `scripts/advisory-allowlist.json` 列出了完全相同的 `id` 和 `package`，并写明 `reason` 和 `expires`（`YYYY-MM-DD`，UTC，当天有效）。 |
 | `npm run license:check` | 把锁定的 npm 和 Cargo 依赖与 `licenses/` 对比。离线运行，但需要先 `npm ci`，并且 Cargo 缓存已有内容。 |
 | GitHub Actions（`.github/workflows/ci.yml`） | 推送到 `main` 和 `*-dev` 分支、以及每个 Pull Request 时运行：`npm test`、安装程序测试、两个构建、Python 测试、两个 crate 的 `cargo test --locked`、`license:check`、MSRV 检查和 `npm audit`。不需要显卡的端到端测试只在手动启动时运行（Run workflow 时勾选 e2e）。 |
-| `npm run license:update` | 依赖变更后重建 `licenses/npm`、`cargo` 和 `toolchain`。需要联网、Git，以及之前生成安装程序时留下的 NSIS 工具链。从不运行安装脚本，也不编造版权声明。 |
+| `npm run license:update` | 依赖变更后重建 `licenses/npm`、`cargo` 和 `toolchain`。需要联网、Git，以及与 `makensis.exe` 同目录且经过核对的 NSIS 3.13 `COPYING` 文件。先检查 `NSIS_PATH`（未设置时检查 `PATH`），再检查 `%LOCALAPPDATA%\tauri` 下的 `NSIS-3.13` 和旧版 `NSIS` 缓存。收集失败时保留原有许可文件。不会运行安装程序。 |
 
 **公开仓库检查**（`scripts/check-public-secrets.mjs`，属于 `npm test`）拦截不能公开的内容：`.cargo` 配置、本地工具配置目录与文件、`docs/` 下的内部过程文档、意外的点文件、`public/`、`src-tauri/icons/`、`src-tauri/installer/windows/assets/`、`tests/fixtures/`、`licenses/` 和 `docs/images/` 以外的图片、字体或压缩包、本机用户路径、Client ID 和 CurseForge Key，以及不符合规范的提交信息。它还会检查 Git 历史中的 `.cargo` 配置、受限本地目录、本机路径与提交信息。
 
