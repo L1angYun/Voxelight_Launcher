@@ -133,6 +133,17 @@ describe("InstanceIcon", () => {
     expect(container.querySelectorAll("img")).toHaveLength(2);
   });
 
+  it("reads a superseded Aurora icon path again when it returns", async () => {
+    readIcon.mockResolvedValue(imageUrl);
+    const render = (path: string) => act(async () => root.render(<InstanceIconCacheProvider>
+      {icon("Aurora", "fabric", "1.21.1", path)}
+    </InstanceIconCacheProvider>));
+    await render("first.png");
+    await render("second.png");
+    await render("first.png");
+    expect(readIcon).toHaveBeenCalledTimes(3);
+  });
+
   it("shows a known picture at once when the instance appears somewhere else", async () => {
     readIcon.mockResolvedValue(imageUrl);
     const render = (show: boolean) => act(async () => root.render(<InstanceIconCacheProvider>
