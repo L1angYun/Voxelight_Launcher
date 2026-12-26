@@ -269,6 +269,25 @@ describe("instance logs workspace", () => {
     expect(taken).toHaveBeenCalledOnce();
   });
 
+  it("never opens Aurora's previous diagnosis when the answer and restart are batched", async () => {
+    let answer!: (value: unknown) => void;
+    commandMock.mockImplementation(async (name) => name === "diagnose_instance"
+      ? new Promise(resolve => { answer = resolve; }) : { lines, truncated: false });
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+    launcher.last = "previous";
+    await arrive({ report: 1 });
+    await act(async () => {
+      launcher.last = "next";
+      answer({ kind: "mods", topic: "mods", excerpt: "previous", reviewHash: "old" });
+      await render();
+    });
+    expect(showModal).not.toHaveBeenCalled();
+    await arrive({ report: 2 });
+    await act(async () => answer({ kind: "mods", topic: "mods", excerpt: "new run", reviewHash: "new" }));
+    expect(showModal).toHaveBeenCalledOnce();
+    expect(openDialog()?.textContent).toContain("new run");
+  });
+
   it("drops a diagnosis that arrives after the next start", async () => {
     let answer!: (value: unknown) => void;
     commandMock.mockImplementation(async (name) => name === "diagnose_instance"
