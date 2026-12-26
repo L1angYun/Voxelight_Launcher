@@ -469,7 +469,7 @@ export function InstanceContent({
               };
 
   // An interrupted update still needs its files, so it is neither counted nor cleared.
-  const finishedUpdates = view === "history" ? (history ?? []).filter((entry) => !entry.canRecover) : [];
+  const finishedUpdates = view === "history" ? (history ?? []).filter((entry) => !entry.canRecover && entry.status !== "unreadable") : [];
   const historySize = sizeText(finishedUpdates.reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0), i18n.language);
 
   const toolbar = (
@@ -550,7 +550,7 @@ export function InstanceContent({
           {unfinished?.completed?.names.length ? " " + t("library:batchCompleted." + unfinished.completed.action, {
             names: shortList(unfinished.completed.names, 12),
           }) : null}
-          {unfinished?.names.length ? " " + t("library:batchUnfinished", {
+          {unfinished?.names.length ? " " + t(error?.action === "update" ? "library:updatesFailed" : "library:batchUnfinished", {
             done: unfinished.done,
             total: unfinished.total,
             names: shortList(unfinished.names, unfinished.completed ? 12 : 4),
@@ -785,6 +785,13 @@ function HistoryRow({ entry, busy, rollback, recover }: Pick<ReturnType<typeof u
 }) {
   const { t, i18n } = useTranslation();
   const [expanded, setExpanded] = useState(false);
+  if (entry.status === "unreadable") {
+    return <div className="vx-content-row vx-content-row--entry vx-resource-row" role="row">
+      <div className="vx-content-name" role="cell">
+        <strong>{t("shell:errors.resource.historyUnreadable", { path: entry.name })}</strong>
+      </div>
+    </div>;
+  }
   const { items } = entry;
   const name = items?.length ? t(items.length === 1 ? "library:historyBatchOne" : "library:historyBatch", {
     total: formatNumber(items.length, i18n.language),

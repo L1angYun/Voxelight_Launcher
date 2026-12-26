@@ -38,7 +38,7 @@ import {
   type DownloadTask,
   type DownloadTaskAction,
 } from "./useDownloadTasks";
-import { taskFailure } from "./taskText";
+import { taskFailure, updateBatchTitle } from "./taskText";
 
 export function registeredLabel(registry: Registry, id: string): string {
   return registry.get(registry.ids().includes(id) ? id : "unknown").labelKey;
@@ -119,13 +119,13 @@ export function safeTargetLabel(task: DownloadTask): string {
 }
 
 /** The row's visible name; the kind badge carries the kind instead of repeating it. */
-export function downloadTaskName(task: DownloadTask, kind: string): string {
-  return safeTargetLabel(task) || kind;
+export function downloadTaskName(task: DownloadTask, kind: string, t: TFunction): string {
+  return updateBatchTitle(task, t) || safeTargetLabel(task) || kind;
 }
 
 /** The full "kind: target" sentence used for tooltips and accessible labels. */
 export function downloadTaskTitle(task: DownloadTask, kind: string, t: TFunction): string {
-  const target = safeTargetLabel(task);
+  const target = updateBatchTitle(task, t) || safeTargetLabel(task);
   return target ? t("downloads:taskTitle", { kind, target }) : kind;
 }
 
@@ -163,7 +163,7 @@ function TaskRow({
   const kind = t(registeredLabel(downloadKindRegistry, task.kind), {
     ns: "downloads",
   });
-  const name = downloadTaskName(task, kind);
+  const name = downloadTaskName(task, kind, t);
   const title = downloadTaskTitle(task, kind, t);
   const stage = t(registeredLabel(downloadStageRegistry, task.stage), {
     ns: "downloads",

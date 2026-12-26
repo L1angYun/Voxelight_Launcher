@@ -148,6 +148,8 @@
     "checkUpdates":  "Buscar actualizaciones",
     "recoverTransaction": "Recuperar operación interrumpida",
     "historyBatch": "{{total}} elementos",
+    "updatesFailed": "Se completaron {{done}} de {{total}}. Falló la actualización de {{names}}.",
+    "updatesCompleted": "Se actualizaron {{done}} de {{total}}",
     "historyBatchOne": "{{total}} elemento",
     "showHistoryItems": "Ver elementos",
     "hideHistoryItems": "Ocultar elementos",

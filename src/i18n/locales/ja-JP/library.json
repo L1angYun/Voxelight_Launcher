@@ -148,6 +148,8 @@
     "checkUpdates":  "更新を確認",
     "recoverTransaction": "中断された変更を復旧",
     "historyBatch": "{{total}} 件の更新",
+    "updatesFailed": "{{total}} 件中 {{done}} 件が完了しました。{{names}} の更新に失敗しました。",
+    "updatesCompleted": "{{total}} 件中 {{done}} 件を更新",
     "historyBatchOne": "{{total}} 件の更新",
     "showHistoryItems": "内訳を表示",
     "hideHistoryItems": "内訳を隠す",

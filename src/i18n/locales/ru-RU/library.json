@@ -156,6 +156,8 @@
     "checkUpdates":  "Проверить обновления",
     "recoverTransaction": "Восстановить прерванную операцию",
     "historyBatch": "Обновлено элементов — {{total}}",
+    "updatesFailed": "Готово {{done}} из {{total}}. Не удалось обновить {{names}}.",
+    "updatesCompleted": "Обновлено {{done}} из {{total}}",
     "historyBatchOne": "Обновлено элементов — {{total}}",
     "showHistoryItems": "Показать список",
     "hideHistoryItems": "Скрыть список",

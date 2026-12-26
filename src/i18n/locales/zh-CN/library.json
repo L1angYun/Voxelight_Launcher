@@ -148,6 +148,8 @@
     "checkUpdates":  "检查更新",
     "recoverTransaction": "恢复中断操作",
     "historyBatch": "{{total}} 项更新",
+    "updatesFailed": "已完成 {{done}} 项，共 {{total}} 项。{{names}} 更新失败。",
+    "updatesCompleted": "共 {{total}} 项，已更新 {{done}} 项",
     "historyBatchOne": "{{total}} 项更新",
     "showHistoryItems": "查看明细",
     "hideHistoryItems": "收起明细",

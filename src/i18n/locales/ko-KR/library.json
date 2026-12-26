@@ -148,6 +148,8 @@
     "checkUpdates":  "업데이트 확인",
     "recoverTransaction": "중단된 변경 복구",
     "historyBatch": "항목 {{total}}개",
+    "updatesFailed": "{{total}}개 중 {{done}}개를 완료했습니다. {{names}} 업데이트에 실패했습니다.",
+    "updatesCompleted": "{{total}}개 중 {{done}}개 업데이트 완료",
     "historyBatchOne": "항목 {{total}}개",
     "showHistoryItems": "항목 보기",
     "hideHistoryItems": "항목 숨기기",

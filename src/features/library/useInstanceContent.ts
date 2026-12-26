@@ -986,17 +986,14 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     const done = pending.filter((_, index) => !failed.has(index));
     const left = pending.filter((_, index) => failed.has(index));
     if (!current()) return;
-    let remaining = left;
     if (done.length) {
       const applied = new Set(done.map(workspaceFileKey));
       setUpdates((previous) => previous?.filter((item) => !applied.has(workspaceFileKey(item))) ?? previous);
       setNotice("resourceUpdated");
       const present = await loadAll(current);
       if (!current()) return;
-      if (present) {
-        // An update may also replace a dependency that failed earlier.
-        remaining = left.filter((item) => present.has(workspaceFileKey(item)));
-      } else {
+      // The scan controls retry buttons. Only the backend has version proof.
+      if (!present) {
         setFiles([]);
         setUpdates(left.length ? left : null);
         setCurseforgeSkipped(false);
@@ -1004,9 +1001,9 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
         setUpdatesIncomplete(false);
       }
     }
-    if (remaining.length && failure) {
+    if (left.length && failure) {
       if (pending.length > 1) {
-        setUnfinished({ done: pending.length - remaining.length, total: pending.length, names: remaining.map((item) => item.name) });
+        setUnfinished({ done: done.length, total: pending.length, names: left.map((item) => item.name) });
       }
       throw failure;
     }

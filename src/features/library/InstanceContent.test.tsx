@@ -664,6 +664,21 @@ describe("instance content workspace", () => {
     expect(calls("update_resource")).toHaveLength(0);
   });
 
+  it("lists a damaged Aurora record alongside readable history without offering to clear it", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_resource_update_history") return args?.resourceType === "mod" ? [{
+        updateId: "batch/aurora", createdAt: "", name: "Aurora", status: "unreadable", projects: [], canRecover: false,
+      }] : [];
+      return normal(name, args);
+    });
+    await render();
+    await choose("Update history");
+    expect(container.textContent).toContain("update record in Aurora could not be read");
+    expect(container.textContent).not.toContain("Clear history");
+    expect(container.textContent).not.toContain("Roll back");
+  });
+
   it("shows one Aurora history row with the items and separate rollback on demand", async () => {
     const batch = {
       updateId: "batch/aurora", createdAt: "2026-12-20T00:00:00Z", name: "Aurora", status: "committed",
@@ -800,7 +815,7 @@ describe("instance content workspace", () => {
       });
       expect(attempts()).toEqual(["alpha.jar", "beta.jar"]);
       const alert = container.querySelector('[role="alert"]');
-      expect(alert?.textContent).toContain("1 of 2 done. Left as they were: Alpha.");
+      expect(alert?.textContent).toContain("1 of 2 done. Alpha failed.");
       expect(offered()).toEqual(["Alpha"]);
     });
 
@@ -809,7 +824,7 @@ describe("instance content workspace", () => {
         if (name === "alpha.jar") throw { code: "resource.fileInvalid", params: { file: name } };
         commandMock.mockRejectedValueOnce({ code: "resource.unavailable" });
       });
-      expect(container.textContent).toContain("1 of 2 done. Left as they were: Alpha.");
+      expect(container.textContent).toContain("1 of 2 done. Alpha failed.");
       expect(container.textContent).toContain("alpha.jar is not a valid JAR");
       expect(container.textContent).toContain("The resource directory cannot be read");
       expect(offered()).toEqual(["Alpha"]);
@@ -818,12 +833,12 @@ describe("instance content workspace", () => {
       expect(attempts()).toEqual(["alpha.jar", "beta.jar"]);
     });
 
-    it("does not report a file that another update already replaced", async () => {
+    it("reports an unverified Aurora version even when its original filename disappears", async () => {
       await updateAll(["Library", "Addon"], (fileName) => {
         if (fileName === "library.jar") files = { ...files, mod: [file("Library-new", "mod"), file("Addon-new", "mod")] };
         else throw { code: "resource.unavailable", params: {} };
       });
-      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("1 of 2 done. Addon failed.");
       expect(offered()).toEqual([]);
     });
 
@@ -831,7 +846,7 @@ describe("instance content workspace", () => {
       await updateAll(["A", "B", "C", "D", "E", "F"], () => { throw { code: "resource.unavailable", params: {} }; });
       expect(calls("update_resources")).toHaveLength(1);
       expect(attempts()).toHaveLength(6);
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain("0 of 6 done. Left as they were: A, B, C, D +2.");
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("0 of 6 done. A, B, C, D +2 failed.");
     });
   });
 
