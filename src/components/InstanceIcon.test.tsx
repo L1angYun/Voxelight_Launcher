@@ -133,6 +133,19 @@ describe("InstanceIcon", () => {
     expect(container.querySelectorAll("img")).toHaveLength(2);
   });
 
+  it("bounds inactive Aurora entries even when no icon was found", async () => {
+    readIcon.mockResolvedValue(null);
+    const render = (count: number) => act(async () => root.render(<InstanceIconCacheProvider>
+      {Array.from({ length: count }, (_, index) => <div key={index}>{icon("Aurora" + index, "fabric")}</div>)}
+    </InstanceIconCacheProvider>));
+    await render(257);
+    expect(readIcon).toHaveBeenCalledTimes(257);
+    readIcon.mockClear();
+    await render(0);
+    await render(1);
+    expect(readIcon).toHaveBeenCalledOnce();
+  });
+
   it("reads a superseded Aurora icon path again when it returns", async () => {
     readIcon.mockResolvedValue(imageUrl);
     const render = (path: string) => act(async () => root.render(<InstanceIconCacheProvider>

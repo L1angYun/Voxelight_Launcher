@@ -7,11 +7,13 @@ import "./instance-icon.css";
 
 /** `null`: there is no picture. `damaged`: the one picture that could not be shown. */
 type IconEntry = { src: string | null; damaged?: string; visit?: number; identity: string };
+const INACTIVE_ICON_COUNT = 256;
 const INACTIVE_ICON_BYTES = 16 * 1024 * 1024;
 
 /** Count two bytes per character, even for engines that store Base64 as ASCII. */
 function pruneIcons(entries: ReadonlyMap<string, IconEntry>, mounted: ReadonlyMap<string, number>) {
   let remaining = INACTIVE_ICON_BYTES;
+  let count = 0;
   const seen = new Set<string>();
   let trimmed: Map<string, IconEntry> | undefined;
   for (const [key, entry] of [...entries].reverse()) {
@@ -19,10 +21,13 @@ function pruneIcons(entries: ReadonlyMap<string, IconEntry>, mounted: ReadonlyMa
     seen.add(entry.identity);
     if (mounted.has(key)) continue;
     const bytes = 2 * ((entry.src?.length ?? 0) + (entry.damaged?.length ?? 0));
-    if (replaced || bytes > remaining) {
+    if (replaced || count >= INACTIVE_ICON_COUNT || bytes > remaining) {
       trimmed ??= new Map(entries);
       trimmed.delete(key);
-    } else remaining -= bytes;
+    } else {
+      remaining -= bytes;
+      count += 1;
+    }
   }
   return trimmed ?? entries;
 }
@@ -32,6 +37,7 @@ function useIconStore(watchFocus: boolean) {
   // Counts how often the user came back to this window: another launcher may have changed an icon.
   const [visit, setVisit] = useState(0);
   const mounted = useRef(new Map<string, number>());
+  const pruning = useRef(false);
   const retain = useCallback((key: string) => {
     const users = mounted.current;
     users.set(key, (users.get(key) ?? 0) + 1);
@@ -40,7 +46,13 @@ function useIconStore(watchFocus: boolean) {
       if (left) users.set(key, left);
       else {
         users.delete(key);
-        setEntries(previous => pruneIcons(previous, users));
+        if (pruning.current) return;
+        pruning.current = true;
+        // All releases in the same commit share one pass over inactive icons.
+        queueMicrotask(() => {
+          pruning.current = false;
+          setEntries(previous => pruneIcons(previous, users));
+        });
       }
     };
   }, []);
