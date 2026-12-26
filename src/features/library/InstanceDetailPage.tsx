@@ -55,6 +55,14 @@ import { InstanceDiscardGuardContext } from "./instanceDiscardGuard";
 import { formatElapsed } from "./useLibraryInstances";
 import "./instance-detail.css";
 
+type PendingReport = { id: number; gameId: string | undefined };
+
+function requestedReport(request: InstanceDetailPageProps["tabRequest"], gameId: string | undefined) {
+  if (!request?.report) return null;
+  // Only a fresh request belongs to the current run. Expansion can finish after a restart.
+  return request.report === true ? { id: request.id, gameId } : request.report;
+}
+
 export interface InstanceDetailPageProps {
   instance: Instance;
   running?: boolean;
@@ -64,7 +72,7 @@ export interface InstanceDetailPageProps {
   /** Paint the workspace skeleton for one frame while the sheet starts sliding. */
   deferContent?: boolean;
   /** Opens this tab; a new `id` asks again for an instance that is already open. */
-  tabRequest?: { tab: InstanceTab; id: number; report?: boolean };
+  tabRequest?: { tab: InstanceTab; id: number; report?: boolean | PendingReport };
   onBack: () => void;
   /** Native deletion leaves no draft to save. */
   onDeleted?: () => void;
@@ -72,8 +80,8 @@ export interface InstanceDetailPageProps {
   onLaunch: () => void;
   onBrowseContent?: () => void;
   onOpenSettings?: () => void;
-  /** `report` says that the crash report asked for is still on its way. */
-  onOpenFullPage?: (tab: InstanceTab, report: boolean) => void;
+  /** Pass the original run through the deferred page transition. */
+  onOpenFullPage?: (tab: InstanceTab, report?: PendingReport) => void;
   /**
    * Whether the page's icon joins the Library's shared layout. Off when the
    * page grows out of the drawer: the drawer's own header flies there instead
@@ -164,7 +172,7 @@ export function InstanceDetailPage({
   // The request whose crash report is still to be shown. Coming back to the logs later shows only the log.
   const gameId = runningGames.find((game) => game.instanceId === instance.id)?.gameId
     ?? lastGameId?.(instance.versionId, instance.id);
-  const [report, setReport] = useState(tabRequest?.report ? { id: tabRequest.id, gameId } : null);
+  const [report, setReport] = useState(() => requestedReport(tabRequest, gameId));
   const reportTaken = useCallback((taken: number) => setReport((current) => current?.id === taken ? null : current), []);
   // A restart also cancels the handoff to the full page, even before the logs mount.
   if (report && report.gameId !== gameId) setReport(null);
@@ -218,10 +226,10 @@ export function InstanceDetailPage({
 
   // Another tab unmounts the settings form, so its unsaved edits are asked about first.
   const discardGuard = useContext(InstanceDiscardGuardContext);
-  const changeTab = useCallback((next: InstanceTab, reportId = 0) => {
+  const changeTab = useCallback((next: InstanceTab, pending: PendingReport | null = null) => {
     const open = () => {
       setTab(next);
-      setReport(reportId ? { id: reportId, gameId } : null);
+      setReport(pending);
     };
     const allowed = next === tab || (discardGuard?.confirm() ?? true);
     if (allowed === true) {
@@ -229,7 +237,7 @@ export function InstanceDetailPage({
       return;
     }
     void allowed.then((ok) => { if (ok && shownId.current === instance.id) open(); });
-  }, [discardGuard, gameId, instance.id, tab]);
+  }, [discardGuard, instance.id, tab]);
   // The control that asks for the settings leaves with its section, so the focus goes to their tab.
   const openInstanceSettings = () => {
     document.getElementById("instance-tab-settings")?.focus({ preventScroll: true });
@@ -239,8 +247,8 @@ export function InstanceDetailPage({
   useEffect(() => {
     if (!tabRequest || tabRequest.id === handledTabRequest.current) return;
     handledTabRequest.current = tabRequest.id;
-    changeTab(tabRequest.tab, tabRequest.report ? tabRequest.id : 0);
-  }, [changeTab, tabRequest]);
+    changeTab(tabRequest.tab, requestedReport(tabRequest, gameId));
+  }, [changeTab, gameId, tabRequest]);
 
   // State that belongs to one instance resets in the same render as the
   // switch; the drawer keeps the open tab, the full page starts at Overview.
@@ -449,7 +457,7 @@ export function InstanceDetailPage({
         </Button>
       )}
       {mode === "drawer" && onOpenFullPage ? (
-        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={() => onOpenFullPage(tab, report !== null)} />
+        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={() => onOpenFullPage(tab, report ?? undefined)} />
       ) : null}
       <MenuButton
         key={instance.id}

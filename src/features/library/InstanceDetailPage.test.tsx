@@ -433,7 +433,7 @@ describe("tabs of an open instance", () => {
     await expand();
     await act(async () => answers[0](null));
     await expand();
-    expect(onOpenFullPage.mock.calls).toEqual([["logs", true], ["logs", false]]);
+    expect(onOpenFullPage.mock.calls).toEqual([["logs", { id: 3, gameId: "previous" }], ["logs", undefined]]);
   });
 
   it.each([false, true])("cancels Aurora's pending report on restart before expansion (deferred %s)", async (deferred) => {
@@ -446,7 +446,7 @@ describe("tabs of an open instance", () => {
     else session.running = [{ instanceId: instance.id, gameId: "next" }];
     await render("drawer", false, instance, props);
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open full page"]')!.click());
-    expect(onOpenFullPage.mock.calls).toEqual([["logs", false]]);
+    expect(onOpenFullPage.mock.calls).toEqual([["logs", undefined]]);
     expect(answers).toHaveLength(deferred ? 0 : 1);
     if (!deferred) {
       await render("drawer", false, instance, { ...props, tabRequest: { ...props.tabRequest, id: 5 } });

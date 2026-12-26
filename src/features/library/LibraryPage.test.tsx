@@ -227,6 +227,41 @@ afterEach(() => {
 });
 
 describe("library and instance details", () => {
+  it("keeps Aurora's cancelled report out of a deferred full-page expansion", async () => {
+    mockAppearance = fullAppearance;
+    mockLauncher.lastGameId = () => "previous";
+    const normal = commandMock.getMockImplementation()!;
+    const answers: Array<(value: unknown) => void> = [];
+    commandMock.mockImplementation(async (name, args) => name === "diagnose_instance"
+      ? new Promise(resolve => answers.push(resolve)) : normal(name, args));
+    const show = () => render(createElement(LibraryPage, {
+      detailRequest: { instanceId: instance.id, tab: "logs", requestId: 1, report: true },
+    }), "en-US");
+    let expand!: () => void;
+    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: (update: () => void) => ({
+        finished: new Promise<void>(resolve => { expand = () => { update(); resolve(); }; }),
+      }),
+    });
+    try {
+      await show();
+      expect(answers).toHaveLength(1);
+      await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Open full page"]')!.click());
+      mockLauncher.lastGameId = () => "next";
+      await show();
+      await act(async () => expand());
+      expect(document.querySelector(".vx-detail-page--page .vx-logs")).not.toBeNull();
+      expect(answers).toHaveLength(1);
+      await act(async () => answers[0]({ kind: "mods", topic: "mods", excerpt: "previous", reviewHash: "old" }));
+      expect(document.querySelector("dialog[open]")).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(document, "startViewTransition", original);
+      else Reflect.deleteProperty(document, "startViewTransition");
+    }
+  });
+
   it("returns focus to the tray's Compare action after closing the sheet with Escape", async () => {
     mockLauncher.data.instances = [instance, { ...instance, id: "second", name: "Second world" }];
     await render(createElement(LibraryPage), "en-US");
