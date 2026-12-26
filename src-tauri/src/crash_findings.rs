@@ -245,7 +245,10 @@ fn failure_part(report: &str) -> &str {
 
 /// A line that starts a log record, not a stack frame or a wrapped message.
 fn starts_record(line: &str) -> bool {
-    line.starts_with('[') && line[1..].contains("] ")
+    let Some(rest) = line.strip_prefix('[') else { return false };
+    // Without a timestamp the thread and level can be the only bracketed prefix.
+    rest.contains("] ") || rest.split_once("]:").and_then(|(prefix, _)| prefix.rsplit_once('/'))
+        .is_some_and(|(_, level)| matches!(level, "TRACE" | "DEBUG" | "INFO" | "WARN" | "WARNING" | "ERROR" | "FATAL"))
 }
 
 const FATAL: [&str; 18] = [
@@ -820,9 +823,10 @@ fn or_newer(range: &str) -> Option<String> {
 /// Some logs put the mandatory list in separate warning records. Only consecutive
 /// missing entries belong to the heading, and only after all stronger findings fail.
 fn missing_mod_warnings(text: &str, mods: &Mods) -> Option<Finding> {
-    let record = same_record(text);
-    if !record.contains("Missing or unsupported mandatory dependencies") { return None; }
-    let entries = text[record.len()..].lines().map_while(|line| {
+    // A generic startup failure can precede the loader's own error.
+    let mut lines = text.lines();
+    lines.find(|line| line.contains("Missing or unsupported mandatory dependencies") && !has_any(line, &WARNINGS))?;
+    let entries = lines.map_while(|line| {
         if !starts_record(line) || !has_any(line, &WARNINGS) { return None; }
         let entry = line.split_once("]:")?.1.trim();
         (entry.starts_with("Mod ID: '") && entry.contains("Actual version: '[MISSING]'")).then_some(entry)

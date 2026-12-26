@@ -113,6 +113,26 @@ fn aurora_reads_a_separate_missing_mod_warning_only_as_a_last_resort() {
 }
 
 #[test]
+fn aurora_finds_the_mandatory_list_after_a_generic_start_failure() {
+    let pack = Pack::new();
+    let heading = "[12:00:00] [main/ERROR]: Failed to start Minecraft\n[12:00:01] [main/ERROR]: Missing or unsupported mandatory dependencies:\n";
+    let warning = "[12:00:01] [main/WARN]: Mod ID: 'resourcefullib', Requested by: 'ad_astra', Expected range: '[2.1.23,)', Actual version: '[MISSING]'\n";
+    let found = pack.log(&format!("{heading}{warning}"));
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::Dependencies), "resourcefullib"));
+    assert_eq!(cause(&pack.log(&format!("{heading}[12:00:02] [main/INFO]: Closing\n{warning}"))), None);
+}
+
+#[test]
+fn aurora_keeps_compact_loader_warnings_behind_the_crash_report() {
+    let pack = Pack::new().forge("aurora-lib.jar", "auroralib", "Aurora Lib", &["net/aurora/lib/Shapes.class"]);
+    let log = "[main/ERROR]: Missing or unsupported mandatory dependencies:\n[main/WARN]: Mod ID: 'resourcefullib', Requested by: 'ad_astra', Expected range: '[2.1.23,)', Actual version: '[MISSING]'\n";
+    let report = "java.lang.IllegalStateException: x\n\tat net.aurora.lib.Shapes.a(Shapes.java:1)\n";
+    let found = find(&Evidence { report, log, ..Default::default() }, pack.game());
+    assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModFailed), "Aurora Lib"));
+    assert_eq!(subject(&pack.log(log)), "resourcefullib");
+}
+
+#[test]
 fn names_missing_forge_mods() {
     let pack = Pack::new().forge("ad_astra.jar", "ad_astra", "Ad Astra", &[]);
     let found = pack.report("---- Minecraft Crash Report ----\nDescription: Mod loading error has occurred\n\njava.lang.Exception: Mod Loading has failed\n-- MOD ad_astra --\nDetails:\n\tMod File: /E:/game/mods/ad_astra.jar\n\tFailure message: Mod §ead_astra§r requires §6resourcefullib§r §o2.1.23 or above§r\n\t\t§7Currently, §6resourcefullib§r§7 is §o§nnot installed\n\tMod Version: 1.15.20\n");
