@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Shared diagnostic reports and logs sent to Lumen hide names and UUIDs in standard Minecraft player identification lines.
 - Lumen can explain your network check without sending your IP addresses, ports or connection links to the provider.
 - Automatic Lumen crash checks leave out your instance name, notes, category, play history and Java installation paths when listing instances and runtimes.
 - If download history changes while you are confirming a clear, the launcher keeps the entries so you can review them again.

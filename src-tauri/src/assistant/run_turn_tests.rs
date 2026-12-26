@@ -2726,6 +2726,23 @@ fn a_later_round_limit_keeps_completed_write_traces() {
 }
 
 #[test]
+fn aurora_player_lines_stay_local_in_both_log_tools() {
+    let calls = openai_calls(&[
+        (cid("report"), "diagnose_instance", json!({"instanceId":"inst-1"})),
+        (cid("logs"), "read_instance_log", json!({"instanceId":"inst-1"})),
+    ]);
+    let mock = MockProvider::openai(vec![calls, openai_text("Aurora")]);
+    let (root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let log = "[main/INFO]: Setting user: AuroraPlayer\nUUID of player AuroraPlayer is 12345678-1234-1234-1234-123456789abc\nAurora diagnostic line\n";
+    std::fs::write(root.path().join("game/instances/inst-1/logs/latest.log"), log).unwrap();
+    block_on(run_turn(&ctx, user_turn("Check Aurora"))).unwrap();
+    let body = mock.requests()[1]["messages"].to_string();
+    assert!(body.matches("Aurora diagnostic line").count() >= 2);
+    assert!(!body.contains("AuroraPlayer"));
+    assert!(!body.contains("12345678"));
+}
+
+#[test]
 fn aurora_diagnosis_sends_the_whole_redacted_report_to_the_provider() {
     let id = cid("report");
     let calls = openai_calls(&[(id, "diagnose_instance", json!({"instanceId":"inst-1"}))]);

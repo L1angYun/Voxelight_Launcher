@@ -181,3 +181,14 @@ pub fn redact(text: &str) -> String {
         }
     }).into_owned()
 }
+
+/// Remove standard player identification lines only from shared log text.
+/// Apply before pagination so a name cannot straddle two provider requests.
+pub(crate) fn shared_log(text: &str) -> String {
+    use std::sync::LazyLock;
+    static PLAYER: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(setting user:|uuid of player|user uuid:)[ \t]+[^\r\n]+")
+            .expect("constant player log pattern")
+    });
+    PLAYER.replace_all(text, "$1 [redacted]").into_owned()
+}

@@ -1739,7 +1739,7 @@ async fn run_tool(
                 let arguments = arguments.map_or_else(|| state.snapshot().map(|data| data.config.jvm_arguments), Ok)?;
                 let values = crate::crash_findings::ArgumentValues::of(&arguments);
                 for line in &mut log.lines {
-                    line.message = values.leave_out(&line.message);
+                    line.message = crate::redaction::shared_log(&values.leave_out(&line.message));
                     line.thread = line.thread.as_deref().map(|thread| values.leave_out(thread));
                 }
                 // Both offsets refer to this exact redacted window. Never hash

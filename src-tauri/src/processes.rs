@@ -789,7 +789,7 @@ impl Diagnosis {
     pub(crate) fn shared(mut self) -> Self {
         let values = crash_findings::ArgumentValues::of(&self.jvm_arguments);
         self.finding = self.finding.as_ref().map(|finding| finding.shared(&values));
-        self.excerpt = values.leave_out(&self.excerpt);
+        self.excerpt = crate::redaction::shared_log(&values.leave_out(&self.excerpt));
         self
     }
     pub(crate) fn has_repair_target(&self) -> bool {
