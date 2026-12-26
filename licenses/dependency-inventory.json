@@ -44,142 +44,112 @@
     },
     {
       "name": "@babel/runtime",
-      "version": "7.29.10",
+      "version": "7.29.20",
       "license": "MIT",
-      "source": "npm:@babel/runtime@7.29.10",
+      "source": "npm:@babel/runtime@7.29.20",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/babel--runtime@7.29.10/LICENSE"
+        "licenses/npm/babel--runtime@7.29.20/LICENSE"
       ]
     },
     {
       "name": "@bramus/specificity",
-      "version": "2.4.3",
+      "version": "2.4.7",
       "license": "MIT",
-      "source": "npm:@bramus/specificity@2.4.3",
+      "source": "npm:@bramus/specificity@2.4.7",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/bramus--specificity@2.4.3/LICENSE"
+        "licenses/npm/bramus--specificity@2.4.7/LICENSE"
       ]
     },
     {
       "name": "@csstools/color-helpers",
-      "version": "6.1.2",
+      "version": "6.1.3",
       "license": "MIT-0",
-      "source": "npm:@csstools/color-helpers@6.1.2",
+      "source": "npm:@csstools/color-helpers@6.1.3",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/csstools--color-helpers@6.1.2/LICENSE.md"
+        "licenses/npm/csstools--color-helpers@6.1.3/LICENSE.md"
       ]
     },
     {
       "name": "@csstools/css-calc",
-      "version": "3.4.3",
+      "version": "3.4.4",
       "license": "MIT",
-      "source": "npm:@csstools/css-calc@3.4.3",
+      "source": "npm:@csstools/css-calc@3.4.4",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/csstools--css-calc@3.4.3/LICENSE.md"
+        "licenses/npm/csstools--css-calc@3.4.4/LICENSE.md"
       ]
     },
     {
       "name": "@csstools/css-color-parser",
-      "version": "4.2.6",
+      "version": "4.2.8",
       "license": "MIT",
-      "source": "npm:@csstools/css-color-parser@4.2.6",
+      "source": "npm:@csstools/css-color-parser@4.2.8",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/csstools--css-color-parser@4.2.6/LICENSE.md"
+        "licenses/npm/csstools--css-color-parser@4.2.8/LICENSE.md"
       ]
     },
     {
       "name": "@csstools/css-parser-algorithms",
-      "version": "4.0.2",
+      "version": "4.0.3",
       "license": "MIT",
-      "source": "npm:@csstools/css-parser-algorithms@4.0.2",
+      "source": "npm:@csstools/css-parser-algorithms@4.0.3",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/csstools--css-parser-algorithms@4.0.2/LICENSE.md"
+        "licenses/npm/csstools--css-parser-algorithms@4.0.3/LICENSE.md"
       ]
     },
     {
       "name": "@csstools/css-syntax-patches-for-csstree",
-      "version": "1.1.15",
+      "version": "1.1.17",
       "license": "MIT-0",
-      "source": "npm:@csstools/css-syntax-patches-for-csstree@1.1.15",
+      "source": "npm:@csstools/css-syntax-patches-for-csstree@1.1.17",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/csstools--css-syntax-patches-for-csstree@1.1.15/LICENSE.md"
+        "licenses/npm/csstools--css-syntax-patches-for-csstree@1.1.17/LICENSE.md"
       ]
     },
     {
       "name": "@csstools/css-tokenizer",
-      "version": "4.0.2",
+      "version": "4.0.3",
       "license": "MIT",
-      "source": "npm:@csstools/css-tokenizer@4.0.2",
+      "source": "npm:@csstools/css-tokenizer@4.0.3",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/csstools--css-tokenizer@4.0.2/LICENSE.md"
+        "licenses/npm/csstools--css-tokenizer@4.0.3/LICENSE.md"
       ]
     },
     {
       "name": "@emnapi/core",
-      "version": "1.11.1",
+      "version": "1.11.3",
       "license": "MIT",
-      "source": "https://github.com/toyobayashi/emnapi/tree/6c3668c9afbfa96cf030a74705f1ff7868d332bd (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
+      "source": "npm:@emnapi/core@1.11.3",
+      "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/emnapi--core@1.11.1/LICENSE"
-      ]
-    },
-    {
-      "name": "@emnapi/core",
-      "version": "2.0.0-beta.2",
-      "license": "MIT",
-      "source": "https://github.com/toyobayashi/emnapi/tree/5afb65887f6463bbef7a13607bf86406c33218e5 (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
-      "notices": [
-        "licenses/npm/emnapi--core@2.0.0-beta.2/LICENSE"
+        "licenses/npm/emnapi--core@1.11.3/LICENSE"
       ]
     },
     {
       "name": "@emnapi/runtime",
-      "version": "1.11.1",
+      "version": "1.11.3",
       "license": "MIT",
-      "source": "https://github.com/toyobayashi/emnapi/tree/6c3668c9afbfa96cf030a74705f1ff7868d332bd (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
+      "source": "npm:@emnapi/runtime@1.11.3",
+      "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/emnapi--runtime@1.11.1/LICENSE"
-      ]
-    },
-    {
-      "name": "@emnapi/runtime",
-      "version": "2.0.0-beta.2",
-      "license": "MIT",
-      "source": "https://github.com/toyobayashi/emnapi/tree/5afb65887f6463bbef7a13607bf86406c33218e5 (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
-      "notices": [
-        "licenses/npm/emnapi--runtime@2.0.0-beta.2/LICENSE"
+        "licenses/npm/emnapi--runtime@1.11.3/LICENSE"
       ]
     },
     {
       "name": "@emnapi/wasi-threads",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "license": "MIT",
-      "source": "https://github.com/toyobayashi/emnapi/tree/e4a7825f1f30bfefffcb8ddc480f311138631144 (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
+      "source": "npm:@emnapi/wasi-threads@1.2.3",
+      "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/emnapi--wasi-threads@1.2.2/LICENSE"
-      ]
-    },
-    {
-      "name": "@emnapi/wasi-threads",
-      "version": "2.2.0",
-      "license": "MIT",
-      "source": "https://github.com/toyobayashi/emnapi/tree/64c78aee566f3a40abbd8e490f2d63609a067d3e (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
-      "notices": [
-        "licenses/npm/emnapi--wasi-threads@2.2.0/LICENSE"
+        "licenses/npm/emnapi--wasi-threads@1.2.3/LICENSE"
       ]
     },
     {
@@ -214,12 +184,12 @@
     },
     {
       "name": "@jridgewell/resolve-uri",
-      "version": "3.1.2",
+      "version": "3.1.3",
       "license": "MIT",
-      "source": "npm:@jridgewell/resolve-uri@3.1.2",
+      "source": "npm:@jridgewell/resolve-uri@3.1.3",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/jridgewell--resolve-uri@3.1.2/LICENSE"
+        "licenses/npm/jridgewell--resolve-uri@3.1.3/LICENSE"
       ]
     },
     {
@@ -244,32 +214,22 @@
     },
     {
       "name": "@napi-rs/wasm-runtime",
-      "version": "1.1.4",
+      "version": "1.2.2",
       "license": "MIT",
-      "source": "https://github.com/napi-rs/napi-rs/tree/d5c3c43b45393f99ba151770f97bd472de533671 (registry gitHead)",
+      "source": "https://github.com/napi-rs/napi-rs/tree/5b344c367eeed81d1917f7c4d8e65b1adc16de12 (registry gitHead)",
       "noticeType": "pinned-upstream-notice",
       "notices": [
-        "licenses/npm/napi-rs--wasm-runtime@1.1.4/LICENSE"
-      ]
-    },
-    {
-      "name": "@napi-rs/wasm-runtime",
-      "version": "1.2.6",
-      "license": "MIT",
-      "source": "https://github.com/napi-rs/napi-rs/tree/4fff029f67693d08be0ff16818eb9ead2637a99e (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
-      "notices": [
-        "licenses/npm/napi-rs--wasm-runtime@1.2.6/LICENSE"
+        "licenses/npm/napi-rs--wasm-runtime@1.2.2/LICENSE"
       ]
     },
     {
       "name": "@oxc-project/types",
-      "version": "0.156.0",
+      "version": "0.164.0",
       "license": "MIT",
-      "source": "npm:@oxc-project/types@0.156.0",
+      "source": "npm:@oxc-project/types@0.164.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/oxc-project--types@0.156.0/LICENSE"
+        "licenses/npm/oxc-project--types@0.164.0/LICENSE"
       ]
     },
     {
@@ -285,172 +245,172 @@
     },
     {
       "name": "@rolldown/binding-android-arm-eabi",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-android-arm-eabi]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-android-arm-eabi]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-android-arm-eabi@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-android-arm-eabi@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-android-arm64",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-android-arm64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-android-arm64]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-android-arm64@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-android-arm64@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-darwin-arm64",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-darwin-arm64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-darwin-arm64]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-darwin-arm64@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-darwin-arm64@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-darwin-x64",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-darwin-x64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-darwin-x64]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-darwin-x64@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-darwin-x64@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-freebsd-x64",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-freebsd-x64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-freebsd-x64]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-freebsd-x64@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-freebsd-x64@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-arm-gnueabihf",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm-gnueabihf]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm-gnueabihf]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-arm-gnueabihf@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-linux-arm-gnueabihf@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-arm64-gnu",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm64-gnu]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm64-gnu]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-arm64-gnu@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-linux-arm64-gnu@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-arm64-musl",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm64-musl]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-arm64-musl]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-arm64-musl@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-linux-arm64-musl@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-ppc64-gnu",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-ppc64-gnu]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-ppc64-gnu]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-ppc64-gnu@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-linux-ppc64-gnu@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-s390x-gnu",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-s390x-gnu]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-s390x-gnu]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-s390x-gnu@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-linux-s390x-gnu@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-x64-gnu",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-x64-gnu]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-x64-gnu]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-x64-gnu@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-linux-x64-gnu@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-linux-x64-musl",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-x64-musl]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-linux-x64-musl]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-linux-x64-musl@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-linux-x64-musl@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-openharmony-arm64",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-openharmony-arm64]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-openharmony-arm64]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-openharmony-arm64@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-openharmony-arm64@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-wasm32-wasi",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-wasm32-wasi]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-wasm32-wasi]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-wasm32-wasi@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-wasm32-wasi@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-win32-arm64-msvc",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-win32-arm64-msvc]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:rolldown@1.6.0 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-win32-arm64-msvc]=1.6.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-win32-arm64-msvc@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-win32-arm64-msvc@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/binding-win32-x64-msvc",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19 (node_modules/rolldown) local notices; lockfile optionalDependencies[@rolldown/binding-win32-x64-msvc]=1.2.19; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
+      "source": "npm:@rolldown/binding-win32-x64-msvc@1.6.0",
+      "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/rolldown--binding-win32-x64-msvc@1.2.19/LICENSE"
+        "licenses/npm/rolldown--binding-win32-x64-msvc@1.6.0/LICENSE"
       ]
     },
     {
       "name": "@rolldown/pluginutils",
-      "version": "1.0.1",
+      "version": "1.1.2",
       "license": "MIT",
-      "source": "npm:@rolldown/pluginutils@1.0.1",
+      "source": "npm:@rolldown/pluginutils@1.1.2",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/rolldown--pluginutils@1.0.1/LICENSE"
+        "licenses/npm/rolldown--pluginutils@1.1.2/LICENSE"
       ]
     },
     {
@@ -465,337 +425,326 @@
     },
     {
       "name": "@tailwindcss/node",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/node@4.3.3",
+      "source": "npm:@tailwindcss/node@4.3.5",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tailwindcss--node@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--node@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-android-arm64",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-android-arm64]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-android-arm64]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-android-arm64@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-android-arm64@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-darwin-arm64",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-darwin-arm64]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-darwin-arm64]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-darwin-arm64@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-darwin-arm64@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-darwin-x64",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-darwin-x64]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-darwin-x64]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-darwin-x64@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-darwin-x64@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-freebsd-x64",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-freebsd-x64]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-freebsd-x64]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-freebsd-x64@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-freebsd-x64@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-linux-arm-gnueabihf",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-arm-gnueabihf]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-arm-gnueabihf]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-linux-arm-gnueabihf@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-linux-arm-gnueabihf@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-linux-arm64-gnu",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-arm64-gnu]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-arm64-gnu]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-linux-arm64-gnu@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-linux-arm64-gnu@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-linux-arm64-musl",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-arm64-musl]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-arm64-musl]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-linux-arm64-musl@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-linux-arm64-musl@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-linux-x64-gnu",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-x64-gnu]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-x64-gnu]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-linux-x64-gnu@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-linux-x64-gnu@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-linux-x64-musl",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-x64-musl]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-linux-x64-musl]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-linux-x64-musl@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-linux-x64-musl@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-wasm32-wasi",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-wasm32-wasi]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-wasm32-wasi]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-wasm32-wasi@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-wasm32-wasi@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-win32-arm64-msvc",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-win32-arm64-msvc]=4.3.3; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tailwindcss/oxide@4.3.5 (node_modules/@tailwindcss/oxide) local notices; lockfile optionalDependencies[@tailwindcss/oxide-win32-arm64-msvc]=4.3.5; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-win32-arm64-msvc@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-win32-arm64-msvc@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide-win32-x64-msvc",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide-win32-x64-msvc@4.3.3",
+      "source": "npm:@tailwindcss/oxide-win32-x64-msvc@4.3.5",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide-win32-x64-msvc@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide-win32-x64-msvc@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/oxide",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/oxide@4.3.3",
+      "source": "npm:@tailwindcss/oxide@4.3.5",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tailwindcss--oxide@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--oxide@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tailwindcss/vite",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:@tailwindcss/vite@4.3.3",
+      "source": "npm:@tailwindcss/vite@4.3.5",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tailwindcss--vite@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss--vite@4.3.5/LICENSE"
       ]
     },
     {
       "name": "@tauri-apps/api",
-      "version": "2.12.4",
+      "version": "2.13.0",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/api@2.12.4",
+      "source": "npm:@tauri-apps/api@2.13.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tauri-apps--api@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--api@2.12.4/LICENSE-MIT",
-        "licenses/npm/tauri-apps--api@2.12.4/LICENSE.spdx"
+        "licenses/npm/tauri-apps--api@2.13.0/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--api@2.13.0/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-darwin-arm64",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-darwin-arm64]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-darwin-arm64]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-darwin-arm64@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-darwin-arm64@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-darwin-arm64@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-darwin-arm64@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-darwin-x64",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-darwin-x64]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-darwin-x64]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-darwin-x64@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-darwin-x64@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-darwin-x64@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-darwin-x64@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-linux-arm-gnueabihf",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-arm-gnueabihf]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-arm-gnueabihf]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-linux-arm-gnueabihf@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-linux-arm-gnueabihf@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-linux-arm-gnueabihf@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-linux-arm-gnueabihf@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-linux-arm64-gnu",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-arm64-gnu]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-arm64-gnu]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-linux-arm64-gnu@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-linux-arm64-gnu@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-linux-arm64-gnu@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-linux-arm64-gnu@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-linux-arm64-musl",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-arm64-musl]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-arm64-musl]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-linux-arm64-musl@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-linux-arm64-musl@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-linux-arm64-musl@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-linux-arm64-musl@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-linux-riscv64-gnu",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-riscv64-gnu]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-riscv64-gnu]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-linux-riscv64-gnu@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-linux-riscv64-gnu@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-linux-riscv64-gnu@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-linux-riscv64-gnu@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-linux-x64-gnu",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-x64-gnu]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-x64-gnu]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-linux-x64-gnu@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-linux-x64-gnu@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-linux-x64-gnu@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-linux-x64-gnu@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-linux-x64-musl",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-x64-musl]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-linux-x64-musl]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-linux-x64-musl@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-linux-x64-musl@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-linux-x64-musl@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-linux-x64-musl@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-win32-arm64-msvc",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-win32-arm64-msvc]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-win32-arm64-msvc]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-win32-arm64-msvc@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-win32-arm64-msvc@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-win32-arm64-msvc@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-win32-arm64-msvc@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-win32-ia32-msvc",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-win32-ia32-msvc]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-win32-ia32-msvc]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-win32-ia32-msvc@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-win32-ia32-msvc@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-win32-ia32-msvc@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-win32-ia32-msvc@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli-win32-x64-msvc",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-win32-x64-msvc]=2.12.4; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:@tauri-apps/cli@2.13.1 (node_modules/@tauri-apps/cli) local notices; lockfile optionalDependencies[@tauri-apps/cli-win32-x64-msvc]=2.13.1; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli-win32-x64-msvc@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli-win32-x64-msvc@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli-win32-x64-msvc@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli-win32-x64-msvc@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/cli",
-      "version": "2.12.4",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "npm:@tauri-apps/cli@2.12.4",
+      "source": "npm:@tauri-apps/cli@2.13.1",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tauri-apps--cli@2.12.4/LICENSE-APACHE-2.0",
-        "licenses/npm/tauri-apps--cli@2.12.4/LICENSE-MIT"
+        "licenses/npm/tauri-apps--cli@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/npm/tauri-apps--cli@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "@tauri-apps/plugin-dialog",
-      "version": "2.8.3",
+      "version": "2.9.0",
       "license": "MIT OR Apache-2.0",
-      "source": "npm:@tauri-apps/plugin-dialog@2.8.3",
+      "source": "npm:@tauri-apps/plugin-dialog@2.9.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tauri-apps--plugin-dialog@2.8.3/LICENSE.spdx"
+        "licenses/npm/tauri-apps--plugin-dialog@2.9.0/LICENSE.spdx"
       ]
     },
     {
       "name": "@tauri-apps/plugin-opener",
-      "version": "2.7.2",
+      "version": "2.7.3",
       "license": "MIT OR Apache-2.0",
-      "source": "npm:@tauri-apps/plugin-opener@2.7.2",
+      "source": "npm:@tauri-apps/plugin-opener@2.7.3",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tauri-apps--plugin-opener@2.7.2/LICENSE.spdx"
+        "licenses/npm/tauri-apps--plugin-opener@2.7.3/LICENSE.spdx"
       ]
     },
     {
       "name": "@tybys/wasm-util",
-      "version": "0.10.2",
+      "version": "0.10.3",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@tybys/wasm-util/-/wasm-util-0.10.2.tgz (integrity verified package/package.json; no standalone package notice); verified SPDX licenseText: https://spdx.org/licenses/MIT.json",
+      "source": "https://registry.npmjs.org/@tybys/wasm-util/-/wasm-util-0.10.3.tgz (integrity verified package/package.json; no standalone package notice); verified SPDX licenseText: https://spdx.org/licenses/MIT.json",
       "noticeType": "upstream-declaration-and-spdx-license-text",
       "notices": [
-        "licenses/npm/tybys--wasm-util@0.10.2/SPDX-MIT.txt",
-        "licenses/npm/tybys--wasm-util@0.10.2/package.json"
-      ]
-    },
-    {
-      "name": "@tybys/wasm-util",
-      "version": "0.10.5",
-      "license": "MIT",
-      "source": "https://github.com/toyobayashi/wasm-util/tree/01b49676e5f3827ea9334e58d73227c60430469e (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
-      "notices": [
-        "licenses/npm/tybys--wasm-util@0.10.5/LICENSE"
+        "licenses/npm/tybys--wasm-util@0.10.3/SPDX-MIT.txt",
+        "licenses/npm/tybys--wasm-util@0.10.3/package.json"
       ]
     },
     {
@@ -820,22 +769,22 @@
     },
     {
       "name": "@types/estree",
-      "version": "1.0.9",
+      "version": "1.0.11",
       "license": "MIT",
-      "source": "npm:@types/estree@1.0.9",
+      "source": "npm:@types/estree@1.0.11",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/types--estree@1.0.9/LICENSE"
+        "licenses/npm/types--estree@1.0.11/LICENSE"
       ]
     },
     {
       "name": "@types/node",
-      "version": "24.19.2",
+      "version": "24.19.5",
       "license": "MIT",
-      "source": "npm:@types/node@24.19.2",
+      "source": "npm:@types/node@24.19.5",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/types--node@24.19.2/LICENSE"
+        "licenses/npm/types--node@24.19.5/LICENSE"
       ]
     },
     {
@@ -850,12 +799,12 @@
     },
     {
       "name": "@types/react",
-      "version": "19.3.0",
+      "version": "19.3.4",
       "license": "MIT",
-      "source": "npm:@types/react@19.3.0",
+      "source": "npm:@types/react@19.3.4",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/types--react@19.3.0/LICENSE"
+        "licenses/npm/types--react@19.3.4/LICENSE"
       ]
     },
     {
@@ -890,12 +839,12 @@
     },
     {
       "name": "@vitejs/plugin-react",
-      "version": "6.1.2",
+      "version": "6.4.0",
       "license": "MIT",
-      "source": "npm:@vitejs/plugin-react@6.1.2",
+      "source": "npm:@vitejs/plugin-react@6.4.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/vitejs--plugin-react@6.1.2/LICENSE"
+        "licenses/npm/vitejs--plugin-react@6.4.0/LICENSE"
       ]
     },
     {
@@ -1756,12 +1705,12 @@
     },
     {
       "name": "csstype",
-      "version": "3.2.3",
+      "version": "3.2.4",
       "license": "MIT",
-      "source": "npm:csstype@3.2.3",
+      "source": "npm:csstype@3.2.4",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/csstype@3.2.3/LICENSE"
+        "licenses/npm/csstype@3.2.4/LICENSE"
       ]
     },
     {
@@ -2091,12 +2040,12 @@
     },
     {
       "name": "enhanced-resolve",
-      "version": "5.26.0",
+      "version": "5.27.3",
       "license": "MIT",
-      "source": "npm:enhanced-resolve@5.26.0",
+      "source": "npm:enhanced-resolve@5.27.3",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/enhanced-resolve@5.26.0/LICENSE"
+        "licenses/npm/enhanced-resolve@5.27.3/LICENSE"
       ]
     },
     {
@@ -2678,12 +2627,12 @@
     },
     {
       "name": "graceful-fs",
-      "version": "4.2.11",
-      "license": "ISC",
-      "source": "npm:graceful-fs@4.2.11",
+      "version": "4.2.12",
+      "license": "BlueOak-1.0.0",
+      "source": "npm:graceful-fs@4.2.12",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/graceful-fs@4.2.11/LICENSE"
+        "licenses/npm/graceful-fs@4.2.12/LICENSE.md"
       ]
     },
     {
@@ -2891,12 +2840,12 @@
     },
     {
       "name": "i18next",
-      "version": "26.5.11",
+      "version": "26.7.2",
       "license": "MIT",
-      "source": "npm:i18next@26.5.11",
+      "source": "npm:i18next@26.7.2",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/i18next@26.5.11/LICENSE"
+        "licenses/npm/i18next@26.7.2/LICENSE"
       ]
     },
     {
@@ -3367,19 +3316,9 @@
     },
     {
       "name": "lightningcss-android-arm64",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-android-arm64]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-android-arm64@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-android-arm64",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-android-arm64]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-android-arm64]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-android-arm64@1.33.0/LICENSE"
@@ -3387,19 +3326,9 @@
     },
     {
       "name": "lightningcss-darwin-arm64",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-darwin-arm64]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-darwin-arm64@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-darwin-arm64",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-darwin-arm64]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-darwin-arm64]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-darwin-arm64@1.33.0/LICENSE"
@@ -3407,19 +3336,9 @@
     },
     {
       "name": "lightningcss-darwin-x64",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-darwin-x64]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-darwin-x64@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-darwin-x64",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-darwin-x64]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-darwin-x64]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-darwin-x64@1.33.0/LICENSE"
@@ -3427,19 +3346,9 @@
     },
     {
       "name": "lightningcss-freebsd-x64",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-freebsd-x64]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-freebsd-x64@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-freebsd-x64",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-freebsd-x64]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-freebsd-x64]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-freebsd-x64@1.33.0/LICENSE"
@@ -3447,19 +3356,9 @@
     },
     {
       "name": "lightningcss-linux-arm-gnueabihf",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm-gnueabihf]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-linux-arm-gnueabihf@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-linux-arm-gnueabihf",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm-gnueabihf]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm-gnueabihf]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-linux-arm-gnueabihf@1.33.0/LICENSE"
@@ -3467,19 +3366,9 @@
     },
     {
       "name": "lightningcss-linux-arm64-gnu",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm64-gnu]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-linux-arm64-gnu@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-linux-arm64-gnu",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm64-gnu]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm64-gnu]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-linux-arm64-gnu@1.33.0/LICENSE"
@@ -3487,19 +3376,9 @@
     },
     {
       "name": "lightningcss-linux-arm64-musl",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm64-musl]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-linux-arm64-musl@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-linux-arm64-musl",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm64-musl]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-arm64-musl]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-linux-arm64-musl@1.33.0/LICENSE"
@@ -3507,19 +3386,9 @@
     },
     {
       "name": "lightningcss-linux-x64-gnu",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-x64-gnu]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-linux-x64-gnu@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-linux-x64-gnu",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-x64-gnu]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-x64-gnu]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-linux-x64-gnu@1.33.0/LICENSE"
@@ -3527,19 +3396,9 @@
     },
     {
       "name": "lightningcss-linux-x64-musl",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-x64-musl]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-linux-x64-musl@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-linux-x64-musl",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-x64-musl]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-linux-x64-musl]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-linux-x64-musl@1.33.0/LICENSE"
@@ -3547,32 +3406,12 @@
     },
     {
       "name": "lightningcss-win32-arm64-msvc",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-win32-arm64-msvc]=1.32.0; registry name/version/dist.integrity/repository/license verified for parent and child",
-      "noticeType": "optional-parent-notice",
-      "notices": [
-        "licenses/npm/lightningcss-win32-arm64-msvc@1.32.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-win32-arm64-msvc",
       "version": "1.33.0",
       "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.33.0 (node_modules/vite/node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-win32-arm64-msvc]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
+      "source": "npm:lightningcss@1.33.0 (node_modules/lightningcss) local notices; lockfile optionalDependencies[lightningcss-win32-arm64-msvc]=1.33.0; registry name/version/dist.integrity/repository/license verified for parent and child",
       "noticeType": "optional-parent-notice",
       "notices": [
         "licenses/npm/lightningcss-win32-arm64-msvc@1.33.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss-win32-x64-msvc",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss-win32-x64-msvc@1.32.0",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/npm/lightningcss-win32-x64-msvc@1.32.0/LICENSE"
       ]
     },
     {
@@ -3583,16 +3422,6 @@
       "noticeType": "package-notice",
       "notices": [
         "licenses/npm/lightningcss-win32-x64-msvc@1.33.0/LICENSE"
-      ]
-    },
-    {
-      "name": "lightningcss",
-      "version": "1.32.0",
-      "license": "MPL-2.0",
-      "source": "npm:lightningcss@1.32.0",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/npm/lightningcss@1.32.0/LICENSE"
       ]
     },
     {
@@ -3652,12 +3481,12 @@
     },
     {
       "name": "lru-cache",
-      "version": "11.5.3",
+      "version": "11.6.8",
       "license": "BlueOak-1.0.0",
-      "source": "npm:lru-cache@11.5.3",
+      "source": "npm:lru-cache@11.6.8",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/lru-cache@11.5.3/LICENSE.md"
+        "licenses/npm/lru-cache@11.6.8/LICENSE.md"
       ]
     },
     {
@@ -3690,6 +3519,36 @@
       "noticeType": "package-notice",
       "notices": [
         "licenses/npm/magic-string@0.30.21/LICENSE"
+      ]
+    },
+    {
+      "name": "magic-string",
+      "version": "0.30.21",
+      "license": "MIT",
+      "source": "npm:magic-string@0.30.21",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/npm/magic-string@0.30.21/LICENSE"
+      ]
+    },
+    {
+      "name": "magic-string",
+      "version": "0.30.21",
+      "license": "MIT",
+      "source": "npm:magic-string@0.30.21",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/npm/magic-string@0.30.21/LICENSE"
+      ]
+    },
+    {
+      "name": "magic-string",
+      "version": "1.5.3",
+      "license": "MIT",
+      "source": "npm:magic-string@1.5.3",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/npm/magic-string@1.5.3/LICENSE"
       ]
     },
     {
@@ -3851,6 +3710,16 @@
       "noticeType": "package-notice",
       "notices": [
         "licenses/npm/nanoid@3.3.20/LICENSE"
+      ]
+    },
+    {
+      "name": "napi-windows-process-start-time",
+      "version": "0.1.0",
+      "license": "MIT",
+      "source": "npm:napi-windows-process-start-time@0.1.0",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/npm/napi-windows-process-start-time@0.1.0/LICENSE"
       ]
     },
     {
@@ -4503,12 +4372,12 @@
     },
     {
       "name": "prettier",
-      "version": "3.9.10",
+      "version": "3.10.3",
       "license": "MIT",
-      "source": "npm:prettier@3.9.10",
+      "source": "npm:prettier@3.10.3",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/prettier@3.9.10/LICENSE"
+        "licenses/npm/prettier@3.10.3/LICENSE"
       ]
     },
     {
@@ -4727,12 +4596,12 @@
     },
     {
       "name": "react-i18next",
-      "version": "17.1.9",
+      "version": "17.1.13",
       "license": "MIT",
-      "source": "npm:react-i18next@17.1.9",
+      "source": "npm:react-i18next@17.1.13",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/react-i18next@17.1.9/LICENSE"
+        "licenses/npm/react-i18next@17.1.13/LICENSE"
       ]
     },
     {
@@ -4876,12 +4745,12 @@
     },
     {
       "name": "rolldown",
-      "version": "1.2.19",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:rolldown@1.2.19",
+      "source": "npm:rolldown@1.6.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/rolldown@1.2.19/LICENSE"
+        "licenses/npm/rolldown@1.6.0/LICENSE"
       ]
     },
     {
@@ -5630,22 +5499,22 @@
     },
     {
       "name": "tailwind-merge",
-      "version": "3.7.0",
+      "version": "3.7.3",
       "license": "MIT",
-      "source": "npm:tailwind-merge@3.7.0",
+      "source": "npm:tailwind-merge@3.7.3",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tailwind-merge@3.7.0/LICENSE.md"
+        "licenses/npm/tailwind-merge@3.7.3/LICENSE.md"
       ]
     },
     {
       "name": "tailwindcss",
-      "version": "4.3.3",
+      "version": "4.3.5",
       "license": "MIT",
-      "source": "npm:tailwindcss@4.3.3",
+      "source": "npm:tailwindcss@4.3.5",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tailwindcss@4.3.3/LICENSE"
+        "licenses/npm/tailwindcss@4.3.5/LICENSE"
       ]
     },
     {
@@ -5673,12 +5542,12 @@
     },
     {
       "name": "tapable",
-      "version": "2.3.3",
+      "version": "2.3.6",
       "license": "MIT",
-      "source": "npm:tapable@2.3.3",
+      "source": "npm:tapable@2.3.6",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tapable@2.3.3/LICENSE"
+        "licenses/npm/tapable@2.3.6/LICENSE"
       ]
     },
     {
@@ -5947,12 +5816,12 @@
     },
     {
       "name": "tinyexec",
-      "version": "1.3.1",
+      "version": "1.6.0",
       "license": "MIT",
-      "source": "npm:tinyexec@1.3.1",
+      "source": "npm:tinyexec@1.6.0",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tinyexec@1.3.1/LICENSE"
+        "licenses/npm/tinyexec@1.6.0/LICENSE"
       ]
     },
     {
@@ -5967,12 +5836,12 @@
     },
     {
       "name": "tinyrainbow",
-      "version": "3.2.0",
+      "version": "3.2.1",
       "license": "MIT",
-      "source": "npm:tinyrainbow@3.2.0",
+      "source": "npm:tinyrainbow@3.2.1",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tinyrainbow@3.2.0/LICENCE"
+        "licenses/npm/tinyrainbow@3.2.1/LICENCE"
       ]
     },
     {
@@ -5999,22 +5868,22 @@
     },
     {
       "name": "tldts-core",
-      "version": "7.4.19",
+      "version": "7.6.10",
       "license": "MIT",
-      "source": "npm:tldts-core@7.4.19",
+      "source": "npm:tldts-core@7.6.10",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tldts-core@7.4.19/LICENSE"
+        "licenses/npm/tldts-core@7.6.10/LICENSE"
       ]
     },
     {
       "name": "tldts",
-      "version": "7.4.19",
+      "version": "7.6.10",
       "license": "MIT",
-      "source": "npm:tldts@7.4.19",
+      "source": "npm:tldts@7.6.10",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tldts@7.4.19/LICENSE"
+        "licenses/npm/tldts@7.6.10/LICENSE"
       ]
     },
     {
@@ -6149,12 +6018,12 @@
     },
     {
       "name": "tough-cookie",
-      "version": "6.0.2",
+      "version": "6.1.1",
       "license": "BSD-3-Clause",
-      "source": "npm:tough-cookie@6.0.2",
+      "source": "npm:tough-cookie@6.1.1",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tough-cookie@6.0.2/LICENSE"
+        "licenses/npm/tough-cookie@6.1.1/LICENSE"
       ]
     },
     {
@@ -6271,12 +6140,12 @@
     },
     {
       "name": "tslib",
-      "version": "2.8.1",
+      "version": "2.9.1",
       "license": "0BSD",
-      "source": "https://github.com/Microsoft/tslib/tree/d72d6f70b36286bc3f94a3dda1e64dcb568b1370 (registry gitHead)",
-      "noticeType": "pinned-upstream-notice",
+      "source": "npm:tslib@2.9.1",
+      "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/tslib@2.8.1/LICENSE.txt"
+        "licenses/npm/tslib@2.9.1/LICENSE.txt"
       ]
     },
     {
@@ -6345,12 +6214,12 @@
     },
     {
       "name": "undici",
-      "version": "7.30.1",
+      "version": "7.30.5",
       "license": "MIT",
-      "source": "npm:undici@7.30.1",
+      "source": "npm:undici@7.30.5",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/undici@7.30.1/LICENSE"
+        "licenses/npm/undici@7.30.5/LICENSE"
       ]
     },
     {
@@ -6464,12 +6333,12 @@
     },
     {
       "name": "vite",
-      "version": "8.3.8",
+      "version": "8.4.6",
       "license": "MIT",
-      "source": "npm:vite@8.3.8",
+      "source": "npm:vite@8.4.6",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/npm/vite@8.3.8/LICENSE.md"
+        "licenses/npm/vite@8.4.6/LICENSE.md"
       ]
     },
     {
