@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import {
-  copyFileSync,
+  realpathSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -43,6 +43,7 @@ const permitted = new Set([
 ]);
 const notices = /^(?:licen[cs]e|copying|notice|copyright)(?:$|[._-])/i;
 const inventory = [];
+const pendingNotices = new Map();
 const failures = [];
 const inventoryPath = path.join(output, "dependency-inventory.json");
 let savedPackages = [];
@@ -130,10 +131,7 @@ function copyNotices(kind, name, version, directory, origin) {
       failures.push(`${name}@${version}: notice too large: ${filename}`);
       continue;
     }
-    if (write) {
-      mkdirSync(target, { recursive: true });
-      copyFileSync(source, path.join(target, filename));
-    }
+    if (write) pendingNotices.set(path.join(target, filename), readFileSync(source));
     copied.push(
       path.relative(root, path.join(target, filename)).replaceAll("\\", "/"),
     );
@@ -149,10 +147,7 @@ function saveEvidence(kind, name, version, filename, contents) {
   const target = path.resolve(base, filename);
   if (!target.startsWith(`${base}${path.sep}`))
     throw new Error(`${name}@${version}: invalid evidence path: ${filename}`);
-  if (write) {
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, data);
-  }
+  if (write) pendingNotices.set(target, data);
   return path.relative(root, target).replaceAll("\\", "/");
 }
 
@@ -884,25 +879,39 @@ async function cargoPackage(item) {
   );
 }
 
-async function collectToolchain() {
-  const local = process.env.LOCALAPPDATA
-    ? path.join(process.env.LOCALAPPDATA, "tauri", "NSIS")
-    : "";
-  const installed = local && existsSync(path.join(local, "COPYING"));
-  if (write && !installed)
-    throw new Error(
-      "NSIS toolchain is missing; run the standard Tauri build first",
+// Match the Windows lookup in tauri-cli-v2.13.1, crates/tauri-bundler/src/bundle/windows/nsis/mod.rs.
+// Resolve the compiler without running it. Only the older launcher builds used the unversioned cache.
+function nsisDirectory() {
+  const { NSIS_PATH, PATH, LOCALAPPDATA } = process.env;
+  const directories = NSIS_PATH
+    ? [NSIS_PATH]
+    : (PATH || "").split(path.delimiter).filter(Boolean);
+  if (LOCALAPPDATA) {
+    directories.push(
+      path.join(LOCALAPPDATA, "tauri", "NSIS-3.13"),
+      path.join(LOCALAPPDATA, "tauri", "NSIS"),
     );
-  const directory = installed
-    ? local
-    : destination("toolchain", "nsis", "3.13");
-  const files = copyNotices(
-    "toolchain",
-    "nsis",
-    "3.13",
-    directory,
-    "NSIS toolchain",
-  );
+  }
+  for (const directory of directories) {
+    const compiler = path.join(directory.replace(/^"|"$/g, ""), "makensis.exe");
+    if (statSync(compiler, { throwIfNoEntry: false })?.isFile())
+      return path.dirname(realpathSync(compiler));
+  }
+  throw new Error("NSIS 3.13 is missing. Set NSIS_PATH or populate the Tauri NSIS cache.");
+}
+
+async function collectToolchain() {
+  const cli = lock.packages["node_modules/@tauri-apps/cli"]?.version;
+  if (cli !== "2.13.1")
+    throw new Error("Review the NSIS and nsis-tauri-utils versions for Tauri CLI " + cli);
+
+  const directory = write ? nsisDirectory() : destination("toolchain", "nsis", "3.13");
+  const copying = readFileSync(path.join(directory, "COPYING"), "utf8");
+  // Do not label a different system installation's terms as the pinned NSIS 3.13 notice.
+  const digest = createHash("sha256").update(copying.replaceAll("\r\n", "\n")).digest("hex");
+  if (digest !== "6cc665347be5c84b76bf0fd6f85fbb0c33261e89b3408aa3e3e55dbe95e12d89")
+    throw new Error("NSIS COPYING does not match the reviewed 3.13 notice");
+  const files = [saveEvidence("toolchain", "nsis", "3.13", "COPYING", copying)];
   record(
     {
       name: "nsis",
@@ -913,7 +922,7 @@ async function collectToolchain() {
     "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip",
   );
   const name = "nsis-tauri-utils";
-  const version = "0.5.3";
+  const version = "0.6.1";
   const target = destination("toolchain", name, version);
   const copied = [];
   for (const filename of ["LICENSE_APACHE-2.0", "LICENSE_MIT"]) {
@@ -924,8 +933,7 @@ async function collectToolchain() {
       );
       if (contents.length > 1024 * 1024)
         throw new Error("NSIS plugin notice is too large");
-      mkdirSync(target, { recursive: true });
-      writeFileSync(path.join(target, filename), contents);
+      pendingNotices.set(path.join(target, filename), contents);
     }
     copied.push(
       path.relative(root, path.join(target, filename)).replaceAll("\\", "/"),
@@ -938,12 +946,11 @@ async function collectToolchain() {
   );
 }
 
-if (write) {
-  mkdirSync(output, { recursive: true });
-  for (const kind of ["npm", "cargo", "toolchain"]) {
-    rmSync(path.join(output, kind), { recursive: true, force: true });
-  }
-}
+const lock = JSON.parse(
+  readFileSync(path.join(root, "package-lock.json"), "utf8"),
+);
+await collectToolchain();
+
 const cargo = JSON.parse(
   execFileSync(
     "cargo",
@@ -984,9 +991,6 @@ for (let index = 0; index < cargoPackages.length; index += 6) {
     ),
   );
 }
-const lock = JSON.parse(
-  readFileSync(path.join(root, "package-lock.json"), "utf8"),
-);
 const packages = Object.entries(lock.packages)
   .filter(([directory]) => directory)
   .map(([directory, info]) => ({
@@ -1006,11 +1010,6 @@ for (let index = 0; index < packages.length; index += 8) {
       }),
     ),
   );
-}
-try {
-  await collectToolchain();
-} catch (error) {
-  failures.push(`Installer toolchain: ${error.message}`);
 }
 for (const relative of [
   "src/components/ui/background-beams.tsx",
@@ -1045,7 +1044,22 @@ if (
 )
   failures.push("Invalid GPLv3 text");
 const serialized = `${JSON.stringify({ project: "Voxelight Launcher", version: config.version, packages: inventory.sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`) || a.noticeType.localeCompare(b.noticeType) || a.source.localeCompare(b.source) || a.notices.join("\n").localeCompare(b.notices.join("\n"))) }, null, 2)}\n`;
-if (write) writeFileSync(inventoryPath, serialized);
+// Leave the previous collection intact if any source or license failed validation.
+if (write && !failures.length) {
+  for (const [file, data] of pendingNotices) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, data);
+  }
+  for (const kind of ["npm", "cargo", "toolchain"]) {
+    const directory = path.join(output, kind);
+    if (!existsSync(directory)) continue;
+    for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath, entry.name);
+      if (entry.isFile() && !pendingNotices.has(file)) rmSync(file);
+    }
+  }
+  writeFileSync(inventoryPath, serialized);
+}
 if (!existsSync(inventoryPath))
   failures.push(
     "Run node scripts/check-licenses.mjs --write to collect notices",

@@ -3711,13 +3711,13 @@
     },
     {
       "name": "nsis-tauri-utils",
-      "version": "0.5.3",
+      "version": "0.6.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/tauri-apps/nsis-tauri-utils/tree/nsis_tauri_utils-v0.5.3",
+      "source": "https://github.com/tauri-apps/nsis-tauri-utils/tree/nsis_tauri_utils-v0.6.1",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/toolchain/nsis-tauri-utils@0.5.3/LICENSE_APACHE-2.0",
-        "licenses/toolchain/nsis-tauri-utils@0.5.3/LICENSE_MIT"
+        "licenses/toolchain/nsis-tauri-utils@0.6.1/LICENSE_APACHE-2.0",
+        "licenses/toolchain/nsis-tauri-utils@0.6.1/LICENSE_MIT"
       ]
     },
     {
@@ -6373,7 +6373,7 @@
       "name": "webview2-com-macros",
       "version": "0.8.1",
       "license": "MIT",
-      "source": "https://github.com/wravery/webview2-rs/tree/dffa41a8a46d3f5565eefbff2de57d38d399f158 (Cargo source commit; pinned raw paths after tree API HTTP 403)",
+      "source": "https://github.com/wravery/webview2-rs/tree/dffa41a8a46d3f5565eefbff2de57d38d399f158 (Cargo source commit)",
       "noticeType": "pinned-upstream-notice",
       "notices": [
         "licenses/cargo/webview2-com-macros@0.8.1/LICENSE"
@@ -6383,7 +6383,7 @@
       "name": "webview2-com-sys",
       "version": "0.39.1",
       "license": "MIT",
-      "source": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328 (Cargo source commit; pinned raw paths after tree API HTTP 403)",
+      "source": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328 (Cargo source commit)",
       "noticeType": "pinned-upstream-notice",
       "notices": [
         "licenses/cargo/webview2-com-sys@0.39.1/LICENSE"
@@ -6393,7 +6393,7 @@
       "name": "webview2-com",
       "version": "0.39.1",
       "license": "MIT",
-      "source": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328 (Cargo source commit; pinned raw paths after tree API HTTP 403)",
+      "source": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328 (Cargo source commit)",
       "noticeType": "pinned-upstream-notice",
       "notices": [
         "licenses/cargo/webview2-com@0.39.1/LICENSE"

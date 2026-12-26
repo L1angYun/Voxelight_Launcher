@@ -11,8 +11,8 @@ Tauri repository and then modified for Voxelight Launcher.
   Tauri Apps Contributors.
 
 The corresponding license texts are distributed with the application in
-`licenses/npm/tauri-apps--cli@2.12.4/LICENSE-APACHE-2.0` and
-`licenses/npm/tauri-apps--cli@2.12.4/LICENSE-MIT`.
+`licenses/npm/tauri-apps--cli@2.13.1/LICENSE-APACHE-2.0` and
+`licenses/npm/tauri-apps--cli@2.13.1/LICENSE-MIT`.
 
 ## Voxelight changes
 
