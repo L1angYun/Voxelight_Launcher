@@ -100,6 +100,12 @@ afterEach(() => {
 });
 
 describe("instance settings inheritance and save bar", () => {
+  it("labels file-preserving removal of a managed Aurora instance", async () => {
+    await render(false, { ...instance, kind: "managed" });
+    expect(container.textContent).toContain("Remove instance");
+    expect(container.textContent).not.toContain("Delete instance");
+  });
+
   it("starts clean with no save bar and default badges on inheritable groups", async () => {
     await render(false, { ...instance, maxMemoryMb: null, memoryMode: undefined });
     expect(container.querySelector(".vx-detail-savebar")).toBeNull();

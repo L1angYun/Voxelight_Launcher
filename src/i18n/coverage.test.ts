@@ -120,6 +120,11 @@ describe("launcher i18n", () => {
     }
   });
 
+  it("distinguishes removing Aurora from deleting its folder in Russian", () => {
+    const library = localeEntries("./locales/ru-RU/library.json");
+    expect(library.remove).not.toBe(library["workspace.deleteInstance"]);
+  });
+
   it("keeps the accessible names of look-alike controls distinct", () => {
     for (const locale of SUPPORTED_LOCALES) {
       const shell = localeEntries(`./locales/${locale}/shell.json`);

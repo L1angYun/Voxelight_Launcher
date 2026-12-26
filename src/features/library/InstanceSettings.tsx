@@ -602,7 +602,7 @@ export function InstanceSettings({
         ) : null}
         <div className="vx-settings-maintenance-actions">
           {onRequestBackup ? <Button type="button" variant="secondary" onClick={() => onRequestBackup?.()}>{t("library:createBackup")}</Button> : null}
-          {onRequestDelete ? <Button type="button" variant="secondary" tone="danger" onClick={() => onRequestDelete?.()}>{t("library:workspace.deleteInstance")}</Button> : null}
+          {onRequestDelete ? <Button type="button" variant="secondary" tone="danger" onClick={() => onRequestDelete?.()}>{t(instance.kind === "version" ? "library:workspace.deleteInstance" : "library:remove")}</Button> : null}
         </div>
       </section>
 
