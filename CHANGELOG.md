@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Installing a launcher update waits for saves and pauses editing until the handoff succeeds or fails.
+
 - Update all and individual undo now respect one-way mod incompatibilities in either selection order.
 
 - Closing waits for server bookmarks, world backups and imports. If a save takes too long, the launcher stays open.

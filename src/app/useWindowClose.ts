@@ -6,6 +6,32 @@ export function closeStage(name: "settings" | "decision" | "cancel") {
   if (win) void win.emitTo(win.label, "launcher://close-stage", name).catch(() => {});
 }
 
+export function freezeForExit() {
+  // Modal dialogs escape inherited inertness. A pending crash report
+  // can open one even after the native close has been approved.
+  const frozen = new Set<Element>();
+  const freeze = (element: Element) => {
+    if (element.hasAttribute("inert")) return;
+    frozen.add(element);
+    element.setAttribute("inert", "");
+  };
+  freeze(document.body);
+  document.querySelectorAll("dialog[open]").forEach(freeze);
+  const dialogs = new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      if (target instanceof HTMLDialogElement && target.open) freeze(target);
+    }
+  });
+  dialogs.observe(document.body, { subtree: true, attributeFilter: ["open"] });
+  const stopShortcut = (event: KeyboardEvent) => event.stopImmediatePropagation();
+  window.addEventListener("keydown", stopShortcut, true);
+  return () => {
+    window.removeEventListener("keydown", stopShortcut, true);
+    dialogs.disconnect();
+    frozen.forEach((element) => element.removeAttribute("inert"));
+  };
+}
+
 /** Keep a single native registration across rerenders and locale changes. */
 export function useWindowClose(canClose: () => Promise<boolean>, onFailure: () => void) {
   const ask = useEffectEvent(canClose);
@@ -25,7 +51,7 @@ export function useWindowClose(canClose: () => Promise<boolean>, onFailure: () =
       if (active) failed();
     };
     const request = async () => {
-      if (!active || closing) return;
+      if (!active || closing || document.body.hasAttribute("inert")) return;
       if (!acknowledged) {
         earlyRequest = true;
         return;
@@ -39,29 +65,7 @@ export function useWindowClose(canClose: () => Promise<boolean>, onFailure: () =
           closing = false;
           return;
         }
-        // Modal dialogs escape inherited inertness. A pending crash report
-        // can open one even after the native close has been approved.
-        const frozen = new Set<Element>();
-        const freeze = (element: Element) => {
-          if (element.hasAttribute("inert")) return;
-          frozen.add(element);
-          element.setAttribute("inert", "");
-        };
-        freeze(document.body);
-        document.querySelectorAll("dialog[open]").forEach(freeze);
-        const dialogs = new MutationObserver((changes) => {
-          for (const { target } of changes) {
-            if (target instanceof HTMLDialogElement && target.open) freeze(target);
-          }
-        });
-        dialogs.observe(document.body, { subtree: true, attributeFilter: ["open"] });
-        const stopShortcut = (event: KeyboardEvent) => event.stopImmediatePropagation();
-        window.addEventListener("keydown", stopShortcut, true);
-        restore = () => {
-          window.removeEventListener("keydown", stopShortcut, true);
-          dialogs.disconnect();
-          frozen.forEach((element) => element.removeAttribute("inert"));
-        };
+        restore = freezeForExit();
         await win.emitTo(win.label, "launcher://close-approved");
       } catch {
         closeStage("cancel");

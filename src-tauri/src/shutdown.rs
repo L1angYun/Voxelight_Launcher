@@ -178,34 +178,16 @@ async fn finish_window_close(window: &tauri::WebviewWindow, state: Arc<LauncherS
     }
     clock.step("save-queue");
     let worker = clock.clone();
-    state.set_closing(true);
-    let writer = state.clone();
-    let prepare = tauri::async_runtime::spawn_blocking(move || finish_saves(&writer, &worker));
-    if !matches!(tokio::time::timeout(Duration::from_secs(5), prepare).await, Ok(Ok(true))) {
-        state.set_closing(false);
+    let Some(saves) = crate::exit_saves::prepare(&state, move |name| worker.step(name)).await else {
         servers.cancel_exit();
         return false;
-    }
+    };
     clock.step("window-destroy");
     if window.destroy().is_err() {
-        state.set_closing(false);
         servers.cancel_exit();
         return false;
     }
-    true
-}
-
-fn finish_saves(state: &LauncherState, clock: &Watch) -> bool {
-    clock.step("profile-save");
-    if !state.wait_for_save() {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        clock.step("game-checkpoint");
-        crate::processes::checkpoint_games(state)
-    }
-    #[cfg(not(windows))]
+    saves.commit();
     true
 }
 
@@ -257,76 +239,6 @@ mod tests {
         exit.requested.store(true, Ordering::Release);
         assert!(exit.begin_preparation());
         assert!(!exit.begin_preparation());
-    }
-
-    #[test]
-    fn aurora_close_waits_for_an_admitted_bookmark_behind_an_operation() {
-        use std::{future::Future, task::{Context, Waker}};
-        let directory = crate::staging::StagingDirectory::create(
-            std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
-        ).unwrap();
-        let state = Arc::new(LauncherState::test_fixture(
-            directory.path().to_owned(), Default::default(), crate::storage::test_client(),
-        ));
-        let _busy = state.operation.try_lock().unwrap();
-        let bookmark = || Box::pin(crate::servers::save_server_for_state(
-            &state, "Aurora", None, "Aurora".into(), "localhost".into(), false,
-        ));
-        let mut context = Context::from_waker(Waker::noop());
-        let mut queued = bookmark();
-        assert!(queued.as_mut().poll(&mut context).is_pending());
-        state.set_closing(true);
-        let closing = state.clone();
-        let (done, wait) = std::sync::mpsc::channel();
-        let drain = std::thread::spawn(move || done.send(closing.wait_for_save()).unwrap());
-        assert!(wait.recv_timeout(Duration::from_millis(100)).is_err());
-        assert!(matches!(bookmark().as_mut().poll(&mut context), std::task::Poll::Ready(Err(_))));
-        drop(queued);
-        assert!(wait.recv_timeout(Duration::from_secs(5)).unwrap());
-        drain.join().unwrap();
-    }
-
-    #[test]
-    fn aurora_review_drains_the_writer_and_excludes_late_writes() {
-        use std::sync::mpsc::channel;
-        let directory = crate::staging::StagingDirectory::create(
-            std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
-        ).unwrap();
-        let state = Arc::new(LauncherState::test_fixture(
-            directory.path().to_owned(), Default::default(), crate::storage::test_client(),
-        ));
-        let exit = Exit::default();
-        let clock = exit.start(directory.path().join("logs"), "settings");
-        let writer = state.clone();
-        let (entered, saving) = channel();
-        let (release, held) = channel();
-        let save = std::thread::spawn(move || {
-            writer.update(|data| {
-                entered.send(()).unwrap();
-                held.recv_timeout(Duration::from_secs(10)).unwrap();
-                data.config.check_for_updates = !data.config.check_for_updates;
-                Ok(())
-            }).unwrap();
-        });
-        saving.recv_timeout(Duration::from_secs(10)).unwrap();
-        let (done, wait) = channel();
-        state.set_closing(true);
-        let closing = state.clone();
-        let drain = std::thread::spawn(move || {
-            assert!(finish_saves(&closing, &clock));
-            done.send(()).unwrap();
-        });
-        assert!(wait.recv_timeout(Duration::from_millis(50)).is_err());
-        release.send(()).unwrap();
-        save.join().unwrap();
-        drain.join().unwrap();
-        wait.try_recv().unwrap();
-        assert!(directory.path().join("state.json").is_file());
-        assert!(state.update(|_| Ok(())).is_err());
-        assert!(state.save().is_err());
-        state.set_closing(false);
-        state.update(|_| Ok(())).unwrap();
-        state.save().unwrap();
     }
 
     #[test]

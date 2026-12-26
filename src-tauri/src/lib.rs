@@ -29,6 +29,7 @@ mod download_commands;
 mod download_io;
 mod downloads;
 mod errors;
+mod exit_saves;
 mod exit_timing;
 mod file_inventory;
 mod game_folder_commands;

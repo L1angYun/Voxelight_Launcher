@@ -798,6 +798,10 @@ impl LauncherState {
 
     /// The close coordinator owns this gate. A late worker can finish
     /// draining the mutex, but cannot freeze a window after cancellation.
+    pub(crate) fn begin_close(&self) -> bool {
+        !self.closing.swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+
     pub(crate) fn set_closing(&self, closing: bool) {
         self.closing.store(closing, std::sync::atomic::Ordering::Release);
     }

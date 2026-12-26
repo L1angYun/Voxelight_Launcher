@@ -204,6 +204,31 @@ describe("launcher update session state", () => {
     expect(dialog()?.textContent).toContain("Installer verified. Preparing update…");
   });
 
+  it("freezes Aurora edits during the reader check and restores them on refusal", async () => {
+    let refuse!: (cause: unknown) => void;
+    respond({
+      get_launcher_update_state: () => idleState,
+      check_launcher_update: () => newer,
+      download_launcher_update: () => ({ version: "0.7.0", fileName: "x", size: 1024 }),
+      install_launcher_update_and_exit: () => new Promise((_, reject) => { refuse = reject; }),
+    });
+    await render(createElement(Fragment, null, createElement(UpdateNoticeBridge), createElement("input", { id: "late-edit" })));
+    await flush();
+    await act(async () => void latest.install());
+    await flush();
+    expect(calls("install_launcher_update_and_exit")).toHaveLength(1);
+    const field = document.getElementById("late-edit")!;
+    expect(field.closest("[inert]")).toBe(document.body);
+    const edit = vi.fn();
+    field.addEventListener("keydown", edit);
+    field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }));
+    expect(edit).not.toHaveBeenCalled();
+    await act(async () => refuse(new LauncherError("update.fileBusy")));
+    expect(field.closest("[inert]")).toBeNull();
+    field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }));
+    expect(edit).toHaveBeenCalledOnce();
+  });
+
   it("asks about unsaved work before the launcher closes for the install, and keeps the installer when the user stays", async () => {
     const discard = vi.fn();
     function Draft() {

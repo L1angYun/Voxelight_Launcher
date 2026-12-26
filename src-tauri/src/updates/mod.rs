@@ -851,6 +851,8 @@ pub(crate) async fn install_launcher_update_and_exit(
             let (error_text, logs_text) = (bounded(error_text)?, bounded(logs_text)?);
             let executable = std::env::current_exe().map_err(|_| AppError::new("update.handOffFailed"))?;
             let parent = install::current_identity()?;
+            let saves = crate::exit_saves::prepare(state.inner(), |_| {}).await
+                .ok_or_else(|| AppError::new("update.tasksRunning"))?;
             let gate = hold_idle(&state, &service, &servers, &executable, parent, |path, except| {
                 helper::check_users(&helper::System::default(), path, except)
             })?;
@@ -866,6 +868,7 @@ pub(crate) async fn install_launcher_update_and_exit(
             }
             staged.update.hand_off();
             // Keep the locks and the INSTALLING state for the rest of this process's life.
+            saves.commit();
             std::mem::forget(gate);
             app.exit(0);
             Ok(())

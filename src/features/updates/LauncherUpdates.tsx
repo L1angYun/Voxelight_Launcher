@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useLauncher } from "../../app/controller/LauncherProvider";
+import { freezeForExit } from "../../app/useWindowClose";
 import { useLeaveGuardController } from "../../app/leaveGuard";
 import { useIntroStage } from "../../components/world/introStage";
 import { useToast } from "../../components/ui/ToastProvider";
@@ -113,6 +114,7 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
   const generation = useRef(0);
   const mounted = useRef(true);
   const cancelRequested = useRef(false);
+  const restore = useRef<(() => void) | undefined>(undefined);
   const installGuard = useRef<(() => Promise<boolean>) | null>(null);
   // HSR offers the startup result only if "check on startup" is still on when
   // the check ends, and a dismissed notice never comes back this session.
@@ -125,7 +127,7 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
   const resultSource = useRef<string | null>(null);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => { mounted.current = false; restore.current?.(); restore.current = undefined; };
   }, []);
 
   const clearResult = useCallback(() => {
@@ -203,12 +205,19 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
         setStatus({ key: "cancelled" });
         return;
       }
+      if (document.body.hasAttribute("inert")) {
+        setStatus({ key: "cancelled" });
+        return;
+      }
+      restore.current = freezeForExit();
       // On success the launcher exits and the helper runs the installer.
       await command("install_launcher_update_and_exit", {
         errorText: t("settings:updates.helperFailed"),
         logsText: t("settings:updates.helperLogs"),
       });
     } catch (cause) {
+      restore.current?.();
+      restore.current = undefined;
       const error = normalizeError(cause);
       if (!mounted.current || run !== generation.current) return;
       if (error.code === "update.cancelled") {
