@@ -142,8 +142,8 @@ fn a4_resource_writers_take_the_operation_lock_and_check_running_before_the_writ
     // request path dispatches to (run_resource_request).
     for (source, command, lock, writer) in [
         (modrinth, "async fn install_modrinth(", "with_reserved_resource_task(", "resource_transactions::install("),
-        (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "resource_transactions::update_one("),
-        (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "crate::curseforge_updates::update_one("),
+        (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "update_file("),
+        (modrinth, "pub(crate) async fn update_resources_for_state(", LOCK, "stage_updates("),
         (modrinth, "pub async fn rollback_resource_update(", LOCK, "resource_transactions::rollback("),
         (modrinth, "pub async fn clear_resource_update_history(", LOCK, "resource_history::clear("),
         (modrinth, "pub async fn toggle_resource(", LOCK, "move_toggled_resource(&source, &target)"),
@@ -1124,6 +1124,7 @@ fn resource_creation_records_the_instance_in_history() {
         |_| async { Ok(ResourceInstall {
             name: "Example".into(), file_name: "file.jar".into(), path: "mods/file.jar".into(),
             warning: None, update_id: None, dependency_count: 0, changed_count: 1, already_installed: false,
+            kept_files: Vec::new(),
         }) },
     )).unwrap();
     finish_resource_task(&state, &task, None);
@@ -2429,6 +2430,77 @@ fn a_modrinth_outage_still_leaves_its_unidentified_files_to_curseforge() {
     ));
     assert_eq!(result.map(|_| ()).unwrap_err(), CANCELLED);
     state.control.finish(&task, Some(CANCELLED));
+    drop(endpoints);
+    drop(state);
+    cleanup_fixture(root);
+}
+
+#[test]
+fn aurora_no_success_leaves_no_update_in_the_history() {
+    let (root, state) = resource_fixture();
+    let directory = mods(&state);
+    fs::create_dir_all(&directory).unwrap();
+    let updates = ["Aurora.jar", "Sky.jar"].into_iter().map(|file| serde_json::from_value(serde_json::json!({
+        "fileName": file, "resourceType": "mod", "newVersionId": "", "source": "modrinth",
+    })).unwrap()).collect();
+    let result = c8_runtime().block_on(crate::resource_updates::update_resources_for_state(
+        &state, "fabric-test".into(), None, updates,
+    )).unwrap();
+    assert_eq!(result.failed, [0, 1]);
+    assert!(result.failure.is_some());
+    assert!(resource_transactions::history(&directory).unwrap().is_empty());
+    drop(state);
+    cleanup_fixture(root);
+}
+
+#[test]
+fn aurora_one_update_selection_keeps_only_successes_and_undoes_them_together() {
+    let (root, state) = resource_fixture();
+    let directory = mods(&state);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("Aurora.jar"), b"first").unwrap();
+    fs::write(directory.join("Night.jar.disabled"), b"second").unwrap();
+    fs::write(directory.join("Sky.jar"), b"unchanged").unwrap();
+    let original = crate::file_inventory::collect_files(&directory).unwrap();
+    let cdn = RangeServer::new(vec![Scripted::ok(b"bright", "\"a\""), Scripted::ok(b"dark", "\"b\"")]);
+    let version = |name: &str, project: &str, day, bytes: &[u8]| {
+        let mut value = modrinth_version(name, day, &cdn, bytes);
+        value["project_id"] = project.into();
+        value["name"] = project.into();
+        value
+    };
+    let local = json(serde_json::json!({
+        format!("{:x}", Sha512::digest(b"first")): version("a", "Aurora", 1, b"first"),
+        format!("{:x}", Sha512::digest(b"second")): version("b", "Night", 1, b"second"),
+        format!("{:x}", Sha512::digest(b"bright")): version("bright", "Aurora", 2, b"bright"),
+    }));
+    let api = RangeServer::new(vec![
+        local.clone(), json(version("bright", "Aurora", 2, b"bright")),
+        local.clone(), local, json(version("dark", "Night", 2, b"dark")),
+    ]);
+    let endpoints = Endpoints::set(&state, &api, &cdn);
+    let runtime = c8_runtime();
+    let requests = [("Aurora.jar", "bright"), ("Sky.jar", "unknown"), ("Night.jar.disabled", "dark")];
+    let updates = requests.iter().map(|(file, id)| serde_json::from_value(serde_json::json!({
+        "fileName": file, "resourceType": "mod", "newVersionId": id, "source": "modrinth",
+    })).unwrap()).collect();
+    let failures = runtime.block_on(crate::resource_updates::update_resources_for_state(
+        &state, "fabric-test".into(), None, updates,
+    )).unwrap().failed;
+    assert_eq!(failures, [1]);
+    assert_eq!(fs::read(directory.join("bright.jar")).unwrap(), b"bright");
+    assert_eq!(fs::read(directory.join("dark.jar.disabled")).unwrap(), b"dark");
+    assert_eq!(fs::read(directory.join("Sky.jar")).unwrap(), b"unchanged");
+    let rows = resource_transactions::history(&directory).unwrap();
+    assert_eq!(rows.len(), 1, "one selection should make one undoable update");
+    let row = serde_json::to_value(&rows[0]).unwrap();
+    assert_eq!(row["items"][0]["name"], "Aurora");
+    assert_eq!(row["items"][1]["name"], "Night");
+    assert_eq!(row["items"].as_array().unwrap().len(), 2);
+    crate::resource_history::batch::rollback(
+        directory.parent().unwrap(), rows[0].update_id.strip_prefix("batch/").unwrap(), None,
+    ).unwrap();
+    assert_eq!(crate::file_inventory::collect_files(&directory).unwrap(), original);
     drop(endpoints);
     drop(state);
     cleanup_fixture(root);

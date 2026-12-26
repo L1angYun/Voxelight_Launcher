@@ -173,6 +173,7 @@ commands.allow = [
   "check_resource_updates",
   "cancel_resource_checks",
   "update_resource",
+  "update_resources",
   "list_resource_update_history",
   "rollback_resource_update",
   "clear_resource_update_history",

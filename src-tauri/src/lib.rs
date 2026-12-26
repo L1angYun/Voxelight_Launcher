@@ -472,6 +472,7 @@ pub fn run() {
             resource_updates::check_resource_updates,
             resource_updates::cancel_resource_checks,
             resource_updates::update_resource,
+            resource_updates::update_resources,
             resource_updates::list_resource_update_history,
             resource_updates::rollback_resource_update,
             resource_updates::clear_resource_update_history,

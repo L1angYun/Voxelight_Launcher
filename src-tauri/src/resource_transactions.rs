@@ -591,6 +591,7 @@ where
             dependency_count,
             changed_count: 0,
             already_installed: true,
+            kept_files: Vec::new(),
         });
     }
     let entries = entries.as_slice();
@@ -700,6 +701,7 @@ where
         dependency_count,
         changed_count: changed,
         already_installed: false,
+        kept_files: entries.iter().filter_map(|entry| entry.keep.clone()).collect(),
     })
 }
 
@@ -1420,6 +1422,7 @@ async fn install_from_scan(
             dependency_count: entries.len().saturating_sub(1),
             changed_count: 0,
             already_installed: true,
+            kept_files: Vec::new(),
         });
     }
     // Parts live beside the game folder, not in next/: they outlive a failed stage.

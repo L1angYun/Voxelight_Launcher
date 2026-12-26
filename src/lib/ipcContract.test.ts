@@ -54,6 +54,7 @@ describe("Tauri IPC registration contract", () => {
       "check_resource_updates",
       "cancel_resource_checks",
       "update_resource",
+      "update_resources",
       "list_resource_update_history",
       "recover_resource_update",
       "recover_instance_restore",
