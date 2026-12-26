@@ -39,16 +39,28 @@ export function useWindowClose(canClose: () => Promise<boolean>, onFailure: () =
           closing = false;
           return;
         }
-        // Modal dialogs escape inherited inertness. Freeze them too and
-        // preserve anything that was already inert before this attempt.
-        const editing = [document.body, ...document.querySelectorAll("dialog[open]")]
-          .filter((element) => !element.hasAttribute("inert"));
-        for (const element of editing) element.setAttribute("inert", "");
+        // Modal dialogs escape inherited inertness. A pending crash report
+        // can open one even after the native close has been approved.
+        const frozen = new Set<Element>();
+        const freeze = (element: Element) => {
+          if (element.hasAttribute("inert")) return;
+          frozen.add(element);
+          element.setAttribute("inert", "");
+        };
+        freeze(document.body);
+        document.querySelectorAll("dialog[open]").forEach(freeze);
+        const dialogs = new MutationObserver((changes) => {
+          for (const { target } of changes) {
+            if (target instanceof HTMLDialogElement && target.open) freeze(target);
+          }
+        });
+        dialogs.observe(document.body, { subtree: true, attributeFilter: ["open"] });
         const stopShortcut = (event: KeyboardEvent) => event.stopImmediatePropagation();
         window.addEventListener("keydown", stopShortcut, true);
         restore = () => {
           window.removeEventListener("keydown", stopShortcut, true);
-          editing.forEach((element) => element.removeAttribute("inert"));
+          dialogs.disconnect();
+          frozen.forEach((element) => element.removeAttribute("inert"));
         };
         await win.emitTo(win.label, "launcher://close-approved");
       } catch {

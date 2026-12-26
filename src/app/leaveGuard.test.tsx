@@ -19,6 +19,7 @@ import {
   type LeaveGuardSaveResult,
 } from "./leaveGuard";
 import { AppShell } from "./App";
+import { Dialog } from "../components/ui/Dialog";
 
 const close = vi.hoisted(() => ({
   enabled: false,
@@ -411,6 +412,24 @@ describe("leave guard", () => {
     await act(async () => { request(); });
     expect(close.finish).toHaveBeenCalledTimes(2);
     expect(document.body.hasAttribute("inert")).toBe(false);
+  });
+
+  it("keeps a late Aurora crash report inert until a blocked close restores interaction", async () => {
+    close.enabled = true;
+    const report = (open: boolean) => <LeaveGuardProvider>
+      <Dialog open={open} title="Aurora crash report" onOpenChange={() => {}} />
+    </LeaveGuardProvider>;
+    await render(report(false));
+    await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+    expect(document.body.hasAttribute("inert")).toBe(true);
+
+    // The diagnosis can arrive while native shutdown is still stopping servers.
+    await render(report(true));
+    const late = dialog()!;
+    expect(late.hasAttribute("inert")).toBe(true);
+    await act(async () => { close.blocked(); });
+    expect(late.open).toBe(true);
+    expect(late.hasAttribute("inert")).toBe(false);
   });
 
   it("replays an early Aurora close only after native registration is acknowledged", async () => {

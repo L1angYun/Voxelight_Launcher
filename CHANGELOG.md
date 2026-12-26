@@ -22,7 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Crash reports can name a missing mod when the loader lists it in a separate warning.
 - Updates now wait briefly if another program is reading the launcher. If an update stops after the launcher closes, it reopens and tells you why.
 - Closing the launcher no longer waits indefinitely for Windows to clear notifications.
-- Closing the window now lets settings finish saving and asks what to do with unsaved changes.
+- Closing the window now lets settings finish saving and asks what to do with unsaved changes. Crash reports that open during shutdown ignore clicks until the other controls are available again.
 - The launcher stays open if it cannot save your play time or confirm that your servers have stopped.
 - On Windows, you can now drag files from deeply nested folders into the launcher even when the path is 260 characters or longer.
 
