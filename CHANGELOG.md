@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 0.8.0-beta.8
+
+### Fixed
+
+- Starting the same game again cancels its pending crash report. Opening the full log page then shows the new run without analyzing it again.
+
 ## [0.8.0-beta.7] - 2026-12-25
 
 ### Changed

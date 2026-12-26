@@ -159,11 +159,15 @@ export function InstanceDetailPage({
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
   const { notify } = useToast();
-  const { run, stop, config, refresh, running: runningGames = [] } = useLauncher();
+  const { run, stop, config, refresh, running: runningGames = [], lastGameId } = useLauncher();
   const [tab, setTab] = useState<InstanceTab>(tabRequest?.tab ?? "overview");
   // The request whose crash report is still to be shown. Coming back to the logs later shows only the log.
-  const [report, setReport] = useState(tabRequest?.report ? tabRequest.id : 0);
-  const reportTaken = useCallback((taken: number) => setReport((current) => current === taken ? 0 : current), []);
+  const gameId = runningGames.find((game) => game.instanceId === instance.id)?.gameId
+    ?? lastGameId?.(instance.versionId, instance.id);
+  const [report, setReport] = useState(tabRequest?.report ? { id: tabRequest.id, gameId } : null);
+  const reportTaken = useCallback((taken: number) => setReport((current) => current?.id === taken ? null : current), []);
+  // A restart also cancels the handoff to the full page, even before the logs mount.
+  if (report && report.gameId !== gameId) setReport(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dependants, setDependants] = useState<string[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -217,7 +221,7 @@ export function InstanceDetailPage({
   const changeTab = useCallback((next: InstanceTab, reportId = 0) => {
     const open = () => {
       setTab(next);
-      setReport(reportId);
+      setReport(reportId ? { id: reportId, gameId } : null);
     };
     const allowed = next === tab || (discardGuard?.confirm() ?? true);
     if (allowed === true) {
@@ -225,7 +229,7 @@ export function InstanceDetailPage({
       return;
     }
     void allowed.then((ok) => { if (ok && shownId.current === instance.id) open(); });
-  }, [discardGuard, instance.id, tab]);
+  }, [discardGuard, gameId, instance.id, tab]);
   // The control that asks for the settings leaves with its section, so the focus goes to their tab.
   const openInstanceSettings = () => {
     document.getElementById("instance-tab-settings")?.focus({ preventScroll: true });
@@ -244,7 +248,7 @@ export function InstanceDetailPage({
   if (stateInstanceId !== instance.id) {
     setStateInstanceId(instance.id);
     if (mode !== "drawer") setTab("overview");
-    setReport(0);
+    setReport(null);
     setDeleteOpen(false);
     setDeleteBusy(false);
     setDependants([]);
@@ -445,7 +449,7 @@ export function InstanceDetailPage({
         </Button>
       )}
       {mode === "drawer" && onOpenFullPage ? (
-        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={() => onOpenFullPage(tab, report > 0)} />
+        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={() => onOpenFullPage(tab, report !== null)} />
       ) : null}
       <MenuButton
         key={instance.id}
@@ -565,7 +569,7 @@ export function InstanceDetailPage({
                   key={instance.id}
                   versionId={instance.versionId}
                   instanceId={instance.id}
-                  report={report}
+                  report={report?.id}
                   onReportTaken={reportTaken}
                 />
               ) : null}
