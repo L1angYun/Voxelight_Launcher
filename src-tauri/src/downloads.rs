@@ -1078,8 +1078,11 @@ impl DownloadControl {
         let mut refusal: Option<&'static str> = None;
         let mut resumable = std::collections::HashSet::new();
         let tasks = self.mutate_saved(|state| {
-            if expected_revision.is_some_and(|rev| rev != state.revision)
-                || state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued"))
+            if expected_revision.is_some_and(|rev| rev != state.revision) {
+                refusal = Some(crate::errors::downloads::HISTORY_CHANGED);
+                return None;
+            }
+            if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued"))
             {
                 refusal = Some(BUSY);
                 return None;

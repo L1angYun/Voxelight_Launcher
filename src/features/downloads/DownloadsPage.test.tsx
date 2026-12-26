@@ -930,6 +930,23 @@ describe("download task center", () => {
     expect(left ? queryButton(left, "Clear history") : null).toBeNull();
   });
 
+  it("refreshes a missed Aurora snapshot before asking for a new clear decision", async () => {
+    currentTasks = [task({ id: "done", status: "completed" })];
+    await render();
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "clear_download_history") throw new LauncherError("download.historyChanged");
+      return normal(name, args);
+    });
+    currentTasks.push(task({ id: "later", status: "failed" }));
+    ++revision;
+    await act(async () => button(container, "Clear history").click());
+    expect(container.textContent).toContain("Download history changed");
+    await act(async () => button(container, "Clear history").click());
+    expect(confirmMock).toHaveBeenCalledTimes(2);
+    expect(commandMock).toHaveBeenCalledWith("clear_download_history", { expectedRevision: revision });
+  });
+
   it("shows a bulk clear refusal through the existing error display", async () => {
     currentTasks = [task({ id: "failed-busy", status: "failed", stage: "failed" })];
     await render();

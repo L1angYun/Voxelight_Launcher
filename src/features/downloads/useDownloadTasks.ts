@@ -182,8 +182,8 @@ export function useDownloadTasks(): DownloadTasksModel {
     setRates(nextRates);
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (!mounted.current || refreshing.current) return;
+  const refresh = useCallback(async (force = false) => {
+    if (!mounted.current || (refreshing.current && !force)) return;
     const request = ++refreshRequest.current;
     const session = lifecycle.current;
     const current = () => lifecycle.current === session && request === refreshRequest.current;
@@ -295,7 +295,9 @@ export function useDownloadTasks(): DownloadTasksModel {
       if (lifecycle.current === session) await refresh();
       return { ...result, tasks: Math.min(result.tasks, clearable) };
     } catch (cause) {
-      if (lifecycle.current === session) setError(normalizeError(cause));
+      const error = normalizeError(cause);
+      if (lifecycle.current === session && error.code === "download.historyChanged") await refresh(true);
+      if (lifecycle.current === session) setError(error);
       return null;
     } finally {
       if (lifecycle.current === session) {

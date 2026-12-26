@@ -105,6 +105,7 @@
       "notFound": "This task no longer exists. Refresh and try again.",
       "retryUnsupported": "Return to the content, modpack, or backup page to run this task again. Verified files will be reused.",
       "active": "This task is still running or queued.",
+      "historyChanged": "Download history changed. Review the list and confirm again.",
       "busy": "A download is still running or queued. Wait for it to finish before clearing.",
       "alreadyRetried": "This task was already retried. Use the newer task instead."
     }

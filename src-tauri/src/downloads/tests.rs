@@ -1026,7 +1026,7 @@ fn aurora_history_changed_after_confirmation_keeps_all_rows() {
     let next = control.begin_recorded("install", "1.20.1", "Aurora", None, RetryRequest::Install { version_id: "1.20.1".into() }).unwrap();
     control.finish(&next, Some("failed"));
     let result = control.clear_history_if(&[], true, Some(seen), || true);
-    assert!(matches!(result, Err(error) if error == BUSY));
+    assert_eq!(crate::errors::AppError::from(result.err().unwrap()).code, "download.historyChanged");
     assert_eq!(journal.load().list().len(), 2);
 }
 

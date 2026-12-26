@@ -106,6 +106,7 @@
       "notFound": "Esta tarea ya no existe. Actualiza e inténtalo de nuevo.",
       "retryUnsupported": "Vuelve a la página de contenido, modpack o copia de seguridad para ejecutar de nuevo esta tarea. Se reutilizarán los archivos verificados.",
       "active": "Esta tarea sigue en curso o en cola.",
+      "historyChanged": "El historial de descargas ha cambiado. Revisa la lista y vuelve a confirmar.",
       "busy": "Todavía hay una descarga en curso o en cola. Espera a que termine antes de limpiar.",
       "alreadyRetried": "Esta tarea ya se reintentó. Usa la tarea más reciente."
     }
