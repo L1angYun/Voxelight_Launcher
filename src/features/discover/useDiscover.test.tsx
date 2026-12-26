@@ -130,6 +130,14 @@ it("keeps the Aurora batch after an unrelated profile refresh", async () => {
   expect(vi.mocked(command).mock.calls.filter(([name]) => name === "install_resource")).toHaveLength(2);
 });
 
+it("retains Aurora pins through a failed background profile lookup", async () => {
+  const release = await startAuroraQueue();
+  vi.mocked(command).mockRejectedValueOnce(new Error("Aurora unavailable"));
+  await act(async () => recheckInstanceGameVersions());
+  await act(async () => release());
+  expect(vi.mocked(command).mock.calls.filter(([name]) => name === "install_resource")).toHaveLength(2);
+});
+
 it("stops the Aurora batch when the resolved loader changes", async () => {
   const release = await startAuroraQueue();
   vi.mocked(command).mockResolvedValueOnce({ gameVersion: "1.21.1", loader: null });

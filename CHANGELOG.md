@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A temporary profile lookup failure no longer stops an approved Discover batch.
+
 - Closing the launcher asks before stopping the remaining Discover installations.
 
 - The Discover target stays fixed while a batch installs, even with the queue minimized.

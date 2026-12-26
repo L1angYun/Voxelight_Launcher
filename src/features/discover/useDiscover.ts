@@ -173,7 +173,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const [modpack, setModpack] = useState<{ project: ResourceProject; source: ResourceSource }>();
   const closeModpack = useCallback(() => setModpack(undefined), []);
   const [targetFlow, setTargetFlow] = useState<ResourceTargetFlow>();
-  const [resolvedContext, setResolvedContext] = useState<{ key: string; value?: ResourceContext }>();
+  const [resolvedContext, setResolvedContext] = useState<{ key: string; profileKey: string; value?: ResourceContext }>();
   const [installed, setInstalled] = useState<ReadonlySet<string>>(() => new Set());
   const [installingKey, setInstallingKey] = useState<string>();
   /** The project and the instance whose install just finished; the row says so for a moment. */
@@ -197,7 +197,8 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const dependencyCounts = useRef<Map<string, number>>(new Map());
   const filterKey = bound ? "bound" : matchInstance ? "match" : `${gameVersion}\u0000${loader}`;
   const revision = useInstanceProfileRevision();
-  const selectionKey = JSON.stringify([targetVersionId, targetInstanceId, targetInstance?.loader, targetInstance?.loaderVersion, revision]);
+  const profileKey = JSON.stringify([targetVersionId, targetInstanceId, targetInstance?.gameDirectory, targetInstance?.loader, targetInstance?.loaderVersion]);
+  const selectionKey = JSON.stringify([profileKey, revision]);
   const shelf = source + ":" + resourceType;
   const saved = favorites[shelf];
   const contextKey = JSON.stringify([source, resourceType, search, sort, selectionKey, filterKey, favoritesOnly]);
@@ -314,7 +315,10 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
         catch { /* A missing target must not block browsing. */ }
       }
       if (!current()) return;
-      setResolvedContext({ key: selectionKey, value });
+      // A failed background lookup is not evidence of a changed loader.
+      // Keep the last answer for this destination until a retry resolves it.
+      setResolvedContext(previous => !value && previous?.profileKey === profileKey
+        ? previous : { key: selectionKey, profileKey, value });
       // Matching keeps the source query on the target's resolved pair; unlocked filters use their own values.
       const searchGameVersion = bound || matchInstance ? value?.gameVersion ?? "" : gameVersion;
       const selectedLoader = bound || matchInstance ? value?.loader ?? "vanilla" : loader;
@@ -343,7 +347,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       if (current()) { blocked.current = false; setRequestState(current => ({ ...current, pending: false })); }
     });
     return () => { ++searchGeneration.current; ++pageGeneration.current; };
-  }, [bound, closeProject, contextKey, favoritesOnly, favoritesOnly ? saved : undefined, gameVersion, loader, matchInstance, resourceType, retryNonce, search, selectionKey, sort, source, targetInstanceId, targetVersionId]);
+  }, [bound, closeProject, contextKey, favoritesOnly, favoritesOnly ? saved : undefined, gameVersion, loader, matchInstance, profileKey, resourceType, retryNonce, search, selectionKey, sort, source, targetInstanceId, targetVersionId]);
 
   const loadMore = useCallback(async () => {
     if (loading || loadingMoreRef.current) return;
@@ -559,7 +563,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     instance: callbacks.boundInstanceId ? boundInstance : targetInstance,
     // Keep the last resolved profile during a refresh. A different resolved
     // game version or loader invalidates the batch, a reload by itself does not.
-    bound, profile: resolvedContext?.value, installingKey, busy: Boolean(installingKey || targetFlow?.open || modpack),
+    bound, profile: resolvedContext?.profileKey === profileKey ? resolvedContext.value : undefined, installingKey, busy: Boolean(installingKey || targetFlow?.open || modpack),
     onError: cause => reportFeedback({ error: normalizeError(cause), kind: "error" }),
     onSuccess: count => reportNotice("queueInstalled", { count }),
     cancel: () => cancelInstall(QUEUE_FLOW_ID),
