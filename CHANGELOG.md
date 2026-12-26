@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A successful session refresh no longer shows a sign-in warning if the library fails to reload.
 - The Accounts character preview pauses when a game is running and you switch away from the launcher.
 - Turning on Lite releases the character preview’s graphics resources even after you leave Home.
 - Slow game logs can finish loading. Live checks pause while the launcher is hidden and resume when you return.

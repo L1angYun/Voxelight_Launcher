@@ -65,7 +65,12 @@ export function AccountList({
           : "remove_account";
       await command(commandName, { accountId: account.id });
       if (action !== "select") onSessionChecked(account.id, false);
-      await onChanged();
+      try {
+        await onChanged();
+      } catch (cause) {
+        setError(accountErrorText(cause, t));
+        return;
+      }
       if (action === "refresh") setNotice(t("accounts:notice.sessionRefreshed", { name: account.username }));
     } catch (cause) {
       const failure = normalizeError(cause);

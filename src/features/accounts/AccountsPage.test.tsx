@@ -1129,6 +1129,14 @@ describe("account list actions", () => {
     expect(dialog?.querySelector("[data-confirm-accept]")?.textContent?.trim()).toBe("Remove");
   });
 
+  it("keeps a verified Aurora session after a failed library reload", async () => {
+    await render();
+    vi.mocked(mockLauncher.reload).mockRejectedValueOnce({ code: "storage.unavailable" });
+    await click("Refresh CyanFixture’s session");
+    expect(mockLauncher.reload).toHaveBeenCalledOnce();
+    expect(container.textContent).not.toContain("Session not verified");
+  });
+
   it("flags a row whose session refresh failed until a later refresh succeeds", async () => {
     commandMock.mockImplementationOnce(async () => {
       throw { code: "auth.credentialsRejected", params: {} };
