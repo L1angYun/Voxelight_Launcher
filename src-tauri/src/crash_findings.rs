@@ -967,10 +967,10 @@ fn surroundings(text: &str, without_later_warnings: &str, arguments: &str, mods:
     if let Some(found) = wrong_java(text, mods) { return Some(found); }
     // A file that cannot be opened need not be damaged.
     if let Some(found) = denied(without_later_warnings, game) { return Some(found); }
-    if let Some(name) = between(text, "Failed loading config file ", " of type ").filter(|name| stays_inside(name)) {
-        let id = after(text, " for modid ").map(|rest| words(first_line(rest)).next().unwrap_or_default().to_owned());
+    if let Some(name) = between(without_later_warnings, "Failed loading config file ", " of type ").filter(|name| stays_inside(name)) {
+        let id = after(without_later_warnings, " for modid ").map(|rest| words(first_line(rest)).next().unwrap_or_default().to_owned());
         let owner = id.as_deref().map(|id| mods.known(id).name);
-        let server = text.contains(" of type SERVER ");
+        let server = without_later_warnings.contains(" of type SERVER ");
         let file = if server { name.to_owned() } else { format!("config/{name}") };
         return Some(Finding::about(Cause::BrokenConfig, name).in_file(&file).detail(owner));
     }

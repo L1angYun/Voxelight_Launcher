@@ -456,7 +456,8 @@ fn aurora_prefers_the_fatal_operation_to_a_later_io_warning() {
     let crash = "[12:00:00] [Render thread/ERROR]: Unreported exception thrown!\njava.lang.IllegalStateException: x\n\tat net.aurora.lib.Shapes.a(Shapes.java:1)\n";
     let denied = "[12:00:01] [Render thread/WARN]: Failed to save options\njava.nio.file.AccessDeniedException: D:\\Aurora\\options.txt\n";
     let full = "[12:00:01] [IO-Worker-3/WARNING]: Failed to store chunk [12, -7]\njava.io.IOException: No space left on device\n";
-    for warning in [denied, full] {
+    let config = "[12:00:01] [main/WARN]: Closing\nnet.minecraftforge.fml.config.ConfigFileTypeHandler$ConfigLoadingException: Failed loading config file sophisticatedbackpacks-common.toml of type COMMON for modid sophisticatedbackpacks\nCaused by: java.nio.file.AccessDeniedException: D:\\Aurora\\config\\sophisticatedbackpacks-common.toml\n";
+    for warning in [denied, full, config] {
         let found = pack.log(&format!("{crash}{warning}"));
         assert_eq!((cause(&found), subject(&found)), (Some(Cause::ModFailed), "Aurora Lib"));
     }
@@ -467,6 +468,7 @@ fn aurora_prefers_the_fatal_operation_to_a_later_io_warning() {
     let unknown = "[12:00:00] [main/ERROR]: Minecraft has crashed!\n";
     assert_eq!(cause(&pack.log(&format!("{unknown}{full}"))), Some(Cause::DiskFull));
     assert_eq!(cause(&pack.log(&format!("{unknown}{denied}"))), Some(Cause::NoAccess));
+    assert_eq!(cause(&pack.log(&format!("{unknown}{config}"))), Some(Cause::NoAccess));
     // A genuine write failure in the fatal chain still explains a mod frame.
     let write = "Caused by: java.io.UncheckedIOException: java.io.IOException: No space left on device\n";
     assert_eq!(cause(&pack.log(&format!("{crash}{write}{denied}"))), Some(Cause::DiskFull));
