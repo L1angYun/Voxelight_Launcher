@@ -8,7 +8,7 @@
 .vx-character-canvas[data-character-spin="true"] .vx-character-canvas__mount canvas[data-spin="dragging"] { cursor: grabbing; }
 .vx-character-canvas__error {
   position: absolute;
-  inset: auto 12px 12px;
+  inset: auto var(--space-3) var(--space-3);
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -11,6 +11,15 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("CSS custom properties", () => {
+  it.each([
+    ["visual/character/character.css", "inset: auto var(--space-3) var(--space-3)"],
+    ["design/global.css", "--vx-range-track: var(--control-groove)"],
+    ["design/controls.css", "--vx-range-track: var(--control-groove)"],
+    ["features/library/library-grid.css", "--vx-library-folder-icon: var(--icon-lg)"],
+  ])("keeps matching Aurora geometry on shared tokens in %s", (file, declaration) => {
+    expect(readFileSync(join("src", file), "utf8").includes(declaration)).toBe(true);
+  });
+
   it("never reads a variable without a fallback that nothing defines", () => {
     const files = sourceFiles("src");
     const defined = new Set<string>();

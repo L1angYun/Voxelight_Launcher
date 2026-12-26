@@ -78,7 +78,7 @@ input[type="checkbox"], input[type="radio"] { width: var(--check-size); height: 
  * as an unapproved control height; the resolved values are still the tokens.
  */
 input[type="range"] {
-  --vx-range-track: 6px;
+  --vx-range-track: var(--control-groove);
   appearance: none;
   -webkit-appearance: none;
   min-height: var(--control-sm);

@@ -100,7 +100,7 @@ textarea::placeholder { color: var(--text-tertiary); opacity: 1; }
    share one quiet control. calc() keeps the control-height guard happy; the
    resolved values are still the icon and local track tokens. */
 input[type="range"] {
-  --vx-range-track: 6px;
+  --vx-range-track: var(--control-groove);
   appearance: none;
   -webkit-appearance: none;
   min-height: var(--control-sm);

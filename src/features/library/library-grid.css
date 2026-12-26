@@ -11,7 +11,7 @@
        clear of the scrollbar. */
     width: min(100vw, var(--content-max));
     --vx-library-strip-h: 40px; --vx-library-card-h: 172px; --vx-library-list-h: 64px;
-    --vx-library-empty-h: 360px; --vx-library-folder-icon: 20px;
+    --vx-library-empty-h: 360px; --vx-library-folder-icon: var(--icon-lg);
     --vx-library-list-loader-w: 112px; --vx-library-list-version-w: 96px;
     --vx-library-list-playtime-w: 96px; --vx-library-list-date-w: 120px;
     --vx-library-list-status-w: 112px; --vx-library-select-w: var(--field-width-sm);
