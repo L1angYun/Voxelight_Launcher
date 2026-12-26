@@ -155,6 +155,8 @@ pub struct ResourceUpdate {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceHistory {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<crate::resource_history::batch::Item>,
     pub update_id: String,
     pub name: String,
     pub created_at: String,
@@ -1267,6 +1269,7 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
 }
 
 pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
+    crate::resource_history::batch::require_idle(game)?;
     crate::resource_deletion::require_no_deletions(game)?;
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
@@ -1292,7 +1295,9 @@ pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
-    crate::resource_deletion::require_no_deletions(directory.parent().ok_or("资源目录无效")?)?;
+    let game = directory.parent().ok_or("资源目录无效")?;
+    crate::resource_history::batch::require_idle(game)?;
+    crate::resource_deletion::require_no_deletions(game)?;
     if read_history(directory, true)?.iter().any(|entry| entry.can_recover) {
         return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
     }
@@ -1722,6 +1727,24 @@ pub(super) fn history(directory: &Path) -> Result<Vec<ResourceHistory>, String> 
     for row in &mut rows {
         row.size_bytes = crate::resource_history::folder_size(&root.join(&row.update_id));
     }
+    // The workspace merges the three kinds. Return each instance-wide
+    // transaction once, even when its files span several kinds.
+    if directory.ends_with("mods") {
+        let game = directory.parent().ok_or("Invalid game folder")?;
+        for (batch, transaction) in crate::resource_history::batch::list(game)? {
+            rows.push(ResourceHistory {
+                update_id: format!("{}{}", crate::resource_history::batch::PREFIX, batch.id),
+                name: batch.items[0].name.clone(),
+                created_at: batch.created_at,
+                can_recover: matches!(batch.status.as_str(), "committing" | "rollingBack"),
+                status: batch.status,
+                projects: batch.items.iter().flat_map(|item| item.projects.iter().cloned()).collect(),
+                size_bytes: crate::resource_history::folder_size(&transaction),
+                items: batch.items,
+            });
+        }
+        rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    }
     Ok(rows)
 }
 
@@ -1756,6 +1779,7 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
             Some(Recovery::Rollback) => false,
         };
         Ok(Some(ResourceHistory {
+            items: Vec::new(),
             can_recover,
             update_id: journal.id,
             name: journal.name,

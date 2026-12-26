@@ -10,6 +10,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, io::{self, BufReader, ErrorKind, Read}, path::{Path, PathBuf}, time::{Duration, Instant, SystemTime}};
 
+pub(crate) mod batch;
+
 /// The record of one update, saved before anything of the live folder moves.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -349,10 +351,19 @@ pub(crate) fn tidy(directory: &Path) {
 }
 
 fn tidy_within(directory: &Path, time: Duration) {
-    let started = Instant::now();
     let Ok(root) = history_root(directory) else { return };
-    sweep_removed(&root);
-    let updates = finished_updates(&root).unwrap_or_else(|error| {
+    tidy_root(&root, Some(directory), time);
+}
+
+pub(crate) fn tidy_batches(game: &Path) {
+    let Ok(root) = batch::batch_root(game) else { return };
+    tidy_root(&root, None, TIDY_TIME);
+}
+
+fn tidy_root(root: &Path, directory: Option<&Path>, time: Duration) {
+    let started = Instant::now();
+    sweep_removed(root);
+    let updates = finished_updates(root).unwrap_or_else(|error| {
         eprintln!("[voxelight/resources] cannot read {}: {error}", root.display());
         Vec::new()
     });
@@ -363,14 +374,15 @@ fn tidy_within(directory: &Path, time: Duration) {
         let count = if *end == UpdateEnd::Undoable { &mut undoable } else { &mut closed };
         *count += 1;
         let result = if *count > KEPT_UPDATES && ran.elapsed().is_ok_and(|age| age > KEPT_FOR) {
-            remove(&root, transaction).map(drop)
-        } else if transaction.join(TRIMMED).is_file() || reduced && started.elapsed() >= time {
-            Ok(())
-        } else {
+            remove(root, transaction).map(drop)
+        } else if let Some(directory) = directory.filter(|_| !transaction.join(TRIMMED).is_file()
+            && (!reduced || started.elapsed() < time)) {
             reduced = true;
             read_journal(&transaction.join("journal.json"), directory)
                 .map_err(io::Error::other)
                 .and_then(|journal| trim(transaction, &journal))
+        } else {
+            Ok(())
         };
         if let Err(error) = result {
             eprintln!("[voxelight/resources] cannot reduce {}: {error}", transaction.display());
@@ -399,16 +411,26 @@ pub struct ClearedHistory {
 /// Removes every update that ended from the history of `directory`. An interrupted one stays: it
 /// can hold the only copy of the folder.
 pub(crate) fn clear(directory: &Path) -> Result<ClearedHistory, String> {
-    let root = history_root(directory)?;
-    if !ordinary_folder(&root) {
+    let mut result = clear_root(&history_root(directory)?)?;
+    // The workspace asks once per kind. Count the instance-wide bucket once.
+    if directory.ends_with("mods") {
+        let batches = clear_root(&batch::batch_root(directory.parent().ok_or("Invalid game folder")?)?)?;
+        result.removed += batches.removed;
+        result.freed_bytes = result.freed_bytes.saturating_add(batches.freed_bytes);
+    }
+    Ok(result)
+}
+
+fn clear_root(root: &Path) -> Result<ClearedHistory, String> {
+    if !ordinary_folder(root) {
         return Ok(ClearedHistory::default());
     }
-    let held = hold(&root)?;
-    sweep_removed(&root);
+    let held = hold(root)?;
+    sweep_removed(root);
     let mut cleared = ClearedHistory::default();
     let mut failure = None;
-    for (transaction, ..) in finished_updates(&root).map_err(|error| error.to_string())? {
-        match remove(&root, &transaction) {
+    for (transaction, ..) in finished_updates(root).map_err(|error| error.to_string())? {
+        match remove(root, &transaction) {
             Ok(freed) => {
                 cleared.removed += 1;
                 cleared.freed_bytes = cleared.freed_bytes.saturating_add(freed);
@@ -418,7 +440,7 @@ pub(crate) fn clear(directory: &Path) -> Result<ClearedHistory, String> {
     }
     drop(held);
     // Refused while something is left.
-    if fs::remove_dir(&root).is_ok() {
+    if fs::remove_dir(root).is_ok() {
         let _ = root.parent().map(fs::remove_dir);
     }
     failure.map_or(Ok(cleared), Err)
