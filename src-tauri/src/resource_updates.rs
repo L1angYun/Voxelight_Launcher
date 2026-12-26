@@ -280,13 +280,15 @@ pub(crate) async fn update_resources_for_state(
     let directory = history_target(state, &version_id, instance_id.as_deref(), ResourceKind::parse(&first.resource_type)?)?;
     let game = directory.parent().ok_or("Invalid game folder")?;
     crate::resource_transactions::require_no_resource_transaction(game)?;
-    let task = state.control.begin("resource-update", &first.file_name, "更新资源及必需前置")?;
+    let total = updates.len();
+    let task = state.control.begin("resource-update", &format!("batch:{total}"), "更新资源及必需前置")?;
     let result = stage_updates(state, &version_id, instance_id.as_deref(), game, updates).await;
     let failure = match &result {
         Ok(done) => done.failure.as_ref(),
         Err(error) => Some(error),
     };
-    state.control.finish(&task, failure.map(|error| error.detail.as_deref().unwrap_or(&error.code)));
+    let target = result.as_ref().ok().map(|outcome| format!("batch:{total}:{}", outcome.failed.len()));
+    state.control.finish_with_target(&task, failure.map(|error| error.detail.as_deref().unwrap_or(&error.code)), target);
     result
 }
 

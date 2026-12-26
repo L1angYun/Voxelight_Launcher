@@ -2488,6 +2488,8 @@ fn aurora_one_update_selection_keeps_only_successes_and_undoes_them_together() {
         &state, "fabric-test".into(), None, updates,
     )).unwrap().failed;
     assert_eq!(failures, [1]);
+    let task = state.control.list().into_iter().find(|job| job.kind == "resource-update").unwrap();
+    assert_eq!(task.target, "batch:3:1");
     assert_eq!(fs::read(directory.join("bright.jar")).unwrap(), b"bright");
     assert_eq!(fs::read(directory.join("dark.jar.disabled")).unwrap(), b"dark");
     assert_eq!(fs::read(directory.join("Sky.jar")).unwrap(), b"unchanged");

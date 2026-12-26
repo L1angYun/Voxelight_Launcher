@@ -1310,9 +1310,18 @@ impl DownloadControl {
 
     /// Returns true when cancellation took precedence over a failure.
     pub fn finish(&self, id: &str, error: Option<&str>) -> bool {
+        self.finish_with_target(id, error, None)
+    }
+
+    // Publish the final counts with the terminal status. A notification
+    // can observe the finished job before the Library refreshes its rows.
+    pub(crate) fn finish_with_target(&self, id: &str, error: Option<&str>, target: Option<String>) -> bool {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             let task = state.live.remove(id)?;
+            if let Some(target) = target {
+                job.target = target;
+            }
             job.network_bytes = task.network_bytes;
             // Session cancellation can also set this signal outside the scheduler.
             let previous = task.signal.send_replace(RunSignal::Finished);
