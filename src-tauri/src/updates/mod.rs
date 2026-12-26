@@ -859,7 +859,6 @@ pub(crate) async fn install_launcher_update_and_exit(
                 return Err(AppError::new("update.handOffFailed").with_detail(error));
             }
             staged.update.hand_off();
-            state.control.unbind_events();
             // Keep the locks and the INSTALLING state for the rest of this process's life.
             std::mem::forget(gate);
             app.exit(0);
