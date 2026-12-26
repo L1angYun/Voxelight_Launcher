@@ -1803,11 +1803,12 @@ pub(super) fn history(directory: &Path) -> Result<Vec<ResourceHistory>, String> 
                     continue;
                 }
             };
+            let cleanup = batch.cleanup_pending(game);
             rows.push(ResourceHistory {
                 update_id: format!("{}{}", crate::resource_history::batch::PREFIX, batch.id),
                 name: batch.items[0].name.clone(),
                 created_at: batch.created_at,
-                can_recover: matches!(batch.status.as_str(), "committing" | "rollingBack"),
+                can_recover: cleanup || matches!(batch.status.as_str(), "committing" | "rollingBack"),
                 status: batch.status,
                 projects: batch.items.iter().flat_map(|item| item.projects.iter().cloned()).collect(),
                 size_bytes: crate::resource_history::folder_size(&transaction),

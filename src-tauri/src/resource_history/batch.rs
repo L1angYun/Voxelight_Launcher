@@ -367,7 +367,17 @@ impl Batch {
             recover_locked(game, &self.id)?;
             return Err(error);
         }
-        unblock_launch(game, &self.id).map_err(unavailable)
+        // The terminal journal and files are durable. A locked launch marker
+        // is now a retryable cleanup, never a reason to replay the update.
+        if let Err(error) = unblock_launch(game, &self.id) {
+            eprintln!("[voxelight/resources] launch marker cleanup pending: {error}");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn cleanup_pending(&self, game: &Path) -> bool {
+        matches!(self.status.as_str(), "committed" | "rolledBack" | "recovered")
+            && guard_path(game, &self.id).and_then(|path| path.try_exists().map_err(io_error)).unwrap_or(true)
     }
 }
 
@@ -474,6 +484,10 @@ pub(crate) fn recover(game: &Path, id: &str) -> AppResult<Batch> {
     let _held = hold(&batch_root(game)?)?;
     let (batch, _) = Batch::read(game, id)?;
     let _folders = batch.hold_folders(game)?;
+    if batch.cleanup_pending(game) {
+        unblock_launch(game, id).map_err(unavailable)?;
+        return Ok(batch);
+    }
     recover_locked(game, id)
 }
 

@@ -795,6 +795,7 @@ function HistoryRow({ entry, busy, rollback, recover }: Pick<ReturnType<typeof u
   const name = items?.length ? t(items.length === 1 ? "library:historyBatchOne" : "library:historyBatch", {
     total: formatNumber(items.length, i18n.language),
   }) : entry.name;
+  const cleanup = entry.updateId.startsWith("batch/") && ["committed", "rolledBack", "recovered"].includes(entry.status);
   const canUndo = !entry.canRecover && entry.status === "committed";
   return <>
     <div className="vx-content-row vx-content-row--entry vx-resource-row" role="row">
@@ -810,8 +811,8 @@ function HistoryRow({ entry, busy, rollback, recover }: Pick<ReturnType<typeof u
         </Button> : null}
         {entry.canRecover ? (
           <Button variant="secondary" disabled={busy}
-            onClick={() => void recover(entry, t("library:recoverTransactionConfirm", { name }))}>
-            {t("library:recoverTransaction")}
+            onClick={() => void recover(entry, cleanup ? t("library:retryCleanupConfirm") : t("library:recoverTransactionConfirm", { name }))}>
+            {t(cleanup ? "library:retryCleanup" : "library:recoverTransaction")}
           </Button>
         ) : canUndo ? (
           <Button variant="ghost" disabled={busy} onClick={() => void rollback(entry, t("library:rollbackConfirm", { name }))}>

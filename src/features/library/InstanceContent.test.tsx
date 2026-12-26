@@ -684,6 +684,35 @@ describe("instance content workspace", () => {
     expect(container.textContent).not.toContain("Roll back");
   });
 
+  it("shows Aurora as applied and retries only launch cleanup", async () => {
+    files.resourcepack = [file("Aurora", "resourcepack")];
+    offerUpdates();
+    const normal = commandMock.getMockImplementation()!;
+    const batch = {
+      updateId: "batch/aurora", createdAt: "2026-12-20T00:00:00Z", name: "Aurora", status: "committed",
+      items: [{ name: "Aurora", fileName: "mods/aurora.jar" }], projects: [], canRecover: true,
+    };
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "update_resources") return { failed: [], cleanupPending: true };
+      if (name === "list_resource_update_history") return args?.resourceType === "mod" ? [batch] : [];
+      if (name === "recover_resource_update") {
+        batch.canRecover = false;
+        return { status: "committed" };
+      }
+      return normal(name, args);
+    });
+    await render();
+    await choose("Check for updates");
+    await click("Update all (2)");
+    expect(container.textContent).toContain("Updates applied");
+    await choose("Update history");
+    await click("Retry cleanup");
+    expect(calls("recover_resource_update")).toHaveLength(1);
+    expect(calls("update_resources")).toHaveLength(1);
+    expect(calls("rollback_resource_update")).toHaveLength(0);
+    expect(buttons().some(button => button.textContent === "Roll back")).toBe(true);
+  });
+
   it("shows one Aurora history row with the items and separate rollback on demand", async () => {
     const batch = {
       updateId: "batch/aurora", createdAt: "2026-12-20T00:00:00Z", name: "Aurora", status: "committed",

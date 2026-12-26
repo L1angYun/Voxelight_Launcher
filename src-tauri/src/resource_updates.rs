@@ -252,6 +252,8 @@ pub struct UpdateRequest {
 
 #[derive(Clone, Serialize, Default)]
 pub struct UpdateResult {
+    #[serde(rename = "cleanupPending")]
+    pub cleanup_pending: bool,
     pub failed: Vec<usize>,
     pub failure: Option<AppError>,
 }
@@ -390,6 +392,7 @@ async fn stage_updates(
         // complete intent. The stage must outlive any interrupted file move.
         stage.preserve();
         batch.publish(game, &transaction, crate::resource_transactions::require_no_pending)?;
+        result.cleanup_pending = batch.cleanup_pending(game);
         resource_history::tidy_batches(game);
     }
     Ok(result)

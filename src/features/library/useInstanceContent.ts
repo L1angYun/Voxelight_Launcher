@@ -934,7 +934,8 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
     setUpdatesIncomplete(false);
-    setNotice("resourceRecovered");
+    setNotice(entry.updateId.startsWith("batch/") && ["committed", "rolledBack", "recovered"].includes(entry.status)
+      ? "resourceCleanupDone" : "resourceRecovered");
     setHistory((previous) => previous?.filter((item) => item.updateId !== entry.updateId) ?? previous);
     await loadAll(current);
     if (!current()) return;
@@ -974,12 +975,14 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     }));
     const failed = new Set<number>();
     let failure: LauncherError | undefined;
+    let cleanupPending = false;
     if (updates.length === 1) {
       await command("update_resource", { versionId, instanceId, ...updates[0] });
     } else {
-      const result = await command<{ failed: number[]; failure?: LauncherError }>("update_resources", {
+      const result = await command<{ failed: number[]; failure?: LauncherError; cleanupPending?: boolean }>("update_resources", {
         versionId, instanceId, updates,
       });
+      cleanupPending = Boolean(result.cleanupPending);
       for (const index of result.failed) failed.add(index);
       if (result.failure) failure = normalizeError(result.failure);
     }
@@ -989,7 +992,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
     if (done.length) {
       const applied = new Set(done.map(workspaceFileKey));
       setUpdates((previous) => previous?.filter((item) => !applied.has(workspaceFileKey(item))) ?? previous);
-      setNotice("resourceUpdated");
+      setNotice(cleanupPending ? "resourceCleanupPending" : "resourceUpdated");
       const present = await loadAll(current);
       if (!current()) return;
       // The scan controls retry buttons. Only the backend has version proof.

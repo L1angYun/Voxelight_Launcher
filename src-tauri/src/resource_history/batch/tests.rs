@@ -315,6 +315,31 @@ fn aurora_review_restore_interrupted_batch_from_zip_without_empty_folders() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn aurora_commit_survives_a_locked_launch_marker_and_offers_cleanup() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut fixture = Aurora::new();
+    let game = &fixture.game;
+    let id = fixture.batch.id.clone();
+    let guard = guard_path(game, &id).unwrap();
+    let mut held = None;
+    fixture.batch.apply(game, &fixture.transaction, None, require_no_pending, |from, to| {
+        if held.is_none() {
+            held = Some(fs::File::options().read(true).share_mode(1).open(&guard).unwrap());
+        }
+        move_file(from, to)
+    }).unwrap();
+    let rows = history(&game.join("mods")).unwrap();
+    assert_eq!(rows[0].status, "committed");
+    assert!(rows[0].can_recover);
+    assert!(require_launch_ready(game).is_err());
+    drop(held);
+    recover(game, &id).unwrap();
+    fixture.check(true);
+    assert!(!history(&game.join("mods")).unwrap()[0].can_recover);
+}
+
 #[test]
 fn aurora_terminal_guard_is_removed_on_restart_and_has_no_individual_undo() {
     let mut fixture = Aurora::new();
