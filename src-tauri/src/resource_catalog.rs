@@ -15,6 +15,34 @@ use tauri::{AppHandle, Emitter};
 
 pub(crate) const MAX_RESOURCE_BYTES: u64 = 1024 * 1024 * 1024;
 
+/// In-memory proofs for a staged Modrinth plan. Only the resulting path
+/// reservations need to survive in the existing undo journal.
+#[derive(Clone, Default)]
+pub(crate) struct BatchPlan {
+    pub excludes: Vec<(String, Option<String>)>,
+    pub enabled: Vec<(String, String)>,
+    pub removed: Vec<(String, String, String)>,
+}
+
+impl BatchPlan {
+    fn forbids(&self, project: &str, version: &str) -> bool {
+        self.excludes.iter().any(|(id, pin)| id == project && pin.as_deref().is_none_or(|v| v == version))
+    }
+
+    pub(crate) fn compatible_with(&self, earlier: &Self, kept: &mut Vec<String>) -> bool {
+        if self.enabled.iter().any(|(id, version)| earlier.forbids(id, version)) {
+            return false;
+        }
+        // Restoring an older version must wait until its new consumer is undone.
+        for (id, version, path) in &earlier.removed {
+            if self.forbids(id, version) {
+                kept.push(path.clone());
+            }
+        }
+        true
+    }
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceInstall {
@@ -35,8 +63,9 @@ pub struct ResourceInstall {
     /// that supplied one cannot be undone while it is still needed.
     #[serde(skip)]
     pub(crate) kept_files: Vec<String>,
+    #[serde(skip)]
+    pub(crate) batch_plan: BatchPlan,
     /// Exact local filenames and Modrinth version IDs replaced by this plan.
-    /// Used only to reconcile the selections in a single multi-update request.
     #[serde(skip)]
     pub(crate) verified_updates: Vec<(String, String)>,
 }

@@ -315,6 +315,18 @@ pub(crate) async fn resolve_dependency_plan(
     loader: Option<&str>,
     kind: ResourceKind,
 ) -> Result<Vec<Node>, String> {
+    Ok(resolve_with_constraints(state, source, selected, enabled, minecraft, loader, kind).await?.0)
+}
+
+async fn resolve_with_constraints(
+    state: &LauncherState,
+    source: &impl DependencySource,
+    selected: Version,
+    enabled: bool,
+    minecraft: &str,
+    loader: Option<&str>,
+    kind: ResourceKind,
+) -> Result<(Vec<Node>, crate::resource_catalog::BatchPlan), String> {
     identifier(&selected.project_id)?;
     let root = selected.project_id.clone();
     let mut nodes = HashMap::from([(
@@ -492,6 +504,7 @@ pub(crate) async fn resolve_dependency_plan(
             crate::errors::RESOURCE_DEPENDENCY_CYCLE_PREFIX
         ));
     }
+    let mut plan = crate::resource_catalog::BatchPlan::default();
     for dependency in incompatible {
         state.control.checkpoint().await?;
         let (project, pinned) = if let Some(id) = dependency.version_id {
@@ -524,10 +537,11 @@ pub(crate) async fn resolve_dependency_plan(
                 crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX
             ));
         }
+        plan.excludes.push((project, pinned));
     }
     let mut ordered: Vec<Node> = nodes.into_values().collect();
     ordered.sort_by(|a, b| a.version.project_id.cmp(&b.version.project_id));
-    Ok(ordered)
+    Ok((ordered, plan))
 }
 
 /// CurseForge identifies duplicates in the stage. Modrinth lists them in the plan.
@@ -592,6 +606,7 @@ where
             changed_count: 0,
             already_installed: true,
             kept_files: Vec::new(),
+            batch_plan: Default::default(),
             verified_updates: Vec::new(),
         });
     }
@@ -704,6 +719,7 @@ where
         already_installed: false,
         kept_files: entries.iter().filter_map(|entry| entry.keep.as_ref())
             .map(|name| format!("{}/{name}", kind.folder())).collect(),
+        batch_plan: Default::default(),
         verified_updates: Vec::new(),
     })
 }
@@ -1384,10 +1400,19 @@ async fn install_from_scan(
     progress: Option<&ResourceProgress>,
 ) -> Result<ResourceInstall, String> {
     let root_project = selected.project_id.clone();
-    let nodes = resolve_dependency_plan(
+    let (nodes, mut batch_plan) = resolve_with_constraints(
         state, &source, selected, enabled, source.minecraft, source.loader, kind,
     ).await?;
     let plan = actions(nodes, source.locals)?;
+    for action in plan.iter().filter(|action| action.node.enabled) {
+        let version = &action.node.version;
+        batch_plan.enabled.push((version.project_id.clone(), version.id.clone()));
+        for (name, _) in &action.remove {
+            if let Some(old) = source.locals.iter().find(|entry| &entry.file_name == name).and_then(|entry| entry.version.as_ref()) {
+                batch_plan.removed.push((old.project_id.clone(), old.id.clone(), format!("{}/{name}", kind.folder())));
+            }
+        }
+    }
     if let Some(progress) = progress {
         let sizes = plan.iter().map(|action| {
             primary_file(&action.node.version).map(|file| (file.size, action.keep.is_some()))
@@ -1431,6 +1456,7 @@ async fn install_from_scan(
             changed_count: 0,
             already_installed: true,
             kept_files: Vec::new(),
+            batch_plan: Default::default(),
             verified_updates: Vec::new(),
         });
     }
@@ -1481,6 +1507,7 @@ async fn install_from_scan(
         download,
     )
     .await?;
+    install.batch_plan = batch_plan;
     install.verified_updates = verified;
     Ok(install)
 }

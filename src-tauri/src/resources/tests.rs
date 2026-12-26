@@ -1125,6 +1125,7 @@ fn resource_creation_records_the_instance_in_history() {
             name: "Example".into(), file_name: "file.jar".into(), path: "mods/file.jar".into(),
             warning: None, update_id: None, dependency_count: 0, changed_count: 1, already_installed: false,
             kept_files: Vec::new(),
+            batch_plan: Default::default(),
             verified_updates: Vec::new(),
         }) },
     )).unwrap();
@@ -2526,6 +2527,74 @@ fn aurora_pin(version: &mut serde_json::Value, id: &str) {
     version["dependencies"] = serde_json::json!([{
         "project_id": "Aurora", "version_id": id, "dependency_type": "required"
     }]);
+}
+
+fn aurora_pair(night_first: bool, relation: &str, pin: Option<&str>) -> (Vec<usize>, Vec<bool>) {
+    let (root, state) = resource_fixture();
+    let directory = mods(&state);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("a1.jar"), b"a1").unwrap();
+    fs::write(directory.join("n1.jar"), b"n1").unwrap();
+    let mut order = ["a2", "n2"];
+    let mut updates = vec![aurora_request("a1.jar", "a2"), aurora_request("n1.jar", "n2")];
+    if night_first {
+        order.reverse();
+        updates.reverse();
+    }
+    let cdn = RangeServer::new(order.iter().map(|id| Scripted::ok(id.as_bytes(), "\"a\"")).collect());
+    let a1 = aurora_version("a1", "Aurora", 1, &cdn);
+    let mut a2 = aurora_version("a2", "Aurora", 2, &cdn);
+    let n1 = aurora_version("n1", "Night", 1, &cdn);
+    let n2 = aurora_version("n2", "Night", 2, &cdn);
+    a2["dependencies"] = serde_json::json!([{
+        "project_id": "Night", "version_id": pin, "dependency_type": relation
+    }]);
+    let local = json(serde_json::json!({
+        format!("{:x}", Sha512::digest(b"a1")): a1,
+        format!("{:x}", Sha512::digest(b"a2")): a2,
+        format!("{:x}", Sha512::digest(b"n1")): n1,
+        format!("{:x}", Sha512::digest(b"n2")): n2,
+    }));
+    let mut replies = Vec::new();
+    for id in order {
+        replies.push(local.clone());
+        if id == "a2" {
+            replies.push(json(a2.clone()));
+            if let Some(pin) = pin {
+                replies.push(json(if pin == "n2" { n2.clone() } else { n1.clone() }));
+            }
+        } else {
+            replies.push(json(n2.clone()));
+        }
+    }
+    let api = RangeServer::new(replies);
+    let endpoints = Endpoints::set(&state, &api, &cdn);
+    let result = c8_runtime().block_on(crate::resource_updates::update_resources_for_state(
+        &state, "fabric-test".into(), None, updates,
+    )).unwrap();
+    let rows = resource_transactions::history(&directory).unwrap();
+    let shared = rows[0].items.iter().map(|item| item.shared).collect();
+    if relation == "incompatible" && pin == Some("n1") {
+        assert!(crate::resource_history::batch::rollback(
+            directory.parent().unwrap(), rows[0].update_id.strip_prefix("batch/").unwrap(), Some(0),
+        ).is_err());
+    }
+    drop(endpoints);
+    drop(state);
+    cleanup_fixture(root);
+    (result.failed, shared)
+}
+
+#[test]
+fn aurora_pair_rejects_one_way_conflicts_in_either_order() {
+    for first in [true, false] {
+        assert_eq!(aurora_pair(first, "incompatible", Some("n2")), (vec![1], vec![false]));
+    }
+}
+
+#[test]
+fn aurora_pair_undo_cannot_restore_an_incompatible_version() {
+    assert_eq!(aurora_pair(true, "incompatible", Some("n1")), (vec![], vec![true, false]));
 }
 
 #[test]

@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Update all and individual undo now respect one-way mod incompatibilities in either selection order.
+
 - Closing waits for server bookmarks, world backups and imports. If a save takes too long, the launcher stays open.
 
 - Closing as a game ends protects the last play time even if Windows temporarily locks its record.
