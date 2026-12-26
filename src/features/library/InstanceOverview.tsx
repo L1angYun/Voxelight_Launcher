@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, Copy, Download, FolderOpen } from "lucide-react";
 import { pickLauncherPath } from "../../lib/nativePaths";
@@ -64,7 +64,18 @@ export function InstanceOverview({
   const [includeSaves, setIncludeSaves] = useState(false);
   const [includeOwnedAssets, setIncludeOwnedAssets] = useState(false);
   const owner = useRef(instance.id);
-  if (owner.current !== instance.id) owner.current = instance.id;
+  useLayoutEffect(() => {
+    if (owner.current === instance.id) return;
+    owner.current = instance.id;
+    setNotice("");
+    setExportOpen(false);
+    setShare(null);
+    setIncludeConfigs(false);
+    setIncludeResourcePacks(false);
+    setIncludeShaderPacks(false);
+    setIncludeSaves(false);
+    setIncludeOwnedAssets(false);
+  }, [instance.id]);
 
   const effectiveJava = instance.javaPath || config?.javaPath || "";
   const folder = instance.gameFolder || config?.gameDirectory || instance.gameDirectory;
@@ -138,7 +149,7 @@ export function InstanceOverview({
     if (!await confirm(t("library:convertConfirm", { name: instance.name }))) return;
     void run("instance.convert", async () => {
       await command("convert_managed_instance", { instanceId: instance.id });
-      setNotice("instanceConverted");
+      if (owner.current === instance.id) setNotice("instanceConverted");
       await onChanged();
     });
   };
@@ -148,6 +159,7 @@ export function InstanceOverview({
       const outputPath = await pickLauncherPath("instanceArchive", `${instance.name}-backup.zip`);
       if (!outputPath) return;
       await command("export_instance_zip", { instanceId: instance.id, outputPath });
+      if (owner.current !== instance.id) return;
       setExportOpen(false);
       setNotice("exportComplete");
     });
@@ -156,7 +168,7 @@ export function InstanceOverview({
     void run("instance.exportPack", async () => {
       const options = { includeConfigs, includeResourcePacks, includeShaderPacks, includeSaves, includeOwnedAssets };
       const preview = await command<SharePreview>("plan_modrinth_export", { instanceId: instance.id, options });
-      setShare({ instanceId: instance.id, options, preview });
+      if (owner.current === instance.id) setShare({ instanceId: instance.id, options, preview });
     });
 
   const exportPack = () => {
@@ -173,7 +185,7 @@ export function InstanceOverview({
         options: approved.options,
         confirmedFingerprint: approved.preview.fingerprint,
       });
-      setNotice("exportComplete");
+      if (owner.current === instance.id) setNotice("exportComplete");
     });
   };
 

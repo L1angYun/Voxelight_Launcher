@@ -121,6 +121,18 @@ describe("instance overview", () => {
     expect(memory.querySelector(".vx-preflight__fix")?.textContent).toBe("Fix");
   });
 
+  it("resets Aurora export options when switching instances", async () => {
+    await render();
+    const open = () => act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Export")!.click());
+    const first = () => document.querySelector<HTMLInputElement>('dialog[open] input[type="checkbox"]')!;
+    await open();
+    await act(async () => first().click());
+    expect(first().checked).toBe(true);
+    await render({ ...instance, id: "Aurora-two" });
+    if (!first()) await open();
+    expect(first().checked).toBe(false);
+  });
+
   it("opens the export options dialog with the five share choices and a 480 px cap", async () => {
     await render();
     const exportButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Export")!;
