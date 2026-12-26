@@ -219,6 +219,25 @@ describe("Aurora world backups", () => {
     expect(commandMock).not.toHaveBeenCalled();
   });
 
+  it("retries the Aurora backup with a new destination", async () => {
+    await render();
+    commandMock.mockRejectedValueOnce({ code: "resource.unavailable" });
+    await backup();
+    pickLauncherPathMock.mockResolvedValueOnce("Aurora-2.zip");
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Retry")!.click());
+    expect(commandMock).toHaveBeenCalledWith("backup_world", expect.objectContaining({ outputPath: "Aurora-2.zip" }));
+  });
+
+  it("disables conflicting Aurora world actions during backup", async () => {
+    const write = deferred();
+    await render();
+    commandMock.mockReturnValueOnce(write.promise);
+    await backup();
+    expect([...container.querySelectorAll("button")].find(b => b.textContent === "Import world")!.disabled).toBe(true);
+    expect(rows()[1].querySelector<HTMLButtonElement>('[aria-label="Back up world"]')!.disabled).toBe(true);
+    await act(async () => write.resolve());
+  });
+
   it("drops the copies without folding when the write fails", async () => {
     const write = deferred();
     await render();
@@ -345,6 +364,16 @@ describe("instance worlds workspace", () => {
     expect(commandMock).toHaveBeenCalledWith("read_screenshot", { versionId: "1.21.1", instanceId: "fixture", fileName: "second.png" });
     expect(container.querySelector("dialog[open] img")?.getAttribute("alt")).toBe("second.png");
     expect(container.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("retries the Aurora import picker after failure", async () => {
+    await render();
+    pickLauncherPathMock.mockRejectedValueOnce({ code: "resource.unavailable" });
+    await act(async () => buttons().find(b => b.textContent === "Import world")!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(b => b.textContent === "Import world")!.click());
+    pickLauncherPathMock.mockResolvedValueOnce("Aurora.zip");
+    await act(async () => buttons().find(b => b.textContent === "Retry")!.click());
+    expect(commandMock).toHaveBeenCalledWith("import_world", expect.objectContaining({ path: "Aurora.zip" }));
   });
 
   it("keeps the name field in the import dialog, not in the toolbar", async () => {

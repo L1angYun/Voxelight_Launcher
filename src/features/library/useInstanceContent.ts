@@ -1055,14 +1055,15 @@ interface WorldBackup {
 }
 
 export function useWorlds(versionId: string, instanceId?: string) {
-  const { t } = useTranslation();
   const [worlds, setWorlds] = useState<World[]>([]);
   const [screenshots, setScreenshots] = useState<Screenshot[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [worldName, setWorldName] = useState("");
   const [backup, setBackup] = useState<WorldBackup | null>(null);
   const [busy, setBusy] = useState(versionId && desktop ? "worlds" : "");
-  const [error, setError] = useState<string | { code: string; fileName: string }>("");
+  const [error, setError] = useState<
+    string | { code: string; fileName: string } | { code: string; world: World } | { code: string; importName: string }
+  >("");
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
 
@@ -1087,6 +1088,7 @@ export function useWorlds(versionId: string, instanceId?: string) {
   useEffect(() => {
     ++generation.current;
     setWorlds([]);
+    setWorldName("");
     setScreenshots([]);
     setBackup(null);
     setPreview(null);
@@ -1098,27 +1100,25 @@ export function useWorlds(versionId: string, instanceId?: string) {
     };
   }, [refresh, versionId]);
 
-  const importWorld = useCallback(async () => {
+  const importWorld = useCallback(async (name = worldName) => {
     if (!desktop || busy) return;
-    let path: string | null = null;
-    try { path = await pickLauncherPath("worldRead"); }
-    catch (cause) { setError(normalizeError(cause).code); return; }
-    if (typeof path !== "string") return;
     const request = ++generation.current;
     setBusy("import");
     setError("");
     try {
-      await command("import_world", { versionId, instanceId, path, name: worldName.trim() || undefined });
+      const path = await pickLauncherPath("worldRead");
+      if (typeof path !== "string" || request !== generation.current) return;
+      await command("import_world", { versionId, instanceId, path, name: name.trim() || undefined });
       if (request !== generation.current) return;
       setWorldName("");
       setNotice("worldImported");
       await refresh();
     } catch (cause) {
-      if (request === generation.current) setError(normalizeError(cause).code);
+      if (request === generation.current) setError({ code: normalizeError(cause).code, importName: name });
     } finally {
       if (request === generation.current) setBusy("");
     }
-  }, [busy, instanceId, refresh, t, versionId, worldName]);
+  }, [busy, instanceId, refresh, versionId, worldName]);
 
   const clearBackup = useCallback((request: number) => {
     setBackup((current) => current?.request === request ? null : current);
@@ -1126,30 +1126,24 @@ export function useWorlds(versionId: string, instanceId?: string) {
 
   const backupWorld = useCallback(async (world: World) => {
     if (!desktop || busy) return;
-    const selection = generation.current;
+    const request = ++generation.current;
     setBackup(null);
     setNotice((current) => current === "worldBackedUp" ? "" : current);
-    let outputPath: string | null = null;
-    try { outputPath = await pickLauncherPath("worldWrite", `${world.folderName}.zip`); }
-    catch (cause) {
-      if (selection === generation.current) setError(normalizeError(cause).code);
-      return;
-    }
-    if (!outputPath || selection !== generation.current) return;
-
-    const request = ++generation.current;
-    const pending = { request, folderName: world.folderName, saved: false };
-    setBackup(pending);
-    setBusy(`backup:${world.folderName}`);
+    setBusy("picker");
     setError("");
     try {
+      const outputPath = await pickLauncherPath("worldWrite", `${world.folderName}.zip`);
+      if (!outputPath || request !== generation.current) return;
+      const pending = { request, folderName: world.folderName, saved: false };
+      setBackup(pending);
+      setBusy(`backup:${world.folderName}`);
       await command("backup_world", { versionId, instanceId, worldFolder: world.folderName, outputPath });
       if (request !== generation.current) return;
       setBackup({ ...pending, saved: true });
       setNotice("worldBackedUp");
     } catch (cause) {
       if (request === generation.current) {
-        setError(normalizeError(cause).code);
+        setError({ code: normalizeError(cause).code, world });
         setBackup(null);
       }
     } finally {
@@ -1177,7 +1171,12 @@ export function useWorlds(versionId: string, instanceId?: string) {
   return {
     worlds, screenshots, preview, worldName, setWorldName, busy, notice, importWorld, backupWorld, backup, clearBackup, readScreenshot,
     error: typeof error === "string" ? error : error.code,
-    retry: () => typeof error === "string" ? refresh() : readScreenshot(error.fileName),
+    retry: () => {
+      if (typeof error === "string") return refresh();
+      if ("world" in error) return backupWorld(error.world);
+      if ("importName" in error) return importWorld(error.importName);
+      return readScreenshot(error.fileName);
+    },
     clearPreview: () => setPreview(null),
   };
 }

@@ -103,7 +103,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
         className="vx-worlds__toolbar"
         label={t("library:worlds")}
         search={<SearchField label={t("library:workspace.worldsSearch")} placeholder={t("library:workspace.worldsSearchPlaceholder")} value={query} onChange={setQuery} registerCtrlF shortcutPriority={4} />}
-        secondary={<Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>}
+        secondary={<Button variant="secondary" icon={<Upload size={ICON.md} />} disabled={Boolean(busy)} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>}
       />
       <Collapse open={Boolean(error)}>
         {error ? (
@@ -129,7 +129,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
               title={t("library:noWorlds")}
               description={t("library:noWorldsDescription")}
               action={<div className="vx-empty__actions">
-                <Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>
+                <Button variant="secondary" icon={<Upload size={ICON.md} />} disabled={Boolean(busy)} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>
                 <Button variant="ghost" onClick={openInstanceFolder}>{t("library:openFolder")}</Button>
               </div>}
             />
@@ -150,7 +150,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
                   </small>
                 </div>
                 <span className="vx-world-row__mode">{world.gameMode ? <Badge variant="outline">{world.gameMode}</Badge> : null}</span>
-                <IconButton size="sm" label={t("library:backupWorld")} icon={<Archive />} onClick={() => void manager.backupWorld(world)} />
+                <IconButton size="sm" label={t("library:backupWorld")} icon={<Archive />} disabled={Boolean(busy)} onClick={() => void manager.backupWorld(world)} />
                 <MenuButton
                   label={t("library:workspace.worldActions", { name: world.name })}
                   title={t("library:moreActions")}
@@ -160,7 +160,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
                   <MenuItem onSelect={() => setDatapackWorld(world.folderName)}>
                     <span className="vx-detail-menu__item"><Package size={ICON.md} aria-hidden="true" />{t("library:datapacks")}</span>
                   </MenuItem>
-                  <MenuItem onSelect={() => void manager.backupWorld(world)}>
+                  <MenuItem disabled={Boolean(busy)} onSelect={() => void manager.backupWorld(world)}>
                     <span className="vx-detail-menu__item"><Archive size={ICON.md} aria-hidden="true" />{t("library:backupWorld")}</span>
                   </MenuItem>
                 </MenuButton>
@@ -183,6 +183,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
                 type="button"
                 className="vx-world-shot"
                 key={screenshot.fileName}
+                disabled={Boolean(busy)}
                 title={screenshot.fileName}
                 onClick={() => { void manager.readScreenshot(screenshot.fileName); setPreviewOpen(true); }}
               >
@@ -209,7 +210,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
         description={t("library:worldNamePlaceholder")}
         footer={<>
           <Button variant="ghost" onClick={() => setImportOpen(false)}>{t("common:actions.cancel")}</Button>
-          <Button variant="primary" onClick={() => { setImportOpen(false); void manager.importWorld(); }}>{t("library:importWorld")}</Button>
+          <Button variant="primary" disabled={Boolean(busy)} onClick={() => { void manager.importWorld(); setImportOpen(false); }}>{t("library:importWorld")}</Button>
         </>}
       >
         <Field label={t("library:worldName")} htmlFor={importNameId}>
