@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 0.8.0-beta.8
+
+- On Windows, you can now drag files from deeply nested folders into the launcher even when the path is 260 characters or longer.
+
 ## [0.8.0-beta.7] - 2026-12-25
 
 ### Changed

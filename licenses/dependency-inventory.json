@@ -962,24 +962,24 @@
     },
     {
       "name": "android_system_properties",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/android_system_properties@0.1.6/LICENSE-APACHE",
-        "licenses/cargo/android_system_properties@0.1.6/LICENSE-MIT"
+        "licenses/cargo/android_system_properties@0.1.7/LICENSE-APACHE",
+        "licenses/cargo/android_system_properties@0.1.7/LICENSE-MIT"
       ]
     },
     {
       "name": "anyhow",
-      "version": "1.0.104",
+      "version": "1.0.105",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/anyhow@1.0.104/LICENSE-APACHE",
-        "licenses/cargo/anyhow@1.0.104/LICENSE-MIT"
+        "licenses/cargo/anyhow@1.0.105/LICENSE-APACHE",
+        "licenses/cargo/anyhow@1.0.105/LICENSE-MIT"
       ]
     },
     {
@@ -1016,46 +1016,46 @@
     },
     {
       "name": "async-executor",
-      "version": "1.14.0",
+      "version": "1.14.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/async-executor@1.14.0/LICENSE-APACHE",
-        "licenses/cargo/async-executor@1.14.0/LICENSE-MIT"
+        "licenses/cargo/async-executor@1.14.1/LICENSE-APACHE",
+        "licenses/cargo/async-executor@1.14.1/LICENSE-MIT"
       ]
     },
     {
       "name": "async-io",
+      "version": "2.7.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/async-io@2.7.0/LICENSE-APACHE",
+        "licenses/cargo/async-io@2.7.0/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "async-lock",
+      "version": "3.5.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/async-lock@3.5.0/LICENSE-APACHE",
+        "licenses/cargo/async-lock@3.5.0/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "async-process",
       "version": "2.6.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/async-io@2.6.0/LICENSE-APACHE",
-        "licenses/cargo/async-io@2.6.0/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "async-lock",
-      "version": "3.4.2",
-      "license": "Apache-2.0 OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/async-lock@3.4.2/LICENSE-APACHE",
-        "licenses/cargo/async-lock@3.4.2/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "async-process",
-      "version": "2.5.0",
-      "license": "Apache-2.0 OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/async-process@2.5.0/LICENSE-APACHE",
-        "licenses/cargo/async-process@2.5.0/LICENSE-MIT"
+        "licenses/cargo/async-process@2.6.0/LICENSE-APACHE",
+        "licenses/cargo/async-process@2.6.0/LICENSE-MIT"
       ]
     },
     {
@@ -1071,24 +1071,24 @@
     },
     {
       "name": "async-signal",
-      "version": "0.2.14",
+      "version": "0.2.15",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/async-signal@0.2.14/LICENSE-APACHE",
-        "licenses/cargo/async-signal@0.2.14/LICENSE-MIT"
+        "licenses/cargo/async-signal@0.2.15/LICENSE-APACHE",
+        "licenses/cargo/async-signal@0.2.15/LICENSE-MIT"
       ]
     },
     {
       "name": "async-task",
-      "version": "4.7.1",
+      "version": "4.8.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/async-task@4.7.1/LICENSE-APACHE",
-        "licenses/cargo/async-task@4.7.1/LICENSE-MIT"
+        "licenses/cargo/async-task@4.8.0/LICENSE-APACHE",
+        "licenses/cargo/async-task@4.8.0/LICENSE-MIT"
       ]
     },
     {
@@ -1104,23 +1104,23 @@
     },
     {
       "name": "atk-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/atk-sys@0.18.2/LICENSE"
+        "licenses/cargo/atk-sys@0.19.0/LICENSE"
       ]
     },
     {
       "name": "atk",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/atk@0.18.2/COPYRIGHT",
-        "licenses/cargo/atk@0.18.2/LICENSE"
+        "licenses/cargo/atk@0.19.0/COPYRIGHT",
+        "licenses/cargo/atk@0.19.0/LICENSE"
       ]
     },
     {
@@ -1137,13 +1137,13 @@
     },
     {
       "name": "autocfg",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/autocfg@1.5.1/LICENSE-APACHE",
-        "licenses/cargo/autocfg@1.5.1/LICENSE-MIT"
+        "licenses/cargo/autocfg@1.5.2/LICENSE-APACHE",
+        "licenses/cargo/autocfg@1.5.2/LICENSE-MIT"
       ]
     },
     {
@@ -1191,35 +1191,24 @@
     },
     {
       "name": "bit-set",
-      "version": "0.8.0",
+      "version": "0.11.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/bit-set@0.8.0/LICENSE-APACHE",
-        "licenses/cargo/bit-set@0.8.0/LICENSE-MIT"
+        "licenses/cargo/bit-set@0.11.1/LICENSE-APACHE",
+        "licenses/cargo/bit-set@0.11.1/LICENSE-MIT"
       ]
     },
     {
       "name": "bit-vec",
-      "version": "0.8.0",
+      "version": "0.10.2",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/bit-vec@0.8.0/LICENSE-APACHE",
-        "licenses/cargo/bit-vec@0.8.0/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "bitflags",
-      "version": "1.3.2",
-      "license": "MIT/Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/bitflags@1.3.2/LICENSE-APACHE",
-        "licenses/cargo/bitflags@1.3.2/LICENSE-MIT"
+        "licenses/cargo/bit-vec@0.10.2/LICENSE-APACHE",
+        "licenses/cargo/bit-vec@0.10.2/LICENSE-MIT"
       ]
     },
     {
@@ -1245,6 +1234,17 @@
       ]
     },
     {
+      "name": "block-buffer",
+      "version": "0.12.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/block-buffer@0.12.3/LICENSE-APACHE",
+        "licenses/cargo/block-buffer@0.12.3/LICENSE-MIT"
+      ]
+    },
+    {
       "name": "block2",
       "version": "0.6.2",
       "license": "MIT",
@@ -1267,99 +1267,76 @@
     },
     {
       "name": "brotli-decompressor",
-      "version": "6.0.1",
+      "version": "6.4.2",
       "license": "BSD-3-Clause/MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/brotli-decompressor@6.0.1/LICENSE"
+        "licenses/cargo/brotli-decompressor@6.4.2/LICENSE"
       ]
     },
     {
       "name": "brotli",
-      "version": "9.0.0",
+      "version": "9.1.6",
       "license": "BSD-3-Clause AND MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/brotli@9.0.0/LICENSE.BSD-3-Clause",
-        "licenses/cargo/brotli@9.0.0/LICENSE.MIT"
-      ]
-    },
-    {
-      "name": "bs58",
-      "version": "0.5.1",
-      "license": "MIT/Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/bs58@0.5.1/LICENSE-APACHE",
-        "licenses/cargo/bs58@0.5.1/LICENSE-MIT"
+        "licenses/cargo/brotli@9.1.6/LICENSE.BSD-3-Clause",
+        "licenses/cargo/brotli@9.1.6/LICENSE.MIT"
       ]
     },
     {
       "name": "bumpalo",
-      "version": "3.20.3",
+      "version": "3.20.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/bumpalo@3.20.3/LICENSE-APACHE",
-        "licenses/cargo/bumpalo@3.20.3/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "bytemuck",
-      "version": "1.25.2",
-      "license": "Zlib OR Apache-2.0 OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/bytemuck@1.25.2/LICENSE-APACHE",
-        "licenses/cargo/bytemuck@1.25.2/LICENSE-MIT",
-        "licenses/cargo/bytemuck@1.25.2/LICENSE-ZLIB"
+        "licenses/cargo/bumpalo@3.20.4/LICENSE-APACHE",
+        "licenses/cargo/bumpalo@3.20.4/LICENSE-MIT"
       ]
     },
     {
       "name": "byteorder",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "license": "Unlicense OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/byteorder@1.5.0/COPYING",
-        "licenses/cargo/byteorder@1.5.0/LICENSE-MIT"
+        "licenses/cargo/byteorder@1.5.1/COPYING",
+        "licenses/cargo/byteorder@1.5.1/LICENSE-MIT"
       ]
     },
     {
       "name": "bytes",
-      "version": "1.12.1",
+      "version": "1.12.2",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/bytes@1.12.1/LICENSE"
+        "licenses/cargo/bytes@1.12.2/LICENSE"
       ]
     },
     {
       "name": "cairo-rs",
-      "version": "0.18.5",
+      "version": "0.22.11",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cairo-rs@0.18.5/COPYRIGHT",
-        "licenses/cargo/cairo-rs@0.18.5/LICENSE"
+        "licenses/cargo/cairo-rs@0.22.11/COPYRIGHT",
+        "licenses/cargo/cairo-rs@0.22.11/LICENSE"
       ]
     },
     {
       "name": "cairo-sys-rs",
-      "version": "0.18.2",
+      "version": "0.22.9",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cairo-sys-rs@0.18.2/LICENSE"
+        "licenses/cargo/cairo-sys-rs@0.22.9/LICENSE"
       ]
     },
     {
@@ -1375,12 +1352,12 @@
     },
     {
       "name": "cargo_metadata",
-      "version": "0.19.2",
+      "version": "0.23.1",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cargo_metadata@0.19.2/LICENSE-MIT"
+        "licenses/cargo/cargo_metadata@0.23.1/LICENSE-MIT"
       ]
     },
     {
@@ -1395,24 +1372,24 @@
     },
     {
       "name": "cargo-platform",
-      "version": "0.1.9",
+      "version": "0.3.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cargo-platform@0.1.9/LICENSE-APACHE",
-        "licenses/cargo/cargo-platform@0.1.9/LICENSE-MIT"
+        "licenses/cargo/cargo-platform@0.3.3/LICENSE-APACHE",
+        "licenses/cargo/cargo-platform@0.3.3/LICENSE-MIT"
       ]
     },
     {
       "name": "cc",
-      "version": "1.10.0",
+      "version": "1.16.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cc@1.10.0/LICENSE-APACHE",
-        "licenses/cargo/cc@1.10.0/LICENSE-MIT"
+        "licenses/cargo/cc@1.16.0/LICENSE-APACHE",
+        "licenses/cargo/cc@1.16.0/LICENSE-MIT"
       ]
     },
     {
@@ -1447,13 +1424,13 @@
     },
     {
       "name": "cfg-expr",
-      "version": "0.15.8",
+      "version": "0.20.11",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cfg-expr@0.15.8/LICENSE-APACHE",
-        "licenses/cargo/cfg-expr@0.15.8/LICENSE-MIT"
+        "licenses/cargo/cfg-expr@0.20.11/LICENSE-APACHE",
+        "licenses/cargo/cfg-expr@0.20.11/LICENSE-MIT"
       ]
     },
     {
@@ -1490,12 +1467,12 @@
     },
     {
       "name": "chrono",
-      "version": "0.4.45",
+      "version": "0.4.46",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/chrono@0.4.45/LICENSE.txt"
+        "licenses/cargo/chrono@0.4.46/LICENSE.txt"
       ]
     },
     {
@@ -1510,12 +1487,12 @@
     },
     {
       "name": "combine",
-      "version": "4.6.9",
+      "version": "4.6.10",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/combine@4.6.9/LICENSE"
+        "licenses/cargo/combine@4.6.10/LICENSE"
       ]
     },
     {
@@ -1530,6 +1507,29 @@
       ]
     },
     {
+      "name": "const-oid",
+      "version": "0.10.3",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/const-oid@0.10.3/LICENSE-APACHE",
+        "licenses/cargo/const-oid@0.10.3/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "constant_time_eq",
+      "version": "0.6.2",
+      "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/constant_time_eq@0.6.2/LICENSE-APACHE",
+        "licenses/cargo/constant_time_eq@0.6.2/LICENSE-CC0",
+        "licenses/cargo/constant_time_eq@0.6.2/LICENSE-MIT0"
+      ]
+    },
+    {
       "name": "convert-source-map",
       "version": "2.0.0",
       "license": "MIT",
@@ -1541,13 +1541,13 @@
     },
     {
       "name": "cookie",
-      "version": "0.18.2",
+      "version": "0.18.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cookie@0.18.2/LICENSE-APACHE",
-        "licenses/cargo/cookie@0.18.2/LICENSE-MIT"
+        "licenses/cargo/cookie@0.18.4/LICENSE-APACHE",
+        "licenses/cargo/cookie@0.18.4/LICENSE-MIT"
       ]
     },
     {
@@ -1570,17 +1570,6 @@
       "notices": [
         "licenses/cargo/core-foundation@0.10.1/LICENSE-APACHE",
         "licenses/cargo/core-foundation@0.10.1/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "core-foundation",
-      "version": "0.9.4",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/core-foundation@0.9.4/LICENSE-APACHE",
-        "licenses/cargo/core-foundation@0.9.4/LICENSE-MIT"
       ]
     },
     {
@@ -1619,24 +1608,24 @@
     },
     {
       "name": "cpufeatures",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cpufeatures@0.3.1/LICENSE-APACHE",
-        "licenses/cargo/cpufeatures@0.3.1/LICENSE-MIT"
+        "licenses/cargo/cpufeatures@0.3.2/LICENSE-APACHE",
+        "licenses/cargo/cpufeatures@0.3.2/LICENSE-MIT"
       ]
     },
     {
       "name": "crc32fast",
-      "version": "1.5.3",
+      "version": "1.5.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/crc32fast@1.5.3/LICENSE-APACHE",
-        "licenses/cargo/crc32fast@1.5.3/LICENSE-MIT"
+        "licenses/cargo/crc32fast@1.5.6/LICENSE-APACHE",
+        "licenses/cargo/crc32fast@1.5.6/LICENSE-MIT"
       ]
     },
     {
@@ -1674,6 +1663,17 @@
       ]
     },
     {
+      "name": "crypto-common",
+      "version": "0.2.2",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/crypto-common@0.2.2/LICENSE-APACHE",
+        "licenses/cargo/crypto-common@0.2.2/LICENSE-MIT"
+      ]
+    },
+    {
       "name": "css-tree",
       "version": "3.2.1",
       "license": "MIT",
@@ -1695,12 +1695,12 @@
     },
     {
       "name": "cssparser",
-      "version": "0.37.0",
+      "version": "0.38.0",
       "license": "MPL-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/cssparser@0.37.0/LICENSE"
+        "licenses/cargo/cssparser@0.38.0/LICENSE"
       ]
     },
     {
@@ -1715,13 +1715,13 @@
     },
     {
       "name": "ctor",
-      "version": "1.0.13",
+      "version": "1.0.15",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/ctor@1.0.13/LICENSE-APACHE",
-        "licenses/cargo/ctor@1.0.13/LICENSE-MIT"
+        "licenses/cargo/ctor@1.0.15/LICENSE-APACHE",
+        "licenses/cargo/ctor@1.0.15/LICENSE-MIT"
       ]
     },
     {
@@ -1786,39 +1786,6 @@
       ]
     },
     {
-      "name": "defmt-macros",
-      "version": "1.2.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/defmt-macros@1.2.0/LICENSE-APACHE",
-        "licenses/cargo/defmt-macros@1.2.0/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "defmt-parser",
-      "version": "1.1.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/defmt-parser@1.1.0/LICENSE-APACHE",
-        "licenses/cargo/defmt-parser@1.1.0/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "defmt",
-      "version": "1.2.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/defmt@1.2.0/LICENSE-APACHE",
-        "licenses/cargo/defmt@1.2.0/LICENSE-MIT"
-      ]
-    },
-    {
       "name": "deranged",
       "version": "0.5.9",
       "license": "MIT OR Apache-2.0",
@@ -1868,6 +1835,17 @@
       "notices": [
         "licenses/cargo/digest@0.10.7/LICENSE-APACHE",
         "licenses/cargo/digest@0.10.7/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "digest",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/digest@0.11.3/LICENSE-APACHE",
+        "licenses/cargo/digest@0.11.3/LICENSE-MIT"
       ]
     },
     {
@@ -1946,12 +1924,12 @@
     },
     {
       "name": "dom_query",
-      "version": "0.28.0",
+      "version": "0.30.1",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/dom_query@0.28.0/LICENSE"
+        "licenses/cargo/dom_query@0.30.1/LICENSE"
       ]
     },
     {
@@ -2093,24 +2071,24 @@
     },
     {
       "name": "erased-serde",
-      "version": "0.4.10",
+      "version": "0.4.12",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/erased-serde@0.4.10/LICENSE-APACHE",
-        "licenses/cargo/erased-serde@0.4.10/LICENSE-MIT"
+        "licenses/cargo/erased-serde@0.4.12/LICENSE-APACHE",
+        "licenses/cargo/erased-serde@0.4.12/LICENSE-MIT"
       ]
     },
     {
       "name": "errno",
-      "version": "0.3.14",
+      "version": "0.3.15",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/errno@0.3.14/LICENSE-APACHE",
-        "licenses/cargo/errno@0.3.14/LICENSE-MIT"
+        "licenses/cargo/errno@0.3.15/LICENSE-APACHE",
+        "licenses/cargo/errno@0.3.15/LICENSE-MIT"
       ]
     },
     {
@@ -2219,35 +2197,35 @@
     },
     {
       "name": "field-offset",
-      "version": "0.3.6",
+      "version": "0.3.7",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/field-offset@0.3.6/LICENSE-APACHE",
-        "licenses/cargo/field-offset@0.3.6/LICENSE-MIT"
+        "licenses/cargo/field-offset@0.3.7/LICENSE-APACHE",
+        "licenses/cargo/field-offset@0.3.7/LICENSE-MIT"
       ]
     },
     {
       "name": "find-msvc-tools",
-      "version": "0.1.15",
+      "version": "0.1.18",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/find-msvc-tools@0.1.15/LICENSE-APACHE",
-        "licenses/cargo/find-msvc-tools@0.1.15/LICENSE-MIT"
+        "licenses/cargo/find-msvc-tools@0.1.18/LICENSE-APACHE",
+        "licenses/cargo/find-msvc-tools@0.1.18/LICENSE-MIT"
       ]
     },
     {
       "name": "flate2",
-      "version": "1.1.10",
+      "version": "1.1.11",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/flate2@1.1.10/LICENSE-APACHE",
-        "licenses/cargo/flate2@1.1.10/LICENSE-MIT"
+        "licenses/cargo/flate2@1.1.11/LICENSE-APACHE",
+        "licenses/cargo/flate2@1.1.11/LICENSE-MIT"
       ]
     },
     {
@@ -2306,13 +2284,13 @@
     },
     {
       "name": "form_urlencoded",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/form_urlencoded@1.2.2/LICENSE-APACHE",
-        "licenses/cargo/form_urlencoded@1.2.2/LICENSE-MIT"
+        "licenses/cargo/form_urlencoded@1.2.3/LICENSE-APACHE",
+        "licenses/cargo/form_urlencoded@1.2.3/LICENSE-MIT"
       ]
     },
     {
@@ -2381,14 +2359,14 @@
     },
     {
       "name": "futures-lite",
-      "version": "2.6.1",
+      "version": "2.7.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/futures-lite@2.6.1/LICENSE-APACHE",
-        "licenses/cargo/futures-lite@2.6.1/LICENSE-MIT",
-        "licenses/cargo/futures-lite@2.6.1/LICENSE-THIRD-PARTY"
+        "licenses/cargo/futures-lite@2.7.0/LICENSE-APACHE",
+        "licenses/cargo/futures-lite@2.7.0/LICENSE-MIT",
+        "licenses/cargo/futures-lite@2.7.0/LICENSE-THIRD-PARTY"
       ]
     },
     {
@@ -2437,75 +2415,75 @@
     },
     {
       "name": "gdk-pixbuf-sys",
-      "version": "0.18.0",
+      "version": "0.22.9",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gdk-pixbuf-sys@0.18.0/LICENSE"
+        "licenses/cargo/gdk-pixbuf-sys@0.22.9/LICENSE"
       ]
     },
     {
       "name": "gdk-pixbuf",
-      "version": "0.18.5",
+      "version": "0.22.11",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gdk-pixbuf@0.18.5/COPYRIGHT",
-        "licenses/cargo/gdk-pixbuf@0.18.5/LICENSE"
+        "licenses/cargo/gdk-pixbuf@0.22.11/COPYRIGHT",
+        "licenses/cargo/gdk-pixbuf@0.22.11/LICENSE"
       ]
     },
     {
       "name": "gdk-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gdk-sys@0.18.2/LICENSE"
+        "licenses/cargo/gdk-sys@0.19.0/LICENSE"
       ]
     },
     {
       "name": "gdk",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gdk@0.18.2/COPYRIGHT",
-        "licenses/cargo/gdk@0.18.2/LICENSE"
+        "licenses/cargo/gdk@0.19.0/COPYRIGHT",
+        "licenses/cargo/gdk@0.19.0/LICENSE"
       ]
     },
     {
       "name": "gdkwayland-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gdkwayland-sys@0.18.2/LICENSE"
+        "licenses/cargo/gdkwayland-sys@0.19.0/LICENSE"
       ]
     },
     {
       "name": "gdkx11-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gdkx11-sys@0.18.2/LICENSE"
+        "licenses/cargo/gdkx11-sys@0.19.0/LICENSE"
       ]
     },
     {
       "name": "gdkx11",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gdkx11@0.18.2/COPYRIGHT",
-        "licenses/cargo/gdkx11@0.18.2/LICENSE"
+        "licenses/cargo/gdkx11@0.19.0/COPYRIGHT",
+        "licenses/cargo/gdkx11@0.19.0/LICENSE"
       ]
     },
     {
@@ -2542,66 +2520,66 @@
     },
     {
       "name": "getrandom",
-      "version": "0.4.3",
+      "version": "0.4.4",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/getrandom@0.4.3/LICENSE-APACHE",
-        "licenses/cargo/getrandom@0.4.3/LICENSE-MIT"
+        "licenses/cargo/getrandom@0.4.4/LICENSE-APACHE",
+        "licenses/cargo/getrandom@0.4.4/LICENSE-MIT"
       ]
     },
     {
       "name": "gio-sys",
-      "version": "0.18.1",
+      "version": "0.22.11",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gio-sys@0.18.1/LICENSE"
+        "licenses/cargo/gio-sys@0.22.11/LICENSE"
       ]
     },
     {
       "name": "gio",
-      "version": "0.18.4",
+      "version": "0.22.11",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gio@0.18.4/COPYRIGHT",
-        "licenses/cargo/gio@0.18.4/LICENSE"
+        "licenses/cargo/gio@0.22.11/COPYRIGHT",
+        "licenses/cargo/gio@0.22.11/LICENSE"
       ]
     },
     {
       "name": "glib-macros",
-      "version": "0.18.5",
+      "version": "0.22.11",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/glib-macros@0.18.5/COPYRIGHT",
-        "licenses/cargo/glib-macros@0.18.5/LICENSE"
+        "licenses/cargo/glib-macros@0.22.11/COPYRIGHT",
+        "licenses/cargo/glib-macros@0.22.11/LICENSE"
       ]
     },
     {
       "name": "glib-sys",
-      "version": "0.18.1",
+      "version": "0.22.11",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/glib-sys@0.18.1/LICENSE"
+        "licenses/cargo/glib-sys@0.22.11/LICENSE"
       ]
     },
     {
       "name": "glib",
-      "version": "0.18.5",
+      "version": "0.22.11",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/glib@0.18.5/COPYRIGHT",
-        "licenses/cargo/glib@0.18.5/LICENSE"
+        "licenses/cargo/glib@0.22.11/COPYRIGHT",
+        "licenses/cargo/glib@0.22.11/LICENSE"
       ]
     },
     {
@@ -2617,12 +2595,12 @@
     },
     {
       "name": "gobject-sys",
-      "version": "0.18.0",
+      "version": "0.22.9",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gobject-sys@0.18.0/LICENSE"
+        "licenses/cargo/gobject-sys@0.22.9/LICENSE"
       ]
     },
     {
@@ -2637,34 +2615,34 @@
     },
     {
       "name": "gtk-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gtk-sys@0.18.2/LICENSE"
+        "licenses/cargo/gtk-sys@0.19.0/LICENSE"
       ]
     },
     {
       "name": "gtk",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gtk@0.18.2/COPYRIGHT",
-        "licenses/cargo/gtk@0.18.2/LICENSE"
+        "licenses/cargo/gtk@0.19.0/COPYRIGHT",
+        "licenses/cargo/gtk@0.19.0/LICENSE"
       ]
     },
     {
       "name": "gtk3-macros",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/gtk3-macros@0.18.2/COPYRIGHT",
-        "licenses/cargo/gtk3-macros@0.18.2/LICENSE"
+        "licenses/cargo/gtk3-macros@0.19.0/COPYRIGHT",
+        "licenses/cargo/gtk3-macros@0.19.0/LICENSE"
       ]
     },
     {
@@ -2680,24 +2658,13 @@
     },
     {
       "name": "hashbrown",
-      "version": "0.17.1",
+      "version": "0.17.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/hashbrown@0.17.1/LICENSE-APACHE",
-        "licenses/cargo/hashbrown@0.17.1/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "heck",
-      "version": "0.4.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/heck@0.4.1/LICENSE-APACHE",
-        "licenses/cargo/heck@0.4.1/LICENSE-MIT"
+        "licenses/cargo/hashbrown@0.17.2/LICENSE-APACHE",
+        "licenses/cargo/hashbrown@0.17.2/LICENSE-MIT"
       ]
     },
     {
@@ -2755,13 +2722,13 @@
     },
     {
       "name": "html5ever",
-      "version": "0.39.0",
+      "version": "0.40.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/html5ever@0.39.0/LICENSE-APACHE",
-        "licenses/cargo/html5ever@0.39.0/LICENSE-MIT"
+        "licenses/cargo/html5ever@0.40.1/LICENSE-APACHE",
+        "licenses/cargo/html5ever@0.40.1/LICENSE-MIT"
       ]
     },
     {
@@ -2786,13 +2753,13 @@
     },
     {
       "name": "http",
-      "version": "1.5.0",
+      "version": "1.6.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/http@1.5.0/LICENSE-APACHE",
-        "licenses/cargo/http@1.5.0/LICENSE-MIT"
+        "licenses/cargo/http@1.6.0/LICENSE-APACHE",
+        "licenses/cargo/http@1.6.0/LICENSE-MIT"
       ]
     },
     {
@@ -2807,35 +2774,46 @@
       ]
     },
     {
+      "name": "hybrid-array",
+      "version": "0.4.16",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/hybrid-array@0.4.16/LICENSE-APACHE",
+        "licenses/cargo/hybrid-array@0.4.16/LICENSE-MIT"
+      ]
+    },
+    {
       "name": "hyper-rustls",
-      "version": "0.27.10",
+      "version": "0.27.11",
       "license": "Apache-2.0 OR ISC OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/hyper-rustls@0.27.10/LICENSE-APACHE",
-        "licenses/cargo/hyper-rustls@0.27.10/LICENSE-ISC",
-        "licenses/cargo/hyper-rustls@0.27.10/LICENSE-MIT"
+        "licenses/cargo/hyper-rustls@0.27.11/LICENSE-APACHE",
+        "licenses/cargo/hyper-rustls@0.27.11/LICENSE-ISC",
+        "licenses/cargo/hyper-rustls@0.27.11/LICENSE-MIT"
       ]
     },
     {
       "name": "hyper-util",
-      "version": "0.1.21",
+      "version": "0.1.22",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/hyper-util@0.1.21/LICENSE"
+        "licenses/cargo/hyper-util@0.1.22/LICENSE"
       ]
     },
     {
       "name": "hyper",
-      "version": "1.12.0",
+      "version": "1.13.1",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/hyper@1.12.0/LICENSE"
+        "licenses/cargo/hyper@1.13.1/LICENSE"
       ]
     },
     {
@@ -2995,13 +2973,13 @@
     },
     {
       "name": "indexmap",
-      "version": "2.14.2",
+      "version": "2.15.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/indexmap@2.14.2/LICENSE-APACHE",
-        "licenses/cargo/indexmap@2.14.2/LICENSE-MIT"
+        "licenses/cargo/indexmap@2.15.0/LICENSE-APACHE",
+        "licenses/cargo/indexmap@2.15.0/LICENSE-MIT"
       ]
     },
     {
@@ -3016,13 +2994,13 @@
     },
     {
       "name": "ipnet",
-      "version": "2.12.2",
+      "version": "2.12.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/ipnet@2.12.2/LICENSE-APACHE",
-        "licenses/cargo/ipnet@2.12.2/LICENSE-MIT"
+        "licenses/cargo/ipnet@2.12.3/LICENSE-APACHE",
+        "licenses/cargo/ipnet@2.12.3/LICENSE-MIT"
       ]
     },
     {
@@ -3057,88 +3035,33 @@
     },
     {
       "name": "itoa",
-      "version": "1.0.18",
+      "version": "1.0.19",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/itoa@1.0.18/LICENSE-APACHE",
-        "licenses/cargo/itoa@1.0.18/LICENSE-MIT"
+        "licenses/cargo/itoa@1.0.19/LICENSE-APACHE",
+        "licenses/cargo/itoa@1.0.19/LICENSE-MIT"
       ]
     },
     {
       "name": "javascriptcore-rs-sys",
-      "version": "1.1.1",
+      "version": "2.1.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/javascriptcore-rs-sys@1.1.1/LICENSE"
+        "licenses/cargo/javascriptcore-rs-sys@2.1.0/LICENSE"
       ]
     },
     {
       "name": "javascriptcore-rs",
-      "version": "1.1.2",
+      "version": "2.1.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/javascriptcore-rs@1.1.2/LICENSE"
-      ]
-    },
-    {
-      "name": "jiff-core",
-      "version": "0.1.1",
-      "license": "Unlicense OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/jiff-core@0.1.1/COPYING",
-        "licenses/cargo/jiff-core@0.1.1/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "jiff-static",
-      "version": "0.2.38",
-      "license": "Unlicense OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/jiff-static@0.2.38/COPYING",
-        "licenses/cargo/jiff-static@0.2.38/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "jiff-tzdb-platform",
-      "version": "0.1.3",
-      "license": "Unlicense OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/jiff-tzdb-platform@0.1.3/COPYING",
-        "licenses/cargo/jiff-tzdb-platform@0.1.3/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "jiff-tzdb",
-      "version": "0.1.9",
-      "license": "Unlicense OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/jiff-tzdb@0.1.9/COPYING",
-        "licenses/cargo/jiff-tzdb@0.1.9/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "jiff",
-      "version": "0.2.38",
-      "license": "Unlicense OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/jiff@0.2.38/COPYING",
-        "licenses/cargo/jiff@0.2.38/LICENSE-MIT"
+        "licenses/cargo/javascriptcore-rs@2.1.0/LICENSE"
       ]
     },
     {
@@ -3197,13 +3120,13 @@
     },
     {
       "name": "js-sys",
-      "version": "0.3.106",
+      "version": "0.3.108",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/js-sys@0.3.106/LICENSE-APACHE",
-        "licenses/cargo/js-sys@0.3.106/LICENSE-MIT"
+        "licenses/cargo/js-sys@0.3.108/LICENSE-APACHE",
+        "licenses/cargo/js-sys@0.3.108/LICENSE-MIT"
       ]
     },
     {
@@ -3218,24 +3141,24 @@
     },
     {
       "name": "json-patch",
-      "version": "4.2.0",
+      "version": "5.0.0",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/json-patch@4.2.0/LICENSE-APACHE",
-        "licenses/cargo/json-patch@4.2.0/LICENSE-MIT"
+        "licenses/cargo/json-patch@5.0.0/LICENSE-APACHE",
+        "licenses/cargo/json-patch@5.0.0/LICENSE-MIT"
       ]
     },
     {
       "name": "jsonptr",
-      "version": "0.7.1",
+      "version": "0.8.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/jsonptr@0.7.1/LICENSE-APACHE",
-        "licenses/cargo/jsonptr@0.7.1/LICENSE-MIT"
+        "licenses/cargo/jsonptr@0.8.2/LICENSE-APACHE",
+        "licenses/cargo/jsonptr@0.8.2/LICENSE-MIT"
       ]
     },
     {
@@ -3251,36 +3174,36 @@
     },
     {
       "name": "libappindicator-sys",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index Cargo.toml.orig (crate has no verifiable repository/commit and no standalone package notice); verified SPDX licenseText: https://spdx.org/licenses/Apache-2.0.json, https://spdx.org/licenses/MIT.json",
       "noticeType": "upstream-declaration-and-spdx-license-text",
       "notices": [
-        "licenses/cargo/libappindicator-sys@0.9.0/Cargo.toml.orig",
-        "licenses/cargo/libappindicator-sys@0.9.0/SPDX-Apache-2.0.txt",
-        "licenses/cargo/libappindicator-sys@0.9.0/SPDX-MIT.txt"
+        "licenses/cargo/libappindicator-sys@0.10.0/Cargo.toml.orig",
+        "licenses/cargo/libappindicator-sys@0.10.0/SPDX-Apache-2.0.txt",
+        "licenses/cargo/libappindicator-sys@0.10.0/SPDX-MIT.txt"
       ]
     },
     {
       "name": "libappindicator",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/libappindicator@0.9.0/LICENSE-APACHE",
-        "licenses/cargo/libappindicator@0.9.0/LICENSE-MIT"
+        "licenses/cargo/libappindicator@0.10.0/LICENSE-APACHE",
+        "licenses/cargo/libappindicator@0.10.0/LICENSE-MIT"
       ]
     },
     {
       "name": "libc",
-      "version": "0.2.191",
+      "version": "0.2.192",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/libc@0.2.191/LICENSE-APACHE",
-        "licenses/cargo/libc@0.2.191/LICENSE-MIT"
+        "licenses/cargo/libc@0.2.192/LICENSE-APACHE",
+        "licenses/cargo/libc@0.2.192/LICENSE-MIT"
       ]
     },
     {
@@ -3296,12 +3219,12 @@
     },
     {
       "name": "libloading",
-      "version": "0.7.4",
+      "version": "0.9.1",
       "license": "ISC",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/libloading@0.7.4/LICENSE"
+        "licenses/cargo/libloading@0.9.1/LICENSE"
       ]
     },
     {
@@ -3435,6 +3358,17 @@
       ]
     },
     {
+      "name": "link-section",
+      "version": "0.19.5",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/link-section@0.19.5/LICENSE-APACHE",
+        "licenses/cargo/link-section@0.19.5/LICENSE-MIT"
+      ]
+    },
+    {
       "name": "linux-raw-sys",
       "version": "0.12.1",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
@@ -3470,13 +3404,13 @@
     },
     {
       "name": "log",
-      "version": "0.4.34",
+      "version": "0.4.35",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/log@0.4.34/LICENSE-APACHE",
-        "licenses/cargo/log@0.4.34/LICENSE-MIT"
+        "licenses/cargo/log@0.4.35/LICENSE-APACHE",
+        "licenses/cargo/log@0.4.35/LICENSE-MIT"
       ]
     },
     {
@@ -3553,13 +3487,13 @@
     },
     {
       "name": "markup5ever",
-      "version": "0.39.0",
+      "version": "0.40.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/markup5ever@0.39.0/LICENSE-APACHE",
-        "licenses/cargo/markup5ever@0.39.0/LICENSE-MIT"
+        "licenses/cargo/markup5ever@0.40.0/LICENSE-APACHE",
+        "licenses/cargo/markup5ever@0.40.0/LICENSE-MIT"
       ]
     },
     {
@@ -3584,13 +3518,13 @@
     },
     {
       "name": "memchr",
-      "version": "2.8.3",
+      "version": "2.8.4",
       "license": "Unlicense OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/memchr@2.8.3/COPYING",
-        "licenses/cargo/memchr@2.8.3/LICENSE-MIT"
+        "licenses/cargo/memchr@2.8.4/COPYING",
+        "licenses/cargo/memchr@2.8.4/LICENSE-MIT"
       ]
     },
     {
@@ -3615,13 +3549,13 @@
     },
     {
       "name": "mime",
-      "version": "0.3.17",
+      "version": "0.3.18",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/mime@0.3.17/LICENSE-APACHE",
-        "licenses/cargo/mime@0.3.17/LICENSE-MIT"
+        "licenses/cargo/mime@0.3.18/LICENSE-APACHE",
+        "licenses/cargo/mime@0.3.18/LICENSE-MIT"
       ]
     },
     {
@@ -3652,12 +3586,12 @@
     },
     {
       "name": "mio",
-      "version": "1.2.4",
+      "version": "1.2.6",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/mio@1.2.4/LICENSE"
+        "licenses/cargo/mio@1.2.6/LICENSE"
       ]
     },
     {
@@ -3692,14 +3626,14 @@
     },
     {
       "name": "muda",
-      "version": "0.20.0",
+      "version": "0.22.3",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/muda@0.20.0/LICENSE-APACHE",
-        "licenses/cargo/muda@0.20.0/LICENSE-MIT",
-        "licenses/cargo/muda@0.20.0/LICENSE.spdx"
+        "licenses/cargo/muda@0.22.3/LICENSE-APACHE",
+        "licenses/cargo/muda@0.22.3/LICENSE-MIT",
+        "licenses/cargo/muda@0.22.3/LICENSE.spdx"
       ]
     },
     {
@@ -3767,12 +3701,12 @@
     },
     {
       "name": "nix",
-      "version": "0.31.3",
+      "version": "0.32.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/nix@0.31.3/LICENSE"
+        "licenses/cargo/nix@0.32.0/LICENSE"
       ]
     },
     {
@@ -3983,6 +3917,16 @@
       ]
     },
     {
+      "name": "objc2-uniform-type-identifiers",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "source": "https://github.com/madsmtm/objc2/tree/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b (Cargo source commit)",
+      "noticeType": "pinned-upstream-notice",
+      "notices": [
+        "licenses/cargo/objc2-uniform-type-identifiers@0.3.2/LICENSE.md"
+      ]
+    },
+    {
       "name": "objc2-user-notifications",
       "version": "0.3.2",
       "license": "Zlib OR Apache-2.0 OR MIT",
@@ -4055,34 +3999,34 @@
     },
     {
       "name": "ordered-stream",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/ordered-stream@0.2.0/LICENSE-APACHE",
-        "licenses/cargo/ordered-stream@0.2.0/LICENSE-MIT"
+        "licenses/cargo/ordered-stream@0.2.1/LICENSE-APACHE",
+        "licenses/cargo/ordered-stream@0.2.1/LICENSE-MIT"
       ]
     },
     {
       "name": "pango-sys",
-      "version": "0.18.0",
+      "version": "0.22.11",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/pango-sys@0.18.0/LICENSE"
+        "licenses/cargo/pango-sys@0.22.11/LICENSE"
       ]
     },
     {
       "name": "pango",
-      "version": "0.18.3",
+      "version": "0.22.9",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/pango@0.18.3/COPYRIGHT",
-        "licenses/cargo/pango@0.18.3/LICENSE"
+        "licenses/cargo/pango@0.22.9/COPYRIGHT",
+        "licenses/cargo/pango@0.22.9/LICENSE"
       ]
     },
     {
@@ -4152,52 +4096,52 @@
     },
     {
       "name": "phf_codegen",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/phf_codegen@0.13.1/LICENSE"
+        "licenses/cargo/phf_codegen@0.14.0/LICENSE"
       ]
     },
     {
       "name": "phf_generator",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/phf_generator@0.13.1/LICENSE"
+        "licenses/cargo/phf_generator@0.14.0/LICENSE"
       ]
     },
     {
       "name": "phf_macros",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/phf_macros@0.13.1/LICENSE"
+        "licenses/cargo/phf_macros@0.14.0/LICENSE"
       ]
     },
     {
       "name": "phf_shared",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/phf_shared@0.13.1/LICENSE"
+        "licenses/cargo/phf_shared@0.14.0/LICENSE"
       ]
     },
     {
       "name": "phf",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/phf@0.13.1/LICENSE"
+        "licenses/cargo/phf@0.14.0/LICENSE"
       ]
     },
     {
@@ -4222,13 +4166,13 @@
     },
     {
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/pin-project-lite@0.2.17/LICENSE-APACHE",
-        "licenses/cargo/pin-project-lite@0.2.17/LICENSE-MIT"
+        "licenses/cargo/pin-project-lite@0.2.19/LICENSE-APACHE",
+        "licenses/cargo/pin-project-lite@0.2.19/LICENSE-MIT"
       ]
     },
     {
@@ -4277,12 +4221,12 @@
     },
     {
       "name": "plist",
-      "version": "1.10.3",
+      "version": "1.11.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/plist@1.10.3/LICENCE"
+        "licenses/cargo/plist@1.11.0/LICENCE"
       ]
     },
     {
@@ -4298,35 +4242,13 @@
     },
     {
       "name": "polling",
-      "version": "3.11.0",
+      "version": "3.12.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/polling@3.11.0/LICENSE-APACHE",
-        "licenses/cargo/polling@3.11.0/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "portable-atomic-util",
-      "version": "0.2.8",
-      "license": "Apache-2.0 OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/portable-atomic-util@0.2.8/LICENSE-APACHE",
-        "licenses/cargo/portable-atomic-util@0.2.8/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "portable-atomic",
-      "version": "1.15.0",
-      "license": "Apache-2.0 OR MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/portable-atomic@1.15.0/LICENSE-APACHE",
-        "licenses/cargo/portable-atomic@1.15.0/LICENSE-MIT"
+        "licenses/cargo/polling@3.12.0/LICENSE-APACHE",
+        "licenses/cargo/polling@3.12.0/LICENSE-MIT"
       ]
     },
     {
@@ -4382,28 +4304,6 @@
     },
     {
       "name": "proc-macro-crate",
-      "version": "1.3.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/proc-macro-crate@1.3.1/LICENSE-APACHE",
-        "licenses/cargo/proc-macro-crate@1.3.1/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "proc-macro-crate",
-      "version": "2.0.2",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/proc-macro-crate@2.0.2/LICENSE-APACHE",
-        "licenses/cargo/proc-macro-crate@2.0.2/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "proc-macro-crate",
       "version": "3.5.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4414,36 +4314,14 @@
       ]
     },
     {
-      "name": "proc-macro-error-attr",
-      "version": "1.0.4",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/proc-macro-error-attr@1.0.4/LICENSE-APACHE",
-        "licenses/cargo/proc-macro-error-attr@1.0.4/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "proc-macro-error",
-      "version": "1.0.4",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/proc-macro-error@1.0.4/LICENSE-APACHE",
-        "licenses/cargo/proc-macro-error@1.0.4/LICENSE-MIT"
-      ]
-    },
-    {
       "name": "proc-macro2",
-      "version": "1.0.107",
+      "version": "1.0.109",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/proc-macro2@1.0.107/LICENSE-APACHE",
-        "licenses/cargo/proc-macro2@1.0.107/LICENSE-MIT"
+        "licenses/cargo/proc-macro2@1.0.109/LICENSE-APACHE",
+        "licenses/cargo/proc-macro2@1.0.109/LICENSE-MIT"
       ]
     },
     {
@@ -4525,15 +4403,15 @@
     },
     {
       "name": "r-efi",
-      "version": "6.0.0",
+      "version": "7.2.0",
       "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
-      "source": "registry+https://github.com/rust-lang/crates.io-index Cargo.toml.orig (no root or crate license at pinned upstream tree https://api.github.com/repos/r-efi/r-efi/git/trees/7e1b0322d31d625f81a5656096330934f9cd835d?recursive=1); verified SPDX licenseText: https://spdx.org/licenses/MIT.json, https://spdx.org/licenses/Apache-2.0.json, https://spdx.org/licenses/LGPL-2.1-or-later.json",
+      "source": "registry+https://github.com/rust-lang/crates.io-index Cargo.toml.orig (no root or crate license at pinned upstream tree https://api.github.com/repos/r-efi/r-efi/git/trees/c0371abfefa6e779867c378f62f750747e320ca9?recursive=1); verified SPDX licenseText: https://spdx.org/licenses/MIT.json, https://spdx.org/licenses/Apache-2.0.json, https://spdx.org/licenses/LGPL-2.1-or-later.json",
       "noticeType": "upstream-declaration-and-spdx-license-text",
       "notices": [
-        "licenses/cargo/r-efi@6.0.0/Cargo.toml.orig",
-        "licenses/cargo/r-efi@6.0.0/SPDX-Apache-2.0.txt",
-        "licenses/cargo/r-efi@6.0.0/SPDX-LGPL-2.1-or-later.txt",
-        "licenses/cargo/r-efi@6.0.0/SPDX-MIT.txt"
+        "licenses/cargo/r-efi@7.2.0/Cargo.toml.orig",
+        "licenses/cargo/r-efi@7.2.0/SPDX-Apache-2.0.txt",
+        "licenses/cargo/r-efi@7.2.0/SPDX-LGPL-2.1-or-later.txt",
+        "licenses/cargo/r-efi@7.2.0/SPDX-MIT.txt"
       ]
     },
     {
@@ -4550,26 +4428,26 @@
     },
     {
       "name": "rand_pcg",
-      "version": "0.10.2",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/rand_pcg@0.10.2/COPYRIGHT",
-        "licenses/cargo/rand_pcg@0.10.2/LICENSE-APACHE",
-        "licenses/cargo/rand_pcg@0.10.2/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "rand",
       "version": "0.10.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/rand@0.10.3/COPYRIGHT",
-        "licenses/cargo/rand@0.10.3/LICENSE-APACHE",
-        "licenses/cargo/rand@0.10.3/LICENSE-MIT"
+        "licenses/cargo/rand_pcg@0.10.3/COPYRIGHT",
+        "licenses/cargo/rand_pcg@0.10.3/LICENSE-APACHE",
+        "licenses/cargo/rand_pcg@0.10.3/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "rand",
+      "version": "0.10.5",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/rand@0.10.5/COPYRIGHT",
+        "licenses/cargo/rand@0.10.5/LICENSE-APACHE",
+        "licenses/cargo/rand@0.10.5/LICENSE-MIT"
       ]
     },
     {
@@ -4635,58 +4513,36 @@
       ]
     },
     {
-      "name": "ref-cast-impl",
-      "version": "1.0.27",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/ref-cast-impl@1.0.27/LICENSE-APACHE",
-        "licenses/cargo/ref-cast-impl@1.0.27/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "ref-cast",
-      "version": "1.0.27",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/ref-cast@1.0.27/LICENSE-APACHE",
-        "licenses/cargo/ref-cast@1.0.27/LICENSE-MIT"
-      ]
-    },
-    {
       "name": "regex-automata",
-      "version": "0.4.18",
+      "version": "0.4.19",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/regex-automata@0.4.18/LICENSE-APACHE",
-        "licenses/cargo/regex-automata@0.4.18/LICENSE-MIT"
+        "licenses/cargo/regex-automata@0.4.19/LICENSE-APACHE",
+        "licenses/cargo/regex-automata@0.4.19/LICENSE-MIT"
       ]
     },
     {
       "name": "regex-syntax",
-      "version": "0.8.11",
+      "version": "0.8.12",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/regex-syntax@0.8.11/LICENSE-APACHE",
-        "licenses/cargo/regex-syntax@0.8.11/LICENSE-MIT"
+        "licenses/cargo/regex-syntax@0.8.12/LICENSE-APACHE",
+        "licenses/cargo/regex-syntax@0.8.12/LICENSE-MIT"
       ]
     },
     {
       "name": "regex",
-      "version": "1.13.1",
+      "version": "1.13.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/regex@1.13.1/LICENSE-APACHE",
-        "licenses/cargo/regex@1.13.1/LICENSE-MIT"
+        "licenses/cargo/regex@1.13.2/LICENSE-APACHE",
+        "licenses/cargo/regex@1.13.2/LICENSE-MIT"
       ]
     },
     {
@@ -4723,12 +4579,12 @@
     },
     {
       "name": "rfd",
-      "version": "0.16.1",
+      "version": "0.18.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/rfd@0.16.1/LICENSE"
+        "licenses/cargo/rfd@0.18.0/LICENSE"
       ]
     },
     {
@@ -4766,59 +4622,59 @@
     },
     {
       "name": "rustc-hash",
-      "version": "2.1.3",
+      "version": "2.1.5",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/rustc-hash@2.1.3/LICENSE-APACHE",
-        "licenses/cargo/rustc-hash@2.1.3/LICENSE-MIT"
+        "licenses/cargo/rustc-hash@2.1.5/LICENSE-APACHE",
+        "licenses/cargo/rustc-hash@2.1.5/LICENSE-MIT"
       ]
     },
     {
       "name": "rustix",
-      "version": "1.1.5",
+      "version": "1.1.7",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/rustix@1.1.5/COPYRIGHT",
-        "licenses/cargo/rustix@1.1.5/LICENSE-APACHE",
-        "licenses/cargo/rustix@1.1.5/LICENSE-Apache-2.0_WITH_LLVM-exception",
-        "licenses/cargo/rustix@1.1.5/LICENSE-MIT"
+        "licenses/cargo/rustix@1.1.7/COPYRIGHT",
+        "licenses/cargo/rustix@1.1.7/LICENSE-APACHE",
+        "licenses/cargo/rustix@1.1.7/LICENSE-Apache-2.0_WITH_LLVM-exception",
+        "licenses/cargo/rustix@1.1.7/LICENSE-MIT"
       ]
     },
     {
       "name": "rustls-pki-types",
-      "version": "1.15.1",
+      "version": "1.16.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/rustls-pki-types@1.15.1/LICENSE-APACHE",
-        "licenses/cargo/rustls-pki-types@1.15.1/LICENSE-MIT"
+        "licenses/cargo/rustls-pki-types@1.16.0/LICENSE-APACHE",
+        "licenses/cargo/rustls-pki-types@1.16.0/LICENSE-MIT"
       ]
     },
     {
       "name": "rustls-webpki",
-      "version": "0.103.16",
+      "version": "0.103.17",
       "license": "ISC",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/rustls-webpki@0.103.16/LICENSE"
+        "licenses/cargo/rustls-webpki@0.103.17/LICENSE"
       ]
     },
     {
       "name": "rustls",
-      "version": "0.23.46",
+      "version": "0.23.49",
       "license": "Apache-2.0 OR ISC OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/rustls@0.23.46/LICENSE-APACHE",
-        "licenses/cargo/rustls@0.23.46/LICENSE-ISC",
-        "licenses/cargo/rustls@0.23.46/LICENSE-MIT"
+        "licenses/cargo/rustls@0.23.49/LICENSE-APACHE",
+        "licenses/cargo/rustls@0.23.49/LICENSE-ISC",
+        "licenses/cargo/rustls@0.23.49/LICENSE-MIT"
       ]
     },
     {
@@ -4895,26 +4751,6 @@
       ]
     },
     {
-      "name": "schemars",
-      "version": "0.9.0",
-      "license": "MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/schemars@0.9.0/LICENSE"
-      ]
-    },
-    {
-      "name": "schemars",
-      "version": "1.2.3",
-      "license": "MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/schemars@1.2.3/LICENSE"
-      ]
-    },
-    {
       "name": "scopeguard",
       "version": "1.2.0",
       "license": "MIT OR Apache-2.0",
@@ -4927,13 +4763,13 @@
     },
     {
       "name": "selectors",
-      "version": "0.38.0",
+      "version": "0.41.0",
       "license": "MPL-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index Cargo.toml.orig (no root or crate license at pinned upstream tree https://api.github.com/repos/servo/stylo/git/trees/572ecba2d1600e7c3d490586692a209faf703baa?recursive=1); verified SPDX licenseText: https://spdx.org/licenses/MPL-2.0.json",
+      "source": "registry+https://github.com/rust-lang/crates.io-index Cargo.toml.orig (no root or crate license at pinned upstream tree https://api.github.com/repos/servo/stylo/git/trees/34d25f741765a0bdb894f8271852e633299352d8?recursive=1); verified SPDX licenseText: https://spdx.org/licenses/MPL-2.0.json",
       "noticeType": "upstream-declaration-and-spdx-license-text",
       "notices": [
-        "licenses/cargo/selectors@0.38.0/Cargo.toml.orig",
-        "licenses/cargo/selectors@0.38.0/SPDX-MPL-2.0.txt"
+        "licenses/cargo/selectors@0.41.0/Cargo.toml.orig",
+        "licenses/cargo/selectors@0.41.0/SPDX-MPL-2.0.txt"
       ]
     },
     {
@@ -4960,13 +4796,13 @@
     },
     {
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/serde_core@1.0.229/LICENSE-APACHE",
-        "licenses/cargo/serde_core@1.0.229/LICENSE-MIT"
+        "licenses/cargo/serde_core@1.0.230/LICENSE-APACHE",
+        "licenses/cargo/serde_core@1.0.230/LICENSE-MIT"
       ]
     },
     {
@@ -4982,24 +4818,24 @@
     },
     {
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/serde_derive@1.0.229/LICENSE-APACHE",
-        "licenses/cargo/serde_derive@1.0.229/LICENSE-MIT"
+        "licenses/cargo/serde_derive@1.0.230/LICENSE-APACHE",
+        "licenses/cargo/serde_derive@1.0.230/LICENSE-MIT"
       ]
     },
     {
       "name": "serde_json",
-      "version": "1.0.154",
+      "version": "1.0.157",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/serde_json@1.0.154/LICENSE-APACHE",
-        "licenses/cargo/serde_json@1.0.154/LICENSE-MIT"
+        "licenses/cargo/serde_json@1.0.157/LICENSE-APACHE",
+        "licenses/cargo/serde_json@1.0.157/LICENSE-MIT"
       ]
     },
     {
@@ -5015,24 +4851,13 @@
     },
     {
       "name": "serde_spanned",
-      "version": "0.6.9",
+      "version": "1.1.3",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/serde_spanned@0.6.9/LICENSE-APACHE",
-        "licenses/cargo/serde_spanned@0.6.9/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "serde_spanned",
-      "version": "1.1.2",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/serde_spanned@1.1.2/LICENSE-APACHE",
-        "licenses/cargo/serde_spanned@1.1.2/LICENSE-MIT"
+        "licenses/cargo/serde_spanned@1.1.3/LICENSE-APACHE",
+        "licenses/cargo/serde_spanned@1.1.3/LICENSE-MIT"
       ]
     },
     {
@@ -5048,24 +4873,24 @@
     },
     {
       "name": "serde_with_macros",
-      "version": "3.24.0",
+      "version": "3.25.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/serde_with_macros@3.24.0/LICENSE-APACHE",
-        "licenses/cargo/serde_with_macros@3.24.0/LICENSE-MIT"
+        "licenses/cargo/serde_with_macros@3.25.0/LICENSE-APACHE",
+        "licenses/cargo/serde_with_macros@3.25.0/LICENSE-MIT"
       ]
     },
     {
       "name": "serde_with",
-      "version": "3.24.0",
+      "version": "3.25.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/serde_with@3.24.0/LICENSE-APACHE",
-        "licenses/cargo/serde_with@3.24.0/LICENSE-MIT"
+        "licenses/cargo/serde_with@3.25.0/LICENSE-APACHE",
+        "licenses/cargo/serde_with@3.25.0/LICENSE-MIT"
       ]
     },
     {
@@ -5081,13 +4906,13 @@
     },
     {
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/serde@1.0.229/LICENSE-APACHE",
-        "licenses/cargo/serde@1.0.229/LICENSE-MIT"
+        "licenses/cargo/serde@1.0.230/LICENSE-APACHE",
+        "licenses/cargo/serde@1.0.230/LICENSE-MIT"
       ]
     },
     {
@@ -5114,13 +4939,13 @@
     },
     {
       "name": "servo_arc",
-      "version": "0.4.3",
+      "version": "0.5.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/servo_arc@0.4.3/LICENSE-APACHE",
-        "licenses/cargo/servo_arc@0.4.3/LICENSE-MIT"
+        "licenses/cargo/servo_arc@0.5.0/LICENSE-APACHE",
+        "licenses/cargo/servo_arc@0.5.0/LICENSE-MIT"
       ]
     },
     {
@@ -5143,6 +4968,17 @@
       "notices": [
         "licenses/cargo/sha2@0.10.9/LICENSE-APACHE",
         "licenses/cargo/sha2@0.10.9/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "sha2",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/sha2@0.11.3/LICENSE-APACHE",
+        "licenses/cargo/sha2@0.11.3/LICENSE-MIT"
       ]
     },
     {
@@ -5179,13 +5015,13 @@
     },
     {
       "name": "signal-hook-registry",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/signal-hook-registry@1.4.8/LICENSE-APACHE",
-        "licenses/cargo/signal-hook-registry@1.4.8/LICENSE-MIT"
+        "licenses/cargo/signal-hook-registry@1.4.9/LICENSE-APACHE",
+        "licenses/cargo/signal-hook-registry@1.4.9/LICENSE-MIT"
       ]
     },
     {
@@ -5200,14 +5036,14 @@
     },
     {
       "name": "siphasher",
-      "version": "1.0.4",
+      "version": "1.0.6",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/siphasher@1.0.4/COPYING",
-        "licenses/cargo/siphasher@1.0.4/LICENSE-APACHE",
-        "licenses/cargo/siphasher@1.0.4/LICENSE-MIT"
+        "licenses/cargo/siphasher@1.0.6/COPYING",
+        "licenses/cargo/siphasher@1.0.6/LICENSE-APACHE",
+        "licenses/cargo/siphasher@1.0.6/LICENSE-MIT"
       ]
     },
     {
@@ -5242,55 +5078,44 @@
     },
     {
       "name": "smallvec",
-      "version": "1.16.3",
+      "version": "1.16.7",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/smallvec@1.16.3/LICENSE-APACHE",
-        "licenses/cargo/smallvec@1.16.3/LICENSE-MIT"
+        "licenses/cargo/smallvec@1.16.7/LICENSE-APACHE",
+        "licenses/cargo/smallvec@1.16.7/LICENSE-MIT"
       ]
     },
     {
       "name": "socket2",
-      "version": "0.6.5",
+      "version": "0.6.7",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/socket2@0.6.5/LICENSE-APACHE",
-        "licenses/cargo/socket2@0.6.5/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "softbuffer",
-      "version": "0.4.8",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/softbuffer@0.4.8/LICENSE-APACHE",
-        "licenses/cargo/softbuffer@0.4.8/LICENSE-MIT"
+        "licenses/cargo/socket2@0.6.7/LICENSE-APACHE",
+        "licenses/cargo/socket2@0.6.7/LICENSE-MIT"
       ]
     },
     {
       "name": "soup3-sys",
-      "version": "0.5.0",
+      "version": "0.9.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/soup3-sys@0.5.0/LICENSE"
+        "licenses/cargo/soup3-sys@0.9.0/LICENSE"
       ]
     },
     {
       "name": "soup3",
-      "version": "0.5.0",
+      "version": "0.9.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/soup3@0.5.0/LICENSE"
+        "licenses/cargo/soup3@0.9.0/LICENSE"
       ]
     },
     {
@@ -5350,24 +5175,24 @@
     },
     {
       "name": "string_cache_codegen",
-      "version": "0.6.1",
+      "version": "0.11.2",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/string_cache_codegen@0.6.1/LICENSE-APACHE",
-        "licenses/cargo/string_cache_codegen@0.6.1/LICENSE-MIT"
+        "licenses/cargo/string_cache_codegen@0.11.2/LICENSE-APACHE",
+        "licenses/cargo/string_cache_codegen@0.11.2/LICENSE-MIT"
       ]
     },
     {
       "name": "string_cache",
-      "version": "0.9.0",
+      "version": "0.11.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/string_cache@0.9.0/LICENSE-APACHE",
-        "licenses/cargo/string_cache@0.9.0/LICENSE-MIT"
+        "licenses/cargo/string_cache@0.11.0/LICENSE-APACHE",
+        "licenses/cargo/string_cache@0.11.0/LICENSE-MIT"
       ]
     },
     {
@@ -5413,17 +5238,6 @@
     },
     {
       "name": "syn",
-      "version": "1.0.109",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/syn@1.0.109/LICENSE-APACHE",
-        "licenses/cargo/syn@1.0.109/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "syn",
       "version": "2.0.119",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -5435,23 +5249,23 @@
     },
     {
       "name": "syn",
-      "version": "3.0.9",
+      "version": "3.0.10",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/syn@3.0.9/LICENSE-APACHE",
-        "licenses/cargo/syn@3.0.9/LICENSE-MIT"
+        "licenses/cargo/syn@3.0.10/LICENSE-APACHE",
+        "licenses/cargo/syn@3.0.10/LICENSE-MIT"
       ]
     },
     {
       "name": "sync_wrapper",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/sync_wrapper@1.0.2/LICENSE"
+        "licenses/cargo/sync_wrapper@1.0.3/LICENSE"
       ]
     },
     {
@@ -5477,24 +5291,35 @@
     },
     {
       "name": "system-configuration",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/system-configuration@0.7.0/LICENSE-APACHE",
-        "licenses/cargo/system-configuration@0.7.0/LICENSE-MIT"
+        "licenses/cargo/system-configuration@0.8.0/LICENSE-APACHE",
+        "licenses/cargo/system-configuration@0.8.0/LICENSE-MIT"
       ]
     },
     {
       "name": "system-deps",
-      "version": "6.2.2",
+      "version": "7.0.8",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/system-deps@6.2.2/LICENSE-APACHE",
-        "licenses/cargo/system-deps@6.2.2/LICENSE-MIT"
+        "licenses/cargo/system-deps@7.0.8/LICENSE-APACHE",
+        "licenses/cargo/system-deps@7.0.8/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "system-deps",
+      "version": "9.0.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/system-deps@9.0.1/LICENSE-APACHE",
+        "licenses/cargo/system-deps@9.0.1/LICENSE-MIT"
       ]
     },
     {
@@ -5531,13 +5356,13 @@
     },
     {
       "name": "tao",
-      "version": "0.37.2",
+      "version": "0.38.0",
       "license": "Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tao@0.37.2/LICENSE",
-        "licenses/cargo/tao@0.37.2/LICENSE.spdx"
+        "licenses/cargo/tao@0.38.0/LICENSE",
+        "licenses/cargo/tao@0.38.0/LICENSE.spdx"
       ]
     },
     {
@@ -5552,126 +5377,126 @@
     },
     {
       "name": "target-lexicon",
-      "version": "0.12.16",
+      "version": "0.13.5",
       "license": "Apache-2.0 WITH LLVM-exception",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/target-lexicon@0.12.16/LICENSE"
+        "licenses/cargo/target-lexicon@0.13.5/LICENSE"
       ]
     },
     {
       "name": "tauri-build",
-      "version": "2.7.4",
+      "version": "2.8.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-build@2.7.4/LICENSE-APACHE-2.0",
-        "licenses/cargo/tauri-build@2.7.4/LICENSE-MIT"
+        "licenses/cargo/tauri-build@2.8.1/LICENSE-APACHE-2.0",
+        "licenses/cargo/tauri-build@2.8.1/LICENSE-MIT"
       ]
     },
     {
       "name": "tauri-codegen",
-      "version": "2.7.4",
+      "version": "2.8.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-codegen@2.7.4/LICENSE-APACHE-2.0",
-        "licenses/cargo/tauri-codegen@2.7.4/LICENSE-MIT"
+        "licenses/cargo/tauri-codegen@2.8.1/LICENSE-APACHE-2.0",
+        "licenses/cargo/tauri-codegen@2.8.1/LICENSE-MIT"
       ]
     },
     {
       "name": "tauri-macros",
-      "version": "2.7.4",
+      "version": "2.8.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-macros@2.7.4/LICENSE-APACHE-2.0",
-        "licenses/cargo/tauri-macros@2.7.4/LICENSE-MIT"
+        "licenses/cargo/tauri-macros@2.8.1/LICENSE-APACHE-2.0",
+        "licenses/cargo/tauri-macros@2.8.1/LICENSE-MIT"
       ]
     },
     {
       "name": "tauri-plugin-dialog",
-      "version": "2.8.3",
+      "version": "2.9.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-plugin-dialog@2.8.3/LICENSE.spdx",
-        "licenses/cargo/tauri-plugin-dialog@2.8.3/LICENSE_APACHE-2.0",
-        "licenses/cargo/tauri-plugin-dialog@2.8.3/LICENSE_MIT"
+        "licenses/cargo/tauri-plugin-dialog@2.9.0/LICENSE.spdx",
+        "licenses/cargo/tauri-plugin-dialog@2.9.0/LICENSE_APACHE-2.0",
+        "licenses/cargo/tauri-plugin-dialog@2.9.0/LICENSE_MIT"
       ]
     },
     {
       "name": "tauri-plugin-fs",
-      "version": "2.7.1",
+      "version": "2.8.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-plugin-fs@2.7.1/LICENSE.spdx",
-        "licenses/cargo/tauri-plugin-fs@2.7.1/LICENSE_APACHE-2.0",
-        "licenses/cargo/tauri-plugin-fs@2.7.1/LICENSE_MIT"
+        "licenses/cargo/tauri-plugin-fs@2.8.0/LICENSE.spdx",
+        "licenses/cargo/tauri-plugin-fs@2.8.0/LICENSE_APACHE-2.0",
+        "licenses/cargo/tauri-plugin-fs@2.8.0/LICENSE_MIT"
       ]
     },
     {
       "name": "tauri-plugin-opener",
-      "version": "2.7.2",
+      "version": "2.7.3",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-plugin-opener@2.7.2/LICENSE.spdx",
-        "licenses/cargo/tauri-plugin-opener@2.7.2/LICENSE_APACHE-2.0",
-        "licenses/cargo/tauri-plugin-opener@2.7.2/LICENSE_MIT"
+        "licenses/cargo/tauri-plugin-opener@2.7.3/LICENSE.spdx",
+        "licenses/cargo/tauri-plugin-opener@2.7.3/LICENSE_APACHE-2.0",
+        "licenses/cargo/tauri-plugin-opener@2.7.3/LICENSE_MIT"
       ]
     },
     {
       "name": "tauri-plugin",
-      "version": "2.7.2",
+      "version": "2.8.1",
       "license": "Apache-2.0 OR MIT",
-      "source": "https://github.com/tauri-apps/tauri/tree/59b63ab500da9859f12d8888c3298bc29bba0b92 (Cargo source commit)",
+      "source": "https://github.com/tauri-apps/tauri/tree/e8a798648533627cda58889c09ec970a47e56dc8 (Cargo source commit)",
       "noticeType": "pinned-upstream-notice",
       "notices": [
-        "licenses/cargo/tauri-plugin@2.7.2/LICENSE-APACHE-2.0",
-        "licenses/cargo/tauri-plugin@2.7.2/LICENSE-MIT",
-        "licenses/cargo/tauri-plugin@2.7.2/LICENSE.spdx"
+        "licenses/cargo/tauri-plugin@2.8.1/LICENSE-APACHE-2.0",
+        "licenses/cargo/tauri-plugin@2.8.1/LICENSE-MIT",
+        "licenses/cargo/tauri-plugin@2.8.1/LICENSE.spdx"
       ]
     },
     {
       "name": "tauri-runtime-wry",
-      "version": "2.12.3",
+      "version": "2.14.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-runtime-wry@2.12.3/LICENSE-APACHE-2.0",
-        "licenses/cargo/tauri-runtime-wry@2.12.3/LICENSE-MIT"
+        "licenses/cargo/tauri-runtime-wry@2.14.0/LICENSE-APACHE-2.0",
+        "licenses/cargo/tauri-runtime-wry@2.14.0/LICENSE-MIT"
       ]
     },
     {
       "name": "tauri-runtime",
-      "version": "2.12.2",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-runtime@2.12.2/LICENSE-APACHE-2.0",
-        "licenses/cargo/tauri-runtime@2.12.2/LICENSE-MIT"
+        "licenses/cargo/tauri-runtime@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/cargo/tauri-runtime@2.13.1/LICENSE-MIT"
       ]
     },
     {
       "name": "tauri-utils",
-      "version": "2.10.2",
+      "version": "2.11.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri-utils@2.10.2/LICENSE-APACHE-2.0",
-        "licenses/cargo/tauri-utils@2.10.2/LICENSE-MIT"
+        "licenses/cargo/tauri-utils@2.11.1/LICENSE-APACHE-2.0",
+        "licenses/cargo/tauri-utils@2.11.1/LICENSE-MIT"
       ]
     },
     {
@@ -5686,13 +5511,13 @@
     },
     {
       "name": "tauri",
-      "version": "2.12.5",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tauri@2.12.5/LICENSE-APACHE-2.0",
-        "licenses/cargo/tauri@2.12.5/LICENSE-MIT"
+        "licenses/cargo/tauri@2.13.1/LICENSE-APACHE-2.0",
+        "licenses/cargo/tauri@2.13.1/LICENSE-MIT"
       ]
     },
     {
@@ -5730,13 +5555,13 @@
     },
     {
       "name": "thiserror-impl",
-      "version": "2.0.21",
+      "version": "2.0.24",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/thiserror-impl@2.0.21/LICENSE-APACHE",
-        "licenses/cargo/thiserror-impl@2.0.21/LICENSE-MIT"
+        "licenses/cargo/thiserror-impl@2.0.24/LICENSE-APACHE",
+        "licenses/cargo/thiserror-impl@2.0.24/LICENSE-MIT"
       ]
     },
     {
@@ -5752,13 +5577,13 @@
     },
     {
       "name": "thiserror",
-      "version": "2.0.21",
+      "version": "2.0.24",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/thiserror@2.0.21/LICENSE-APACHE",
-        "licenses/cargo/thiserror@2.0.21/LICENSE-MIT"
+        "licenses/cargo/thiserror@2.0.24/LICENSE-APACHE",
+        "licenses/cargo/thiserror@2.0.24/LICENSE-MIT"
       ]
     },
     {
@@ -5909,111 +5734,67 @@
     },
     {
       "name": "tokio",
-      "version": "1.54.1",
+      "version": "1.55.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tokio@1.54.1/LICENSE"
+        "licenses/cargo/tokio@1.55.0/LICENSE"
       ]
     },
     {
       "name": "toml_datetime",
-      "version": "0.6.3",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/toml_datetime@0.6.3/LICENSE-APACHE",
-        "licenses/cargo/toml_datetime@0.6.3/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "toml_datetime",
-      "version": "1.1.2+spec-1.1.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/toml_datetime@1.1.2+spec-1.1.0/LICENSE-APACHE",
-        "licenses/cargo/toml_datetime@1.1.2+spec-1.1.0/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "toml_edit",
-      "version": "0.19.15",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/toml_edit@0.19.15/LICENSE-APACHE",
-        "licenses/cargo/toml_edit@0.19.15/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "toml_edit",
-      "version": "0.20.2",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/toml_edit@0.20.2/LICENSE-APACHE",
-        "licenses/cargo/toml_edit@0.20.2/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "toml_edit",
-      "version": "0.25.17+spec-1.1.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/toml_edit@0.25.17+spec-1.1.0/LICENSE-APACHE",
-        "licenses/cargo/toml_edit@0.25.17+spec-1.1.0/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "toml_parser",
-      "version": "1.1.5+spec-1.1.0",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/toml_parser@1.1.5+spec-1.1.0/LICENSE-APACHE",
-        "licenses/cargo/toml_parser@1.1.5+spec-1.1.0/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "toml_writer",
       "version": "1.1.3+spec-1.1.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/toml_writer@1.1.3+spec-1.1.0/LICENSE-APACHE",
-        "licenses/cargo/toml_writer@1.1.3+spec-1.1.0/LICENSE-MIT"
+        "licenses/cargo/toml_datetime@1.1.3+spec-1.1.0/LICENSE-APACHE",
+        "licenses/cargo/toml_datetime@1.1.3+spec-1.1.0/LICENSE-MIT"
       ]
     },
     {
-      "name": "toml",
-      "version": "0.8.2",
+      "name": "toml_edit",
+      "version": "0.25.22+spec-1.1.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/toml@0.8.2/LICENSE-APACHE",
-        "licenses/cargo/toml@0.8.2/LICENSE-MIT"
+        "licenses/cargo/toml_edit@0.25.22+spec-1.1.0/LICENSE-APACHE",
+        "licenses/cargo/toml_edit@0.25.22+spec-1.1.0/LICENSE-MIT"
       ]
     },
     {
-      "name": "toml",
-      "version": "1.1.8+spec-1.1.0",
+      "name": "toml_parser",
+      "version": "1.1.7+spec-1.1.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/toml@1.1.8+spec-1.1.0/LICENSE-APACHE",
-        "licenses/cargo/toml@1.1.8+spec-1.1.0/LICENSE-MIT"
+        "licenses/cargo/toml_parser@1.1.7+spec-1.1.0/LICENSE-APACHE",
+        "licenses/cargo/toml_parser@1.1.7+spec-1.1.0/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "toml_writer",
+      "version": "1.2.0+spec-1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/toml_writer@1.2.0+spec-1.1.0/LICENSE-APACHE",
+        "licenses/cargo/toml_writer@1.2.0+spec-1.1.0/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "toml",
+      "version": "1.2.3+spec-1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/toml@1.2.3+spec-1.1.0/LICENSE-APACHE",
+        "licenses/cargo/toml@1.2.3+spec-1.1.0/LICENSE-MIT"
       ]
     },
     {
@@ -6078,44 +5859,44 @@
     },
     {
       "name": "tracing-attributes",
-      "version": "0.1.31",
+      "version": "0.1.32",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tracing-attributes@0.1.31/LICENSE"
+        "licenses/cargo/tracing-attributes@0.1.32/LICENSE"
       ]
     },
     {
       "name": "tracing-core",
-      "version": "0.1.36",
+      "version": "0.1.37",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tracing-core@0.1.36/LICENSE"
+        "licenses/cargo/tracing-core@0.1.37/LICENSE"
       ]
     },
     {
       "name": "tracing",
-      "version": "0.1.44",
+      "version": "0.1.45",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tracing@0.1.44/LICENSE"
+        "licenses/cargo/tracing@0.1.45/LICENSE"
       ]
     },
     {
       "name": "tray-icon",
-      "version": "0.25.1",
+      "version": "0.27.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/tray-icon@0.25.1/LICENSE-APACHE",
-        "licenses/cargo/tray-icon@0.25.1/LICENSE-MIT",
-        "licenses/cargo/tray-icon@0.25.1/LICENSE.spdx"
+        "licenses/cargo/tray-icon@0.27.0/LICENSE-APACHE",
+        "licenses/cargo/tray-icon@0.27.0/LICENSE-MIT",
+        "licenses/cargo/tray-icon@0.27.0/LICENSE.spdx"
       ]
     },
     {
@@ -6236,14 +6017,14 @@
     },
     {
       "name": "unicode-segmentation",
-      "version": "1.13.3",
+      "version": "1.14.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/unicode-segmentation@1.13.3/COPYRIGHT",
-        "licenses/cargo/unicode-segmentation@1.13.3/LICENSE-APACHE",
-        "licenses/cargo/unicode-segmentation@1.13.3/LICENSE-MIT"
+        "licenses/cargo/unicode-segmentation@1.14.0/COPYRIGHT",
+        "licenses/cargo/unicode-segmentation@1.14.0/LICENSE-APACHE",
+        "licenses/cargo/unicode-segmentation@1.14.0/LICENSE-MIT"
       ]
     },
     {
@@ -6258,13 +6039,13 @@
     },
     {
       "name": "url",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/url@2.5.8/LICENSE-APACHE",
-        "licenses/cargo/url@2.5.8/LICENSE-MIT"
+        "licenses/cargo/url@2.5.9/LICENSE-APACHE",
+        "licenses/cargo/url@2.5.9/LICENSE-MIT"
       ]
     },
     {
@@ -6288,26 +6069,38 @@
       ]
     },
     {
-      "name": "utf8_iter",
-      "version": "1.0.4",
+      "name": "utf_types",
+      "version": "1.0.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/utf8_iter@1.0.4/COPYRIGHT",
-        "licenses/cargo/utf8_iter@1.0.4/LICENSE-APACHE",
-        "licenses/cargo/utf8_iter@1.0.4/LICENSE-MIT"
+        "licenses/cargo/utf_types@1.0.0/COPYRIGHT",
+        "licenses/cargo/utf_types@1.0.0/LICENSE-APACHE",
+        "licenses/cargo/utf_types@1.0.0/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "utf8_iter",
+      "version": "1.1.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/utf8_iter@1.1.0/COPYRIGHT",
+        "licenses/cargo/utf8_iter@1.1.0/LICENSE-APACHE",
+        "licenses/cargo/utf8_iter@1.1.0/LICENSE-MIT"
       ]
     },
     {
       "name": "uuid",
-      "version": "1.29.0",
+      "version": "1.30.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/uuid@1.29.0/LICENSE-APACHE",
-        "licenses/cargo/uuid@1.29.0/LICENSE-MIT"
+        "licenses/cargo/uuid@1.30.0/LICENSE-APACHE",
+        "licenses/cargo/uuid@1.30.0/LICENSE-MIT"
       ]
     },
     {
@@ -6323,12 +6116,12 @@
     },
     {
       "name": "version-compare",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/version-compare@0.2.1/LICENSE"
+        "licenses/cargo/version-compare@0.2.2/LICENSE"
       ]
     },
     {
@@ -6383,13 +6176,13 @@
     },
     {
       "name": "walkdir",
-      "version": "2.5.0",
+      "version": "2.5.1",
       "license": "Unlicense/MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/walkdir@2.5.0/COPYING",
-        "licenses/cargo/walkdir@2.5.0/LICENSE-MIT"
+        "licenses/cargo/walkdir@2.5.1/COPYING",
+        "licenses/cargo/walkdir@2.5.1/LICENSE-MIT"
       ]
     },
     {
@@ -6428,57 +6221,57 @@
     },
     {
       "name": "wasm-bindgen-futures",
-      "version": "0.4.79",
+      "version": "0.4.81",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/wasm-bindgen-futures@0.4.79/LICENSE-APACHE",
-        "licenses/cargo/wasm-bindgen-futures@0.4.79/LICENSE-MIT"
+        "licenses/cargo/wasm-bindgen-futures@0.4.81/LICENSE-APACHE",
+        "licenses/cargo/wasm-bindgen-futures@0.4.81/LICENSE-MIT"
       ]
     },
     {
       "name": "wasm-bindgen-macro-support",
-      "version": "0.2.129",
+      "version": "0.2.131",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/wasm-bindgen-macro-support@0.2.129/LICENSE-APACHE",
-        "licenses/cargo/wasm-bindgen-macro-support@0.2.129/LICENSE-MIT"
+        "licenses/cargo/wasm-bindgen-macro-support@0.2.131/LICENSE-APACHE",
+        "licenses/cargo/wasm-bindgen-macro-support@0.2.131/LICENSE-MIT"
       ]
     },
     {
       "name": "wasm-bindgen-macro",
-      "version": "0.2.129",
+      "version": "0.2.131",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/wasm-bindgen-macro@0.2.129/LICENSE-APACHE",
-        "licenses/cargo/wasm-bindgen-macro@0.2.129/LICENSE-MIT"
+        "licenses/cargo/wasm-bindgen-macro@0.2.131/LICENSE-APACHE",
+        "licenses/cargo/wasm-bindgen-macro@0.2.131/LICENSE-MIT"
       ]
     },
     {
       "name": "wasm-bindgen-shared",
-      "version": "0.2.129",
+      "version": "0.2.131",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/wasm-bindgen-shared@0.2.129/LICENSE-APACHE",
-        "licenses/cargo/wasm-bindgen-shared@0.2.129/LICENSE-MIT"
+        "licenses/cargo/wasm-bindgen-shared@0.2.131/LICENSE-APACHE",
+        "licenses/cargo/wasm-bindgen-shared@0.2.131/LICENSE-MIT"
       ]
     },
     {
       "name": "wasm-bindgen",
-      "version": "0.2.129",
+      "version": "0.2.131",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/wasm-bindgen@0.2.129/LICENSE-APACHE",
-        "licenses/cargo/wasm-bindgen@0.2.129/LICENSE-MIT"
+        "licenses/cargo/wasm-bindgen@0.2.131/LICENSE-APACHE",
+        "licenses/cargo/wasm-bindgen@0.2.131/LICENSE-MIT"
       ]
     },
     {
@@ -6505,24 +6298,24 @@
     },
     {
       "name": "web_atoms",
-      "version": "0.2.6",
+      "version": "0.3.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/web_atoms@0.2.6/LICENSE-APACHE",
-        "licenses/cargo/web_atoms@0.2.6/LICENSE-MIT"
+        "licenses/cargo/web_atoms@0.3.0/LICENSE-APACHE",
+        "licenses/cargo/web_atoms@0.3.0/LICENSE-MIT"
       ]
     },
     {
       "name": "web-sys",
-      "version": "0.3.106",
+      "version": "0.3.108",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/web-sys@0.3.106/LICENSE-APACHE",
-        "licenses/cargo/web-sys@0.3.106/LICENSE-MIT"
+        "licenses/cargo/web-sys@0.3.108/LICENSE-APACHE",
+        "licenses/cargo/web-sys@0.3.108/LICENSE-MIT"
       ]
     },
     {
@@ -6548,39 +6341,39 @@
     },
     {
       "name": "webkit2gtk-sys",
-      "version": "2.0.2",
+      "version": "3.1.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/webkit2gtk-sys@2.0.2/LICENSE"
+        "licenses/cargo/webkit2gtk-sys@3.1.0/LICENSE"
       ]
     },
     {
       "name": "webkit2gtk",
-      "version": "2.0.2",
+      "version": "3.1.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/webkit2gtk@2.0.2/LICENSE"
+        "licenses/cargo/webkit2gtk@3.1.0/LICENSE"
       ]
     },
     {
       "name": "webpki-roots",
-      "version": "1.0.11",
+      "version": "1.0.12",
       "license": "CDLA-Permissive-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/webpki-roots@1.0.11/LICENSE"
+        "licenses/cargo/webpki-roots@1.0.12/LICENSE"
       ]
     },
     {
       "name": "webview2-com-macros",
       "version": "0.8.1",
       "license": "MIT",
-      "source": "https://github.com/wravery/webview2-rs/tree/dffa41a8a46d3f5565eefbff2de57d38d399f158 (Cargo source commit)",
+      "source": "https://github.com/wravery/webview2-rs/tree/dffa41a8a46d3f5565eefbff2de57d38d399f158 (Cargo source commit; pinned raw paths after tree API HTTP 403)",
       "noticeType": "pinned-upstream-notice",
       "notices": [
         "licenses/cargo/webview2-com-macros@0.8.1/LICENSE"
@@ -6590,7 +6383,7 @@
       "name": "webview2-com-sys",
       "version": "0.39.1",
       "license": "MIT",
-      "source": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328 (Cargo source commit)",
+      "source": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328 (Cargo source commit; pinned raw paths after tree API HTTP 403)",
       "noticeType": "pinned-upstream-notice",
       "notices": [
         "licenses/cargo/webview2-com-sys@0.39.1/LICENSE"
@@ -6600,7 +6393,7 @@
       "name": "webview2-com",
       "version": "0.39.1",
       "license": "MIT",
-      "source": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328 (Cargo source commit)",
+      "source": "https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328 (Cargo source commit; pinned raw paths after tree API HTTP 403)",
       "noticeType": "pinned-upstream-notice",
       "notices": [
         "licenses/cargo/webview2-com@0.39.1/LICENSE"
@@ -6715,17 +6508,6 @@
       ]
     },
     {
-      "name": "windows_aarch64_gnullvm",
-      "version": "0.53.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows_aarch64_gnullvm@0.53.1/license-apache-2.0",
-        "licenses/cargo/windows_aarch64_gnullvm@0.53.1/license-mit"
-      ]
-    },
-    {
       "name": "windows_aarch64_msvc",
       "version": "0.42.2",
       "license": "MIT OR Apache-2.0",
@@ -6745,17 +6527,6 @@
       "notices": [
         "licenses/cargo/windows_aarch64_msvc@0.52.6/license-apache-2.0",
         "licenses/cargo/windows_aarch64_msvc@0.52.6/license-mit"
-      ]
-    },
-    {
-      "name": "windows_aarch64_msvc",
-      "version": "0.53.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows_aarch64_msvc@0.53.1/license-apache-2.0",
-        "licenses/cargo/windows_aarch64_msvc@0.53.1/license-mit"
       ]
     },
     {
@@ -6781,17 +6552,6 @@
       ]
     },
     {
-      "name": "windows_i686_gnu",
-      "version": "0.53.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows_i686_gnu@0.53.1/license-apache-2.0",
-        "licenses/cargo/windows_i686_gnu@0.53.1/license-mit"
-      ]
-    },
-    {
       "name": "windows_i686_gnullvm",
       "version": "0.52.6",
       "license": "MIT OR Apache-2.0",
@@ -6800,17 +6560,6 @@
       "notices": [
         "licenses/cargo/windows_i686_gnullvm@0.52.6/license-apache-2.0",
         "licenses/cargo/windows_i686_gnullvm@0.52.6/license-mit"
-      ]
-    },
-    {
-      "name": "windows_i686_gnullvm",
-      "version": "0.53.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows_i686_gnullvm@0.53.1/license-apache-2.0",
-        "licenses/cargo/windows_i686_gnullvm@0.53.1/license-mit"
       ]
     },
     {
@@ -6836,17 +6585,6 @@
       ]
     },
     {
-      "name": "windows_i686_msvc",
-      "version": "0.53.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows_i686_msvc@0.53.1/license-apache-2.0",
-        "licenses/cargo/windows_i686_msvc@0.53.1/license-mit"
-      ]
-    },
-    {
       "name": "windows_x86_64_gnu",
       "version": "0.42.2",
       "license": "MIT OR Apache-2.0",
@@ -6866,17 +6604,6 @@
       "notices": [
         "licenses/cargo/windows_x86_64_gnu@0.52.6/license-apache-2.0",
         "licenses/cargo/windows_x86_64_gnu@0.52.6/license-mit"
-      ]
-    },
-    {
-      "name": "windows_x86_64_gnu",
-      "version": "0.53.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows_x86_64_gnu@0.53.1/license-apache-2.0",
-        "licenses/cargo/windows_x86_64_gnu@0.53.1/license-mit"
       ]
     },
     {
@@ -6902,17 +6629,6 @@
       ]
     },
     {
-      "name": "windows_x86_64_gnullvm",
-      "version": "0.53.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows_x86_64_gnullvm@0.53.1/license-apache-2.0",
-        "licenses/cargo/windows_x86_64_gnullvm@0.53.1/license-mit"
-      ]
-    },
-    {
       "name": "windows_x86_64_msvc",
       "version": "0.42.2",
       "license": "MIT OR Apache-2.0",
@@ -6932,17 +6648,6 @@
       "notices": [
         "licenses/cargo/windows_x86_64_msvc@0.52.6/license-apache-2.0",
         "licenses/cargo/windows_x86_64_msvc@0.52.6/license-mit"
-      ]
-    },
-    {
-      "name": "windows_x86_64_msvc",
-      "version": "0.53.1",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows_x86_64_msvc@0.53.1/license-apache-2.0",
-        "licenses/cargo/windows_x86_64_msvc@0.53.1/license-mit"
       ]
     },
     {
@@ -7002,6 +6707,17 @@
     },
     {
       "name": "windows-link",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/windows-link@0.101.0/license-apache-2.0",
+        "licenses/cargo/windows-link@0.101.0/license-mit"
+      ]
+    },
+    {
+      "name": "windows-link",
       "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7024,13 +6740,24 @@
     },
     {
       "name": "windows-registry",
-      "version": "0.6.1",
+      "version": "0.101.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/windows-registry@0.6.1/license-apache-2.0",
-        "licenses/cargo/windows-registry@0.6.1/license-mit"
+        "licenses/cargo/windows-registry@0.101.0/license-apache-2.0",
+        "licenses/cargo/windows-registry@0.101.0/license-mit"
+      ]
+    },
+    {
+      "name": "windows-result",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/windows-result@0.101.0/license-apache-2.0",
+        "licenses/cargo/windows-result@0.101.0/license-mit"
       ]
     },
     {
@@ -7046,6 +6773,17 @@
     },
     {
       "name": "windows-strings",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/windows-strings@0.101.0/license-apache-2.0",
+        "licenses/cargo/windows-strings@0.101.0/license-mit"
+      ]
+    },
+    {
+      "name": "windows-strings",
       "version": "0.5.1",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7053,6 +6791,17 @@
       "notices": [
         "licenses/cargo/windows-strings@0.5.1/license-apache-2.0",
         "licenses/cargo/windows-strings@0.5.1/license-mit"
+      ]
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/windows-sys@0.101.0/license-apache-2.0",
+        "licenses/cargo/windows-sys@0.101.0/license-mit"
       ]
     },
     {
@@ -7075,17 +6824,6 @@
       "notices": [
         "licenses/cargo/windows-sys@0.52.0/license-apache-2.0",
         "licenses/cargo/windows-sys@0.52.0/license-mit"
-      ]
-    },
-    {
-      "name": "windows-sys",
-      "version": "0.60.2",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows-sys@0.60.2/license-apache-2.0",
-        "licenses/cargo/windows-sys@0.60.2/license-mit"
       ]
     },
     {
@@ -7119,17 +6857,6 @@
       "notices": [
         "licenses/cargo/windows-targets@0.52.6/license-apache-2.0",
         "licenses/cargo/windows-targets@0.52.6/license-mit"
-      ]
-    },
-    {
-      "name": "windows-targets",
-      "version": "0.53.5",
-      "license": "MIT OR Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/windows-targets@0.53.5/license-apache-2.0",
-        "licenses/cargo/windows-targets@0.53.5/license-mit"
       ]
     },
     {
@@ -7167,22 +6894,12 @@
     },
     {
       "name": "winnow",
-      "version": "0.5.40",
+      "version": "1.0.5",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/winnow@0.5.40/LICENSE-MIT"
-      ]
-    },
-    {
-      "name": "winnow",
-      "version": "1.0.4",
-      "license": "MIT",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "noticeType": "package-notice",
-      "notices": [
-        "licenses/cargo/winnow@1.0.4/LICENSE-MIT"
+        "licenses/cargo/winnow@1.0.5/LICENSE-MIT"
       ]
     },
     {
@@ -7219,14 +6936,14 @@
     },
     {
       "name": "wry",
-      "version": "0.57.1",
+      "version": "0.58.2",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/wry@0.57.1/LICENSE-APACHE",
-        "licenses/cargo/wry@0.57.1/LICENSE-MIT",
-        "licenses/cargo/wry@0.57.1/LICENSE.spdx"
+        "licenses/cargo/wry@0.58.2/LICENSE-APACHE",
+        "licenses/cargo/wry@0.58.2/LICENSE-MIT",
+        "licenses/cargo/wry@0.58.2/LICENSE.spdx"
       ]
     },
     {
@@ -7321,12 +7038,12 @@
     },
     {
       "name": "zcheapstr",
-      "version": "1.1.0",
+      "version": "1.4.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/zcheapstr@1.1.0/LICENSE"
+        "licenses/cargo/zcheapstr@1.4.0/LICENSE"
       ]
     },
     {
@@ -7350,14 +7067,25 @@
       ]
     },
     {
-      "name": "zeroize",
-      "version": "1.9.1",
+      "name": "zeroize_derive",
+      "version": "1.5.0",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/zeroize@1.9.1/LICENSE-APACHE",
-        "licenses/cargo/zeroize@1.9.1/LICENSE-MIT"
+        "licenses/cargo/zeroize_derive@1.5.0/LICENSE-APACHE",
+        "licenses/cargo/zeroize_derive@1.5.0/LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "zeroize",
+      "version": "1.9.2",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "noticeType": "package-notice",
+      "notices": [
+        "licenses/cargo/zeroize@1.9.2/LICENSE-APACHE",
+        "licenses/cargo/zeroize@1.9.2/LICENSE-MIT"
       ]
     },
     {
@@ -7392,22 +7120,22 @@
     },
     {
       "name": "zip",
-      "version": "9.2.3",
+      "version": "9.10.1",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/zip@9.2.3/LICENSE"
+        "licenses/cargo/zip@9.10.1/LICENSE"
       ]
     },
     {
       "name": "zlib-rs",
-      "version": "0.6.8",
+      "version": "0.6.10",
       "license": "Zlib",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "noticeType": "package-notice",
       "notices": [
-        "licenses/cargo/zlib-rs@0.6.8/LICENSE"
+        "licenses/cargo/zlib-rs@0.6.10/LICENSE"
       ]
     },
     {

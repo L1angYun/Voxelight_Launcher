@@ -222,7 +222,7 @@
 
 ## 从源码构建
 
-Voxelight 使用 Rust、Tauri 2 和 React 19 构建。需要 64 位 Windows、Node.js 22.13.0+（22.x）或 24.0.0+、Rust 1.90+（MSVC）、带 Windows SDK 的 Visual Studio C++ 生成工具、WebView2 与 Git。
+Voxelight 使用 Rust、Tauri 2 和 React 19 构建。需要 64 位 Windows、Node.js 22.13.0+（22.x）或 24.0.0+、Rust 1.94+（MSVC）、带 Windows SDK 的 Visual Studio C++ 生成工具、WebView2 与 Git。
 
 ```powershell
 npm ci

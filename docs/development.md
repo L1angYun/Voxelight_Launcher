@@ -9,7 +9,7 @@ Building, testing and releasing the launcher. For what the launcher does, see th
 Windows x64 only.
 
 - Node.js 22.13.0 or later on 22.x, or 24.0.0 or later (not 23).
-- Rust 1.90 or later with the MSVC toolchain; Visual Studio C++ build tools and the Windows SDK.
+- Rust 1.94 or later with the MSVC toolchain; Visual Studio C++ build tools and the Windows SDK.
 - WebView2 runtime, Git, Windows PowerShell 5.1 and `icacls`.
 - Network access for the first build (npm packages, crates, and the NSIS toolchain Tauri downloads for the first installer).
 
@@ -76,7 +76,7 @@ npm run license:check
 | `npm run test:e2e` | Playwright against the Vite page with a faked Tauri IPC (`tests/e2e/fixtures.ts`), one worker, software WebGL (SwiftShader). The 21 specs that measure the real renderer, `design-consistency.spec.ts` among them, start their own Chromium with `--use-angle=d3d11` and need a GPU, so they fail on a machine without one. Uses port 1420; reuses a running server unless `CI` is set. `npm run test:design` runs only the design spec. |
 | `npx playwright test -c tests/mem/mem.config.ts` | Memory-measurement harness, separate from the suites. |
 | `python -m unittest tests/unit/test_source_package.py` | Source packager test; no npm script runs it. |
-| `npm run check:msrv` | `cargo check --locked --all-targets` with the declared Rust version, in `src-tauri/target/msrv`. Skips if rustup or that toolchain is missing; `-- --strict` fails instead. Install with `rustup toolchain install 1.90 --profile minimal`. |
+| `npm run check:msrv` | `cargo check --locked --all-targets` with the declared Rust version, in `src-tauri/target/msrv`. Skips if rustup or that toolchain is missing; `-- --strict` fails instead. Install with `rustup toolchain install 1.94 --profile minimal`. |
 | `npm run audit:deps` | `npm audit` and `cargo audit` (or OSV-Scanner); `-- --only=npm` or `-- --only=cargo`; without a Rust scanner the Cargo half is skipped, and `-- --strict` fails instead (use it before a release). Needs the network. Any finding fails unless `scripts/advisory-allowlist.json` lists its exact `id` and `package` with a `reason` and an `expires` date (`YYYY-MM-DD`, UTC, inclusive). |
 | `npm run license:check` | Compares the locked npm and Cargo graph with `licenses/`. Offline, but needs `npm ci` and a filled Cargo cache. |
 | GitHub Actions (`.github/workflows/ci.yml`) | On pushes to `main` and `*-dev` branches and on pull requests: `npm test`, the Setup tests, both builds, the Python tests, `cargo test --locked` for both crates, `license:check`, the MSRV check and `npm audit`. The end-to-end specs that need no GPU run only when started by hand (Run workflow, with e2e ticked). |
