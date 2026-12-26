@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { createLauncherI18n } from "../i18n";
 
+import { listen } from "@tauri-apps/api/event";
+
 type Listener = (event: { payload: unknown }) => void;
 const listeners = new Map<string, Listener[]>();
 
@@ -48,6 +50,17 @@ describe("FileDropContext", () => {
     await act(async () => root.unmount());
     container.remove();
     vi.clearAllMocks();
+  });
+
+  it("does not invite an Aurora drop after native registration fails", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    const register = vi.mocked(listen).getMockImplementation()!;
+    vi.mocked(listen).mockImplementationOnce(register).mockRejectedValueOnce(new Error("Aurora unavailable"));
+    await act(async () => root.render(createElement(I18nextProvider, { i18n },
+      createElement(FileDropProvider, null, "Aurora"))));
+    await act(async () => emitEvent("launcher://file-drag", { active: true, count: 2 }));
+    expect(container.querySelector("[data-file-drop-overlay]")).toBeNull();
   });
 
   it("extracts base names for Windows and POSIX paths", () => {

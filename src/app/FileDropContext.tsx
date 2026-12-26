@@ -77,9 +77,10 @@ export function FileDropProvider({
   useEffect(() => {
     if (!desktop) return;
     let active = true;
+    let dropReady = false;
     const unlisteners: Array<() => void> = [];
     void listen<FileDragState>("launcher://file-drag", (event) => {
-      if (!active) return;
+      if (!active || !dropReady) return;
       const payload = event.payload;
       // Keep the count stable while the same overlay fades out. Native
       // drops can send Leave and Drop back to back or immediately re-enter.
@@ -89,7 +90,7 @@ export function FileDropProvider({
     }).then((unlisten) => {
       if (active) unlisteners.push(unlisten);
       else unlisten();
-    });
+    }).catch(() => { /* Drops can still work without the hint. */ });
     void listen<DroppedFiles>("launcher://file-drop", (event) => {
       if (!active) return;
       setDrag(previous => previous.active ? { ...previous, active: false } : previous);
@@ -108,9 +109,10 @@ export function FileDropProvider({
       }
       unhandledRef.current?.(files);
     }).then((unlisten) => {
-      if (active) unlisteners.push(unlisten);
-      else unlisten();
-    });
+      if (!active) { unlisten(); return; }
+      unlisteners.push(unlisten);
+      dropReady = true;
+    }).catch(() => { /* Keep the drag invitation off when drop registration fails. */ });
     return () => {
       active = false;
       for (const unlisten of unlisteners) unlisten();
