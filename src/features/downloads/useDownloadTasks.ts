@@ -148,7 +148,7 @@ export function taskActions(status: string, retryable = false): DownloadTaskActi
 }
 
 export function useDownloadTasks(): DownloadTasksModel {
-  const [tasks, setTasks] = useState<DownloadTask[]>([]);
+  const [{ tasks, revision }, setSnapshot] = useState<DownloadTaskSnapshot>({ revision: -1, tasks: [] });
   const [rates, setRates] = useState<Record<string, number>>({});
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -178,7 +178,7 @@ export function useDownloadTasks(): DownloadTasksModel {
       if (elapsed > 0 && bytes > 0) nextRates[task.id] = bytes / elapsed;
     }
     previousTasks.current = visible;
-    setTasks(visible);
+    setSnapshot({ revision, tasks: visible });
     setRates(nextRates);
   }, []);
 
@@ -283,7 +283,7 @@ export function useDownloadTasks(): DownloadTasksModel {
   const clearUnfinished = useCallback(async (): Promise<ClearUnfinishedResult | null> => {
     if (!mounted.current || busy.current) return null;
     const session = lifecycle.current;
-    const clearable = previousTasks.current.filter(isClearableDownload).length;
+    const clearable = tasks.filter(isClearableDownload).length;
     if (!clearable) return null;
     busy.current = true;
     setBulkBusy(true);
@@ -291,7 +291,7 @@ export function useDownloadTasks(): DownloadTasksModel {
     try {
       // Clearing covers the whole journal, including hidden checks. The event
       // removing those rows may arrive before the command returns.
-      const result = clearUnfinishedResult(await command<unknown>("clear_download_history"));
+      const result = clearUnfinishedResult(await command<unknown>("clear_download_history", { expectedRevision: revision }));
       if (lifecycle.current === session) await refresh();
       return { ...result, tasks: Math.min(result.tasks, clearable) };
     } catch (cause) {
@@ -303,7 +303,7 @@ export function useDownloadTasks(): DownloadTasksModel {
         setBulkBusy(false);
       }
     }
-  }, [refresh]);
+  }, [refresh, revision, tasks]);
 
   // This model outlives the Downloads page, so returning to it reuses prepared groups.
   const { active, history } = useMemo(() => groupDownloadTasks(tasks), [tasks]);

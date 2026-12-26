@@ -158,7 +158,7 @@ pub(crate) fn clear_unfinished_downloads_for_state(
         .ok()
         .and_then(|snapshot| crate::storage::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
     let stores = crate::part_store::startup_stores(&state.data_dir, game_root.as_deref());
-    state.control.clear_history_if(&stores, false, admit)
+    state.control.clear_history_if(&stores, false, None, admit)
 }
 
 /// Retries every failed task that can still run, in history order. The new
@@ -187,6 +187,7 @@ pub async fn retry_failed_downloads(
 /// while a download is running or queued.
 #[tauri::command]
 pub async fn clear_download_history(
+    expected_revision: u64,
     state: State<'_, Arc<LauncherState>>,
     request_id: Option<String>,
 ) -> AppResult<ClearUnfinishedResult> {
@@ -200,7 +201,7 @@ pub async fn clear_download_history(
                     .ok()
                     .and_then(|snapshot| crate::storage::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
                 let stores = crate::part_store::startup_stores(&shared.data_dir, game_root.as_deref());
-                shared.control.clear_history(&stores, true)
+                shared.control.clear_history_if(&stores, true, Some(expected_revision), || true)
             })
             .await
             .map_err(|error| expected(error.to_string()))?

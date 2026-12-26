@@ -1019,6 +1019,18 @@ fn clearing_a_retry_never_revives_an_interrupted_modpack_even_after_restart() {
 }
 
 #[test]
+fn aurora_history_changed_after_confirmation_keeps_all_rows() {
+    let journal = Journal::new(serde_json::json!([row("done", "install", "1.20.1", "completed")]));
+    let control = journal.load();
+    let seen = control.snapshot().revision;
+    let next = control.begin_recorded("install", "1.20.1", "Aurora", None, RetryRequest::Install { version_id: "1.20.1".into() }).unwrap();
+    control.finish(&next, Some("failed"));
+    let result = control.clear_history_if(&[], true, Some(seen), || true);
+    assert!(matches!(result, Err(error) if error == BUSY));
+    assert_eq!(journal.load().list().len(), 2);
+}
+
+#[test]
 fn clearing_the_history_also_removes_completed_rows_but_keeps_resumable_ones() {
     let journal = Journal::new(serde_json::json!([
         row("completed", "install", "1.20.1", "completed"),

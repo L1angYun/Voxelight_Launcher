@@ -1065,19 +1065,22 @@ impl DownloadControl {
     /// interrupted rows stay (they can resume), and the same refusal and part
     /// rules as `clear_unfinished` apply.
     pub(crate) fn clear_history(&self, stores: &[crate::part_store::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
-        self.clear_history_if(stores, include_completed, || true)
+        self.clear_history_if(stores, include_completed, None, || true)
     }
 
     pub(crate) fn clear_history_if(
         &self,
         stores: &[crate::part_store::PartStore],
         include_completed: bool,
+        expected_revision: Option<u64>,
         admit: impl FnOnce() -> bool,
     ) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
         let mut resumable = std::collections::HashSet::new();
         let tasks = self.mutate_saved(|state| {
-            if state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued")) {
+            if expected_revision.is_some_and(|rev| rev != state.revision)
+                || state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued"))
+            {
                 refusal = Some(BUSY);
                 return None;
             }

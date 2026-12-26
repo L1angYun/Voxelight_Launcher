@@ -879,6 +879,18 @@ describe("download task center", () => {
     expect(container.querySelector(".vx-downloads-notice")?.textContent).not.toBe("");
   });
 
+  it("keeps the Aurora revision shown when the clear question opened", async () => {
+    currentTasks = [task({ id: "done", status: "completed" }), task({ id: "later", status: "running" })];
+    await render();
+    let answer!: (result: boolean) => void;
+    confirmMock.mockReturnValueOnce(new Promise<boolean>(resolve => { answer = resolve; }));
+    await act(async () => button(container, "Clear history").click());
+    currentTasks = [currentTasks[0], task({ id: "later", status: "failed" })];
+    await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+    await act(async () => answer(true));
+    expect(commandMock).toHaveBeenCalledWith("clear_download_history", { expectedRevision: 0 });
+  });
+
   it("asks before clearing the whole finished history and reports the bytes freed", async () => {
     currentTasks = [
       task({ id: "failed-clear", status: "failed", stage: "failed" }),
@@ -910,7 +922,7 @@ describe("download task center", () => {
 
     confirmMock.mockResolvedValue(true);
     await act(async () => button(history(), "Clear history").click());
-    expect(commandMock).toHaveBeenCalledWith("clear_download_history");
+    expect(commandMock).toHaveBeenCalledWith("clear_download_history", { expectedRevision: 0 });
     expect(container.textContent).toContain("Removed 3 entries");
     expect(container.textContent).toContain("2 KiB");
     // Nothing is left to clear: the history section goes away with its button.
