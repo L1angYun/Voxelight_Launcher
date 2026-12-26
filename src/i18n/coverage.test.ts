@@ -125,6 +125,13 @@ describe("launcher i18n", () => {
     expect(library.remove).not.toBe(library["workspace.deleteInstance"]);
   });
 
+  it("names the Aurora backup target early in Spanish history", () => {
+    const downloads = localeEntries("./locales/es-ES/downloads.json");
+    for (const [key, target] of [["backup", "instancia"], ["world-backup", "mundo"]]) {
+      expect(String(downloads["tasks.kind." + key]).slice(0, 20)).toContain(target);
+    }
+  });
+
   it("keeps the accessible names of look-alike controls distinct", () => {
     for (const locale of SUPPORTED_LOCALES) {
       const shell = localeEntries(`./locales/${locale}/shell.json`);
