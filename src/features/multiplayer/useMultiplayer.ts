@@ -379,9 +379,13 @@ export function useMultiplayer() {
   }, [selectedManagedId]);
 
   const managedRun = useCallback(async <T,>(key: string, action: () => Promise<T>, successNotice = "") => {
-    const result = await perform(key, action, successNotice);
-    await refreshManaged();
-    return result;
+    return perform(key, async () => {
+      try {
+        return await action();
+      } finally {
+        await refreshManaged();
+      }
+    }, successNotice);
   }, [perform, refreshManaged]);
 
   const runServerAction = useCallback(async <T,>(

@@ -622,7 +622,7 @@ export function ManagedServerPanel({
                 className="vx-managed-command"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (consoleInput.trim()) void send(consoleInput, () => setConsoleInput(""));
+                  if (!busy && alive && consoleInput.trim()) void send(consoleInput, () => setConsoleInput(""));
                 }}
               >
                 <input

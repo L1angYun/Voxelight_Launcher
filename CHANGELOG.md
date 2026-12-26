@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Sending a server command keeps the controls locked until the server list refreshes, so the same command cannot slip through twice.
 - Adding or importing a managed server now asks before leaving unsaved settings behind.
 - Shared diagnostic reports and logs sent to Lumen hide names and UUIDs in standard Minecraft player identification lines.
 - Lumen can explain your network check without sending your IP addresses, ports or connection links to the provider.

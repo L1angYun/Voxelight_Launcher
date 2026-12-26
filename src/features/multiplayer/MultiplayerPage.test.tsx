@@ -905,6 +905,23 @@ describe("multiplayer", () => {
     expect([...header.children].some((child) => child.classList.contains("vx-server-row__state"))).toBe(false);
   });
 
+  it("locks Aurora command submission until the server refresh finishes", async () => {
+    managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
+    await render();
+    await click("Managed servers");
+    const normal = commandMock.getMockImplementation()!;
+    let finish!: () => void;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_managed_servers") await new Promise<void>(resolve => { finish = resolve; });
+      return normal(name, args);
+    });
+    await fill("Console command", "list");
+    await click("Send command");
+    expect(button(container, "Send command").disabled).toBe(true);
+    await act(async () => finish());
+    expect(container.querySelector<HTMLInputElement>('[aria-label="Console command"]')!.value).toBe("");
+  });
+
   it("preserves managed stop, console commands and live logs", async () => {
     managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
     await render();
