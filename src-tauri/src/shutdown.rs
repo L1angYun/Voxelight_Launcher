@@ -101,10 +101,7 @@ fn approve(app: &tauri::AppHandle, elapsed_ms: u32) {
     clock.step("save-queue");
     tauri::async_runtime::spawn(async move {
         if !finish_window_close(&window, state, clock).await {
-            let exit = window.state::<Exit>();
-            exit.cancel();
-            exit.preparing.store(false, Ordering::Release);
-            let _ = window.emit_to("main", "launcher://close-blocked", ());
+            blocked(window.app_handle());
         }
     });
 }
@@ -112,34 +109,57 @@ fn approve(app: &tauri::AppHandle, elapsed_ms: u32) {
 /// Wait before destroying the only window. A deadline cancels the close,
 /// never the write. The blocking worker cannot close a window on a late result.
 async fn finish_window_close(window: &tauri::WebviewWindow, state: Arc<LauncherState>, clock: Arc<Watch>) -> bool {
-    let worker = clock.clone();
-    let prepare = tauri::async_runtime::spawn_blocking(move || finish_saves(&state, &worker));
-    if !matches!(tokio::time::timeout(Duration::from_secs(5), prepare).await, Ok(Ok(()))) {
-        return false;
-    }
     clock.step("server-start");
     // A spawn holds this gate through process creation and writing its record.
-    // Never wait for that work on the window thread.
+    // Stop before destroying the last recoverable window.
     let servers = window.state::<Arc<ServerRegistry>>();
     if !servers.reserve_exit() {
         return false;
     }
+    if servers.any_running() {
+        clock.step("server-stop");
+        if !servers.shutdown(Duration::from_secs(30)).await {
+            return false;
+        }
+    }
+    clock.step("save-queue");
+    let worker = clock.clone();
+    state.set_closing(true);
+    let writer = state.clone();
+    let prepare = tauri::async_runtime::spawn_blocking(move || finish_saves(&writer, &worker));
+    if !matches!(tokio::time::timeout(Duration::from_secs(5), prepare).await, Ok(Ok(true))) {
+        state.set_closing(false);
+        servers.cancel_exit();
+        return false;
+    }
     clock.step("window-destroy");
     if window.destroy().is_err() {
+        state.set_closing(false);
         servers.cancel_exit();
         return false;
     }
     true
 }
 
-fn finish_saves(state: &LauncherState, clock: &Watch) {
+fn finish_saves(state: &LauncherState, clock: &Watch) -> bool {
     clock.step("profile-save");
-    state.wait_for_save();
+    if !state.wait_for_save() {
+        return false;
+    }
     #[cfg(windows)]
     {
         clock.step("game-checkpoint");
-        crate::processes::checkpoint_games(state);
+        crate::processes::checkpoint_games(state)
     }
+    #[cfg(not(windows))]
+    true
+}
+
+pub(crate) fn blocked(handle: &tauri::AppHandle) {
+    let exit = handle.state::<Exit>();
+    exit.cancel();
+    exit.preparing.store(false, Ordering::Release);
+    let _ = handle.emit_to("main", "launcher://close-blocked", ());
 }
 
 pub(crate) fn destroyed(handle: &tauri::AppHandle, label: &str) {
@@ -171,7 +191,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn aurora_waits_for_the_profile_writer_before_finishing_a_close() {
+    fn aurora_review_drains_the_writer_and_excludes_late_writes() {
         use std::sync::mpsc::channel;
         let directory = crate::staging::StagingDirectory::create(
             std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
@@ -194,9 +214,10 @@ mod tests {
         });
         saving.recv_timeout(Duration::from_secs(10)).unwrap();
         let (done, wait) = channel();
+        state.set_closing(true);
         let closing = state.clone();
         let drain = std::thread::spawn(move || {
-            finish_saves(&closing, &clock);
+            assert!(finish_saves(&closing, &clock));
             done.send(()).unwrap();
         });
         assert!(wait.recv_timeout(Duration::from_millis(50)).is_err());
@@ -205,6 +226,11 @@ mod tests {
         drain.join().unwrap();
         wait.try_recv().unwrap();
         assert!(directory.path().join("state.json").is_file());
+        assert!(state.update(|_| Ok(())).is_err());
+        assert!(state.save().is_err());
+        state.set_closing(false);
+        state.update(|_| Ok(())).unwrap();
+        state.save().unwrap();
     }
 
     #[test]

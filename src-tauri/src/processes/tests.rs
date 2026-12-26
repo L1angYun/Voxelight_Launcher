@@ -1349,7 +1349,7 @@ fn an_ended_game_credits_only_its_last_checkpoint() {
 
 #[cfg(windows)]
 #[test]
-fn checkpointing_keeps_the_last_complete_game_record_until_replaced() {
+fn aurora_review_checkpoint_failure_prevents_closing_and_preserves_the_record() {
     use std::{fs, os::windows::fs::OpenOptionsExt, time::Duration};
     let (fixture, game, path) = ended_session();
     let state = &fixture.state;
@@ -1361,10 +1361,11 @@ fn checkpointing_keeps_the_last_complete_game_record_until_replaced() {
     assert!((2700..2730).contains(&checkpoint));
     state.games.games.lock().unwrap().get_mut(&id).unwrap().clock -= Duration::from_secs(20);
     let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
-    checkpoint_games(state);
+    let saved = checkpoint_games(state);
     drop(lock);
+    assert!(!saved);
     assert_eq!(fs::read(&path).unwrap(), previous);
-    checkpoint_games(state);
+    assert!(checkpoint_games(state));
     let saved = read_game_record(&path).unwrap().unwrap();
     assert!(saved.checkpoint.unwrap() >= checkpoint + 20);
     assert_eq!(saved.name, fixture.instance.name);

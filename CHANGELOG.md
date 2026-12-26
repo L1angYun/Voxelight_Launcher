@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Updates now wait briefly if another program is reading the launcher. If an update stops after the launcher closes, it reopens and tells you why.
 - Closing the launcher no longer waits indefinitely for Windows to clear notifications.
 - Closing the window now lets settings finish saving and asks what to do with unsaved changes.
+- The launcher stays open if it cannot save your play time or confirm that your servers have stopped.
 
 ## [0.8.0-beta.7] - 2026-12-25
 

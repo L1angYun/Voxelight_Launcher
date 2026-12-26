@@ -615,18 +615,17 @@ pub fn run() {
                         prevented = true;
                         api.prevent_exit();
                     }) {
-                        shutdown::step(handle, "hide-windows");
-                        for window in handle.webview_windows().values() {
-                            let _ = window.hide();
-                        }
                         let servers = servers.inner().clone();
                         let handle = handle.clone();
                         let code = code.unwrap_or(0);
                         shutdown::step(&handle, "server-stop");
                         tauri::async_runtime::spawn(async move {
-                            servers.shutdown(std::time::Duration::from_secs(30)).await;
-                            shutdown::step(&handle, "exit-request");
-                            handle.exit(code);
+                            if servers.shutdown(std::time::Duration::from_secs(30)).await {
+                                shutdown::step(&handle, "exit-request");
+                                handle.exit(code);
+                            } else {
+                                shutdown::blocked(&handle);
+                            }
                         });
                     }
                 }
