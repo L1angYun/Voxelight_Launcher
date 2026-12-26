@@ -99,6 +99,7 @@ beforeEach(() => {
       files[kind][index] = toggled;
       return toggled;
     }
+    if (name === "update_resources") return { failed: [] };
     if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false };
     return null;
   });
@@ -502,8 +503,10 @@ describe("instance content workspace", () => {
     const trayUpdate = [...container.querySelectorAll<HTMLButtonElement>(".vx-resource-batch button")]
       .find((button) => button.textContent === "Update")!;
     await act(async () => trayUpdate.click());
-    expect(calls("update_resource").map(([, args]) => args?.fileName))
-      .toEqual(mode === "single" ? ["alpha.jar.disabled"] : ["alpha.jar.disabled", "beta.jar"]);
+    if (mode === "single") expect(calls("update_resource")[0][1]?.fileName).toBe("alpha.jar.disabled");
+    else expect(calls("update_resources")[0][1]?.updates).toMatchObject([
+      { fileName: "alpha.jar.disabled" }, { fileName: "beta.jar" },
+    ]);
   });
 
   it("blocks other actions while the first folder scan owns the workspace", async () => {
@@ -647,6 +650,98 @@ describe("instance content workspace", () => {
     });
   });
 
+  it("sends the Aurora selection to one update command", async () => {
+    files.resourcepack = [file("Aurora", "resourcepack")];
+    offerUpdates();
+    await render();
+    await choose("Check for updates");
+    await click("Update all (2)");
+    expect(calls("update_resources")).toHaveLength(1);
+    expect(calls("update_resources")[0][1]?.updates).toMatchObject([
+      { resourceType: "mod", fileName: "alpha.jar" },
+      { resourceType: "resourcepack", fileName: "aurora.jar" },
+    ]);
+    expect(calls("update_resource")).toHaveLength(0);
+  });
+
+  it("shows one Aurora history row with the items and separate rollback on demand", async () => {
+    const batch = {
+      updateId: "batch/aurora", createdAt: "2026-12-20T00:00:00Z", name: "Aurora", status: "committed",
+      items: [{ name: "Aurora", fileName: "mods/aurora.jar" }, { name: "Night", fileName: "shaderpacks/night.zip" }],
+      projects: [], canRecover: false, sizeBytes: 4096,
+    };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_resource_update_history") return args?.resourceType === "mod" ? [batch] : [];
+      if (name === "rollback_resource_update") return { updateId: batch.updateId, status: "committed" };
+      return normal(name, args);
+    });
+    await render();
+    await choose("Update history");
+    expect(container.querySelectorAll(".vx-content-history [role=row]")).toHaveLength(1);
+    expect(container.textContent).toContain("2 items");
+    expect(container.textContent).not.toContain("Night");
+    await click("Show items");
+    expect(container.textContent).toContain("Aurora");
+    expect(container.textContent).toContain("Night");
+    const undo = buttons().filter((button) => button.textContent === "Roll back");
+    expect(undo.length).toBeGreaterThanOrEqual(2);
+    await act(async () => undo.at(-1)!.click());
+    expect(calls("rollback_resource_update")[0][1]).toMatchObject({ updateId: batch.updateId, itemIndex: 1 });
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Night"), { tone: "danger" });
+  });
+
+  it("keeps the whole Aurora batch available when an item shares files", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_resource_update_history") return args?.resourceType === "mod" ? [{
+        updateId: "batch/aurora", createdAt: "2026-12-20T00:00:00Z", name: "Aurora", status: "committed",
+        items: [
+          { name: "Aurora", fileName: "mods/aurora.jar", shared: true },
+          { name: "Sky", fileName: "mods/sky.jar", undone: true },
+          { name: "Night", fileName: "mods/night.jar" },
+        ],
+        projects: [], canRecover: false, sizeBytes: 4096,
+      }] : [];
+      return normal(name, args);
+    });
+    await render();
+    await choose("Update history");
+    await click("Show items");
+    expect(container.textContent).toContain("Roll back together");
+    expect(container.textContent).toContain("Rolled back");
+    expect(buttons().filter((button) => button.textContent === "Roll back")).toHaveLength(2);
+    expect(container.querySelector('button[aria-label*="Night"]')).not.toBeNull();
+    await click("Hide items");
+    expect(buttons().filter((button) => button.textContent === "Roll back")).toHaveLength(1);
+  });
+
+  it("names all Aurora rollback conflicts and keeps the batch available", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_resource_update_history") return args?.resourceType === "mod" ? [{
+        updateId: "batch/aurora", createdAt: "2026-12-20T00:00:00Z", name: "Aurora", status: "committed",
+        items: [{ name: "Aurora", fileName: "mods/aurora.jar" }, { name: "Night", fileName: "shaderpacks/night.zip" }],
+        projects: [], canRecover: false, sizeBytes: 4096,
+      }] : [];
+      if (name === "rollback_resource_update") throw {
+        code: "resource.batchConflict", params: { names: "Aurora, Night, mods/aurora.jar, shaderpacks/night.zip" },
+      };
+      return normal(name, args);
+    });
+    await render();
+    await choose("Update history");
+    await click("Roll back");
+    expect(calls("rollback_resource_update")[0][1]).toEqual({
+      resourceType: "mod", versionId: "1.21.1", instanceId: "fixture", updateId: "batch/aurora",
+    });
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("2 items"), { tone: "danger" });
+    const error = container.querySelector('[role="alert"]')?.textContent;
+    expect(error).toContain("Aurora, Night");
+    expect(error).toContain("shaderpacks/night.zip");
+    expect(buttons().find((button) => button.textContent === "Roll back")?.disabled).toBe(false);
+  });
+
   describe("Update all", () => {
     const row = (name: string) => ({
       fileName: `${name.toLowerCase()}.jar`, name, currentVersion: "1.0.0", newVersion: "1.1.0",
@@ -659,7 +754,14 @@ describe("instance content workspace", () => {
         const resourceType = (args as { resourceType: string })?.resourceType;
         if (name === "list_local_resources") return files[resourceType] ?? [];
         if (name === "check_resource_updates") return { updates: resourceType === "mod" ? names.map(row) : [], curseforgeSkipped: false };
-        if (name === "update_resource") update(String(args?.fileName));
+        if (name === "update_resources") {
+          const failed: number[] = [];
+          let failure: unknown;
+          for (const [index, row] of (args?.updates as { fileName: string }[]).entries()) {
+            try { update(row.fileName); } catch (cause) { failure ??= cause; failed.push(index); }
+          }
+          return { failed, failure };
+        }
         return null;
       });
       await render();
@@ -674,7 +776,8 @@ describe("instance content workspace", () => {
         for (let i = 0; i < 20; i += 1) await Promise.resolve();
       });
     }
-    const attempts = () => calls("update_resource").map(([, args]) => args?.fileName);
+    const attempts = () => calls("update_resources").flatMap(([, args]) =>
+      (args?.updates as { fileName: string }[]).map((row) => row.fileName));
     const offered = () => [...container.querySelectorAll(".vx-content-updates .vx-content-row strong")].map((node) => node.textContent);
 
     it("shows the file, link and folder for a manual update dependency", async () => {
@@ -724,9 +827,10 @@ describe("instance content workspace", () => {
       expect(offered()).toEqual([]);
     });
 
-    it("stops when nothing works and every file fails alike", async () => {
+    it("summarizes all the files a failed Aurora batch left unchanged", async () => {
       await updateAll(["A", "B", "C", "D", "E", "F"], () => { throw { code: "resource.unavailable", params: {} }; });
-      expect(attempts()).toEqual(["a.jar", "b.jar"]);
+      expect(calls("update_resources")).toHaveLength(1);
+      expect(attempts()).toHaveLength(6);
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("0 of 6 done. Left as they were: A, B, C, D +2.");
     });
   });

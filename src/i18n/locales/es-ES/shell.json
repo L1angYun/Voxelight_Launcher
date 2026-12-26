@@ -415,6 +415,7 @@
     "resource.historyUnreadable": "No se permiten cambios porque no se pudo leer el registro de actualización en {{path}}. Revisa la carpeta y vuelve a intentarlo.",
     "resource.planChanged": "El archivo instalado cambió mientras se preparaba la actualización. Vuelve a buscar actualizaciones.",
     "resource.notNewer": "No se pudo confirmar que la versión elegida se publicara después de la instalada. Elige una versión manualmente para instalarla.",
+    "resource.batchConflict": "Estos archivos cambiaron tras la actualización. No se revirtió ningún cambio. {{names}}",
     "resource.recoveryConflict": "No se pudieron verificar las copias de recursos. No se sobrescribió ningún archivo. Conserva las copias existentes y revisa el historial de actualizaciones.",
     "resource.recoveryRunning": "Detén el juego que usa este directorio antes de recuperar la operación interrumpida.",
     "resource.recoveryIncomplete": "La recuperación no se completó. Es posible que los recursos se hayan movido a la carpeta de la copia de seguridad. Cierra los programas que los estén usando y vuelve a intentarlo desde el historial de actualizaciones.",

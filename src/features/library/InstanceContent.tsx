@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { command } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
-import type { LocalResource, ResourceUpdate } from "./types";
+import type { LocalResource, ResourceHistory, ResourceUpdate } from "./types";
 import { Button } from "../../components/ui/Button";
 import { ICON } from "../../design/icons";
 import { EmptyState } from "../../components/ui/Feedback";
@@ -769,33 +769,74 @@ export function InstanceContent({
           ) : null}
           {history?.length ? (
             <div className="vx-content-table vx-resource-list vx-arrive" role="table" aria-label={t("library:workspace.contentTable")}>
-              {history.map((entry) => (
-                <div className="vx-content-row vx-content-row--entry vx-resource-row" role="row" key={`${entry.kind ?? ""}:${entry.updateId}`}>
-                  <div className="vx-content-name">
-                    <div>
-                      <strong>{entry.name}</strong>
-                      <small className="vx-resource-meta"><span>{formatDate(entry.createdAt, i18n.language)}</span>{" "}<span>{t(`library:historyStatus.${entry.status}`)}</span>{entry.sizeBytes ? <>{" "}<span>{sizeText(entry.sizeBytes, i18n.language)}</span></> : null}</small>
-                    </div>
-                  </div>
-                  <span role="cell">
-                    {entry.canRecover ? (
-                      <Button variant="secondary" disabled={Boolean(busy)}
-                        onClick={() => void recover(entry, t("library:recoverTransactionConfirm", { name: entry.name }))}>
-                        {t("library:recoverTransaction")}
-                      </Button>
-                    ) : entry.status === "committed" ? (
-                      <Button variant="ghost" disabled={Boolean(busy)}
-                        onClick={() => void rollback(entry, t("library:rollbackConfirm", { name: entry.name }))}>
-                        {t("library:rollback")}
-                      </Button>
-                    ) : null}
-                  </span>
-                </div>
-              ))}
+              {history.map((entry) => <HistoryRow key={entry.updateId} entry={entry} busy={Boolean(busy)}
+                rollback={rollback} recover={recover} />)}
             </div>
           ) : null}
         </div>
       ) : null}
     </div>
   );
+}
+
+function HistoryRow({ entry, busy, rollback, recover }: Pick<ReturnType<typeof useWorkspaceContent>, "rollback" | "recover"> & {
+  entry: ResourceHistory;
+  busy: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const { items } = entry;
+  const name = items?.length ? t(items.length === 1 ? "library:historyBatchOne" : "library:historyBatch", {
+    total: formatNumber(items.length, i18n.language),
+  }) : entry.name;
+  const canUndo = !entry.canRecover && entry.status === "committed";
+  return <>
+    <div className="vx-content-row vx-content-row--entry vx-resource-row" role="row">
+      <div className="vx-content-name" role="cell">
+        <div>
+          <strong>{name}</strong>
+          <small className="vx-resource-meta"><span>{formatDate(entry.createdAt, i18n.language)}</span>{" "}<span>{t(`library:historyStatus.${entry.status}`)}</span>{entry.sizeBytes ? <>{" "}<span>{sizeText(entry.sizeBytes, i18n.language)}</span></> : null}</small>
+        </div>
+      </div>
+      <span role="cell" className="vx-content-state">
+        {items?.length ? <Button variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {t(expanded ? "library:hideHistoryItems" : "library:showHistoryItems")}
+        </Button> : null}
+        {entry.canRecover ? (
+          <Button variant="secondary" disabled={busy}
+            onClick={() => void recover(entry, t("library:recoverTransactionConfirm", { name }))}>
+            {t("library:recoverTransaction")}
+          </Button>
+        ) : canUndo ? (
+          <Button variant="ghost" disabled={busy} onClick={() => void rollback(entry, t("library:rollbackConfirm", { name }))}>
+            {t("library:rollback")}
+          </Button>
+        ) : null}
+      </span>
+    </div>
+    {items?.length ? <Collapse open={expanded}>
+      <div role="list" aria-label={name}>
+        {items.map((item, index) => (
+          <div className="vx-content-row vx-content-row--entry" key={item.fileName} role="listitem">
+            <div className="vx-content-name">
+              <div>
+                <strong title={item.name}>{item.name}</strong>
+                <small>
+                  <span>{item.fileName}</span>
+                  {item.undone ? <span>{t("library:historyStatus.rolledBack")}</span>
+                    : item.shared && canUndo ? <span>{t("library:historySharedFiles")}</span> : null}
+                </small>
+              </div>
+            </div>
+            {canUndo && !item.undone && !item.shared && items.length > 1 ? (
+              <Button variant="ghost" disabled={busy} aria-label={t("library:rollback") + " " + item.name}
+                onClick={() => void rollback(entry, t("library:rollbackConfirm", { name: item.name }), index)}>
+                {t("library:rollback")}
+              </Button>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </Collapse> : null}
+  </>;
 }
