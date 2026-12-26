@@ -20,7 +20,7 @@ interface Operation {
 export function useInstallQueue(options: {
   instance?: Instance;
   bound: boolean;
-  revision: number;
+  profile?: { gameVersion: string; loader: string | null };
   busy: boolean;
   installingKey?: string;
   install: (item: QueueItem, target: QueueTarget, pin: FilePin, current: () => boolean) => Promise<void>;
@@ -38,7 +38,7 @@ export function useInstallQueue(options: {
   const [stopping, setStopping] = useState(false);
   const operation = useRef<Operation | undefined>(undefined);
   const latest = useRef("");
-  const identity = JSON.stringify([scope, options.revision, instance?.loader, instance?.loaderVersion, options.bound]);
+  const identity = JSON.stringify([scope, options.profile?.gameVersion, options.profile?.loader, instance?.loader, instance?.loaderVersion, options.bound]);
   latest.current = identity;
   const installing = review?.phase === "installing";
   const busy = options.busy || installing;

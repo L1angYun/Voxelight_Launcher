@@ -557,7 +557,9 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
 
   const queue = useInstallQueue({
     instance: callbacks.boundInstanceId ? boundInstance : targetInstance,
-    bound, revision, installingKey, busy: Boolean(installingKey || targetFlow?.open || modpack),
+    // Keep the last resolved profile during a refresh. A different resolved
+    // game version or loader invalidates the batch, a reload by itself does not.
+    bound, profile: resolvedContext?.value, installingKey, busy: Boolean(installingKey || targetFlow?.open || modpack),
     onError: cause => reportFeedback({ error: normalizeError(cause), kind: "error" }),
     onSuccess: count => reportNotice("queueInstalled", { count }),
     cancel: () => cancelInstall(QUEUE_FLOW_ID),

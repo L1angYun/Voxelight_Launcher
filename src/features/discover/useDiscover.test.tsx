@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { command, type Instance, type ResourceProject } from "../../lib/launcher";
+import { recheckInstanceGameVersions } from "../../lib/useInstanceGameVersion";
+import { queueItem } from "./installQueue";
 import { useDiscover } from "./useDiscover";
 import type { ResourceProjectDetails, ResourceVersion, ResourceVersionPage } from "./types";
 
@@ -77,6 +79,45 @@ beforeEach(() => {
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
+
+async function startAuroraQueue() {
+  options = { boundInstance: { id: "Aurora", versionId: "1.21.1", loader: "fabric" } as Instance };
+  const normal = vi.mocked(command).getMockImplementation()!;
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  vi.mocked(command).mockImplementation(async (name, args) => {
+    if (name === "resolve_resource_targets") return {
+      projectId: args?.projectId, projectType: "mod",
+      targets: [{ kind: "instance", instanceId: "Aurora", versionId: "1.21.1", compatible: true, resourceVersionId: "v1" }],
+    };
+    if (name === "install_resource" && args?.projectId === project.project_id) await wait;
+    return normal(name, args);
+  });
+  await render();
+  await act(async () => {
+    for (const item of [project, second]) current.queue.toggle(queueItem(item, "modrinth", "mod")!);
+  });
+  await act(async () => current.queue.check());
+  await act(async () => { void current.queue.confirm(); });
+  await act(async () => current.queue.close());
+  expect(current.queue.minimized).toBe(true);
+  return release;
+}
+
+it("keeps the Aurora batch after an unrelated profile refresh", async () => {
+  const release = await startAuroraQueue();
+  await act(async () => recheckInstanceGameVersions());
+  await act(async () => release());
+  expect(vi.mocked(command).mock.calls.filter(([name]) => name === "install_resource")).toHaveLength(2);
+});
+
+it("stops the Aurora batch when the resolved loader changes", async () => {
+  const release = await startAuroraQueue();
+  vi.mocked(command).mockResolvedValueOnce({ gameVersion: "1.21.1", loader: null });
+  await act(async () => recheckInstanceGameVersions());
+  await act(async () => release());
+  expect(vi.mocked(command).mock.calls.filter(([name]) => name === "install_resource")).toHaveLength(1);
+});
 
 it("searches the first page with the active sort and bounded page size", async () => {
   await render();
