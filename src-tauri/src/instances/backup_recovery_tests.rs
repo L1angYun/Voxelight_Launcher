@@ -3138,26 +3138,21 @@ fn u7_a_switch_that_does_not_happen_removes_its_unused_backup() {
 
 #[cfg(windows)]
 #[test]
-fn u7_discarding_a_backup_retries_a_transient_scanner_handle() {
+fn aurora_discarding_a_backup_retries_a_transient_scanner_handle() {
     use std::os::windows::fs::OpenOptionsExt;
     let (_root, state, registered) = loader_switch_fixture("loader-switch-discard-retry");
     let runtime = runtime();
     let backup = runtime
         .block_on(backup_before_loader_change(&state, &registered))
         .unwrap();
-    // A scanner (or a virus checker) can briefly hold the freshly written
-    // archive without sharing delete. Releasing it a few milliseconds later
-    // must not leave the unused backup behind.
+    // Deny delete until Windows has actually rejected the first attempt.
+    // A sleeping worker could release too early or outlive every retry.
     let held = fs::OpenOptions::new()
         .read(true)
         .share_mode(0x1)
         .open(&backup.path)
         .unwrap();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(15));
-        drop(held);
-    });
-    discard_backup(&state, &backup).unwrap();
+    crate::storage::with_transient_lock(held, || discard_backup(&state, &backup)).unwrap();
     assert!(!Path::new(&backup.path).exists());
     assert!(backup_files(&state, &registered.id).is_empty());
 }

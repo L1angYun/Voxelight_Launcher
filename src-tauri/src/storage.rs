@@ -155,6 +155,21 @@ pub(crate) fn remove_emptied_dir(path: &Path) -> std::io::Result<()> {
     )
 }
 
+#[cfg(all(test, windows))]
+thread_local! {
+    static TRANSIENT_LOCK: std::cell::Cell<Option<fs::File>> = const { std::cell::Cell::new(None) };
+}
+
+/// Keep a real Windows file lock until this thread hits a sharing violation.
+/// Require a retry even on machines where a sleeping worker would run early.
+#[cfg(all(test, windows))]
+pub(crate) fn with_transient_lock<T>(file: fs::File, action: impl FnOnce() -> T) -> T {
+    assert!(TRANSIENT_LOCK.replace(Some(file)).is_none());
+    let result = action();
+    assert!(TRANSIENT_LOCK.take().is_none(), "expected a sharing violation before retry");
+    result
+}
+
 fn retry_io<T>(
     transient: impl Fn(&std::io::Error) -> bool,
     mut action: impl FnMut() -> std::io::Result<T>,
@@ -165,6 +180,10 @@ fn retry_io<T>(
         match action() {
             Ok(value) => return Ok(value),
             Err(error) if attempt < ATTEMPTS && transient(&error) => {
+                #[cfg(all(test, windows))]
+                if error.raw_os_error() == Some(32) {
+                    drop(TRANSIENT_LOCK.take());
+                }
                 std::thread::sleep(wait);
                 wait = (wait * 2).min(std::time::Duration::from_millis(40));
             }

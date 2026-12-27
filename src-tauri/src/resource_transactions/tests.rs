@@ -538,7 +538,7 @@ fn modrinth_stage_requires_every_destination_and_retained_file_in_place() {
 
 #[cfg(windows)]
 #[test]
-fn launch_retries_locked_journals_and_refuses_unchecked_parked_resources() {
+fn aurora_launch_retries_locked_journals_and_refuses_unchecked_parked_resources() {
     use std::os::windows::fs::OpenOptionsExt;
     let (root, live, transaction, path, mut journal) = setup();
     journal.status = "committing".into();
@@ -552,13 +552,7 @@ fn launch_retries_locked_journals_and_refuses_unchecked_parked_resources() {
 
     journal.status = "committed".into();
     save_journal(&path, &journal).unwrap();
-    let held = lock();
-    let unlock = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        drop(held);
-    });
-    let released = require_launch_ready(&root);
-    unlock.join().unwrap();
+    let released = crate::storage::with_transient_lock(lock(), || require_launch_ready(&root));
     cleanup(&root);
     assert_eq!(blocked.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED);
     released.unwrap();
