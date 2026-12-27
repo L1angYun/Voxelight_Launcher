@@ -53,6 +53,8 @@ export function ManagedServerPanel({
   const confirm = useConfirm();
   const {
     managedServers,
+    managedReady,
+    managedLoading,
     selectedManagedId,
     setSelectedManagedId,
     currentManaged: current,
@@ -238,15 +240,17 @@ export function ManagedServerPanel({
 
   return (
     <div className="vx-managed-servers">
-      <LoadingStatus active={Boolean(busy)}>{t("multiplayer:managedBusy")}</LoadingStatus>
+      <LoadingStatus active={Boolean(busy) || managedLoading}>
+        {busy ? t("multiplayer:managedBusy") : t("common:status.loading")}
+      </LoadingStatus>
 
       <Workspace className="vx-managed-workspace">
         <Rail className="vx-managed-rail vx-managed-list" label={t("multiplayer:managedList")}>
           <SectionHeading
             className="vx-managed-rail__heading"
             title={t("multiplayer:managedRailTitle")}
-            count={managedServers.length}
-            actions={
+            count={managedReady ? managedServers.length : undefined}
+            actions={managedReady ? (
               <Button
                 ref={createTrigger}
                 variant="secondary"
@@ -257,7 +261,9 @@ export function ManagedServerPanel({
               >
                 {t("multiplayer:add")}
               </Button>
-            }
+            ) : !managedLoading && (
+              <IconButton size="sm" label={t("multiplayer:refresh")} icon={<RefreshCw />} disabled={Boolean(busy)} onClick={() => void refreshManaged()} />
+            )}
           />
           {managedServers.length ? (
             <RailList label={t("multiplayer:managedList")}>
@@ -277,7 +283,7 @@ export function ManagedServerPanel({
                 />
               ))}
             </RailList>
-          ) : <p className="vx-managed-rail__empty">{t("multiplayer:noManaged")}</p>}
+          ) : managedReady && <p className="vx-managed-rail__empty">{t("multiplayer:noManaged")}</p>}
         </Rail>
 
         {creating ? (
@@ -672,7 +678,7 @@ export function ManagedServerPanel({
               </div>
             </section>
           </div>
-        ) : (
+        ) : managedReady && (
           <EmptyState
             variant="panel"
             className="vx-managed-empty"

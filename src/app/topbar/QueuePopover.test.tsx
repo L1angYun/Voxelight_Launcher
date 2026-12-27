@@ -335,6 +335,14 @@ describe("QueuePopover", () => {
     expect(document.activeElement).toBe(opener());
   });
 
+  it("keeps the Aurora queue error separate from an empty download list", async () => {
+    downloadsState.model = model([], [], { error: new LauncherError("storage.stateChanged") });
+    await render([]);
+    expect(dialog()!.querySelector(".vx-launcher-popover__error")?.textContent).toBeTruthy();
+    expect(dialog()!.textContent).not.toContain("Nothing is downloading");
+    expect(button("Browse content")).toBeUndefined();
+  });
+
   it("shows the empty state and sends Browse content to the shell", async () => {
     await render([]);
     expect(dialog()!.textContent).toContain("Nothing is downloading");

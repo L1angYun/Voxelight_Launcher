@@ -173,7 +173,7 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
         {downloadErrorText(model.error, t, t("common:errors.internalUnexpected"))}
       </Notice> : null}</Collapse>
       <AnimatePresence initial={false}>
-        {!model.loading && !hasRows ? <Fold key="empty"><EmptyState variant="inline" title={t("shell:queuePopover.empty")}
+        {!model.loading && !model.error && !hasRows ? <Fold key="empty"><EmptyState variant="inline" title={t("shell:queuePopover.empty")}
           action={<Button variant="ghost" size="sm" onClick={() => go(onBrowse)}>{t("downloads:empty.discover")}</Button>} /></Fold> : null}
         {currentActive.length ? <Fold key="active">
           <SectionHeading as="h3" variant="overline" title={t("downloads:active")} count={formatNumber(currentActive.length, i18n.language)} />

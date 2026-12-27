@@ -258,6 +258,7 @@ export function useMultiplayer() {
   const [serverStatus, setServerStatus] = useState<{ environment: ServerEnvironment; results: Record<string, ServerStatus> } | null>(null);
   const [serverLan, setServerLan] = useState<{ environment: ServerEnvironment; results: LanWorld[] } | null>(null);
   const [managedServers, setManagedServers] = useState<ManagedServer[]>([]);
+  const [managedRead, setManagedRead] = useState<"pending" | "ready" | LauncherError>("pending");
   const [selectedManagedId, setSelectedManagedId] = useState("");
   const [logs, setLogs] = useState<ServerLog[]>([]);
   const [networkReport, setNetworkReport] = useState<NetworkCheckReport | null>(null);
@@ -271,6 +272,7 @@ export function useMultiplayer() {
   const [notice, setNotice] = useState("");
   const mounted = useRef(true);
   const logGeneration = useRef(0);
+  const managedError = error ?? (typeof managedRead === "string" ? null : managedRead);
   const currentManaged = managedServers.find((server) => server.id === selectedManagedId);
   const visibleView = serverView?.environment === environment ? serverView : null;
   const visibleFeedback = serverFeedback?.environment === environment ? serverFeedback : null;
@@ -332,15 +334,17 @@ export function useMultiplayer() {
   const managedGeneration = useRef(0);
   const refreshManaged = useCallback(async () => {
     const generation = ++managedGeneration.current;
+    setManagedRead("pending");
     const current = () => mounted.current && generation === managedGeneration.current;
     try {
       const values = await command<ManagedServer[]>("list_managed_servers");
       if (!current()) return;
       setManagedServers(values);
+      setManagedRead("ready");
       setSelectedManagedId((previous) => values.some((value) => value.id === previous) ? previous : values[0]?.id ?? "");
       return values;
     } catch (cause) {
-      if (current()) setError(normalizeError(cause));
+      if (current()) setManagedRead(normalizeError(cause));
     }
   }, []);
 
@@ -594,6 +598,9 @@ export function useMultiplayer() {
     lan: relevantLan ?? [],
     lanSearched: relevantLan !== null,
     managedServers,
+    // A background refresh leaves the last successful list on screen.
+    managedReady: managedServers.length > 0 || managedRead === "ready",
+    managedLoading: managedRead === "pending" && !managedServers.length,
     selectedManagedId,
     setSelectedManagedId,
     currentManaged,
@@ -602,7 +609,7 @@ export function useMultiplayer() {
     networkBusy,
     runNetworkCheck,
     busy: tab === "servers" ? visibleActivity?.key ?? "" : tab === "network" ? (networkBusy ? "network-check" : "") : busy,
-    error: tab === "servers" ? visibleFeedback?.error ?? null : tab === "network" ? networkError : error,
+    error: tab === "servers" ? visibleFeedback?.error ?? null : tab === "network" ? networkError : managedError,
     notice: tab === "servers" ? visibleFeedback?.notice ?? "" : tab === "network" ? "" : notice,
     launchNotice,
     dismissNotice,

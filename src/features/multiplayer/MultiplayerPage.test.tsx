@@ -920,6 +920,7 @@ describe("multiplayer", () => {
     });
     const refresh = () => listeners.get("launcher://server-state")?.({ serverId: managed.id });
     await act(async () => { refresh(); });
+    expect(container.querySelector(".vx-managed-rail .vx-section-heading__count")?.textContent).toBe("1");
     await act(async () => { refresh(); });
     await act(async () => container.querySelectorAll<HTMLButtonElement>(".vx-managed-list .vx-rail-list__button")[1].click());
     await fill("Port", "25592");
@@ -1316,6 +1317,43 @@ describe("multiplayer", () => {
     expect(container.textContent).toContain("Needs log review");
     expect(container.textContent).not.toContain("Running");
     expect(container.textContent).not.toContain("native diagnostic");
+  });
+
+  it("waits for the Aurora server list before showing a count or creation prompt", async () => {
+    const pending = deferred<ManagedServer[]>();
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? pending.promise : normal(name, args));
+    vi.useFakeTimers();
+    try {
+      await render();
+      await click("Managed servers");
+      await act(async () => { vi.advanceTimersByTime(1500); });
+      expect(container.querySelector(".vx-managed-empty, .vx-managed-rail__empty, .vx-managed-rail .vx-section-heading__count")).toBeNull();
+      expect(container.querySelector(".vx-managed-servers .vx-loading-status:not(.sr-only)")?.textContent).toBeTruthy();
+      await act(async () => pending.resolve([managed]));
+      expect(container.querySelector(".vx-managed-rail .vx-section-heading__count")?.textContent).toBe("1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers Refresh after a failed Aurora server read and shows zero only after a successful retry", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let fail = true;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "list_managed_servers") return normal(name, args);
+      if (fail) throw { code: "storage.stateChanged", params: {} };
+      return [];
+    });
+    await render();
+    await click("Managed servers");
+    expect(container.querySelector(".vx-multiplayer-feedback")?.textContent).toBeTruthy();
+    expect(container.querySelector(".vx-managed-empty, .vx-managed-rail__empty, .vx-managed-rail .vx-section-heading__count")).toBeNull();
+    fail = false;
+    await click("Refresh", container.querySelector(".vx-managed-servers")!);
+    expect(container.querySelector(".vx-multiplayer-feedback")?.textContent ?? "").toBe("");
+    expect(container.querySelector(".vx-managed-empty")).not.toBeNull();
+    expect(container.querySelector(".vx-managed-rail .vx-section-heading__count")?.textContent).toBe("0");
   });
 
   it("shows the import action in the empty state and opens the dialog", async () => {
