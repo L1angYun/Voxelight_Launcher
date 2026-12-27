@@ -3,7 +3,7 @@
 use crate::{
     archives::{MAX_METADATA, inspect_zip_limits_controlled},
     file_inventory::FileRecord, instance_dependencies::export_dependencies,
-    managed_pack::{MAX_ARCHIVE_BYTES, hashes},
+    managed_pack::{MAX_ARCHIVE_BYTES, hashes_controlled},
     models::Instance, modrinth_pack::pack_selection,
     pack_files::{MAX_PACK_BYTES, RemoveOnDrop, allowed_download, client},
     pack_versions::{API, ApiVersion, json_response},
@@ -115,8 +115,11 @@ pub(crate) async fn build_shared_export_plan(
 ) -> Result<SharedExportPlan, String> {
     crate::instance_guards::require_no_pending_restore_for(state, instance)?;
     let root_for_scan = root.to_path_buf();
+    let checkpoint = state.control.blocking_checkpoint();
     let files = tokio::task::spawn_blocking(move || {
-        crate::file_inventory::collect_instance_files_controlled(&root_for_scan, None)
+        crate::file_inventory::collect_with_checkpoint(
+            &root_for_scan, crate::file_inventory::InventoryScope::Instance, &checkpoint,
+        )
     })
         .await.map_err(|error| error.to_string())??;
     let mut hash_matches = HashMap::<String, Vec<(FileRecord, String)>>::new();
@@ -131,7 +134,8 @@ pub(crate) async fn build_shared_export_plan(
             || options.include_shader_packs && path.starts_with("shaderpacks/") {
             state.control.checkpoint().await?;
             let file = safe_join(root, path)?;
-            let (sha1, sha512, size) = tokio::task::spawn_blocking(move || hashes(&file))
+            let checkpoint = state.control.blocking_checkpoint();
+            let (sha1, sha512, size) = tokio::task::spawn_blocking(move || hashes_controlled(&file, &checkpoint, None))
                 .await.map_err(|error| error.to_string())??;
             if size != record.size { return Err("导出期间资源文件发生变化".into()); }
             hash_matches.entry(sha512).or_default().push((record.clone(), sha1));
@@ -182,6 +186,7 @@ pub(crate) async fn build_shared_export_plan(
             .map(|file| format!("overrides/{}", file.relative))).collect(),
         excluded_files, fingerprint,
     };
+    state.control.checkpoint().await?;
     Ok(SharedExportPlan { preview, files, index_files, raw_files })
 }
 

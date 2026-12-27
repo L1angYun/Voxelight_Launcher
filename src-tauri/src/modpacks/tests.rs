@@ -3989,3 +3989,16 @@ fn aurora_import_avoids_a_missing_loader_parent() {
     state.update(|data| { data.instances.push(child); Ok(()) }).unwrap();
     assert_eq!(import_folder_name(&state, &config, root, "legacy", "1.20.4").unwrap(), "legacy-2");
 }
+
+#[test]
+fn aurora_preview_cancelled_during_inventory_without_mods_stops() {
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let (state, instance) = shared_export_fixture(fixture.path());
+    let state = Arc::new(state);
+    let root = Path::new(&instance.game_directory);
+    let task = state.control.begin("export", &instance.id, "Aurora").unwrap();
+    let cancel = state.clone();
+    hook(&root.join("saves/Example/level.dat"), "entry", move || cancel.control.cancel(&task));
+    let result = block_on(build_shared_export_plan(&state, &instance, root, Default::default()));
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+}

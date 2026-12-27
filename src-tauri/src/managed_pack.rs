@@ -217,12 +217,21 @@ pub(crate) fn valid_hash(value: &str, size: usize) -> bool {
     value.len() == size && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 pub(crate) fn hashes(path: &Path) -> Result<(String, String, u64), String> {
+    hashes_controlled(path, &|| Ok(()), None)
+}
+
+pub(crate) fn hashes_controlled(
+    path: &Path,
+    checkpoint: &dyn Fn() -> Result<(), String>,
+    mut sha256: Option<&mut Sha256>,
+) -> Result<(String, String, u64), String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut a = Sha1::new();
     let mut b = Sha512::new();
     let mut size = 0;
     let mut buffer = [0u8; 128 * 1024];
     loop {
+        checkpoint()?;
         let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
@@ -230,6 +239,9 @@ pub(crate) fn hashes(path: &Path) -> Result<(String, String, u64), String> {
         size += n as u64;
         a.update(&buffer[..n]);
         b.update(&buffer[..n]);
+        if let Some(hash) = &mut sha256 {
+            hash.update(&buffer[..n]);
+        }
     }
     Ok((
         format!("{:x}", a.finalize()),
