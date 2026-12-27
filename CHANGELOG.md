@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- After an interrupted backup, the next startup clears the unfinished archive to free disk space.
+
 - Pausing or cancelling now works while backups and interrupted restores are being verified, including during checks of large files.
 
 - Version-folder copies now appear in Downloads. You can pause or cancel a copy before it finishes.

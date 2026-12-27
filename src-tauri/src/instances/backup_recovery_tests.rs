@@ -5803,3 +5803,21 @@ fn aurora_vs14_cancel_during_final_archive_inventory() {
         assert!(!output.exists());
     });
 }
+
+#[test]
+fn aurora_vs15_startup_reclaims_only_owned_partial_archives() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let folder = backup_folder(&state, &pack.id).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    let id = Uuid::new_v4();
+    let partial = folder.join(format!(".launcher-export-{id}.part"));
+    let keep = [folder.join(format!("{id}.zip")), folder.join(".launcher-export-Aurora.part"),
+        folder.join(format!(".launcher-export-{}.part", id.simple()))];
+    fs::write(&partial, b"partial").unwrap();
+    for path in &keep {
+        fs::write(path, b"keep").unwrap();
+    }
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
+    assert!(!partial.exists());
+    assert!(keep.iter().all(|path| path.is_file()));
+}

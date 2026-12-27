@@ -73,6 +73,7 @@ pub(crate) fn cleanup_stale_pack_staging_at_startup(state: &LauncherState) {
     let Ok(_operation) = state.operation.try_lock() else {
         return;
     };
+    crate::instance_backups::sweep_partial_backups(state);
     cleanup_stale_pack_staging_unlocked(state);
     crate::instance_isolation::cleanup_stale_world_copies(state);
     crate::instance_profiles::cleanup_stale_profile_backups(state);

@@ -609,6 +609,32 @@ pub struct BackupHistory {
     recovery: Option<RecoveryPaths>,
 }
 
+/// Only the profile owner runs this under the startup operation lock.
+/// Personal exports outside the launcher backup tree belong to the user.
+pub(crate) fn sweep_partial_backups(state: &LauncherState) {
+    let Ok(root) = checked_absolute(&state.data_dir.join("instance-backups")) else { return };
+    let Ok(folders) = fs::read_dir(root) else { return };
+    for entry in folders.flatten() {
+        let name = entry.file_name();
+        let Some(id) = name.to_str() else { continue };
+        let Ok(folder) = backup_folder(state, id) else { continue };
+        if !directory_present(&folder).unwrap_or(false) {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(folder) else { continue };
+        for file in files.flatten() {
+            let name = file.file_name();
+            let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".part")) else { continue };
+            if stage_token(stem, ".launcher-export-").is_some()
+                && file.file_type().is_ok_and(|kind| kind.is_file())
+                && checked_absolute(&file.path()).is_ok()
+            {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+    }
+}
+
 pub(crate) fn backup_history(folder: &Path, instance_id: &str) -> Result<BackupHistory, String> {
     let mut history = BackupHistory {
         backups: Vec::new(),
